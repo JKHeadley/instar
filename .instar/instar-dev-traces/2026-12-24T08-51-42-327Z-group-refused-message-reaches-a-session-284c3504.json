@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-refused-message-reaches-a-session",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T08:51:42.327Z",
+  "artifactPath": "upgrades/side-effects/group-refused-message-reaches-a-session.md",
+  "artifactSha256": "c119411ad35296006a1e5ac1993fea1911b337b003830eb7c4575c259675e8f0",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/threadline/refusedPeerNotice.ts",
+    "tests/unit/refused-peer-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more place for a notice that exists; the refusal, the limits and the content stay; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/refused-message-reaches-a-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-refused-message-reaches-a-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5f6425c478b8b7bb4e9908046c017f299e0b8ad2ca772a3a99dd7035dcf5fdf4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T08:51:42.544Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; at most one notice per message within the existing hourly limits"
+  }
+}

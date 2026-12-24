@@ -15,8 +15,9 @@
  * the message id; the id is used only inside, to notice each message at most once.
  *
  * Where it goes: the session that last wrote to that peer, when that writer was a session
- * on THIS machine and is running now; otherwise the agent's attention hub. When no route
- * accepts it, a metadata-only failure is reported (onUndelivered), never silence.
+ * on THIS machine and is running now; else, for a verified sender, the running session that
+ * looks after the agent's notices (standInSession), because a hub post can be filed without
+ * anyone reading it; otherwise the agent's attention hub. When no route accepts it, a metadata-only failure is reported (onUndelivered), never silence.
  */
 
 export interface RefusedPeerInfo {
@@ -32,6 +33,8 @@ export interface RefusedPeerInfo {
 export interface RefusedPeerNoticeDeps {
   /** The session on this machine that last sent a message to this peer, or null (none, another machine, or unresolved). */
   lastWriterSession: (peerFingerprint: string) => string | null;
+  /** The session that reads this agent's notices when the last writer cannot: Chief of Staff, else the attention topic's. */
+  standInSession?: () => string | null;
   /** Whether a session of that name is running now. */
   sessionRunning: (sessionName: string) => boolean;
   /** Send the notice text into a running session; true when accepted. */
@@ -154,11 +157,13 @@ export class RefusedPeerNotifier {
     if (this.overLimit(info.peerFingerprint)) return 'limited';
     try {
       const writer = info.peerFingerprint ? this.deps.lastWriterSession(info.peerFingerprint) : null;
-      if (writer && this.deps.sessionRunning(writer)) {
+      const standIn = info.peerFingerprint ? this.deps.standInSession?.() ?? null : null;
+      for (const session of new Set([writer, standIn])) {
+        if (!session || !this.deps.sessionRunning(session)) continue;
         try {
-          if (await this.deps.sendToSession(writer, refusedPeerNoticeText(info, 'session'))) return 'session';
+          if (await this.deps.sendToSession(session, refusedPeerNoticeText(info, 'session'))) return 'session';
         } catch (err) {
-          this.deps.log?.(`[refused-peer-notice] session ${writer} did not take a refused-message notice: ${err instanceof Error ? err.message : String(err)}`);
+          this.deps.log?.(`[refused-peer-notice] session ${session} did not take a refused-message notice: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
       if (await this.deps.postToHub(refusedPeerNoticeText(info))) return 'hub';
