@@ -92,7 +92,7 @@ describe('Anchor and ledger backfill — alive on the production init path', () 
           layers: _contextLayers, store: topicIntentStore, sessions: { listRunningSessions: () => [], checkSessionWorkState: async () => 'idle' as const },
           machine: 'm_e2e', projectDir: sd,
           topicMemory: topicMemory ?? null,
-          isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperator(senderKey) || _memoryPrivacyWired.isOwnerSender(senderKey, userId),
+          isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperatorMessage(senderKey, userId),
           bindingFingerprint: () => _memoryPrivacyWired.operatorBindingFingerprint(),
           backfillEnabled: () => liveConfig.get<boolean>('contextBudget.backfill.enabled', false) === true,
         })

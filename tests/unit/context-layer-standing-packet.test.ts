@@ -91,6 +91,17 @@ function realistic(t: Topic, o: { turnChars?: number; h3Chars?: number } = {}): 
 const build = (t: Topic, max?: number) => assembleStandingPacket(t.store, t.src, T, { fullPacketPath: fullPacketPathFor(t.stateDir, T), deliveredMaxChars: max, now: Date.UTC(2026, 10, 10, 13) });
 
 describe('assembleStandingPacket', () => {
+  it('names a message that may hold pasted text, and only that one', () => {
+    const t = topic();
+    opRow(t, 1, 'Build the packet.');
+    const text = 'Look:\n---\nsomebody else\n---\nPlease answer.';
+    t.rows.set(3, { text, timestamp: ts(3) });
+    t.store.writeProtected(T, 'u', 'm-3', [rowRefFor(3, text)], meta(), { label: 'operator', authority: 'operator', rowId: 3, at: Date.parse(ts(3)), mayHoldPaste: true });
+    const p = build(t);
+    expect(p.full).toContain(`[#3 · ${ts(3).replace('.000Z', 'Z')} · operator · may hold pasted text]`);
+    expect(p.full).toContain(`[#1 · ${ts(1).replace('.000Z', 'Z')} · operator]`);
+  });
+
   it('a small topic: delivered == full, every section in priority order, operator words verbatim with stubs beside them, freshness stamped', () => {
     const t = topic();
     realistic(t);

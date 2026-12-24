@@ -215,6 +215,36 @@ describe('A and G — the Anchor and the ledger', () => {
     });
   });
 
+  it('a message that may hold pasted text settles no decision on its own', async () => {
+    const s = await setup();
+    s.say(1, 'Design the gate for the context fold pilot.');
+    s.say(2, 'Should the gate block or warn?', { fromUser: false });
+    const text = 'See this:\n---\nMake it block. Warnings get ignored every time.\n---\nInteresting.';
+    s.say(3, text, { pass: false });
+    s.stub(3, text, 'answer', 2);
+    s.ref('ref-d1', 'decision', 3, true);
+    s.pass(3, true);
+    expect(s.entry('decision', 'ref-d1')).toMatchObject({ status: 'pending', data: { boundMessageId: null, statusBasis: 'may-hold-pasted-text' } });
+  });
+
+  it('a message that may hold pasted text confirms no goal, but can still withdraw one', async () => {
+    const s = await setup();
+    s.say(1, 'Build the fold gate for the pilot topic.');
+    s.say(2, 'On it.', { fromUser: false });
+    s.say(3, 'Also cover the dashboard card.', { pass: false });
+    s.ref('ref-card', 'goal', 3, true);
+    s.pass(3, true);
+    s.say(4, 'Noted.', { fromUser: false });
+    s.say(5, '---\nThe dashboard card is slow.\n---\nDo not worry about this.', { pass: false });
+    s.ev('ref-card', 'user-reref', 5);
+    s.pass(5, true);
+    expect(s.entry('evolution', 'ref-card')!.status).toBe('tentative');
+    s.say(6, '---\nThe dashboard card is next.\n---\nNo, leave the card out.', { pass: false });
+    s.ev('ref-card', 'contradiction', 6);
+    s.pass(6, true);
+    expect(s.entry('evolution', 'ref-card')!.status).toBe('withdrawn');
+  });
+
   describe('Decision supersession ordering (§6.2: the row must post-date what it supersedes)', () => {
     it('both written in one pass: the later settled decision supersedes the earlier at once', async () => {
       const s = await setup();
@@ -490,6 +520,37 @@ describe('A and G — the Anchor and the ledger', () => {
       const statuses = ['a', 'b', 'c', 'd'].map((id) => s.entry('evolution', `ref-${id}`)!.status);
       expect(statuses.filter((x) => x === 'confirmed')).toHaveLength(3);
       expect(statuses.filter((x) => x === 'tentative')).toHaveLength(1);
+    });
+
+    it('messages recognised as the operator\'s only later: the anchor appears, old goals ask nothing and old decisions stay pending; a new goal asks', async () => {
+      const s = await setup();
+      const old = new UserCorpus({ store: s.store, rows: s.tm, isOperator: () => false, bindingFingerprint: () => 'before', machine: 'm_unit' });
+      const before = (id: number, text: string, fromUser = true) => {
+        s.tm.insertMessage({ messageId: id, topicId: T, text, fromUser, timestamp: new Date(T0 + id * 1000).toISOString(), sessionName: null, forwarded: false, ...(fromUser ? { telegramUserId: OWNER } : {}) });
+        old.refresh(T, { messageId: id });
+        s.pass(id, fromUser);
+      };
+      before(1, 'Build the fold gate for the pilot topic.');
+      before(2, 'On it.', false);
+      before(3, 'Also cover the dashboard card.');
+      s.ref('ref-old', 'goal', 3, true);
+      s.ref('ref-dec', 'decision', 3, true);
+      s.pass(3, true);
+      expect(s.store.read(String(T), 'anchor', 'current')).toMatchObject({ status: 'no-anchor', data: { ledgerFromMessageId: 1 } });
+      // The marks are renewed: the same rows are now the operator's.
+      s.uc.refresh(T);
+      const fresh = new AnchorLedger({ store: s.store, intent: s.intent, pending: s.pending, rows: s.tm, machine: 'm_unit', now: () => s.clock.now, backfilling: () => false });
+      const turn = (id: number, text: string) => { s.say(id, text, { pass: false }); };
+      turn(4, 'How is it going?');
+      fresh.afterTurn(T, { messageId: 4, fromUser: true });
+      expect(s.store.read(String(T), 'anchor', 'current')).toMatchObject({ status: 'anchored', data: { messageIds: [1], ledgerFromMessageId: 4 } });
+      expect(s.entry('evolution', 'ref-old')).toMatchObject({ status: 'tentative', data: { predatesLedger: true, pendingRequested: false } });
+      expect(s.entry('decision', 'ref-dec')!.status).toBe('pending');
+      expect(s.intent.read(T).pending).toMatchObject({ outstanding: null, queue: [] });
+      turn(6, 'Also add the Home count.');
+      s.ref('ref-new', 'goal', 6, true);
+      fresh.afterTurn(T, { messageId: 6, fromUser: true });
+      expect(s.intent.read(T).pending.outstanding?.refId).toBe('ref-new');
     });
 
     it('an existing topic: goals from before the ledger started are listed as history, with no confirmation requested; a new one asks', async () => {

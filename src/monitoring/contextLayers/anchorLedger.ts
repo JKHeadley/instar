@@ -55,7 +55,8 @@
  *
  * BACKFILL (§6.1, decision 9, S7; only while `contextBudget.backfill.enabled`
  * is on). History is every message before the ledger's first live pass on
- * the topic (`ledgerFromMessageId`) or, for a topic the backfill lane rebuilt
+ * the topic, or before the turn that first anchored it when that came later
+ * (`ledgerFromMessageId`), or, for a topic the backfill lane rebuilt
  * before any live pass, every message up to and including
  * `historyThroughMessageId`. An entry from history is written only when it is
  * bound to a protected operator row (§15's tier-1 validator; other history
@@ -325,7 +326,10 @@ export class AnchorLedger {
     const prev = this.o.store.read(topicKey, 'anchor', ANCHOR_KEY);
     // A topic the backfill lane rebuilt before any live pass has its history bound already
     // (`historyThroughMessageId`): a later live pass never moves it.
-    const from = typeof prev?.data.ledgerFromMessageId === 'number' ? prev.data.ledgerFromMessageId
+    // A topic whose operator rows are recognised only later is anchored late: everything before that turn is
+    // history too, so no question is ever asked about an old goal because its marks changed.
+    const lateAnchor = status === 'anchored' && prev?.status === 'no-anchor' && this.turnMessageId !== null;
+    const from = typeof prev?.data.ledgerFromMessageId === 'number' ? (lateAnchor ? this.turnMessageId : prev.data.ledgerFromMessageId)
       : typeof prev?.data.historyThroughMessageId === 'number' ? null : this.turnMessageId;
     const res = this.o.store.writeProtected(topicKey, 'anchor', ANCHOR_KEY, rows.map((r) => r.ref), {
       author: { sessionId: null, machine: this.o.machine, model: null, kind: 'user' },
@@ -416,7 +420,11 @@ export class AnchorLedger {
     return ref.evidence
       .filter((e) => e.eventId !== origin.eventId && e.sourceMessageId !== origin.sourceMessageId && e.userAuthored && atMs(e.at) >= atMs(origin.at))
       .filter((e) => e.kind !== 'user-affirm' || !this.affirmAllowed || this.affirmAllowed.has(e.eventId))
-      .filter((e) => { const m = midOf(e.sourceMessageId); return m !== null && !!this.operatorU(topicKey, m); })
+      .filter((e) => {
+        const m = midOf(e.sourceMessageId); const u = m === null ? null : this.operatorU(topicKey, m);
+        // A message that may hold pasted text can still withdraw an entry, but its words never confirm one.
+        return !!u && (u.data.mayHoldPaste !== true || WITHDRAW_KINDS.has(e.kind));
+      })
       .sort((a, b) => atMs(a.at) - atMs(b.at));
   }
 
@@ -425,7 +433,8 @@ export class AnchorLedger {
     contradictions: Map<string, Contradiction[]>, entryForRef: Map<string, string>, prev: StoredRecord | null, originOfKey: Map<string, number>): Derived {
     const topicKey = String(topicId);
     const opU = origin.kind === 'extract-user' ? this.operatorU(topicKey, originMid) : null;
-    const boundRow = opU ? opU.rows![0] : null;
+    // A message that may hold pasted text never binds a decision on its own.
+    const boundRow = opU && !(type === 'decision' && opU.data.mayHoldPaste === true) ? opU.rows![0] : null;
     const episodes = this.operatorEpisodes(topicKey, ref, origin);
     // Contradictions the extractor read in the SAME message: the effect signal and the supersedes link.
     const sameMsg = (contradictions.get(origin.sourceMessageId) ?? []).filter((c) => c.ev.refId !== ref.refId);
@@ -493,7 +502,7 @@ export class AnchorLedger {
     }
     if (!boundRow) {
       d.ownStatus = 'pending';
-      d.statusBasis = origin.kind === 'extract-agent' ? 'agent-proposed' : 'not-an-operator-row';
+      d.statusBasis = origin.kind === 'extract-agent' ? 'agent-proposed' : opU ? 'may-hold-pasted-text' : 'not-an-operator-row';
       return d;
     }
     const stub = stubFor(this.o.store, topicKey, originMid);

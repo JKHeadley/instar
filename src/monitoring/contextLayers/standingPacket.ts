@@ -298,7 +298,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
     if (!row) { missingRows.push(ref.messageId); notes.recent.push(`missing: operator message #${ref.messageId} is not in TopicMemory.`); continue; }
     const stub = stubFor(store, topicKey, ref.messageId);
     const extra = stub ? [`derived referent stub (not the operator's words): ${stub.text}`] : [];
-    parts.push(quotePart(`u-${ref.messageId}`, 'recent', 'u', ref, row, `[#${ref.messageId} · ${tsOf(row.timestamp)} · operator${u.data.pastedArtifact === true ? ' · pasted artifact, kept whole' : ''}]`, `operator message #${ref.messageId} (${ref.length} characters)`, extra));
+    parts.push(quotePart(`u-${ref.messageId}`, 'recent', 'u', ref, row, `[#${ref.messageId} · ${tsOf(row.timestamp)} · operator${u.data.pastedArtifact === true ? ' · pasted artifact, kept whole' : ''}${u.data.mayHoldPaste === true ? ' · may hold pasted text' : ''}]`, `operator message #${ref.messageId} (${ref.length} characters)`, extra));
     recentIds.push(`u-${ref.messageId}`);
   }
 

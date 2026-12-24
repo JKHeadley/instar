@@ -9,7 +9,7 @@
  */
 import type { AuthorityRecord } from '../drain/FeedbackDrainStore.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
-import { brakePlainWords as readinessBrakeWords, reportedModelFor } from '../drain/readinessAuthorityProposal.js';
+import { brakePlainWords as readinessBrakeWords, isNewerVersionOf, reportedModelFor } from '../drain/readinessAuthorityProposal.js';
 import { FEEDBACK_TRIAGE_DECISION_POINT, FEEDBACK_TRIAGE_PROMPT_ID, FEEDBACK_TRIAGE_SCHEMA_ID } from './FeedbackTriageArbiter.js';
 
 export const TRIAGE_AUTHORITY_ID = 'feedback-triage-default';
@@ -91,7 +91,8 @@ export function buildTriageAuthorityProposal(input: {
     ...envelope,
   } : null;
   const matches = Boolean(current && proposal &&
-    BINDING_FIELDS.every((field) => current[field] === proposal[field] || (field === 'ownerEpoch' && input.currentOwnerValid === true)) &&
+    BINDING_FIELDS.every((field) => current[field] === proposal[field] || (field === 'ownerEpoch' && input.currentOwnerValid === true) ||
+      (field === 'modelFamily' && isNewerVersionOf(current.modelFamily, proposal.modelFamily))) &&
     current.maxBatch === proposal.maxBatch && current.maxTokens === proposal.maxTokens && current.maxDailySpendUsd === proposal.maxDailySpendUsd);
   const status: TriageAuthorityProposal['status'] = !current ? 'none' : current.revoked ? 'revoked' : input.currentMode === 'proposal-only' ? 'proposal-only' : 'active';
   const approveAction: TriageAuthorityProposal['approveAction'] = status === 'none' ? 'create' : status === 'revoked' ? 'restore' : matches && status === 'active' ? null : 'replace';
