@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-first-message-kept-and-four-steadier-tests",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T21:46:07.355Z",
+  "artifactPath": "upgrades/side-effects/group-first-message-kept-and-four-steadier-tests.md",
+  "artifactSha256": "dd5fb90d908495edc28077cd28b3f22bd33a738bc5b3e0d45b92ae10bce7a713",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/e2e/feedback-execute-lifecycle.test.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/e2e/resume-follows-account-dead-pane-e2e.test.ts",
+    "tests/integration/cartographer-eventloop-worker.test.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time limit for an open menu in one function, about ten lines, and four test set-ups; no new route or stored data, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/first-message-kept-and-four-steadier-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-message-kept-and-four-steadier-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35a0f3e2189cbaee55a674e804c79655f8e4cbd04dce0db08d008381e366a022",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T21:46:07.665Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "the new wait has a fixed limit of one minute; the two test members add no repeat in the program",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/inject-refuses-menu-pane.test.ts",
+      "howCaught": "the wait is measured and must end after one minute"
+    }
+  }
+}

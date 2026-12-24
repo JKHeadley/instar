@@ -76,7 +76,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
       users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 }, updates: { autoApply: false },
       feedbackFactory: {
-        receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 60_000 },
+        // A failed first read of the inbox is repeated in the next round. With 60 s that round came after the 30 s this
+        // file waits (19 Dec 2026, 'fetch-failed' in round 1).
+        receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 2_000 },
         processing: {}, drain: {}, consumer: { dryRun: false },
       },
     } as InstarConfig;

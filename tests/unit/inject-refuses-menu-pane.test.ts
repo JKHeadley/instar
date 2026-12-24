@@ -280,6 +280,35 @@ describe('handleReadyAndInject: the pane is read again after the settle wait', (
     expect(inject).toHaveBeenCalled();
   });
 
+  it('a one-time question that closes by itself delays the first message, it does not lose it', async () => {
+    // Mama PC, 2026-12-24: the question was open at the check and gone a second later.
+    const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
+      .mockReturnValue(true);
+    paneFrames = [...Array(20).fill(UNKNOWN_DIALOG), STILL_BOOTING, READY_PROMPT];
+    await injectAfterPositiveReady();
+    expect(inject).toHaveBeenCalledTimes(1);
+  });
+
+  it('a question that stays open is refused after a minute, with nothing typed', async () => {
+    const start = Date.now();
+    paneContent = UNKNOWN_DIALOG;
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('Initial message injection refused for menu-bound session');
+    expect(Date.now() - start).toBeGreaterThanOrEqual(60_000);
+    expect(Date.now() - start).toBeLessThan(75_000);
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a session replaced under the same name while the question was open does not get the old message', async () => {
+    const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
+      .mockReturnValue(true);
+    vi.spyOn((manager as unknown as { state: StateManager }).state, 'findSessionByTmux')
+      .mockImplementation(() => ({ id: paneFrames.length > 5 ? 'old-session' : 'new-session' }) as never);
+    paneFrames = [...Array(10).fill(UNKNOWN_DIALOG), READY_PROMPT];
+    await expect(injectAfterPositiveReady()).rejects.toThrow('the session was replaced during the wait');
+    expect(inject).not.toHaveBeenCalled();
+  });
+
   it('a prompt that becomes an unreadable pane and stays so is not typed into', async () => {
     // Identity 8bb68587: ready at first, then nothing readable through the settle and the wait.
     paneContent = '';

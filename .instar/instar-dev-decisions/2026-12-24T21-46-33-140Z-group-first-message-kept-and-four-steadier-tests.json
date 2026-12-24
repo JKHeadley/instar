@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-24T21:46:33.140Z",
+  "slug": "group-first-message-kept-and-four-steadier-tests",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 31,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35a0f3e2189cbaee55a674e804c79655f8e4cbd04dce0db08d008381e366a022",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "the new wait has a fixed limit of one minute; the two test members add no repeat in the program",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/inject-refuses-menu-pane.test.ts",
+      "howCaught": "the wait is measured and must end after one minute"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One time limit for an open menu in one function, about ten lines, and four test set-ups; no new route or stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T21-46-07-355Z-group-first-message-kept-and-four-steadier-tests-ad5cc13a.json",
+      "hash": "1ed6a92f35786f8e3062011c2863a7283247cc44",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-message-kept-and-four-steadier-tests.md",
+      "hash": "bb599e2c3cc70dc8f62fd61ef893ba64d2ee6001",
+      "stagedHash": "bb599e2c3cc70dc8f62fd61ef893ba64d2ee6001"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 234
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 23,
+        "deleted": 8,
+        "baseBlob": "bb915b55abf5b432c2ae4f458786fa79873ee039",
+        "stagedBlob": "8662879a5f6d246c19d444b1232f1cdabfc5d086"
+      }
+    ]
+  }
+}

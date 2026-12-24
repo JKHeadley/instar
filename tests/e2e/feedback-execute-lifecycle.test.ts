@@ -228,7 +228,9 @@ describe('feedback executor — production lifecycle (live on a development agen
     const config = baseConfig(root, stateDir, {
       developmentAgent: true,
       feedbackFactory: {
-        receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 60_000 },
+        // A failed first read of the inbox is repeated in the next round. With 60 s that round came after the 30 s this
+        // file waits (19 Dec 2026, 'fetch-failed' in round 1).
+        receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 2_000 },
         processing: {}, drain: {}, consumer: { dryRun: false }, triage: {},
         execute: { sourceRepoPath: edge.source, dryRun: false, publishRepo: 'echo-bot/repo' },
       },
@@ -240,7 +242,7 @@ describe('feedback executor — production lifecycle (live on a development agen
     });
     await server.start();
     const app = server.getApp();
-    // The drainer primes one pass at start and its next poll is a minute away. A fixed 100 x 20 ms
+    // The drainer primes one pass at start and its next poll follows 2 s later. A fixed 100 x 20 ms
     // loop fell through silently on a loaded machine, the simulation drain ticks then ran on an
     // empty store, and the promote was refused 409 promotion-not-pending:no-work (main 4729b502,
     // 2026-12-12 08:14Z). Wait for every report, and fail here, naming the inbox status, if not.

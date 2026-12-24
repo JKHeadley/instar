@@ -134,9 +134,16 @@ const execFileAsync = promisify(execFile);
 /**
  * How long a starting session's first message waits for one capture to read as the
  * ready prompt (after the settle wait, or after a readiness timeout) before it is held
- * instead of typed. Covers an ordinary repaint; a dialog is refused at once.
+ * instead of typed. Covers an ordinary repaint; an open dialog has its own, longer wait.
  */
 const FIRST_MESSAGE_PROMPT_WAIT_MS = 3000;
+
+/**
+ * How long the first message waits for a menu or dialog to close before it is held. A login's
+ * one-time startup question opened over a new session, was gone a second later, and the message
+ * refused in between was never delivered (Mama PC, 2026-12-24). Nothing is typed while it shows.
+ */
+const FIRST_MESSAGE_MENU_WAIT_MS = 60_000;
 
 /** Thrown before a delayed Enter when a dialog opened after the first message was pasted. */
 class FirstMessageHeldError extends Error {
@@ -13978,20 +13985,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
-   * Wait, bounded, until one fresh capture reads as the ready prompt, then return. A menu
-   * or dialog is refused at once; anything else (a repaint, an unreadable pane) is read
-   * again every half second for up to FIRST_MESSAGE_PROMPT_WAIT_MS and refused if the
-   * prompt never shows. On a refusal nothing is typed, the durable pending-inject record is
-   * left in place (only a hand-off clears it: re-delivered at the next server boot while
+   * Wait, bounded, until one fresh capture reads as the ready prompt, then return. The pane
+   * is read every half second: a menu or dialog may take up to FIRST_MESSAGE_MENU_WAIT_MS to
+   * close, anything else (a repaint, an unreadable pane) FIRST_MESSAGE_PROMPT_WAIT_MS, and it
+   * is refused if the prompt never shows. On a refusal nothing is typed, the durable
+   * pending-inject record is left in place (only a hand-off clears it: re-delivered at the next server boot while
    * unexpired, reported as a loss otherwise, and the bridge respawns on the next inbound
    * message), one report is made, and this throws.
    */
   private async awaitFirstMessagePrompt(tmuxSession: string, when: string): Promise<void> {
-    const deadline = Date.now() + FIRST_MESSAGE_PROMPT_WAIT_MS;
+    const sessionId = this.state.findSessionByTmux(tmuxSession)?.id;
+    const menuDeadline = Date.now() + FIRST_MESSAGE_MENU_WAIT_MS;
+    let deadline = Date.now() + FIRST_MESSAGE_PROMPT_WAIT_MS;
     for (;;) {
       const paneState = this.firstMessagePaneState(tmuxSession);
+      // A respawn reuses the name: its own first message is on the way, this one is not typed too.
+      if (sessionId && this.state.findSessionByTmux(tmuxSession)?.id !== sessionId) {
+        throw new Error(`Initial message injection refused for "${tmuxSession}": the session was replaced during the wait`);
+      }
       if (paneState === 'ready') return;
-      if (paneState === 'menu' || Date.now() >= deadline) {
+      // An open menu keeps the wait going; once it closes, the prompt gets its usual moment.
+      if (paneState === 'menu' && Date.now() < menuDeadline) deadline = Date.now() + FIRST_MESSAGE_PROMPT_WAIT_MS;
+      if (Date.now() >= deadline) {
         this.reportFirstMessageRefusal(tmuxSession, paneState, when);
         throw new Error(paneState === 'menu'
           ? `Initial message injection refused for menu-bound session "${tmuxSession}"`
