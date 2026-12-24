@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-npm-wrapper-heal",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T07:11:55.359Z",
+  "artifactPath": "upgrades/side-effects/group-npm-wrapper-heal.md",
+  "artifactSha256": "f8dda52cfca59c61dfea7d8556dd6b5fe7b371f6607de09a0978091a811d1030",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/pr-gate-artifacts.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/memory/NativeModuleHealer.ts",
+    "src/utils/npmInvocation.ts",
+    "tests/unit/NativeModuleHealer.test.ts",
+    "tests/unit/npm-invocation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small function decides how npm is started, used by the three places that repair the database module; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/npm-wrapper-heal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-npm-wrapper-heal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f8eb5257459fc047064c4c1bf5cb2fd5000169af751de52da12651cfa8f8319c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T07:11:55.725Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; at most two attempts per repair, as before"
+  }
+}
