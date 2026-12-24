@@ -45,6 +45,8 @@ const CALLER_PATHS = [
   '/judgment-provenance?limit=100',
   '/judgment-provenance?limit=1000&sinceHours=24',
   '/threadline/pairing',
+  '/standdown',
+  '/completion-claim/audit?limit=100&projection=pool',
 ];
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
@@ -82,6 +84,9 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['decision records without a limit', '/judgment-provenance'],
   ['a pooled record read (no recursion)', '/judgment-provenance?limit=100&scope=pool'],
   ['a pooled pairing read (no recursion)', '/threadline/pairing?scope=pool'],
+  ['a pooled stand-down read (no recursion)', '/standdown?scope=pool'],
+  ['the full claim audit, not its pool projection', '/completion-claim/audit?limit=100'],
+  ['a pooled claim audit (no recursion)', '/completion-claim/audit?limit=100&scope=pool'],
   ['a fragment', '/attention?status=open#x'],
   ['too long', `/attention?status=${'a'.repeat(3000)}`],
   // Noncanonical paths: URL normalization could reach a handler off the list.
@@ -104,7 +109,7 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 ];
 
 // Not routes this verb covers: the caller's old read is unchanged.
-const UNMANAGED: unknown[] = ['/threadline/pairing/abc', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+const UNMANAGED: unknown[] = ['/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));

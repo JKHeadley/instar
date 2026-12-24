@@ -28023,9 +28023,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               const cap = machinePoolRegistry?.getCapacity(p.machineId);
               if (cap && cap.online === false) return classifyPeerStandDownView({ kind: 'offline' }, topicId);
               const fetchPeer = async () => {
-                const r = await fetch(`${p.url}/standdown`, {
+                // Signed when the mesh is wired: each machine has its own token, so the bearer read is a 403.
+                const signal = AbortSignal.timeout(3000);
+                const r = (await signedPoolRouteGet(p.machineId, '/standdown', signal)) ?? await fetch(`${p.url}/standdown`, {
                   headers: { Authorization: `Bearer ${config.authToken}` },
-                  signal: AbortSignal.timeout(3000),
+                  signal,
                 });
                 // A booting peer is unknown (retry), not "stand-down off there".
                 if (isPeerBooting(r)) throw new Error('peer-starting');

@@ -1,5 +1,5 @@
 /**
- * The pool views of decision quality, decision records and agent pairings, between two machines whose
+ * The pool views of decision quality, decision records, agent pairings, stand-downs and the claim audit, between two machines whose
  * API tokens differ. The asking machine runs its real routes with ?scope=pool; the other machine opens
  * its routes to its own token only and answers signed reads through a real MeshRpcDispatcher.
  */
@@ -16,7 +16,7 @@ import { MeshRpcDispatcher } from '../../src/core/MeshRpc.js';
 import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
-import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { installPoolRouteGet, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.js';
 
 const ASKER = 'm_asker';
@@ -37,7 +37,7 @@ function tempDir(): string {
 }
 
 /** The other machine: 403 for any token but its own; /mesh/rpc is signed instead. `hits` = route reads and the token used. */
-async function peerMachine() {
+async function peerMachine(standDownOff = false) {
   const hits: string[] = [];
   let url = '';
   const seen = new Set<string>();
@@ -67,6 +67,11 @@ async function peerMachine() {
   app.get('/decision-quality', (_req, res) => { res.json({ points: [{ decisionPoint: 'peer-point', decisions: 7, contextFull: 'never crosses' }] }); });
   app.get('/judgment-provenance', (_req, res) => { res.json({ rows: [{ id: 'row-1', contextFull: 'never crosses' }] }); });
   app.get('/threadline/pairing', (_req, res) => { res.json({ pairings: [{ peerFp: 'fp-1', peerName: 'friend', state: 'mutual-verified' }] }); });
+  app.get('/standdown', (_req, res) => {
+    if (standDownOff) { res.status(503).json({ error: 'duplicate-session stand-down is not enabled on this agent' }); return; }
+    res.json({ entries: [{ sessionName: 'peer-session', topicId: 7, state: 'quiescing' }], liveTopics: [7] });
+  });
+  app.get('/completion-claim/audit', (_req, res) => { res.json({ records: [{ day: '2026-12-24', claimShapeId: 'shape-1', count: 3, message: 'never crosses' }] }); });
   const dir = tempDir();
   app.use(createRoutes({ config: { authToken: PEER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: PEER } as never));
   await new Promise<void>((resolve) => {
@@ -98,6 +103,8 @@ function askingMachine(peerUrl: string, signedMesh: boolean) {
     resolvePeerUrls: () => [{ machineId: PEER, url: peerUrl, kind: 'lan' }],
     featureMetricsLedger: ledger,
     judgmentProvenance: { readRedacted: async () => [], status: () => ({}) },
+    standDownRegistry: { list: () => [], latches: () => [], config: {}, degradedBoot: { degraded: false } },
+    completionClaimVerifier: { readPoolPage: () => ({ records: [] }) },
     unifiedTrust: { trustManager: { listProfiles: () => [] } },
     sessionManager: { listRunningSessions: () => [] },
   } as never));
@@ -108,6 +115,8 @@ const VIEWS = [
   { ask: '/decision-quality?scope=pool&sinceHours=0.5', sent: '/decision-quality?sinceHours=0.5', rows: 'remotePoints', row: { decisionPoint: 'peer-point', decisions: 7 } },
   { ask: '/judgment-provenance?scope=pool&limit=5&sinceHours=24', sent: '/judgment-provenance?limit=5&sinceHours=24', rows: 'rows', row: { id: 'row-1' } },
   { ask: '/threadline/pairing?scope=pool', sent: '/threadline/pairing', rows: 'pairings', row: { peerFp: 'fp-1', state: 'mutual-verified' } },
+  { ask: '/standdown?scope=pool', sent: '/standdown', rows: 'entries', row: { sessionName: 'peer-session', topicId: 7 } },
+  { ask: '/completion-claim/audit?scope=pool&limit=50', sent: '/completion-claim/audit?limit=50&projection=pool', rows: 'records', row: { claimShapeId: 'shape-1', count: 3 } },
 ];
 
 describe('pool views between machines with different tokens', () => {
@@ -126,5 +135,18 @@ describe('pool views between machines with different tokens', () => {
     const body = await askingMachine(peer.url, false)(v.ask);
     expect(body.pool.failed).toEqual([{ machineId: PEER, error: 'HTTP 403' }]);
     expect(peer.hits).toEqual([`foreign ${v.sent}`]);
+  });
+
+  it('a machine with stand-down switched off still answers 503 signed, which the muzzle check reads as "off there"', async () => {
+    const peer = await peerMachine(true);
+    askingMachine(peer.url, true);
+    expect((await signedPoolRouteGet(PEER, '/standdown'))?.status).toBe(503);
+    expect(peer.hits).toEqual(['own /standdown']);
+  });
+
+  it('the muzzle check in server.ts reads the other machine signed, before any read with its own token', () => {
+    const source = fs.readFileSync(new URL('../../src/commands/server.ts', import.meta.url), 'utf8');
+    const check = source.slice(source.indexOf('everyLiveCopyMuzzled: async'), source.indexOf('claimStandDownNotice:'));
+    expect(check).toContain("(await signedPoolRouteGet(p.machineId, '/standdown', signal)) ?? await fetch(");
   });
 });
