@@ -114,27 +114,46 @@ describe('event-loop freeze attribution', () => {
     expect(lines).toEqual(['[event-loop] freeze 1000 ms; longest span a 990 ms']);
   });
 
-  it('logs at most 60 lines an hour, then one summary line; memory keeps the last 50', () => {
+  it('logs at most 60 freezes an hour, says when it stops, then one summary line; memory keeps the last 50', () => {
     const lines: string[] = [];
     const log = new FreezeLog((l) => lines.push(l));
     const t0 = 10_000_000;
     for (let i = 0; i < 70; i++) log.sample(1500, 1000, t0 + i * 5000, { name: `tick-${i}`, ms: 1400 });
-    expect(lines).toHaveLength(60);
+    expect(lines).toHaveLength(61);
+    expect(lines[60]).toMatch(/^\[event-loop\] 60 freezes logged this hour; further ones get no line until the hour ends/);
     expect(log.recentFreezes()).toHaveLength(50);
     expect(log.recentFreezes()[49].spanName).toBe('tick-69'); // capped lines are still kept in memory
     expect(log.recentFreezes()[0].spanName).toBe('tick-20');
 
     // A quiet window after the hour ends writes the one summary line, and nothing else.
     log.sample(3, 1000, t0 + 60 * 60 * 1000, null);
-    expect(lines).toHaveLength(61);
-    expect(lines[60]).toMatch(/^\[event-loop\] 10 more freezes in the last hour were not logged/);
+    expect(lines).toHaveLength(62);
+    expect(lines[61]).toMatch(/^\[event-loop\] 10 more freezes in the last hour were not logged/);
 
     // The new hour logs again.
     log.sample(1500, 1000, t0 + 60 * 60 * 1000 + 5000, { name: 'next-hour', ms: 1400 });
-    expect(lines).toHaveLength(62);
+    expect(lines).toHaveLength(63);
     // An hour with no capped freeze writes no summary.
     log.sample(3, 1000, t0 + 2 * 60 * 60 * 1000 + 5000, null);
-    expect(lines).toHaveLength(62);
+    expect(lines).toHaveLength(63);
+  });
+
+  it('the summary covers the whole hour, unlogged freezes included, with the largest steps first', () => {
+    const lines: string[] = [];
+    const log = new FreezeLog((l) => lines.push(l));
+    const t0 = 10_000_000;
+    const hour = 60 * 60 * 1000;
+    // 60 logged freezes of a small step, then 10 unlogged ones of the step that costs the most.
+    for (let i = 0; i < 60; i++) log.sample(1000, 1000, t0 + i * 5000, { name: 'small', ms: 100 });
+    for (let i = 60; i < 69; i++) log.sample(3000, 1000, t0 + i * 5000, { name: 'large', ms: 2500 });
+    log.sample(2000, 1000, t0 + 69 * 5000, null);
+    log.sample(3, 1000, t0 + hour, null);
+    expect(lines.at(-1)).toContain('whole hour 70 freezes, 89.0 s, 28.5 s in the longest named step of each: large 9x 22.5 s, small 60x 6.0 s;');
+
+    // The next hour starts from zero.
+    for (let i = 0; i < 61; i++) log.sample(1000, 1000, t0 + hour + i * 5000, null);
+    log.sample(3, 1000, t0 + 2 * hour + 5000, null);
+    expect(lines.at(-1)).toContain('whole hour 61 freezes, 61.0 s, 0.0 s in the longest named step of each: none;');
   });
 
   it('timedTick changes nothing about the callback: same return value, same thrown error', () => {

@@ -19,7 +19,7 @@ Of 224 features on the board, 4 are really on by default. 147 say "Nothing plann
 
 1. **One file of ladders.** Every switched-off feature gets an entry: the numbers it must hit for each step, and how long it must hold them. A new switched-off feature without an entry fails the build.
 2. **Real stage.** The stage now comes from what the code actually ships, not from someone's description.
-3. **Better records.** Any feature can write a short record of each decision it made, with the reason and context. Features that already keep good logs just point to them. A feature with no records reads as "no data", never as fine.
+3. **Better records.** Any feature can write a short record of each decision it made, with the reason and context. Features that already keep good logs just point to them. A feature with no records reads as "no data", never as fine. The shared log for these records keeps 16 full files, so that it reaches back about 30 days.
 4. **Something that acts.** When a feature holds its numbers long enough, it gets raised to the review automatically. The review's model then decides:
    - A setting that's easy to reverse on our development agent gets changed through one guarded route, which refuses if the feature is sensitive, or the setting changed since it was read. Every move is recorded and can be undone.
    - A move to everyone stays a reviewed code change. Two independent readings look at the evidence. If they agree, a build session opens to make that change, rather than a ticket joining the queue.

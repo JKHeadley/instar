@@ -16,7 +16,8 @@ import { maybeRotateJsonlSegment } from '../utils/jsonl-rotation.js';
 
 export const FEATURE_EVIDENCE_FILE = 'logs/feature-evidence.jsonl';
 const MAX_ACTIVE_BYTES = 10 * 1024 * 1024;
-const KEEP_SEGMENTS = 8;
+/** A segment fills in about 3 days, and ladder windows reach back 30: 8 segments fell short on 2026-12-23. */
+const KEEP_SEGMENTS = 16;
 const MAX_TEXT = 240;
 const MAX_CONTEXT_KEYS = 16;
 const CONTEXT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;

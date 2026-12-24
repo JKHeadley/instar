@@ -3305,7 +3305,7 @@
       "grandfathered": false,
       "retention": {
         "class": "size-bounded",
-        "note": "Segment rotation at 10 MB, 8 segments kept."
+        "note": "Segment rotation at 10 MB, 16 segments kept."
       }
     },
     {
