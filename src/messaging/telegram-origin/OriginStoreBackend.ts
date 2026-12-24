@@ -1682,14 +1682,25 @@ export class OriginStoreBackend {
     if (!records.length) fail('archive-record-too-large');
     const { archiveId, filename, hash } = this.writeArchiveFile(records.map(record => ({ originId: record.record.originId, json: JSON.stringify(record) })));
     const last = records.at(-1)!.sequence;
+    // No row is taken out before its archived copy was read back from the finished file.
+    const kept = new Map(this.readArchiveRecords({ archive_id: archiveId, filename, digest: hash, count: records.length, first_sequence: records[0].sequence, last_sequence: last })
+      .map(row => [row.origin_id, row.record_json]));
+    for (const record of records) if (kept.get(record.record.originId) !== JSON.stringify(record)) fail('archive-incomplete');
     this.db.transaction(() => {
+      const stubs: DbOrigin[] = [];
       for (const record of records) {
-        const current = this.db.prepare('SELECT archive_id FROM telegram_origins WHERE origin_id=?').get(record.record.originId) as { archive_id: string | null };
+        const current = this.db.prepare('SELECT * FROM telegram_origins WHERE origin_id=?').get(record.record.originId) as DbOrigin;
         if (current.archive_id !== null) fail('archive-race');
+        stubs.push(current);
       }
+      // SQLite merges half-empty pages when a row leaves, never when a row shrinks: emptying
+      // record_json in place left every archived row alone on its own page for good.
+      const remove = this.db.prepare('DELETE FROM telegram_origins WHERE sequence=?');
+      for (const stub of stubs) remove.run(stub.sequence);
+      const insert = this.db.prepare('INSERT INTO telegram_origins(sequence,origin_id,machine_id,created_at,envelope_digest,record_json,archive_id) VALUES (?,?,?,?,?,NULL,?)');
+      for (const stub of stubs) insert.run(stub.sequence, stub.origin_id, stub.machine_id, stub.created_at, stub.envelope_digest, archiveId);
       this.db.prepare('INSERT INTO telegram_origin_archives VALUES (?,?,?,?,?,?,?)').run(archiveId, filename, hash, records.length, records[0].sequence, last, Date.now());
       for (const record of records) {
-        this.db.prepare('UPDATE telegram_origins SET record_json=NULL,archive_id=? WHERE origin_id=?').run(archiveId, record.record.originId);
         // Evidence-only origins have no operation for purgeArchived to follow.
         if (!record.operation) {
           const operationId = (JSON.parse(record.record.envelopeJson) as { operationId?: unknown }).operationId;

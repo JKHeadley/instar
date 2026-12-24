@@ -1,5 +1,5 @@
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
-import { isTelegramInboundStatusNotice } from './userNotices.js';
+import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { timedSync } from '../monitoring/timedSync.js';
 import { resolveAttentionRoutingMode } from './attentionRoutingMode.js';
@@ -7197,7 +7197,16 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     // Handle text messages
-    if (!msg.text) return;
+    if (!msg.text) {
+      // An audio file or video: nobody here can open it, so the sender is told.
+      const kind = unreadableKind(msg);
+      if (kind) {
+        console.warn(`[telegram] message ${msg.message_id} not read: ${kind}`);
+        await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, UNREADABLE_KIND_NOTICES[kind]))
+          .catch((err: unknown) => { console.warn(`[telegram] notice for message ${msg.message_id} not sent: ${err instanceof Error ? err.message : String(err)}`); });
+      }
+      return;
+    }
 
     // native-conversation-base §3c item 1: a path tag a person typed is inert from here on —
     // before the text is forwarded, queued or logged. Commands are unaffected.

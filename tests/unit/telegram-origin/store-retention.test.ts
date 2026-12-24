@@ -82,6 +82,46 @@ describe('archive walks a cursor', () => {
     expect((await store.getOrigin(evidence.originId))?.record).toEqual(evidence);
   });
 
+  it('gives the pages of archived origins back, so later messages reuse them', async () => {
+    const { store, database } = await open();
+    // About the size of a real message record: one to a page, too small to spill over.
+    const sized = (name: string) => {
+      const { record } = old(name);
+      const envelopeJson = JSON.stringify({ ...JSON.parse(record.envelopeJson), pad: 'x'.repeat(2600) });
+      return { ...record, envelopeJson, envelopeDigest: hash(envelopeJson) };
+    };
+    const pages = () => {
+      const reader = new Database(database, { readonly: true });
+      try {
+        const total = reader.pragma('page_count', { simple: true }) as number;
+        return { total, used: total - (reader.pragma('freelist_count', { simple: true }) as number) };
+      } finally { reader.close(); }
+    };
+    const fill = async (round: string) => { for (let i = 0; i < 200; i++) await store.putEvidence(sized(`${round}-${i}`)); };
+    const empty = pages();
+    await fill('first');
+    const full = pages();
+    expect(full.used - empty.used).toBeGreaterThan(180);
+    expect((await store.archive({ before: Date.now(), limit: 200 })).archived).toBe(200);
+    expect(pages().used - empty.used).toBeLessThan(60);
+    await fill('second');
+    expect(pages().total - full.total).toBeLessThan(60);
+    // Nothing else about an archived origin changes: its text and its place in the order.
+    const first = await store.getOrigin('origin-first-0'), last = await store.getOrigin('origin-first-199');
+    expect(first?.record).toEqual({ ...sized('first-0'), createdAt: first?.record.createdAt });
+    expect(last!.sequence - first!.sequence).toBe(199);
+  }, 60_000);
+
+  it('a failed archive leaves the origin where it was', async () => {
+    const { store, stateDir, archiveDir } = await open();
+    const input = await delivered(store, old('stays'), 9);
+    // A plain file where the archive folder belongs: nothing can be written.
+    fs.mkdirSync(path.join(stateDir, 'state/telegram-origin-archives'), { recursive: true });
+    fs.writeFileSync(archiveDir, '');
+    await expect(store.archive({ before: Date.now(), limit: 100 })).rejects.toThrow();
+    expect((await store.getOrigin(input.record.originId))?.record).toEqual(input.record);
+  });
+
   it('writes no file for a small batch until its oldest row passes the flush line', async () => {
     const { store, archiveDir } = await open();
     await delivered(store, old('quiet', 10 * DAY), 6);

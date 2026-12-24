@@ -94,7 +94,7 @@ import { writeWakeRequestIfSlept } from './agentSleepWake.js';
 import { detectLaunchdSupervised } from './detectLaunchdSupervised.js';
 import { LifelineDriftPromoter, DRIFT_RESTART_PENDING_NOTICE_FILE } from './LifelineDriftPromoter.js';
 import { buildQueuedNotice } from './queuedNotice.js';
-import { INBOUND_RECEIVED_NOTICE } from '../messaging/userNotices.js';
+import { INBOUND_RECEIVED_NOTICE, UNREADABLE_KIND_NOTICES, unreadableKind } from '../messaging/userNotices.js';
 import { buildQueueAcknowledgement, buildQueueDeliveryNotices } from './queueDeliveryNotice.js';
 import {
   LifelineHealthWatchdog,
@@ -1578,7 +1578,18 @@ export class TelegramLifeline {
       return;
     }
 
-    if (!msg.text) return;
+    if (!msg.text) {
+      // A voice message, audio file or video: nobody here can open it, so the sender is told.
+      const kind = unreadableKind(msg);
+      if (kind) {
+        console.warn(`[Lifeline] message ${msg.message_id} not read: ${kind}`);
+        const allowed = this.projectConfig.messaging?.find(item => item.type === 'telegram')?.config?.authorizedUserIds as (number | string)[] | undefined;
+        if (!allowed?.length || allowed.some(id => String(id) === String(msg.from.id))) {
+          await this.sendFixedNotice(msg.message_thread_id ?? 1, UNREADABLE_KIND_NOTICES[kind]);
+        }
+      }
+      return;
+    }
 
     const topicId = msg.message_thread_id ?? 1;
     // native-conversation-base §3c item 1: a path tag a person typed is inert before it is forwarded

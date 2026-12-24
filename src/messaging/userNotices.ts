@@ -141,7 +141,25 @@ export function isTelegramInboundStatusNotice(text: string): boolean {
   return parseTelegramInboundStatusNotice(text) !== null;
 }
 
+/** The kinds of Telegram message that arrive without text and that nobody here can open. */
+const unreadable = (what: string) =>
+  `I can't open the ${what} you just sent, so I don't know what is in it. Please send it to me as text.`;
+export const UNREADABLE_KIND_NOTICES = {
+  voice: unreadable('voice message'),
+  audio: unreadable('audio file'),
+  video: unreadable('video'),
+  video_note: unreadable('video message'),
+} as const;
+
+/** Which of those kinds a Telegram message is, or null. */
+export function unreadableKind(msg: object): keyof typeof UNREADABLE_KIND_NOTICES | null {
+  const fields = msg as Record<string, unknown>;
+  return (Object.keys(UNREADABLE_KIND_NOTICES) as Array<keyof typeof UNREADABLE_KIND_NOTICES>)
+    .find((kind) => !!fields[kind]) ?? null;
+}
+
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
+  ...Object.values(UNREADABLE_KIND_NOTICES),
   SESSION_BACK_NOTICE,
   SESSION_LIMITED_ACCESS_NOTICE,
   INBOUND_RECEIVED_NOTICE,
@@ -168,6 +186,7 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'session-back', render: () => SESSION_BACK_NOTICE },
   { id: 'session-limited-access', render: () => SESSION_LIMITED_ACCESS_NOTICE },
   { id: 'profile-reapply', render: () => PROFILE_REAPPLY_NOTICE },
+  ...Object.entries(UNREADABLE_KIND_NOTICES).map(([kind, text]) => ({ id: `unreadable-kind:${kind}`, render: () => text })),
   { id: 'job-failure:killed', render: () => jobFailureNotice('Health Check', 2, 'Session killed (expired)') },
   { id: 'job-failure:drain', render: () => jobFailureNotice('Health Check', 2, 'drain status unreadable') },
   { id: 'job-failure:unknown', render: () => jobFailureNotice('Health Check', 3, 'command with secret') },
