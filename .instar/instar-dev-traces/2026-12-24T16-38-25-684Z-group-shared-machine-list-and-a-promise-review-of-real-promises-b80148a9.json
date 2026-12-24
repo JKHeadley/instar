@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-shared-machine-list-and-a-promise-review-of-real-promises",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T16:38:25.684Z",
+  "artifactPath": "upgrades/side-effects/group-shared-machine-list-and-a-promise-review-of-real-promises.md",
+  "artifactSha256": "43ad10bfb4c578499bd81349337ce3d18be329e3cee3782d346620c570685481",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/HttpLeaseTransport.ts",
+    "src/core/MachineIdentity.ts",
+    "src/monitoring/PromiseReview.ts",
+    "src/scaffold/templates/jobs/instar/promise-review.md",
+    "src/server/machineRoutes.ts",
+    "tests/integration/mesh-endpoint-propagation.test.ts",
+    "tests/unit/HttpLeaseTransport-mesh.test.ts",
+    "tests/unit/PromiseReview.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About sixty lines in five runtime files: a list in a message that is sent anyway, a receiver that only adds, and one condition in the choice of due promises. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/shared-machine-list-and-a-promise-review-of-real-promises.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shared-machine-list-and-a-promise-review-of-real-promises.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "962b05eb2bff7dba5bf0563bf9e998f883c536fb2bec7023db2aa0a0b510b651",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T16:38:26.144Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
