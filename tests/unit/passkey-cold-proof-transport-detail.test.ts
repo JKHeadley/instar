@@ -95,6 +95,20 @@ describe('a transport failure names the driver code and the stage, never the raw
     expect(r).not.toHaveProperty('transportStage');
   });
 
+  // The clean-up after the proof: the same fixed codes, so a miss there says which browser call failed.
+  it.each([
+    ['removeCredential', 0, 'cdp-timeout:WebAuthn.removeCredential', 'remove:Error:cdp-timeout:WebAuthn.removeCredential', { credentialRemoved: false, signedOut: true }],
+    ['navigateTo', 1, 'browser-navigation-timeout', 'signout:Error:browser-navigation-timeout', { credentialRemoved: true, signedOut: false }],
+    ['clearBrowsingData', 1, 'cdp-timeout:Network.clearBrowserCache', 'signout:Error:cdp-timeout:Network.clearBrowserCache', { credentialRemoved: true, signedOut: false }],
+    ['clearBrowsingData', 1, 'https://evil.example/?k=pk-SECRET-KEY', 'signout:Error:unlisted', { credentialRemoved: true, signedOut: false }],
+  ] as const)('clean-up: %s failing after %i good calls with %s is recorded as %s', async (failOn, goodCalls, text, error, done) => {
+    const b = browserThrowing(failOn, new Error(text));
+    for (let i = 0; i < goodCalls; i++) vi.mocked(b[failOn]).mockResolvedValueOnce(undefined);
+    const r = await runPasskeyColdProof({ openBrowser: () => b }, INPUT);
+    expect(r.teardown).toEqual({ ...done, error });
+    expect(r.reason).not.toMatch(/^transport:/);
+  });
+
   it('transportDetailOf: whole-text match only', () => {
     expect(transportDetailOf(new Error('cdp-closed'))).toBe('cdp-closed');
     expect(transportDetailOf(new Error(' cdp-closed'))).toBe('unlisted');

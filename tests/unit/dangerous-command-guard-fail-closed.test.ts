@@ -53,6 +53,7 @@ function renderInitGuard(): string {
 // The current folder: the installed copies' anchor check allows a scratch subfolder delete, never this.
 const RF = 'rm -r' + 'f .';
 const RH = 'git reset --ha' + 'rd';
+const KEY_READ = '$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)';
 const GREEN = '[{"name":"unit","state":"SUCCESS"},{"name":"e2e","state":"SKIPPED"}]';
 const RED = '[{"name":"unit","state":"FAILURE"}]';
 
@@ -436,6 +437,14 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a date substitution in echo beside a separate gh view', 'echo "$(date) done"; gh pr view 12 -R o/r', G, 0],
     ['a literal gh pr list captured in a variable', 'x=$(gh pr list -R o/r --json number); echo "$x"', G, 0],
     ['a literal gh pr checks followed by a separate backquoted clock', 'gh pr checks 12 -R o/r; echo `date`', G, 0],
+    // The key read from CLAUDE.md is one fixed text, so it hides nothing; any other text in its place is still refused.
+    ['a note naming gh beside the fixed key read', `export AUTH="${KEY_READ}"; echo "read it with gh, then merge" > note.txt`, G, 0],
+    ['a note naming gh beside the fixed key read with its fallback', `AUTH="\${INSTAR_AUTH_TOKEN:-${KEY_READ}}"; echo "see gh" > note.txt`, G, 0],
+    ['the fixed key read before a merge', `export AUTH="${KEY_READ}"; gh pr merge 12 -R o/r --squash`, G, 2],
+    ['the fixed key read as an argument of gh', `gh pr ${KEY_READ} 12 -R o/r --admin merge`, G, 2],
+    ['the fixed key read beside another substitution', `AUTH="${KEY_READ}"; gh pr $(cat next-action) 12 -R o/r`, G, 2],
+    ['a read of another secret', `AUTH="${KEY_READ.replace('authToken', 'other')}"; echo "see gh" > note.txt`, G, 2],
+    ['a key read with one more command inside', `AUTH="${KEY_READ.replace(/\)$/, '; cat next-action)')}"; echo "see gh" > note.txt`, G, 2],
     // Not clearly a literal read: refused as before.
     ['a list asking for mergedAt inside a substitution', 'x=$(gh pr list -R o/r --json mergedAt); echo "$x"', G, 2],
     // A stale record can name merge where a read was expected, so an action from a record is refused in every form.

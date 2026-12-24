@@ -23741,6 +23741,9 @@ def excise_heredocs(text):
 # in it is followed by a literal pr list, pr view or pr checks with plain unquoted arguments up to the end of that
 # command. Anything else is refused: an action or argument filled in at run time could turn out to be a merge.
 GH_READ = re.compile(r'[ \\t]+pr[ \\t]+(?:list|view|checks)(?=[ \\t;|&)\\n]|\\Z)[A-Za-z0-9_./,:= \\t-]*(?=[;|&)\\n]|\\Z)')
+# 24 Dec 2026: the key read that CLAUDE.md gives every session prints one key and never a command. This exact text, and no
+# other substitution, is read as a plain word, so a note naming gh in the same command is not refused for it.
+sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)', 'KEY')
 if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
     if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
         refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')

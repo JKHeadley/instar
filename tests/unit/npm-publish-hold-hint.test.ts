@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const code = 'npm error code E403';
 const suspension = 'npm error 403 403 Forbidden - PUT https://registry.npmjs.org/instar - Your account has been temporarily suspended due to a recent security-sensitive action.';
@@ -28,12 +29,12 @@ it.each([
   const bin = mkdtempSync(join(tmpdir(), 'npm-publish-hold-test-'));
   try {
     const calls = join(bin, 'calls');
-    writeFileSync(join(bin, 'npm'), [
+    writeStandInScript(join(bin, 'npm'), [
       '#!/bin/bash',
       'printf "%s\\n" "$*" >> "$FAKE_NPM_CALLS"',
       'printf "%s\\n" "$FAKE_NPM_OUTPUT" >&2',
       'exit "$FAKE_NPM_STATUS"',
-    ].join('\n'), { mode: 0o700 });
+    ].join('\n'));
 
     const result = spawnSync('bash', ['scripts/publish-npm-release.sh'], {
       encoding: 'utf8',

@@ -85,7 +85,7 @@ export interface PasskeyColdProofResult {
   /** The passkey prompt itself reported the key throttled (§4 throttle safety: the caller pauses). */
   throttled: boolean;
   steps: PasskeyColdProofStep[];
-  /** Teardown honesty: whether the credential was removed and the profile signed out. */
+  /** Teardown honesty: whether the credential was removed and the profile signed out; `error` names the step, the error class and transportDetailOf's fixed text. */
   teardown: { credentialRemoved: boolean; signedOut: boolean; error?: string };
   /**
    * On a transport failure only: the browser driver's own fixed error code when the error message is
@@ -236,9 +236,9 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
       try {
         if (credentialAdded) { await browser.removeCredential(); teardown.credentialRemoved = true; }
         else teardown.credentialRemoved = true;
-      } catch (err) { teardown.error = `remove:${err instanceof Error ? err.name || 'Error' : 'error'}`; }
+      } catch (err) { teardown.error = `remove:${err instanceof Error ? err.name || 'Error' : 'error'}:${transportDetailOf(err)}`; }
       try { await browser.navigateTo(input.signOutUrl); await browser.clearBrowsingData(); teardown.signedOut = true; }
-      catch (err) { teardown.error = `${teardown.error ? `${teardown.error};` : ''}signout:${err instanceof Error ? err.name || 'Error' : 'error'}`; }
+      catch (err) { teardown.error = `${teardown.error ? `${teardown.error};` : ''}signout:${err instanceof Error ? err.name || 'Error' : 'error'}:${transportDetailOf(err)}`; }
       try { await browser.close(); } catch { /* @silent-fallback-ok — close is best-effort after teardown; the seat lease release is the caller's */ }
     }
   }
