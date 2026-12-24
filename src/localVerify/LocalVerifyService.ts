@@ -12446,7 +12446,8 @@ export class LocalVerifyService {
         // category says the read itself failed: a transient HTTP status, a named network code, or an
         // unclassified read error. A definite answer (403 and other 4xx) or a missing category is
         // never re-offered, as on main.
-        const scriptRead = outcome === 'refused:contexts-unverifiable' || outcome === 'error:pr-unreadable' || outcome === 'refused:verify-record-unmeasurable';
+        const scriptRead = outcome === 'refused:contexts-unverifiable' || outcome === 'error:pr-unreadable' || outcome === 'refused:verify-record-unmeasurable'
+          || outcome === 'refused:stack-protection';
         const failedReadCategory = safeDetail !== undefined && (safeDetail === 'unclassified-read-error'
           || /^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
           || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail));

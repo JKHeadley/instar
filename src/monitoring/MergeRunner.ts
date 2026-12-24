@@ -635,7 +635,8 @@ const FAILED_READ_REASONS: ReadonlySet<string> = new Set(['server-unreachable', 
 
 /**
  * Keep only a fixed category from a failed-read result (contexts-unverifiable, the opening PR
- * read's pr-unreadable, or an unmeasurable verify record whose EVERY reason is a failed read);
+ * read's pr-unreadable, an unmeasurable verify record whose EVERY reason is a failed read, or a
+ * stack-protection refusal whose detail is a failed gh call);
  * discard raw detail. All are written before any merge call is sent. Any other or missing
  * reason yields null, so that refusal stays definite.
  */
@@ -653,6 +654,10 @@ export function parseResultDetail(stdout: string): string | null {
         // Each reason on its own: one definite answer (a 403) wins over any passing failure, in any order.
         const details = problems.map(classifyReadFailureDetail);
         return details.find((d) => !isTransientReadDetail(d ?? undefined)) ?? details[0] ?? null;
+      }
+      // Its other reasons (the head or a dependent changed, a malformed list) are definite answers.
+      if (parsed.result === 'refused:stack-protection') {
+        return typeof parsed.detail === 'string' && /^gh \S.* exited /.test(parsed.detail) ? classifyReadFailureDetail(parsed.detail) : null;
       }
       return parsed.result === 'refused:contexts-unverifiable' || parsed.result === 'error:pr-unreadable'
         ? classifyReadFailureDetail(parsed.detail)

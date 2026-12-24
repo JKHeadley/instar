@@ -156,7 +156,7 @@ describe('HandoffReadRetryStore (bounded, coalesced, expiring)', () => {
 
   it('the retryable set is exactly the transient reads before any merge call', () => {
     expect([...RETRYABLE_HANDOFF_READ_REASONS].sort()).toEqual(['current-base-main-unreadable', 'current-base-pins-changed', 'current-base-pr-unreadable', 'error:counterpart-unreadable', 'error:pr-unreadable',
-      'handoff-held:settings-unreadable', 'handoff-read-failed', 'refused:contexts-unverifiable', 'refused:verify-record-unmeasurable']);
+      'handoff-held:settings-unreadable', 'handoff-read-failed', 'refused:contexts-unverifiable', 'refused:stack-protection', 'refused:verify-record-unmeasurable']);
     // A missing counterpart line is a definite refusal: only its failed read is retried.
     expect(RETRYABLE_HANDOFF_READ_REASONS.has('refused:constitution-counterpart')).toBe(false);
     // Never retryable: anything after a merge call was sent (unconfirmed, confirmation unreadable),
@@ -275,7 +275,7 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
   });
 
   it.each([['http-status:403'], ['http-status:404'], [undefined]])('a merge-script read failure with category %s (a definite answer, or none) is never re-offered, as on main', async (detail) => {
-    for (const reason of ['refused:contexts-unverifiable', 'error:pr-unreadable', 'refused:verify-record-unmeasurable']) {
+    for (const reason of ['refused:contexts-unverifiable', 'error:pr-unreadable', 'refused:verify-record-unmeasurable', 'refused:stack-protection']) {
       const s = setup();
       const calls = scripted(s, [{ acted: false, reason, ...(detail ? { detail } : {}) }, { acted: true, reason: 'merged' }]);
       await s.greenOnCurrentMain();
@@ -294,6 +294,17 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     await s.reconciled();
     expect(calls).toHaveLength(2);
     expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:verify-record-unmeasurable', 'merged']);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('#5071 replay (24 Dec): GitHub did not answer which pull requests build on the branch, and the re-offer merges without a new run', async () => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: false, reason: 'refused:stack-protection', detail: 'unclassified-read-error' }, { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.advance(SEC);
+    await s.reconciled();
+    expect(calls).toHaveLength(2);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:stack-protection', 'merged']);
     expect(s.spawned).toHaveLength(1);
   });
 

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-unanswered-landing-question",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T17:00:21.585Z",
+  "artifactPath": "upgrades/side-effects/group-unanswered-landing-question.md",
+  "artifactSha256": "a7ec535777e7fea1f111a0b503a76f6f4336fe1280bb4adf7958edd4994fe23f",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/merge-runner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more name in the existing list of failed reads that are offered again. What may land and what is refused stays unchanged.",
+  "eli16Path": "upgrades/side-effects/landing-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unanswered-landing-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2419815c02f84ed3607db3d701d504ea5c92503d11c135ec4af20b000ea70fb3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T17:00:21.866Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a refusal caused by a failed GitHub call joins the existing retry list within the existing budget of three re-offers per head, shared with every other failed read",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with a failed read and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  }
+}
