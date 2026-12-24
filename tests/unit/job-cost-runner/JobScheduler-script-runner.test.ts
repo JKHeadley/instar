@@ -561,21 +561,24 @@ describe('rollback projection (§8.4)', () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, { developmentAgent: true });
     scheduler = s;
-    // No saved disabledSlugs: the shipped default list still excludes health-check.
+    // No saved disabledSlugs: the shipped default list applies.
     await s.prepareSupervisionCensus('health-check');
-    expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
+    expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
     await s.prepareSupervisionCensus('feedback-factory-process');
-    expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+    expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(true);
     await s.prepareSupervisionCensus('llm-decision-grading');
     expect(s.scriptRunnersActiveFor('llm-decision-grading')).toBe(true);
     await s.prepareSupervisionCensus('correction-class-review-backstop');
     expect(s.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { enabled: true, disabledSlugs: [] } } });
     // Later waves stay code-gated even when config lists nothing.
-    await s.prepareSupervisionCensus('feedback-factory-process');
-    expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+    await s.prepareSupervisionCensus('feedback-factory-triage');
+    expect(s.scriptRunnersActiveFor('feedback-factory-triage')).toBe(false);
     await s.prepareSupervisionCensus('correction-class-review-backstop');
     expect(s.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
+    // Listing the feedback drain keeps its session.
+    setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: ['feedback-factory-process'] } } });
+    expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
   });
 
   // CMT-1586 (fb-13940f65-ead): health-check makes no model call as a script
@@ -585,8 +588,7 @@ describe('rollback projection (§8.4)', () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, { developmentAgent: true });
     scheduler = s;
-    const withoutHealthCheck = SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS.filter(slug => slug !== 'health-check');
-    setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: withoutHealthCheck } } });
+    setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: [...SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS] } } });
     await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
     // Other first-wave slugs the operator removed alongside stay on sessions.
@@ -601,13 +603,15 @@ describe('rollback projection (§8.4)', () => {
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
   });
 
-  it('on fleet agents (no development-agent flag) the shipped exclusions keep health-check on its session (F6)', async () => {
+  it('on fleet agents (no development-agent flag) health-check runs as its script by default (CMT-3500)', async () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, {});
     scheduler = s;
     await s.prepareSupervisionCensus('health-check');
+    expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
+    // Listing it keeps the session.
+    setCfg({ jobs: { scriptRunners: { disabledSlugs: ['health-check'] } } });
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
-    // Runners are on for the fleet: an operator who stops excluding it gets the script.
     setCfg({ jobs: { scriptRunners: { disabledSlugs: [] } } });
     await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(true);

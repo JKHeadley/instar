@@ -6,8 +6,13 @@
  * but not the other — exactly the bug this system prevents.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { getInitDefaults, getMigrationDefaults, applyDefaults } from '../../src/config/ConfigDefaults.js';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('ConfigDefaults', () => {
   describe('getInitDefaults', () => {
@@ -38,11 +43,31 @@ describe('ConfigDefaults', () => {
       const initial = (getInitDefaults('managed-project').jobs as any).scriptRunners.disabledSlugs as string[];
       expect(initial).not.toContain('llm-decision-grading');
       expect(initial).toContain('correction-class-review-backstop');
-      expect(initial).toContain('health-check');
-      expect(initial).toContain('feedback-factory-process');
+      expect(initial).not.toContain('health-check');
+      expect(initial).not.toContain('feedback-factory-process');
       const existing: any = { jobs: { scriptRunners: { disabledSlugs: ['custom-job'] } } };
       applyDefaults(existing, getMigrationDefaults('managed-project'));
       expect(existing.jobs.scriptRunners.disabledSlugs).toEqual(['custom-job']);
+    });
+
+    it('an update takes health-check and the feedback drain out of the saved list once, and keeps the rest and a later choice', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-check-script-'));
+      try {
+        const stateDir = path.join(dir, '.instar');
+        const file = path.join(stateDir, 'config.json');
+        fs.mkdirSync(stateDir);
+        const update = (disabledSlugs: string[], base: Record<string, unknown> = {}) => {
+          fs.writeFileSync(file, JSON.stringify({ ...base, projectName: 'a', jobs: { scriptRunners: { disabledSlugs } } }));
+          const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir, port: 4042, hasTelegram: false, projectName: 'a' });
+          (migrator as any).migrateConfig({ upgraded: [], skipped: [], errors: [] });
+          return JSON.parse(fs.readFileSync(file, 'utf-8'));
+        };
+        const after = update(['feedback-factory-process', 'health-check', 'custom-job']);
+        expect(after.jobs.scriptRunners.disabledSlugs).toEqual(['custom-job']);
+        expect(update(['health-check'], after).jobs.scriptRunners.disabledSlugs).toEqual(['health-check']);
+      } finally {
+        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/ConfigDefaults.test.ts' });
+      }
     });
 
     it('ships the pre-admission carrier dark and backfills it without clobbering overrides', () => {

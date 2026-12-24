@@ -665,6 +665,8 @@ export interface PeerHealth {
   /** Last peer/coordinator version pair recorded as mismatched; audit dedupe only. */
   skewKey?: string | null;
   openUntil: number | null;
+  /** The breaker opened because the peer did not answer: its first status answer closes it. */
+  openUnreachable?: boolean;
   status: PeerStatus | null;
   statusAt: number;
   /** `status` was read for the lead view while this lead's attempt ran on the peer; dispatch re-reads before offering work. */
@@ -692,7 +694,7 @@ export function noteFailure(h: PeerHealth, now: number): boolean {
  */
 export function peerBreakerNote(machineId: string, why: string, o: { outstanding: boolean; reserved: boolean }): string {
   return `The peer verifier ${machineId} failed ${PEER_LIMITS.breakerFailures} times in a row (last: ${why}). `
-    + `It is offered no new verify for the next ${Math.round(PEER_LIMITS.breakerOpenMs / 60_000)} minutes.`
+    + `It is offered no new verify for up to ${Math.round(PEER_LIMITS.breakerOpenMs / 60_000)} minutes.`
     + (o.outstanding ? ' An outstanding attempt is still assigned to this peer.' : '')
     + (o.reserved ? ' Changes reserved for this peer wait while that reservation applies.'
       : ' New work follows normal placement rules.');

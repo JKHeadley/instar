@@ -7512,7 +7512,16 @@ export class LocalVerifyService {
         const peer = peers[pi];
         const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
         this.peerHealth.set(peer.machineId, h);
-        if (!peerHealthy(h, now)) continue;
+        if (!peerHealthy(h, now)) {
+          // Paused because it did not answer: asked once per status interval, and its first answer ends the pause.
+          if (!h.openUnreachable || now - h.statusAt < PEER_LIMITS.statusMs) continue;
+          h.statusAt = now;
+          const answer = await client.status(peer).catch(() => null); // @silent-fallback-ok: no answer keeps the pause
+          if (!answer || !h.openUnreachable) continue; // re-read: a failed result check may have opened its own pause meanwhile
+          noteSuccess(h);
+          h.statusAt = 0; // offered work only after the ordinary read below
+          this.audit({ event: 'peer-breaker-closed', peer: peer.machineId, why: 'answered' });
+        }
         if ((peer.slots !== 2 || this.pairs.ordered) && this.queue.some(e => e.remote?.machineId === peer.machineId)) continue;
         if (this.trust().arbitration?.peer === peer.machineId) continue;
         // `statusReadWhileBusy`: a status read for the lead view while our attempt ran there never stands
@@ -8019,6 +8028,7 @@ export class LocalVerifyService {
   private notePeerResultTampered(peer: PeerTarget, h: PeerHealth, why: PeerResultRefusal): void {
     h.consecutiveFailures = 0;
     h.openUntil = this.now() + PEER_LIMITS.breakerOpenMs;
+    h.openUnreachable = false;
     this.peerHealth.set(peer.machineId, h);
     this.audit({ event: 'peer-breaker-open', peer: peer.machineId, why: `unverified:${why}`, untilMs: h.openUntil });
     this.peerResultTampered.add(peer.machineId);
@@ -8061,6 +8071,7 @@ export class LocalVerifyService {
 
   private peerFailure(peer: PeerTarget, h: PeerHealth, why: string): void {
     if (noteFailure(h, this.now())) {
+      h.openUnreachable = why.includes('unreachable');
       this.audit({ event: 'peer-breaker-open', peer: peer.machineId, why, untilMs: h.openUntil });
       this.seams.signal?.(`local-verify:peer-breaker:${peer.machineId}`, {
         peer: peer.machineId, why, until: h.openUntil ? new Date(h.openUntil).toISOString() : null,

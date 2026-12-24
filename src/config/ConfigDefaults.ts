@@ -22,7 +22,7 @@ export const SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS = [
   'benchmark-divergence-analysis', 'commitment-checkin-reminder',
   'correction-class-review-backstop',
   'doorway-scan', 'feedback-factory-action-list', 'feedback-factory-execute',
-  'feedback-factory-process', 'feedback-factory-triage', 'health-check',
+  'feedback-factory-triage',
   'mentor-onboarding', 'release-readiness-check',
   'review-canary-battery', 'routing-price-refresh',
   'routing-price-web-verify', 'stall-matrix-live-check',
@@ -2439,8 +2439,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   jobs: {
     scriptRunners: {
       enabled: true,
-      // §11 first wave: only deterministic llm-decision-grading runs as a
-      // script initially. Correction-class backfill can invoke an LLM. The
+      // §11: llm-decision-grading, health-check and feedback-factory-process
+      // run as scripts. Correction-class backfill can invoke an LLM. The
       // supervisor is installed but code-gated inactive until its model call
       // has benchmark and decision-quality audit coverage. Later waves
       // need an explicit idempotent migration; add-missing defaults alone

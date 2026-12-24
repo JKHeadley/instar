@@ -1,5 +1,5 @@
 /** Production-shaped scheduler → AgentServer wiring for the job-cost read surfaces. */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,9 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { installBuiltinJobs } from '../../src/scheduler/InstallBuiltinJobs.js';
 import { createMockSessionManager } from '../helpers/setup.js';
+import { JobAnomalyEpisodeStore } from '../../src/scheduler/JobAnomalyEpisodeStore.js';
+import { JobAnomalyNarrator } from '../../src/scheduler/JobAnomalyNarrator.js';
+import { JobAnomalyPusher, type AttentionRaise } from '../../src/scheduler/JobAnomalyPusher.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
@@ -81,13 +84,20 @@ describe('job-cost production lifecycle', () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-job-script-e2e-'));
     const stateDir = path.join(projectDir, '.instar');
     fs.mkdirSync(stateDir, { recursive: true });
+    let sick = false;
     const endpoint = http.createServer((req, res) => {
       if (req.url === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         // The authenticated branch: the health-check script refuses an answer without `sessions`.
         res.end(JSON.stringify(req.headers.authorization === `Bearer ${token}`
-          ? { status: 'ok', sessions: { current: 1, max: 5 }, degradations: 0 }
+          ? { status: sick ? 'degraded' : 'ok', sessions: { current: 1, max: 5 }, degradations: 0,
+            ...(sick ? { llmReliability: { status: 'unavailable', reason: 'no model answers' } } : {}) }
           : { status: 'ok' }));
+        return;
+      }
+      if (req.url === '/feedback-factory/drain/status') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ posture: { state: 'dark', reason: 'intentionally-fleet-dark' } }));
         return;
       }
       if (req.url !== '/decision-quality/grade-pass' || req.headers.authorization !== `Bearer ${token}`) {
@@ -132,12 +142,37 @@ describe('job-cost production lifecycle', () => {
       expect(await scriptScheduler.triggerJob('script-job-supervisor', 'fleet-e2e')).toBe('skipped');
       expect(sessions._spawnCount).toBe(0);
       expect(scriptScheduler.getRunHistory().query({ slug: 'script-job-supervisor', limit: 1 }).runs).toEqual([]);
-      // Fleet (no development-agent flag, F6): script runners are on by default. The shipped
-      // first-wave exclusions keep health-check on its session; llm-decision-grading runs as a script.
+      // Fleet (no development-agent flag, F6): script runners are on by default, and
+      // health-check (CMT-3500) and llm-decision-grading run as scripts.
       scriptScheduler.setConfigReader(() => ({}));
       await scriptScheduler.prepareSupervisionCensus('health-check');
-      expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(false);
+      expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(true);
       expect(scriptScheduler.scriptRunnersActiveFor('llm-decision-grading')).toBe(true);
+      // A server with a real problem reaches the person from there, without a session.
+      const raised: AttentionRaise[] = [];
+      const pusher = new JobAnomalyPusher({
+        store: new JobAnomalyEpisodeStore({ filePath: JobAnomalyEpisodeStore.defaultPath(stateDir) }),
+        narrator: new JobAnomalyNarrator({ intelligence: null }),
+        machineId: 'local', raiseAttention: (item) => { raised.push(item); }, clearAttention: () => {},
+        sendAutomationReply: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+        sendDeterministicTopic: async () => ({ messageId: 1 }), ensureJobTopic: async () => 1,
+      });
+      let reported: Promise<unknown> | undefined;
+      scriptScheduler.addScriptRunObserver({ onScriptRunCompleted: (ctx) => (reported ??= pusher.onScriptRunCompleted(ctx)) });
+      sick = true;
+      expect(await scriptScheduler.triggerJob('health-check', 'fleet-sick')).toBe('triggered');
+      await vi.waitFor(() => expect(reported).toBeDefined(), { timeout: 10_000, interval: 20 });
+      await reported;
+      await vi.waitFor(() => expect(state.getJobState('health-check')?.lastResult).toBe('success'), { timeout: 10_000, interval: 20 });
+      expect(raised.map((item) => item.conditionKey).join(' ')).toContain('llm-unreliable');
+      expect(sessions._spawnCount).toBe(0);
+      sick = false;
+      // Where the feedback drain is dark its job ends as skipped, without a session.
+      await scriptScheduler.prepareSupervisionCensus('feedback-factory-process');
+      expect(await scriptScheduler.triggerJob('feedback-factory-process', 'fleet-dark')).toBe('triggered');
+      await vi.waitFor(() => expect(scriptScheduler!.getRunHistory().query({ slug: 'feedback-factory-process', limit: 1 }).runs[0])
+        .toMatchObject({ runner: 'script', result: 'skipped' }), { timeout: 10_000, interval: 20 });
+      expect(sessions._spawnCount).toBe(0);
       // The fleet rollback switch still turns every runner off.
       scriptScheduler.setConfigReader(() => ({ jobs: { scriptRunners: { enabled: false, disabledSlugs: [] } } }));
       expect(scriptScheduler.scriptRunnersActiveFor('llm-decision-grading')).toBe(false);
@@ -146,7 +181,7 @@ describe('job-cost production lifecycle', () => {
       await scriptScheduler.prepareSupervisionCensus('correction-class-review-backstop');
       expect(scriptScheduler.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
       await scriptScheduler.prepareSupervisionCensus('feedback-factory-process');
-      expect(scriptScheduler.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+      expect(scriptScheduler.scriptRunnersActiveFor('feedback-factory-process')).toBe(true);
       await scriptScheduler.prepareSupervisionCensus('script-job-supervisor');
       expect(scriptScheduler.scriptRunnersActiveFor('script-job-supervisor')).toBe(false);
       await scriptScheduler.prepareSupervisionCensus('llm-decision-grading');
