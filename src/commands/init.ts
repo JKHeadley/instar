@@ -3586,7 +3586,7 @@ When the overdue list is EMPTY, close that row instead: curl -s -X POST -H "Auth
 
 If no overdue or stale items, exit silently (after the clear above).`,
       },
-      tags: ['cat:learning', 'role:worker', 'exec:prompt', 'pair:commitment-detection'],
+      tags: ['cat:learning', 'role:worker', 'exec:prompt'],
     },
     {
       slug: 'project-map-refresh',
@@ -3857,22 +3857,6 @@ If everything is coherent and no reflection is needed, exit silently. Only repor
         contextFiles: ['MEMORY.md', '.instar/context/development.md'],
       },
       tags: ['cat:learning', 'role:worker', 'exec:prompt', 'pair:evolution-proposal-evaluate'],
-    },
-    {
-      slug: 'commitment-detection',
-      name: 'Commitment Detection',
-      description: 'Scan recent messages for promises and commitments, register them as evolution actions. Replaces CommitmentSentinel server process.',
-      schedule: '*/5 * * * *',
-      priority: 'high',
-      expectedDurationMinutes: 1,
-      model: 'haiku',
-      enabled: true,
-      gate: `curl -sf http://localhost:\${INSTAR_PORT:-${port}}/health >/dev/null 2>&1`,
-      execute: {
-        type: 'prompt',
-        value: `Scan recent messages for commitments and promises.\n\nAUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"\n\n1. Read your bookmark: cat .instar/state/commitment-detection-bookmark.json 2>/dev/null || echo '{"lastProcessedId": 0}'\n2. Fetch new messages since bookmark from Telegram message log: tail -100 .instar/telegram-messages.jsonl\n3. For each new message, check: does it contain a commitment, promise, or action item? Look for patterns like 'I will', 'let me', 'I\\'ll build', 'we should', 'TODO', 'action item', deadlines, etc.\n4. For each detected commitment, register it with EXACTLY ONE follow-through choice: resolve a stated deadline to ISO \`dueBy\`; if the message has no concrete deadline, omit \`dueBy\` and send \`"followThroughOptOutReason":"Source message contained no concrete due time; retained for explicit review."\`. Example: curl -s -X POST http://localhost:\${INSTAR_PORT:-${port}}/evolution/actions -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' -d '{"title":"...","source":{"platform":"commitment-detection"},"description":"...","dueBy":"2026-03-01T00:00:00Z"}'\n5. Update bookmark with the last processed message ID.\n\nOnly process NEW messages since last bookmark. Exit silently if no new commitments found.`,
-      },
-      tags: ['cat:evolution', 'role:worker', 'exec:prompt', 'pair:evolution-overdue-check'],
     },
     {
       slug: 'attribution-review',

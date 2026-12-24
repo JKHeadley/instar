@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-old-commitment-detector-no-longer-ships",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T20:50:03.493Z",
+  "artifactPath": "upgrades/side-effects/group-old-commitment-detector-no-longer-ships.md",
+  "artifactSha256": "486ea4eeeba56c8697abd0a75ad30ea0fb43c12cf7495d53426d788e5330c6f1",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/scaffold/templates/jobs/instar/commitment-detection.md",
+    "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+    "src/scheduler/InstallBuiltinJobs.ts",
+    "src/scheduler/JobLoader.ts",
+    "tests/e2e/job-cost-lifecycle.test.ts",
+    "tests/fixtures/migration-agents/customized/shape.json",
+    "tests/fixtures/removed-default-jobs/commitment-detection.json",
+    "tests/integration/fresh-install.test.ts",
+    "tests/unit/PostUpdateMigrator-autoMigrate.test.ts",
+    "tests/unit/followthrough-enrollment-guidance.test.ts",
+    "tests/unit/scheduler/job-mcp-access.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Removes one shipped job; the installer only ever touches texts we shipped, recognised by checksum; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/old-commitment-detector-no-longer-ships.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-commitment-detector-no-longer-ships.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c4130466d3ee99c9518cfcfdb977c4215fa7e719993979b96925e1edfd4f3d49",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T20:50:04.102Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "this removes a repeating action; the removal itself runs once per update and finds nothing the second time"
+  }
+}

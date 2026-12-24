@@ -27,9 +27,13 @@
  *     is removed; the per-slug schedule manifest is moved to retired-defaults
  *     (Phase 4-Dashboard surface) and its `enabled` flipped to false.
  *
+ *   - A default in REMOVED_DEFAULT_TEXTS is also taken out of `.instar/jobs.json`, and switched
+ *     off where our own text was saved as a user job. Changed instructions are left alone.
+ *
  * Spec: docs/specs/INSTAR-JOBS-AS-AGENTMD-SPEC.md §Concrete Paths + §PostUpdateMigrator.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -133,6 +137,46 @@ function installBuiltinScripts(templatesDir: string, installedDir: string, repor
     }
   }
   return shipped;
+}
+
+/**
+ * Every text we ever shipped for a default that no longer ships (SHA-256, see isOurRemovedText).
+ * Needed because a jobs.json entry whose slug is not shipped counts as the user's own job:
+ * jobsMigrate would copy it to `user/` and switch it on.
+ */
+const REMOVED_DEFAULT_TEXTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'commitment-detection': new Set([
+    'f4db9481d6d27702ff847a6dbd7b504fe8bec10c70c6b3f7b712bd1671f649c0',
+    '67401200cf16d03cf2111a508159d0f8fe219e0b825d60aaa192f5cff5c5bcee',
+    '05a4579d1da745ce27a174e1af91d29fe33e581d8515c4066fd05d798de8236f',
+    'c19876e732f142a70023f7f1da3080c22ba8d15120ea35cb748e2a14c60a5c43',
+    'b264d3a5826326fa149f695e06794f032afc8d3e78a21c9703addac6e8010846',
+    'de055fab31cfb172a69a7af571d00d0bd88ec5cc79f638e6cbcc50efd6c08276',
+    '17b98be7f02a22f5d147a258358c5aaa3ef2240244564843bc59d6a6681a5b57',
+  ]),
+};
+
+/** True when `text` is one of our shipped texts for this slug. Only the agent's port may differ. */
+function isOurRemovedText(slug: string, text: unknown): boolean {
+  if (typeof text !== 'string' || !Object.hasOwn(REMOVED_DEFAULT_TEXTS, slug)) return false;
+  const plain = text.replace(/\r\n/g, '\n').replace(/(:-|localhost:)\d+(?=[}/])/g, '$1PORT').trim();
+  return REMOVED_DEFAULT_TEXTS[slug].has(crypto.createHash('sha256').update(plain).digest('hex'));
+}
+
+/** Takes our own unchanged text of a removed default out of the legacy jobs.json. */
+function dropRemovedDefaultsFromJobsJson(agentStateDir: string, report: InstallReport): void {
+  const jobsPath = path.join(agentStateDir, 'jobs.json');
+  if (!fs.existsSync(jobsPath)) return;
+  try {
+    const jobs = JSON.parse(fs.readFileSync(jobsPath, 'utf-8')) as unknown;
+    if (!Array.isArray(jobs)) return;
+    const kept = jobs.filter((job) => !(job?.execute?.type === 'prompt' && isOurRemovedText(job.slug, job.execute.value)));
+    if (kept.length === jobs.length) return;
+    SafeFsExecutor.atomicWriteJsonSync(jobsPath, kept, { operation: 'installBuiltinJobs drop removed default' });
+    for (const job of jobs) if (!kept.includes(job) && !report.retired.includes(job.slug)) report.retired.push(job.slug);
+  } catch (err) {
+    report.errors.push({ reason: `jobs.json not checked for removed defaults: ${err instanceof Error ? err.message : String(err)}` });
+  }
 }
 
 function isValidCron(expr: string): boolean {
@@ -419,6 +463,11 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
         if (fs.existsSync(manifestPath)) {
           try {
             const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+            // A job of the same name in user/ is theirs, unless it holds our own text.
+            if (existing.origin === 'user') {
+              const own = fs.readFileSync(path.join(agentStateDir, 'jobs', 'user', f), 'utf-8');
+              if (!isOurRemovedText(slug, own.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''))) continue;
+            }
             existing.enabled = false;
             existing.retiredAt = new Date().toISOString();
             existing.retiredReason = 'instar-default-removed';
@@ -433,6 +482,8 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
       }
     }
   }
+
+  dropRemovedDefaultsFromJobsJson(agentStateDir, report);
 
   // Copy the signed lock-file + public key.
   const lockSrc = path.join(packageRoot, 'dist', 'jobs', 'instar.lock.json');

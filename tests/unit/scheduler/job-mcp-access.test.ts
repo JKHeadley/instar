@@ -285,7 +285,7 @@ describe('shipped utility templates declare mcpAccess: none', () => {
   const REAL_TEMPLATES_DIR = path.join(process.cwd(), 'src', 'scaffold', 'templates', 'jobs', 'instar');
   const EXPECTED_NONE = [
     'health-check',
-    'commitment-detection',
+    'evolution-overdue-check',
     'correction-analyzer',
     'release-readiness-check',
   ];
