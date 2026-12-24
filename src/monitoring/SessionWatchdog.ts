@@ -622,6 +622,19 @@ export function hasTimedSleepDescendant(descendantCommands: readonly string[]): 
   return descendantCommands.some((command) => timedSleepDurationMs(command) !== null);
 }
 
+/**
+ * True for a Python command that waits on purpose: its own text, or the script file it names, calls
+ * sleep. It is the Python form of the shell poll loop above, but its sleep is no child process, so
+ * nothing below it shows the wait. A script that cannot be read is judged as before.
+ */
+export function isSleepingPythonCommand(command: string, cwd: string): boolean {
+  if (!/python/i.test(command)) return false;
+  if (/\bsleep\(/.test(command)) return true;
+  const script = command.split(/\s+/).find((word) => word.endsWith('.py'));
+  if (!script) return false;
+  try { return /\bsleep\(/.test(fs.readFileSync(path.resolve(cwd, script), 'utf8')); } catch { return false; /* @silent-fallback-ok — unreadable: judged as before */ }
+}
+
 export function classifyProtectedWait(
   command: string,
   recentOutput = '',
@@ -1141,7 +1154,8 @@ export class SessionWatchdog extends EventEmitter {
         const seenAt = this.timedSleepSeenAt.get(c.pid);
         const pollLoop = classifyProtectedWait(c.command, '', c.elapsedMs, descendantCommands(children, c.pid), 'unknown',
           seenAt !== undefined ? observedAt - seenAt : undefined);
-        if (pollLoop.protected && pollLoop.reason === 'poll-loop-sleep') {
+        if ((pollLoop.protected && pollLoop.reason === 'poll-loop-sleep')
+          || (c.elapsedMs <= MAX_PROTECTED_WAIT_MS && isSleepingPythonCommand(c.command, this.config.projectDir))) {
           console.log(`[Watchdog] "${tmuxSession}": protected wait (poll-loop-sleep) — refusing to interrupt`);
           continue;
         }

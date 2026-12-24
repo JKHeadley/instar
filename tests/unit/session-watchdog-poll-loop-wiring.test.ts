@@ -4,7 +4,11 @@
  * no sleep is visible. The pure classifier rule is covered in session-watchdog-timed-sleep-and-notice.
  */
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { SessionWatchdog, POLL_LOOP_SLEEP_RECENT_MS } from '../../src/monitoring/SessionWatchdog.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SessionWatchdog, POLL_LOOP_SLEEP_RECENT_MS, isSleepingPythonCommand } from '../../src/monitoring/SessionWatchdog.js';
 
 const config = () => ({
   stateDir: '/tmp/test-watchdog-poll-loop',
@@ -95,6 +99,43 @@ describe('SessionWatchdog poll-loop wiring', () => {
     expect(judge).toHaveBeenCalledTimes(1);
     expect(judge.mock.calls[0][0]).toBe(HUNG.command);
     wd.stop?.();
+  });
+
+  it('a Python wait is left alone for two hours and does not hide a stuck sibling', async () => {
+    // 19 to 23 Dec 2026: at least 11 waiting Python scripts were interrupted as stuck.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-py-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'wait.py'), 'import time\nwhile not done():\n    time.sleep(5)\n');
+      fs.writeFileSync(path.join(dir, 'work.py'), 'print(open("x").read())\n');
+      expect(isSleepingPythonCommand('/opt/x/Python -I wait.py 07:16', dir)).toBe(true);
+      expect(isSleepingPythonCommand('/bin/zsh -c python3 -c "import time;time.sleep(900)"', dir)).toBe(true);
+      expect(isSleepingPythonCommand('/opt/x/Python work.py', dir)).toBe(false);
+      expect(isSleepingPythonCommand('/opt/x/Python gone.py', dir)).toBe(false);
+      expect(isSleepingPythonCommand('/opt/x/Python -', dir)).toBe(false);
+      expect(isSleepingPythonCommand('node wait.py', dir)).toBe(false);
+
+      const WAIT = { pid: 7001, parentPid: 12345, command: '/opt/x/Python -I wait.py', elapsedMs: 900_000 };
+      const HUNG = { pid: 7002, parentPid: 12345, command: '/opt/x/Python work.py', elapsedMs: 300_000 };
+      const interrupted = async (children: object[]) => {
+        const wd = new SessionWatchdog({ ...config(), projectDir: dir }, sessionManager(), {} as any) as any;
+        wd.getClaudePid = vi.fn().mockReturnValue(12345);
+        wd.isProcessAlive = vi.fn().mockReturnValue(true);
+        wd.judgeCommand = vi.fn().mockResolvedValue({ verdict: 'stuck', by: 'judge' });
+        wd.signalIfIdentityMatches = vi.fn().mockResolvedValue(true);
+        wd.recordIntervention = vi.fn();
+        wd.getChildProcesses = vi.fn().mockResolvedValue(children);
+        await wd.checkSession('s');
+        wd.stop?.();
+        return wd.signalIfIdentityMatches.mock.calls.map((call: any[]) => call[0].pid);
+      };
+      expect(await interrupted([WAIT])).toEqual([]);
+      // Without sleep in it, a hung script is still ended, also behind a waiting one.
+      expect(await interrupted([WAIT, HUNG])).toEqual([HUNG.pid]);
+      // A script that names sleep but hangs elsewhere is ended once it is two hours old.
+      expect(await interrupted([{ ...WAIT, elapsedMs: 2 * 60 * 60_000 + 1 }])).toEqual([WAIT.pid]);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/session-watchdog-poll-loop-wiring.test.ts' });
+    }
   });
 
   it('forgets a loop once its process exits', async () => {

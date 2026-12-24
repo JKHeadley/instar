@@ -91,9 +91,9 @@ describe('readJsonlQueries', () => {
   });
 
   it('a log whose writer reached its keep limit is cut', async () => {
-    // keepSegments 8: after the ninth rotation segment 1 is dropped and 2..9 remain.
+    // keepSegments 16: after the 17th rotation segment 1 is dropped and 2..17 remain.
     const files: Record<string, unknown[]> = { 'logs/feature-evidence.jsonl': [{ at: at(1), kind: 'fired' }] };
-    for (let seq = 2; seq <= 9; seq++) files[`logs/feature-evidence.jsonl.${seq}`] = [{ at: at(12 - seq), kind: 'fired' }];
+    for (let seq = 2; seq <= 17; seq++) files[`logs/feature-evidence.jsonl.${seq}`] = [{ at: at(11 - seq / 2), kind: 'fired' }];
     const root = home(files);
     const r = await one(root, q({ direction: 'at-most', ref: { file: 'logs/feature-evidence.jsonl', where: { kind: 'error' }, of: { kind: 'fired' }, value: 'ratio' } }));
     expect(r).toMatchObject({ value: null, samples: 0, reason: 'evidence-cut' });

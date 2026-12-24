@@ -105,18 +105,21 @@ export interface FreezeRecord {
 const RECENT_FREEZES_KEPT = 50;
 const FREEZE_LINES_PER_HOUR = 60;
 const HOUR_MS = 60 * 60 * 1000;
+const SUMMARY_STEPS = 5;
 
 /**
  * The freeze record: last 50 in memory, and a capped log line per freeze.
  * At most one line per window (one call per window) and at most 60 an hour;
- * freezes past the cap are still kept in memory and are counted in one
- * summary line when the hour ends.
+ * a line says when the cap is reached. When such an hour ends, one summary line
+ * gives the whole hour: freezes, their seconds, and the longest steps by seconds.
  */
 export class FreezeLog {
   private readonly recent: FreezeRecord[] = [];
   private hourStartMs = 0;
   private linesThisHour = 0;
   private suppressedThisHour = 0;
+  private freezeMsThisHour = 0;
+  private readonly stepsThisHour = new Map<string, { count: number; ms: number }>();
   private readonly log: (line: string) => void;
 
   constructor(log: (line: string) => void = (line) => console.warn(line)) {
@@ -127,21 +130,40 @@ export class FreezeLog {
   sample(windowMaxMs: number, thresholdMs: number, nowMs: number, span: { name: string; ms: number } | null): void {
     if (nowMs - this.hourStartMs >= HOUR_MS) {
       if (this.suppressedThisHour > 0) {
-        this.log(`[event-loop] ${this.suppressedThisHour} more freezes in the last hour were not logged (cap ${FREEZE_LINES_PER_HOUR} lines an hour); the last ${RECENT_FREEZES_KEPT} are on /health eventLoop.recentFreezes`);
+        this.log(`[event-loop] ${this.suppressedThisHour} more freezes in the last hour were not logged (cap ${FREEZE_LINES_PER_HOUR} lines an hour); ${this.hourTotals()}; the last ${RECENT_FREEZES_KEPT} are on /health eventLoop.recentFreezes`);
       }
       this.hourStartMs = nowMs;
       this.linesThisHour = 0;
       this.suppressedThisHour = 0;
+      this.freezeMsThisHour = 0;
+      this.stepsThisHour.clear();
     }
     if (windowMaxMs < thresholdMs) return;
     this.recent.push({ at: new Date(nowMs).toISOString(), maxMs: windowMaxMs, spanName: span?.name ?? null, spanMs: span?.ms ?? 0 });
     if (this.recent.length > RECENT_FREEZES_KEPT) this.recent.shift();
+    this.freezeMsThisHour += windowMaxMs;
+    if (span) {
+      const step = this.stepsThisHour.get(span.name) ?? { count: 0, ms: 0 };
+      this.stepsThisHour.set(span.name, { count: step.count + 1, ms: step.ms + span.ms });
+    }
     if (this.linesThisHour >= FREEZE_LINES_PER_HOUR) {
+      if (this.suppressedThisHour === 0) {
+        this.log(`[event-loop] ${FREEZE_LINES_PER_HOUR} freezes logged this hour; further ones get no line until the hour ends, see /health eventLoop.recentFreezes`);
+      }
       this.suppressedThisHour++;
       return;
     }
     this.linesThisHour++;
     this.log(`[event-loop] freeze ${windowMaxMs} ms; longest span ${span?.name ?? 'none'} ${span?.ms ?? 0} ms`);
+  }
+
+  /** The whole hour, logged or not. Only the longest named step of each freeze is counted, with its own seconds. */
+  private hourTotals(): string {
+    const s = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+    const steps = [...this.stepsThisHour].sort((a, b) => b[1].ms - a[1].ms);
+    const named = steps.reduce((sum, [, step]) => sum + step.ms, 0);
+    const top = steps.slice(0, SUMMARY_STEPS).map(([name, step]) => `${name} ${step.count}x ${s(step.ms)}`).join(', ');
+    return `whole hour ${this.linesThisHour + this.suppressedThisHour} freezes, ${s(this.freezeMsThisHour)}, ${s(named)} in the longest named step of each: ${top || 'none'}`;
   }
 
   recentFreezes(): FreezeRecord[] {

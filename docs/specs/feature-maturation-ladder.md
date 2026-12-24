@@ -150,7 +150,7 @@ Samples are clamped to D7's ledger limit of 100,000. A failed read leaves that m
 
 ### 4. Rich-context evidence log
 
-`src/monitoring/FeatureEvidenceLog.ts` appends to `logs/feature-evidence.jsonl`, rotated by `maybeRotateJsonlSegment` at 10 MB, keeping 8 segments:
+`src/monitoring/FeatureEvidenceLog.ts` appends to `logs/feature-evidence.jsonl`, rotated by `maybeRotateJsonlSegment` at 10 MB, keeping 16 segments:
 
 ```ts
 { eventId, at, featureId, machine, instarVersion, rung, flagState,

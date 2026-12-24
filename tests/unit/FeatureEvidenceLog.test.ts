@@ -37,6 +37,17 @@ describe('FeatureEvidenceLog', () => {
     expect(r.context.obj).toBeUndefined();
   });
 
+  it('keeps 16 rotated segments, so a 30-day window stays whole', () => {
+    const log = make();
+    fs.mkdirSync(path.dirname(log.filePath), { recursive: true });
+    for (let seq = 1; seq <= 16; seq++) fs.writeFileSync(`${log.filePath}.${seq}`, '{}\n');
+    fs.writeFileSync(log.filePath, '');
+    fs.truncateSync(log.filePath, 10 * 1024 * 1024 + 1);
+    expect(log.record('x', { kind: 'fired', reason: 'r' })).toBeTypeOf('string');
+    const kept = fs.readdirSync(path.dirname(log.filePath)).map((f) => Number(f.split('.jsonl.')[1])).filter(Boolean).sort((a, b) => a - b);
+    expect(kept).toEqual(Array.from({ length: 16 }, (_, i) => i + 2));
+  });
+
   it('never throws when the write fails', () => {
     const log = make();
     fs.mkdirSync(log.filePath, { recursive: true });

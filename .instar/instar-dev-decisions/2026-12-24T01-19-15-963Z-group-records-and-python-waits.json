@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-24T01:19:15.963Z",
+  "slug": "group-records-and-python-waits",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/eventLoopSpans.ts",
+      "src/data/awareness/event-loop-freeze-attribution.md",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/FeatureEvidenceLog.ts",
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "614728a278e556b6d425e73de2c9ab2c7f09948b9ceb041ce03d69efebe9bd4e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small repairs that share no file: one more line and a longer summary line in a log, one constant for how many full files another log keeps, and one condition that makes the watchdog wait. No new power to stop anything, nothing stored changes its form, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T01-18-32-442Z-group-records-and-python-waits-a6be2d20.json",
+      "hash": "33163181072f665b26f2dc13e65bb2077a4e4b69",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-records-and-python-waits.md",
+      "hash": "7f90f0ad82d48ef0aa4fd21a89f2eaba2919bc32",
+      "stagedHash": "7f90f0ad82d48ef0aa4fd21a89f2eaba2919bc32"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/eventLoopSpans.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "b9541398d57155f69eaceeee498e2f24a1b83ed8",
+        "stagedBlob": "d45c0e43b36cfb29f1ad595dc3e481fbf0ffd1c3"
+      },
+      {
+        "path": "src/data/awareness/event-loop-freeze-attribution.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0b2670c9335ce9149c14977c1fed0e98a4224b04",
+        "stagedBlob": "fca8fdb014d1b7d8b85cdb337e69193a1e3cffc6"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e1f71a5caeecf1e467ac1e898e6dfc31893f7a27",
+        "stagedBlob": "9ed3122dc674652d710d78a08b96457c95d7809f"
+      },
+      {
+        "path": "src/monitoring/FeatureEvidenceLog.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "788304ae1a418b973a2a8f89060b78bf8dc5da22",
+        "stagedBlob": "854baa06510fac50c0664c63fdfd6e75246301d2"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "07b753a7dba73c3565e9e3c877827986d7657c4b",
+        "stagedBlob": "19e8917649b0dc50b1a2c998a6e5806ffbf5355e"
+      }
+    ]
+  }
+}

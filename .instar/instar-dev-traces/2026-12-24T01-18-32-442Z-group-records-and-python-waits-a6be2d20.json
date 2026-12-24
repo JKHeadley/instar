@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-records-and-python-waits",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T01:18:32.442Z",
+  "artifactPath": "upgrades/side-effects/group-records-and-python-waits.md",
+  "artifactSha256": "8a7686e32eca64e96349a9911185a6942dec53a895315426d5993b0132a77b54",
+  "coveredFiles": [
+    "src/core/eventLoopSpans.ts",
+    "src/data/awareness/event-loop-freeze-attribution.md",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/FeatureEvidenceLog.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/unit/FeatureEvidenceLog.test.ts",
+    "tests/unit/LadderEvidenceReader.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs that share no file: one more line and a longer summary line in a log, one constant for how many full files another log keeps, and one condition that makes the watchdog wait. No new power to stop anything, nothing stored changes its form, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/records-and-python-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-records-and-python-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "614728a278e556b6d425e73de2c9ab2c7f09948b9ceb041ce03d69efebe9bd4e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T01:18:33.110Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  }
+}
