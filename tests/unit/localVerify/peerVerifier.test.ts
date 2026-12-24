@@ -2861,9 +2861,12 @@ describe('a main verify on whichever host is free', () => {
       expect(c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => !!e.remote)).toEqual([false]);
     });
 
-    it('peer greens alone never carry main past 3 h after the first merge this machine has not verified', async () => {
+    it('peer greens alone never carry main past 6 h after the first merge this machine has not verified', async () => {
       const { c } = await peerGreen();
-      for (let i = 0; i < 4; i++) { c.advance(50 * 60_000); await c.svc.tick(); await c.flush(); }
+      const pass = async (steps: number) => { for (let i = 0; i < steps; i++) { c.advance(50 * 60_000); await c.svc.tick(); await c.flush(); } };
+      await pass(7);
+      expect(c.svc.mainHealth().state).toBe('healthy');
+      await pass(1);
       expect(c.svc.mainHealth().state).toBe('main-suspect');
     });
 

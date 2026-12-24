@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-24T00:38:17.198Z",
+  "slug": "group-main-check-by-clock",
+  "headCommit": "070535b42524f0951017a2f8defc99a0cba41888",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-main-check-by-clock.md",
+      "src/data/feature-ladders.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63bd4261e4834ccae867ca7f343ad575a87bdd6680924cc94667c4472fe5ddc5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one check per clock; the count of checks can only fall"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition behind a switch that is off, and one limit; undone by the switch or a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T00-37-38-291Z-group-main-check-by-clock-940544d6.json",
+      "hash": "64b3bdcffa67044f7021536b11bfccea4ecabb30",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-main-check-by-clock.md",
+      "hash": "0b97b2028ea5005282c4ef8df9ce4c2549c93c1d",
+      "stagedHash": "0b97b2028ea5005282c4ef8df9ce4c2549c93c1d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 44
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 276
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 118
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 78
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 131
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 223
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 225
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 43
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-main-check-by-clock.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e07178ab361c416bbbe8197598a9d5bd9e3f4c49"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "3848694573a26afb9a03fb77adf5e89eb3d0149c",
+        "stagedBlob": "9e40a5cb848ce33f047a98c6bd1b0ab4ac3efc8c"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 24,
+        "deleted": 6,
+        "baseBlob": "da4da6c87b1f99be3e0ee3d0229ee6f32dec659a",
+        "stagedBlob": "4170da5962c2d4d2c0d8ea07877a761c9970f0ca"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f110e72cae7d4b97ec8f3497133f9be69e4e2f2b",
+        "stagedBlob": "e514b2b7858b7a17ee962a6b9fb7df8e1240c11e"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d5c247d10e26d64742f4fd2ca2eb8bcdeabdd8ca",
+        "stagedBlob": "f2265aff389605e0c064de1a114019192ef0af2a"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7950fadaf1ceb423dc622b5d1b17bc78d8e33843",
+        "stagedBlob": "3dc58dd23b15ea14e6dc6883a4e6624a4180275a"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "3ecdfa6173657958ac3d64af6cd2f77eb74eb27b",
+        "stagedBlob": "e961457c4a171eb77e084d4a7553562ef2d14c6c"
+      }
+    ]
+  }
+}

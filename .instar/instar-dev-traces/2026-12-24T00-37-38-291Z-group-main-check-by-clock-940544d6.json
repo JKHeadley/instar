@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-main-check-by-clock",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T00:37:38.291Z",
+  "artifactPath": "upgrades/side-effects/group-main-check-by-clock.md",
+  "artifactSha256": "6d45da1bbdd245510d001d468efe9756f1fcb9cf8d8e31e542822a86b30cbb65",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-check-by-clock.md",
+    "src/data/feature-ladders.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/peerTrust.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition behind a switch that is off, and one limit; undone by the switch or a revert.",
+  "eli16Path": "upgrades/side-effects/main-check-by-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-check-by-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63bd4261e4834ccae867ca7f343ad575a87bdd6680924cc94667c4472fe5ddc5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T00:37:38.858Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one check per clock; the count of checks can only fall"
+  }
+}

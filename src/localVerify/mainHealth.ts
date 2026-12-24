@@ -94,7 +94,7 @@ export interface MainHealthSeams {
 
 export const MAIN_HEALTH_LIMITS = Object.freeze({
   /** A merge with no green `main` verify after it for this long enters main-suspect. */
-  unverifiedSuspectMs: 3 * 60 * 60 * 1000,
+  unverifiedSuspectMs: 6 * 60 * 60 * 1000,
 });
 
 const MIN = 60_000;

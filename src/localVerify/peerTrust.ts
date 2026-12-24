@@ -22,7 +22,7 @@ export const PEER_TRUST_LIMITS = Object.freeze({
   peerMainGreensKept: 50,
   locallyVerifiedKept: 20,
   durationsKept: 10,
-  /** Upper cap on the refresh age (the 3 h suspect bound minus room for a local run). */
+  /** Upper cap on the refresh age (under the 6 h suspect bound, with room for a local run). */
   refreshCapMs: 2.5 * 60 * 60 * 1000,
 });
 
