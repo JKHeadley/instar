@@ -268,7 +268,7 @@ describe('timedSync', () => {
 
 describe('timedSync sites', () => {
   const SITES: Array<[string, string[]]> = [
-    ['src/core/EvolutionArchive.ts', ['EvolutionArchive.write']],
+    ['src/core/EvolutionArchive.ts', ['EvolutionArchive.writeSyncPeer', 'EvolutionArchive.write']],
     ['src/monitoring/CommitmentTracker.ts', ['CommitmentTracker.saveStore']],
     ['src/monitoring/TokenLedger.ts', ['TokenLedger.ingestFile']],
     ['src/core/hostTestRunnerSemaphore.ts', ['hostTestRunner.readLedgerTail', 'hostTestRunner.status']],

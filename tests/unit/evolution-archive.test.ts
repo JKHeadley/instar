@@ -80,15 +80,15 @@ describe('EvolutionArchiveSync write churn',()=>{
   await sync.onPeerRecorded('A','https://a.test');
   expect(fetchPage).toHaveBeenCalledTimes(1);
   expect(b.read().syncPeers?.A).toMatchObject({offset:0,failures:0,nextAttemptAt:1_000+EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS});
-  const write=vi.spyOn(b,'write');
+  const write=vi.spyOn(b,'write'),note=vi.spyOn(b,'writeSyncPeer');
   for(let i=0;i<45;i++){clock+=1_000;await sync.onPeerRecorded('A','https://a.test');}
   expect(fetchPage).toHaveBeenCalledTimes(1);
-  expect(write).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();expect(note).not.toHaveBeenCalled();
   clock=1_000+EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS;
   await sync.onPeerRecorded('A','https://a.test');
   expect(fetchPage).toHaveBeenCalledTimes(2);
-  // The rescan writes only its retry reservation and its cursor: the unchanged page adds nothing.
-  expect(write).toHaveBeenCalledTimes(2);
+  // The rescan notes only its retry reservation and its cursor: the unchanged page leaves the archive alone.
+  expect(note).toHaveBeenCalledTimes(2);expect(write).not.toHaveBeenCalled();
  });
  it('a peer that gained memory is picked up at the next rescan, from offset zero',async()=>{
   const a=archive('A'),b=archive('B');a.preserve('actions',[action('ACT-001')]);let clock=0;
@@ -133,7 +133,7 @@ describe('EvolutionArchiveSync bounded custody',()=>{
  });
  it('sends zero requests when durable attempt reservation cannot be written, including reconstruction',async()=>{
   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);b.write({entries:[]});
-  const fetchPage=vi.fn(async()=>a.page());vi.spyOn(b,'write').mockImplementation(()=>{throw new Error('disk full');});
+  const fetchPage=vi.fn(async()=>a.page());vi.spyOn(b,'writeSyncPeer').mockImplementation(()=>{throw new Error('disk full');});
   for(let tick=0;tick<20;tick++)await new EvolutionArchiveSync(b,{fetchPage,now:()=>tick*30*60_000}).onPeerRecorded('A','https://a.test');
   expect(fetchPage).not.toHaveBeenCalled();
  });
@@ -148,6 +148,7 @@ describe('EvolutionArchiveSync bounded custody',()=>{
  it('does not send another request when import exhausts space after a durable reservation',async()=>{
   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);let full=false;
   const write=b.write.bind(b);vi.spyOn(b,'write').mockImplementation(doc=>{if(full)throw new Error('disk full');write(doc);});
+  const note=b.writeSyncPeer.bind(b);vi.spyOn(b,'writeSyncPeer').mockImplementation((id,peer)=>{if(full)throw new Error('disk full');note(id,peer);});
   const fetchPage=vi.fn(async()=>{full=true;return a.page();});
   for(let tick=0;tick<20;tick++)await new EvolutionArchiveSync(b,{fetchPage,now:()=>tick*30*60_000}).onPeerRecorded('A','https://a.test');
   expect(fetchPage).toHaveBeenCalledTimes(1);expect(b.read().syncPeers?.A.failures).toBe(1);
@@ -167,6 +168,55 @@ describe('EvolutionArchiveSync bounded custody',()=>{
  it('corrupt durable retry state prevents requests rather than resetting a bound',async()=>{
   const a=archive();fs.mkdirSync(path.dirname(a.filePath),{recursive:true});fs.writeFileSync(a.filePath,JSON.stringify({entries:[],syncPeers:{B:{failures:'bad'}}}));
   const fetchPage=vi.fn();await new EvolutionArchiveSync(a,{fetchPage}).onPeerRecorded('B','https://b.test');expect(fetchPage).not.toHaveBeenCalled();
+ });
+ describe('peer notes live in their own file',()=>{
+  const url='https://a.test';
+  const visit=(b:EvolutionArchive,a:EvolutionArchive,now:number,fetchPage=vi.fn(async(_id:string,_url:string,offset:number)=>a.page({offset})))=>
+   new EvolutionArchiveSync(b,{fetchPage,now:()=>now}).onPeerRecorded('A',url).then(()=>fetchPage);
+  /** How an older version leaves the archive: the notes inside it, no file beside it. */
+  function installed(notes:Record<string,unknown>){
+   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);b.importPage(a.page());
+   b.write({...b.read(),syncPeers:{A:{url,offset:0,incarnation:a.page().incarnation,failures:0,nextAttemptAt:0,parked:false,...notes}}});
+   expect(fs.existsSync(b.syncPeersPath)).toBe(false);return{a,b};
+  }
+  it('the first start after the update keeps the notes from inside the archive',async()=>{
+   const waiting=installed({nextAttemptAt:5_000}),parked=installed({failures:6,parked:true});
+   expect(await visit(waiting.b,waiting.a,4_999)).not.toHaveBeenCalled();
+   expect(await visit(parked.b,parked.a,9e12)).not.toHaveBeenCalled();
+   const resumed=installed({offset:1});
+   expect((await visit(resumed.b,resumed.a,1)).mock.calls.map(call=>call[2])).toEqual([1]); // not from the start
+   expect(resumed.b.page().entries).toEqual(resumed.a.page().entries);
+  });
+  it('a visit without new records leaves the archive file untouched; new records are saved',async()=>{
+   const {a,b}=installed({}),before=fs.readFileSync(b.filePath),rename=vi.spyOn(fs,'renameSync');
+   for(let i=1;i<=5;i++)await visit(b,a,i*EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS);
+   expect(rename.mock.calls.map(call=>call[1])).toEqual(Array(10).fill(b.syncPeersPath));
+   expect(fs.readFileSync(b.filePath).equals(before)).toBe(true);
+   a.preserve('learnings',[learning()]);await visit(b,a,6*EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS);
+   expect(b.page().total).toBe(2);expect(new EvolutionArchive(path.resolve(b.filePath,'../../..'),'B').page().total).toBe(2);
+  });
+  it.each([['missing',null],['cut off','{"v":1,"syncPeers":{"A":{"url":'],['of the wrong shape','{"v":1,"syncPeers":{"A":{"failures":"x"}}}'],['empty','{}']])('a %s file costs one repeated visit and no memory',async(_name,content)=>{
+   const {a,b}=installed({}),records=b.page();await visit(b,a,1_000);
+   expect(await visit(b,a,1_001)).not.toHaveBeenCalled();
+   if(content===null)SafeFsExecutor.safeUnlinkSync(b.syncPeersPath,{operation:'evolution-archive.test:lose-peer-notes'});else fs.writeFileSync(b.syncPeersPath,content);
+   expect(await visit(b,a,1_002)).toHaveBeenCalledTimes(1);
+   expect(await visit(b,a,1_003)).not.toHaveBeenCalled();
+   expect(b.page()).toEqual(records);
+  });
+  it('the notes never reach another machine or change the stream it reads',async()=>{
+   const {a,b}=installed({}),page=b.page();await visit(b,a,1_000);
+   expect(b.page()).toEqual(page);expect(JSON.stringify(b.page())).not.toContain(url);
+   // An older machine keeps its notes inside its archive; pages go both ways between the two forms.
+   const older=installed({});older.b.preserve('learnings',[learning()]);
+   await visit(a,older.b,1_000);expect(a.page().total).toBe(2);
+   expect(older.b.importPage(a.page())).toBe(0);
+  });
+  it('an archive without an identity yet keeps one stream while notes change',async()=>{
+   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);fs.mkdirSync(path.dirname(b.filePath),{recursive:true});
+   fs.writeFileSync(b.filePath,JSON.stringify({entries:[]}));const before=b.page().incarnation;
+   b.writeSyncPeer('A',{url,offset:0,failures:1,nextAttemptAt:1,parked:false});
+   expect(b.page().incarnation).toBe(before);
+  });
  });
  it('suppresses overlapping pulls and shutdown stops further import',async()=>{
   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);let finish!:(page:ReturnType<EvolutionArchive['page']>)=>void;

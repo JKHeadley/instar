@@ -35,12 +35,12 @@ describe('production bootstrap outage authority separation', () => {
     const reserve = capacity.reserveExplained!.bind(capacity), consume = capacity.consume.bind(capacity);
     const reserveSpy = vi.spyOn(capacity, 'reserveExplained').mockImplementation(async accountId => {
       const decision = await reserve(accountId);
-      if (phase === 'before-consume') offset = 500;
+      if (phase === 'before-consume') offset += 500; // every permit, the fresh one included, expires
       return decision;
     });
     const consumeSpy = vi.spyOn(capacity, 'consume').mockImplementation(async grant => {
       const result = await consume(grant);
-      if (phase === 'after-consume') offset = 500;
+      if (phase === 'after-consume') offset += 500;
       return result;
     });
     try {
@@ -52,8 +52,9 @@ describe('production bootstrap outage authority separation', () => {
       const row = (await h.runtime.store.listOrigins()).records.find(row => row.attempts.length > 0)!;
       expect(row.attempts[0]).toMatchObject({ phase: 'dispatched', outcome: 'known-failed' });
       expect(row.attempts).toHaveLength(1);
-      expect(reserveSpy).toHaveBeenCalledTimes(1);
-      expect(consumeSpy).toHaveBeenCalledTimes(phase === 'before-consume' ? 0 : 1);
+      // One fresh permit after the first expires (ORIGIN_PERMIT_ATTEMPTS = 2), and it expires too: still held, no wire call.
+      expect(reserveSpy).toHaveBeenCalledTimes(2);
+      expect(consumeSpy).toHaveBeenCalledTimes(phase === 'before-consume' ? 0 : 2);
     } finally { clock.mockRestore(); reserveSpy.mockRestore(); consumeSpy.mockRestore(); }
   });
   it('retains one notice while ordinary sends spend shared capacity, then drains without either recording worker', async () => {

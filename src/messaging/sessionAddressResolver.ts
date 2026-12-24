@@ -17,7 +17,9 @@
  *      all belong to one role (stored name with one leading prefix removed, plus its
  *      topic or job).
  * Candidates are running sessions that started at or before `asOf` (freshness, every
- * rule) and whose conversation is not standing down. A relay maps sender-measured
+ * rule) and whose conversation is not standing down. One exception: when the only match
+ * started later but continues the Telegram topic the target named when the message was
+ * written, it is a candidate (the conversation restarted). A relay maps sender-measured
  * message age to the receiving clock without an artificial ten-minute subtraction.
  * Never crosses agents: the input is this agent's own session records.
  */
@@ -87,6 +89,16 @@ export function normalizeTmuxName(name: string, prefix: string): string {
   return name.startsWith(p + p) ? name.slice(p.length) : name;
 }
 
+/** The topic id in a `<prefix>-topic-N` target. */
+function topicAlias(target: string, prefix: string): number | undefined {
+  const m = target.match(new RegExp(`^${escapeRe(prefix)}-topic-(\\d+)$`));
+  return m ? Number(m[1]) : undefined;
+}
+
+function pickNewest(records: ResolverSession[]): ResolverSession | undefined {
+  return records.reduce<ResolverSession | undefined>((a, b) => (!a || startedMs(b) > startedMs(a) ? b : a), undefined);
+}
+
 function startedMs(s: ResolverSession): number {
   const t = Date.parse(s.startedAt);
   return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
@@ -96,13 +108,22 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
   const running = ctx.sessions.filter((s) => s.status === 'running'
     && !(s.telegramTopicId !== undefined && ctx.isStandingDown(s.telegramTopicId)));
   const fresh = (s: ResolverSession) => startedMs(s) <= ctx.asOf;
+  // The one exception to the freshness rule: a conversation that restarted. The Telegram topic the
+  // target named when the message was written is read from its newest record that had started by then
+  // (or from a topic alias); that topic's next session continues the same conversation.
+  const alias = topicAlias(target, ctx.prefix);
+  const before = ctx.sessions.filter(fresh);
+  const namedTopic = alias ?? pickNewest(before.filter((s) => s.tmuxSession === target))?.telegramTopicId;
+  const continues = (s: ResolverSession) => namedTopic !== undefined && !s.jobSlug && s.telegramTopicId === namedTopic
+    && before.some((old) => old.telegramTopicId === namedTopic && !old.jobSlug);
   // Any running session at all, fresh or not, decides whether a refusal reads
   // "respawned after the message" rather than "nobody holds this".
   let staleHolder: ResolverSession | null = null;
 
   const decide = (via: ResolveVia, matches: ResolverSession[]): ResolveResult | null => {
     if (matches.length === 0) return null;
-    const ok = matches.filter(fresh);
+    let ok = matches.filter(fresh);
+    if (ok.length === 0 && matches.length === 1) ok = matches.filter(continues);
     if (ok.length === 0) {
       // Remember the earliest-started too-new holder: the one the message missed by least.
       staleHolder = matches.reduce((a, b) => (startedMs(b) < startedMs(a) ? b : a));
@@ -125,8 +146,7 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
   if (staleHolderSeen()) return stale();
 
   const newest = pickSessionByTmux(ctx.sessions, target);
-  const aliasMatch = target.match(new RegExp(`^${escapeRe(ctx.prefix)}-topic-(\\d+)$`));
-  const topicId = aliasMatch ? Number(aliasMatch[1]) : newest?.telegramTopicId;
+  const topicId = alias ?? newest?.telegramTopicId;
 
   // 2. topic identity
   if (topicId !== undefined && Number.isSafeInteger(topicId)) {

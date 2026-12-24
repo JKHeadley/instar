@@ -1,0 +1,114 @@
+{
+  "ts": "2026-12-24T01:04:58.128Z",
+  "slug": "group-three-delivery-repairs",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 140,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/EvolutionArchive.ts",
+      "src/core/EvolutionArchiveSync.ts",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/messaging/sessionAddressResolver.ts",
+      "src/messaging/telegram-origin/OriginBotEgress.ts"
+    ],
+    "addedLines": 103,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "699934ab81c62a3ace739b81609d34961caa7f64ffebe849662e0300b91c9f47",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The limit in evolutionArchiveSyncAttemptDue is unchanged, and a send asks for at most one more permit.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/evolution-archive.test.ts",
+      "howCaught": "The tests let every request to a peer fail and expect exactly six requests and a parked peer, also across a restart."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small repairs that share no file: visit notes move into a small file of their own, one exception in one pure function, and one more request for a permit. Learning records are saved as before, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T01-04-19-847Z-group-three-delivery-repairs-cfa38809.json",
+      "hash": "ebf20d568ed3e91df912b8d15a27a932590b895e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-delivery-repairs.md",
+      "hash": "ec6f5bf2d3f3f354bec229d39ec0371d78fede9c",
+      "stagedHash": "ec6f5bf2d3f3f354bec229d39ec0371d78fede9c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/EvolutionArchive.ts",
+        "added": 47,
+        "deleted": 15,
+        "baseBlob": "df2e957b8799db122b7f31b046c4df46212ef53b",
+        "stagedBlob": "354e6ac077a11c3c15dc660cccaf60e0e43f5709"
+      },
+      {
+        "path": "src/core/EvolutionArchiveSync.ts",
+        "added": 3,
+        "deleted": 8,
+        "baseBlob": "5ed2cf21a934e2316e867fa980bceb45cf9d890f",
+        "stagedBlob": "d2d327c77adb48d662d1e8fb125df55062b35877"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "15e642bf407728a2c3241d66f442b4f35efe7acb",
+        "stagedBlob": "5d73e84f3cfacad002a1fde744c4eb3c77d3cc2f"
+      },
+      {
+        "path": "src/messaging/sessionAddressResolver.ts",
+        "added": 24,
+        "deleted": 4,
+        "baseBlob": "8fd7a9f1fd45c3422d099608676caf50d70d92f1",
+        "stagedBlob": "a9a7df1f94df90b236456c79c4f8ab5c77b3d1ad"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginBotEgress.ts",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "abbd47f68d1e38eed8cd49bd09a93063651b4b64",
+        "stagedBlob": "20f492da95260224e90c9d86944cbc34781069a2"
+      }
+    ]
+  }
+}

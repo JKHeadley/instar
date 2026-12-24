@@ -41,17 +41,12 @@ export class EvolutionArchiveSync {
     return prior?.url === url ? { ...prior } : { url, offset: 0, failures: 0, nextAttemptAt: 0, parked: false };
   }
   private persist(peerId: string, peer: EvolutionArchiveSyncPeer): void {
-    const doc = this.archive.read(); // Always re-read after any asynchronous fetch/import.
-    doc.syncPeers = { ...(doc.syncPeers ?? {}), [peerId]: peer };
-    this.archive.write(doc);
+    this.archive.writeSyncPeer(peerId, peer); // Re-reads first: a fetch or import may have run in between.
   }
   /** Explicit agent-owned re-arm; repeated presence alone never resets a parked peer. */
   resetPeer(peerId: string): void {
-    const doc = this.archive.read();
-    if (doc.syncPeers?.[peerId]) {
-      doc.syncPeers[peerId] = { ...doc.syncPeers[peerId], failures: 0, nextAttemptAt: 0, parked: false };
-      this.archive.write(doc);
-    }
+    const prior = this.archive.read().syncPeers?.[peerId];
+    if (prior) this.archive.writeSyncPeer(peerId, { ...prior, failures: 0, nextAttemptAt: 0, parked: false });
   }
   async onPeerRecorded(peerId: string, url: string): Promise<void> {
     if (this.stopped || this.active.has(peerId)) return;
