@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-24T19:28:21.492Z",
+  "slug": "group-no-message-twice-and-no-report-drowned",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 90,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/ingressDedup.ts",
+      "src/monitoring/DegradationReporter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 82,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dcd4d11a01f5e129fd5ae2590a7844076d97527a81c353128f61969001179a7c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; an existing repeated send becomes rarer."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One key and one small memory in an existing gate, and one comparison before an existing send; no stored format changes, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T19-27-55-457Z-group-no-message-twice-and-no-report-drowned-93d79e67.json",
+      "hash": "a9f01e9675cebabbcfe64863445ae595d4366e9f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-message-twice-and-no-report-drowned.md",
+      "hash": "d2b2c728f990194247a0a3859319967718b7aa37",
+      "stagedHash": "d2b2c728f990194247a0a3859319967718b7aa37"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/ingressDedup.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "7fb9a68d0870ebdca2a15dff749e47a1cbf923f4",
+        "stagedBlob": "bca0f601d7ab180c445b82c4cf9302cf0d5c9f1d"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "0fb5dade13db30afd1f8fb13f7ef1c32a6b30a79",
+        "stagedBlob": "911b0356bf413ddf68599a0f6e1198dd671826c4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 37,
+        "deleted": 8,
+        "baseBlob": "5dc26d6e1b11ec2d16d4552d49b5d04da7f92f76",
+        "stagedBlob": "11d551eee4dad49b191e8b337e25a1be312bf8fa"
+      }
+    ]
+  }
+}

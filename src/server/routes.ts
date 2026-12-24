@@ -823,7 +823,7 @@ import { isPositiveTopicId, markerFor, MAX_RELEASE_NOTE_CHARS, parseAgentStopCla
 import type { StopClassRead } from '../monitoring/GuardLatchStore.js';
 import type { MessageRouter } from '../messaging/MessageRouter.js';
 import type { SessionSummarySentinel } from '../messaging/SessionSummarySentinel.js';
-import { decideIngress, commitInboundReply, dedupeKeyFor } from '../messaging/ingressDedup.js';
+import { decideIngress, commitInboundReply, dedupeKeyFor, HandoverMemory } from '../messaging/ingressDedup.js';
 import { OutboundContentDedup } from '../messaging/OutboundContentDedup.js';
 import { originContentDedup } from '../messaging/telegram-origin/OriginContentDedup.js';
 import { SqliteOutboundDedupStore } from '../messaging/OutboundDedupStore.js';
@@ -24992,7 +24992,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!isProxy && !isInboundStatus && ctx.messageLedger && ctx.currentInboundByTopic) {
         try {
           const dedupeKey = ctx.currentInboundByTopic.get(String(topicId));
-          if (dedupeKey) {
+          // A message this server has not handed over cannot be what this reply answers: marking it
+          // would make its replay look like a copy of an answered message, and it would be lost.
+          const handover = dedupeKey ? forwardHandover.ask(dedupeKey, Infinity) : null;
+          if (dedupeKey && handover !== 'working' && handover !== 'failed') {
             const epoch = ctx.coordinator?.getLeaseEpoch() ?? 0;
             commitInboundReply(ctx.messageLedger, dedupeKey, epoch);
             ctx.currentInboundByTopic.delete(String(topicId));
@@ -34567,6 +34570,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // Mobile operator chat (docs/specs/mobile-operator-chat.md): the inbound core below is shared.
   // The lifeline route passes no trust (unchanged behavior); an app message passes
   // `{ kind: 'mobile-device' }` and the steps that differ are named where they branch.
+  const forwardHandover = new HandoverMemory();
   const telegramForwardHandler = async (req: any, res: any, trust?: MobileInboundTrust): Promise<void> => {
     const { topicId, messageId, lifelineVersion } = req.body;
     // native-conversation-base §3c: rewritten once below, after validation, into the path-free form.
@@ -35273,8 +35277,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // ── Exactly-once ingress gate (spec §8 G3a) ──────────────────────
     // Default-DARK: only active when multiMachine.exactlyOnceIngress wired the
     // ledger. Placed AFTER the sentinel intercept (emergency-stop/pause must
-    // never be deduped away) and BEFORE routing. dedupeKey = update_id (stable
-    // provider id; falls back to messageId on a pre-Stage-B lifeline). On a
+    // never be deduped away) and BEFORE routing. dedupeKey = the
+    // message number: the lifeline's queue, the topic history and a receiving machine all know a
+    // message by it (edits are not fetched, so it is unique in a topic). update_id only without one. On a
     // duplicate/in-flight event we return ok+deduped WITHOUT routing — the
     // structural no-duplicate-reply guarantee. FAIL-OPEN: any ledger error
     // falls through to normal routing (the gate must never drop a real message).
@@ -35309,10 +35314,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // A request accepted WITHOUT proof of the lifeline chose its own
     // updateId/messageId: it must not claim a key in the exactly-once ledger,
     // or it could pre-claim the id of a real message yet to arrive.
+    const eventId = trust ? trust.eventId
+      : Number(messageId) > 0 ? messageId
+        : (req.body.updateId ?? (messageId || `${topicId}:${req.body.timestamp ?? Date.now()}`));
+    const dedupeKey = dedupeKeyFor('telegram', topicId, eventId);
+    let handover: ReturnType<HandoverMemory['ask']> = null;
+    if (ctx.messageLedger && !trust && !senderUntrusted) {
+      handover = forwardHandover.ask(dedupeKey, ctx.config.multiMachine?.maxProcessingMs ?? 5 * 60_000);
+      if (handover === 'working') {
+        // The first request is still running: the lifeline keeps the message and asks again.
+        res.status(503).json({ error: 'message is still being handled', retryAfterMs: 5_000 });
+        return;
+      }
+      if (handover === 'handed-over') {
+        let replied = false;
+        try { replied = ctx.messageLedger.isActedOn(dedupeKey); } catch { /* @silent-fallback-ok: only the reason text differs */ }
+        const reason = replied ? 'already-replied' : 'in-flight';
+        console.log(`[telegram-forward] exactly-once: dropped duplicate (${reason}) ${dedupeKey}`);
+        res.json({ ok: true, deduped: true, reason });
+        return;
+      }
+      forwardHandover.track(dedupeKey, res);
+    }
     if (ctx.messageLedger && shouldClaimInbound && !senderUntrusted) {
       try {
-        const eventId = trust ? trust.eventId : (req.body.updateId ?? messageId ?? `${topicId}:${req.body.timestamp ?? Date.now()}`);
-        const dedupeKey = dedupeKeyFor('telegram', topicId, eventId);
         const epoch = ctx.coordinator?.getLeaseEpoch() ?? 0;
         const decision = decideIngress(ctx.messageLedger, dedupeKey, {
           platform: 'telegram',
@@ -35328,7 +35353,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           epoch,
           maxProcessingMs: ctx.config.multiMachine?.maxProcessingMs ?? 5 * 60_000,
         });
-        if (decision.action === 'drop') {
+        // Booked, but not handed over by this process: the earlier request failed, or it belonged to
+        // the server before this one. Handle it now, with a fresh start time for the stuck check.
+        const handleAgain = !trust && decision.action === 'drop' && (handover === 'failed' || decision.reason === 'in-flight');
+        if (handleAgain) ctx.messageLedger.beginProcessing(dedupeKey, epoch);
+        if (decision.action === 'drop' && !handleAgain) {
           console.log(`[telegram-forward] exactly-once: dropped duplicate (${decision.reason}) ${dedupeKey}`);
           res.json({ ok: true, deduped: true, reason: decision.reason });
           return;
@@ -35337,7 +35366,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ctx.currentInboundByTopic?.set(String(topicId), dedupeKey);
         // SEC-106 decision 6: a reclaimed row (restart + re-forward) still holds the label written when
         // the message was first seen. Copied ONLY when the row's stored input equals this text (a
-        // dedupe key can fall back from update_id to message_id, so two messages could share a row)
+        // dedupe key can fall back to another number, so two messages could share a row)
         // and never for an app message.
         if (!trust) {
           const row = ctx.messageLedger.get(dedupeKey);
