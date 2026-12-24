@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-rental-save-beside-reader",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T04:54:01.646Z",
+  "artifactPath": "upgrades/side-effects/group-rental-save-beside-reader.md",
+  "artifactSha256": "72ce0fa5c5d3f0a9064ce77e6827814bff9385bde0914210c28a01895b0efdf3",
+  "coveredFiles": [
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/rentalEvidence.ts",
+    "tests/unit/localVerify/rentalEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One mode setting at the opening of one file. The checks of an answer, the booking, the join and the signature stay unchanged.",
+  "eli16Path": "upgrades/side-effects/rental-save-beside-reader.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rental-save-beside-reader.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d3fda6bf76a2e568f416653062369b9aae87f4f9ba566997235f35be125709fa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T04:54:01.851Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop. One file is opened in another mode."
+  }
+}

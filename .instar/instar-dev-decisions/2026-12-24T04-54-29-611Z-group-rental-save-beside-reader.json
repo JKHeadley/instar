@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-24T04:54:29.611Z",
+  "slug": "group-rental-save-beside-reader",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/rentalEvidence.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d3fda6bf76a2e568f416653062369b9aae87f4f9ba566997235f35be125709fa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop. One file is opened in another mode."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One mode setting at the opening of one file. The checks of an answer, the booking, the join and the signature stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T04-54-01-646Z-group-rental-save-beside-reader-d4e9c0f4.json",
+      "hash": "d39a9250d12323bc594a59aa360ba24c9a6f48d3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rental-save-beside-reader.md",
+      "hash": "32cc07aed91aff02d5c22110cc06a2eea1521472",
+      "stagedHash": "32cc07aed91aff02d5c22110cc06a2eea1521472"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 150
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 124
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 747
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "beb420bdc71b2afe9dde84246715d7df678dda55",
+        "stagedBlob": "76a5334feb4c370e4175b7ff8ec88561db1746ea"
+      },
+      {
+        "path": "src/localVerify/rentalEvidence.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "a74417758ce59644743712a3ce82f689bcd3942e",
+        "stagedBlob": "677ae11dc1699aaf0459a03fa415e9e3b4be31c1"
+      }
+    ]
+  }
+}

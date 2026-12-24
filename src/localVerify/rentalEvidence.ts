@@ -242,6 +242,10 @@ export class RentalEvidenceStore {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path);
     try {
+      // A reader must never stop the save of a finished half. The switch needs one moment without
+      // another connection; until then the file works on in its old mode.
+      try { this.db.pragma('journal_mode = WAL'); }
+      catch (error) { if ((error as { code?: string }).code !== 'SQLITE_BUSY') throw error; }
       this.db.pragma('synchronous = FULL');
       this.db.exec('CREATE TABLE IF NOT EXISTS rental_generation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL, digest TEXT NOT NULL, assignment TEXT NOT NULL, settlement TEXT)');
       this.db.exec(`CREATE TABLE IF NOT EXISTS rental_history (

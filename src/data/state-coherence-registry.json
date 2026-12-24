@@ -2635,7 +2635,7 @@
       "freshness": "live",
       "conflictShape": "single-writer",
       "transport": "none",
-      "paths": ["state/local-verify/rental.sqlite", "state/local-verify/rental.sqlite-journal", "state/local-verify/rental-owner.sqlite", "state/local-verify/rental-owner.sqlite-journal"],
+      "paths": ["state/local-verify/rental.sqlite", "state/local-verify/rental.sqlite-journal", "state/local-verify/rental.sqlite-wal", "state/local-verify/rental.sqlite-shm", "state/local-verify/rental-owner.sqlite", "state/local-verify/rental-owner.sqlite-journal"],
       "grandfathered": false,
       "retention": { "class": "sqlite", "access": "sqlite", "note": "One high water mark and at most one pinned answer per spent generation. Evidence is retained for replay. The separate ownership database serializes active work and loss recovery without holding the evidence database open in a transaction." }
     },
