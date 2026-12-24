@@ -29,6 +29,11 @@ export interface FetchPeerViewsDeps {
   fetchImpl: (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
   /** Bearer token for the peer's authenticated `/subscription-pool` read. */
   authToken: string;
+  /**
+   * The signed `subscription-pool-pull` read. Machines do not share tokens, so where the signed connection is
+   * up the list is read that way and only that way; without it the bearer read below is used as before.
+   */
+  signed?: ((machineId: string, timeoutMs: number) => Promise<{ ok: boolean; status: number; result?: unknown }>) | null;
   /** Per-peer timeout (ms). Default 4000. */
   timeoutMs?: number;
   log?: (msg: string) => void;
@@ -79,6 +84,13 @@ export async function fetchPeerSubscriptionViews(deps: FetchPeerViewsDeps): Prom
   const views: MachinePoolView[] = [];
   for (const p of peers) {
     try {
+      if (deps.signed) {
+        const answer = await deps.signed(p.machineId, timeoutMs);
+        const own = answer.result as { ok?: unknown; pool?: unknown } | null | undefined;
+        if (answer.ok && own?.ok === true) views.push({ machineId: p.machineId, nickname: p.nickname, accounts: mapAccounts(own.pool) });
+        else deps.log?.(`[account-follow-me] peer ${p.machineId} did not serve its list (${answer.status}); skipping`);
+        continue;
+      }
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), timeoutMs);
       let resp: { ok: boolean; status: number; json: () => Promise<unknown> };

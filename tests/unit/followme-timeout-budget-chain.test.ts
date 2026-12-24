@@ -74,6 +74,12 @@ describe('account-follow-me cross-machine budget chain', () => {
       expect(ms).toBeGreaterThan(b.scrapeMs);
     });
 
+    it('lets the mesh route outlive the step it carries, and the relay outlive the mesh route', () => {
+      const ms = routeFor('/mesh/rpc');
+      expect(ms).toBeGreaterThan(b.enrollStartRouteMs);
+      expect(ms).toBeLessThan(b.relayFetchMs);
+    });
+
     it('covers the parameterised target-side completion routes', () => {
       // These sit UNDER the '/subscription-pool/follow-me/enroll' prefix; the
       // S7 email gate runs here, so a 408 mid-add would strand the enrollment.

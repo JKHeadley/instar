@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-24T15:08:34.751Z",
+  "slug": "group-sign-in-other-machine-signed",
+  "headCommit": "c735d9c11667eaec8333c79d83fca4390ca79701",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 134,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/fetchPeerSubscriptionViews.ts",
+      "src/core/followMeAction.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/poolRouteGet.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 111,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d30cc7fc140ab9f1aa6f7a9744a6334539cdfafa0b452ae8756b5324760bec23",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 100 lines: one signed command that calls three existing routes behind an existing gate, and existing signed reads; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T15-08-09-193Z-group-sign-in-other-machine-signed-6ab22043.json",
+      "hash": "b558150ddcbd7077f67450bac0e606d756f567cd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-sign-in-other-machine-signed.md",
+      "hash": "96c9a756b1658ba17619614e7fa7e411655f5ca7",
+      "stagedHash": "96c9a756b1658ba17619614e7fa7e411655f5ca7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 100
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 92
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 160
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 174
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 514
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1158
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "07d18bcc71ac7b3e5b415c346b38807d39e2d529",
+        "stagedBlob": "93a09691d80139e4dda694854b7f9d0c464d4d58"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "77a0e72ef763f614397184054ca3ada239f7a1f7",
+        "stagedBlob": "d52009531b99853bdfa393b59102e8829070fa17"
+      },
+      {
+        "path": "src/core/fetchPeerSubscriptionViews.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "08b580b2a36cd956e9c84034567cbe6be8b4e299",
+        "stagedBlob": "58ef51bd23753bda2c5c8cfa87bd5382257a4328"
+      },
+      {
+        "path": "src/core/followMeAction.ts",
+        "added": 68,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "38195fee4855b9c6c4f09711910e744528bb20db"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c8ba7c6655a87b4f2cfc00b6edcc5eb05d4e2446",
+        "stagedBlob": "9a50aff1dfc731fb219649eb610d50e75e1af287"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "32556576ec3127f1afea797b6b49d7b75bbea849",
+        "stagedBlob": "1c09f46d46ce47806d9a6fbcb77b67f4976ce32b"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0b0c4d5b26cd226cfe8f9dc48737902e2ddce05f",
+        "stagedBlob": "2a83dd1f8a1a5ac9cdf71a8e0bdfaaa5705314d8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 22,
+        "baseBlob": "4119ec3b2c6873a26a2237dd41b60df2c895ee81",
+        "stagedBlob": "8ac720f815427d9dc9bb46fa21ab67f68ce7db88"
+      }
+    ]
+  }
+}

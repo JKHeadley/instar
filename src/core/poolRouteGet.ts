@@ -58,6 +58,10 @@ const ROUTES: readonly RouteRule[] = [
   // GET /attention normalizes its filter to the canonical uppercase status (OPEN, IN_PROGRESS, ...)
   // before attentionPoolMerge builds the peer path, so the pool caller sends uppercase.
   { path: /^\/attention$/, shapes: [{ required: {}, optional: { status: /^[A-Za-z][A-Za-z_-]{0,31}$/ } }] },
+  // An account sign-in on another machine: the waiting link and whether it finished. Its steps go signed
+  // too (src/core/followMeAction.ts); the link must never be readable where the pasted code is refused.
+  { path: /^\/subscription-pool\/pending-logins$/, shapes: NONE },
+  { path: /^\/subscription-pool\/follow-me\/enroll\/[^/]{1,200}\/completion$/, shapes: NONE },
   { path: /^\/repos$/, shapes: NONE },
   // Its due post is acknowledged over the signed `disk-steward-ack`: a read without that would post it again every tick.
   { path: /^\/disk-steward$/, shapes: NONE },

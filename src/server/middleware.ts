@@ -1032,6 +1032,8 @@ export function buildRequestTimeoutOverrides(opts?: {
     // budget. That is deliberate: the target-side completion runs the S7 email
     // gate and must not 408 mid-add either.
     '/subscription-pool/follow-me/enroll': followMe.enrollStartRouteMs,
+    // A signed follow-me-action answers over the mesh route: longer than the step it waits for, shorter than the relay.
+    '/mesh/rpc': Math.max(followMe.enrollStartRouteMs + FOLLOWME_RELAY_SLACK_MS / 2, opts?.defaultTimeoutMs ?? 30_000),
     '/subscription-pool/matrix/start-cell': followMe.startCellRouteMs,
     // The owner phone's Face ID entry to the same start-cell core (account-sign-in-face-id).
     '/mobile/accounts/sign-in/start': followMe.startCellRouteMs,

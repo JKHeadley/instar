@@ -39,6 +39,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'secret-share': { cls: 'authority', why: 'sends secrets' },
   'agent-identity-request': { cls: 'authority', why: 'sends the agent identity key' },
   'account-follow-me-mandate-deliver': { cls: 'authority', why: 'sends an account-use mandate' },
+  'follow-me-action': { cls: 'authority', why: 'starts, finishes or cancels an account sign-in on the target' },
   'topic-profile-token-check': { cls: 'authority', why: 'signs an operation-scoped profile token readiness fact' },
   'slice-renew': { cls: 'authority', why: 'issues a spend slice' },
   'ssh-bootstrap-advert': { cls: 'authority', why: 'asks to have its SSH key trusted' },

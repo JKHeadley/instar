@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-sign-in-other-machine-signed",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T15:08:09.193Z",
+  "artifactPath": "upgrades/side-effects/group-sign-in-other-machine-signed.md",
+  "artifactSha256": "9052b00ae20834c9651d7adee99276f6982a5216aced52851067d64270a65783",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/fetchPeerSubscriptionViews.ts",
+    "src/core/followMeAction.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/integration/follow-me-action-signed.test.ts",
+    "tests/unit/MeshRpc.test.ts",
+    "tests/unit/fetch-peer-subscription-views.test.ts",
+    "tests/unit/follow-me-action.test.ts",
+    "tests/unit/followme-timeout-budget-chain.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 100 lines: one signed command that calls three existing routes behind an existing gate, and existing signed reads; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/sign-in-other-machine-signed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-sign-in-other-machine-signed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d30cc7fc140ab9f1aa6f7a9744a6334539cdfafa0b452ae8756b5324760bec23",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T15:08:09.820Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
