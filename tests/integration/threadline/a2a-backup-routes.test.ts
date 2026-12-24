@@ -71,6 +71,9 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
   let postMode: PostMode = 'ok';
   let health: Record<string, unknown> = {};
   const localEnvelopes: Array<{ message: { id: string; threadId: string } }> = [];
+  // What the loopback saw, in order, for a send that arrives although its listener was closed (24 Dec 2026, a rented Linux machine, once).
+  const trail: string[] = [];
+  const note = (what: string) => { trail.push(`${performance.now().toFixed(1)} ${what}`); };
 
   // The sender.
   let senderState: string;
@@ -90,7 +93,8 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
   };
 
   const listenLoop = () => new Promise<void>((resolve) => {
-    loop = loopApp.listen(loopPort ?? 0, '127.0.0.1', () => { loopPort = (loop.address() as { port: number }).port; resolve(); });
+    loop = loopApp.listen(loopPort ?? 0, '127.0.0.1', () => { loopPort = (loop.address() as { port: number }).port; note(`listening on ${loopPort}`); resolve(); });
+    loop.on('connection', (s) => note(`connection ${s.remotePort} to ${s.localPort}`));
   });
 
   const writeKnownAgents = () => {
@@ -109,6 +113,7 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
    * non-admission; a socket cut mid-request is ECONNRESET and is marked.
    */
   const relistenOnFreshPort = async () => {
+    note(`leaving ${loopPort}`);
     loop.closeAllConnections();
     await new Promise<void>((resolve) => { loop.close(() => resolve()); });
     loopPort = 0 as unknown as number;
@@ -149,9 +154,10 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
 
     // ── receiver's loopback ──
     loopApp = express();
+    loopApp.use((req, _res, next) => { note(`${req.method} ${req.url} on ${req.socket.remotePort}`); next(); });
     loopApp.use(express.json({ limit: '128kb' }));
     loopApp.get('/threadline/health', (_req, res) => {
-      if (postMode === 'refuse') { loop.close(); res.set('Connection', 'close'); }
+      if (postMode === 'refuse') { loop.close(); note(`closed, listening=${loop.listening}`); res.set('Connection', 'close'); }
       res.json(health);
     });
     loopApp.post('/messages/relay-agent', (req, res) => {
@@ -204,6 +210,7 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
     postMode = 'ok';
     health = { fingerprint: recvFp, relay: { state: 'connected' } };
     localEnvelopes.length = 0;
+    trail.length = 0;
   });
 
   const relayCopyOf = async (messageId: string) => {
@@ -228,7 +235,7 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
     postMode = 'refuse';
     try {
       const r = await send({ targetAgent: RECV_NAME, message: 'refused then relay' });
-      expect(r.body).toMatchObject({ deliveryPath: 'relay' });
+      expect(r.body, trail.join(' | ')).toMatchObject({ deliveryPath: 'relay' });
       expect(localEnvelopes).toHaveLength(0);
       const copy = await relayCopyOf(String(r.body.messageId));
       expect(copy.notice).toBeNull();
