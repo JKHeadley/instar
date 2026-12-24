@@ -3713,6 +3713,10 @@ export class JobScheduler {
     } catch {
       // Session may already be dead — that's fine
     }
+    // A clean exit closes the pane before this read, so the final message then comes from the transcript.
+    // Without it the run is stored empty and an [ATTENTION] or [HANDOFF] in that message is lost.
+    const recovered = output.trim() ? '' : this.finalMessage(session);
+    if (recovered) output = recovered;
 
     const existingState = this.state.getJobState(job.slug);
     const jobState: JobState = {
@@ -3881,7 +3885,7 @@ export class JobScheduler {
     summary += '\n';
     if (duration > 0) summary += `Duration: ${durationStr}\n`;
 
-    if (output && this.notifyDestinationHasOtherReaders?.(job)) {
+    if (output && this.notifyDestinationHasOtherReaders?.({ ...job, topicId: this.reportTopic(job) })) {
       // Memory privacy: a job has owner reach, so its output can hold anything. An
       // automatic notice to a place with other readers carries name and status only.
       summary += '\n_Output is available to the agent owner._';
@@ -3905,7 +3909,8 @@ export class JobScheduler {
 
     // On-alert mode: only notify if the job failed or explicitly signaled attention.
     // This is the core of the "quiet by default" behavior — routine completions are silent.
-    if (notifyMode === 'on-alert' && !failed && !this.hasAttentionSignal(output)) {
+    // A failed run whose text was only recovered stays quiet, as before: alertOnConsecutiveFailures covers it.
+    if (notifyMode === 'on-alert' && (!failed || recovered) && !this.hasAttentionSignal(output)) {
       console.log(`[scheduler] Skipping notification for ${job.slug} — on-alert mode, no attention signal`);
       return;
     }
@@ -3937,15 +3942,16 @@ export class JobScheduler {
    */
   async deliverJobReport(job: JobDefinition, text: string): Promise<{ ok: boolean; messageId?: string | number }> {
     if (!this.telegram) return { ok: false };
-    // Lazy topic creation: topics aren't created eagerly for quiet jobs, only when there's something to report.
-    if (!job.topicId) {
+    // Its own topic is made only where there is no shared alerts topic.
+    let topicId = this.reportTopic(job);
+    if (!topicId) {
       try {
         const topic = await this.telegram.findOrCreateForumTopic(
           `${TOPIC_STYLE.JOB.emoji} Job: ${job.name}`,
           TOPIC_STYLE.JOB.color,
           { label: 'job-topics' },
         );
-        job.topicId = topic.topicId;
+        topicId = job.topicId = topic.topicId;
         this.saveJobTopicMapping(job.slug, topic.topicId);
       } catch (err) {
         console.error(`[scheduler] Failed to create lazy topic for ${job.slug}: ${err}`);
@@ -3959,9 +3965,9 @@ export class JobScheduler {
       return { ok: false };
     };
     try {
-      return acked(await withNotificationEnvelope(verifiedJobEnvelope(job.slug), async () => (this.telegram)!.sendToTopic(job.topicId!, text)));
+      return acked(await withNotificationEnvelope(verifiedJobEnvelope(job.slug), async () => (this.telegram)!.sendToTopic(topicId!, text)));
     } catch (err) {
-      console.error(`[scheduler] Failed to send to job topic ${job.topicId}: ${err}`);
+      console.error(`[scheduler] Failed to send to job topic ${topicId}: ${err}`);
       // The original outbox retains custody, including uncertain acceptance.
       // A different topic would create a new operation outside that custody.
       if (err instanceof TelegramOriginHoldError) return { ok: false };
@@ -3982,6 +3988,16 @@ export class JobScheduler {
     }
   }
 
+  /** Where a job reports: its own topic, else the shared alerts topic, as its failure alerts do. */
+  private reportTopic(job: JobDefinition): number | undefined {
+    return job.topicId ?? this.state.get<number>('agent-attention-topic') ?? undefined;
+  }
+
+  /** The job's final message from its transcript; '' when there is none (or no reader for its framework). */
+  private finalMessage(session: NonNullable<ReturnType<StateManager["getSession"]>>): string {
+    return renderJobReportForOwner({ framework: session.framework ?? 'claude-code', claudeSessionId: session.claudeSessionId ?? null, projectDir: session.cwd ?? path.dirname(this.stateDir) });
+  }
+
   /**
    * The email decision for one completed run (docs/specs/backup-email-sending.md, Using it). Quiet by Default holds:
    * a run the topic would not have heard about is not emailed either, and is marked `quiet`. Returns the marker for
@@ -3992,14 +4008,14 @@ export class JobScheduler {
     try {
       const notifyMode = this.getNotifyMode(job);
       // The owner's text: the job's final message from its transcript (the pane is usually gone by now).
-      const ownerBody = renderJobReportForOwner({ framework: session.framework ?? 'claude-code', claudeSessionId: session.claudeSessionId ?? null, projectDir: session.cwd ?? path.dirname(this.stateDir) });
+      const ownerBody = this.finalMessage(session);
       const signal = ownerBody || output;
       const reportable = notifyMode === 'always' || (notifyMode === 'on-alert' && (failed || this.hasAttentionSignal(signal)));
       if (!reportable) return 'quiet';
       const statusLine = `${job.name}: ${failed ? 'Failed' : 'Done'}`;
       const ownerText = ownerBody.trim() || (output.trim() ? output.slice(-4000) : statusLine);
       // The topic's copy: redacted where the topic has other readers, exactly as the Telegram report would be.
-      const topicText = this.notifyDestinationHasOtherReaders?.(job)
+      const topicText = this.notifyDestinationHasOtherReaders?.({ ...job, topicId: this.reportTopic(job) })
         ? `*Job Complete: ${job.name}*\nStatus: ${failed ? 'Failed' : 'Done'}\n\n_Output is available to the agent owner._`
         : `*Job Complete: ${job.name}*\nStatus: ${failed ? 'Failed' : 'Done'}\n\n${ownerText}`;
       return this.emailReports.submitReport({ executionId: runId, job, subject: statusLine, ownerText, topicText }) ?? undefined;

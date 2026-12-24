@@ -10611,6 +10611,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Send-only still owns the attention store: run its hourly lifecycle
       // pass here too (start() is never called on this path). Idempotent.
       telegram.startSendOnlyMaintenance();
+      bootReadiness().mark('messaging');
       telegram.setMachineNameResolver((machineId) => _listPoolMachines?.().find((m) => m.machineId === machineId)?.nickname ?? null);
 
       // Resolve any topic names still using the fallback "topic-NNNN" pattern

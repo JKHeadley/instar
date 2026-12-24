@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-24T20:19:50.189Z",
+  "slug": "group-alerts-arrive-and-readiness-is-right",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/GateSignalDetectors.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dad509f431cdddfb294d434019527cfe67439ad9fa6cccfb2524633d4ac2f62c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three narrow corrections in existing places; no setting and no stored format changes, and a revert undoes all of it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T20-19-22-303Z-group-alerts-arrive-and-readiness-is-right-8c47341d.json",
+      "hash": "fba008a591d00cbf1b149c831b71f6a064cefc6c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-alerts-arrive-and-readiness-is-right.md",
+      "hash": "6848286df9a90572af5a6b085ade7d0bdbf1f4e4",
+      "stagedHash": "6848286df9a90572af5a6b085ade7d0bdbf1f4e4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "481a930df06ee8ba474a3b58be097fe0108c117a",
+        "stagedBlob": "90cf63f2fb6274f8a990926f2bde07723d3c3cef"
+      },
+      {
+        "path": "src/core/GateSignalDetectors.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "53d6b6fe9e844ddd60b7cb3b3d38c35c58fa9484",
+        "stagedBlob": "c684a723f8a26108c84fac0ac16e64aebd550d45"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 25,
+        "deleted": 9,
+        "baseBlob": "b715b4bfa116b50e2dd3b1f615f733b88f8079c0",
+        "stagedBlob": "35c1ead575499b5c7e8ede79bb26ad0a3342266a"
+      }
+    ]
+  }
+}

@@ -196,7 +196,7 @@ describe('a job bound to a confined topic', () => {
     expect(check).toBeGreaterThan(-1);
     // Before the first thing that reads the topic: the gate and the reflection take it too.
     expect(check).toBeLessThan(notify.indexOf('topicId: job.topicId'));
-    expect(check).toBeLessThan(notify.indexOf('sendToTopic(job.topicId'));
+    expect(check).toBeLessThan(notify.indexOf('sendToTopic(topicId!'));
   });
   it('does nothing with no check wired', () => {
     const job = { slug: 'j', topicId: 5 };
