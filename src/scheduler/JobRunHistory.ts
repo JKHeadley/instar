@@ -590,8 +590,11 @@ export class JobRunHistory {
    * Get aggregated stats for a specific job.
    */
   stats(slug: string, sinceHours?: number): JobRunStats {
-    const { runs } = this.query({ slug, sinceHours, limit: 10000 });
+    return this.statsOf(slug, this.query({ slug, sinceHours, limit: 10000 }).runs);
+  }
 
+  /** The figures of one job from its own rows, newest first. */
+  private statsOf(slug: string, runs: JobRun[]): JobRunStats {
     // `skipped` runs and side runs (triage sessions, canaries) are neither
     // successes nor failures (job-cost-reduction §5.2, F13, §5.6.4): out of
     // numerator AND denominator.
@@ -644,21 +647,15 @@ export class JobRunHistory {
    * Get stats for ALL jobs at once.
    */
   allStats(sinceHours?: number): JobRunStats[] {
-    const { runs } = this.query({ sinceHours, limit: 100000 });
-
-    // Group by slug
+    // One pass over the ledger for all jobs. Asking stats() per job read every
+    // row once per job and held the main thread for seconds on a large ledger.
+    const { runs } = this.query({ sinceHours, limit: Infinity });
     const bySlug = new Map<string, JobRun[]>();
-    for (const run of runs) {
-      const existing = bySlug.get(run.slug) ?? [];
-      existing.push(run);
-      bySlug.set(run.slug, existing);
-    }
+    // Only jobs with a run among the newest 100,000 rows are listed.
+    for (const run of runs.slice(0, 100000)) if (!bySlug.has(run.slug)) bySlug.set(run.slug, []);
+    for (const run of runs) bySlug.get(run.slug)?.push(run);
 
-    // Generate stats per slug
-    const result: JobRunStats[] = [];
-    for (const slug of bySlug.keys()) {
-      result.push(this.stats(slug, sinceHours));
-    }
+    const result = [...bySlug].map(([slug, own]) => this.statsOf(slug, own.slice(0, 10000)));
 
     // Sort by most recent run
     result.sort((a, b) => {

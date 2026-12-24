@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detectIdentityDivergences, IdentityDivergenceMonitor } from '../../src/core/IdentityDivergenceMonitor.js';
+import { GuardRegistry } from '../../src/monitoring/GuardRegistry.js';
 import type { IdentityProjection } from '../../src/core/IdentityStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -50,5 +51,28 @@ describe('IdentityDivergenceMonitor', () => {
     ];
     await monitor.tick();
     expect(raise).toHaveBeenCalledTimes(2);
+  });
+
+  it('says it compared nothing while no other machine could be read, and stops once one was', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-divergence-'));
+    roots.push(stateDir);
+    let others = 4;
+    let views = [{ sourceMachineId: 'a', projections: [projection()] }];
+    const monitor = new IdentityDivergenceMonitor({ stateDir, readViews: async () => views, raise: vi.fn(), otherMachines: () => others });
+    const registry = new GuardRegistry();
+    registry.register('watch', () => monitor.guardStatus(true));
+    const read = () => (registry.read('watch') as { status: Record<string, unknown> }).status;
+    expect(read()).not.toHaveProperty('verdictUnknown'); // no check has run yet
+    await monitor.tick();
+    expect(read()).toMatchObject({ dryRun: true, verdictUnknown: true, verdictUnknownReason: 'compared with 0 of 4 other machines' });
+    others = 0; // an agent with one machine has nothing to compare
+    await monitor.tick();
+    expect(read()).not.toHaveProperty('verdictUnknown');
+    others = 4;
+    await monitor.tick();
+    expect(read()).toHaveProperty('verdictUnknown', true);
+    views = [...views, { sourceMachineId: 'b', projections: [projection()] }];
+    await monitor.tick();
+    expect(read()).not.toHaveProperty('verdictUnknown');
   });
 });

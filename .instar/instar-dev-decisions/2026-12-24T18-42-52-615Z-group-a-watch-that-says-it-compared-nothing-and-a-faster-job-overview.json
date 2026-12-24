@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-24T18:42:52.615Z",
+  "slug": "group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 43,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/IdentityDivergenceMonitor.ts",
+      "src/scheduler/JobRunHistory.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51e6da10e95af7ac93ce0eae8b517295080c0ccbea4f4ad6ced057f8ff81df10",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A few lines in two places: one remembered number behind a status, and one read of a file instead of one per job. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T18-42-26-910Z-group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview-f0f66dcc.json",
+      "hash": "cec7388ac43b8af48cfffc3c24471afccbc63bd7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview.md",
+      "hash": "2358984adff10f182d54c3ba8407f2268b2b37ba",
+      "stagedHash": "2358984adff10f182d54c3ba8407f2268b2b37ba"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "481a930df06ee8ba474a3b58be097fe0108c117a",
+        "stagedBlob": "4aba931cc4dd71f68d817c04ec92303a82fa11f2"
+      },
+      {
+        "path": "src/core/IdentityDivergenceMonitor.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "211764d6c16268f7d8b1306bbffc7237e43ead05",
+        "stagedBlob": "f1c0698b9882aa2de3e15340fe9375f37ac0f03d"
+      },
+      {
+        "path": "src/scheduler/JobRunHistory.ts",
+        "added": 11,
+        "deleted": 14,
+        "baseBlob": "a8703215b154fe6d7f03d43bdd6742da9c3799a7",
+        "stagedBlob": "6278cefabfca390b339405c096713ae708e3d7e3"
+      }
+    ]
+  }
+}
