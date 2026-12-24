@@ -24,6 +24,7 @@ import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandA
 import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
 import { PR_DESCRIPTION_GUARD } from '../../src/core/prDescriptionGuard.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BASH = fs.existsSync('/bin/bash') ? '/bin/bash' : 'bash';
@@ -64,7 +65,7 @@ const guards: Record<string, string> = {};
  * and the installed hook use `guards`, the shipped text. A process running an untimed copy is ended after UNTIMED_LIMIT_MS.
  */
 const untimed: Record<string, string> = {};
-const UNTIMED_LIMIT_MS = 10_000;
+const UNTIMED_LIMIT_MS = waitDeadlineMs(10_000);
 
 beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-dcg-fail-closed-'));
@@ -481,13 +482,13 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     expect(fn).toContain('[ "$DCG_LEFT" -ge 1 ] || return 124');
     expect(fn).toMatch(/alarm \$t;[\s\S]*' "\$DCG_LEFT" env -u GH_REPO/);
   });
-  it('a checks lookup that hangs is refused within the engine limit plus a 1.5-second scheduling margin', () => {
-    // A wall-clock bound equal to the limit it measures fails on any scheduling noise (15 Dec 2026: 5020 ms
-    // on a loaded machine). The bound is the limit plus a stated margin, still well short of the fake gh's
-    // sleep, so a guard that waited for the hung lookup instead of cutting it off still fails here. The case
+  it('a checks lookup that hangs is refused within the engine limit plus a 10-second scheduling margin', () => {
+    // A wall-clock bound equal to the limit it measures fails on any scheduling noise (15 Dec 2026: 5020 ms,
+    // 23 Dec 2026: 7516 ms, on a loaded machine). The bound is the limit plus a stated margin, still well
+    // short of the fake gh's sleep, so a guard that waited for the hung lookup instead of cutting it off still fails here. The case
     // above checks the internal deadline itself stays below the engine limit.
-    const SCHEDULING_MARGIN_MS = 1_500;
-    const HUNG_LOOKUP_S = 8;
+    const SCHEDULING_MARGIN_MS = 10_000;
+    const HUNG_LOOKUP_S = 20;
     expect(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS).toBeLessThan(HUNG_LOOKUP_S * 1000);
     const t0 = Date.now();
     expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: String(HUNG_LOOKUP_S) }, asShipped: true }).rc).toBe(2);

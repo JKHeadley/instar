@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildLinuxSystemdUnit, installBootWrapper, systemdUnitNeedsStableStart, withoutNpxCache } from '../../src/commands/setup.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const NPX_PATH = '/home/instar/.npm/_npx/5f7c/node_modules/.bin:/usr/local/bin:/usr/bin:/bin';
 
@@ -84,12 +85,12 @@ describe('systemd unit start', () => {
     const { spawn } = await import('node:child_process');
     const child = spawn('bash', [sh], { stdio: ['ignore', 'pipe', 'pipe'] });
     await new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('node never started')), 10_000);
+      const t = setTimeout(() => reject(new Error('node never started')), waitDeadlineMs(10_000));
       child.stdout.on('data', (d) => { if (String(d).includes('up')) { clearTimeout(t); resolve(); } });
     });
     const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
     child.kill('SIGTERM');
     expect(await exited).toBe(0);
     expect(fs.existsSync(marker)).toBe(true);
-  }, 20_000);
+  }, 60_000);
 });

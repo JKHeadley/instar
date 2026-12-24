@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-seven-tests-wait-longer-for-a-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T14:42:29.546Z",
+  "artifactPath": "upgrades/side-effects/group-seven-tests-wait-longer-for-a-start.md",
+  "artifactSha256": "c7b322ff8a86fabad6b02e6fa46468429e48dec971d36d2d28dfba2257dfc172",
+  "coveredFiles": [
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-force-with-lease.test.ts",
+    "tests/unit/hooks-no-secret-argv.test.ts",
+    "tests/unit/model-tier-hooks-behavior.test.ts",
+    "tests/unit/reply-scripts.test.ts",
+    "tests/unit/secret-externalization-hook-injection.test.ts",
+    "tests/unit/systemd-stable-start.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Time limits in seven test files; no installed file changes, the two share no file, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/seven-tests-wait-longer-for-a-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-seven-tests-wait-longer-for-a-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9e278edbe7ec3d18771e481b830da95da84d56f5ff6aa6eeb83d672dbf92d475",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T14:42:29.859Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, retry or repeated action is added; only time limits in tests change."
+  }
+}

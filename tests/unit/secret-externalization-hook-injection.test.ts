@@ -26,6 +26,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 describe('telegram-topic-context.sh: secret-externalization survivability', () => {
   let tmpDir: string;
@@ -132,7 +133,8 @@ describe('telegram-topic-context.sh: secret-externalization survivability', () =
       proc.stdin.write(JSON.stringify({ prompt: `[telegram:2169] hello?` }));
       proc.stdin.end();
       // Hard timeout backstop.
-      setTimeout(() => proc.kill('SIGKILL'), 8000);
+      const limit = setTimeout(() => proc.kill('SIGKILL'), waitDeadlineMs(8000));
+      proc.on('close', () => clearTimeout(limit));
     });
   }
 

@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const SKILL_ENTRY = path.join(REPO_ROOT, 'src/templates/hooks/model-tier-skill-entry.sh');
@@ -72,7 +73,7 @@ describe.skipIf(!havePython)('model-tier-skill-entry.sh — write-on-transition 
       INSTAR_SESSION_NAME: opts.sessionName ?? 'work-session',
     };
     if (opts.sid !== null) env.INSTAR_SESSION_ID = opts.sid ?? SID;
-    execFileSync('bash', [SKILL_ENTRY], { input, env, timeout: 10_000 });
+    execFileSync('bash', [SKILL_ENTRY], { input, env, timeout: waitDeadlineMs(10_000) });
   }
 
   it('writes the per-instance escalated mode-state for a trigger skill', () => {
@@ -170,7 +171,7 @@ describe('model-tier-reconciler.js — pure-fs fast path + transition POST', () 
       if (envOver[k] === undefined) delete env[k];
     }
     return new Promise((resolve, reject) => {
-      execFile('node', [RECONCILER], { env, timeout: 10_000 }, err => (err ? reject(err) : resolve()));
+      execFile('node', [RECONCILER], { env, timeout: waitDeadlineMs(10_000) }, err => (err ? reject(err) : resolve()));
     });
   }
 
