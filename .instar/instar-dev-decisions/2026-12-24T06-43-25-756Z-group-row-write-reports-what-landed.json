@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-24T06:43:25.756Z",
+  "slug": "group-row-write-reports-what-landed",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/TopicMemory.ts",
+      "src/memory/topicRowWriter.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "590146f85f77c383f0eca6dfabe2bf3e38a071f3ff5cbab986a1dc29d4ab0d91",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The database answer is read instead of assumed; no stored format, route or setting changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T06-43-00-045Z-group-row-write-reports-what-landed-e160090b.json",
+      "hash": "8fafbafeebfd49f2768c88e46667440b6d707b70",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-row-write-reports-what-landed.md",
+      "hash": "766eed31b5be9a5dc881ffa55dfd7937d483a3f7",
+      "stagedHash": "766eed31b5be9a5dc881ffa55dfd7937d483a3f7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 150
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 96
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 44
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 54
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 142
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 39
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 103
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 44
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 90
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "1c4c96f315b72886f43493a4f147bee4536262c5",
+        "stagedBlob": "7e870370ad65f93a20efd7c456697470a266926d"
+      },
+      {
+        "path": "src/memory/topicRowWriter.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "5284a07f7b9fe75eaf9fc254f5eb2a03dd8f31b3",
+        "stagedBlob": "f514520ea2728c33b92bf12b2c00c2a4adad7e3b"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-row-write-reports-what-landed",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T06:43:00.045Z",
+  "artifactPath": "upgrades/side-effects/group-row-write-reports-what-landed.md",
+  "artifactSha256": "ab454821a396845b0010bcb0cff6a2afc5aed99ade06e43dd26677f1daa60883",
+  "coveredFiles": [
+    "src/memory/TopicMemory.ts",
+    "src/memory/topicRowWriter.ts",
+    "tests/unit/topic-row-writer.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The database answer is read instead of assumed; no stored format, route or setting changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/row-write-reports-what-landed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-row-write-reports-what-landed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "590146f85f77c383f0eca6dfabe2bf3e38a071f3ff5cbab986a1dc29d4ab0d91",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T06:43:00.275Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
