@@ -641,6 +641,7 @@ export class GitSyncManager {
       return paths;
     }
 
+    let keptLocal = 0;
     const eligible: string[] = [];
     const seen = new Set<string>();
     const entries = raw.split('\0').filter(Boolean);
@@ -664,19 +665,16 @@ export class GitSyncManager {
       const deleting = status.includes('D');
       const classification = this.fileClassifier.classify(path.join(this.projectDir, relPath));
       if (!deleting && (classification.strategy === 'never-sync' || classification.strategy === 'exclude')) {
-        DegradationReporter.getInstance().report({
-          feature: 'GitSync.gitHygiene',
-          primary: `Stage ${relPath}`,
-          fallback: 'Skip local-only or secret path',
-          reason: classification.reason,
-          impact: `${relPath} remains local and is not included in git-sync commits.`,
-        });
+        keptLocal++;
         continue;
       }
 
       eligible.push(relPath);
     }
 
+    if (keptLocal > 0) {
+      console.log(`[GitSync] Kept ${keptLocal} ${keptLocal === 1 ? 'file' : 'files'} local by policy.`);
+    }
     return eligible;
   }
 

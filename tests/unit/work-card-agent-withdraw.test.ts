@@ -4,7 +4,7 @@
  * The rule under test: nothing a person decided can be changed, hidden or imitated by an agent record.
  *   - READER: the store accepts exactly two agent taps (an archive carrying a non-empty reason, an unarchive naming a
  *     record); every other agent tap is rejected as before.
- *   - FOLD (every machine): an agent archive takes effect only on an agent-opened, outward card that no person has
+ *   - FOLD (every machine): an agent archive takes effect only on an agent-opened card, outward or carried by a person, that no person has
  *     written on, that is not server-owned and not phone-only. A person write before it leaves it inert; a person
  *     write after it overrides it. It is never a tap, a close, a lesson or "archived by" a person.
  *   - WRITER: the same rule, re-checked inside the journal append; 409 person-acted / not-agent-opened /
@@ -155,11 +155,11 @@ describe('fold: a replicated agent archive never touches what a person decided',
     expect(v.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-agent-opened' });
     expect(v.card.archives).toEqual([]);
   });
-  it('an agent archive on an inward card or a server-owned (cos:) card is rejected (not-withdrawable)', () => {
+  it('an agent archive on the agent\'s own inward card or a server-owned (cos:) card is rejected (not-withdrawable)', () => {
     const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
     t.replicate('tap', inward.cardId, { action: 'archive', reason: 'x', by: { kind: 'agent' } });
     expect(t.svc.view(inward.cardId)!.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-withdrawable' });
-    expect(agentArchiveBar({ created: true, createdBy: { kind: 'agent' }, requester: null, outward: true, covers: ['cos:waiting:x'], redacted: null }, false, false)).toBe('not-withdrawable');
+    expect(agentArchiveBar({ created: true, createdBy: { kind: 'agent' }, requester: null, outward: true, carrier: 'agent', covers: ['cos:waiting:x'], redacted: null }, false, false)).toBe('not-withdrawable');
   });
   it('an agent archive on a phone-only card never takes effect', () => {
     const recs = toFoldRecords(t.journal);
@@ -218,10 +218,22 @@ describe('writer: withdraw, its refusals, and the person-tap-wins ordering', () 
     const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
     expect(t.svc.agentWithdraw(AGENT, o.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-agent-opened' });
   });
-  it('is refused 409 not-withdrawable for an inward or phone-only card', () => {
+  it('is refused 409 not-withdrawable for the agent\'s own inward card or a phone-only card', () => {
     const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
     expect(t.svc.agentWithdraw(AGENT, inward.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: true, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
+  });
+  it('takes back an inward card the owner carries (a question the agent put on the list); an owner act after it still wins', () => {
+    const c = t.svc.createCard(AGENT, { ...ask, title: 'Who decides until it is back?', carrier: 'owner', outward: false }); if (!c.ok) throw new Error('create');
+    const other = t.svc.createCard(AGENT, { ...ask, title: 'Second question', carrier: 'owner', outward: false }); if (!other.ok) throw new Error('create');
+    const waiting = t.svc.waitingOnOwnerCount();
+    expect(t.svc.agentWithdraw(AGENT, c.cardId, { reason: 'It came back; nothing to decide' }, { phoneOnly: false, peers: READY }).ok).toBe(true);
+    expect(t.svc.waitingOnOwnerCount()).toBe(waiting - 1);
+    expect(t.svc.view(c.cardId)!.card).toMatchObject({ created: true, done: false, agentWithdrawal: { reason: 'It came back; nothing to decide' } });
+    expect(t.svc.tap(OWNER, c.cardId, { action: 'hold' }).ok).toBe(true);
+    expect(t.svc.view(c.cardId)!.card.agentWithdrawals[0]).toMatchObject({ state: 'overridden' });
+    expect(t.svc.tap(OWNER, other.cardId, { action: 'hold' }).ok).toBe(true);
+    expect(t.svc.agentWithdraw(AGENT, other.cardId, { reason: 'x' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, error: 'person-acted' });
   });
   it('a person or a scoped session cannot use it; the server writer cannot either', () => {
     expect(t.svc.agentWithdraw(OWNER, id, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 403 });

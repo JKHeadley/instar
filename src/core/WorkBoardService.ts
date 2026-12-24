@@ -207,7 +207,7 @@ function withdrawMessage(code: string): Record<string, unknown> {
     case 'person-acted': return { message: 'A person has acted on this card, so it stays as they left it. Only a card no person has touched can be withdrawn by the agent.' };
     case 'not-agent-opened': return { message: 'This card was opened by a person or from a person\'s request; only the person can close it.' };
     case 'already-withdrawn': return { message: 'This card is already withdrawn.' };
-    default: return { message: 'This card cannot be withdrawn by the agent (it is not an outward card, or it is server-owned, phone-only, archived or finished).' };
+    default: return { message: 'This card cannot be withdrawn by the agent (it is the agent\'s own inward work, or it is server-owned, phone-only, archived or finished).' };
   }
 }
 export const RETRYABLE_CARD_REASONS: ReadonlySet<string> = new Set(['mixed-versions', 'daily-card-ceiling', 'store-unavailable', 'rate-limited', 'crash-before-gate']);
@@ -1157,7 +1157,7 @@ export class WorkBoardService {
   /**
    * agent-withdraw-own-card: the agent withdraws a card it opened that no person has touched. Allowed only when the fold's
    * rule (`agentArchiveBar`) passes for the card as it stands: opened by the agent (not a person, not a person's request),
-   * outward, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
+   * outward or carried by a person, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
    * `person-acted` or `not-withdrawable`. The check runs again inside the journal append (the write's fence), so a
    * person's tap that landed first always wins; one that lands after overrides the withdrawal in the fold on every machine.
    * `peers`: every peer runs the reader that accepts this record; otherwise 409 `mixed-versions` and nothing is written.
