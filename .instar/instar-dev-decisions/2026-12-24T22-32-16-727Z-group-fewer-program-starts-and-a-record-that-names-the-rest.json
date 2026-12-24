@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-24T22:32:16.727Z",
+  "slug": "group-fewer-program-starts-and-a-record-that-names-the-rest",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 199,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/data/awareness/sync-call-recorder.md",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/SyncCallRecorder.ts"
+    ],
+    "addedLines": 153,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8a1d06eac7092cb5742922828b2de56b3b958f6c8cd4b29d115403841cfabd3e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the existing rounds start fewer programs"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two checks share a reading that is at most five seconds old, and a log names more calls; no new route, setting or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T22-31-50-465Z-group-fewer-program-starts-and-a-record-that-names-the-rest-6f80c112.json",
+      "hash": "bd43872855c196c87ceb2c62140a2bd5a4ab77a2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-program-starts-and-a-record-that-names-the-rest.md",
+      "hash": "96cef3c2695f7e5f23c1eb81813eeb61d9583c4d",
+      "stagedHash": "96cef3c2695f7e5f23c1eb81813eeb61d9583c4d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 35
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 61
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 10,
+        "baseBlob": "dc8c719e15a05ccd69ff69c32070a55ad38f7afc",
+        "stagedBlob": "d2b2b0347048bee89bd0457816bef8bde891f7b0"
+      },
+      {
+        "path": "src/data/awareness/sync-call-recorder.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4c5257af5d6415822a301fe601f2b543842f4f49",
+        "stagedBlob": "92cd23c81cc7dfc4ec8ca08bc606641c163ade56"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 40,
+        "deleted": 18,
+        "baseBlob": "4e2599664a4cd28e10e234fefe74996a3f49596b",
+        "stagedBlob": "2fe1409add45496baace0ed39600298585e7e562"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 107,
+        "deleted": 17,
+        "baseBlob": "1db2a09f6501babb07f43bb1f83cea64b78e7f9c",
+        "stagedBlob": "056176d3c3e7bea9913de89eed17a14b99f932da"
+      }
+    ]
+  }
+}

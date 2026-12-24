@@ -15,6 +15,11 @@
  * wrapper adds two monotonic clock reads to each call. Only a call that took at least
  * `thresholdMs` (default 250) is recorded, and only then is a stack captured to name the caller.
  *
+ * Also timed (24 Dec 2026: the log explained a tenth of the Studio's frozen seconds; a native look showed file questions and
+ * program starts): the `fs.*Sync` calls in WRAPPED_FS and `ChildProcess.prototype.spawn`, the start of every asynchronous child.
+ * Many short calls freeze the loop as well as one long one, so every five minutes one `sum` line adds all of these calls up
+ * per caller. Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
+ *
  * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the program name
  * ONLY when it is in a fixed list of programs this code starts (else 'other'; every execSync shell
  * string is 'sh'), the duration, and the caller's function name, file basename and line. Never
@@ -43,14 +48,29 @@ export const SYNC_CALLS_FILE = 'logs/sync-calls.jsonl';
 
 type SyncFnName = 'execFileSync' | 'spawnSync' | 'execSync';
 const WRAPPED: SyncFnName[] = ['execFileSync', 'spawnSync', 'execSync'];
+/** The synchronous file calls timed on the real `node:fs`; a line names the function and the caller, never the path. */
+const WRAPPED_FS = [
+  'accessSync', 'appendFileSync', 'closeSync', 'copyFileSync', 'existsSync', 'fdatasyncSync', 'fstatSync', 'fsyncSync', 'lstatSync', 'mkdirSync',
+  'openSync', 'readdirSync', 'readFileSync', 'readSync', 'realpathSync', 'renameSync', 'statSync', 'unlinkSync', 'writeFileSync', 'writeSync',
+] as const;
+type FsFnName = (typeof WRAPPED_FS)[number];
+type WrappedName = SyncFnName | 'spawn' | FsFnName;
+type AnyFn = (...a: unknown[]) => unknown;
+
+/** Calls of this and more are summed per caller; naming a caller takes some microseconds, so shorter ones are summed per function only. */
+const SUM_MIN_MS = 1;
+const SUM_EVERY_MS = 5 * 60_000;
+const SUM_TOP = 10;
+const SUM_MAX_CALLERS = 500;
+interface CallSum { calls: number; ms: number }
 
 export interface SyncCallRecord {
   /** When the line was made: the end of the call. Its start is `ms` earlier. */
   at: string;
   /** The process that made it: two servers can share the log during a handover. */
   pid: number;
-  /** The wrapped child_process function; 'fs' for a `timedSync` site (then `cmd` is its label); 'recorder' for the start line. */
-  fn: SyncFnName | 'fs' | SyncFsName | 'recorder';
+  /** The wrapped child_process or fs function; 'fs' for a `timedSync` site (then `cmd` is its label); 'recorder' for the start line; 'sum' for the summary. */
+  fn: WrappedName | 'fs' | SyncFsName | 'recorder' | 'sum';
   cmd: string;
   /** `measureSyncFs` only: the named callback, the path category and the path's last two segments, arbitrary names redacted. */
   callback?: FsCallback;
@@ -60,6 +80,11 @@ export interface SyncCallRecord {
   caller: { fn: string; file: string; line: number } | null;
   /** Records dropped in this process so far: a per-minute cap, the waiting ceiling, a log that cannot be rotated or written. */
   dropped?: number;
+  /** `sum` only: the callers with the most time since the last summary; `rest`: the other callers; `short`: the calls under 1 ms, per function. */
+  sinceMs?: number;
+  top?: Array<CallSum & { fn: string; at: string }>;
+  rest?: CallSum;
+  short?: Record<string, CallSum>;
   /** Recording faults in this process so far (a throwing clock or writer, a failed append). */
   faults?: number;
 }
@@ -183,8 +208,17 @@ export class SyncCallRecorder {
   private dropped = 0;
   private writes = 0;
   private faults = 0;
-  private originals: Partial<Record<SyncFnName, (...a: unknown[]) => unknown>> = {};
+  private originals: Array<{ on: Record<string, unknown>; name: string; orig: AnyFn }> = [];
   private target: Record<string, unknown> | null = null;
+  /**
+   * True inside a wrapped call and while it is being recorded: Node's own functions call each other through the public object
+   * (`writeFileSync` calls `openSync`), and a stack formatter may itself read a file. Only the outermost call counts.
+   */
+  private inside = false;
+  private sums = SyncCallRecorder.emptySums(0);
+  private static emptySums(since: number): { since: number; by: Map<string, CallSum & { fn: string; at: string }>; rest: CallSum; short: Record<string, CallSum> } {
+    return { since, by: new Map(), rest: { calls: 0, ms: 0 }, short: {} };
+  }
 
   constructor(opts: SyncCallRecorderOptions) {
     this.thresholdMs = opts.thresholdMs ?? 250;
@@ -197,21 +231,21 @@ export class SyncCallRecorder {
     this.write = opts.write ? ((line, _kind, done) => { opts.write!(line); done(); }) : ((line, _kind, done) => this.appendAsync(line, done));
   }
 
-  /** Wrap the three functions on `target` (default: the real child_process module). Idempotent. */
-  install(target?: Record<string, unknown>): this {
+  /** Wrap the functions on `target` and `fsTarget` (default: the real child_process and fs modules). Idempotent. */
+  install(target?: Record<string, unknown>, fsTarget?: Record<string, unknown>): this {
     if (this.target) return this;
     // Process-wide guard: the real module is wrapped at most once, whichever instance asks, so a
     // second startServer in one process never stacks wrappers or records each call twice.
     if (!target && registered()) return this;
     const req = createRequire(import.meta.url);
     const cp = (target ?? req('node:child_process')) as Record<string, unknown>;
-    for (const name of WRAPPED) {
-      const orig = cp[name];
-      if (typeof orig !== 'function') continue;
-      if ((orig as unknown as Record<symbol, unknown>)[WRAPPED_MARK]) continue; // already wrapped by another copy of this module
-      this.originals[name] = orig as (...a: unknown[]) => unknown;
-      cp[name] = this.wrap(name, orig as (...a: unknown[]) => unknown);
-    }
+    const program = (name: SyncFnName) => (args: unknown[]) => commandBasename(name, args[0]);
+    for (const name of WRAPPED) this.replace(cp, name, name, program(name));
+    // Every spawn, exec, execFile and fork starts its program here, in the calling thread.
+    const proto = (cp.ChildProcess as { prototype?: Record<string, unknown> } | undefined)?.prototype;
+    if (proto) this.replace(proto, 'spawn', 'spawn', args => commandBasename('spawnSync', (args[0] as { file?: unknown } | undefined)?.file));
+    const files = fsTarget ?? (target ? undefined : req('node:fs') as Record<string, unknown>);
+    if (files) for (const name of WRAPPED_FS) this.replace(files, name, name, () => 'fs');
     this.target = cp;
     if (!target) {
       setSharedRecorder(this);
@@ -223,7 +257,7 @@ export class SyncCallRecorder {
   /** Restore the originals (tests). */
   uninstall(): void {
     if (!this.target) return;
-    for (const name of WRAPPED) if (this.originals[name]) this.target[name] = this.originals[name];
+    for (const o of this.originals.splice(0)) o.on[o.name] = o.orig;
     if (registered() === this) {
       setSharedRecorder(null);
       try { (createRequire(import.meta.url)('node:module') as { syncBuiltinESMExports?: () => void }).syncBuiltinESMExports?.(); } catch { this.faults += 1; } // @silent-fallback-ok: test-only restore
@@ -260,19 +294,75 @@ export class SyncCallRecorder {
     try { this.write(JSON.stringify({ at: new Date(this.now()).toISOString(), pid: process.pid, fn: 'recorder', cmd: 'start', ms: 0, caller: null, ...(this.faults > 0 ? { faults: this.faults } : {}) } satisfies SyncCallRecord), 'child', () => {}); } catch { this.faults += 1; } // @silent-fallback-ok: counted; recording never affects the server
   }
 
-  private wrap(name: SyncFnName, orig: (...a: unknown[]) => unknown): (...a: unknown[]) => unknown {
+  private replace(on: Record<string, unknown>, key: string, name: WrappedName, cmd: (args: unknown[]) => string): void {
+    const orig = on[key] as AnyFn | undefined;
+    // Not there, or already wrapped by another copy of this module.
+    if (typeof orig !== 'function' || (orig as unknown as Record<symbol, unknown>)[WRAPPED_MARK]) return;
+    this.originals.push({ on, name: key, orig });
+    on[key] = this.wrap(name, orig, cmd);
+  }
+
+  private wrap(name: WrappedName, orig: AnyFn, cmd: (args: unknown[]) => string): AnyFn {
     const self = this;
     const wrapped = function (this: unknown, ...args: unknown[]): unknown {
+      if (self.inside) return orig.apply(this, args);
       const t0 = self.startTimed();
+      self.inside = true;
       try {
         return orig.apply(this, args);
       } finally {
-        self.finish(name, () => commandBasename(name, args[0]), t0);
+        self.finishWrapped(name, () => cmd(args), t0);
+        self.inside = false;
       }
     };
-    Object.defineProperty(wrapped, 'name', { value: orig.name });
+    // Everything the original carries stays on the wrapper: its name, and `realpathSync.native`.
+    Object.defineProperties(wrapped, Object.getOwnPropertyDescriptors(orig));
     Object.defineProperty(wrapped, WRAPPED_MARK, { value: true });
     return wrapped;
+  }
+
+  /** The end of a wrapped call: one line of its own at the threshold, then into the sums. Never throws. */
+  private finishWrapped(name: WrappedName, cmd: () => string, t0: number): void {
+    try {
+      const ms = this.clock() - t0;
+      if (ms >= this.thresholdMs) this.emit(name, cmd, ms);
+      if (ms >= 0) this.addToSums(name, ms);
+    } catch { this.faults += 1; } // @silent-fallback-ok: recording is signal only and must never affect the measured call
+  }
+
+  private addToSums(name: WrappedName, ms: number): void {
+    const now = this.now();
+    if (!this.sums.since) this.sums.since = now;
+    let into: CallSum;
+    if (ms < SUM_MIN_MS) into = this.sums.short[name] ??= { calls: 0, ms: 0 };
+    else {
+      let stack: unknown;
+      try { stack = new Error().stack; } catch { /* @silent-fallback-ok: a throwing stack formatter leaves the caller unknown */ }
+      const c = callerFrom(typeof stack === 'string' ? stack : undefined);
+      const at = c ? `${c.fn} ${c.file}:${c.line}` : '(unknown)';
+      const key = `${name} ${at}`;
+      const known = this.sums.by.get(key);
+      into = known ?? this.sums.rest;
+      if (!known && this.sums.by.size < SUM_MAX_CALLERS) this.sums.by.set(key, into = { fn: name, at, calls: 0, ms: 0 } as CallSum & { fn: string; at: string });
+    }
+    into.calls += 1;
+    into.ms += ms;
+    if (now - this.sums.since >= SUM_EVERY_MS) this.writeSums(now);
+  }
+
+  /** One line for the last five minutes or more, written by the first call after them. */
+  private writeSums(now: number): void {
+    const { since, by, rest, short } = this.sums;
+    this.sums = SyncCallRecorder.emptySums(now);
+    const all = [...by.values()].sort((a, b) => b.ms - a.ms);
+    for (const c of all.splice(SUM_TOP)) { rest.calls += c.calls; rest.ms += c.ms; }
+    const whole = <T extends CallSum>(c: T): T => ({ ...c, ms: Math.round(c.ms) });
+    const rec: SyncCallRecord = {
+      at: new Date(now).toISOString(), pid: process.pid, fn: 'sum', cmd: 'sum', caller: null,
+      ms: Math.round([...all, rest, ...Object.values(short)].reduce((n, c) => n + c.ms, 0)), sinceMs: now - since, top: all.map(whole), rest: whole(rest),
+      short: Object.fromEntries(Object.entries(short).map(([k, c]) => [k, whole(c)])),
+    };
+    this.write(JSON.stringify(rec), 'timed', () => {});
   }
 
   /** `measureSyncFs`'s body: a check strictly over 250 ms is one 'timed' line with its callback, category and redacted path tail. */
@@ -293,7 +383,7 @@ export class SyncCallRecorder {
     fsScope?: { callback: FsCallback; pathCategory: FsPathCategory; pathTail: string[] }): void {
     try {
       const now = this.now();
-      const kind = fn === 'fs' || fsScope ? 'timed' : 'child';
+      const kind = fn === 'spawn' || (WRAPPED as string[]).includes(fn) ? 'child' : 'timed';
       const w = this.window[kind];
       if (now - w.start >= 60_000) { w.start = now; w.count = 0; }
       if (w.count >= this.maxPerMinute) { this.dropped += 1; return; }

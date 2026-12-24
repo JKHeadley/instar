@@ -1,10 +1,10 @@
 /**
- * SyncCallRecorder — wraps execFileSync / spawnSync / execSync and records only slow calls:
+ * SyncCallRecorder — wraps execFileSync / spawnSync / execSync, spawn and fs.*Sync; records slow calls, sums up short ones:
  * the command basename, duration and caller, never arguments or paths.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { execFileSync as esmExecFileSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs, { lstatSync as esmLstatSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import cpModule from 'node:child_process';
@@ -163,6 +163,59 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     const before = { e: cpModule.execFileSync, s: cpModule.spawnSync, x: cpModule.execSync };
     expect(installSyncCallRecorder({ projectDir: '/tmp/x', monitoring: { syncCallRecorder: { enabled: false } } })).toBeNull();
     expect({ e: cpModule.execFileSync, s: cpModule.spawnSync, x: cpModule.execSync }).toEqual(before);
+  });
+
+  it('names a slow file call and the start of an asynchronous child, without path or argument', async () => {
+    const before = { lstat: fs.lstatSync, spawn: cpModule.ChildProcess.prototype.spawn, native: fs.realpathSync.native };
+    const out: string[] = [];
+    let t = 0;
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', clock: () => (t += 300), write: (l) => out.push(l) }).install();
+    try {
+      expect(fs.realpathSync.native).toBe(before.native);
+      expect(esmLstatSync(os.tmpdir())).toBeTruthy();
+      expect(() => fs.lstatSync(path.join(os.tmpdir(), 'no-such-private-name'))).toThrow(/ENOENT/);
+      const child = cpModule.spawn('/bin/echo', ['private-argument'], { stdio: 'ignore' });
+      expect(await new Promise((r) => child.on('close', r))).toBe(0);
+    } finally { rec.uninstall(); }
+    expect(fs.lstatSync).toBe(before.lstat);
+    expect(cpModule.ChildProcess.prototype.spawn).toBe(before.spawn);
+    const own = out.map((l) => JSON.parse(l) as SyncCallRecord).filter((r) => r.caller?.file === 'SyncCallRecorder.test.ts');
+    expect(own.map((r) => [r.fn, r.cmd])).toEqual([['lstatSync', 'fs'], ['lstatSync', 'fs'], ['spawn', 'other']]);
+    expect(out.join('')).not.toMatch(/no-such-private-name|private-argument/);
+  });
+
+  it('adds up many short calls per caller, one line every five minutes', () => {
+    const out: string[] = [];
+    let now = 1000;
+    const files = { lstatSync: () => 1, statSync: () => 2 } as Record<string, () => number>;
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', now: () => now, clock: clockSteps([20, 20, 20, 0.4, 5]), write: (l) => out.push(l) }).install({}, files);
+    function manyQuestions() { for (let i = 0; i < 3; i++) files.lstatSync(); }
+    manyQuestions();
+    files.statSync();
+    expect(out).toEqual([]);
+    now += 5 * 60_000;
+    expect(files.statSync()).toBe(2);
+    expect(out).toHaveLength(1);
+    const sum = JSON.parse(out[0]) as SyncCallRecord;
+    expect(sum).toMatchObject({ fn: 'sum', sinceMs: 300_000, ms: 65, short: { statSync: { calls: 1, ms: 0 } }, rest: { calls: 0, ms: 0 } });
+    expect(sum.top).toHaveLength(2);
+    expect(sum.top![0]).toMatchObject({ fn: 'lstatSync', calls: 3, ms: 60 });
+    expect(sum.top![0].at).toMatch(/^manyQuestions SyncCallRecorder\.test\.ts:\d+$/);
+    rec.uninstall();
+  });
+
+  it('counts a call made inside another recorded call only once, the outer one', () => {
+    const out: string[] = [];
+    let now = 1000;
+    const files: Record<string, () => number> = { openSync: () => 1, writeFileSync: () => files.openSync() + 1 };
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', now: () => now, clock: clockSteps([300, 20]), write: (l) => out.push(l) }).install({}, files);
+    expect(files.writeFileSync()).toBe(2);
+    now += 5 * 60_000;
+    expect(files.openSync()).toBe(1);
+    rec.uninstall();
+    const lines = out.map((l) => JSON.parse(l) as SyncCallRecord);
+    expect(lines.map((l) => [l.fn, l.ms])).toEqual([['writeFileSync', 300], ['sum', 320]]);
+    expect(lines[1].top!.map((c) => [c.fn, c.calls])).toEqual([['writeFileSync', 1], ['openSync', 1]]);
   });
 
   it('creates logs/ when missing, appends real lines, and keeps one full previous file', async () => {

@@ -11,6 +11,9 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { waitFor } from '../helpers/setup.js';
 import { installSyncCallRecorder, timedSync, SyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
 
+/** At a threshold of 0 ms every file call is a line, this test's own look at the log included; the cases that count lines time labelled places only. */
+const NO_FILES = {};
+
 describe('timedSync through the real writer', () => {
   let dir = ''; let rec: SyncCallRecorder | null = null;
   afterEach(() => { vi.restoreAllMocks(); rec?.uninstall(); rec = null; SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/timed-sync-log.test.ts' }); });
@@ -48,7 +51,8 @@ describe('timedSync through the real writer', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     tmp();
     fs.writeFileSync(path.join(dir, 'logs'), 'in the way'); // a file where the directory must be
-    rec = installSyncCallRecorder({ projectDir: dir, monitoring: { syncCallRecorder: { thresholdMs: 0 } } });
+    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0 }).install(undefined, NO_FILES);
+    rec.writeStart();
     for (let i = 0; i < 3; i++) expect(timedSync('X.y', () => i)).toBe(i);
     await until(() => rec!.stats().faults === 4); // the start line and three calls
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('[sync-call-recorder]'))).toHaveLength(1);
@@ -65,7 +69,7 @@ describe('timedSync through the real writer', () => {
     const gate = new Promise<void>((r) => { release = r; });
     const real = fs.promises.appendFile.bind(fs.promises);
     vi.spyOn(fs.promises, 'appendFile').mockImplementation((async (...a: Parameters<typeof real>) => { await gate; return real(...a); }) as never);
-    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxPending: 5, now: () => now }).install();
+    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxPending: 5, now: () => now }).install(undefined, NO_FILES);
     for (let minute = 0; minute < 10; minute++) { now += 60_001; for (let i = 0; i < 20; i++) timedSync('X.y', () => 1); }
     expect(rec.stats().dropped).toBe(195);
     release();
@@ -83,7 +87,7 @@ describe('timedSync through the real writer', () => {
     try {
       vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('console'); });
       vi.spyOn(fs.promises, 'appendFile').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
-      rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0 }).install();
+      rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0 }).install(undefined, NO_FILES);
       timedSync('X.a', () => 1);
       await until(() => rec!.stats().faults === 1);
       await new Promise((r) => setTimeout(r, 50));
@@ -113,8 +117,9 @@ describe('timedSync through the real writer', () => {
         (first === 'timed' ? child : timed)();
         expect(r.stats().dropped).toBe(7);
         release();
-        await until(() => rows().length === 6);
-        expect(rows().at(-1)).toMatchObject({ cmd: first === 'timed' ? 'ps' : 'X.y', dropped: 7 });
+        const calls = () => rows().filter((r) => r.fn !== 'sum'); // these minutes hold one five-minute summary too
+        await until(() => calls().length === 6);
+        expect(calls().at(-1)).toMatchObject({ cmd: first === 'timed' ? 'ps' : 'X.y', dropped: 7 });
       } finally { release(); spy.mockRestore(); r.uninstall(); delete (globalThis as unknown as Record<symbol, unknown>)[slot]; }
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'timed-sync-log stalled-kind case' });
     }
@@ -126,7 +131,7 @@ describe('timedSync through the real writer', () => {
     const gate = new Promise<void>((r) => { release = r; });
     const real = fs.promises.appendFile.bind(fs.promises);
     vi.spyOn(fs.promises, 'appendFile').mockImplementation((async (...a: Parameters<typeof real>) => { await gate; return real(...a); }) as never);
-    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxPending: 1 }).install();
+    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxPending: 1 }).install(undefined, NO_FILES);
     const prev = Error.prepareStackTrace;
     let depth = 0;
     Error.prepareStackTrace = (e) => { depth += 1; if (depth < 20) timedSync('X.inner', () => 1); return String(e); };
@@ -143,7 +148,7 @@ describe('timedSync through the real writer', () => {
   it('a burst rotates by size, holds two bounded files in order, and reads nothing back', async () => {
     tmp();
     const read = vi.spyOn(fs.promises, 'readFile');
-    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxBytes: 2_000, maxPending: 200, maxRecordsPerMinute: 200 }).install();
+    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxBytes: 2_000, maxPending: 200, maxRecordsPerMinute: 200 }).install(undefined, NO_FILES);
     for (let i = 0; i < 100; i++) timedSync(`X.y${i}`, () => 1); // all queued before the chain runs
     await until(() => rows().some((r) => r.cmd === 'X.y99'));
     const previous = fs.readFileSync(`${file()}.1`, 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as SyncCallRecord);
@@ -161,7 +166,7 @@ describe('timedSync through the real writer', () => {
     const full = fs.statSync(file()).size;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('no'), { code: 'EACCES' }));
-    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxBytes: 1_000, maxRecordsPerMinute: 100 }).install();
+    rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxBytes: 1_000, maxRecordsPerMinute: 100 }).install(undefined, NO_FILES);
     for (let i = 0; i < 50; i++) timedSync('X.a', () => 1);
     await until(() => rec!.stats().faults === 50);
     expect(fs.statSync(file()).size).toBe(full);
