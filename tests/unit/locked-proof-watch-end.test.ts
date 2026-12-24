@@ -164,7 +164,8 @@ print("atomic-read-safe")`;
       expect(fs.existsSync(path.join(f.root, 'locker-ready'))).toBe(true);
       expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' });
       const start = Date.now(); const blocked = f.call('freeze');
-      expect(blocked.status).not.toBe(0); expect(Date.now() - start).toBeLessThan(2_000);
+      // The lock is held for 15 s; 5 s is still prompt, and a busy machine took 2.5 s only to start python.
+      expect(blocked.status, blocked.stderr).toBe(1); expect(Date.now() - start).toBeLessThan(5_000);
       f.call('finish'); expect((await f.wait()).state).toBe('recovered');
     } finally { locker.kill('SIGTERM'); await f.clean(); }
   });

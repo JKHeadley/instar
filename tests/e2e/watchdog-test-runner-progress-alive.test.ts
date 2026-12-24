@@ -206,9 +206,16 @@ describe('E2E: a real test run past the floor is spared while it is still workin
       if (parent === '1') break;
       await delay(25);
     }
-    // Non-blocking open: if the subshell is gone there is no reader, and this throws ENXIO
-    // instead of hanging the worker.
-    const fd = fs.openSync(gate, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+    // Non-blocking open: without a reader this throws ENXIO instead of hanging the worker. On a busy
+    // machine the subshell may be orphaned before it reaches its `read`, so ENXIO is asked again for 5 s;
+    // a subshell that is gone still fails here.
+    let fd: number | undefined;
+    for (const limit = performance.now() + 5_000; fd === undefined;) {
+      try { fd = fs.openSync(gate, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENXIO' || performance.now() >= limit) throw error;
+        await delay(25);
+      }
+    }
     try { fs.writeSync(fd, 'go\n'); } finally { fs.closeSync(fd); } // releases the subshell
     const left = await survivorsAfter([pid], 5_000);
     if (left.length > 0 && identity(pid, dir) === 'match') {
