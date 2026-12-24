@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-engine-adapter-test-budget",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T11:39:17.547Z",
+  "artifactPath": "upgrades/side-effects/group-engine-adapter-test-budget.md",
+  "artifactSha256": "8f35e37211812c059a0d11842bf60597c655494dcbe3a616bfafffa7b05432df",
+  "coveredFiles": [
+    "tests/unit/engine-pretool-adapter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/engine-adapter-test-budget.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-engine-adapter-test-budget.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a7412871389dc0cac2337b8f05bf82a79cd55bc0e8a6e1f02ac1e22b81a506cf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T11:39:17.659Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

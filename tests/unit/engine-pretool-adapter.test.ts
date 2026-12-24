@@ -18,7 +18,13 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const migrator = new PostUpdateMigrator({ stateDir: '/tmp/no-state', projectDir: '/tmp/no-proj', port: 4042, projectName: 'x', hasTelegram: false } as never);
-const ADAPTER = PostUpdateMigrator.getEnginePretoolAdapter();
+const SHIPPED_ADAPTER = PostUpdateMigrator.getEnginePretoolAdapter();
+// These cases check what the guards DECIDE. The shipped time budgets (10 and 12 s) then only measure
+// how busy the machine is, so every project but the hanging guard's gets longer ones.
+const BUDGETS = 'var BUDGET_MS = { command: 10000, gate: 12000 };';
+const BACKSTOP = 'var BACKSTOP_MS = 25000;';
+if (!SHIPPED_ADAPTER.includes(BUDGETS) || !SHIPPED_ADAPTER.includes(BACKSTOP)) throw new Error('the adapter names its time budgets differently');
+const ADAPTER = SHIPPED_ADAPTER.replace(BUDGETS, 'var BUDGET_MS = { command: 30000, gate: 30000 };').replace(BACKSTOP, 'var BACKSTOP_MS = 36000;');
 const GUARD = (migrator as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard();
 const GATE = migrator.getHookContent('external-operation-gate');
 
@@ -351,6 +357,7 @@ describe('engine pre-tool adapter: deadline, output cut, guidance', () => {
     const dir = stubProject('hang-agent', {
       guard: `#!/bin/bash\nsleep 300 &\necho $! > '${pidFile}'\nwait\n`,
     });
+    fs.writeFileSync(path.join(dir, '.instar', 'hooks', 'instar', 'engine-pretool-adapter.js'), SHIPPED_ADAPTER, { mode: 0o755 }); // the shipped budget is what this case tests
     const started = Date.now();
     const r = await run('agy', agyShell('ls'), {}, dir);
     expect(r.status).toBe(0);
