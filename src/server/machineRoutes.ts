@@ -507,6 +507,13 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     // recorder is gated/validating/idempotent — a strict no-op when meshTransport is off.
     ctx.peerEndpointRecorder?.record(auth.machineId, (req.body as { endpoints?: unknown }).endpoints);
     const observedEpoch = ctx.onLeaseReceived?.(lease, auth.machineId);
+    // A pairing is made with one machine; the holder of the current lease passes it on to the others.
+    if (observedEpoch !== undefined && observedEpoch === (lease as { epoch?: unknown }).epoch) {
+      for (const { identity, endpoints } of ctx.identityManager.learnMachines((req.body as { machines?: unknown }).machines)) {
+        ctx.peerEndpointRecorder?.record(identity.machineId, endpoints);
+        ctx.securityLog.append({ event: 'machine_learned', machineId: identity.machineId, detail: `Learned from ${auth.machineId}` });
+      }
+    }
     // multi-transport-mesh-comms — freshness-bound accept-ack (Decision 9): when
     // the caller supplied a challenge `reqNonce` AND the fold returned a concrete
     // epoch, sign an ack proving WE folded THIS request's lease. Durable persist

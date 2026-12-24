@@ -208,4 +208,62 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
     await request(app).post('/api/lease').set(headers).send(body);
     expect(identityManager.getMachineEndpoints(callerId)).toEqual([PEER_TS, PEER_LAN]);
   });
+
+  describe('the machines the lease holder knows', () => {
+    const entry = (name: string, extra: Partial<MachineIdentity> = {}): MachineIdentity => ({
+      machineId: generateMachineId(), signingPublicKey: pemToBase64(generateSigningKeyPair().publicKey), encryptionPublicKey: `enc-${name}`,
+      name, platform: 'test', createdAt: '2026-12-01T00:00:00.000Z', capabilities: ['sessions'], ...extra,
+    });
+    const send = (machines: unknown, epoch = 11) => {
+      const body = { lease: { holder: callerId, epoch, acquiredAt: 'x', expiresAt: 'y', nonce: 5 }, reqNonce: newReqNonce(), machines };
+      return request(buildApp()).post('/api/lease').set(signRequest(callerId, callerSigning.privateKey, body, 0)).send(body);
+    };
+
+    it('takes the lease with the list in it exactly as without it', async () => {
+      const res = await send([{ identity: entry('third') }]);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ ok: true, ack: { machineId: receiverId, observedEpoch: 11 } });
+      expect(typeof res.body.sig).toBe('string');
+    });
+
+    it('adds a machine paired elsewhere, with its keys and addresses, and passes it on itself', async () => {
+      const third = entry('third', { recoveryPublicKey: 'cmVjb3Zlcnk=', recoveryEpoch: 1, recoveryAnchorProvenance: 'first-hand' });
+      await send([{ identity: third, endpoints: [PEER_TS] }]);
+      expect(identityManager.isMachineActive(third.machineId)).toBe(true);
+      expect(identityManager.loadRegistry().machines[third.machineId].role).toBe('standby');
+      expect(identityManager.loadRemoteIdentity(third.machineId)).toMatchObject({
+        signingPublicKey: third.signingPublicKey, encryptionPublicKey: 'enc-third', recoveryAnchorProvenance: 'replicated',
+      });
+      expect(identityManager.getMachineEndpoints(third.machineId)).toEqual([PEER_TS]);
+      expect(identityManager.knownMachines().map((m) => m.identity.machineId).sort()).toEqual([callerId, third.machineId].sort());
+    });
+
+    it('changes nothing about a machine it already knows, a removed one or itself', async () => {
+      const known = entry('known'), removed = entry('removed');
+      for (const machine of [known, removed]) { identityManager.storeRemoteIdentity(machine); identityManager.registerMachine(machine, 'standby'); }
+      identityManager.revokeMachine(removed.machineId, 'test', 'replaced');
+      const before = JSON.stringify(identityManager.loadRegistry().machines);
+      const own = identityManager.loadIdentity();
+      await send([{ identity: { ...known, signingPublicKey: 'b3RoZXI=' } }, { identity: removed }, { identity: { ...own, name: 'renamed' } }]);
+      expect(JSON.parse(JSON.stringify(identityManager.loadRegistry().machines))).toMatchObject({
+        [known.machineId]: { status: 'active' }, [removed.machineId]: { status: 'revoked' }, [receiverId]: { name: 'receiver' },
+      });
+      expect(Object.keys(identityManager.loadRegistry().machines)).toEqual(Object.keys(JSON.parse(before)));
+      expect(identityManager.loadRemoteIdentity(known.machineId)?.signingPublicKey).toBe(known.signingPublicKey);
+      expect(identityManager.knownMachines().map((m) => m.identity.machineId)).not.toContain(removed.machineId);
+    });
+
+    it('adds nothing from a lease that is no longer the current one', async () => {
+      const third = entry('third');
+      expect((await send([{ identity: third }], 10)).status).toBe(200);
+      expect(identityManager.loadRegistry().machines[third.machineId]).toBeUndefined();
+    });
+
+    it('skips unusable entries and a second entry for one machine, and still adds the good one', async () => {
+      const third = entry('third');
+      expect((await send([null, 7, {}, { identity: { ...entry('bad'), machineId: '../x' } }, { identity: { machineId: 'm_x' } }, { identity: third }, { identity: { ...third, name: 'again', platform: 'other' } }])).status).toBe(200);
+      expect(identityManager.loadRemoteIdentity(third.machineId)?.name).toBe('third');
+      expect(Object.keys(identityManager.loadRegistry().machines).sort()).toEqual([receiverId, callerId, third.machineId].sort());
+    });
+  });
 });

@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-24T16:38:52.189Z",
+  "slug": "group-shared-machine-list-and-a-promise-review-of-real-promises",
+  "headCommit": "730845736fa143a2d422b24ccf398b6b8357b5b9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/HttpLeaseTransport.ts",
+      "src/core/MachineIdentity.ts",
+      "src/monitoring/PromiseReview.ts",
+      "src/scaffold/templates/jobs/instar/promise-review.md",
+      "src/server/machineRoutes.ts"
+    ],
+    "addedLines": 75,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "962b05eb2bff7dba5bf0563bf9e998f883c536fb2bec7023db2aa0a0b510b651",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About sixty lines in five runtime files: a list in a message that is sent anyway, a receiver that only adds, and one condition in the choice of due promises. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T16-38-25-684Z-group-shared-machine-list-and-a-promise-review-of-real-promises-b80148a9.json",
+      "hash": "8457dfd3a09969def82ae822c63e7abc74532055",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shared-machine-list-and-a-promise-review-of-real-promises.md",
+      "hash": "064f6f7a9276009d49ecd91d2659ffe4109ce02b",
+      "stagedHash": "064f6f7a9276009d49ecd91d2659ffe4109ce02b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "da1939dbc9414c1a337fd9477d674598d85048c3",
+        "stagedBlob": "e00ab4bc60af194575117a6240b7b24159395f34"
+      },
+      {
+        "path": "src/core/HttpLeaseTransport.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "56a4247e65e96133b267cdb476ca3549a6f2f501",
+        "stagedBlob": "54450e2ad4bc68adbd3bdf5a256d4188d4dbed41"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 48,
+        "deleted": 1,
+        "baseBlob": "12498015e38cfafa69822f028076a297e10f6916",
+        "stagedBlob": "ecda02901c9e730ee5d18dc667c7b12a25d376bc"
+      },
+      {
+        "path": "src/monitoring/PromiseReview.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "e3d2219bc6f8ae90665171264d58278e6f5f18b7",
+        "stagedBlob": "116c81bd45dce714841c11f5301007b2e8b7b5d8"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/promise-review.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0ee1f4f4055bafc78a67c95ff5ef2db3f13d53ab",
+        "stagedBlob": "31bfe98a3963095da4d8fe46c3aefa854cc17e12"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "d7c3fd5f2f5356eaa741ce5fb7373e9e595e0ae6",
+        "stagedBlob": "928a441bb8d5b2302f4436a4e0551adc9dbb6973"
+      }
+    ]
+  }
+}

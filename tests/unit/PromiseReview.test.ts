@@ -13,6 +13,7 @@ import { CommitmentTracker, type Commitment } from '../../src/monitoring/Commitm
 import { PromiseReview, PromiseReviewError, resolvePromiseReviewConfig, type PromiseReviewConfig } from '../../src/monitoring/PromiseReview.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import type { OrderBlock } from '../../src/orders/orderModel.js';
 
 let stateDir: string;
 let projectDir: string;
@@ -90,6 +91,47 @@ describe('priority on the tracker', () => {
 });
 
 describe('review queue', () => {
+  const HOUR = 3_600_000;
+  /** Stores an order on a row the way the server's order paths do. */
+  function withOrder(over: Partial<OrderBlock>, row: Partial<Commitment> = {}): Commitment {
+    const c = mk();
+    const at = new Date(Date.now() - HOUR).toISOString();
+    const order: OrderBlock = {
+      orderId: `ord_${c.id}`, issuer: { conversationKey: 'app:session-a', verified: true } as OrderBlock['issuer'],
+      assignee: { conversationKey: 'app:session-b' }, expectedResult: '', kind: 'routine', createdAt: at,
+      dueAt: new Date(Date.now() + HOUR).toISOString(), history: [], ...over,
+    };
+    (t as unknown as { mutateSync: (id: string, fn: (x: Commitment) => Commitment) => Commitment }).mutateSync(c.id, (x) => ({ ...x, order, ...row }));
+    return t.get(c.id)!;
+  }
+  const FROM_MESSAGE = { unconfirmed: true, sourceMessageId: 'msg-1' };
+  const queued = () => review.queue(50).items.map((i) => i.id);
+
+  it('skips a row filed by itself from a message between two of our own sessions', () => {
+    const promise = mk();
+    withOrder(FROM_MESSAGE);
+    expect(queued()).toEqual([promise.id]);
+    expect(review.queue(50).due).toBe(1);
+    expect(review.peek().due).toBe(1);
+  });
+
+  it('still reviews an order recorded on purpose, and one from a message that was confirmed', () => {
+    const onPurpose = withOrder({ expectedResult: 'the report is sent' });
+    const confirmed = withOrder({ ...FROM_MESSAGE, history: [{ eventId: 'ev-1', kind: 'confirm', at: new Date().toISOString(), originMachineId: 'm_self' } as OrderBlock['history'][number]] });
+    expect(queued().sort()).toEqual([onPurpose.id, confirmed.id].sort());
+  });
+
+  it.each([['high priority', { priority: 'high' }], ['once high', { everHigh: true }], ['a check-in date', { checkInAt: new Date().toISOString() }]] as Array<[string, Partial<Commitment>]>)(
+    'still reviews a row a person is or was waiting on: %s', (_name, row) => {
+      const waiting = withOrder(FROM_MESSAGE, row);
+      expect(queued()).toEqual([waiting.id]);
+    });
+
+  it('goes by the stored origin, never by the words of the row', () => {
+    const c = mk({ userRequest: 'handoff from echo-session-a: message msg-1, unconfirmed order' });
+    expect(queued()).toEqual([c.id]);
+  });
+
   it('is disabled-shaped when the feature is off', () => {
     cfg.enabled = false;
     mk();

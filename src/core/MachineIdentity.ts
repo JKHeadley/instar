@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KEY_MATERIAL_GITIGNORE_PROJECT } from './keyMaterialPaths.js';
-import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRole, MachineCapability, MachineHardware } from './types.js';
+import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRole, MachineCapability, MachineHardware, MeshEndpoint } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { assignNickname, deriveBaseNickname, isValidNickname } from './NicknameAssigner.js';
 import { detectFriendlyMachineName } from './friendlyMachineName.js';
@@ -151,8 +151,16 @@ export function isRegistryEntryActive(entry: { status?: string; revokedAt?: stri
   return entry.status === 'active' && !entry.revokedAt;
 }
 
+/** One machine as the lease holder passes it on: public keys and addresses, never a private key. */
+export interface KnownMachine {
+  identity: MachineIdentity;
+  endpoints?: MeshEndpoint[];
+}
+
 export class MachineIdentityManager {
   private instarDir: string;
+  /** Learn refusals already logged; the holder repeats its list with every broadcast. */
+  private readonly loggedLearnRefusals = new Set<string>();
   /** This machine's own friendly name (macOS ComputerName / Linux pretty hostname). Injectable for tests. */
   private detectFriendlyName: () => string | null;
 
@@ -917,6 +925,45 @@ export class MachineIdentityManager {
       corroboration: mutation.corroboration,
       clearRevocation: mutation.clearRevocation,
     });
+  }
+
+  /** The active machines this one knows, as public entries: what the lease holder passes on to the others. */
+  knownMachines(): KnownMachine[] {
+    return this.getActiveMachines().flatMap(({ machineId, entry }) => {
+      const identity = this.isLocalMachine(machineId) ? null : this.loadRemoteIdentity(machineId);
+      return identity ? [{ identity, ...(entry.endpoints?.length ? { endpoints: entry.endpoints } : {}) }] : [];
+    });
+  }
+
+  /**
+   * Add the machines the lease holder knows and this one does not. A pairing is made with one
+   * machine only, so without this the others never hear of the new one. It only adds: a machine
+   * already in the registry, active or removed, is left as it is. Returns what was added.
+   */
+  learnMachines(raw: unknown): KnownMachine[] {
+    if (!Array.isArray(raw)) return [];
+    const known = this.loadRegistry().machines;
+    const added: KnownMachine[] = [];
+    for (const row of raw.slice(0, 64) as Array<Partial<KnownMachine> | null>) {
+      const identity = row?.identity;
+      if (!identity || typeof identity.machineId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(identity.machineId)
+        || typeof identity.signingPublicKey !== 'string' || typeof identity.encryptionPublicKey !== 'string'
+        || typeof identity.name !== 'string') continue;
+      if (Object.hasOwn(known, identity.machineId) || this.isLocalMachine(identity.machineId)
+        || added.some((machine) => machine.identity.machineId === identity.machineId)) continue;
+      try {
+        this.storeRemoteIdentity(identity.recoveryPublicKey ? { ...identity, recoveryAnchorProvenance: 'replicated' } : identity);
+        this.registerMachine(identity, 'standby');
+        added.push({ identity, ...(row.endpoints ? { endpoints: row.endpoints } : {}) });
+      } catch (err) {
+        // @silent-fallback-ok: the reason is logged once; the machine stays unknown here, as before, and the next message tries again.
+        const reason = `${identity.machineId}: ${err instanceof Error ? err.message : String(err)}`;
+        if (this.loggedLearnRefusals.has(reason)) continue;
+        this.loggedLearnRefusals.add(reason);
+        console.warn(`[MachineIdentity] Did not add a machine another machine knows: ${reason}`);
+      }
+    }
+    return added;
   }
 
   /**

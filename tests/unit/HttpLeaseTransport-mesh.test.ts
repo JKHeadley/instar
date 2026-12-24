@@ -1,8 +1,9 @@
+import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { HttpLeaseTransport, type LeasePeer } from '../../src/core/HttpLeaseTransport.js';
 import { PeerEndpointResolver, type PeerEndpointResolverConfig } from '../../src/core/PeerEndpointResolver.js';
 import { signLeaseAck, type LeaseAck } from '../../src/server/machineAuth.js';
-import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
+import { generateSigningKeyPair, type KnownMachine } from '../../src/core/MachineIdentity.js';
 import type { LeaseRecord, MeshEndpoint } from '../../src/core/types.js';
 
 const PEER_ID = 'm_peer';
@@ -201,7 +202,7 @@ function capturingFetch(behavior: (url: string) => string = () => 'ok') {
 }
 
 describe('HttpLeaseTransport — sender carries self-endpoints in the signed body', () => {
-  function mkSendingTransport(fetchImpl: typeof fetch, selfEps?: MeshEndpoint[]) {
+  function mkSendingTransport(fetchImpl: typeof fetch, selfEps?: MeshEndpoint[], getKnownMachines?: () => KnownMachine[]) {
     const resolver = new PeerEndpointResolver({ config: resolverCfg() });
     return new HttpLeaseTransport({
       selfMachineId: 'm_self',
@@ -214,6 +215,7 @@ describe('HttpLeaseTransport — sender carries self-endpoints in the signed bod
       hedgeDelayMs: 10,
       requestTimeoutMs: 30_000,
       getSelfEndpoints: () => selfEps,
+      getKnownMachines,
     });
   }
 
@@ -229,6 +231,23 @@ describe('HttpLeaseTransport — sender carries self-endpoints in the signed bod
     const t = mkSendingTransport(fn, SELF_EPS);
     await t.pullPeer(ackPeer);
     expect(bodies[0].endpoints).toEqual(SELF_EPS);
+  });
+
+  it('a broadcast carries the machines this one knows; a pull does not, and an empty list is left out', async () => {
+    const machines = [{ identity: { machineId: 'm_third', name: 'third' } }] as unknown as KnownMachine[];
+    const { fn, bodies } = capturingFetch();
+    const t = mkSendingTransport(fn, SELF_EPS, () => machines);
+    expect(await t.broadcast(mkLease(7))).toBe(true);
+    await t.pullPeer(ackPeer);
+    await mkSendingTransport(fn, SELF_EPS, () => []).broadcast(mkLease(7));
+    expect(bodies[0]).toMatchObject({ lease: { epoch: 7 }, machines });
+    expect('machines' in bodies[1]).toBe(false);
+    expect('machines' in bodies[2]).toBe(false);
+  });
+
+  it('the server gives the transport the real list', () => {
+    const source = fs.readFileSync(new URL('../../src/commands/server.ts', import.meta.url), 'utf8');
+    expect(source).toContain('getKnownMachines: () => idMgr.knownMachines(),');
   });
 
   it('an un-upgraded sender (no self-endpoints) OMITS the field', async () => {

@@ -7711,6 +7711,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // (sender), and record the holder's endpoints out of a verified pull RESPONSE.
           getSelfEndpoints: getSelfMeshEndpoints,
           peerEndpointRecorder,
+          getKnownMachines: () => idMgr.knownMachines(),
           logger: (m) => console.log(pc.dim(m)),
         });
         const leaseLiveness = buildLeaseLivenessCallbacks({

@@ -32,6 +32,7 @@ import { promisify } from 'node:util';
 import type { CommitmentTracker, Commitment, CommitmentPriority, PromiseEvidenceKind } from './CommitmentTracker.js';
 import { COMMITMENT_PRIORITIES, PROMISE_EVIDENCE_KINDS, priorityRank } from './CommitmentTracker.js';
 import { redactForLiveTail } from '../core/liveTailRedaction.js';
+import { replayOrder } from '../orders/orderModel.js';
 
 const execFile = promisify(execFileCb);
 
@@ -179,12 +180,23 @@ export class PromiseReview {
 
   get auditPath(): string { return path.join(this.deps.stateDir, 'logs', 'promise-review.jsonl'); }
 
+  /**
+   * Filed by itself from a message between two of the agent's own sessions, and confirmed by nobody:
+   * it expires on its own after seven days. Read from the stored origin, never from the text. A row
+   * a person is or was recorded as waiting on is always reviewed.
+   */
+  private filedByItself(c: Commitment): boolean {
+    return !!c.order?.sourceMessageId && replayOrder(c.order).unconfirmed
+      && c.priority !== 'high' && !c.everHigh && !c.checkInAt;
+  }
+
   /** Rows due for review: own pending one-time-action/behavioral rows not reviewed within their window. */
   private dueRows(): Commitment[] {
     const now = this.now();
     return this.deps.tracker.getAll().filter((c) => {
       if (c.status !== 'pending') return false;
       if (c.type !== 'one-time-action' && c.type !== 'behavioral') return false;
+      if (this.filedByItself(c)) return false;
       if (!c.lastReviewedAt) return true;
       const last = Date.parse(c.lastReviewedAt);
       if (!Number.isFinite(last)) return true;

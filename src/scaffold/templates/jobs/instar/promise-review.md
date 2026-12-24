@@ -37,7 +37,7 @@ RUN_ID="pr-$(date -u +%Y%m%dT%H%M%SZ)"
    When you cannot find evidence either way, the answer is `keep`.
 
 4. Choose ONE action per row:
-   - `deliver` — the work clearly happened. Needs `evidence` (one line, at least 12 characters, naming the proof) and `evidenceRef` {kind, ref}: kind `commit` (a sha in this repo), `file` (a path in this project), `commitment` (another promise id that was delivered), `message` (the `messageId` of my own later message in that conversation), `pr`, or `other`. The server checks commit/file/commitment/message references and refuses one that does not exist or pre-dates the promise.
+   - `deliver` — the work clearly happened. The proof must cover EVERY part of what was asked; a run that happened or a summary that was sent does not prove the result, so when any part has no proof, `keep` the row. Needs `evidence` (one line, at least 12 characters, naming the proof) and `evidenceRef` {kind, ref}: kind `commit` (a sha in this repo), `file` (a path in this project), `commitment` (another promise id that was delivered), `message` (the `messageId` of my own later message in that conversation), `pr`, or `other`. The server checks commit/file/commitment/message references and refuses one that does not exist or pre-dates the promise.
    - `archive` — it no longer needs doing. Needs `kind`: `superseded` (with `supersededBy`: the id of the promise that replaced it), `duplicate` (with `duplicateOf`: the id kept), or `obsolete` (its moment passed, the machine/feature/topic is gone, or a status cadence for a run that ended), plus `reason` (one line, at least 12 characters).
    - `prioritize` — still live; set `priority` and `reason`.
    - `keep` — still live and its priority is right, or you are unsure.

@@ -24,6 +24,7 @@ import { classifyLeaseWireError, type LeaseWireErrorClass } from './leaseWireErr
 export { classifyLeaseWireError, type LeaseWireErrorClass };
 import type { PeerEndpointResolver, ResolvedEndpoint } from './PeerEndpointResolver.js';
 import type { PeerEndpointRecorder } from './PeerEndpointRecorder.js';
+import type { KnownMachine } from './MachineIdentity.js';
 import type { LeaseTransport } from './LeaseCoordinator.js';
 import type { LeaseRecord, MeshEndpoint } from './types.js';
 import { createHash } from 'node:crypto';
@@ -143,6 +144,8 @@ export interface HttpLeaseTransportDeps {
    * no-op (the receiver routes still record request-direction endpoints).
    */
   peerEndpointRecorder?: PeerEndpointRecorder;
+  /** The machines this one knows, sent with every broadcast so that a pairing made here reaches the others. */
+  getKnownMachines?: () => KnownMachine[];
 }
 
 export class HttpLeaseTransport implements LeaseTransport {
@@ -277,8 +280,10 @@ export class HttpLeaseTransport implements LeaseTransport {
         resolve(ok);
       };
       const deadline = setTimeout(() => finish(false), this.broadcastDeadlineMs);
+      const machines = this.d.getKnownMachines?.() ?? [];
+      const body = machines.length > 0 ? { lease, machines } : { lease };
       for (const peer of peers) {
-        this.dialPeer(peer, '/api/lease', { lease }, lease.epoch)
+        this.dialPeer(peer, '/api/lease', body, lease.epoch)
           .then((r) => {
             if (r.confirmed) {
               this.lastBroadcastOkAt = this.now();
