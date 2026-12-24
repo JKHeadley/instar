@@ -19,6 +19,7 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { Session } from '../../src/core/types.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const which = spawnSync('which', ['tmux'], { encoding: 'utf-8' });
 const realTmux = which.status === 0 ? which.stdout.trim() : '';
@@ -31,25 +32,21 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
   let state: StateManager;
   let manager: SessionManager;
   let tick: () => Promise<void>;
-  let launchSequence = 0;
 
   const tmux = (...args: string[]) => spawnSync(realTmux, ['-f', '/dev/null', '-L', socket, ...args], { encoding: 'utf-8' });
   const exists = (name: string) => tmux('has-session', '-t', `=${name}`).status === 0;
   const paneDead = (name: string) => tmux('display-message', '-t', `=${name}:`, '-p', '#{pane_dead}').stdout.trim() === '1';
   const base = () => path.basename(dir);
 
-  /** Install retention before allowing the process to exit or close its PTY. */
+  /**
+   * One tmux command sets the retention and then opens the window. Between two commands the window was
+   * once gone before the retention was set ("no such window", 2026-12-23).
+   */
   function start(name: string, cmd: string, env: Record<string, string>, retention: 'failed' | 'on' = 'failed'): void {
     const flags = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-    const release = path.join(root, `start-${++launchSequence}`);
-    // mkdtemp's path is quoted for the shell, including any apostrophe in TMPDIR.
-    const quotedRelease = "'" + release.replaceAll("'", "'\\''") + "'";
-    const r = tmux('new-session', '-d', '-s', name, ...flags,
-      `while [ ! -f ${quotedRelease} ]; do sleep 0.01; done; ${cmd}`);
+    const r = tmux('start-server', ';', 'set-option', '-gw', 'remain-on-exit', retention, ';',
+      'new-session', '-d', '-s', name, ...flags, cmd);
     if (r.status !== 0) throw new Error(`new-session failed: ${r.stderr}`);
-    const retained = tmux('set-option', '-t', `=${name}:`, 'remain-on-exit', retention);
-    if (retained.status !== 0) throw new Error(`remain-on-exit failed: ${retained.stderr}`);
-    fs.writeFileSync(release, 'start');
   }
 
   async function waitDead(names: string[]): Promise<void> {
@@ -80,7 +77,8 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
     fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
     socket = `deadjob-${process.pid}-${Math.floor(Math.random() * 1e6)}`;
     tmuxPath = path.join(root, 'tmux.sh');
-    fs.writeFileSync(tmuxPath, `#!/bin/sh\nexec "${realTmux}" -f /dev/null -L "${socket}" "$@"\n`, { mode: 0o755 });
+    // A new script waits for the macOS scan at its first start; under load that passed the manager's 5 s limit.
+    writeStandInScript(tmuxPath, `#!/bin/sh\nexec "${realTmux}" -f /dev/null -L "${socket}" "$@"\n`);
     state = new StateManager(path.join(dir, 'state'));
     manager = new SessionManager({
       tmuxPath, claudePath: '/usr/local/bin/claude', projectDir: dir, maxSessions: 5,

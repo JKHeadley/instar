@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-dead-pane-test-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T02:45:09.822Z",
+  "artifactPath": "upgrades/side-effects/group-dead-pane-test-start.md",
+  "artifactSha256": "b1a77eed5130c42fd2566ae3f361e9d2d16be475b26e96bedc4a95555475de75",
+  "coveredFiles": [
+    "tests/e2e/migrate-defers-child-process.test.ts",
+    "tests/unit/dead-job-pane-cleanup.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "How two test files start their programs; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/dead-pane-test-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dead-pane-test-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "28ae0171e44f4b5b6fa48a0c4cdb2458019015e9ba8abe5aac656259a83c974b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T02:45:09.988Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
