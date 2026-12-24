@@ -108,17 +108,16 @@ describe('PR description route E2E (feature is alive)', () => {
       const call = { repository_full_name: 'JKHeadley/instar', pr_number: 12, body: NEW };
       const evaluate = () => request(app).post('/operations/evaluate').set(auth).send({ service: 'codex_apps', mutability: 'modify', reversibility: 'reversible',
         description: 'pr description e2e', tool_name: 'mcp__codex_apps__github_update_pull_request', tool_input: call, sessionName: 'test-e2e', sessionId: 'sess-e2e' });
-      const first = await evaluate();
-      expect(first.body.action).toBe('ask');
-      expect(first.body.result).not.toBe('too-large');
-      expect(runtime.store.openRequests().map((r) => r.change.kind)).toEqual(['pr-description-diff']);
-
       const receipt = (text: string, n: number, replyTo?: string) => ({
         receiptId: `tg-${n}`, adapter: 'telegram' as const, senderId: String(OWNER), chatId: String(OWNER), chatType: 'private',
         messageId: String(9000 + n), ...(replyTo ? { replyToMessageId: replyTo } : {}), text, senderIsBot: false, forwarded: false,
         uniqueKey: `tg-update:${n}`, receivedAt: new Date().toISOString(), receivedBy: 'self',
       });
       expect(await runtime.ingest(receipt(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'pr-e2e' }), 1))).toBe('acceptance-recorded');
+      const first = await evaluate();
+      expect(first.body.action).toBe('ask');
+      expect(first.body.result).not.toBe('too-large');
+      expect(runtime.store.openRequests().map((r) => r.change.kind)).toEqual(['pr-description-diff']);
       const card = sent.find((m) => m.text.includes('Change the description of pull request #12'))!;
       expect(card.text).toContain('+ Line 31 of a realistic pull request description, long enough to matter. Revised.');
       const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];

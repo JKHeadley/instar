@@ -328,6 +328,43 @@ describe('JevMemoryPicker.pick', () => {
     expect(reads).toBe(2);
   });
 
+  /** Answers every question it is asked; the entry on `best` scores highest. */
+  const answerAll = (init: RequestInit, best: number) =>
+    okResponse(Object.fromEntries(Object.keys(JSON.parse(String(init.body)).questions).map((k) => [k, Number(k.slice(1)) === best ? 0.9 : 0.1])));
+
+  it('ranks 449 candidates through several requests, as one pick with all tokens metered', async () => {
+    const metrics: Array<Record<string, unknown>> = [];
+    const { picker, calls } = makePicker({ metrics, cfg: { dailyCallCap: 1 }, fetchImpl: async (_u, init) => answerAll(init, 573) });
+    const p = writeIndex(makeIndex(124 + 449, 200));
+    const res = await picker.pick(p, 'Topic: x');
+    expect(res.outcome).toBe('ranked');
+    expect(calls.map((c) => Object.keys(c.body.questions).length)).toEqual([300, 300, 298]);
+    expect(new Set(calls.flatMap((c) => Object.keys(c.body.questions))).size).toBe(898);
+    expect(new Set(calls.map((c) => c.body.state)).size).toBe(1);
+    expect(res.scores.size).toBe(449);
+    expect(res.inject[0].line).toBe(573); // from the last batch
+    expect(metrics).toEqual([expect.objectContaining({ outcome: 'fired', tokensIn: 3 * 999 })]);
+    expect((await picker.pick(p, 'Topic: x')).reason).toBe('daily-cap'); // three requests, one pick
+  });
+
+  it('one failing batch keeps the fallback, records the HTTP status and never the body', async () => {
+    const metrics: Array<Record<string, unknown>> = [];
+    let n = 0;
+    const { picker, calls } = makePicker({
+      metrics,
+      fetchImpl: async (_u, init) => (++n === 2
+        ? ({ ok: false, status: 400, json: async () => ({ error: 'echo of input' }) }) as unknown as Response
+        : answerAll(init, 130)),
+    });
+    const res = await picker.pick(writeIndex(makeIndex(124 + 449, 200)), 'Topic: x');
+    await picker.flush();
+    expect(calls).toHaveLength(3);
+    expect(res).toMatchObject({ outcome: 'fallback', reason: 'http-error', inject: [] });
+    expect(rows()[0]).toMatchObject({ outcome: 'fallback', reason: 'http-error', httpStatus: 400, candidates: 449 });
+    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('echo of input');
+    expect(metrics).toEqual([expect.objectContaining({ outcome: 'error', tokensIn: 2 * 999 })]);
+  });
+
   it('clamps config values', () => {
     const { picker } = makePicker({ cfg: { timeoutMs: 999_999, injectLines: -5, mode: 'bogus' as never, glossary: Array(50).fill('g') } });
     const cfg = picker.config()!;

@@ -80,6 +80,8 @@ it('allows only schedule creation without a new card', async () => {
   for (const action of ['peek', 'update', 'create_other']) expect((await call(action)).body.trust.verdict).toBe('ask');
 });
 
+// SEC-229: a tool call opens a request only once the owner has accepted this chat.
+const accept = async () => expect((await forward(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' }))).body.trustAccountPath).toBe('acceptance-recorded');
 const forward = (text: string, replyTo?: number) => request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
   .send({ topicId: 1, text, fromUserId: OWNER, fromFirstName: 'O', messageId: 9000 + updateId, updateId: updateId++, sourceChatType: 'private', sourceChatId: OWNER, senderIsBot: false, ...(replyTo !== undefined ? { replyToMessageId: replyTo } : {}), lifelineVersion: VERSION });
 
@@ -273,13 +275,14 @@ describe('governed effects over HTTP', () => {
     }
     expect(sent).toEqual([]);
     expect(runtime.store.openRequests()).toEqual([]);
+    await accept();
     const governedSuffixes = ['github__create_pull_request', 'github_push_files', 'github__comment_on_pr', 'github_merge_pull_request',
       'github__update_file', 'github_delete_file', 'github_fetch_and_push', 'github_read_then_comment', 'inspect_read', 'launch_get_status', 'github_opaque'];
     for (const [index, suffix] of governedSuffixes.entries()) {
       const response = await evaluate(`mcp__codex_apps__${suffix}`, {});
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({ trust: { verdict: 'ask', why: suffix === 'github_merge_pull_request' ? 'always-ask-item' : 'no-grant' } });
-      // The first MAX_OPEN_REQUESTS (3) are saved and the owner has the acceptance message, so they wait. From the fourth,
+      // The first MAX_OPEN_REQUESTS (3) are saved and their cards are sent, so they wait. From the fourth,
       // the undelivered cap refuses a new request, and the gate says so plainly instead of claiming a wait.
       expect(response.body.action).toBe(index < 3 ? 'ask' : 'block');
     }
@@ -339,8 +342,6 @@ describe('governed effects over HTTP', () => {
     const create = 'mcp__codex_apps__github__create_pull_request';
     const input = { repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change' };
     const change = { kind: 'trust-grant', service: 'codex_apps', operation: 'write', level: 'log' };
-    const setup = await evaluate(create, input);
-    expect(setup.body.trust).toEqual({ verdict: 'ask', why: 'no-grant' });
     const direct = await request(app).post('/trust/grant').set('Authorization', `Bearer ${AUTH}`)
       .send({ ...change, statement: 'Unverified statement' });
     expect(direct.status).toBe(403);
@@ -349,6 +350,8 @@ describe('governed effects over HTTP', () => {
     expect(pending.body.status).toBe('awaiting-acceptance');
     const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
     expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
+    const setup = await evaluate(create, input);
+    expect(setup.body.trust).toEqual({ verdict: 'ask', why: 'no-grant' });
     const code = runtime.store.request(pending.body.requestId)!.code;
     const card = sent.find((message) => message.text.includes(`approve ${code}`))!;
     expect(card.text).toContain('jkheadley/instar');
@@ -391,9 +394,8 @@ describe('governed effects over HTTP', () => {
   it('matches two private cards for the same peer to their own exact dashboard requests', async () => {
     const tool = 'mcp__threadline__threadline_send';
     const send = (message: string) => evaluate(tool, { agentId: 'Scout', message });
+    await accept();
     await send('first message');
-    const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
-    expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
     await send('second message');
     const cards = sent.filter(m => m.text.includes('Names may be shortened. Match this code to the exact request on the dashboard.'));
     expect(cards).toHaveLength(2);
@@ -409,7 +411,24 @@ describe('governed effects over HTTP', () => {
     }
   });
 
-  it('during app-approval setup, a PR request reaches the owner chat as a typed-reply request instead of no-approver (decision 5 amendment, Change A)', async () => {
+  it('SEC-229: before the owner accepted this chat, the three observed calls are refused to the session; nothing is saved or sent', async () => {
+    for (const [tool, input] of [
+      ['mcp__threadline__threadline_trust', { action: 'status' }],
+      ['mcp__codex_apps__github__add_issue_labels', { repository_full_name: 'JKHeadley/instar', issue_number: 1, labels: ['hold'] }],
+      ['mcp__codex_apps__github__fetch_workflow_run_jobs', { repository_full_name: 'JKHeadley/instar', run_id: 1 }],
+    ] as const) {
+      const response = await evaluate(tool, input);
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ action: 'block', approval: { version: 1, status: 'not-opened', surface: 'none' }, trust: { verdict: 'ask' } });
+      expect(response.body.reason).toContain('No request was saved and the owner was not contacted');
+    }
+    expect(runtime.store.allRequests()).toHaveLength(0);
+    expect(runtime.store.acceptanceStatementSent('owner', 'telegram')).toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('during app-approval setup, a PR request reaches an accepted owner chat as a typed-reply request instead of no-approver (decision 5 amendment, Change A)', async () => {
+    await accept();
     const phone = {
       deviceId: 'owner-iphone', name: 'Owner iPhone', active: true, keyFingerprint: 'ABCD-0000-0000-0000',
       presenceKeyHash: 'a'.repeat(64), deviceKind: 'phone' as const, firstPairing: true,
@@ -419,13 +438,13 @@ describe('governed effects over HTTP', () => {
       repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change',
     });
     expect(response.status).toBe(200);
-    // An owner Telegram chat is configured, so the request is saved on the chat carrier and the owner gets the
-    // acceptance message; no id or code is exposed to the session.
-    expect(response.body).toMatchObject({ action: 'ask', approval: { version: 1, status: 'awaiting-acceptance', surface: 'direct-chat' } });
+    // The owner accepted this Telegram chat, so the request is saved on the chat carrier and the card is sent there;
+    // no id or code is exposed to the session.
+    expect(response.body).toMatchObject({ action: 'ask', approval: { version: 1, status: 'sent', surface: 'direct-chat' } });
     expect(response.body.requestId).toBeUndefined();
     expect(runtime.store.openRequests()).toHaveLength(1);
     expect(runtime.store.openRequests()[0].adapter).toBe('telegram');
-    expect(sent.some((m) => m.text.includes('I accept that my replies'))).toBe(true);
+    expect(sent.some((m) => /approve [0-9A-Z]{6}/.test(m.text))).toBe(true);
   });
 
   it('keeps the old modify legacy policy without treating a legacy write row as a PR creation grant', async () => {
@@ -492,8 +511,9 @@ describe('governed effects over HTTP', () => {
   it('nested fetch_pr is a read despite old caller mutability, while a look-alike mutation stays governed', async () => {
     expect((await evaluate('mcp__codex_apps__github__fetch_pr', { url: 'https://github.com/public/repo/pull/1' })).body.action).toBe('proceed');
     expect(runtime.store.openRequests()).toHaveLength(0);
+    await accept();
     const write = await evaluate('mcp__codex_apps__github__fetch_pr_delete', {});
-    expect(write.body.action).toBe('ask'); expect(write.body.approval.status).toBe('awaiting-acceptance'); expect(write.body.requestId).toBeUndefined();
+    expect(write.body.action).toBe('ask'); expect(write.body.approval.status).toBe('sent'); expect(write.body.requestId).toBeUndefined();
     // A real wait is not a refusal, so it may write no trace at all; whatever is there never carries the code.
     const traceFile = path.join(stateDir, 'logs/approval-refusals.jsonl');
     const rows = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8') : ''; expect(rows).not.toContain(runtime.store.openRequests()[0].code);
@@ -520,12 +540,10 @@ describe('governed effects over HTTP', () => {
   });
 
   it('a new kind asks; the owner approves that exact call once; a second or changed call asks again', async () => {
+    await accept();
     const first = await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' });
     expect(first.body.action).toBe('ask');
-    expect(first.body.approval).toEqual({ version: 1, status: 'awaiting-acceptance', surface: 'direct-chat' });
-    expect(first.body.reason).toContain('current owner received the acceptance message');
-    const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
-    expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
+    expect(first.body.approval).toEqual({ version: 1, status: 'sent', surface: 'direct-chat' });
     // Decision 5 amendment, Change A: one plain sentence, never the raw input; the exact input stays on the record.
     const card = sent.find((m) => m.text.includes('Use newsvc: write (details in the record).'))!;
     expect(card).toBeDefined();
@@ -550,6 +568,7 @@ describe('governed effects over HTTP', () => {
   });
 
   it('signing in through the browser asks, even on an imported service', async () => {
+    await accept();
     const r = await evaluate('mcp__playwright__browser_type', { element: 'Password field', text: 'x' });
     expect(r.body.action).toBe('ask');
     expect(r.body.trust.why).toBe('sign-in');

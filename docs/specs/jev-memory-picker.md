@@ -79,10 +79,13 @@ pinned set to 10–15 lines.
 Claude Code still loads the positional prefix itself, and the picker cannot unload
 it. So the picker ranks only the **candidates**: non-pinned entries beyond the cut.
 Ranking the loaded lines would buy nothing. If there are no candidates, the whole
-file already loads and the picker skips with `fits` (no call). Otherwise, one POST to TypeSafe
-`/v1/systemone`, pinned model `jev-1.13.0`. The state is the scrubbed opening context,
+file already loads and the picker skips with `fits` (no call). Otherwise it POSTs to TypeSafe
+`/v1/systemone`, pinned model `jev-1.13.0`, in batches of at most 150 entries, because
+one request may hold at most about 64k tokens. All batches go out at once under the one deadline and
+count as one call against the daily cap; if any batch fails, the whole ranking falls back,
+and an `http-error` row records the HTTP status if the vendor answered. The state is the scrubbed opening context,
 preceded by the optional glossary. Two `noul` questions per non-pinned entry, in the
-same call:
+same request:
 
 - **B (same subject):** the note concerns the same subject, system, account, machine or
   kind of work as the current request.
@@ -146,7 +149,7 @@ decides an omitted `enabled`.
 - **Latency.** Shadow adds nothing to session start (202 + detached). Inject waits at
   most `timeoutMs` + 250 ms; the hook's `curl --max-time 4` is the outer bound. Any
   failure prints nothing and the session starts as today.
-- **Spend.** One call per session start, only when the file overflows and there is a
+- **Spend.** One call (one ranking, whatever its number of batches) per session start, only when the file overflows and there is a
   context, under the daily cap. The cap is kept in memory per process, so a restart
   resets it; this is accepted because only topic sessions call Jev at all and each
   call is small. At most 2 calls in flight; a third is `busy` (nothing added).

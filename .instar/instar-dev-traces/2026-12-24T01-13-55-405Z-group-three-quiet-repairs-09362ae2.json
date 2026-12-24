@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-three-quiet-repairs",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T01:13:55.405Z",
+  "artifactPath": "upgrades/side-effects/group-three-quiet-repairs.md",
+  "artifactSha256": "187e9b748734353ef5bd1c51509b5fad560bafc62fc4127ba7e630de9b048cce",
+  "coveredFiles": [
+    "src/core/JevMemoryPicker.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/messaging/telegram-egress.ts",
+    "tests/e2e/approval-request-delivery-lifecycle.test.ts",
+    "tests/e2e/pr-description-route-alive.test.ts",
+    "tests/integration/pr-description-diff-card-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/JevMemoryPicker.test.ts",
+    "tests/unit/approval-request-delivery.test.ts",
+    "tests/unit/telegram-connect-attempt-window.test.ts",
+    "tests/unit/trust-journey-change-a.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs that share no file: one condition that refuses earlier, the same questions in smaller batches, and one time limit. No call gains access, nothing stored changes its form, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/three-quiet-repairs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-quiet-repairs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "18a180d57efb0b85b89e8f2ca3fdfb7554b4ca6845b4299b158fd34dce0becc4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T01:13:56.170Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; the existing retry rule is unchanged."
+  }
+}
