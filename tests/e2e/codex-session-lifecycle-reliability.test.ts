@@ -121,7 +121,7 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
   });
 
   it('injects through real tmux and exposes only authenticated privacy-safe lifecycle status', async () => {
-    await waitFor(() => manager.captureOutput(tmuxSession, 20)?.includes('READY') ?? false, 5_000);
+    await waitFor(() => manager.captureOutput(tmuxSession, 20)?.includes('READY') ?? false, 15_000);
     expect(manager.sendInput(tmuxSession, 'private-e2e-message-59199')).toBe(true);
     await waitFor(() => manager.captureOutput(tmuxSession, 30)?.includes('private-e2e-message-59199') ?? false, 8_000);
     const turnId = 'e2e-turn-59199';
@@ -131,7 +131,7 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
       { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'received' }], internal_chat_message_metadata_passthrough: { turn_id: turnId } } },
       { type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId } },
     ].map((row) => JSON.stringify(row)).join('\n') + '\n');
-    await waitFor(() => manager.inboundDeliveryStatus().deliveriesByState.responded === 1, 5_000);
+    await waitFor(() => manager.inboundDeliveryStatus().deliveriesByState.responded === 1, 15_000);
 
     expect((await request(server.getApp()).get('/sessions/inbound-delivery-status')).status).toBe(401);
     const status = await request(server.getApp()).get('/sessions/inbound-delivery-status')

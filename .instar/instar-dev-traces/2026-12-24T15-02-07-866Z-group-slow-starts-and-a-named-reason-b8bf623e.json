@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-slow-starts-and-a-named-reason",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T15:02:07.866Z",
+  "artifactPath": "upgrades/side-effects/group-slow-starts-and-a-named-reason.md",
+  "artifactSha256": "da4ad26ad06cec5c2cc5fa124cd8a27c5604ffb45264fdc169498a4bbe25e1d1",
+  "coveredFiles": [
+    "tests/e2e/codex-session-lifecycle-reliability.test.ts",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/integration/telegram-reply-end-to-end.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Time limits in two test files and one message in a third; no installed file changes, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/slow-starts-and-a-named-reason.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slow-starts-and-a-named-reason.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "82a1fe896e76fbfa021574832b185b78f3ee7c7c3c3f7d5e7acb2cead467e53c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T15:02:08.062Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, retry or repeated action is added; only time limits and one message in tests change."
+  }
+}
