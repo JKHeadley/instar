@@ -18,6 +18,7 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { waitFor } from '../helpers/setup.js';
 
 const tmuxBinary = (() => {
@@ -39,8 +40,7 @@ describe.skipIf(!tmuxBinary)('Resume Follows the Account — real tmux dead pane
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rfa-e2e-'));
     tmuxWrapper = path.join(dir, 'tmux.sh');
-    fs.writeFileSync(tmuxWrapper, `#!/bin/sh\nexec "${tmuxBinary}" -L ${socket} "$@"\n`);
-    fs.chmodSync(tmuxWrapper, 0o755);
+    writeStandInScript(tmuxWrapper, `#!/bin/sh\nexec "${tmuxBinary}" -L ${socket} "$@"\n`);
     fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
     origHome = process.env.HOME;
     process.env.HOME = dir;
@@ -105,8 +105,7 @@ describe.skipIf(!tmuxBinary)('Resume Follows the Account — real tmux dead pane
     const bareWrapper = path.join(dir, 'tmux-bare-env.sh');
     // TMUX_TMPDIR is carried through: a test lane gives tmux its own socket directory,
     // and without it this wrapper would look for the server on the wrong socket.
-    fs.writeFileSync(bareWrapper, `#!/bin/sh\nexec /usr/bin/env -i PATH="$PATH" \${TMUX_TMPDIR:+TMUX_TMPDIR="$TMUX_TMPDIR"} "${tmuxBinary}" -L ${socket} "$@"\n`);
-    fs.chmodSync(bareWrapper, 0o755);
+    writeStandInScript(bareWrapper, `#!/bin/sh\nexec /usr/bin/env -i PATH="$PATH" \${TMUX_TMPDIR:+TMUX_TMPDIR="$TMUX_TMPDIR"} "${tmuxBinary}" -L ${socket} "$@"\n`);
     const bareStateDir = path.join(dir, 'resume-state-bare-env');
     fs.mkdirSync(bareStateDir, { recursive: true });
     const bareMap = new TopicResumeMap(bareStateDir, projectDir, bareWrapper);

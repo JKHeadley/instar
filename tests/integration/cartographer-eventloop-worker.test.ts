@@ -28,6 +28,7 @@ import type {
   SweepLlmQueueLike,
 } from '../../src/core/CartographerSweepEngine.js';
 import type { PressureReading } from '../../src/monitoring/SessionReaper.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 // fix instar#1069: load the engine + tree FROM dist (built by globalSetup) so the
 // worker resolves via the engine's dist import.meta.url — proving the PROD path.
@@ -229,8 +230,7 @@ describe.skipIf(!DIST_BUILT)('cartographer event-loop safety — REAL dist worke
     fs.mkdirSync(bin);
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     const fakeGit = path.join(bin, 'git');
-    fs.writeFileSync(fakeGit, `#!/bin/sh\nif [ "$1" = "ls-tree" ]; then\n  echo $$ > "${pidFile}"\n  exec sleep 60\nfi\nexec "${realGit}" "$@"\n`);
-    fs.chmodSync(fakeGit, 0o755);
+    writeStandInScript(fakeGit, `#!/bin/sh\nif [ "$1" = "ls-tree" ]; then\n  echo $$ > "${pidFile}"\n  exec sleep 60\nfi\nexec "${realGit}" "$@"\n`);
     const priorPath = process.env.PATH;
     process.env.PATH = `${bin}:${priorPath ?? ''}`;
     try {
