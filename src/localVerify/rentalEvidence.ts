@@ -166,7 +166,7 @@ export function validateRentalAggregate(
     if (!r || !peer || !validateRecord(record).ok || !Number.isSafeInteger(booking.generation) || booking.generation < 0
       || !Number.isSafeInteger(booking.untilMs) || Date.parse(record.finishedAt) >= booking.untilMs
       || record.machineId === train.leaseHolder || record.machineId === r.assignment.attemptId
-      || record.flakyRetried?.length || record.rerunCutOff?.length
+      || record.rerunCutOff?.length
       || !validOrdered(train, train.cars[0].pr, record.baseSha, record.pr, record.headSha, train.mainSha)
       || train.prefix.at(-1)?.tree !== record.mergeTree
       || train.policyHash !== record.policyHash || train.verifierVersion !== record.verifierVersion

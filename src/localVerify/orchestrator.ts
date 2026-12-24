@@ -1289,10 +1289,13 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
         if (!train || !trainCurrent?.() || shortRunFiles || flow) throw new RunError('rental-input', 'Expected the complete ordered inventory');
         const lockfile = await gitOk(['show', mergeCommit + ':package-lock.json'], 'rental-lock');
         const lock = crypto.createHash('sha256').update(lockfile).digest('hex');
+        const deadlineMs = budget(Math.max(...LANES.map(l => d.lanes[l.name]))).ms;
+        // Stop early enough for a red answer to finish while the booking still holds.
+        const secondTryUntil = Math.min(seams.now() + deadlineMs, input.rental.untilMs) - 30_000;
         try {
           const result = await runRental({
             input, inventory, train, current: trainCurrent, lock, stop: stopLanes,
-            deadlineMs: budget(Math.max(...LANES.map(l => d.lanes[l.name]))).ms,
+            deadlineMs,
             runMac: group => runLane(LANES.find(l => l.name === group.lane)!, group),
             transport: seams.rentalTransport,
           });
@@ -1303,6 +1306,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           seams.log({ event: 'rental-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
           throw new RunError('rental-incomplete', 'Could not verify both assigned portions of this run');
         }
+        for (const run of laneRuns) await secondTry(run, secondTryUntil);
       } else {
         const settled = await Promise.allSettled(LANES.map((lane) => runLane(lane)));
         const firstError = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
@@ -1327,6 +1331,30 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       if (Object.keys(observed).length > 0) {
         try { seams.fs.writeFile(p.durationsPath, JSON.stringify(mergeDurations(durations, observed))); } catch { /* @silent-fallback-ok: a missed update only makes the next plan less balanced */ }
       }
+    }
+
+    /** A joined lane gets an ordinary lane's second try: its failed files run alone here, under the same rule and budget. */
+    async function secondTry(run: LaneRunInput, until: number): Promise<void> {
+      const report = run.report!;
+      const failed = [...report.files].filter(([, c]) => c.failed > 0).map(([file]) => file);
+      if (!failed.length || input.namedFlakeRetry?.unavailable) return;
+      const lane = LANES.find(l => l.name === run.lane)!;
+      const { ineligible, importRelated } = await ineligibleFor(failed, report);
+      // The join already refused any unhandled error on either machine.
+      const decision = decideIsolationRerun({
+        report, laneFiles: inventory.byLane[lane.name], maxFiles: LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles,
+        budgetLeft: rerunBudget, unhandledErrors: 0, ineligible, importRelated: new Set(importRelated.keys()),
+      });
+      if (decision.reason !== 'eligible') {
+        noteNotAttempted(lane.name, [...importRelated.keys()], decision.reason);
+        seams.log({ event: 'isolation-rerun-skipped', lane: lane.name, reason: decision.reason });
+        return;
+      }
+      rerunBudget -= decision.rerun.length;
+      const env = { ...runEnv, ...(lane.name === 'integration' ? { LOCAL_VERIFY_REQUIRE_LAN: '1' } : {}),
+        ...(lane.name === 'unit' ? { AUDIT_CHANGE_KIND: 'pull_request', AUDIT_CHANGE_BASE_SHA: changeBase, AUDIT_CHANGE_HEAD_SHA: changeHead } : {}) };
+      const threePass = new Map(decision.threePass.map(file => [file, importRelated.get(file)!]));
+      if (await isolationRerun(lane.name, lane.config, decision.rerun, report, env, until, stopLanes.signal, threePass)) run.exitCode = 0;
     }
 
     // Use the same isolated checkout, inventory, suite lock and reporter as a full run.
