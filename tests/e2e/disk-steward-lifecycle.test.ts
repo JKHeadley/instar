@@ -19,6 +19,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 
 const AUTH = 'test-e2e-disk-steward';
 const DIST_MAIN = path.resolve(__dirname, '../../dist/monitoring/diskStewardMain.js');
@@ -29,6 +30,7 @@ describe('Disk Steward E2E lifecycle', () => {
   let wired: ReturnType<typeof createDiskSteward>;
   let peerTargets = () => [] as Array<{ machineId: string; url: string; kind: string; allowed: boolean; ropes: Array<{ url: string; kind: string }> }>;
   const recordRopeResult = vi.fn();
+  let signedAck: Parameters<typeof createDiskSteward>[0]['signedAck'];
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-e2e-'));
@@ -41,6 +43,7 @@ describe('Disk Steward E2E lifecycle', () => {
       readConfig: () => ({ diskSteward: {}, developmentAgent: false }),
       stateDir, agentHome: tmp, agentName: 'ds-e2e', machineId: 'm_e2e', machineName: () => 'E2E Box',
       isHolder: () => true, peers: () => peerTargets(), authToken: AUTH,
+      signedAck: (...a) => signedAck?.(...a) ?? null,
       ...{ recordRopeResult },
       getTopicId: () => state.get<number>('agent-disk-topic') ?? null, setTopicId: (id) => state.set('agent-disk-topic', id),
       canCreateTopic: () => false,
@@ -93,6 +96,23 @@ describe('Disk Steward E2E lifecycle', () => {
         ['lan', false], ['cloudflare', true], ['lan', false], ['cloudflare', true],
       ]);
     } finally { peerTargets = () => []; vi.unstubAllGlobals(); }
+  });
+
+  it('with the signed mesh wired, the pool route shows a machine with another token and its notice is acknowledged signed', async () => {
+    peerTargets = () => [{ machineId: 'm_m5', url: 'https://m5.dawn-tunnel.dev', kind: 'cloudflare', allowed: true, ropes: [] }];
+    const duePost = { postId: 'm5-low', machineId: 'm_m5', nextAttemptAt: 0 };
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ machine: { id: 'm_m5', name: 'M5 Pro' }, measured: true, duePost }) } }));
+    const acked = vi.fn(async () => ({ ok: true, result: { ok: true } })); signedAck = acked;
+    // The machines hold different tokens, so the bearer read is refused.
+    const bearer = vi.fn(async () => Response.json({ error: 'refused' }, { status: 403 })); vi.stubGlobal('fetch', bearer);
+    try {
+      const res = await request(server.getApp()).get('/disk-steward?scope=pool').set({ Authorization: `Bearer ${AUTH}` });
+      expect(res.status).toBe(200);
+      expect(res.body.peers[0]).toMatchObject({ machineId: 'm_m5', status: { measured: true, machine: { name: 'M5 Pro' } } });
+      await wired.steward.tick();
+      expect(acked.mock.calls).toEqual([['m_m5', 'm5-low', 'posted']]);
+      expect(bearer).not.toHaveBeenCalled();
+    } finally { peerTargets = () => []; signedAck = undefined; installPoolRouteGet(null); vi.unstubAllGlobals(); }
   });
 
   it('test-agent rung: a real prune child removes only the old Xcode-named build folder and the npm cache', () => {

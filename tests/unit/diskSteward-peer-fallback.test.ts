@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { readPeerDiskStatus } from '../../src/monitoring/diskSteward/peerRead.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import type { DuePost } from '../../src/monitoring/DiskSteward.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const folders: string[] = [];
 afterEach(() => {
+  installPoolRouteGet(null);
   vi.unstubAllGlobals();
   for (const p of folders.splice(0)) SafeFsExecutor.safeRmSync(p, { recursive: true, force: true, operation: 'tests/unit/diskSteward-peer-fallback.test.ts' });
 });
@@ -48,6 +50,8 @@ describe('scheduled disk peer read production wiring', () => {
     expect(block).toContain('ropes: p.ropes');
     expect(block).toContain('(...args) => _recordRopeResult?.(...args)');
     expect(block.match(/recordRopeResult: _dsRecord/g)?.length).toBe(2);
+    expect(block).toContain("signedAck: (machineId, postId, outcome) => _meshSignedRead?.(machineId, { type: 'disk-steward-ack', postId, outcome }, 5_000) ?? null");
+    expect(source).toContain("'disk-steward-ack': (cmd) => ({ ok: applyDiskStewardAck(_diskStewardRoutes?.()?.steward, cmd) })");
   });
 });
 
@@ -117,6 +121,38 @@ describe('disk read connection identity and acknowledgement', () => {
         expect(sent).toHaveBeenCalledTimes(1);
         expect(ackUrls).toHaveLength(1);
       }
+    } finally { wired.steward.stop(); }
+  });
+
+  it.each([true, false])('with the signed mesh wired, the read and the acknowledgement send no token (peer accepts: %s)', async (accepts) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-peer-signed-')); folders.push(tmp);
+    const due: DuePost = {
+      postId: 'peer-low', machineId: 'm_peer', machineName: 'Peer', kind: 'alert', level: 'warn', critical: false,
+      episodeStart: Date.now(), stage: 0, createdAt: Date.now(), free: 90 * 1024 ** 3, total: 900 * 1024 ** 3,
+      change24h: null, daysToFloor: null, cleared: [], cacheReclaimableBytes: 0, reaperArmed: false,
+      pruneEnabled: false, cleanupNotHelping: false, failures: 0, nextAttemptAt: 0,
+    };
+    let pending: DuePost | null = due;
+    installPoolRouteGet(async (machineId, route) => {
+      expect([machineId, route]).toEqual(['m_peer', '/disk-steward']);
+      return { ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ machine: { id: 'm_peer' }, duePost: pending }) } };
+    });
+    const bearer = vi.fn(); vi.stubGlobal('fetch', bearer);
+    const sent = vi.fn(async () => ({}));
+    const signedAck = vi.fn(async () => { if (accepts) pending = null; return { ok: true, result: { ok: accepts } }; });
+    const wired = createDiskSteward({
+      readConfig: () => ({ diskSteward: { prune: { enabled: false } }, developmentAgent: false }),
+      stateDir: path.join(tmp, '.instar'), agentHome: tmp, agentName: 'test', machineId: 'm_self', machineName: () => 'Self',
+      isHolder: () => true, authToken: 'test-auth', signedAck,
+      peers: () => [{ machineId: 'm_peer', url: 'https://m5.dawn-tunnel.dev', kind: 'cloudflare', allowed: true }],
+      getTopicId: () => 123, setTopicId: () => {}, canCreateTopic: () => false, sendToTopic: sent,
+    });
+    try {
+      await wired.steward.tick();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(signedAck.mock.calls).toEqual([['m_peer', 'peer-low', 'posted']]);
+      if (accepts) { await wired.steward.tick(); expect(sent).toHaveBeenCalledTimes(1); }
+      expect(bearer).not.toHaveBeenCalled();
     } finally { wired.steward.stop(); }
   });
 });

@@ -20,6 +20,9 @@ import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
 import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
+import { applyDiskStewardAck } from '../../src/server/diskStewardRoutes.js';
+import { DiskSteward } from '../../src/monitoring/DiskSteward.js';
+import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
 
 const ASKER = 'm_asker';
@@ -40,7 +43,7 @@ afterEach(async () => {
 });
 
 /** The serving machine: only its own token opens its routes; /mesh/rpc is signed instead. */
-async function servingMachine(opts: { verb: boolean }) {
+async function servingMachine(opts: { verb: boolean; steward?: DiskSteward }) {
   const dir = fs.mkdtempSync(path.join(base(), 'prg-s-'));
   const hits: string[] = [];
   let selfUrl = '';
@@ -51,6 +54,7 @@ async function servingMachine(opts: { verb: boolean }) {
     })(target);
     handlers['pool-route-get'] = (c) => routeGet((c as { path?: unknown }).path);
   }
+  if (opts.steward) handlers['disk-steward-ack'] = (c) => ({ ok: applyDiskStewardAck(opts.steward, c) });
   const seen = new Set<string>();
   const dispatcher = new MeshRpcDispatcher({
     verify: {
@@ -76,7 +80,8 @@ async function servingMachine(opts: { verb: boolean }) {
   app.get('/repos', (_req, res) => { res.redirect(302, '/jobs'); });
   app.get('/config', (_req, res) => { res.json({ secret: true }); });
   app.post('/jobs', (_req, res) => { res.json({ wrote: true }); });
-  app.use(createRoutes({ config: { authToken: SERVER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: SERVER } as never));
+  app.use(createRoutes({ config: { authToken: SERVER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: SERVER,
+    diskSteward: () => (opts.steward ? { steward: opts.steward, peers: () => [], machineId: SERVER, authToken: SERVER_TOKEN } : null) } as never));
   const srv = await new Promise<Srv>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => {
       selfUrl = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
@@ -178,5 +183,49 @@ describe('pool-route-get between machines with different tokens', () => {
     const r = await poolPeerFetch(undefined, { machineId: SERVER, url: srv.url }, '/jobs', { headers: { Authorization: `Bearer ${SERVER_TOKEN}` } }, fetchImpl);
     expect(r.status).toBe(200);
     expect(bearerCalls).toEqual([`${srv.url}/jobs`]);
+  });
+});
+
+describe('a disk notice of a machine with another token', () => {
+  it('is read, posted once by the lead and acknowledged, and no token is sent', async () => {
+    const GiB = 1024 ** 3;
+    const dir = fs.mkdtempSync(path.join(base(), 'prg-disk-'));
+    const low = new DiskSteward({
+      machineId: SERVER, machineName: () => 'Server', agentHome: dir, stateFile: path.join(dir, 'server.json'), now: () => Date.now(),
+      statfs: () => ({ free: 80 * GiB, total: 926 * GiB }), isHolder: () => false,
+      runner: { start: () => null, running: () => null } as never,
+      pruneEnabled: () => false, pruneDryRun: () => false, reaperArmed: () => null, pruneMinIntervalMs: () => 6 * 3_600_000,
+      thresholds: () => ({ warnPercent: 15, warnMinGiB: 100, escalatePercent: 10, escalateMinGiB: 60, forecastEscalateDays: 3 }),
+      peers: async () => [], send: async () => 'posted', log: () => {}, degrade: () => {},
+    });
+    const { srv, hits } = await servingMachine({ verb: true, steward: low });
+    const a = asker(srv);
+    const sent: string[] = [];
+    const lead = createDiskSteward({
+      readConfig: () => ({ diskSteward: { prune: { enabled: false } }, developmentAgent: false }),
+      stateDir: path.join(dir, 'lead', '.instar'), agentHome: dir, agentName: 'lead', machineId: ASKER, machineName: () => 'Lead',
+      isHolder: () => true, authToken: 'asker-token',
+      peers: () => [{ machineId: SERVER, url: srv.url, kind: 'lan', allowed: true }],
+      signedAck: (machineId, postId, outcome) => a.client.send({ machineId, url: srv.url }, { type: 'disk-steward-ack', postId, outcome }, 0, { timeoutMs: 5000 }),
+      getTopicId: () => 7, setTopicId: () => {}, canCreateTopic: () => false,
+      sendToTopic: async (_topic, text) => { sent.push(text); return {}; },
+    });
+    try {
+      await low.tick(); await low.settle();
+      expect(low.status().duePost?.machineId).toBe(SERVER);
+      await lead.steward.tick();
+      const ofServer = () => sent.filter((t) => t.includes('Server')).length;
+      expect(ofServer()).toBe(1);
+      expect(low.status().duePost).toBeNull();
+      await lead.steward.tick();
+      expect(ofServer()).toBe(1);
+      // Only the server's own reads of its route, with its own token; nothing was posted by bearer.
+      expect(new Set(hits)).toEqual(new Set(['GET /disk-steward']));
+      const wrong = await a.client.send({ machineId: SERVER, url: srv.url }, { type: 'disk-steward-ack', postId: 'another', outcome: 'posted' }, 0, { timeoutMs: 5000 });
+      expect(wrong.result).toEqual({ ok: false });
+    } finally {
+      lead.steward.stop(); low.stop();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/pool-route-get-signed.test.ts:disk' });
+    }
   });
 });

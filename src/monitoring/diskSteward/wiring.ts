@@ -41,6 +41,8 @@ export interface DiskStewardWiringInput {
   peers: () => DiskStewardPeer[];
   recordRopeResult?: RopeResultRecorder | null;
   authToken: string | undefined;
+  /** Send `disk-steward-ack` over the signed mesh; null while no mesh is wired (then the bearer route is used). */
+  signedAck?: (machineId: string, postId: string, outcome: SendOutcome) => Promise<{ ok: boolean; result?: unknown }> | null;
   /** State get/set for the system-topic key (holder writes it; standbys adopt it). */
   getTopicId: () => number | null;
   setTopicId: (id: number) => void;
@@ -108,6 +110,9 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
       },
       ack: async (postId, outcome) => {
         try {
+          // Machine tokens are not shared, so a signed mesh carries the acknowledgement, and only it (as the read).
+          const signed = input.signedAck?.(p.machineId, postId, outcome);
+          if (signed) { const a = await signed; return a.ok && (a.result as { ok?: unknown } | null | undefined)?.ok === true; }
           const res = await fetch(`${ackUrl.replace(/\/+$/, '')}/disk-steward/posted`, { method: 'POST', redirect: 'manual', headers: headers(), body: JSON.stringify({ postId, outcome }), signal: AbortSignal.timeout(5_000) });
           return res.ok;
         } catch { return false; } // @silent-fallback-ok — the peer keeps its due post and the holder retries next tick
