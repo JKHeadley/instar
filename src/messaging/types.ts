@@ -645,6 +645,9 @@ export interface IMessageDelivery {
   /** Check injection safety for a session */
   checkInjectionSafety(tmuxSession: string): Promise<InjectionSafety>;
 
+  /** True while a starting session's own first message is not in yet */
+  isFirstMessagePending?(tmuxSession: string): boolean;
+
   /** Format a message for inline delivery */
   formatInline(message: AgentMessage, threadContext?: MessageThread): string;
 

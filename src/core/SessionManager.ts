@@ -4678,6 +4678,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
+  /** True while a starting session's own first message has not been typed and submitted yet. */
+  isFirstMessagePending(tmuxSession: string): boolean {
+    return this.pendingInjects.hasReplayablePendingInject(tmuxSession);
+  }
+
   /**
    * A Codex session with no rollout id (no hook ever reported one) and no
    * pending first message has never started a conversation: the first message

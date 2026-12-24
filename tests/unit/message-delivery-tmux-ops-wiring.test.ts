@@ -14,9 +14,13 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
+import { PendingInjectStore } from '../../src/core/PendingInjectStore.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import { createMessageDeliveryTmuxOps, type MessageDeliverySessionManager } from '../../src/messaging/messageDeliveryTmuxOps.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
@@ -85,6 +89,27 @@ describe('server MessageDelivery → SessionManager inject wiring', () => {
     const sends = exec.mock.calls.filter(([, args]) => args[0] === 'send-keys').map(([, args]) => args);
     expect(sends.filter((a) => a[a.length - 1] === 'Enter')).toHaveLength(1);
     expect(sends[sends.length - 1]).toEqual(['send-keys', '-t', '=claude-target:', 'Enter']);
+  });
+
+  it('whether a session still waits for its first message is asked of SessionManager, which reads the pending record', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'first-message-pending-'));
+    try {
+      const store = new PendingInjectStore(dir);
+      const sm = {
+        ...fakeSessionManager('claude-code'),
+        isFirstMessagePending: (name: string) => SessionManager.prototype.isFirstMessagePending.call({ pendingInjects: store } as unknown as SessionManager, name),
+      };
+      const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({ sessionManager: sm, tmuxBin: '/usr/bin/tmux', exec: vi.fn(() => '') }));
+
+      expect(delivery.isFirstMessagePending('starting')).toBe(false);
+      store.record({ tmuxSession: 'starting', initialMessage: 'hello' });
+      expect(delivery.isFirstMessagePending('starting')).toBe(true);
+      expect(delivery.isFirstMessagePending('another')).toBe(false);
+      store.clear('starting');
+      expect(delivery.isFirstMessagePending('starting')).toBe(false);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/message-delivery-tmux-ops-wiring.test.ts' });
+    }
   });
 
   it('server.ts builds its MessageDelivery tmux operations from the factory', () => {

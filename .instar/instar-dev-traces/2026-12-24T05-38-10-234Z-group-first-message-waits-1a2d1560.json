@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-first-message-waits",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T05:38:10.234Z",
+  "artifactPath": "upgrades/side-effects/group-first-message-waits.md",
+  "artifactSha256": "39fd679173a87e06f4967d2c122e8ff7a1a14d38bb6264e1d7eddf2e40ae5e4c",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/messaging/types.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "tests/unit/ThreadlineRouter-peer-place.test.ts",
+    "tests/unit/message-delivery-tmux-ops-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded wait before typing. No setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/first-message-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-message-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4e06799c8cced4bbac0449cc3067a265e6027862c8c06bf9deeb24507f1f10e8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T05:38:10.646Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The wait ends after 30 seconds and starts nothing. No registered class names two messages typed into one starting session."
+  }
+}
