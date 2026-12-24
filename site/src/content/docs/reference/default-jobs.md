@@ -3,8 +3,8 @@ title: Default Jobs
 description: Built-in scheduled jobs, including session jobs and gated script runners.
 ---
 
-Instar ships with built-in jobs on different schedules: frequent health and
-commitment checks, periodic reflection, daily reviews, and infrastructure
+Instar ships with built-in jobs on different schedules: frequent health
+checks, periodic reflection, daily reviews, and infrastructure
 maintenance. Some jobs use an AI session; script runners use a companion
 `.mjs` file. Rollout gates can keep a converted job on its existing session
 path until its script is enabled.
@@ -14,7 +14,6 @@ path until its script is enabled.
 | Job | Cron | Model | Purpose |
 |-----|------|-------|---------|
 | `health-check` | `*/5 * * * *` (every 5 min) | Haiku | Verify infrastructure health |
-| `commitment-detection` | `*/5 * * * *` (every 5 min) | Haiku | Detect new commitments in the recent conversation flow |
 | `commitment-checkin-reminder` | `*/5 * * * *` (every 5 min) | — (no LLM) | Post one reminder for each commitment whose check-in date has arrived. Ships disabled. |
 | `promise-review` | `23 */6 * * *` (every 6h, at :23) | Sonnet | Review up to 30 due open promises; keep them, adjust priority, or propose evidence-backed completion/archive. Never sends messages. Gated by `commitments.promiseReview` (live on development agents, dark on the fleet); closures stay in shadow until graduation, and the server enforces evidence and per-run/day closure caps. |
 | `reflection-trigger` | `0 */4 * * *` (every 4h) | Opus | Reflect on recent work and surface insights |

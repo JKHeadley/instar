@@ -61,7 +61,6 @@ const GROUNDING_EXEMPT_SLUGS: ReadonlySet<string> = new Set([
   'identity-review',
   'evolution-proposal-evaluate',
   'evolution-proposal-implement',
-  'commitment-detection',
   'dashboard-link-refresh',
   'overseer-guardian',
   'overseer-learning',

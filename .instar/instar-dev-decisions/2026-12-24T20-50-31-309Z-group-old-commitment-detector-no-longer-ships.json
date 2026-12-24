@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-24T20:50:31.309Z",
+  "slug": "group-old-commitment-detector-no-longer-ships",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+      "src/scheduler/InstallBuiltinJobs.ts",
+      "src/scheduler/JobLoader.ts",
+      "src/scaffold/templates/jobs/instar/commitment-detection.md"
+    ],
+    "addedLines": 52,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c4130466d3ee99c9518cfcfdb977c4215fa7e719993979b96925e1edfd4f3d49",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "this removes a repeating action; the removal itself runs once per update and finds nothing the second time"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removes one shipped job; the installer only ever touches texts we shipped, recognised by checksum; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T20-50-03-493Z-group-old-commitment-detector-no-longer-ships-e2e1dd00.json",
+      "hash": "e6031e19fc3b17cec4391be72f26cc84d8671d4c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-commitment-detector-no-longer-ships.md",
+      "hash": "0712ce7fef89aad1f34a8b1f1b995790054688f3",
+      "stagedHash": "0712ce7fef89aad1f34a8b1f1b995790054688f3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 127
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 117
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 102
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 71
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 268
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 54
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 148
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 100
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 117
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 162
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 17,
+        "baseBlob": "ec04e5ac9fc18eb18a3b0e7fba29062878261949",
+        "stagedBlob": "184bfb6f67678aca1bbc8b59711946fb79135103"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/commitment-detection.md",
+        "added": 0,
+        "deleted": 32,
+        "baseBlob": "a770b2c49c4a913e77a6cba5a2e0f38bbe3fb893",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "0fd38849668fa3a0c636da4c84ae136caa594df5",
+        "stagedBlob": "2f2122f3ef920caa5a3264a592c0fc68d948631c"
+      },
+      {
+        "path": "src/scheduler/InstallBuiltinJobs.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "ad179cbbe9c9c2bcb3de0ef19ca07f79c02afc11",
+        "stagedBlob": "07106e69f20378709cd86670793c0f72f97d8937"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "10b3c26d77cb1a0947eb511eaeb453139e266682",
+        "stagedBlob": "08de2c1f229a6ba44c70a25f2eda0a53a89ee7c0"
+      }
+    ]
+  }
+}

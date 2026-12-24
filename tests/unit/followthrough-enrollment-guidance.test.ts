@@ -41,15 +41,10 @@ describe('follow-through enrollment guidance', () => {
     expect(skill).not.toContain('Set a due date** if applicable');
   });
 
-  it('keeps the commitment-detection job on the accepted action schema', () => {
-    const job = getDefaultJobs(4042).find(
-      (candidate) => (candidate as { slug?: string }).slug === 'commitment-detection',
-    ) as { execute?: { value?: string } } | undefined;
-    const prompt = job?.execute?.value ?? '';
+  it('no shipped job writes evolution actions on its own guess', () => {
+    const writers = (getDefaultJobs(4042) as Array<{ slug: string; execute?: { value?: string } }>)
+      .filter((job) => (job.execute?.value ?? '').includes('"source":{"platform":"commitment-detection"}'));
 
-    expect(prompt).toContain('EXACTLY ONE follow-through choice');
-    expect(prompt).toContain('dueBy');
-    expect(prompt).toContain('followThroughOptOutReason');
-    expect(prompt).not.toContain('"dueDate"');
+    expect(writers.map((job) => job.slug)).toEqual([]);
   });
 });

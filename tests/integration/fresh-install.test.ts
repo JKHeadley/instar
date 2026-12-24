@@ -112,7 +112,7 @@ describe('Fresh install: instar init <project-name>', () => {
     expect(fs.existsSync(jobsPath)).toBe(true);
 
     const jobs = JSON.parse(fs.readFileSync(jobsPath, 'utf-8'));
-    expect(jobs.length).toBe(29);
+    expect(jobs.length).toBe(28);
 
     const slugs = jobs.map((j: any) => j.slug);
     // Core jobs
@@ -141,8 +141,8 @@ describe('Fresh install: instar init <project-name>', () => {
     // Evolution jobs
     expect(slugs).toContain('evolution-proposal-evaluate');
     expect(slugs).toContain('evolution-proposal-implement');
-    // Commitment detection
-    expect(slugs).toContain('commitment-detection');
+    // Removed 2026-12-24: it filled the action list with items nobody worked on
+    expect(slugs).not.toContain('commitment-detection');
     // Dashboard
     expect(slugs).toContain('dashboard-link-refresh');
     // Overseer jobs

@@ -47,10 +47,9 @@ The immune system is the most layered part of the organism. It has innate immuni
 | **DeliveryRetryManager** | Process | Guaranteed delivery. Three retry layers (server unreachable, session unavailable, ACK timeout) plus post-injection crash detection. |
 | **MessageStore** | Process | Signal persistence. Atomic writes, deduplication, dead-letter archiving (30-day retention). |
 | **TopicResumeMap** | Process | Session binding. Maps Telegram topics to session UUIDs so conversations survive session restarts. |
-| **commitment-detection** | Job (5 min) | Promise extraction. Scans messages for commitments ("I'll build that tomorrow") and registers them for tracking. |
 | **dashboard-link-refresh** | Job (15 min) | Signal maintenance. Keeps the Telegram dashboard link current as tunnel URLs change. |
 
-**How it flows:** TelegramAdapter receives → SessionSummarySentinel scores sessions for routing → DeliveryRetryManager ensures delivery → NotificationBatcher controls outbound flow → MessageStore persists everything → commitment-detection extracts actionable signals.
+**How it flows:** TelegramAdapter receives → SessionSummarySentinel scores sessions for routing → DeliveryRetryManager ensures delivery → NotificationBatcher controls outbound flow → MessageStore persists everything.
 
 ---
 

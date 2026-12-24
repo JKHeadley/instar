@@ -16,6 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { loadJobs } from '../../src/scheduler/JobLoader.js';
 
 describe('PostUpdateMigrator auto-migrate-legacy-jobs.json (Phase 5)', () => {
   let workspace: string;
@@ -121,5 +122,80 @@ describe('PostUpdateMigrator auto-migrate-legacy-jobs.json (Phase 5)', () => {
     (m as any).autoMigrateLegacyJobsJson(result);
 
     expect(fs.existsSync(path.join(stateDir, 'jobs', '.migration-complete.json'))).toBe(false);
+  });
+
+  // The old commitment detector ships no more. A copy in one place must not wake up when another goes.
+  describe('a removed default job (commitment-detection)', () => {
+    const slug = 'commitment-detection';
+    const TEXTS = JSON.parse(fs.readFileSync(
+      path.join(process.cwd(), 'tests/fixtures/removed-default-jobs/commitment-detection.json'), 'utf-8')) as string[];
+    const jobsFile = () => path.join(stateDir, 'jobs.json');
+    const legacy = (enabled: boolean, value: string) => ({
+      slug, name: 'Commitment Detection', description: 'd', schedule: '*/15 * * * *', priority: 'high',
+      expectedDurationMinutes: 1, model: 'haiku', enabled, execute: { type: 'prompt', value },
+    });
+    const own = { ...legacy(true, 'My own job.'), slug: 'my-own-job' };
+    const inJobsJson = () => JSON.parse(fs.readFileSync(jobsFile(), 'utf-8')).map((j: any) => j.slug);
+    const running = () => loadJobs(jobsFile()).filter((j) => j.enabled).map((j) => j.slug);
+
+    function writeInstalled(origin: 'instar' | 'user', enabled: boolean, text: string) {
+      const dir = path.join(stateDir, 'jobs');
+      for (const d of ['instar', 'user', 'schedule']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+      const md = (body: string) => `---\nname: Commitment Detection\n---\n${body}\n`;
+      fs.writeFileSync(path.join(dir, 'instar', `${slug}.md`), md(TEXTS[TEXTS.length - 1]));
+      if (origin === 'user') fs.writeFileSync(path.join(dir, 'user', `${slug}.md`), md(text));
+      fs.writeFileSync(path.join(dir, 'schedule', `${slug}.json`), JSON.stringify({
+        slug, origin, schedule: '*/30 * * * *', priority: 'high', expectedDurationMinutes: 1, enabled,
+        execute: { type: 'agentmd' }, manifestVersion: 1, model: 'haiku', unrestrictedTools: true,
+      }));
+    }
+
+    /** The three job steps of an update, in the order PostUpdateMigrator runs them. */
+    function update() {
+      const m = makeMigrator() as any;
+      const result = { upgraded: [], skipped: [], errors: [] };
+      m.migrateBuiltinJobs(result);
+      m.migrateLegacyDefaultJobs(result);
+      m.autoMigrateLegacyJobsJson(result);
+      expect(result.errors).toEqual([]);
+    }
+
+    it.each([
+      ['off in the schedule file, on in jobs.json', false, true],
+      ['on in the schedule file, off in jobs.json', true, false],
+    ])('%s: gone after the update and after the next one', (_name, scheduleOn, jobsJsonOn) => {
+      writeInstalled('instar', scheduleOn, '');
+      writeJobsJson([own, legacy(jobsJsonOn, TEXTS[3])]);
+      for (let i = 0; i < 2; i++) {
+        update();
+        expect(inJobsJson()).not.toContain(slug);
+        expect(inJobsJson()).toContain('my-own-job');
+        expect(running()).not.toContain(slug);
+        expect(running()).toContain('my-own-job');
+      }
+    });
+
+    it.each(TEXTS.map((text, i) => [i, text]))('shipped text %i in jobs.json alone is recognised, whatever the port', (_i, text) => {
+      writeJobsJson([legacy(true, String(text).replaceAll('4040', '4055').replaceAll('4042', '4055'))]);
+      update();
+      expect(inJobsJson()).not.toContain(slug);
+      expect(running()).not.toContain(slug);
+    });
+
+    it('our text that an earlier update saved as a user job is switched off', () => {
+      writeInstalled('user', true, TEXTS[3]);
+      writeJobsJson([]);
+      update();
+      expect(running()).not.toContain(slug);
+    });
+
+    it.each(['jobs.json', 'user folder'])('changed instructions in the %s stay and keep running', (place) => {
+      const changed = `${TEXTS[3]}\nOnly for the garden project.`;
+      if (place === 'user folder') writeInstalled('user', true, changed);
+      writeJobsJson(place === 'jobs.json' ? [legacy(true, changed)] : []);
+      update();
+      expect(running()).toContain(slug);
+      expect(fs.readFileSync(path.join(stateDir, 'jobs', 'user', `${slug}.md`), 'utf-8')).toContain('garden project');
+    });
   });
 });
