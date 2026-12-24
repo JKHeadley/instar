@@ -8,7 +8,7 @@
  *   GET  /disk-steward/prune/:runId   a run's record
  */
 import type { Router } from 'express';
-import type { DiskSteward } from '../monitoring/DiskSteward.js';
+import type { DiskSteward, SendOutcome } from '../monitoring/DiskSteward.js';
 import { operatorError } from '../core/storageMachineName.js';
 import type { RopeResultRecorder } from './poolPeerFetch.js';
 import { readPeerDiskStatus, type DiskStewardPeer } from '../monitoring/diskSteward/peerRead.js';
@@ -25,6 +25,18 @@ export interface DiskStewardRouteDeps {
 }
 
 const FORWARD_HEADER = 'x-disk-steward-forwarded';
+
+function readAck(raw: unknown): { postId: string; outcome: SendOutcome } | null {
+  const { postId, outcome } = (raw ?? {}) as { postId?: unknown; outcome?: unknown };
+  if (typeof postId !== 'string' || !postId) return null;
+  return outcome === 'posted' || outcome === 'failed' || outcome === 'not-delivered' ? { postId, outcome } : null;
+}
+
+/** The signed `disk-steward-ack`: true only when it names this machine's own current notice. */
+export function applyDiskStewardAck(steward: Pick<DiskSteward, 'applyAck'> | undefined, raw: unknown): boolean {
+  const ack = readAck(raw);
+  return !!steward && !!ack && steward.applyAck(ack.postId, ack.outcome);
+}
 
 export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRouteDeps | null): void {
   const runs = new Map<string, { startedAt: number; done: boolean; result?: unknown }>();
@@ -53,10 +65,9 @@ export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRou
   router.post('/disk-steward/posted', (req, res) => {
     const d = get();
     if (!d) { res.status(503).json({ error: 'The disk watcher is turned off on this machine' }); return; }
-    const postId = typeof req.body?.postId === 'string' ? req.body.postId : '';
-    const outcome = req.body?.outcome === 'posted' || req.body?.outcome === 'failed' || req.body?.outcome === 'not-delivered' ? req.body.outcome : null;
-    if (!postId || !outcome) { res.status(400).json({ error: 'postId and outcome (posted, failed or not-delivered) are required' }); return; }
-    if (!d.steward.applyAck(postId, outcome)) { res.status(409).json({ error: 'That is not this machine\'s current due post' }); return; }
+    const ack = readAck(req.body);
+    if (!ack) { res.status(400).json({ error: 'postId and outcome (posted, failed or not-delivered) are required' }); return; }
+    if (!d.steward.applyAck(ack.postId, ack.outcome)) { res.status(409).json({ error: 'That is not this machine\'s current due post' }); return; }
     res.json({ ok: true });
   });
 

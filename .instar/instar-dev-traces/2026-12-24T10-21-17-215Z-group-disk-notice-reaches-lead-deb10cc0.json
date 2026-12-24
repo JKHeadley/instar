@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-disk-notice-reaches-lead",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T10:21:17.215Z",
+  "artifactPath": "upgrades/side-effects/group-disk-notice-reaches-lead.md",
+  "artifactSha256": "ce8ef18284b9799691768b83d486a1a906f10111af3484fe7bd5fc32446852e7",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolRouteGet.ts",
+    "src/monitoring/diskSteward/wiring.ts",
+    "src/server/diskStewardRoutes.ts",
+    "tests/e2e/disk-steward-lifecycle.test.ts",
+    "tests/integration/pool-route-get-signed.test.ts",
+    "tests/unit/diskSteward-peer-fallback.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 40 lines: one row in an existing list and one signed command that calls an existing function; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/disk-notice-reaches-lead.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-disk-notice-reaches-lead.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0b9eb4dac5276447d89052f90d0c2873ee94a52338eaa73404b0012179b50c88",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T10:21:17.748Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

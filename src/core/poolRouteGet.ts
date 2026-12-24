@@ -59,6 +59,8 @@ const ROUTES: readonly RouteRule[] = [
   // before attentionPoolMerge builds the peer path, so the pool caller sends uppercase.
   { path: /^\/attention$/, shapes: [{ required: {}, optional: { status: /^[A-Za-z][A-Za-z_-]{0,31}$/ } }] },
   { path: /^\/repos$/, shapes: NONE },
+  // Its due post is acknowledged over the signed `disk-steward-ack`: a read without that would post it again every tick.
+  { path: /^\/disk-steward$/, shapes: NONE },
   { path: /^\/spec\/constitution-checks$/, shapes: NONE },
   {
     path: /^\/subscription-relogin$/,

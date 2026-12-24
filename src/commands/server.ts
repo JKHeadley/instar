@@ -1,5 +1,6 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
+import { applyDiskStewardAck } from '../server/diskStewardRoutes.js';
 import { installPoolRouteGet, signedPoolRouteGet } from '../server/poolPeerFetch.js';
 import { meteredKeyTmuxArgs } from '../core/meteredAnthropicKey.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
@@ -5032,6 +5033,8 @@ async function wireDiskSteward(h: {
       isHolder: () => !state.readOnly,
       peers: _dsPeers, recordRopeResult: _dsRecord,
       authToken: config.authToken,
+      // Null until the signed mesh is wired: the acknowledgement then keeps the bearer route.
+      signedAck: (machineId, postId, outcome) => _meshSignedRead?.(machineId, { type: 'disk-steward-ack', postId, outcome }, 5_000) ?? null,
       getTopicId: () => state.get<number>(_sysKeys.diskSpace) ?? null,
       setTopicId: (id) => { if (!state.readOnly) state.set(_sysKeys.diskSpace, id); },
       canCreateTopic: () => !state.readOnly && !!telegram,
@@ -33060,6 +33063,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
             'pool-route-get': (cmd) => _servePoolReads().routeGet((cmd as { path?: unknown }).path),
+            // disk-steward-ack: the lead's answer to this machine's own disk notice (the peer half of POST /disk-steward/posted).
+            'disk-steward-ack': (cmd) => ({ ok: applyDiskStewardAck(_diskStewardRoutes?.()?.steward, cmd) }),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
             'session-live-probe': async (cmd) => {
               const { platform, platformId } = cmd as { platform?: unknown; platformId?: unknown };

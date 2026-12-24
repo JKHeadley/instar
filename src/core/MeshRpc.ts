@@ -413,6 +413,14 @@ export type MeshCommand =
       path: string;
     }
   | {
+      // disk-steward-ack. The lead posted (or could not post) the disk notice it read from this
+      // machine's own GET /disk-steward: names that notice and the outcome. The handler applies it
+      // only to this machine's own current notice, as POST /disk-steward/posted does.
+      type: 'disk-steward-ack';
+      postId: string;
+      outcome: 'posted' | 'failed' | 'not-delivered';
+    }
+  | {
       type: 'session-transcript-pull';
       mode: 'transcript' | 'list';
       session?: string;
@@ -849,6 +857,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'line-episodes-pull':
     case 'subscription-pool-pull':
     case 'pool-route-get':
+    case 'disk-steward-ack':
     case 'topic-history-pull':
     case 'topic-row-pull':
     case 'session-live-probe':
