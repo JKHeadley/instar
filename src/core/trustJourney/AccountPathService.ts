@@ -363,6 +363,12 @@ export class AccountPathService {
     if (forAdmission && delivery.state === 'setup' && !adapter) {
       return { status: 'no-approver', message: `No approval request was saved: no device can show approvals yet. ${delivery.message} Then try this again.` };
     }
+    // SEC-229: a tool call never starts the owner's one-time chat acceptance. Without a current acceptance no card can
+    // follow, so the call is refused to its session: no request is saved and the owner is sent nothing. An owner-raised
+    // request (forAdmission false) still asks for the acceptance, and a request already open is answered above as before.
+    if (forAdmission && !app && adapter && this.d.store.acceptance(principal, adapter)?.accountId !== this.d.ownerPlatformId(adapter)) {
+      return { status: 'no-approver', message: 'This action is not covered by a standing approval, and the owner has not turned on approvals in this chat. No request was saved and the owner was not contacted. Do not retry it. Use a way that needs no approval, or continue with other work.' };
+    }
     if (!app && !adapter) return { status: 'no-approver', message: `Nothing can approve this yet. ${delivery.message} ${SET_UP_APPROVALS_TEXT}` };
     const recentlyWithdrawn = this.d.store.allRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && r.status === 'withdrawn' && new Date(r.expiresAt) > this.now());
     if (recentlyWithdrawn) return { status: 'withdrawn-recently', message: `This exact change was withdrawn by the agent and cannot be asked again until ${recentlyWithdrawn.expiresAt}.` };

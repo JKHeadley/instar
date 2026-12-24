@@ -188,6 +188,22 @@ export class MachineIdentityManager {
     return path.join(this.machineDir, ENCRYPTION_KEY_FILE);
   }
 
+  /** The signing key file this machine really has: one keyed before the rename still holds the legacy name. */
+  get signingKeyFileInUse(): string {
+    return this.keyFileInUse(this.signingKeyPath, LEGACY_SIGNING_KEY_FILE);
+  }
+
+  /** The encryption key file this machine really has (see signingKeyFileInUse). */
+  get encryptionKeyFileInUse(): string {
+    return this.keyFileInUse(this.encryptionKeyPath, LEGACY_ENCRYPTION_KEY_FILE);
+  }
+
+  /** Same order as loadSigningKey and loadEncryptionKey: the canonical name wins; with neither, the canonical name is reported missing. */
+  private keyFileInUse(canonical: string, legacyName: string): string {
+    const legacy = path.join(this.machineDir, legacyName);
+    return !fs.existsSync(canonical) && fs.existsSync(legacy) ? legacy : canonical;
+  }
+
   get registryPath(): string {
     return path.join(this.machinesDir, REGISTRY_FILE);
   }

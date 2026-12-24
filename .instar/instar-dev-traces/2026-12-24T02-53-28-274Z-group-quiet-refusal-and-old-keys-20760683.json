@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-quiet-refusal-and-old-keys",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T02:53:28.274Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-refusal-and-old-keys.md",
+  "artifactSha256": "70eeea7012000870c708924a402b24569b7c1d214ab4c083dd8709e7a0fcb305",
+  "coveredFiles": [
+    "src/core/GraphCustodyDurability.ts",
+    "src/core/GraphSourceCapacityLedger.ts",
+    "src/core/MachineIdentity.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "tests/e2e/approval-request-delivery-lifecycle.test.ts",
+    "tests/e2e/pr-description-route-alive.test.ts",
+    "tests/integration/pr-description-diff-card-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/approval-request-delivery.test.ts",
+    "tests/unit/graph-source-capacity-ledger.test.ts",
+    "tests/unit/machine-identity.test.ts",
+    "tests/unit/trust-journey-approve-tap.test.ts",
+    "tests/unit/trust-journey-change-a.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two separate small repairs that share no file: a check that uses the key file that is really there, and one condition that refuses a call earlier. No call gains access, nothing stored changes its form, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/quiet-refusal-and-old-keys.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-refusal-and-old-keys.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8101a178d175306579ba811d22662aa269a31db00df92abbc363a37b4ad5f31e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T02:53:28.948Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; a machine that has confirmed is no longer asked."
+  }
+}

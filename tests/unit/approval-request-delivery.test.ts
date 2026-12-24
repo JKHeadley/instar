@@ -71,7 +71,8 @@ describe('local approval evidence', () => {
   });
   it('an unbound legacy prerequisite marker never makes an undelivered duplicate actionable', async () => {
     const r = rig(); r.send.mockRejectedValue(new Error('lost'));
-    await r.svc.proposeForAdmission(r.change);
+    await r.svc.propose(r.change); // owner-raised: a tool call alone no longer opens a request here (SEC-229)
+    expect(r.store.openRequests()).toHaveLength(1);
     await r.store.write('acceptance-sent', { principal: 'owner', adapter: 'telegram', statementMessageId: 'old' });
     expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block');
   });
