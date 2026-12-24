@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-24T22:22:16.277Z",
+  "slug": "group-sync-counts-and-settled-questions-withdrawn",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 25,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GitSync.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/data/awareness/agent-withdraw-own-card.md"
+    ],
+    "addedLines": 12,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "103787c7c88a7128ece614874ea7035ca7830208f8f7934c91d713c3fa5ff606",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one line for each scan, and one call withdraws one card"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One report per file becomes one line with a count, and one condition in an existing card rule is narrowed; no new route or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T22-21-50-101Z-group-sync-counts-and-settled-questions-withdrawn-d942a875.json",
+      "hash": "9d87c83c7285ad0228cc77cf03bce9b95fc1c49a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-sync-counts-and-settled-questions-withdrawn.md",
+      "hash": "bf7413b4c728450074ff7891e996668ca12eb041",
+      "stagedHash": "bf7413b4c728450074ff7891e996668ca12eb041"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 26
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 5,
+        "deleted": 7,
+        "baseBlob": "3432898b69ccbeac32ab280cc82cba2dc52be83e",
+        "stagedBlob": "c721fb2e54a3bf56233cb0c93c89d4eca4848476"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "180a374246805674bc64a3d4be94552748ec2033",
+        "stagedBlob": "320126665b25b9fce65fc2c5081085315708242a"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "c83c8a9dbf5ae9687c44f93f2c64a21382c81a5b",
+        "stagedBlob": "0df49878256c37d1daf66d92c68cc8ebe1b11440"
+      },
+      {
+        "path": "src/data/awareness/agent-withdraw-own-card.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0e85330b4e011beed36749fb09673fa40cb7a622",
+        "stagedBlob": "1f54d5935715cb6dc53a9b48f41b47f8fa96a7cc"
+      }
+    ]
+  }
+}

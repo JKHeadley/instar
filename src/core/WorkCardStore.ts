@@ -502,7 +502,7 @@ export function boundReleases(b: BoundInForce, cardId: string, f: Pick<CardFold,
  * card the agent itself opened and no person has touched; it carries a required non-empty `reason` and, optionally, the
  * caller's own label (`writerBinding`, a claim, never proof: every session holds the same bearer). An agent `unarchive`
  * names the archive it puts back. Every other agent tap, and an agent archive without a reason, is rejected here as
- * before. WHETHER an accepted shape takes effect (agent-opened, outward, no person write before or after, not
+ * before. WHETHER an accepted shape takes effect (agent-opened, outward or carried by a person, no person write before or after, not
  * server-owned, not phone-only, and for an unarchive: the named archive is the agent's own) is the fold's rule
  * (`agentArchiveBar`), because only the fold sees the card. An older machine rejects this record (its tap check takes
  * only a person), so the writer refuses `mixed-versions` until every other machine advertises this reader
@@ -532,10 +532,11 @@ export type AgentArchiveBar = 'not-agent-opened' | 'person-acted' | 'not-withdra
  * `personActed`: any valid person-written record on the card (a tap of any kind, an edit, a question, evidence). The
  * cos: test is `isServerOwnedCard`'s (WorkBoardService), inlined to keep this module free of the service.
  */
-export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'covers' | 'redacted'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
+export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'carrier' | 'covers' | 'redacted'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
   if (!f.created || f.createdBy?.kind !== 'agent' || f.requester) return 'not-agent-opened';
   if (personActed) return 'person-acted';
-  if (!f.outward || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
+  // An inward card waits on the owner only when a person carries it; the agent's own inward work is no ask to take back.
+  if ((!f.outward && f.carrier === 'agent') || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
   return null;
 }
 

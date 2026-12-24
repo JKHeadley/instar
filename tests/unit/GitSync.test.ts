@@ -4,7 +4,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-const { classifyMock } = vi.hoisted(() => ({
+const { classifyMock, reportMock } = vi.hoisted(() => ({
+  reportMock: vi.fn(),
   classifyMock: vi.fn((filePath: string) => {
     if (
       filePath.includes('.instar/config.json') ||
@@ -27,7 +28,7 @@ vi.mock('node:child_process', () => ({
 vi.mock('../../src/monitoring/DegradationReporter.js', () => ({
   DegradationReporter: {
     getInstance: () => ({
-      report: vi.fn(),
+      report: reportMock,
     }),
   },
 }));
@@ -592,6 +593,31 @@ describe('GitSyncManager', () => {
       expect(commitCalls.length).toBe(1);
     });
 
+    it('summarizes intentional exclusions once without reporting a fault or naming files', () => {
+      const manager = new GitSyncManager(createConfig({ autoPush: false }));
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
+          const a = args as string[];
+          if (a[0] === 'status' && a.includes('--porcelain')) {
+            return ' M .instar/config.json\0?? .instar/messages/local.jsonl\0 M .instar/config.json\0';
+          }
+          return '';
+        });
+
+        expect(manager.commitAndPush('local changes')).toBe(false);
+        expect(reportMock).not.toHaveBeenCalled();
+        expect(log.mock.calls).toEqual([['[GitSync] Kept 2 files local by policy.']]);
+        expect(vi.mocked(execFileSync).mock.calls.some(call => (call[1] as string[])[0] === 'add')).toBe(false);
+
+        vi.mocked(execFileSync).mockReturnValue('');
+        manager.commitAndPush('no changes');
+        expect(log).toHaveBeenCalledTimes(1);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it('skips agent-local secret/runtime paths while staging legitimate state', () => {
       const config = createConfig({ debounceMs: 60_000 });
       const manager = new GitSyncManager(config);
@@ -762,6 +788,7 @@ describe('GitSyncManager', () => {
 
       const result = await manager.sync();
 
+      expect(reportMock).toHaveBeenCalledWith(expect.objectContaining({ feature: 'GitSync.pull' }));
       // Should return early with no pull — the preflight gave up
       expect(result.pulled).toBe(false);
       expect(result.pushed).toBe(false);

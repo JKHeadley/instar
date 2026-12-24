@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-sync-counts-and-settled-questions-withdrawn",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T22:21:50.101Z",
+  "artifactPath": "upgrades/side-effects/group-sync-counts-and-settled-questions-withdrawn.md",
+  "artifactSha256": "d7d0b4d645d2e6c7cd5cca6d1e8e6409049934089de0be13e0092d11438f3487",
+  "coveredFiles": [
+    "src/core/GitSync.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/data/awareness/agent-withdraw-own-card.md",
+    "tests/unit/GitSync.test.ts",
+    "tests/unit/work-card-agent-withdraw.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One report per file becomes one line with a count, and one condition in an existing card rule is narrowed; no new route or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/sync-counts-and-settled-questions-withdrawn.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-sync-counts-and-settled-questions-withdrawn.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "103787c7c88a7128ece614874ea7035ca7830208f8f7934c91d713c3fa5ff606",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T22:21:50.428Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one line for each scan, and one call withdraws one card"
+  }
+}
