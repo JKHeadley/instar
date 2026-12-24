@@ -81,11 +81,15 @@ const ROUTES: readonly RouteRule[] = [
   },
   { path: /^\/subscription-relogin\/[A-Za-z0-9._:-]{1,128}\/events$/, family: /^\/subscription-relogin\/[^/]+\/events$/, shapes: NONE },
   { path: /^\/evolution\/archive$/, shapes: [{ required: { offset: INT, limit: /^50$/ } }] },
-  // Views only. A pool list whose rows are then acted on over the bearer route (sign-ins waiting, corrections
-  // to investigate, stand-down) must not be added alone: the row would show and the action still be refused.
+  // Views only. A pool list whose rows are then acted on over the bearer route
+  // must not be added alone: the row would show and the action still be refused.
   { path: /^\/decision-quality$/, shapes: [{ required: {}, optional: { sinceHours: HOURS } }] },
   { path: /^\/judgment-provenance$/, shapes: [{ required: { limit: INT }, optional: { sinceHours: HOURS } }] },
   { path: /^\/threadline\/pairing$/, shapes: NONE },
+  // Also read by the check that keeps two machines from muzzling each other's copy of one conversation.
+  // Nothing acts on another machine's row: its release is local and needs the owner's PIN.
+  { path: /^\/standdown$/, shapes: NONE },
+  { path: /^\/completion-claim\/audit$/, shapes: [{ required: { limit: INT, projection: /^pool$/ } }] },
 ];
 
 /** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */

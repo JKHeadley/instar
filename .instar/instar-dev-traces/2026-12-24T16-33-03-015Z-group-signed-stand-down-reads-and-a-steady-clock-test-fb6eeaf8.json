@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-signed-stand-down-reads-and-a-steady-clock-test",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T16:33:03.015Z",
+  "artifactPath": "upgrades/side-effects/group-signed-stand-down-reads-and-a-steady-clock-test.md",
+  "artifactSha256": "d0a062d8b78c46f240bb5863a29d1ff0c839928139732c6f82f95d3caaf15f74",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/local-verify-attempt-sweep.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About ten lines in three runtime files: two more rows in the existing list of signed reads, one call and one time limit; one test helper waits. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/signed-stand-down-reads-and-a-steady-clock-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-signed-stand-down-reads-and-a-steady-clock-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b069e55780994ae0e8952484d90a4d3b899f944cdfa2fbf707a7af23c00a75bc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T16:33:03.383Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

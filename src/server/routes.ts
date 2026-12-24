@@ -39655,7 +39655,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       try {
         const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/completion-claim/audit?limit=${limit}&projection=pool`, {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(250),
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(4_000),
         });
         if (!response.ok) { failed.push({ machineId: peer.machineId, error: `HTTP ${response.status}` }); return; }
         const raw = await response.text();

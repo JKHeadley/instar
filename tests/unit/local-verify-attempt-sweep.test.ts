@@ -42,6 +42,9 @@ function finished(id: string, ageMin: number, pid = DEAD_PID): string {
   fs.writeFileSync(path.join(attempts, `${id}${USED_SUFFIX}`), `${pid} 2026-12-14T00:00:00.000Z\n`);
   const t = new Date(Date.now() - ageMin * 60_000);
   fs.utimesSync(c.root, t, t);
+  // Some cases delete an entry and make it again at once. Linux can give the new one the same inode
+  // number, and file times there can stand still for up to 10 ms; after this pause they differ.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   return c.root;
 }
 
