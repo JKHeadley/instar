@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-pool-roll-test-without-the-background-file",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T09:23:45.177Z",
+  "artifactPath": "upgrades/side-effects/group-pool-roll-test-without-the-background-file.md",
+  "artifactSha256": "cca8e1b794fcd8ed22abb1d57e8470d3912d3885c4630a9e6d14797cd51b7d33",
+  "coveredFiles": [
+    "tests/e2e/updates-apply-development-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One setting in one test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/pool-roll-test-without-the-background-file.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pool-roll-test-without-the-background-file.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0254963161ee38b20bb5c09bd3eaeb01313d75263e9e67b5d0ef136943ee7ead",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T09:23:45.278Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
