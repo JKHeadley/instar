@@ -1,11 +1,17 @@
 import { defineConfig } from 'vitest/config';
+import { BaseSequencer, type WorkspaceSpec } from 'vitest/node';
 
 import { supertestRetryAlias } from './tests/setup/supertest-alias.js';
 
 import { resolveUnitLaneWorkers } from './tests/setup/lane-workers.js';
+import { startFirst } from './tests/setup/slowest-first.js';
 import { withTestRunnerBound } from './tests/setup/test-runner-bound.config-eval.js';
 
 const unitWorkers = resolveUnitLaneWorkers();
+
+class StartFirstSequencer extends BaseSequencer {
+  async sort(specs: WorkspaceSpec[]) { return startFirst(await super.sort(specs)); }
+}
 
 export default defineConfig(withTestRunnerBound('unit', {
   ...(process.env.VITEST_CACHE_DIR ? { cacheDir: process.env.VITEST_CACHE_DIR } : {}),
@@ -45,5 +51,6 @@ export default defineConfig(withTestRunnerBound('unit', {
     fileParallelism: true,
     minWorkers: 1,
     maxWorkers: unitWorkers,
+    sequence: { sequencer: StartFirstSequencer },
   },
 }));

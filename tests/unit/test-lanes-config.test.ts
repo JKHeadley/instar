@@ -10,6 +10,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { resolveUnitLaneWorkers } from '../setup/lane-workers.js';
+import { START_FIRST, startFirst } from '../setup/slowest-first.js';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf-8');
@@ -46,6 +47,31 @@ describe('resolveUnitLaneWorkers', () => {
   it('never returns less than one worker for a bad core count', () => {
     expect(resolveUnitLaneWorkers({}, 0)).toBe(1);
     expect(resolveUnitLaneWorkers({}, Number.NaN)).toBe(1);
+  });
+});
+
+describe('unit files that start first', () => {
+  it('exist, so a rename cannot switch the rule off unnoticed', () => {
+    for (const f of START_FIRST) expect(fs.existsSync(path.join(ROOT, f)), f).toBe(true);
+  });
+
+  it('come before the others; every other file keeps its place and none is lost', () => {
+    const specs = ['tests/unit/big.test.ts', START_FIRST[1], 'tests/unit/mid.test.ts', START_FIRST[0]]
+      .map((f) => ({ moduleId: path.join(ROOT, f) }));
+    expect(startFirst(specs)).toEqual([specs[1], specs[3], specs[0], specs[2]]);
+    expect(startFirst(specs.slice(2, 3))).toEqual([specs[2]]);
+  });
+
+  it('are the order the unit config really hands to vitest', async () => {
+    const config = (await import('../../vitest.config.js')).default as unknown as {
+      test: { sequence: { sequencer: new (ctx: unknown) => { sort(s: unknown[]): Promise<Array<{ moduleId: string }>> } } };
+    };
+    const sizes: Record<string, number> = { 'tests/unit/big.test.ts': 9000, [START_FIRST[0]]: 1300 };
+    const ctx = { config: { root: ROOT }, cache: { getFileTestResults: () => undefined,
+      getFileStats: (key: string) => ({ size: sizes[key.slice(key.indexOf(':') + 1)] }) } };
+    const specs = Object.keys(sizes).map((f) => ({ moduleId: path.join(ROOT, f), project: { name: '' } }));
+    const sorted = await new config.test.sequence.sequencer(ctx).sort(specs);
+    expect(sorted.map((s) => path.relative(ROOT, s.moduleId))).toEqual([START_FIRST[0], 'tests/unit/big.test.ts']);
   });
 });
 
