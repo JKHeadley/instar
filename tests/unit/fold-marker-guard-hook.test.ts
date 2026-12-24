@@ -32,6 +32,8 @@ function runHook(input: object, env: Record<string, string>, hook = hookPath): P
       env: { PATH: process.env.PATH ?? '', INSTAR_AGENT_HOME: agentHome, CLAUDE_PROJECT_DIR: '/nonexistent-checkout', ...env },
       encoding: 'utf-8', timeout: 15_000,
     }, (err, stdout) => resolve({ code: err ? ((err as { code?: number }).code ?? -1) : 0, stdout: stdout ?? '' }));
+    // Without a session id the hook exits before it reads; the write then fails (EPIPE). Exit code and output decide.
+    child.stdin?.on('error', () => {});
     child.stdin?.end(JSON.stringify(input));
   });
 }
@@ -77,6 +79,12 @@ describe('fold-marker-guard hook', () => {
     const r = await runHook({ tool_name: 'Write' }, {});
     expect(r.code).toBe(0);
     expect(denied(r)).toBe(false);
+  });
+
+  it('a hook that ends before it reads its input ⇒ its answer still decides, no error outside the case', async () => {
+    // More than a pipe holds: the write must fail, because the hook exits without reading.
+    const r = await runHook({ tool_name: 'Write', filler: 'x'.repeat(1024 * 1024) }, {});
+    expect(r).toEqual({ code: 0, stdout: '' });
   });
 
   it('no marker for this session ⇒ allow (every other session untouched)', async () => {
