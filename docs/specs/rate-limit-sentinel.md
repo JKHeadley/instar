@@ -3,6 +3,7 @@ review-convergence: "internal-adversarial-1"
 approved: true
 approved-by: "justin (topic 16566, 2026-05-30 — directed the settled-throttle detection fix: 'make sure a session can't hang forever due to these API errors ... maybe we should consider sending a message to the user in the meantime'; base sentinel already shipped in production at v1.3.108)"
 slug: rate-limit-sentinel
+parent-principle: "Verify the State, Not Its Symbol"
 companion-eli16: rate-limit-sentinel.eli16.md
 note: "External cross-model (/crossreview) not available on this host; one internal adversarial side-effects review run, all BLOCKER + SHOULD-FIX findings folded in (see Review log). 2026-05-30: approved tag applied from Justin's conversational authorization for the settled-throttle detection amendment (the original idle-precondition gates never fired in the field) — flagged to him in topic 16566."
 ---
@@ -171,8 +172,8 @@ recovery is guaranteed even if a single cycle gives up.
 type RateLimitStatus =
   | 'detected'        // reported; first user notice sent; first backoff scheduled
   | 'backing-off'     // waiting out the current backoff interval
-  | 'resuming'        // nudge injected; waiting verifyWindow for jsonl growth
-  | 'recovered'       // jsonl grew → throttle cleared; user notified
+  | 'resuming'        // nudge injected; waiting verifyWindow for a sign of recovery
+  | 'recovered'       // the model answered (or jsonl grew) → throttle cleared; user notified
   | 'escalated';      // max attempts/window exhausted; final user notice sent
 ```
 
@@ -196,8 +197,12 @@ type RateLimitStatus =
    `[telegram:{topicId}] The temporary server throttle should have cleared — please continue where
    you left off.` Server.ts constructs this resumeFn separately (topic lookup → `injectMessage`).
    Transition `resuming`.
-5. **Verify (JSONL growth).** After `verifyWindowMs` (default 25 000, matches CompactionSentinel),
-   check whether the session's JSONL grew. Grew → **recovered**.
+5. **Verify (a model reply).** After `verifyWindowMs` (default 25 000, matches CompactionSentinel),
+   a Claude session whose transcript is found by its session id is **recovered** only if the model
+   answered after the throttle was detected. The file also grows by our own nudge and by error lines,
+   so its size proves nothing there. The reply is looked for before each nudge too, so a session that
+   answered during a backoff gets no further nudge. For other engines, and when no transcript of that
+   id is found, the session's JSONL growth decides: grew → **recovered**.
 6. **Check-in at the verify-fail transition.** When a verify fails and the next backoff is being
    scheduled, if `checkInEveryMs` (default 120 000) has elapsed since the last user message, send:
    *"Still throttled on Anthropic's side — next retry in {nextBackoff}. Still here, haven't dropped
@@ -237,9 +242,9 @@ sessionManager.setActiveRecoveryChecker(session =>
 A wiring-integrity unit test asserts the composed checker returns true for a session in *either*
 compaction *or* rate-limit recovery.
 
-### Bidirectional cross-sentinel deferral (S6)
+### Bidirectional cross-sentinel yielding (S6)
 
-The two sentinels are separate instances with independent `active` maps, so deferral must be
+The two sentinels are separate instances with independent `active` maps, so yielding must be
 **bidirectional** or a `PreCompact` event mid-throttle (and vice-versa) races two injections into one
 pane. Add an optional `deferIf?: (sessionName: string) => boolean` dep to **both** sentinels'
 constructors, checked at the top of `report()` (after the dedupe maps, before `active.set`). Wire
@@ -256,7 +261,7 @@ current behavior.)
 
 ### Coordination with PresenceProxy / triage (B2)
 
-The deferral the original draft assumed does **not** exist — there is no proxy-defers-to-external-
+The yielding the original draft assumed does **not** exist — there is no proxy-defers-to-external-
 sentinel hook today, and `ProxyCoordinator` (`server.ts:5298`) is a PresenceProxy↔PromiseBeacon mutex
 that the proxy only consults for **Tier 2/3** (Tier 1 is explicitly never suppressed,
 `PresenceProxy.ts:893`). PresenceProxy fires on any unanswered user message and would 🔭-post about
@@ -365,7 +370,7 @@ into the spec above:
 
 - **B1** (BLOCKER) — `recoverCompactedSession` injects a false "you compacted" preamble; spec now
   mandates a dedicated neutral nudge resumeFn. → §Lifecycle step 4.
-- **B2** (BLOCKER) — the PresenceProxy deferral assumed didn't exist; spec now adds a real
+- **B2** (BLOCKER) — the PresenceProxy yielding assumed didn't exist; spec now adds a real
   `hasActiveRateLimitRecovery` suppression hook covering Tier 1. → §Coordination.
 - **B3** (BLOCKER) — per-feature `migrateConfig` blocks are gone; spec now targets
   `ConfigDefaults.ts` SHARED_DEFAULTS. → §Migration parity.
@@ -375,7 +380,7 @@ into the spec above:
 - **S3** — skip path doesn't consume `errorNudgedSessions`; relies on sentinel dedupe. → §Signal sources.
 - **S4/S5** — capture window pinned to 20 lines; rendered strings locked to screenshot+docs and made
   fixtures; spinner regex middot-tolerant, corrected-before-merge if real format differs. → §Detection.
-- **S6** — cross-sentinel deferral made bidirectional via `deferIf`. → §Bidirectional deferral.
+- **S6** — cross-sentinel yielding made bidirectional via `deferIf`. → §Bidirectional yielding.
 - **N1** — both spawn sites named; env is future-spawn-only. → §CLAUDE_CODE_MAX_RETRIES.
 - **N2** — lifecycle is strictly sequential; single timer slot suffices, three concurrent timers
   forbidden. → §Timer model.

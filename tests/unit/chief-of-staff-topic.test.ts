@@ -4,8 +4,10 @@
  * pins the greeting; a changed displayName renames exactly once; a reused topic is recorded, not
  * duplicated; rollback unpins and keeps the topic; re-enable re-pins; Telegram failures never throw.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ensureChiefOfStaffTopic, chiefOfStaffTopicTitle, CHIEF_OF_STAFF_TOPIC_STATE_KEY, CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY, CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY, type ChiefOfStaffTopicTelegram, type ChiefOfStaffTopicState } from '../../src/messaging/ChiefOfStaffTopic.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { createTempProject } from '../helpers/setup.js';
 
 function fakeState(initial: Record<string, unknown> = {}, readOnly = false): ChiefOfStaffTopicState & { data: Record<string, unknown> } {
   const data = { ...initial };
@@ -116,4 +118,57 @@ describe('ensureChiefOfStaffTopic', () => {
     expect(chiefOfStaffTopicTitle('  ')).toBe('🧭 Chief of Staff');
     expect(chiefOfStaffTopicTitle('x'.repeat(200)).length).toBeLessThanOrEqual(100);
   });
+});
+
+/** The rename as the real adapter does it: what Telegram answers decides whether it is asked again. */
+describe('the rename through the real Telegram adapter', () => {
+  const token = '123456:topic-rename-fixture';
+  const title = chiefOfStaffTopicTitle(undefined);
+  /** A machine that took the topic over from another one: it knows the id, never the name it was given. */
+  const adopted = () => fakeState({ [CHIEF_OF_STAFF_TOPIC_STATE_KEY]: 777, [CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY]: true });
+  async function withAdapter(run: (adapter: TelegramAdapter, warn: { mock: { calls: unknown[][] } }) => Promise<void>) {
+    const project = createTempProject();
+    const adapter = new TelegramAdapter({ token, chatId: '-100123' }, project.stateDir, { suppressLifelineAutoCreate: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { await run(adapter, warn); } finally {
+      warn.mockRestore(); vi.unstubAllGlobals();
+      try { await adapter.stop(); } finally { project.cleanup(); }
+    }
+  }
+  const through = (adapter: TelegramAdapter) => fakeTelegram({ editForumTopic: (id, name, color) => adapter.editForumTopic(id, name, color) });
+  const refuse = (description: string) => {
+    const wire = vi.fn(async () => new Response(JSON.stringify({ ok: false, error_code: 400, description }), { status: 400 }));
+    vi.stubGlobal('fetch', wire);
+    return wire;
+  };
+
+  it('a topic that already has the name counts as renamed and is not asked again', () => withAdapter(async (adapter, warn) => {
+    const wire = refuse('Bad Request: TOPIC_NOT_MODIFIED');
+    const s = adopted();
+    expect(await ensureChiefOfStaffTopic(through(adapter), s, on)).toEqual({ outcome: 'renamed', topicId: 777 });
+    expect(s.data[CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY]).toBe(title);
+    expect(await ensureChiefOfStaffTopic(through(adapter), s, on)).toEqual({ outcome: 'present', topicId: 777 });
+    expect(wire).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.flat().join('\n')).not.toContain('editForumTopic failed');
+  }));
+
+  it('another refusal is logged with its reason, not recorded, and asked again', () => withAdapter(async (adapter, warn) => {
+    const wire = refuse('Bad Request: not enough rights to manage topics');
+    const s = adopted();
+    expect(await ensureChiefOfStaffTopic(through(adapter), s, on)).toEqual({ outcome: 'present', topicId: 777 });
+    expect(s.data[CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY]).toBeUndefined();
+    const lines = warn.mock.calls.flat().join('\n');
+    expect(lines).toContain('editForumTopic failed for topic 777');
+    expect(lines).toContain('not enough rights to manage topics');
+    await ensureChiefOfStaffTopic(through(adapter), s, on);
+    expect(wire).toHaveBeenCalledTimes(2);
+  }));
+
+  it('the logged reason never holds the bot token', () => withAdapter(async (adapter, warn) => {
+    vi.spyOn(adapter as never, 'apiCall' as never).mockRejectedValue(new Error(`Failed to parse URL from https://api.telegram.org/bot${token}/editForumTopic`) as never);
+    expect(await adapter.editForumTopic(777, title)).toBe(false);
+    const lines = warn.mock.calls.flat().join('\n');
+    expect(lines).toContain('Failed to parse URL');
+    expect(lines).not.toContain(token);
+  }));
 });

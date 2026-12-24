@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CompactionSentinel,
+  type CompactionBuildResult,
   type CompactionFallbackDeps,
   type StagedCompactionFallback,
 } from '../../src/monitoring/CompactionSentinel.js';
@@ -32,7 +33,7 @@ describe('CompactionSentinel idle-gated fallback', () => {
   let working: boolean;
   let ready: boolean;
   let recoverable: boolean;
-  let buildResult: { text: string } | 'declined' | 'unsupported';
+  let buildResult: CompactionBuildResult;
   let injectAccepts: boolean;
   let enabled: boolean;
   let builds: number;
@@ -204,12 +205,50 @@ describe('CompactionSentinel idle-gated fallback', () => {
     expect(injected).toHaveLength(0);
   });
 
-  it('declines (nothing staged) when there is no unanswered user message', async () => {
+  it('ends as nothing-to-recover, not as a failure, when the user already has an answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      buildResult = 'nothing-to-recover';
+      await reportAndMissSeed();
+      expect(injected).toHaveLength(0);
+      expect(recoverFn).not.toHaveBeenCalled();
+      expect(staged()).toHaveLength(0);
+      expect(sentinel.getState('s1')?.status).toBe('nothing-to-recover');
+      expect(sentinel.isRecoveryActive('s1')).toBe(false); // ended: no hold on the session
+      expect(events).toEqual([]); // neither failed nor recovered
+      expect(warn).not.toHaveBeenCalled();
+      expect(log.mock.calls.filter(c => String(c[0]).includes('nothing to recover for "s1"'))).toHaveLength(1);
+      // A later compaction of the same session is handled afresh, as soon as after a success.
+      await vi.advanceTimersByTimeAsync(6_000);
+      buildResult = { text: '[telegram:1] briefing' };
+      await reportAndMissSeed();
+      expect(injected).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it('stays a failure when no text could be built for another reason (session gone, no readable message)', async () => {
     buildResult = 'declined';
     await reportAndMissSeed();
     expect(injected).toHaveLength(0);
     expect(staged()).toHaveLength(0);
     expect(sentinel.getState('s1')?.status).toBe('failed');
+    expect(events).toEqual(['compaction:failed']);
+  });
+
+  it('a session gone at release is a failure, not a recovery', async () => {
+    working = true;
+    await reportAndMissSeed();
+    buildResult = 'declined';
+    working = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(injected).toHaveLength(0);
+    expect(staged()).toHaveLength(0);
+    expect(sentinel.getState('s1')?.status).toBe('failed');
+    expect(events).toContain('compaction:failed');
   });
 
   it('withdraws the fallback when the session ends while waiting', async () => {
@@ -237,12 +276,14 @@ describe('CompactionSentinel idle-gated fallback', () => {
     working = true;
     await reportAndMissSeed();
     expect(builds).toBe(1);
-    buildResult = 'declined'; // the session replied meanwhile: no unanswered message now
+    buildResult = 'nothing-to-recover'; // the session replied meanwhile: no unanswered message now
     working = false;
     await vi.advanceTimersByTimeAsync(2_000);
     expect(builds).toBe(2);
     expect(injected).toHaveLength(0);
     expect(staged()).toHaveLength(0);
+    expect(sentinel.getState('s1')?.status).toBe('nothing-to-recover');
+    expect(events).not.toContain('compaction:failed');
   });
 
   it('a rebuild that throws at release keeps waiting and retries, never reads as recovered', async () => {

@@ -125,6 +125,104 @@ describe('RateLimitSentinel', () => {
     expect(events.some(e => e.type === 'rate-limit:recovered')).toBe(false);
   });
 
+  // ─── A known transcript: only a model reply after the throttle counts ───
+
+  describe('with the transcript known by session id', () => {
+    const ID = '11111111-2222-3333-4444-888888888888';
+    const at = (ms = 0) => new Date(Date.now() + ms).toISOString();
+    const nudge = () => ({ type: 'user', timestamp: at(), message: { role: 'user', content: 'please continue where you left off' } });
+    const reply = (timestamp = at()) => ({
+      type: 'assistant', timestamp,
+      message: { role: 'assistant', model: 'claude-test', content: [{ type: 'text', text: 'going on' }], usage: { output_tokens: 5 } },
+    });
+    const errorLine = () => ({
+      type: 'assistant', timestamp: at(), isApiErrorMessage: true, error: 'rate_limit',
+      message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: Rate limited' }], usage: { output_tokens: 0 } },
+    });
+    const append = (file: string, ...records: object[]) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, records.map(r => JSON.stringify(r) + '\n').join(''));
+    };
+    const own = () => path.join(jsonl.root, `${ID}.jsonl`);
+    const recovered = () => events.filter(e => e.type === 'rate-limit:recovered').length;
+    const start = () => {
+      build({ maxAttempts: 2, backoffScheduleMs: [1000] }, { getClaudeSessionId: () => ID });
+      append(own(), reply(at(-60_000)), errorLine());
+      sentinel.report('s1', 'idle-error');
+    };
+
+    it('recovers on a real reply written after the throttle', async () => {
+      start();
+      await vi.advanceTimersByTimeAsync(1100);
+      append(own(), nudge(), reply());
+      await vi.advanceTimersByTimeAsync(VERIFY + 100);
+      expect(recovered()).toBe(1);
+      expect(resumeFn).toHaveBeenCalledTimes(1);
+      expect(notifyFn.mock.calls.filter(c => /back online/i.test(c[1]))).toHaveLength(1);
+    });
+
+    it('its own nudge in the transcript is no recovery', async () => {
+      start();
+      for (let i = 0; i < 2; i++) {
+        await vi.advanceTimersByTimeAsync(1100);
+        append(own(), nudge());
+        await vi.advanceTimersByTimeAsync(VERIFY);
+      }
+      expect(recovered()).toBe(0);
+      expect(notifyFn.mock.calls.some(c => /back online/i.test(c[1]))).toBe(false);
+      expect(events.find(e => e.type === 'rate-limit:escalated')?.payload.reason).toMatch(/no model reply after 2 attempts/);
+    });
+
+    it('a further rate-limit error line is no reply', async () => {
+      start();
+      await vi.advanceTimersByTimeAsync(1100);
+      append(own(), nudge(), errorLine());
+      await vi.advanceTimersByTimeAsync(VERIFY + 100);
+      expect(recovered()).toBe(0);
+      expect(sentinel.isRecoveryActive('s1')).toBe(true);
+    });
+
+    it('sends no nudge to a session that answered during the backoff', async () => {
+      start();
+      append(own(), reply(at(500)));
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(resumeFn).not.toHaveBeenCalled();
+      expect(recovered()).toBe(1);
+      expect(sentinel.isRecoveryActive('s1')).toBe(false);
+    });
+
+    it('finds the transcript below a pooled login, for a project path with a dot, and never takes a sibling', async () => {
+      const oldHome = process.env.HOME;
+      process.env.HOME = jsonl.root;
+      try {
+        const folder = path.join(jsonl.root, '.claude-b', 'projects', '-srv--agents-home-1');
+        build({ maxAttempts: 3, backoffScheduleMs: [1000] }, { jsonlRoot: undefined, projectDir: '/srv/.agents/home_1', getClaudeSessionId: () => ID });
+        append(path.join(folder, `${ID}.jsonl`), errorLine());
+        sentinel.report('s1', 'idle-error');
+        append(path.join(folder, 'sibling.jsonl'), reply(at(500)));
+        await vi.advanceTimersByTimeAsync(1100 + VERIFY);
+        expect(recovered()).toBe(0);
+        append(path.join(folder, `${ID}.jsonl`), reply());
+        await vi.advanceTimersByTimeAsync(1100);
+        expect(recovered()).toBe(1);
+        expect(resumeFn).toHaveBeenCalledTimes(1);
+      } finally {
+        if (oldHome === undefined) delete process.env.HOME;
+        else process.env.HOME = oldHome;
+      }
+    });
+
+    it('without a known id, growth of the newest file decides, as before', async () => {
+      build({ backoffScheduleMs: [1000] }, { getClaudeSessionId: () => undefined });
+      append(own(), errorLine());
+      sentinel.report('s1', 'idle-error');
+      await vi.advanceTimersByTimeAsync(1100);
+      append(own(), nudge());
+      await vi.advanceTimersByTimeAsync(VERIFY + 100);
+      expect(recovered()).toBe(1);
+    });
+  });
+
   // ─── Escalation ───
 
   it('escalates after maxAttempts with no jsonl growth', async () => {

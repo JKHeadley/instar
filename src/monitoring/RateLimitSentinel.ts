@@ -19,7 +19,11 @@
  *      mitigation; we sit on top of Claude's already-exhausted retries.
  *   4. Neutral "continue" re-engagement (NOT the compaction-resume payload,
  *      which would falsely tell the agent its memory was reset).
- *   5. Verification — jsonl size/mtime growth = Claude processed the nudge.
+ *   5. Verification — a Claude session whose transcript is known by its session
+ *      id has recovered when the MODEL answered after the throttle; its own
+ *      nudge and error lines make the file grow too and count for nothing.
+ *      Without such a transcript, jsonl size/mtime growth decides, as before.
+ *      A reply is also looked for before each nudge, so none is sent after it.
  *   6. Periodic user check-ins at verify-fail transitions (min-spacing gated).
  *   7. Escalation after a capped attempts/window envelope.
  *   8. Zombie-kill veto while a recovery is in flight (isRecoveryActive).
@@ -41,6 +45,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findNewestRolloutSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { findNewestGeminiSessionSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
+import { claudeConfigHomes, isSafeSessionRef } from '../core/claudeResumeTranscript.js';
+import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
+import { encodeClaudeCwd } from '../core/MomentumClaudeTurnReceipts.js';
+import { isRealModelReply } from '../scheduler/jobModeLaunch.js';
+
+/** How much of a transcript's end is read when looking for a reply. */
+const REPLY_TAIL_BYTES = 512 * 1024;
 
 export type RateLimitTrigger = 'watchdog-poll' | 'idle-error' | string;
 
@@ -61,8 +72,8 @@ export type ApiErrorClass = 'throttle' | 'transient-api';
 export type RateLimitStatus =
   | 'detected'      // reported; first user notice sent; first backoff scheduled
   | 'backing-off'   // waiting out the current backoff interval
-  | 'resuming'      // nudge injected; waiting verify window for jsonl growth
-  | 'recovered'     // jsonl grew → throttle cleared; user notified
+  | 'resuming'      // nudge injected; waiting verify window for a sign of recovery
+  | 'recovered'     // the model answered (or the jsonl grew) → throttle cleared; user notified
   | 'escalated';    // attempts/window exhausted; final user notice sent
 
 export interface RateLimitRecoveryState {
@@ -388,6 +399,11 @@ export class RateLimitSentinel extends EventEmitter {
       this.abort(state, 'session no longer recoverable (finished/killed during backoff)');
       return;
     }
+    // It answered while we were backing off: done, and no nudge into its work.
+    if (this.repliedSince(state.sessionName, state.detectedAt)) {
+      this.recover(state, this.readJsonlBaseline(state.sessionName));
+      return;
+    }
     state.attempts += 1;
     state.lastInjectAt = this.now();
     state.status = 'resuming';
@@ -435,25 +451,17 @@ export class RateLimitSentinel extends EventEmitter {
     const v = this.vendor(state.sessionName);
 
     const current = this.readJsonlBaseline(state.sessionName);
-    const grew =
+    const replied = this.repliedSince(state.sessionName, state.detectedAt);
+    const recovered = replied ?? (
       state.baselineJsonlSize !== null &&
       current !== null &&
       (current.size > state.baselineJsonlSize ||
         (current.path === state.baselineJsonlPath &&
           state.baselineJsonlMtime !== null &&
-          current.mtime > state.baselineJsonlMtime));
+          current.mtime > state.baselineJsonlMtime)));
 
-    if (grew) {
-      const delta = (current?.size ?? 0) - (state.baselineJsonlSize ?? 0);
-      console.log(`[RateLimitSentinel] recovered "${state.sessionName}" after ${state.attempts} attempt(s) (jsonl grew by ${delta} bytes)`);
-      this.emit('rate-limit:recovered', { ...state, jsonlDelta: delta });
-      void this.notify(
-        state.sessionName,
-        state.errorClass === 'transient-api'
-          ? 'Back online — the API error cleared. Continuing where I left off.'
-          : `Back online — ${v.provider}'s throttle cleared. Continuing where I left off.`,
-      );
-      this.finalize(state, 'recovered');
+    if (recovered) {
+      this.recover(state, current);
       return;
     }
 
@@ -475,7 +483,7 @@ export class RateLimitSentinel extends EventEmitter {
       this.finalize(
         state,
         'escalated',
-        `no jsonl growth after ${state.attempts} attempts over ${humanizeMs(elapsed)}`,
+        `no ${replied === null ? 'jsonl growth' : 'model reply'} after ${state.attempts} attempts over ${humanizeMs(elapsed)}`,
       );
       return;
     }
@@ -494,6 +502,19 @@ export class RateLimitSentinel extends EventEmitter {
     }
 
     this.scheduleBackoff(state);
+  }
+
+  private recover(state: RateLimitRecoveryState, current: { size: number } | null): void {
+    const delta = current && state.baselineJsonlSize !== null ? current.size - state.baselineJsonlSize : 0;
+    console.log(`[RateLimitSentinel] recovered "${state.sessionName}" after ${state.attempts} attempt(s) (jsonl grew by ${delta} bytes)`);
+    this.emit('rate-limit:recovered', { ...state, jsonlDelta: delta });
+    void this.notify(
+      state.sessionName,
+      state.errorClass === 'transient-api'
+        ? 'Back online — the API error cleared. Continuing where I left off.'
+        : `Back online — ${this.vendor(state.sessionName).provider}'s throttle cleared. Continuing where I left off.`,
+    );
+    this.finalize(state, 'recovered');
   }
 
   private finalize(state: RateLimitRecoveryState, status: 'recovered' | 'escalated', reason?: string): void {
@@ -536,6 +557,50 @@ export class RateLimitSentinel extends EventEmitter {
       return { provider: 'Google', agent: 'Gemini', statusUrl: 'status.cloud.google.com' };
     }
     return { provider: 'Anthropic', agent: 'Claude', statusUrl: 'status.claude.com' };
+  }
+
+  /**
+   * Did the model answer in this Claude session after `since`? Read from the
+   * transcript named by the session id, in every login folder (a pooled login
+   * writes below ~/.claude-NAME); an account move leaves the older copy in
+   * place, so the copy written last counts. null = other engine, id unknown or
+   * no readable transcript of that id: the caller decides as it did before.
+   */
+  private repliedSince(sessionName: string, since: number): boolean | null {
+    const framework = this.deps.getSessionFramework?.(sessionName);
+    if (framework !== undefined && framework !== CLAUDE_CODE_FRAMEWORK) return null;
+    const id = this.deps.getClaudeSessionId?.(sessionName);
+    if (!isSafeSessionRef(id)) return null;
+    try {
+      const folders = this.deps.jsonlRoot
+        ? [this.deps.jsonlRoot]
+        : claudeConfigHomes().map(home => path.join(home, 'projects', encodeClaudeCwd(this.deps.projectDir)));
+      const newest = folders
+        .map(folder => path.join(folder, `${id}.jsonl`))
+        .filter(file => fs.existsSync(file))
+        .map(file => ({ file, mtime: fs.statSync(file).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)[0];
+      if (!newest) return null;
+      const fd = fs.openSync(newest.file, 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        const tail = Buffer.alloc(Math.min(size, REPLY_TAIL_BYTES));
+        fs.readSync(fd, tail, 0, tail.length, size - tail.length);
+        return tail.toString('utf-8').split('\n').some((line) => {
+          if (!line.includes('"assistant"')) return false;
+          try {
+            const record = JSON.parse(line) as { timestamp?: string };
+            return Date.parse(record.timestamp ?? '') > since && isRealModelReply(record);
+          } catch {
+            return false; // @silent-fallback-ok — a cut or half-written line is no reply; the next look reads it whole
+          }
+        });
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return null; // @silent-fallback-ok — an unreadable transcript proves nothing; growth decides as before
+    }
   }
 
   private readJsonlBaseline(sessionName: string): { path: string; size: number; mtime: number } | null {

@@ -2570,10 +2570,6 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
-  /**
-   * Edit a forum topic's name and/or icon color.
-   * Best-effort — silently ignores failures (topic may not exist).
-   */
   /** Pin one message in a forum topic (the Chief of Staff greeting). False on any API failure. */
   async pinTopicMessage(topicId: number, messageId: number): Promise<boolean> {
     try {
@@ -2596,6 +2592,11 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  /**
+   * Edit a forum topic's name and/or icon color. Best-effort: false on a failure, with the reason logged.
+   * Telegram refuses a rename to the name the topic already has (TOPIC_NOT_MODIFIED); that counts as done,
+   * or a caller that did not record the name asks again forever.
+   */
   async editForumTopic(topicId: number, name?: string, iconColor?: number): Promise<boolean> {
     const params: Record<string, unknown> = {
       chat_id: this.config.chatId,
@@ -2605,17 +2606,23 @@ export class TelegramAdapter implements MessagingAdapter {
     if (iconColor !== undefined) params.icon_color = iconColor;
 
     try {
-      await this.apiCall('editForumTopic', params);
+      let unchanged = false;
+      try { await this.apiCall('editForumTopic', params); } catch (err) {
+        if (!(err instanceof Error && err.message.includes('(400)') && err.message.includes('TOPIC_NOT_MODIFIED'))) throw err;
+        unchanged = true;
+      }
       if (name) {
         this.topicToName.set(topicId, name);
         // Published even when the text is unchanged: a rename back to an earlier name must advance its version.
         this.publishTopicName(topicId, name, 'rename', { api: true });
         this.saveRegistry();
       }
-      console.log(`[telegram] Renamed topic ${topicId} → "${name}"`);
+      console.log(unchanged ? `[telegram] Topic ${topicId} already has the name "${name}"` : `[telegram] Renamed topic ${topicId} → "${name}"`);
       return true;
-    } catch {
-      // @silent-fallback-ok — best-effort rename
+    } catch (err) { /* @silent-fallback-ok: best-effort rename; the reason is logged and the caller sees false */
+      const reason = err instanceof Error ? err.message : String(err);
+      const token = this.config.token; // a network error can quote the address, which holds the token
+      console.warn(`[telegram] editForumTopic failed for topic ${topicId}: ${token ? reason.split(token).join('[REDACTED]') : reason}`);
       return false;
     }
   }

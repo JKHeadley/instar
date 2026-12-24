@@ -17652,11 +17652,12 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     /**
      * The Telegram recovery text for a compacted session (shared by the direct
-     * path below and the §9.1 idle-gated fallback). `declined` = nothing to
-     * recover (session gone, or no unanswered user message); `unsupported` =
-     * not a Telegram-bound session (Slack keeps its own direct path).
+     * path below and the §9.1 idle-gated fallback). `nothing-to-recover` = the
+     * last real message is the agent's own; `declined` = session gone, or no
+     * real message readable (never taken for an answer); `unsupported` = not a
+     * Telegram-bound session (Slack keeps its own direct path).
      */
-    const buildTelegramCompactionText = (sessionName: string, triggerLabel: string): { text: string; topicId: number } | 'declined' | 'unsupported' => {
+    const buildTelegramCompactionText = (sessionName: string, triggerLabel: string): { text: string; topicId: number } | 'nothing-to-recover' | 'declined' | 'unsupported' => {
       if (!sessionManager.isSessionAlive(sessionName)) return 'declined';
       if (!telegram) return 'unsupported';
       const topicId = telegram.getTopicForSession(sessionName);
@@ -17669,7 +17670,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       // isSystemOrProxyMessage / findLastRealMessage for the canonical filter.
       const history = telegram.getTopicHistory(topicId, 20);
       const lastReal = findLastRealMessage(history);
-      if (!lastReal?.fromUser) return 'declined';
+      if (!lastReal) return 'declined';
+      if (!lastReal.fromUser) return 'nothing-to-recover';
       console.log(`[CompactionResume] (${triggerLabel}) topic ${topicId} session "${sessionName}" has unanswered message — recovering`);
       // Prefer topicMemory (summary + recent messages + search hint);
       // fall back to inline JSONL history when the SQLite store isn't
