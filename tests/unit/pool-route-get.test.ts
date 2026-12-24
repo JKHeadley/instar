@@ -54,6 +54,21 @@ const CALLER_PATHS = [
   '/threadline/pairing',
   '/standdown',
   '/completion-claim/audit?limit=100&projection=pool',
+  '/sessions/reaper',
+  '/sessions/reap-log?limit=200&includePage=1',
+  '/sessions/reaper/audit?limit=200&includePage=1',
+  '/subscription-pool/internal-login',
+  '/agent-identity/audit?limit=200',
+  '/agent-identity/audit?limit=200&since=2026-12-01T00%3A00%3A00.000Z',
+  '/machine-maintenance',
+  '/machine-maintenance/lock-state',
+  '/threadline/peers/health',
+  '/threadline/peers/health?staleAfterMs=60000',
+  '/threadline/peers/0a1b2c/health?staleAfterMs=60000',
+  '/a2a/inbound-ids?id=msg-1&sender=echo%20one',
+  '/projects/roster-inventory?scope=local',
+  '/projects/roster-inventory/history?scope=local',
+  '/evolution/retention?scope=local',
 ];
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
@@ -97,6 +112,15 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a pooled stand-down read (no recursion)', '/standdown?scope=pool'],
   ['the full claim audit, not its pool projection', '/completion-claim/audit?limit=100'],
   ['a pooled claim audit (no recursion)', '/completion-claim/audit?limit=100&scope=pool'],
+  ['a pooled reaper read (no recursion)', '/sessions/reaper?scope=pool'],
+  ['a reap log without its page', '/sessions/reap-log?limit=200'],
+  ['a pooled account read (no recursion)', '/subscription-pool/internal-login?scope=pool'],
+  ['a pooled identity log (no recursion)', '/agent-identity/audit?limit=200&scope=pool'],
+  ['a pooled maintenance read (no recursion)', '/machine-maintenance?scope=pool'],
+  ['a pooled delivery read (no recursion)', '/threadline/peers/health?scope=pool'],
+  ['a peer id outside its shape', '/threadline/peers/fp1/health'],
+  ['a project history that would ask on (no recursion)', '/projects/roster-inventory/history'],
+  ['a retention report that would ask on (no recursion)', '/evolution/retention'],
   ['a fragment', '/attention?status=open#x'],
   ['too long', `/attention?status=${'a'.repeat(3000)}`],
   // Noncanonical paths: URL normalization could reach a handler off the list.
@@ -119,7 +143,7 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 ];
 
 // Not routes this verb covers: the caller's old read is unchanged.
-const UNMANAGED: unknown[] = ['/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+const UNMANAGED: unknown[] = ['/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));

@@ -1,5 +1,5 @@
 /**
- * The pool views of decision quality, decision records, agent pairings, stand-downs and the claim audit, between two machines whose
+ * The pool views that only show something (decisions, pairings, stand-downs, ended sessions and more), between two machines whose
  * API tokens differ. The asking machine runs its real routes with ?scope=pool; the other machine opens
  * its routes to its own token only and answers signed reads through a real MeshRpcDispatcher.
  */
@@ -72,6 +72,7 @@ async function peerMachine(standDownOff = false) {
     res.json({ entries: [{ sessionName: 'peer-session', topicId: 7, state: 'quiescing' }], liveTopics: [7] });
   });
   app.get('/completion-claim/audit', (_req, res) => { res.json({ records: [{ day: '2026-12-24', claimShapeId: 'shape-1', count: 3, message: 'never crosses' }] }); });
+  for (const v of SHOW_ONLY) app.get(v.sent.split('?')[0], (_req, res) => { res.json(v.body); });
   const dir = tempDir();
   app.use(createRoutes({ config: { authToken: PEER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: PEER } as never));
   await new Promise<void>((resolve) => {
@@ -85,7 +86,7 @@ async function peerMachine(standDownOff = false) {
 }
 
 /** The asking machine: its real routes, with one peer. */
-function askingMachine(peerUrl: string, signedMesh: boolean) {
+function askingMachine(peerUrl: string, signedMesh: boolean, listedUrl = peerUrl) {
   if (signedMesh) {
     let nonce = 0;
     const client = new MeshRpcClient({ selfMachineId: ASKER, sign: (c) => sign(c, key.privateKey), nonce: () => `n${++nonce}`, now: () => Date.now() });
@@ -100,16 +101,38 @@ function askingMachine(peerUrl: string, signedMesh: boolean) {
     config: { authToken: ASKER_TOKEN, stateDir: dir, port: 0, projectDir: dir, projectName: 'test', developmentAgent: true, threadline: { verifiedPairing: { enabled: true } } },
     stateDir: dir,
     meshSelfId: ASKER,
-    resolvePeerUrls: () => [{ machineId: PEER, url: peerUrl, kind: 'lan' }],
+    resolvePeerUrls: () => [{ machineId: PEER, url: listedUrl, kind: 'lan' }],
     featureMetricsLedger: ledger,
     judgmentProvenance: { readRedacted: async () => [], status: () => ({}) },
     standDownRegistry: { list: () => [], latches: () => [], config: {}, degradedBoot: { degraded: false } },
     completionClaimVerifier: { readPoolPage: () => ({ records: [] }) },
     unifiedTrust: { trustManager: { listProfiles: () => [] } },
     sessionManager: { listRunningSessions: () => [] },
+    sessionReaper: { snapshot: () => ({ sessions: [] }) },
+    reapLog: { read: () => [], readPage: () => ({ entries: [], truncated: false }) },
+    agentIdentity: { selfMachineId: ASKER, audit: { read: () => [] }, adoptionStatus: () => ({}), notProvisioned: () => false, resolvePeerUrls: () => [{ machineId: PEER, url: listedUrl }] },
+    evolution: { getRetentionReport: () => ({}) },
   } as never));
   return async (p: string) => (await request(app).get(p).set('Authorization', `Bearer ${ASKER_TOKEN}`)).body;
 }
+
+const ENTRY_PAGE = { entries: [{ ts: '2026-12-24T07:00:00.000Z', session: 'seen-on-peer' }], page: { returned: 1, truncated: false } };
+const DELIVERY = { peerFp: 'seen-on-peer', stale: false };
+/** Views that only show something: what is asked here, what the other machine is sent, and its answer. */
+const SHOW_ONLY = [
+  { ask: '/sessions/reaper?scope=pool', sent: '/sessions/reaper', body: { enabled: true, dryRun: false, autoDisabled: false, lastTickAt: 1, pressure: { tier: 'normal' }, activeThresholdMinutes: null, reapsLastHour: 0, sessions: [{ name: 'seen-on-peer', sessionId: 's1', verdict: 'keep', keptBy: 'active', confidence: 'high', consecutive: 0, idleMs: 0, reapPending: false }] } },
+  { ask: '/sessions/reap-log?scope=pool&limit=5', sent: '/sessions/reap-log?limit=5&includePage=1', body: ENTRY_PAGE },
+  { ask: '/sessions/reaper/audit?scope=pool&limit=5', sent: '/sessions/reaper/audit?limit=5&includePage=1', body: ENTRY_PAGE },
+  { ask: '/subscription-pool/internal-login?scope=pool', sent: '/subscription-pool/internal-login', body: { enabled: true, namedAccountId: 'seen-on-peer' } },
+  { ask: '/agent-identity/audit?scope=pool&limit=5&since=2026-12-01T00:00:00.000Z', sent: '/agent-identity/audit?limit=5&since=2026-12-01T00%3A00%3A00.000Z', body: { rows: [{ ts: '2026-12-24T07:00:00.000Z', event: 'seen-on-peer' }] } },
+  { ask: '/machine-maintenance?scope=pool', sent: '/machine-maintenance', body: { mode: 'seen-on-peer' } },
+  { ask: '/machine-maintenance/lock-state?scope=pool', sent: '/machine-maintenance/lock-state', body: { verdict: 'seen-on-peer' } },
+  { ask: '/threadline/peers/health?scope=pool&staleAfterMs=60000', sent: '/threadline/peers/health?staleAfterMs=60000', body: { peers: [DELIVERY], count: 1 } },
+  { ask: '/threadline/peers/0a1b2c/health?scope=pool', sent: '/threadline/peers/0a1b2c/health', body: DELIVERY },
+  { ask: '/a2a/inbound-ids?scope=pool&id=msg-1', sent: '/a2a/inbound-ids?id=msg-1', body: { rows: [{ id: 'msg-1', disposition: 'seen-on-peer' }] } },
+  { ask: '/projects/roster-inventory/history?scope=pool', sent: '/projects/roster-inventory/history?scope=local', body: { authority: 'none', scope: 'local', machines: [{ machineId: PEER, note: 'seen-on-peer' }] } },
+  { ask: '/evolution/retention', sent: '/evolution/retention?scope=local', body: { machineId: PEER, stores: { archive: 'seen-on-peer' } } },
+];
 
 const VIEWS = [
   { ask: '/decision-quality?scope=pool&sinceHours=0.5', sent: '/decision-quality?sinceHours=0.5', rows: 'remotePoints', row: { decisionPoint: 'peer-point', decisions: 7 } },
@@ -135,6 +158,39 @@ describe('pool views between machines with different tokens', () => {
     const body = await askingMachine(peer.url, false)(v.ask);
     expect(body.pool.failed).toEqual([{ machineId: PEER, error: 'HTTP 403' }]);
     expect(peer.hits).toEqual([`foreign ${v.sent}`]);
+  });
+
+  it.each(SHOW_ONLY)('$ask shows the other machine, read signed, with no token sent', async (v) => {
+    const peer = await peerMachine();
+    const body = await askingMachine(peer.url, true)(v.ask);
+    expect(peer.hits).toEqual([`own ${v.sent}`]);
+    expect(JSON.stringify(body)).toContain('seen-on-peer');
+  });
+
+  it.each(SHOW_ONLY)('CONTROL: $ask without the signed mesh is refused by the other machine', async (v) => {
+    const peer = await peerMachine();
+    const body = await askingMachine(peer.url, false)(v.ask);
+    expect(peer.hits).toEqual([`foreign ${v.sent}`]);
+    expect(JSON.stringify(body)).not.toContain('seen-on-peer');
+  });
+
+  it.each(SHOW_ONLY)('$ask reads a machine whose address may not receive a token, and sends it none', async (v) => {
+    const peer = await peerMachine();
+    const refused = 'http://not-allowed.example:4042';
+    expect(JSON.stringify(await askingMachine(peer.url, true, refused)(v.ask))).toContain('seen-on-peer');
+    expect(peer.hits).toEqual([`own ${v.sent}`]);
+  });
+
+  it.each([
+    ['without the signed read', { ok: false, status: 403, reason: 'claim-unauthorized' }],
+    ['without this path', { ok: true, status: 200, result: { ok: false, reason: 'path-not-allowed' } }],
+  ])('an older machine %s is shown as unauthorized, not as unreachable', async (_name, answer) => {
+    const ask = askingMachine('http://127.0.0.1:9', false);
+    installPoolRouteGet(async () => answer);
+    expect((await ask('/sessions/reap-log?scope=pool')).pool.failed).toEqual([{ machineId: PEER, error: 'unauthorized' }]);
+    expect((await ask('/subscription-pool/internal-login?scope=pool')).unknown).toEqual([{ machineId: PEER, reason: 'unauthorized' }]);
+    expect((await ask('/agent-identity/audit?scope=pool')).pool.failed).toEqual([{ machineId: PEER, reason: 'unauthorized' }]);
+    expect((await ask('/machine-maintenance?scope=pool')).pool.failed).toContainEqual(expect.objectContaining({ machineId: PEER, reason: 'unauthorized' }));
   });
 
   it('a machine with stand-down switched off still answers 503 signed, which the muzzle check reads as "off there"', async () => {

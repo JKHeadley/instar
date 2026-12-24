@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-show-only-views-signed",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T17:31:44.430Z",
+  "artifactPath": "upgrades/side-effects/group-show-only-views-signed.md",
+  "artifactSha256": "5f9237683de81875c51aff1f98993627808820fdefb97d34067bc7aecf182dad",
+  "coveredFiles": [
+    "src/core/poolRouteGet.ts",
+    "src/server/machineMaintenancePool.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 30 lines: more rows in the existing list of signed reads and three calls that use it; reads only, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/show-only-views-signed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-show-only-views-signed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b751bfa8e93b47eb902e081ba73c4a8594e381531e886b22e53d8f2313d77d8b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T17:31:44.803Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
