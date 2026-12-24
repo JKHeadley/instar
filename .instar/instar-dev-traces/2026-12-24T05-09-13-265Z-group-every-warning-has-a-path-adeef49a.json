@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-every-warning-has-a-path",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T05:09:13.265Z",
+  "artifactPath": "upgrades/side-effects/group-every-warning-has-a-path.md",
+  "artifactSha256": "a3299ebff75ec7c8adb44afb8a0f2a559c581950657cf8239449417f417fb231",
+  "coveredFiles": [
+    "docs/audits/every-warning-has-a-path-interaction-family-2026-12-23.json",
+    "src/monitoring/healthIssues.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This is a standards-registry addition with no runtime behavior. It changes the documented rule, alignment map, count and audit evidence, and every touched file is covered by the listed unit, integration and end-to-end checks.",
+  "eli16Path": "upgrades/side-effects/every-warning-has-a-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-every-warning-has-a-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fabe18ce5b87371f4677c1fc614b4e52066ab29c046a5ec3db090549e16bdbee",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T05:09:13.584Z"
+  },
+  "classClosure": {
+    "defectClass": "standards-registry-gap",
+    "closure": "n/a",
+    "reason": "The article was absent from the registry; this adds it and records the existing checks without changing runtime behavior."
+  }
+}
