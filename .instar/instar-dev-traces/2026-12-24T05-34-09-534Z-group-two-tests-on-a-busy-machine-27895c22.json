@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-two-tests-on-a-busy-machine",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T05:34:09.534Z",
+  "artifactPath": "upgrades/side-effects/group-two-tests-on-a-busy-machine.md",
+  "artifactSha256": "79696e15a71bb08d5ffe8e5f4833f24836069343715a2c9db7c9c0375e0e4065",
+  "coveredFiles": [
+    "tests/e2e/compaction-recovery.test.ts",
+    "tests/unit/autonomous-stop-hook-idle-backoff.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Time limits in two tests; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/two-tests-on-a-busy-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-tests-on-a-busy-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ac5cb2d34368f8dd44eadb7dabf5f8b74cff1597d5db48d38d630d7b9119563d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T05:34:09.671Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

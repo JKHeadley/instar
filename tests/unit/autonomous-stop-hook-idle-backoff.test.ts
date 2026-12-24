@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const HOOK_REL = path.join('.claude', 'skills', 'autonomous', 'hooks', 'autonomous-stop-hook.sh');
 const HOOK_PATH = path.join(process.cwd(), HOOK_REL);
@@ -243,7 +244,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const sleep = path.join(bin, 'sleep');
     fs.writeFileSync(sleep, `#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTAR_TEST_SLEEP_CALLS"\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, INSTAR_TEST_SLEEP_CALLS: calls, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {
       await new Promise((res) => setTimeout(res, 50));
     }
@@ -267,7 +268,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const sleep = path.join(bin, 'sleep');
     fs.writeFileSync(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {
       await new Promise((res) => setTimeout(res, 50));
     }
@@ -291,7 +292,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const sleep = path.join(bin, 'sleep');
     fs.writeFileSync(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {
       await new Promise((res) => setTimeout(res, 50));
     }
