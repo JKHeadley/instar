@@ -116,8 +116,8 @@
     },
     {
       "path": "src/templates/hooks/session-start.sh",
-      "sha256": "d1e1958e9183e3237db361a4b2f03fe794320d57cc6dd0db34cfb99b0e7529fc",
-      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
+      "sha256": "3e2baf50c470d12c9ba021ba78ce5ef92e036bff9e7e8be5209cfe1c128ddab3",
+      "reason": "Re-reviewed 2026-12-24 (evolution fast-track block): every HTTP call still goes through ir_curl, which keeps the token and body off the curl command line -- the evolution fast-track block added here was converted to ir_curl for that reason. It is otherwise the same shape as its siblings: --max-time 5, output swallowed on timeout/parse error, and the hook still ends in exit 0, so the script makes no blocking decision."
     },
     {
       "path": "src/templates/hooks/skill-usage-telemetry.sh",
