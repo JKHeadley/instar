@@ -68,6 +68,9 @@ export const HANDOFF_READ_RETRY = Object.freeze({
  *   the server, re-read the PR or read the verify record; the record itself was never judged
  *   (21 Dec, #4925: a green waited 9.5 minutes for a second offer). MergeRunner.parseResultDetail
  *   gives the category only when every reason is such a read; without it the refusal is definite.
+ * - `refused:stack-protection`: ONLY with a failed-read category. safe-merge could not ask GitHub, before
+ *   the merge call, which pull requests build on this branch (24 Dec, #5071: one timeout, landed three
+ *   minutes later by the ordinary pass). Any other reason of that refusal has no category and is definite.
  * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous result (timeout,
  * no result line, a thrown hand-off), anything after a merge call (merge unconfirmed,
  * confirmation unreadable) and every other refusal are NOT in this set.
@@ -82,6 +85,7 @@ export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'error:pr-unreadable',
   'error:counterpart-unreadable',
   'refused:verify-record-unmeasurable',
+  'refused:stack-protection',
 ]);
 
 export function isRetryableHandoffReadFailure(outcome: string): boolean {

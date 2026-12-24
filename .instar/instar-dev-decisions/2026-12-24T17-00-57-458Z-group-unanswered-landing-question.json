@@ -1,0 +1,104 @@
+{
+  "ts": "2026-12-24T17:00:57.458Z",
+  "slug": "group-unanswered-landing-question",
+  "headCommit": "730845736fa143a2d422b24ccf398b6b8357b5b9",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/monitoring/MergeRunner.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2419815c02f84ed3607db3d701d504ea5c92503d11c135ec4af20b000ea70fb3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a refusal caused by a failed GitHub call joins the existing retry list within the existing budget of three re-offers per head, shared with every other failed read",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with a failed read and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more name in the existing list of failed reads that are offered again. What may land and what is refused stays unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T17-00-21-585Z-group-unanswered-landing-question-fc11d627.json",
+      "hash": "aebc4daabce04ef7647c1c4392528506f0fd7173",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-unanswered-landing-question.md",
+      "hash": "7a7e73f44fb2025bc9057df1e7b1f2a664dff9f3",
+      "stagedHash": "7a7e73f44fb2025bc9057df1e7b1f2a664dff9f3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 85
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 789
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "2950b7e0bb395656f8acb0aa6b81f5ab040a0fc0",
+        "stagedBlob": "9e594856f813e57a0feaa69374598fd8d7d3fa9c"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "e1dd7400b5a578651511323c0c1a6a8f249fe090",
+        "stagedBlob": "fefdcd7153b0aed534ccc64ac9e9ab16a673f20d"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "24b8ab8bd2d84f5065a5809c475ad2ce4d57178c",
+        "stagedBlob": "4054b37528bd9c922d4bd469f377c1810a545348"
+      }
+    ]
+  }
+}

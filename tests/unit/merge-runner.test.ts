@@ -146,6 +146,17 @@ describe('parseResultDetail', () => {
     expect(classifyReadFailureDetail('HTTP 403 Invalid auth token')).toBe('http-status:403');
   });
 
+  it('keeps a category for a stack-protection refusal only when a gh call failed', () => {
+    const refusal = (detail?: string) => parseResultDetail(`safe-merge-result: ${JSON.stringify({ result: 'refused:stack-protection', pr: 5071, detail })}`);
+    expect(refusal('gh api repos/o/r/pulls?state=open&base=b&per_page=100 --paginate exited 1: net/http: TLS handshake timeout')).toBe('unclassified-read-error');
+    expect(refusal('gh api repos/o/r/pulls/7 exited 1: HTTP 502 Bad Gateway')).toBe('http-status:502');
+    expect(refusal('gh api repos/o/r/pulls/7 exited 1: HTTP 403 Forbidden')).toBe('http-status:403');
+    for (const definite of ['parent head, base or draft state changed before checking dependent pull requests',
+      'invalid dependent pull request list', 'open pull requests still depend on the parent branch', undefined]) {
+      expect(refusal(definite)).toBeNull();
+    }
+  });
+
   const unmeasurable = (problems?: unknown) => parseResultDetail(`safe-merge-result: ${JSON.stringify({ result: 'refused:verify-record-unmeasurable', problems })}`);
 
   it('an unmeasurable verify record keeps a category only when every reason is a failed read', () => {
