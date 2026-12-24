@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-passkey-proof-test-names-its-cause",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T09:03:36.207Z",
+  "artifactPath": "upgrades/side-effects/group-passkey-proof-test-names-its-cause.md",
+  "artifactSha256": "41d3ae257c5637f88260729e0317f50612c0fd9f668d1127fcdf5d7961139560",
+  "coveredFiles": [
+    "tests/integration/passkey-cold-proof-fixture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Messages in one test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/passkey-proof-test-names-its-cause.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-passkey-proof-test-names-its-cause.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0cb8a5fbcaac3b50d9b7d2dfc94301939625accceecf983c3105491eaba8577",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T09:03:36.309Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
