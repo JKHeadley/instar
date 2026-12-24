@@ -274,13 +274,13 @@ describe('install ledger', () => {
 });
 
 describe('preflight', () => {
-  const ok = { platform: 'linux' as const, nodeVersion: 'v22.3.0', freeBytes: MIN_FREE_BYTES };
+  const ok = { platform: 'linux' as const, nodeVersion: 'v24.0.0', freeBytes: MIN_FREE_BYTES };
 
   it('passes on both sides of the boundaries', () => {
     expect(preflightRefusal(ok)).toBeNull();
-    expect(preflightRefusal({ ...ok, nodeVersion: 'v20.12.0' })).toBeNull();
+    expect(preflightRefusal({ ...ok, nodeVersion: 'v22.13.0' })).toBeNull();
     expect(preflightRefusal({ ...ok, freeBytes: null })).toBeNull();
-    expect(preflightRefusal({ ...ok, nodeVersion: 'v20.11.9' })?.message).toContain('20.12');
+    expect(preflightRefusal({ ...ok, nodeVersion: 'v22.12.9' })?.message).toContain('22.13');
     expect(preflightRefusal({ ...ok, freeBytes: MIN_FREE_BYTES - 1 })?.message).toContain('free disk space');
     expect(preflightRefusal({ ...ok, platform: 'win32' })?.message).toContain('WSL');
   });

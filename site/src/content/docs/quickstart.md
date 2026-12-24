@@ -13,7 +13,7 @@ There are two ways to start. Pick the one that fits you.
 
 ## From the terminal
 
-You need Node.js 20 or later and one of Claude Code, Codex or Gemini CLI signed in to your subscription. Then run:
+You need Node.js 22.13 or later and one of Claude Code, Codex or Gemini CLI signed in to your subscription. Then run:
 
 ```bash
 npx instar

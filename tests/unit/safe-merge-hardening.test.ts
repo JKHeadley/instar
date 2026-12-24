@@ -412,8 +412,8 @@ describe('ruleset review policy — request the approval up front, never a revie
 describe('ACTIONS_FLOOR_CONTEXTS — one shared floor incl. the 12 classic-protection contexts (local-verify-merge-authority §3)', () => {
   const CLASSIC_12 = [
     'Type Check', 'Integration Tests', 'E2E Tests', 'Build',
-    'Unit Tests (node 20, shard 1/4)', 'Unit Tests (node 20, shard 2/4)', 'Unit Tests (node 20, shard 3/4)', 'Unit Tests (node 20, shard 4/4)',
     'Unit Tests (node 22, shard 1/4)', 'Unit Tests (node 22, shard 2/4)', 'Unit Tests (node 22, shard 3/4)', 'Unit Tests (node 22, shard 4/4)',
+    'Unit Tests (node 24, shard 1/4)', 'Unit Tests (node 24, shard 2/4)', 'Unit Tests (node 24, shard 3/4)', 'Unit Tests (node 24, shard 4/4)',
   ];
 
   it('pins exactly the 12 classic contexts, each bound to ci.yml + github-actions', () => {
@@ -441,7 +441,7 @@ describe('ACTIONS_FLOOR_CONTEXTS — one shared floor incl. the 12 classic-prote
 
   it('refuses a unit shard from the wrong producer', () => {
     const runs = ACTIONS_FLOOR_CONTEXTS.map(f => ({ name: f.context, conclusion: 'success', appSlug: f.appSlug,
-      workflowPath: f.context.startsWith('Unit Tests (node 20, shard 1') ? '.github/workflows/evil.yml' : f.workflowPath }));
+      workflowPath: f.context.startsWith('Unit Tests (node 22, shard 1') ? '.github/workflows/evil.yml' : f.workflowPath }));
     const r = evaluateRequiredContexts({ protectionContexts: [], rulesetContexts: [], floor: ACTIONS_FLOOR_CONTEXTS, extraFloor: [], checkRuns: runs });
     expect(r.ok).toBe(false);
     expect(r.problems.join(' ')).toMatch(/WRONG producer/);

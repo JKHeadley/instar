@@ -113,7 +113,7 @@ export const CLASSIC_PROTECTION_CONTEXTS_PINNED = [
   'Integration Tests',
   'E2E Tests',
   'Build',
-  ...[20, 22].flatMap(node => [1, 2, 3, 4].map(shard => `Unit Tests (node ${node}, shard ${shard}/4)`)),
+  ...[22, 24].flatMap(node => [1, 2, 3, 4].map(shard => `Unit Tests (node ${node}, shard ${shard}/4)`)),
 ].map(context => ({ context, workflowPath: '.github/workflows/ci.yml', appSlug: 'github-actions' }));
 
 /**
