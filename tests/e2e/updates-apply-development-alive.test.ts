@@ -87,7 +87,8 @@ describe('Pool roll routes E2E: alive through the production wiring', () => {
       authToken: AUTH_TOKEN, version: RUNNING,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, protectedSessions: [] },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
-      users: [], messaging: [], monitoring: {}, updates: { autoApply: false },
+      // The route-start record creates its file in the background, which can meet the removal of the folder at the end.
+      users: [], messaging: [], monitoring: { routeStartRecord: false }, updates: { autoApply: false },
     } as InstarConfig;
     state = new StateManager(stateDir);
     const sessionManager = createMockSessionManager();
