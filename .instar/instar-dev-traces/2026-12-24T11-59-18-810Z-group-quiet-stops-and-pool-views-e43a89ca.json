@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-quiet-stops-and-pool-views",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T11:59:18.810Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-stops-and-pool-views.md",
+  "artifactSha256": "719281b1d4114ead95106f3d6cb16166777dac24ec98a797a63ce49cc16e5e27",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/poolRouteGet.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/locked-proof-watch-end.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/stop-gate-stated-continuation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs that share no file: one existing check becomes narrower, three rows join a list of read-only questions, and one test file changes. No authority is added, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/quiet-stops-and-pool-views.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-stops-and-pool-views.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e84d1cd3f66ed50c8076a88d1e90b7742b8525a528797e9de0f4e5bbd4404d48",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T11:59:19.156Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one check acts less often and three reads take another connection."
+  }
+}

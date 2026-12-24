@@ -47,6 +47,18 @@ function runHook(hookPath: string, projectDir: string, input: object): { code: n
   }
 }
 
+/** Runs the guard's own text out of the rendered hook, without a process of its own: a start per wording would depend on load. */
+function guardStops(message: string): boolean {
+  const hook = renderHook();
+  const from = hook.indexOf('(function statedContinuationGuard() {');
+  const guard = hook.slice(from, hook.indexOf('})();', from) + 5);
+  let out = '';
+  const stop = new Error('exit');
+  const proc = { stdout: { write: (t: string) => { out += t; } }, exit: () => { throw stop; } };
+  try { new Function('input', 'process', guard)({ last_assistant_message: message }, proc); } catch (e) { if (e !== stop) throw e; }
+  return out.includes('"decision":"block"') && out.includes('stated-continuation');
+}
+
 describe('stop-gate-router — stated-continuation guard', () => {
   let tmp: string;
   let projectDir: string;
@@ -108,6 +120,33 @@ describe('stop-gate-router — stated-continuation guard', () => {
     });
     expect(r.code).toBe(0);
     expect(r.stdout).not.toContain('"decision":"block"');
+  });
+
+  // Each of these turns was finished, and the guard stopped it: the two phrases stood in different
+  // sentences, one phrase counted as both, or the phrase was part of another one.
+  it.each([
+    ['two paragraphs', "I'll check the result when the run is over.\n\nThe reply change now has a number and a place."],
+    ['one phrase counted twice', "I'm stopping here because the next steps are with the other sessions."],
+    ['part of another phrase', 'Nothing here depends on it. The page now opens with the question.'],
+    ['an earlier sentence', "I'll do it now, I wrote at noon. That is done. All cases pass. The change is on main."],
+    ['next update', 'It takes effect with the next update.'],
+    ['a name that ends in i', 'The API will now answer in two seconds.'],
+    ['for now', "I'll leave the setting as it is for now."],
+  ])('does NOT block a finished turn (%s)', (_name, message) => {
+    expect(guardStops(message)).toBe(false);
+  });
+
+  it.each([
+    'On it — checking the scheduler.',
+    'Part one is done. Starting now.',
+    'The review is in.\n\n**Next step:** wire the route.',
+    "Done with part one. I'll start the second part right now. More soon.",
+    "First the tests, then I'll ship it.",
+    'I\u2019ll fix it now.',
+    'Part one is done. Kicking off the next phase.',
+    "I'll fix these right now:\n1. the parser\n2. the route\n3. the test",
+  ])('still BLOCKS a promise at the end: %s', (message) => {
+    expect(guardStops(message)).toBe(true);
   });
 
   it('does NOT re-block when stop_hook_active is true (loop guard prevents traps)', () => {

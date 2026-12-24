@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-24T11:59:45.856Z",
+  "slug": "group-quiet-stops-and-pool-views",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 34,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/poolRouteGet.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e84d1cd3f66ed50c8076a88d1e90b7742b8525a528797e9de0f4e5bbd4404d48",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one check acts less often and three reads take another connection."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small repairs that share no file: one existing check becomes narrower, three rows join a list of read-only questions, and one test file changes. No authority is added, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T11-59-18-810Z-group-quiet-stops-and-pool-views-e43a89ca.json",
+      "hash": "92ba5e1069c46efcd780abe175705b485806805f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-stops-and-pool-views.md",
+      "hash": "161290bb5a178298d283c67af3d5afa8749f12cf",
+      "stagedHash": "161290bb5a178298d283c67af3d5afa8749f12cf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 13,
+        "deleted": 15,
+        "baseBlob": "f430650a52bcb2d9626d68f3a92c4bd48c0c8b02",
+        "stagedBlob": "cbcd8842250ea2cc465380fd52e09716f9240c8d"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "52610defa2927a267ae4b11c1e6d5fd6a9b1b3de",
+        "stagedBlob": "1ef94722331335a3ba3d517c8629d99313018108"
+      }
+    ]
+  }
+}

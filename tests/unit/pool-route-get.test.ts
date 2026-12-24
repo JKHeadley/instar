@@ -38,6 +38,12 @@ const CALLER_PATHS = [
   '/subscription-relogin/rl.2026.12.15.abc/events',
   `/subscription-relogin/${'a'.repeat(128)}/events`,
   '/evolution/archive?offset=0&limit=50',
+  '/decision-quality',
+  '/decision-quality?sinceHours=24',
+  '/decision-quality?sinceHours=0.5',
+  '/judgment-provenance?limit=100',
+  '/judgment-provenance?limit=1000&sinceHours=24',
+  '/threadline/pairing',
 ];
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
@@ -69,6 +75,11 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a malformed encoding', '/attention?status=%E0%A4%A'],
   ['an archive page of another size', '/evolution/archive?offset=0&limit=5000'],
   ['an archive page without offset', '/evolution/archive?limit=50'],
+  ['a pooled quality read (no recursion)', '/decision-quality?scope=pool'],
+  ['hours that are no number', '/decision-quality?sinceHours=1e9'],
+  ['decision records without a limit', '/judgment-provenance'],
+  ['a pooled record read (no recursion)', '/judgment-provenance?limit=100&scope=pool'],
+  ['a pooled pairing read (no recursion)', '/threadline/pairing?scope=pool'],
   ['a fragment', '/attention?status=open#x'],
   ['too long', `/attention?status=${'a'.repeat(3000)}`],
   // Noncanonical paths: URL normalization could reach a handler off the list.
@@ -91,7 +102,7 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 ];
 
 // Not routes this verb covers: the caller's old read is unchanged.
-const UNMANAGED: unknown[] = ['/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+const UNMANAGED: unknown[] = ['/threadline/pairing/abc', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));

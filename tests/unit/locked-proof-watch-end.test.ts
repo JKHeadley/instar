@@ -1,4 +1,5 @@
 import { waitFor } from '../helpers/setup.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 /** Actual detached supervisor, inert nonce-tagged workers, disposable directory; no Mac calls. */
 import { describe, it, expect } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
@@ -26,9 +27,14 @@ async function fixture(duration = 2_500, independentDriver = false) {
   const plan = { key: KEY, watchStart: Date.now(), testDurationMs: duration, testNonce: nonce,
     guardPid: workers[0].pid, serverPid: workers[1].pid, driverPid: independentDriver ? workers[2].pid : process.pid };
   const call = (action: string) => spawnSync('python3', [SCRIPT, '--driver-pid', String(plan.driverPid), action, root], {
-    input: action === 'arm' ? JSON.stringify(plan) : undefined, encoding: 'utf8', timeout: 6_000,
+    input: action === 'arm' ? JSON.stringify(plan) : undefined, encoding: 'utf8', timeout: waitDeadlineMs(6_000),
     env: { ...process.env, LOCKED_PROOF_WATCH_TEST_ROOT: root },
   });
+  // A failed call names its reason: the script's own words, or the limit that ended it.
+  const ok = (action: string) => {
+    const r = call(action);
+    expect(r.status, `${action}: ${r.error?.message ?? ''} ${r.stderr}`).toBe(0); expect(r.stderr).toBe('');
+  };
   const receipt = () => JSON.parse(fs.readFileSync(path.join(root, 'receipt.json'), 'utf8'));
   const wait = async () => { for (let i = 0; i < 80; i++) { const r = receipt(); if (['recovered', 'recovery-failed'].includes(r.state)) return r; await delay(100); } throw new Error('supervisor did not finish'); };
   const clean = async () => {
@@ -37,7 +43,7 @@ async function fixture(duration = 2_500, independentDriver = false) {
     await waitFor(() => workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 1000);
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test supervisor fixture cleanup' });
   };
-  return { root, workers, call, receipt, wait, clean, context, plan };
+  return { root, workers, call, ok, receipt, wait, clean, context, plan };
 }
 
 describe.skipIf(process.platform === 'win32')('bounded independent watch-end recovery', () => {
@@ -77,7 +83,7 @@ print("atomic-read-safe")`;
   it('recovers after the independent driver dies, without waiting for the deadline', async () => {
     const f = await fixture(5_000, true);
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       f.workers[2].kill('SIGTERM');
       const ended = await f.wait();
       expect(ended.recoveryReason).toBe('driver-ended'); expect(ended.state).toBe('recovered');
@@ -86,7 +92,7 @@ print("atomic-read-safe")`;
   it('finish is a recovery handshake, and terminal state refuses a later freeze', async () => {
     const f = await fixture(5_000);
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       expect(f.call('finish').status).toBe(0);
       expect((await f.wait()).recoveryReason).toBe('finish-requested');
       expect(f.call('freeze').stderr).toContain('not armed');
@@ -96,7 +102,7 @@ print("atomic-read-safe")`;
   it.each(['login', 'boot', 'uid', 'onConsole'])('never simulates a lock for changed %s context', async field => {
     const f = await fixture();
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       fs.writeFileSync(path.join(f.root, 'test-context.json'), JSON.stringify({ ...f.context, [field]: field === 'uid' ? -1 : field === 'onConsole' ? false : 'other' }));
       f.call('finish'); const ended = await f.wait();
       expect(ended.state).toBe('recovery-failed'); expect(ended.recoveryProblems.join(' ')).toContain('no lock attempted');
@@ -107,7 +113,7 @@ print("atomic-read-safe")`;
   it('the monitor deadline cannot be extended by rewriting the wall-clock receipt deadline', async () => {
     const f = await fixture();
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       const r = f.receipt(); const original = r.deadlineAt; r.deadlineAt += 3_600_000;
       const tmp = path.join(f.root, 'replacement.json'); fs.writeFileSync(tmp, JSON.stringify(r)); fs.renameSync(tmp, path.join(f.root, 'receipt.json'));
       const ended = await f.wait();
@@ -117,7 +123,7 @@ print("atomic-read-safe")`;
   it('changed persisted identities cannot replace the immutable recovery plan', async () => {
     const f = await fixture(5_000);
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       const r = f.receipt(); r.guard.start = 'wrong-start';
       const tmp = path.join(f.root, 'replacement.json'); fs.writeFileSync(tmp, JSON.stringify(r)); fs.renameSync(tmp, path.join(f.root, 'receipt.json'));
       f.call('finish'); const ended = await f.wait();
@@ -128,7 +134,7 @@ print("atomic-read-safe")`;
   it('a corrupt receipt cannot suppress independent resume and same-context recovery', async () => {
     const f = await fixture(5_000);
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       fs.writeFileSync(path.join(f.root, 'receipt.json'), '{broken');
       await waitFor(() => { try { return ['recovered', 'recovery-failed'].includes(f.receipt().state); } catch { return false; } }, 4000);
       const ended = await f.wait();
@@ -141,7 +147,7 @@ print("atomic-read-safe")`;
   it('failed recovery-start writes cannot suppress resume or same-context lock attempts', async () => {
     const f = await fixture(5_000);
     try {
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm'); f.ok('freeze');
       fs.renameSync(path.join(f.root, 'receipt.json'), path.join(f.root, 'original-receipt.json'));
       // A directory makes read and atomic replacement fail; other writes remain observable.
       fs.mkdirSync(path.join(f.root, 'receipt.json'));
@@ -162,7 +168,7 @@ print("atomic-read-safe")`;
     try {
       await waitFor(() => fs.existsSync(path.join(f.root, 'locker-ready')), 1500);
       expect(fs.existsSync(path.join(f.root, 'locker-ready'))).toBe(true);
-      expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' });
+      f.ok('arm');
       const start = Date.now(); const blocked = f.call('freeze');
       expect(blocked.status).not.toBe(0); expect(Date.now() - start).toBeLessThan(2_000);
       f.call('finish'); expect((await f.wait()).state).toBe('recovered');
