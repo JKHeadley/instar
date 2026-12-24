@@ -302,13 +302,16 @@ export function groupChangeClass({ repo, pr, client, view = null }) {
       return { pr: n, declared: null, verdict: 'owed', reason: clip(`could not read the member PR: ${e?.message ?? e}`) };
     }
   });
+  // The group's own commits name the original authors; a failed read lands without them.
+  let coAuthoredBy = [];
+  if (!limited) { try { coAuthoredBy = readCoAuthors(client, repo, pr); } catch { /* the names are not worth a refusal */ } }
   const changeClass = { mode: 'group-warn-owed', members, ...(truncated ? { truncated: true } : {}), ...(v ? {} : { note: 'the group PR could not be read; no members listed' }) };
   return {
     pass: true,
     group: true,
     changeClass,
     record: {
-      coAuthoredBy: [], line: null, rule: 'group promotion: members judged warn-only', verdict: 'pass', measurement: 'not-required',
+      coAuthoredBy, line: null, rule: 'group promotion: members judged warn-only', verdict: 'pass', measurement: 'not-required',
       head: headSha, base: null, mainSha: null, challenge: { state: 'none' }, added: [], left: [], groupMembers: members,
     },
   };

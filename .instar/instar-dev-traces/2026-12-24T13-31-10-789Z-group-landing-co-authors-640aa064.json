@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-landing-co-authors",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T13:31:10.789Z",
+  "artifactPath": "upgrades/side-effects/group-landing-co-authors.md",
+  "artifactSha256": "121bf7e0167755d65dd831d3194f8977df19f0d08f646aa3d48e19ded253b95a",
+  "coveredFiles": [
+    "scripts/lib/change-class-github.mjs",
+    "scripts/lib/change-class.mjs",
+    "tests/unit/change-class-refusal.test.ts",
+    "tests/unit/change-class-trailers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Text in the landing commit. What may land and what is refused stays unchanged.",
+  "eli16Path": "upgrades/side-effects/landing-co-authors.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-landing-co-authors.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70b142f9449ac49cb059e2c96f342cdd9d96090ca2e432b155ccc5b772a9683c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T13:31:11.033Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats and no action is added."
+  }
+}

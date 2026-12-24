@@ -169,6 +169,17 @@ describe('group promotions (Chief of Staff ruling 2026-12-04: change class canno
     expect(body).toMatch(/^Member #21 change class: correction\nMember #22 change class: owed\nMember #23 change class: owed\n\nChange-Class: none/);
   });
 
+  it('a group landing keeps the co-author lines of its own commits, and a failed read lands without them', () => {
+    const commits = `repos/${repo}/pulls/10/commits?per_page=100`;
+    const named = [{ sha: 'c1', commit: { message: 'fix: x\n\nCo-authored-by: Outside Author <outside@example.com>' } }];
+    const kept = run(world({ over: { [`repos/${repo}/pulls/10`]: groupView(''), [commits]: named } }));
+    expect(buildMergeBody(kept.record)).toMatch(/^Change-Class: none[^]*\nSwitched-Off-Left: unmeasured\nCo-authored-by: Outside Author <outside@example\.com>$/);
+    for (const error of [new Error('HTTP 502'), new RateLimitError('API rate limit exceeded')]) {
+      const lost = run(world({ over: { [`repos/${repo}/pulls/10`]: groupView(''), [commits]: error } }));
+      expect(lost).toMatchObject({ pass: true, group: true, record: { coAuthoredBy: [] } });
+    }
+  });
+
   it('refs passed by the caller mark a group before any read, so a failed read is still no refusal', () => {
     const c = world({ over: { [`repos/${repo}/pulls/10`]: new Error('HTTP 502') } });
     const r = run(c, measured, { headRef: 'verify/group-20261204-02', baseRef: 'main', headAuthor: 'EchoOfDawn', isCrossRepository: false });
