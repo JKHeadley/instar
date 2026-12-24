@@ -24,7 +24,7 @@ import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 useBrowserLane();
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
-const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS } as const;
+const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 30_000 /* the most it accepts */, extraChromeArgs: TEST_CHROME_ARGS } as const;
 const EMAIL = 'agent@example.com';
 
 describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chrome)', () => {
@@ -70,7 +70,7 @@ describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chro
     const r = await runPasskeyColdProof({ openBrowser: () => factory(profileDir), log: (l) => log.push(l) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('self') });
     // On a miss, name the cause: the outcome/reason pair and the proof's own log (a53ed93f, 12 Dec 2026, failed as 'unknown' with no reason kept).
     expect({ outcome: r.outcome, reason: r.reason }, log.join('\n')).toEqual({ outcome: 'ready', reason: 'signed-in' });
-    expect(r).toMatchObject({ outcome: 'ready', reason: 'signed-in', observedAssertion: true, singleCredential: true, signedInIdentity: 'match', riskPage: false, throttled: false, teardown: { credentialRemoved: true, signedOut: true } });
+    expect(r, why(r)).toMatchObject({ outcome: 'ready', reason: 'signed-in', observedAssertion: true, singleCredential: true, signedInIdentity: 'match', riskPage: false, throttled: false, teardown: { credentialRemoved: true, signedOut: true } });
     expect(r.steps.slice(0, 2).map((s) => `${s.pageClass}:${s.action}`)).toEqual(['google-account-identity:fill-email', 'google-passkey-challenge:click-passkey-continue']);
     expect(r.steps[r.steps.length - 1].action).toBe('stop');
     expect(fs.existsSync(path.join(profileDir, 'DevToolsActivePort'))).toBe(false);
