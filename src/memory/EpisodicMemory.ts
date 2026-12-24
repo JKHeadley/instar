@@ -139,8 +139,10 @@ export class EpisodicMemory {
    * Start building the digest index in the background (the server calls this at boot). Reads use
    * fs.promises, one file at a time, so the event loop turns between files. Idempotent: a second
    * call returns the same promise. A failure is logged and leaves the ordinary synchronous path.
-   * Bounded: past `boundMs` (default 2 min) queries stop deferring to it, even if a read never
-   * settles, and the pass stops at its next folder.
+   * Bounded: once no file has been read for `boundMs` (default 2 min) queries stop deferring to it,
+   * even if a read never settles, and the pass stops at its next folder. The bound counts from the last
+   * file read, not from the start: a steady pass that needed longer was given up, and the next query
+   * then read every remaining folder on the main thread.
    */
   startIndexWarmup(log: (msg: string) => void = (m) => console.warn(m), opts: { boundMs?: number } = {}): Promise<void> {
     if (this.warmup) return this.warmup.done;
@@ -152,13 +154,13 @@ export class EpisodicMemory {
       log('[episodic-memory] digest index warm-up passed its bound; queries read cold folders synchronously again');
     }, opts.boundMs ?? 120_000);
     bound.unref?.();
-    state.done = this.warmDigestIndex(state)
+    state.done = this.warmDigestIndex(state, () => { bound.refresh(); })
       .catch((e) => { log(`[episodic-memory] digest index warm-up failed: ${e instanceof Error ? e.message : String(e)}`); })
       .finally(() => { state.running = false; clearTimeout(bound); });
     return state.done;
   }
 
-  private async warmDigestIndex(state: { running: boolean }): Promise<void> {
+  private async warmDigestIndex(state: { running: boolean }, onRead: () => void): Promise<void> {
     let names: string[];
     try { names = await fs.promises.readdir(this.activitiesDir); } catch { return; }
     for (const sessionDir of names) {
@@ -174,6 +176,7 @@ export class EpisodicMemory {
         const entries: DigestIndexEntry[] = [];
         for (const file of (await fs.promises.readdir(sessionPath)).filter(f => f.endsWith('.json'))) {
           entries.push(known.get(file) ?? indexEntry(file, JSON.parse(await fs.promises.readFile(path.join(sessionPath, file), 'utf-8')) as ActivityDigest));
+          onRead();
         }
         // Publish only if nothing changed while this folder was read: the cache entry is still the one
         // captured before the read (a synchronous refresh did not install or evict one) and the folder

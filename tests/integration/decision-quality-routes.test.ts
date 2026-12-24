@@ -152,6 +152,40 @@ describe('GET /decision-quality (integration)', () => {
     }
   });
 
+  it('flags silent and exempt points by their call count without building the full feature overview', async () => {
+    ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
+    const db = ledger;
+    const call = (feature: string, times: number, ageHours: number, kind: 'llm' | 'event' = 'llm') => {
+      for (let i = 0; i < times; i++) db.record({ feature, kind, outcome: 'noop', ts: Date.now() - ageHours * HOUR });
+    };
+    // Default limit for a silent wired point: 20 calls. One of these is two days old.
+    call('CompletionEvaluator', 19, 1);
+    call('CompletionEvaluator', 1, 48);
+    call('ExternalHogClassifier', 19, 1);
+    call('ExternalHogClassifier', 5, 1, 'event');
+    call('InputDetector', 1, 1);
+    call('AutoApprover', 3, 1, 'event');
+    const overview = vi.spyOn(db, 'byFeature');
+    const app = appWith(ctxWith({ ledger, developmentAgent: true }));
+    const flagsOf = async (query: string) => {
+      const res = await request(app).get(`/decision-quality${query}`).set('Authorization', `Bearer ${AUTH}`);
+      expect(res.status).toBe(200);
+      const points = res.body.points as Array<{ decisionPoint: string; flags: Record<string, boolean> }>;
+      return Object.fromEntries(points.map((p) => [p.decisionPoint, p.flags]));
+    };
+
+    const all = await flagsOf('');
+    expect(all['completion-evaluate']).toEqual({ wiredButSilent: true, exemptButActive: false });
+    expect(all[DP_EXTERNAL_HOG_KILL_LEAVE]).toEqual({ wiredButSilent: false, exemptButActive: false });
+    expect(all['input-detector-alias']).toEqual({ wiredButSilent: false, exemptButActive: true });
+    expect(all['auto-approve-injection']).toBeUndefined();
+
+    const day = await flagsOf('?sinceHours=24');
+    expect(day['completion-evaluate'].wiredButSilent).toBe(false);
+
+    expect(overview).not.toHaveBeenCalled();
+  });
+
   it('returns 401 without a bearer token', async () => {
     ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
     const res = await request(appWith(ctxWith({ ledger, developmentAgent: true }))).get('/decision-quality');

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-server-stops-shorter-and-job-count-right",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T19:55:33.665Z",
+  "artifactPath": "upgrades/side-effects/group-server-stops-shorter-and-job-count-right.md",
+  "artifactSha256": "c68120ca652fa677ea12dac3567564f0db20c66d24af108035b0015c2ea275f6",
+  "coveredFiles": [
+    "src/memory/EpisodicMemory.ts",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/monitoring/probes/SchedulerProbe.ts",
+    "src/server/routes.ts",
+    "tests/integration/decision-quality-routes.test.ts",
+    "tests/unit/SystemReviewer.test.ts",
+    "tests/unit/episodic-memory-index-warmup.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three narrow corrections of reading the own records; no setting and no stored format changes, and a revert undoes all of it.",
+  "eli16Path": "upgrades/side-effects/server-stops-shorter-and-job-count-right.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-server-stops-shorter-and-job-count-right.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "880bd078406417b601019e469427569bb0e6348dd2e31e8a4fde60cc5e6ed68e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T19:55:34.076Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; one existing timer is set again after each file read and ends with the last file."
+  }
+}
