@@ -243,8 +243,8 @@ afterEach(() => assertNoGraphVerdictMemoDivergence('in this test'));
 // Async graph work still running after the last test of a file is checked once more here.
 afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this file'));
 
-// Test databases skip the disk sync on every commit (the reason, the limits and the way to the
-// real setting are in the file). Guard: tests/unit/test-setup-light-sync.test.ts.
+// Test databases skip the disk sync on every commit, and test files the one on every flush (the reason,
+// the limits and the way to the real setting are in the file). Guard: tests/unit/test-setup-light-sync.test.ts.
 createRequire(import.meta.url)('./setup/light-sync.cjs');
 
 // Bind every test's ephemeral server to loopback only.

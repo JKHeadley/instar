@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-light-file-flush",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T23:45:58.398Z",
+  "artifactPath": "upgrades/side-effects/group-light-file-flush.md",
+  "artifactSha256": "721fcdd7eab54e54059254514ea7fea12be9c2eda5e884dd36f13c25d4b4927b",
+  "coveredFiles": [
+    "tests/setup/light-sync.cjs",
+    "tests/unit/test-setup-light-sync.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing test setup file and its guard test; undone by a revert or by a switch.",
+  "eli16Path": "upgrades/side-effects/light-file-flush.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-light-file-flush.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0bdb95eac237da99c6fc09a4eecd54391cc088d3b1f6c2b264b5560313a1834a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T23:45:58.620Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

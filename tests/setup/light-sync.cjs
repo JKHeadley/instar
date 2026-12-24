@@ -1,5 +1,5 @@
 'use strict';
-// Test databases skip the disk sync on every commit.
+// Tests skip the disk sync: of a database on every commit, and of a file on every flush.
 //
 // Stores that must survive a power cut open their database with `PRAGMA synchronous = FULL`: every commit then
 // waits for the disk. In a test the database is thrown away at the end, and on a busy machine those waits were
@@ -15,9 +15,16 @@
 //     store (and puts the old value back). Set outside the run, it turns this file off for every test;
 //   - KEEPS_FULL names the databases whose store reads the setting back and refuses to open without FULL.
 //
+// Files: on macOS a flush (fsync) empties the cache of the whole drive, and all other file work on the machine waits
+// with it: beside four processes that flush, a plain small write took about 20 ms instead of 1 (2026-12-23). In tests
+// a flush of an open file or folder therefore does nothing. Everything else (a closed descriptor, a pipe) goes to the
+// real call and fails as it does in production. INSTAR_TEST_FULL_SYNC=1 gives the real flush back. A test that counts
+// or breaks flushes puts its own function on top, as before.
+//
 // Loaded by tests/vitest-setup.ts. It reaches the test process and its worker threads (through execArgv, so a
 // worker's env stays as the code set it). Child processes keep the real setting.
 // Guard: tests/unit/test-setup-light-sync.test.ts.
+const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
 const workerThreads = require('node:worker_threads');
@@ -26,6 +33,38 @@ const INSTALLED = Symbol.for('instar.test.lightSync');
 const ASKS_FULL = /^\s*synchronous\s*=\s*['"]?(full|2|extra|3)['"]?\s*;?\s*$/i;
 const KEEPS_FULL = new Set(['inbound-delivery.sqlite']); // src/core/InboundDeliveryStore.ts, open()
 const realSyncWanted = () => process.env.INSTAR_TEST_FULL_SYNC === '1';
+
+const { fstatSync } = fs;
+const onDisk = (stats) => stats.isFile() || stats.isDirectory();
+function maySkip(fd) {
+  if (realSyncWanted()) return false;
+  try { return onDisk(fstatSync(fd)); } catch { return false; } // the real call then reports the error
+}
+
+function patchFileFlushes() {
+  for (const name of ['fsyncSync', 'fdatasyncSync']) {
+    const real = fs[name];
+    fs[name] = (fd) => (maySkip(fd) ? undefined : real(fd));
+  }
+  for (const name of ['fsync', 'fdatasync']) {
+    const real = fs[name];
+    fs[name] = (fd, done) => (typeof done === 'function' && maySkip(fd) ? process.nextTick(done, null) : real(fd, done));
+  }
+  // Opened file handles share one prototype that Node does not export, so the first one opened shows it.
+  const realOpen = fs.promises.open;
+  fs.promises.open = async (...args) => {
+    const handle = await realOpen(...args);
+    const proto = Object.getPrototypeOf(handle);
+    if (!proto[INSTALLED]) {
+      Object.defineProperty(proto, INSTALLED, { value: true });
+      for (const name of ['sync', 'datasync']) {
+        const real = proto[name];
+        proto[name] = async function () { if (!maySkip(this.fd)) await real.call(this); };
+      }
+    }
+    return handle;
+  };
+}
 
 function patchDatabase(Database) {
   const proto = Database.prototype;
@@ -61,5 +100,6 @@ if (!globalThis[INSTALLED]) {
       }
     }
   };
+  patchFileFlushes();
   Module.syncBuiltinESMExports();
 }
