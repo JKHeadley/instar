@@ -192,6 +192,16 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
   return signedAnswerResponse(res);
 }
 
+/** Whether a read of `path` goes over the signed mesh here, so no token is sent and the address check for tokens does not apply. */
+export function poolRouteGoesSigned(path: string): boolean {
+  return poolRouteSignedRead !== null && classifyPoolRouteGet(path) !== 'unmanaged';
+}
+
+/** Whether a signed read failed because the other machine does not take it yet: an older version without the signed read, or without this path. */
+export function signedReadUnauthorized(err: unknown): boolean {
+  return err instanceof Error && /^signed pool read refused: (?:claim-unauthorized|path-not-allowed)$/.test(err.message);
+}
+
 /** The answer of a signed command that ran one of the peer's own routes, as the Response of that route; throws when it did not run. */
 export function signedAnswerResponse(res: Awaited<ReturnType<PoolRouteSignedRead>>): Response {
   if (!res.ok) throw new Error(`signed pool read refused: ${res.reason ?? `HTTP ${res.status}`}`);

@@ -13,7 +13,7 @@
  * never a peer URL, never a token or a raw error message.
  */
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
+import { poolPeerFetch, poolRouteGoesSigned, signedReadUnauthorized, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
 import type { PoolPollCache } from './PoolPollCache.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 
@@ -124,9 +124,9 @@ export async function fetchMaintenancePool(
         signal: AbortSignal.timeout(deps.timeoutMs ?? MAINTENANCE_PEER_TIMEOUT_MS),
         redirect: 'manual',
       });
-    } catch {
+    } catch (err) {
       // @silent-fallback-ok — a dial failure becomes a classified `peer-unreachable` row in pool.failed
-      throw new PeerFailure('peer-unreachable');
+      throw new PeerFailure(signedReadUnauthorized(err) ? 'unauthorized' : 'peer-unreachable');
     }
     const reason = classifyPeerStatus(response.status);
     if (reason) throw new PeerFailure(reason);
@@ -143,7 +143,7 @@ export async function fetchMaintenancePool(
     await Promise.all(peers.slice(i, i + BATCH).map(async (peer) => {
       const cap = deps.getCapacity?.(peer.machineId);
       if (cap && cap.online === false) { failed.push({ machineId: peer.machineId, reason: 'offline' }); return; }
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
+      if (!poolRouteGoesSigned(route) && !isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
         failed.push({ machineId: peer.machineId, reason: 'url-rejected' });
         return;
       }

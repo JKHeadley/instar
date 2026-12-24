@@ -33,6 +33,7 @@ interface RouteRule {
 
 const INT = /^\d{1,9}$/;
 const HOURS = /^\d{1,6}(?:\.\d{1,17})?$/; // a fraction of an hour is a caller shape too
+const MS = /^-?\d{1,15}(?:\.\d{1,17})?$/; // milliseconds, as a caller's Number prints them
 const NONE: readonly Shape[] = [{ required: {} }];
 const TYPED = /^[^\u0000-\u001f]{0,200}$/; // a filter passed on as the user typed it, empty included
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
@@ -90,6 +91,20 @@ const ROUTES: readonly RouteRule[] = [
   // Nothing acts on another machine's row: its release is local and needs the owner's PIN.
   { path: /^\/standdown$/, shapes: NONE },
   { path: /^\/completion-claim\/audit$/, shapes: [{ required: { limit: INT, projection: /^pool$/ } }] },
+  // Why a session was ended, or was kept.
+  { path: /^\/sessions\/reaper$/, shapes: NONE },
+  { path: /^\/sessions\/(?:reap-log|reaper\/audit)$/, shapes: [{ required: { limit: INT, includePage: /^1$/ } }] },
+  // Which account a machine uses, and its record of its identity. Not /team/people: that read also feeds a
+  // notice to the owner and takes over a stored hold.
+  { path: /^\/subscription-pool\/internal-login$/, shapes: NONE },
+  { path: /^\/agent-identity\/audit$/, shapes: [{ required: { limit: INT }, optional: { since: TYPED } }] },
+  // Restart care, peer delivery health and project history.
+  { path: /^\/machine-maintenance(?:\/lock-state)?$/, shapes: NONE },
+  { path: /^\/threadline\/peers\/health$/, shapes: [{ required: {}, optional: { staleAfterMs: MS } }] },
+  { path: /^\/threadline\/peers\/[0-9a-fA-F]{6,64}\/health$/, family: /^\/threadline\/peers\/[^/]+\/health$/, shapes: [{ required: {}, optional: { staleAfterMs: MS } }] },
+  { path: /^\/a2a\/inbound-ids$/, shapes: [{ required: { id: /^[\x20-\x7e]{1,128}$/ }, optional: { sender: /^[\x20-\x7e]{1,200}$/ } }] },
+  { path: /^\/projects\/roster-inventory(?:\/history)?$/, shapes: [{ required: { scope: /^local$/ } }] },
+  { path: /^\/evolution\/retention$/, shapes: [{ required: { scope: /^local$/ } }] },
 ];
 
 /** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */

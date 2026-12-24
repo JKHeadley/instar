@@ -513,7 +513,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, signedAnswerResponse, signedPoolRouteGet } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
 import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWork, chooseLaneAccount, placementExclusions, designStandardEnabled, type DesignRoutingOutcome } from '../core/designRouting.js';
@@ -13220,7 +13220,7 @@ export function createRoutes(ctx: RouteContext): Router {
         failed.push({ machineId: machine.machineId, error: 'offline' });
         return;
       }
-      if (!isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, extraAllowlist).ok) {
+      if (!poolRouteGoesSigned(peerPath) && !isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, extraAllowlist).ok) {
         // Credentials are never attached to a rejected URL.
         failed.push({ machineId: machine.machineId, error: 'url-rejected' });
         return;
@@ -13228,12 +13228,13 @@ export function createRoutes(ctx: RouteContext): Router {
 
       peersQueried++;
       try {
-        const response = await fetch(`${url}${peerPath}`, {
+        const signal = AbortSignal.timeout(REAPER_POOL_TIMEOUT_MS);
+        const response = (await signedPoolRouteGet(machine.machineId, peerPath, signal)) ?? await fetch(`${url}${peerPath}`, {
           headers: {
             Authorization: `Bearer ${ctx.config.authToken}`,
             'X-Instar-AgentId': ctx.config.projectName,
           },
-          signal: AbortSignal.timeout(REAPER_POOL_TIMEOUT_MS),
+          signal,
         });
         if (response.status === 404) {
           failed.push({ machineId: machine.machineId, error: 'route-missing' });
@@ -13274,7 +13275,7 @@ export function createRoutes(ctx: RouteContext): Router {
         const name = err instanceof Error ? err.name : '';
         failed.push({
           machineId: machine.machineId,
-          error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'unreachable',
+          error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : signedReadUnauthorized(err) ? 'unauthorized' : 'unreachable',
         });
       }
     }));
@@ -28399,7 +28400,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const urlAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
     await Promise.all(peers.filter((p) => p.machineId !== selfId).map(async (p) => {
       // The master bearer is sent only to an address the credential guard allows, as the other bearer fan-outs do.
-      if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, urlAllowlist).ok) { unavailable.push({ machineId: p.machineId, reason: 'url-refused' }); return; }
+      if (!poolRouteGoesSigned('/projects/roster-inventory/history?scope=local') && !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, urlAllowlist).ok) { unavailable.push({ machineId: p.machineId, reason: 'url-refused' }); return; }
       try {
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/projects/roster-inventory/history?scope=local', {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(3000),
@@ -47250,7 +47251,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         try {
           const ac = new AbortController();
           const t = setTimeout(() => ac.abort(), 4_000);
-          const r = await fetch(`${key}/subscription-pool/internal-login`, { headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}` }, signal: ac.signal }).finally(() => clearTimeout(t));
+          const r = await (async () => (await signedPoolRouteGet(p.machineId, '/subscription-pool/internal-login', ac.signal)) ?? await fetch(`${key}/subscription-pool/internal-login`, { headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}` }, signal: ac.signal }))().finally(() => clearTimeout(t));
           if (r.status === 404) return { reason: 'not-supported' };
           if (!r.ok) return { reason: `http-${r.status}` };
           const body = await r.json() as Record<string, unknown>;
@@ -47258,7 +47259,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           const { last, counts, successes, unresolved, windowStart, enabled, namedAccountId, lockdown } = body as Record<string, unknown>;
           return { machine: { machineId: p.machineId, enabled, namedAccountId: typeof namedAccountId === 'string' ? namedAccountId : null, lockdown, windowStart, last, counts, successes, unresolved } };
         } catch (e) {
-          return { reason: e instanceof Error && e.name === 'AbortError' ? 'timeout' : 'unreachable' };
+          return { reason: e instanceof Error && e.name === 'AbortError' ? 'timeout' : signedReadUnauthorized(e) ? 'unauthorized' : 'unreachable' };
         }
       })().finally(() => { internalLoginPeerReads.delete(key); });
       internalLoginPeerReads.set(key, run);
@@ -50911,9 +50912,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const rows = [...own];
     await Promise.all(peers.map(async (p) => {
       try {
-        const r = await fetch(`${p.url.replace(/\/+$/, '')}/agent-identity/audit?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ''}`, {
+        const auditPath = `/agent-identity/audit?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ''}`;
+        const signal = AbortSignal.timeout(5000);
+        const r = (await signedPoolRouteGet(p.machineId, auditPath, signal)) ?? await fetch(`${p.url.replace(/\/+$/, '')}${auditPath}`, {
           headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}` },
-          signal: AbortSignal.timeout(5000),
+          signal,
         });
         if (!r.ok) { failed.push({ machineId: p.machineId, reason: `http-${r.status}` }); return; }
         const j = (await r.json()) as { rows?: Array<Record<string, unknown>> };
@@ -50921,7 +50924,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       } catch (err) {
         // @silent-fallback-ok — the dark peer becomes a NAMED `pool.failed` row in the response; the read never 500s and never pretends the peer answered.
         // A dark peer is a NAMED row, never a 500 (pool-scope reads are dark-peer tolerant).
-        failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'unreachable' });
+        failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : signedReadUnauthorized(err) ? 'unauthorized' : 'unreachable' });
       }
     }));
     rows.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));

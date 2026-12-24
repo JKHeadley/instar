@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-24T17:32:10.416Z",
+  "slug": "group-show-only-views-signed",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 58,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/poolRouteGet.ts",
+      "src/server/machineMaintenancePool.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 43,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b751bfa8e93b47eb902e081ba73c4a8594e381531e886b22e53d8f2313d77d8b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 30 lines: more rows in the existing list of signed reads and three calls that use it; reads only, undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T17-31-44-430Z-group-show-only-views-signed-fb4a368c.json",
+      "hash": "e1f0adf2868c2644b9cdca9cc476a39a8f11e0a6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-show-only-views-signed.md",
+      "hash": "0acf7e7aa72d580b0e824d524330d92268c24e28",
+      "stagedHash": "0acf7e7aa72d580b0e824d524330d92268c24e28"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 94
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 71
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 78
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 134
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 308
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 873
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "eca604c495a863cc92381385f7759fbe388b6d16",
+        "stagedBlob": "0d64421884b414f72f63ff34f97727400be18118"
+      },
+      {
+        "path": "src/server/machineMaintenancePool.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "d2ee7c5c339de34a22aab4a25ac2c1fc2b6f2a1f",
+        "stagedBlob": "4996d69b0e6a02d16be97ff43c18c775bf5b1548"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "dd9fc177fe16b4712b3057d141e83e67c8173ac3",
+        "stagedBlob": "7e1ad8bfeddff7d382051cebb3d270477fe5078b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 11,
+        "baseBlob": "5dc26d6e1b11ec2d16d4552d49b5d04da7f92f76",
+        "stagedBlob": "28223905dc515db84e1fd28a7872ae029dab7848"
+      }
+    ]
+  }
+}
