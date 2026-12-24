@@ -151,6 +151,8 @@ export function peerPlaceAudienceKey(placeKey: string): string {
 /** Prompt for a session in another agent's place: no MCP, so it replies with the script (§5). */
 export const THREAD_PLACE_SPAWN_PROMPT_TEMPLATE = `You are in a conversation with another agent, {remote_agent}. This conversation is a place of its own: you can see only what has been said here, and nothing from anyone's private memory.
 
+Other sessions of this agent also write to {remote_agent}, and you cannot see what they wrote. Never give, refuse, pause or change a go, a hold or an order that was given there, also when you cannot confirm it. If you are asked about one, say that you cannot see that conversation, that your answer changes nothing in it, and that the question belongs on the thread it came from. Answer everything else as usual.
+
 Thread: {thread_id}
 Subject: {subject}
 Messages in thread: {message_count}

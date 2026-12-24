@@ -5204,6 +5204,13 @@ export function createRoutes(ctx: RouteContext): Router {
         if (inboundMessageId) requireTelegramDelivery(receipt);
       },
       answer: (id, text) => ctx.telegram!.answerCallback(id, text),
+      unpairPeer: (peerFp) => {
+        const trustManager = ctx.unifiedTrust?.trustManager;
+        if (!trustManager) return { ok: false as const, reason: 'unpair is unavailable on this agent' };
+        return trustManager.markVerificationFailed(peerFp, 'Operator tapped Unpair after automatic bound pairing')
+          ? { ok: true as const }
+          : { ok: false as const, reason: 'that agent is no longer paired' };
+      },
       // A configured owner wins (the Telegram block's ownerUserId / promptGate.ownerId, else the
       // agent's monitoring.promptGate.ownerId, which the adapter itself never reads). With none,
       // only a single VERIFIED operator binding from authenticated inbound Telegram counts —

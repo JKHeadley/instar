@@ -478,7 +478,49 @@ describe.each([['threadline-core', coreHs], ['Instar copy', instarHs as unknown 
     expect(find(B, 'accept-received')[0]).toMatchObject({ state: 'finishing' });
     expect(find(A, 'paired')).toHaveLength(1);
     expect(find(B, 'paired')).toHaveLength(1);
-    expect(M.pairingNoticeText(find(A, 'finishing')[0])).toContain('one of your own agents');
+    const autoNotice = M.pairingNoticeText(find(A, 'finishing')[0], { unpairLine: 'Unpair' });
+    expect(autoNotice).toContain('one of your own agents');
+    expect(autoNotice).toContain(B.fp);
+    expect(autoNotice).toContain('Unpair');
+  });
+
+  it('keeps an owner pre-authorization after a refused accept, then auto-finishes a good accept', async () => {
+    const { net, clock, A, B } = await setup(M);
+    const inv = await offer(A, B);
+    expect(A.hs.preauthorizeFinish(inv.iid)).toMatchObject({ ok: true });
+    const refused = await A.hs.handleControl('pair-invite-accept', B.fp, {
+      iid: inv.iid, owner: '   ', agent: 'echo', idB: B.pub, fpB: B.fp, idA: A.pub, hs: 1,
+    });
+    expect(refused.ok).toBe(false);
+    B.hs.approveAccept(inv.iid);
+    await clock.advance(1_000, net);
+    expect(find(A, 'finishing')).toEqual([expect.objectContaining({ auto: true })]);
+  });
+
+  it('a bound invite auto-finishes only the matching fingerprint, while an unbound invite still waits', async () => {
+    const { net, clock, A, B } = await setup(M);
+    const bound = A.hs.createInvite({ bindFp: B.fp }) as { ok: true; iid: string; message: string };
+    expect((await B.hs.receiveInvite(bound.message)).ok).toBe(true);
+    B.hs.approveAccept(bound.iid);
+    await clock.advance(1_000, net);
+    expect(find(A, 'finishing')).toEqual([expect.objectContaining({ auto: true, peerFp: B.fp, bound: true })]);
+    expect(M.pairingNoticeText(find(A, 'finishing')[0], { unpairLine: 'Unpair' })).toContain('invite I made for exactly this agent');
+    expect(A.events.some((e) => e.kind === 'finish-prompt')).toBe(false);
+
+    const second = await setup(M);
+    const unbound = await offer(second.A, second.B);
+    second.B.hs.approveAccept(unbound.iid);
+    await second.clock.advance(1_000, second.net);
+    expect(second.A.events.filter((e) => e.kind === 'finish-prompt')).toHaveLength(1);
+  });
+
+  it('the other agent refuses a bound invite with another fingerprint on its side', async () => {
+    const { net, clock, A, B } = await setup(M);
+    const C = makeAgent(M, net, clock, 'mallory');
+    const inv = A.hs.createInvite({ bindFp: B.fp }) as { ok: true; iid: string; message: string };
+    const received = await C.hs.receiveInvite(inv.message);
+    expect(received.ok).toBe(false);
+    expect(find(A, 'finishing')).toHaveLength(0);
   });
 
   it('without the pre-authorization the Finish prompt stays; after an accept it cannot be added', async () => {

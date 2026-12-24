@@ -426,7 +426,7 @@ describe('pairing handshake — production path', () => {
     await tap(A, button(A, 'It\'s one of my agents').data);
     await tap(B, button(B, 'Approve').data);
     await vi.waitFor(() => {
-      expect(texts(A, 45).some((t) => t.startsWith('"luna" accepted your invite. You said it\'s one of your own agents'))).toBe(true);
+      expect(texts(A, 45).some((t) => t.startsWith(`"luna" (${B.fp}) accepted your invite. You said it's one of your own agents`))).toBe(true);
       expect(texts(A, 45)).toContain('Connected ✓ "luna" and I are paired, and we\'ve each checked we can message the other privately.');
       expect(texts(B, 55)).toContain('Connected ✓ "pp2" and I are paired, and we\'ve each checked we can message the other privately.');
     }, { timeout: 30_000 });
