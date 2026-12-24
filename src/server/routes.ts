@@ -513,7 +513,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure, signedPoolRouteGet } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, signedAnswerResponse, signedPoolRouteGet } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
 import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWork, chooseLaneAccount, placementExclusions, designStandardEnabled, type DesignRoutingOutcome } from '../core/designRouting.js';
@@ -39071,9 +39071,26 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   };
   const correctionPeerUnavailable = (peer: ReturnType<typeof correctionPoolPeers>[number]): string | null => {
     if (!peer.url) return 'no-known-url';
-    if (ctx.machinePoolRegistry?.getCapacity(peer.machineId)?.online === false) return 'offline';
+    return ctx.machinePoolRegistry?.getCapacity(peer.machineId)?.online === false ? 'offline' : null;
+  };
+  // Signed where the mesh is wired: machine tokens are not shared. Only a call that would carry this machine's
+  // token needs an address approved for credentials.
+  const correctionPeerFetch = async (peer: ReturnType<typeof correctionPoolPeers>[number], path: string,
+    write?: { method: string; action: import('../core/correctionWrite.js').CorrectionWriteAction; id: string; body: Record<string, unknown> }): Promise<globalThis.Response> => {
+    const signal = AbortSignal.timeout(5000);
+    if (write && ctx.meshSignedRead) {
+      return signedAnswerResponse(await ctx.meshSignedRead(peer.machineId, { type: 'correction-write', action: write.action, id: write.id, body: write.body }, 5000));
+    }
+    const signed = write ? null : await signedPoolRouteGet(peer.machineId, path, signal);
+    if (signed) return signed;
     const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-    return isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allowlist).ok ? null : 'url-rejected';
+    if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allowlist).ok) throw new PoolPeerAdmissionError('url-rejected');
+    return poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, path, {
+      headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-AgentId': ctx.config.projectName,
+        ...(write ? { 'Content-Type': 'application/json', 'X-Instar-Request': '1' } : {}) },
+      ...(write ? { method: write.method, body: JSON.stringify(write.body) } : {}),
+      signal, redirect: 'manual',
+    });
   };
   // Whitelist, rather than spread, a peer's summary: an older or malformed peer
   // must never inject detail-only evidence into a broad pool response.
@@ -39106,24 +39123,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unavailable = peer ? correctionPeerUnavailable(peer) : 'peer-unknown';
     if (!peer || unavailable) { if (correctionReplicaReply(req, res, machineId)) return true; res.status(503).json({ error: unavailable, machineId, state: 'unknown' }); return true; }
     try {
-      const mutation = req.method !== 'GET';
-      const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer,
-        `/corrections/${encodeURIComponent(req.params.id)}${req.path.endsWith('/check') ? '/failure-investigation/check' : req.path.endsWith('/claim') ? '/failure-investigation/claim' : req.path.endsWith('/resume') ? '/failure-investigation/resume' : req.method === 'PATCH' ? '/failure-case' : req.path.endsWith('/failure-episodes') ? '/failure-episodes?' + new URLSearchParams({ limit: String(req.query.limit ?? 3), ...(req.query.beforeVersion === undefined ? {} : { beforeVersion: String(req.query.beforeVersion) }) }) : ''}`, {
-          method: req.method, headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-AgentId': ctx.config.projectName,
-            ...(mutation ? { 'Content-Type': 'application/json', 'X-Instar-Request': '1' } : {}) },
-          ...(mutation ? { body: JSON.stringify(req.body) } : {}),
-          signal: AbortSignal.timeout(5000), redirect: 'manual',
-        });
+      const id = encodeURIComponent(req.params.id);
+      const action = req.path.endsWith('/check') ? 'check' : req.path.endsWith('/claim') ? 'claim' : req.path.endsWith('/resume') ? 'resume' : 'failure-case';
+      const response = req.method !== 'GET'
+        ? await correctionPeerFetch(peer, `/corrections/${id}/${action === 'failure-case' ? action : `failure-investigation/${action}`}`, { method: req.method, action, id: req.params.id, body: req.body })
+        : await correctionPeerFetch(peer, `/corrections/${id}${req.path.endsWith('/failure-episodes') ? '/failure-episodes?' + new URLSearchParams({ limit: String(req.query.limit ?? 3), ...(req.query.beforeVersion === undefined ? {} : { beforeVersion: String(req.query.beforeVersion) }) }) : ''}`);
       if (response.status >= 500 && correctionReplicaReply(req, res, machineId)) return true;
       const bounded = await readReaperPeerText(response, 16 * 1024 * 1024);
       if (!bounded.ok) { res.status(502).json({ error: bounded.error, machineId, state: 'unknown' }); return true; }
       const body: unknown = JSON.parse(bounded.text);
       if (!body || typeof body !== 'object' || !reaperPeerJsonDepthAllowed(body)) throw new Error('invalid-body');
       res.status(response.status >= 300 && response.status < 400 ? 502 : response.status).json(body);
-    } catch {
+    } catch (error) {
       // A timed-out mutation may have committed. The caller must reread the
       // origin version before retrying; never replay writes on another rope.
       if (correctionReplicaReply(req, res, machineId)) return true;
+      if (error instanceof PoolPeerAdmissionError) { res.status(503).json({ error: 'url-rejected', machineId, state: 'unknown' }); return true; }
       res.status(502).json({ error: 'peer-unreachable-or-invalid', machineId, state: 'unknown', rereadBeforeRetry: req.method !== 'GET' });
     }
     return true;
@@ -39168,10 +39183,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const unavailable = index >= 16 ? 'pool-bound' : correctionPeerUnavailable(peer);
       if (unavailable) { failed.push({ machineId: peer.machineId, error: unavailable, state: 'unknown' }); return; }
       try {
-        const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/corrections?${query}`, {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-AgentId': ctx.config.projectName },
-          signal: AbortSignal.timeout(5000), redirect: 'manual',
-        });
+        const response = await correctionPeerFetch(peer, `/corrections?${query}`);
         if (!response.ok) { failed.push({ machineId: peer.machineId, error: `HTTP ${response.status}`, state: 'unknown' }); return; }
         const bounded = await readReaperPeerText(response);
         if (!bounded.ok) throw new Error(bounded.error);
@@ -39193,7 +39205,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (req.query.investigable === 'true' && (raw.investigationAdmission?.paused || (raw.investigationAdmission?.nextAttemptAt && Date.parse(raw.investigationAdmission.nextAttemptAt) > Date.now()))) continue;
           rows.push(correctionPoolSummary(raw, peer.machineId));
         }
-      } catch { failed.push({ machineId: peer.machineId, error: 'peer-unreachable-or-invalid', state: 'unknown' }); }
+      } catch (error) { failed.push({ machineId: peer.machineId, error: error instanceof PoolPeerAdmissionError ? 'url-rejected' : 'peer-unreachable-or-invalid', state: 'unknown' }); }
     }));
     // Cached complete snapshots survive an offline origin. They are never
     // presented as current and never receive mutation authority on this reader.

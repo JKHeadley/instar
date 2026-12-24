@@ -18,6 +18,7 @@ import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationCo
 import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
+import { createCorrectionWriteHandler } from '../core/correctionWrite.js';
 import { confirmLaunchdRunning, defaultLaunchctl, defaultSleep, waitForBootoutComplete } from './launchdRestart.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
@@ -33073,6 +33074,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // native-conversation-any-machine-access §3d: a session's record and this machine's
             // session list over the signed mesh, so no read needs a shared API token.
             'session-transcript-pull': (cmd) => _servePoolReads().transcript(cmd as import('../core/sessionTranscriptPull.js').SessionTranscriptPullCommand),
+            // correction-write: a peer's claim or update of one of this machine's correction cases, through its own route.
+            'correction-write': (cmd) => createCorrectionWriteHandler({ baseUrl: `http://127.0.0.1:${config.port}`, token: config.authToken ?? '', agentId: config.projectName,
+              clean: (t) => redactForDevice(t, [config.authToken, config.dashboardPin]) })(cmd),
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),

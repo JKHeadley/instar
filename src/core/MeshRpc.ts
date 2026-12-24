@@ -340,6 +340,14 @@ export type MeshCommand =
       };
     }
   | {
+      // correction-write (src/core/correctionWrite.ts). One of four writes on one of this machine's own correction
+      // cases, asked for by a registered same-operator peer. The handler calls this machine's own route, which decides.
+      type: 'correction-write';
+      action: import('./correctionWrite.js').CorrectionWriteAction;
+      id: string;
+      body: Record<string, unknown>;
+    }
+  | {
       // Commitments-coherence owner-routed MUTATION (COMMITMENTS-COHERENCE-
       // SPEC §3.4). NOT read/observe class — this verb has its OWN RBAC case
       // below. verifyEnvelope (registered peer + signature + recipient
@@ -828,6 +836,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
       // checks). A capability advert selects transport only and grants nothing here.
       return { ok: true, reason: 'ok' };
     case 'commitment-mutate':
+    // correction-write: same posture; this machine's own route re-validates every write.
+    case 'correction-write':
     // order-write: same posture as commitment-mutate; the order store re-validates every write.
     case 'order-write':
     case 'telegram-origin':

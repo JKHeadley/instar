@@ -52,6 +52,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'momentum-turn-end': { cls: 'work', why: 'asks the lease holder to assess recorded turn-end evidence' },
   'cos-action': { cls: 'authority', why: 'a Chief of Staff action' },
   'cos-settle': { cls: 'authority', why: 'settles a Chief of Staff action' },
+  'correction-write': { cls: 'authority', why: 'claims or updates a correction case' },
   'commitment-mutate': { cls: 'authority', why: 'changes a commitment' },
   'order-write': { cls: 'work', why: 'records or updates an order on the lease holder; a refused write is stored locally and adopted later' },
   'notification-preference': { cls: 'authority', why: "changes the owner's notification settings" },
