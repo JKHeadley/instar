@@ -863,6 +863,7 @@ export class SessionWatchdog extends EventEmitter {
   private readonly treeCpu = new TestRunnerProgressTracker();
   private readonly treeSpawns = new DescendantSpawnTracker();
   private readonly activeTreeLogged = new Set<number>();
+  private readonly protectedWaitLogged = new Set<string>();
 
   /** Counter for LLM gate overrides (said "legitimate") — for telemetry */
   private llmGateOverrides = 0;
@@ -1148,7 +1149,7 @@ export class SessionWatchdog extends EventEmitter {
         );
         if (testRun?.protected) {
           const why = testRun.extendedByProgress ? `${testRun.reason}, still working` : testRun.reason;
-          console.log(`[Watchdog] "${tmuxSession}": protected wait (${why}) — refusing to interrupt`);
+          this.noteProtectedWait(tmuxSession, c.pid, why);
           if (testRun.reason === 'test-runner') protectedSubtrees.add(c.pid);
           continue;
         }
@@ -1161,7 +1162,7 @@ export class SessionWatchdog extends EventEmitter {
           seenAt !== undefined ? observedAt - seenAt : undefined);
         if ((pollLoop.protected && pollLoop.reason === 'poll-loop-sleep')
           || (c.elapsedMs <= MAX_PROTECTED_WAIT_MS && isSleepingPythonCommand(c.command, this.config.projectDir))) {
-          console.log(`[Watchdog] "${tmuxSession}": protected wait (poll-loop-sleep) — refusing to interrupt`);
+          this.noteProtectedWait(tmuxSession, c.pid, 'poll-loop-sleep');
           continue;
         }
         // A command whose process tree started a process or used CPU since the previous poll is working, not
@@ -1207,9 +1208,7 @@ export class SessionWatchdog extends EventEmitter {
         const why = protectedWait.extendedByProgress
           ? `${protectedWait.reason}, still working`
           : protectedWait.reason;
-        console.log(
-          `[Watchdog] "${tmuxSession}": protected wait (${why}) — refusing to interrupt`,
-        );
+        this.noteProtectedWait(tmuxSession, stuckChild.pid, why);
         // Re-evaluate on every poll. A waiter must not gain permanent PID
         // immunity from one historical match if its evidence later changes.
         return;
@@ -1756,6 +1755,15 @@ export class SessionWatchdog extends EventEmitter {
       );
       return out;
     }
+  }
+
+  /** Written once per process and reason: the same wait is seen at every poll. */
+  private noteProtectedWait(tmuxSession: string, pid: number, why: string | undefined): void {
+    const key = `${tmuxSession} ${pid} ${why}`;
+    if (this.protectedWaitLogged.has(key)) return;
+    if (this.protectedWaitLogged.size > 500) this.protectedWaitLogged.clear();
+    this.protectedWaitLogged.add(key);
+    console.log(`[Watchdog] "${tmuxSession}": protected wait (${why}) — refusing to interrupt`);
   }
 
   /**
