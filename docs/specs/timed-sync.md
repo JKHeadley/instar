@@ -51,6 +51,12 @@ Changes to the recorder itself, for both kinds of line:
 - An object under the shared key without the recorder's methods counts as none, for `timedSync`, install and uninstall alike; an install replaces it. `timedSync` guards finding the recorder and both calls into it.
 - It does not use `maybeRotateJsonlSegment`: that helper is synchronous, and this log is written while the loop may be in trouble.
 
+Added on 24 December 2026, because the log explained 63 of the 630 seconds the Studio's server stood still that day, and a native look showed the main thread waiting in `lstat` and in program starts, which no line named:
+
+- The recorder also wraps twenty `fs.*Sync` functions and `ChildProcess.prototype.spawn`, the start of every asynchronous child. At the threshold each writes a line like a child process does: `fn` is the function, `cmd` is `fs` for a file call, and no path. File calls count against the 60 lines of the labelled places, starts against those of the child processes.
+- Every five minutes one line with `fn: "sum"` adds up all wrapped calls: the ten callers with the most time (`top`), the other callers (`rest`) and the calls under 1 ms per function (`short`; naming a caller costs some microseconds, so theirs are not named). The first call after the five minutes writes it; there is no timer. At most 500 callers are held.
+- Only the outermost wrapped call counts: Node's own functions call each other (`writeFileSync` calls `openSync`), and forming a line can read a file.
+
 Eighteen calls in fourteen files. "P" = named in a 27 November profile; "S" = chosen by file size or call rate (Engine's list); "fixed" = a later change touched it, and the label says whether it still shows.
 
 | Label | Why |
@@ -103,7 +109,7 @@ Not sites, permanently: `MachineIdentity.loadRemoteIdentity` (its file is an exc
 | the shared key holds an object whose properties or methods throw | unchanged | nothing |
 | the machine sleeps during `fn` | unchanged | a line whose time may include the sleep, where the monotonic clock counts it |
 | the stack is nearly exhausted | `timedSync` adds two frames (three for a moved body), so a call that would just have fitted can throw RangeError | nothing, or a fault |
-| many calls each under the threshold | unchanged | nothing: a freeze made of them is not named |
+| many calls each under the threshold | unchanged | no line of their own; wrapped ones are added up per caller in the next `sum` line, calls under 1 ms per function |
 | one labelled place inside another, or around a recorded child process | unchanged | a line at each level; never added up |
 | two servers on one file (a handover, or two allowed instances) | unchanged | each names its `pid`; each can rotate it, so the previous file can be replaced twice in a row, and a file can pass its limit by one line from each |
 | the install throws | the server boots | one warning; nothing after, unless it had already wrapped a function |

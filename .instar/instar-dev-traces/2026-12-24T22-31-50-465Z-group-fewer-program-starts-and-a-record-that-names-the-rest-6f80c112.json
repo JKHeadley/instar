@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-fewer-program-starts-and-a-record-that-names-the-rest",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T22:31:50.465Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-program-starts-and-a-record-that-names-the-rest.md",
+  "artifactSha256": "67fb46d97634fd7b08f9e049213d5b7bee04d5d829d2956239d474db83a53a67",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/data/awareness/sync-call-recorder.md",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/integration/timed-sync-log.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "tests/unit/watchdog-shared-poll-reading.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two checks share a reading that is at most five seconds old, and a log names more calls; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/fewer-program-starts-and-a-record-that-names-the-rest.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-program-starts-and-a-record-that-names-the-rest.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8a1d06eac7092cb5742922828b2de56b3b958f6c8cd4b29d115403841cfabd3e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T22:31:50.959Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the existing rounds start fewer programs"
+  }
+}

@@ -816,6 +816,8 @@ export class SessionWatchdog extends EventEmitter {
   private inspectionAuthorityEpoch!: string;
   private inspectionAuthorityPath!: string;
   private running = false;
+  /** Process and pane tables of this poll, read once for all sessions instead of three to six shells for each. */
+  private readonly pollTables = new Map<string, { atMs: number; out: string }>();
 
   private stuckThresholdMs: number;
   private pollIntervalMs: number;
@@ -1022,6 +1024,7 @@ export class SessionWatchdog extends EventEmitter {
     this.lastPollAt = Date.now();
     if (!this.enabled || this.running) return;
     this.running = true;
+    this.pollTables.clear(); // two polls never share a table: progress is judged by comparing them
 
     try {
       const sessions = this.sessionManager.listRunningSessions();
@@ -1069,7 +1072,7 @@ export class SessionWatchdog extends EventEmitter {
     // the stuck-command path but still run compaction-idle detection —
     // that path is output-based and doesn't strictly need a PID (its own
     // process guard is null-safe).
-    const claudePid = await this.getClaudePid(tmuxSession);
+    const claudePid = await this.getClaudePid(tmuxSession, true);
     if (!claudePid) {
       await this.checkCompactionIdle(tmuxSession);
       return;
@@ -1081,7 +1084,7 @@ export class SessionWatchdog extends EventEmitter {
     const sessionRecord = this.sessionManager.listRunningSessions?.()
       .find((session) => session.tmuxSession === tmuxSession);
     const framework = sessionRecord?.framework;
-    const children = await this.getChildProcesses(claudePid);
+    const children = await this.getChildProcesses(claudePid, true);
     let stuckChild: ChildProcessInfo | undefined;
     const stuckThresholdMs = this.currentStuckThresholdMs();
     // Subtrees of a protected test runner. They are skipped and the search goes
@@ -1442,6 +1445,13 @@ export class SessionWatchdog extends EventEmitter {
     this.emit('usage-wall', tmuxSession);
   }
 
+  /** Does the session run a command of its own right now? `shared` allows this poll's kept table. */
+  private async hasActiveChildren(tmuxSession: string, shared: boolean): Promise<boolean> {
+    const pid = await this.getClaudePid(tmuxSession, shared);
+    if (!pid) return false;
+    return (await this.getChildProcesses(pid, shared)).some(c => !this.isExcluded(c.command));
+  }
+
   /**
    * Detects sessions that just went through context compaction and are idle
    * at a prompt. Emits 'compaction-idle' so server.ts can activate triage
@@ -1464,12 +1474,7 @@ export class SessionWatchdog extends EventEmitter {
 
     // Guard 1: Structural process check — if Claude has active child processes,
     // it's executing tools/commands, not stalled. Skip entirely.
-    const claudePid = await this.getClaudePid(tmuxSession);
-    if (claudePid) {
-      const children = await this.getChildProcesses(claudePid);
-      const activeChildren = children.filter(c => !this.isExcluded(c.command));
-      if (activeChildren.length > 0) return;
-    }
+    if (await this.hasActiveChildren(tmuxSession, true)) return;
 
     // Capture recent tmux output — only last 10 lines to ensure compaction is recent.
     // If the compaction marker has scrolled beyond 10 lines, the session has had
@@ -1492,6 +1497,9 @@ export class SessionWatchdog extends EventEmitter {
       tail.trim() === '>';
 
     if (!atPrompt) return;
+
+    // Guard 1 may have used this poll's kept table: ask again, fresh, before calling it idle.
+    if (await this.hasActiveChildren(tmuxSession, false)) return;
 
     // All guards passed — session compacted recently and is truly idle
     console.log(`[Watchdog] "${tmuxSession}": compaction-idle detected — session compacted and at prompt`);
@@ -1803,16 +1811,28 @@ export class SessionWatchdog extends EventEmitter {
    * @deprecated method name retained for v0.x compat — internal callers
    * use the framework-generic shape.
    */
-  private async getClaudePid(tmuxSession: string): Promise<number | null> {
-    return this.getFrameworkPid(tmuxSession);
+  private async getClaudePid(tmuxSession: string, shared = false): Promise<number | null> {
+    return this.getFrameworkPid(tmuxSession, shared);
   }
 
-  private async getFrameworkPid(tmuxSession: string): Promise<number | null> {
+  /** `shared`: a table up to 5 s old will do. Without it the command runs now, as before every intervention. */
+  private async readTable(cmd: string, shared: boolean): Promise<string> {
+    const hit = this.pollTables.get(cmd);
+    if (shared && hit && Date.now() - hit.atMs < 5_000) return hit.out;
+    const atMs = Date.now();
+    const out = await shellExecAsync(cmd);
+    if (shared && out) this.pollTables.set(cmd, { atMs, out });
+    return out;
+  }
+
+  private async getFrameworkPid(tmuxSession: string, shared = false): Promise<number | null> {
     try {
-      // Get pane PID
-      const panePidStr = (await shellExecAsync(
-        `${this.config.sessions.tmuxPath} list-panes -t "=${tmuxSession}" -F "#{pane_pid}" 2>/dev/null`
-      )).trim().split('\n')[0];
+      // Get pane PID: the first pane of the session's active window, as `list-panes -t` names it.
+      const tmux = this.config.sessions.tmuxPath;
+      const panePidStr = shared
+        ? (await this.readTable(`${tmux} list-panes -a -F "#{window_active} #{pane_pid} #{session_name}" 2>/dev/null`, true))
+          .split('\n').find((l) => l.startsWith('1 ') && l.split(' ').slice(2).join(' ') === tmuxSession)?.split(' ')[1]
+        : (await shellExecAsync(`${tmux} list-panes -t "=${tmuxSession}" -F "#{pane_pid}" 2>/dev/null`)).trim().split('\n')[0];
       if (!panePidStr) return null;
       const panePid = parseInt(panePidStr, 10);
       if (isNaN(panePid)) return null;
@@ -1822,7 +1842,9 @@ export class SessionWatchdog extends EventEmitter {
       // own command first — if it matches a known framework binary,
       // return it. Without this, pgrep -P finds no match and the
       // watchdog silently no-ops.
-      const paneCmd = (await shellExecAsync(`ps -p ${panePid} -o comm= 2>/dev/null`)).trim();
+      const paneCmd = shared
+        ? (await this.readTable('ps -axo pid=,comm= 2>/dev/null', true)).match(new RegExp(`^\\s*${panePid}\\s+(.*)$`, 'm'))?.[1].trim() ?? ''
+        : (await shellExecAsync(`ps -p ${panePid} -o comm= 2>/dev/null`)).trim();
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { listProcessSignals } = require('./frameworkProcessSignals.js');
       const signals = listProcessSignals();
@@ -1942,13 +1964,13 @@ export class SessionWatchdog extends EventEmitter {
     return false;
   }
 
-  private async getChildProcesses(pid: number): Promise<ChildProcessInfo[]> {
+  private async getChildProcesses(pid: number, shared = false): Promise<ChildProcessInfo[]> {
     try {
       // One process-table snapshot, then bounded in-memory traversal. Direct-
       // child-only enumeration let a protected framework host hide real user
       // commands below it; recursive pgrep would add an unbounded subprocess
       // hot path. This keeps both correctness and poll cost bounded.
-      const output = (await shellExecAsync('ps -axo pid=,ppid=,etime=,time=,command= 2>/dev/null')).trim();
+      const output = (await this.readTable('ps -axo pid=,ppid=,etime=,time=,command= 2>/dev/null', shared)).trim();
       if (!output) return [];
       const rows = new Map<number, { parentPid: number; info: ChildProcessInfo }>();
       for (const line of output.split('\n')) {

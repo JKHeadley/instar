@@ -8257,7 +8257,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /**
    * Async twin of hasActiveProcesses (§A) — the tmux list-panes goes through the
-   * bounded wrapper and the non-tmux `ps` fork runs on `execFileAsync` (so the
+   * bounded wrapper and the process table is the shared async snapshot (so the
    * whole probe is off the event loop). The fail-safe is preserved EXACTLY: an
    * indeterminate list-panes, an unparseable pane PID, OR any failure resolves
    * to TRUE (assume active — never kill on an unprobeable process tree). The
@@ -8280,13 +8280,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const panePid = panes.stdout.trim();
       if (!panePid || !/^\d+$/.test(panePid)) return false;
 
-      const { stdout: psOutput } = await execFileAsync('ps', ['-eo', 'pid,ppid,command'], {
-        timeout: 5000,
-        killSignal: 'SIGKILL',
-        maxBuffer: PS_TABLE_MAX_BUFFER,
-      });
-
-      return this.computeHasActiveProcesses(panePid, psOutput);
+      // One shared table (up to 2 s old, as in the sync path), not one `ps` per idle session per tick.
+      const psOutput = await this.getPsSnapshotShared();
+      return psOutput === null || this.computeHasActiveProcesses(panePid, psOutput);
     } catch {
       // If we can't check processes, assume active (fail-safe: don't kill)
       return true;
@@ -8622,8 +8618,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
     // Child-process leg — the batched path around the pure
     // computeHasActiveProcesses (deliberately NOT hasActiveProcessesAsync,
-    // which forks its own full `ps -eo` per call and folds failure to `true`
-    // — the wrong shape twice over for this probe, §4.1).
+    // which folds failure to `true` — the wrong shape for this probe, §4.1).
     let proc: 'working' | 'idle' | 'indeterminate';
     const panes = await this.tmuxExecCoalesced('list-panes', tmuxSession, [
       'list-panes',

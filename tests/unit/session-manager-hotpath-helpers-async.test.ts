@@ -10,6 +10,7 @@
  *  - captureOutputAsync → null on a non-success (indeterminate) outcome
  *  - hasActiveProcessesAsync → TRUE fail-safe on an indeterminate list-panes
  *  - hasActiveProcessesAsync → identical verdict to the sync path on the same ps tree
+ *  - hasActiveProcessesAsync → one shared `ps` for all sessions, TRUE when it fails
  *  - detectCompletionAsync / detectSessionCompletionAsync → same .includes scan as sync
  *  - currentPaneCwdAsync → uses the lighter 2000ms budget (NOT 9000)
  *  - sendKeyAsync → converts a send-keys to the async wrapper (success → true)
@@ -102,6 +103,7 @@ type SyncProbes = {
   descendantCpuSeconds(s: string): number;
   getRunningSessionPanePids(): Array<{ id: string; pid: number }>;
   psTableSyncCache: Map<string, unknown>;
+  psSnapshotShared: unknown;
 };
 const probes = (m: SessionManager): SyncProbes => m as unknown as SyncProbes;
 
@@ -183,10 +185,34 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     const idleTree = 'PID PPID COMMAND\n1000 1 -bash\n';
     asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: idleTree }) };
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: idleTree }) };
-    // The sync probe remembers its ps read for 2 s; drop it so the new tree is read.
+    // Both probes remember their ps read for 2 s; drop it so the new tree is read.
     probes(manager).psTableSyncCache.clear();
+    probes(manager).psSnapshotShared = null;
     expect(await helpers(manager).hasActiveProcessesAsync('s')).toBe(false);
     expect(helpers(manager).hasActiveProcesses('s')).toBe(false);
+  });
+
+  it('hasActiveProcessesAsync reads the process table once for five idle sessions, and again after 2 s', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const ps = () => asyncCalls.filter((c) => c.cmd === 'ps').length;
+    try {
+      asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+      for (const name of ['a', 'b', 'c', 'd', 'e']) expect(await helpers(manager).hasActiveProcessesAsync(name)).toBe(false);
+      expect(ps()).toBe(1);
+      now += 2_000;
+      asyncHandlers.ps = () => ({ ok: ACTIVE_TREE });
+      expect(await helpers(manager).hasActiveProcessesAsync('a')).toBe(true); // a new table, and its answer is used
+      expect(ps()).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('hasActiveProcessesAsync returns TRUE (do not kill) when the process table cannot be read', async () => {
+    asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ reject: timeoutErr() }) };
+    expect(await helpers(manager).hasActiveProcessesAsync('s')).toBe(true);
+    expect(await helpers(manager).hasActiveProcessesAsync('t')).toBe(true);
   });
 
   // ── The sync probes share one `ps` read per 2 s (a reaper pass over N
