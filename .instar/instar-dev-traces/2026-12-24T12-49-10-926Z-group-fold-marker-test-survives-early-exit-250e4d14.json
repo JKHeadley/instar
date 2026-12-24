@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-fold-marker-test-survives-early-exit",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T12:49:10.926Z",
+  "artifactPath": "upgrades/side-effects/group-fold-marker-test-survives-early-exit.md",
+  "artifactSha256": "261d7f84b41009b682c1f33618516938a74c32f254002a3dd907298e55f9fbc7",
+  "coveredFiles": [
+    "tests/unit/fold-marker-guard-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line and one case in one test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/fold-marker-test-survives-early-exit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fold-marker-test-survives-early-exit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a1e284f5ad6802980289555000f0a928effe012683d4708997ca7fc39e248abf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T12:49:11.027Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
