@@ -25,7 +25,8 @@ topic name and the last few messages. Jev answers in about a third of a second.
 
 - A picker that reads the memory list, finds where the load cut falls, and asks Jev to
   score only the lines past the cut. It then picks the top 40, capped at 10,000
-  characters.
+  characters. A long list is sent to Jev in batches of at most 150 lines, all at the same
+  time, because one request can only hold so much text.
 - **Shadow mode, the default.** It only writes a log line saying which lines it would
   have added. Nothing changes in the session. This is how we find out whether it helps
   before anything is switched on.

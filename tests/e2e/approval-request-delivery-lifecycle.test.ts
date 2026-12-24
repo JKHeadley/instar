@@ -37,17 +37,19 @@ it('uses actual startup, HTTP route, Telegram gate and authenticated receipt wit
   cleanup.unshift(async () => { await server.stop(); await gate.close(); });
   const evaluate = (tool: string) => request(server.getApp()).post('/operations/evaluate').set('Authorization', 'Bearer '+AUTH).send({ service: 'codex_apps', mutability: 'modify', reversibility: 'reversible', description: 'test call', tool_name: tool, tool_input: { id: 'x' } });
   expect((await evaluate('mcp__codex_apps__github__fetch_pr')).body.action).toBe('proceed'); expect(runtime.store.openRequests()).toHaveLength(0); expect(sent).toHaveLength(0);
-  const first = await evaluate('mcp__codex_apps__github__create_pr'); expect(first.body.action).toBe('ask'); expect(first.body.approval.status).toBe('awaiting-acceptance'); expect(sent).toHaveLength(1); expect(sent[0].chat_id).toBe(OWNER);
+  // SEC-229: before the owner has accepted this chat, the call is refused to its session and the owner is sent nothing.
+  const first = await evaluate('mcp__codex_apps__github__create_pr'); expect(first.body.action).toBe('block'); expect(first.body.reason).toContain('the owner was not contacted'); expect(runtime.store.allRequests()).toHaveLength(0); expect(sent).toHaveLength(0);
   let platformMessageId = 8000;
   const receipt = (text: string, id: string, replyToMessageId?: string) => ({ receiptId: id, uniqueKey: id, adapter: 'telegram' as const, senderId: String(OWNER), chatId: String(OWNER), chatType: 'private', messageId: String(++platformMessageId), text, senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'local', ...(replyToMessageId ? { replyToMessageId } : {}) });
   expect(await telegram.onTrustAccountPathReceipt!(receipt(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: config.projectName }), 'receipt-accept'))).toBe('acceptance-recorded');
-  const req = runtime.store.openRequests()[0]; expect(req.cardMessageId).toBeTruthy();
-  const waiting = await evaluate('mcp__codex_apps__github__create_pr'); expect(waiting.body.approval.status).toBe('sent'); expect(waiting.body.requestId).toBeUndefined();
+  const waiting = await evaluate('mcp__codex_apps__github__create_pr'); expect(waiting.body.approval.status).toBe('sent');
+  const req = runtime.store.openRequests()[0]; expect(req.cardMessageId).toBeTruthy(); expect(sent.at(-1)!.chat_id).toBe(OWNER); expect(waiting.body.requestId).toBeUndefined();
   const count = sent.length; expect(await telegram.sendOwnerDirect('Ordinary report')).toBeNull(); expect(sent).toHaveLength(count);
   expect(await telegram.onTrustAccountPathReceipt!(receipt('approve '+req.code, 'receipt-approve', req.cardMessageId))).toBe('approved');
   expect((await evaluate('mcp__codex_apps__github__create_pr')).body.trust.verdict).toBe('proceed-once');
-  // Real waits are not refusals: this run only waited and approved, so no refusal trace was written at all.
-  expect(fs.existsSync(path.join(stateDir, 'logs/approval-refusals.jsonl'))).toBe(false);
+  // Real waits are not refusals: only the first call, refused before the acceptance, left a trace.
+  const traces = fs.readFileSync(path.join(stateDir, 'logs/approval-refusals.jsonl'), 'utf8').trim().split('\n');
+  expect(traces).toHaveLength(1); expect(JSON.parse(traces[0])).toMatchObject({ status: 'not-opened', reason: 'no-approver' });
 });
 
 async function hookFixture(respond: (req: http.IncomingMessage, res: http.ServerResponse) => void) {

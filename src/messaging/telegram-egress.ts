@@ -66,11 +66,17 @@ import {
  * With no IPv6 route the second address fails at once and the send fails with ETIMEDOUT while the
  * network is fine. Measured 2026-11-05 through fetch: 10 of 10 failed with a 400 ms pause at the
  * default, and 0 of 6 failed with a 1500 ms pause at this value. The dispatcher keeps this to Bot API
- * requests, so a host elsewhere that drops its first address keeps its fast fallback. undici's own
- * connect timeout still bounds the whole connect.
+ * requests, so a host elsewhere that drops its first address keeps its fast fallback.
+ * TELEGRAM_CONNECT_TIMEOUT_MS bounds the whole connect.
  */
 export const TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS = 5_000;
-const telegramDispatcher = new Agent({ connect: { autoSelectFamily: true, autoSelectFamilyAttemptTimeout: TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS } as Agent.Options['connect'] });
+/**
+ * The whole connect must give up before the shortest send deadline (10 s). undici's default is also 10 s and
+ * fires up to 1 s late, so the deadline won: a send that never connected was recorded as "may have arrived"
+ * and never retried.
+ */
+export const TELEGRAM_CONNECT_TIMEOUT_MS = 8_000;
+const telegramDispatcher = new Agent({ connect: { timeout: TELEGRAM_CONNECT_TIMEOUT_MS, autoSelectFamily: true, autoSelectFamilyAttemptTimeout: TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS } as Agent.Options['connect'] });
 
 
 /**

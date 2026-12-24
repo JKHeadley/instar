@@ -1,8 +1,8 @@
 /**
  * Trust journey, decision 5 amendment, Change A:
  *  (1) a tool's request while app approvals are in setup reaches the owner's configured private chat as today's
- *      typed-reply card instead of "no-approver" (no-approver only with no adapter; the board-policy-bound floor stays;
- *      a repeat ask stays on the chat carrier);
+ *      typed-reply card once the owner has accepted that chat (SEC-229: before that, and with no adapter, the call is
+ *      refused as "no-approver"; the board-policy-bound floor stays; a repeat ask stays on the chat carrier);
  *  (2) the one-action card says the action in one plain sentence naming effect and target, never the raw input,
  *      while the exact input and its hash stay on the request record, so an approval still binds the exact action.
  */
@@ -62,17 +62,34 @@ const oneAction = (toolName: string, effectKind: string, input: unknown): TrustC
 const send = (agentId: string, message: string) => oneAction('mcp__threadline__threadline_send', 'threadline.modify', { agentId, message });
 
 describe('Change A (1): setup-state tool requests reach the owner chat', () => {
-  it('setup + owner chat adapter: no "no-approver"; the acceptance message goes to the chat and the request is chat-carried', async () => {
-    const r = rig();
-    expect((await r.svc.approvalDelivery()).state).toBe('setup');
-    const ask = await r.svc.proposeForAdmission(grant('mail'), 'owner', { raisedBy: 'sid:one' });
-    expect(ask.status).not.toBe('no-approver');
-    expect(ask).toMatchObject({ status: 'awaiting-acceptance', via: 'chat' });
-    expect(approvalPresentation(ask).action).toBe('ask');
+  it.each([true, false])('SEC-229: without a chat acceptance a tool call is refused to its session; no request, no message (phone in setup: %s)', async (setup) => {
+    const r = rig({ setup });
+    // The three observed calls: the trust list, the schedule lookup and the job list of a workflow run.
+    for (const [tool, kind] of [['mcp__threadline__threadline_trust', 'threadline.modify'], ['mcp__codex_apps__automations__peek', 'codex_apps.modify'], ['mcp__codex_apps__github__fetch_workflow_run_jobs', 'codex_apps.modify']]) {
+      const ask = await r.svc.proposeForAdmission(oneAction(tool, kind, { id: '1' }), 'owner', { raisedBy: 'sid:one' });
+      expect(ask.status).toBe('no-approver');
+      const shown = approvalPresentation(ask);
+      expect(shown).toMatchObject({ action: 'block', approval: { status: 'not-opened', surface: 'none' } });
+      expect(shown.reason).toContain('the owner was not contacted');
+    }
+    expect(r.store.allRequests()).toHaveLength(0);
+    expect(r.store.acceptanceStatementSent('owner', 'telegram')).toBeNull();
+    expect(r.send).not.toHaveBeenCalled();
+  });
+
+  it('SEC-229: a withdrawn acceptance refuses the next new tool call the same way', async () => {
+    const r = rig(); await r.accept(); await r.svc.withdrawAcceptance('owner', 'telegram');
+    const before = r.send.mock.calls.length;
+    expect((await r.svc.proposeForAdmission(grant('mail'))).status).toBe('no-approver');
+    expect(r.store.allRequests()).toHaveLength(0);
+    expect(r.send.mock.calls.length).toBe(before);
+  });
+
+  it('SEC-229: a request the owner raised still asks for the acceptance in the chat', async () => {
+    const r = rig({ setup: false });
+    expect(await r.svc.propose(grant('mail'))).toMatchObject({ status: 'awaiting-acceptance', via: 'chat' });
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0].text).toContain(acceptanceStatement({ adapter: 'telegram', accountId: OWNER, installationId: 'test' }));
-    expect(r.store.openRequests()).toHaveLength(1);
-    expect(r.store.openRequests()[0].adapter).toBe('telegram');
   });
 
   it('setup + owner chat adapter, acceptance current: the typed-reply card is sent to the chat with no button', async () => {
@@ -118,9 +135,9 @@ describe('Change A (1): setup-state tool requests reach the owner chat', () => {
   });
 
   it('correction 3: a repeat ask in setup stays on the chat carrier (no device rewrite)', async () => {
-    const r = rig();
+    const r = rig(); await r.accept();
     const first = await r.svc.proposeForAdmission(grant('mail'));
-    expect(first).toMatchObject({ status: 'awaiting-acceptance', via: 'chat' });
+    expect(first).toMatchObject({ status: 'sent', via: 'chat' });
     const id = r.store.openRequests()[0].requestId;
     const again = await r.svc.proposeForAdmission(grant('mail'));
     expect(again).toMatchObject({ via: 'chat' });
