@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-last-look-ends-missed-worker",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T12:22:36.278Z",
+  "artifactPath": "upgrades/side-effects/group-last-look-ends-missed-worker.md",
+  "artifactSha256": "94f979db7d166c83d113e5e20b40bbdd7da61896373396892edb9b5e185904ec",
+  "coveredFiles": [
+    "src/localVerify/diagnosisSeams.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/localVerify/diagnosisSeams.test.ts",
+    "tests/unit/localVerify/realExecGroupReadDeadline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more round of an existing cleanup on its own process group; a worker that stays is refused as before; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/last-look-ends-missed-worker.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-last-look-ends-missed-worker.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9212730a3003b6fd9a5697b453bf935bf77621648b1ab82371a02972d641dec",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T12:22:36.518Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
