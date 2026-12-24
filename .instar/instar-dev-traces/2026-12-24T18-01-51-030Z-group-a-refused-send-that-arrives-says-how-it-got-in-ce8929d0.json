@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-a-refused-send-that-arrives-says-how-it-got-in",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T18:01:51.030Z",
+  "artifactPath": "upgrades/side-effects/group-a-refused-send-that-arrives-says-how-it-got-in.md",
+  "artifactSha256": "8cd147fba9f425f7d4098bae7089ae5126e068c52ae91796df508a3a47153aa1",
+  "coveredFiles": [
+    "tests/integration/threadline/a2a-backup-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-refused-send-that-arrives-says-how-it-got-in.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-refused-send-that-arrives-says-how-it-got-in.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "472974fb6ff7728c361b49d413b6b3d633e18aee5cee4d0c66c3a5e96675f960",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T18:01:51.128Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
