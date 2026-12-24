@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-finished-result-fetched-at-once",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T13:05:54.123Z",
+  "artifactPath": "upgrades/side-effects/group-finished-result-fetched-at-once.md",
+  "artifactSha256": "bfa1a64d6ef75ea5043d30e36b7effa49230cb2d4a26090ad23593c1a2650d94",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 25 lines: a second caller of an existing question with narrower choice; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/finished-result-fetched-at-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-result-fetched-at-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "963d7d5073d45d594972b5c55bde1ca9ff45f31f2470ca484ac95b8c55e3ea05",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T13:05:54.477Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "the new timer converges: steady-state bound of one open question per attempt and 12 a minute, nothing asked when no attempt is running, and a settling brake of one minute after a failed answer; six cases hold these bounds."
+    }
+  }
+}

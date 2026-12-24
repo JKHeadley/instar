@@ -29110,6 +29110,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const localVerifyHelperRuntime = (await import('../localVerify/helper/helperWiring.js')).buildHelperRuntime({ liveConfig, stateDir: config.stateDir });
     let localVerifyService: import('../localVerify/LocalVerifyService.js').LocalVerifyService | null = null;
     let localVerifyTimer: NodeJS.Timeout | null = null;
+    let localVerifyResultTimer: NodeJS.Timeout | null = null;
     // Line Steward (test-machine-version-self-heal): built after Local Verify, whether or not the service was.
     let _lineSteward: import('../localVerify/lineSteward/wiring.js').LineStewardRuntime | null = null;
     let localVerifyStatus: import('../localVerify/StatusReconciler.js').StatusReconciler | null = null;
@@ -29247,6 +29248,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             wiring.registerLocalVerifyRestartHold(autoUpdater, svc);
             localVerifyTimer = setInterval(timedTick('server:localVerifyTimer', () => { void svc.tick().catch(() => { /* a failed tick retries next interval */ }); }), 30_000);
             localVerifyTimer.unref();
+            localVerifyResultTimer = setInterval(timedTick('server:localVerifyResultTimer', () => { void svc.fetchRunningResults().catch(() => { /* @silent-fallback-ok: the 30 s round asks again */ }); }), 5_000);
+            localVerifyResultTimer.unref();
             console.log(pc.green(svc.isPeerOnly() ? '  local-verify peer-only (runs verifies a coordinator hands this machine; never merges)' : '  local-verify enabled (server-run test verification for merges)'));
           } catch (e) {
             console.log(pc.red(`  local-verify NOT started — boot failed: ${(e as Error)?.message ?? e}`));
@@ -41159,6 +41162,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // CMT-1677: open pane observations end as observer-lost (unresolved), never silently dropped.
       try { promptDetector?.disposeOutcomeObserver(); } catch { /* best effort: observation only */ }
       if (localVerifyTimer) { clearInterval(localVerifyTimer); localVerifyTimer = null; }
+      if (localVerifyResultTimer) { clearInterval(localVerifyResultTimer); localVerifyResultTimer = null; }
       try { localVerifyStatus?.stop(); } catch { /* best effort */ }
       try { localVerifyService?.shutdown(); } catch { /* best effort: a restart re-queues lazily */ }
       try { localVerifyHelperRuntime.shutdown(); } catch { /* best effort: the helper holds no run-machine state */ }
