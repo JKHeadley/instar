@@ -241,7 +241,8 @@ sleep 120
     const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, trig.data.result === 'queued' ? 90_000 : 15_000);
     expect(runs, `no run row appeared:\n${output.slice(-3000)}`).toBeDefined();
     firstRow = structuredClone(runs![0]);
-    expect(firstRow.framework).toBe('claude-code');
+    // A refused start also writes a row, without a framework and with its reason in `error`.
+    expect(firstRow.framework, `unexpected framework; the row's error field says: ${String(firstRow.error)}`).toBe('claude-code');
     expect(firstRow.launch, 'the run row has no launch record — the feature is not alive').toBeDefined();
     // Ordering (start row written before the probe settles) is proved deterministically by T5's deferred probe.
     // Here the first HTTP observation may legitimately already carry the patch, so accept either value.

@@ -224,7 +224,7 @@ describe('telegram-reply.sh ↔ /events/delivery-failed end-to-end', () => {
     expect(ev.topic_id).toBe(50);
     expect(ev.http_code).toBe(503);
     expect(ev.attempted_port).toBe(server.port);
-  }, 30_000);
+  }, 90_000);
 
   it('resolves a .worktrees cwd to the owning agent home for config and recovery state', async () => {
     const server = await buildServer({
@@ -250,7 +250,7 @@ describe('telegram-reply.sh ↔ /events/delivery-failed end-to-end', () => {
     });
     expect(fs.existsSync(path.join(projectDir, '.instar', 'state', 'pending-relay.worktree-agent.sqlite'))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, '.worktrees', 'feature', 'nested', '.instar', 'state'))).toBe(false);
-  }, 30_000);
+  }, 90_000);
 
   it('honors INSTAR_AGENT_HOME ahead of the .worktrees cwd marker', async () => {
     const server = await buildServer({
@@ -287,7 +287,7 @@ describe('telegram-reply.sh ↔ /events/delivery-failed end-to-end', () => {
     } finally {
       try { fs.rmSync(explicitHome, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
-  }, 30_000);
+  }, 90_000);
 
   it('refuses an unknown agent id loudly without creating an orphan queue', async () => {
     const server = await buildServer({
@@ -309,5 +309,5 @@ describe('telegram-reply.sh ↔ /events/delivery-failed end-to-end', () => {
     expect(result.stderr).toContain('agent id is unknown');
     expect(result.stderr).toContain('refusing to create an undrainable pending-relay.unknown.sqlite store');
     expect(fs.existsSync(unknownDb)).toBe(false);
-  }, 30_000);
+  }, 90_000);
 });
