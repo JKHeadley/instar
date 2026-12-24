@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-three-tests-allow-a-slow-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T14:28:31.615Z",
+  "artifactPath": "upgrades/side-effects/group-three-tests-allow-a-slow-start.md",
+  "artifactSha256": "fe846a53059d0d0d7d6fe1e009e3c273ffe0ae29b5c9727b8c4a6725dd1c7516",
+  "coveredFiles": [
+    "tests/e2e/watchdog-test-runner-progress-alive.test.ts",
+    "tests/unit/codex-cli-provider-execjson.test.ts",
+    "tests/unit/locked-proof-watch-end.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One place in each of three test files; no installed file changes, the three share no file, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/three-tests-allow-a-slow-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-tests-allow-a-slow-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec8c3a13f3de4ad13d37f2b792176dd5ee567263aaf75735c788e4766e0b6c29",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T14:28:31.792Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The one new loop ends after 5 seconds and lives only in one test."
+  }
+}

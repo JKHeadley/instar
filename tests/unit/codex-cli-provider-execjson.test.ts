@@ -352,6 +352,8 @@ describe('end-to-end: funnel error row carries post-SIGTERM tokens', () => {
     fs.writeFileSync(
       script,
       `#!/bin/sh
+# A real codex answers --version at once (the older-CLI model check reads it).
+if [ "$1" = "--version" ]; then echo "codex-cli 0.169.0"; exit 0; fi
 trap 'printf %s\\\\n "{\\"msg\\":{\\"type\\":\\"token_count\\",\\"info\\":{\\"total_token_usage\\":{\\"input_tokens\\":777,\\"cached_input_tokens\\":300,\\"output_tokens\\":111,\\"total_tokens\\":888}}}}"; exit 1' TERM
 cat > /dev/null
 printf %s\\\\n '{"msg":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}}}'
