@@ -36,6 +36,7 @@ import {
 import type { FenceResult } from '../../src/monitoring/skillLearning/WriterFence.js';
 import type { FamilyProvider } from '../../src/monitoring/skillLearning/Drafter.js';
 import type { EventRow, LedgerReader, LedgerRow, LedgerWriter, OutcomeRow, RequestRow, SkillLearningConfig, SkillLearningSentinelLike, VerdictRow } from '../../src/monitoring/skillLearning/types.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const TOKEN = 'tok';
 const PIN = '246810';
@@ -193,7 +194,7 @@ function app(opts: { sentinel: SkillLearningSentinelLike | null; enabled?: boole
     if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.status(401).json({ error: 'Missing or invalid Authorization header' }); return; }
     next();
   });
-  a.use(createSkillLearningRoutes(ctx, { forwardTimeoutMs: 2_000 }));
+  a.use(createSkillLearningRoutes(ctx, { forwardTimeoutMs: waitDeadlineMs(2_000) }));
   return a;
 }
 const auth = { Authorization: `Bearer ${TOKEN}` };

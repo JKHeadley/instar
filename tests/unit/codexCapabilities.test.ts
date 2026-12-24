@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { codexSupportsHookTrustBypass, codexSupportsGpt61Sol, codexSupportsNewerModels, codexModelForCli, codexModelForCliAsync, codexCliVersion, codexCliVersionCached, refreshCodexCliVersion, versionProbeTimeoutMs, CODEX_OLDER_CLI_FALLBACKS, CODEX_MODEL_MIN_CLI, codexMinCliFor, codexCliRunsModel, __resetCodexCapabilityCache } from '../../src/core/codexCapabilities.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const made: string[] = [];
 
@@ -21,8 +22,7 @@ function fakeCodex(helpText: string): string {
   const bin = path.join(dir, 'codex');
   // Use a shell builtin so the responding fixture never waits on a second process.
   const quoted = "'" + helpText.replaceAll("'", "'\\''") + "'";
-  fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' ${quoted}\n`, { mode: 0o755 });
-  return bin;
+  return writeStandInScript(bin, `#!/bin/sh\nprintf '%s\\n' ${quoted}\n`);
 }
 
 beforeEach(() => {

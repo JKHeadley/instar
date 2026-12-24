@@ -55,17 +55,13 @@ describe('ChromeCdpReloginBrowser real process', () => {
         <iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html" width="${visible ? 400 : 0}" height="${visible ? 500 : 0}" style="${visible ? '' : 'display:none'}"></iframe></body></html>`;
       await browser.open(`data:text/html,${encodeURIComponent(page(true))}`);
       expect((await browser.snapshot('operator@example.com')).pageClass).toBe('captcha');
-    } finally {
-      await browser.close();
-    }
-    const browser2 = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
-    try {
       const hidden = `<!doctype html><html><head><title>Sign in</title></head><body><button>Continue</button>
         <iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html" style="display:none"></iframe></body></html>`;
-      await browser2.open(`data:text/html,${encodeURIComponent(hidden)}`);
-      expect((await browser2.snapshot('operator@example.com')).pageClass).not.toBe('captcha');
+      // The second page loads in the same browser: a second start of Chrome right after a close is what timed out here.
+      await browser.navigateTo(`data:text/html,${encodeURIComponent(hidden)}`);
+      expect((await browser.snapshot('operator@example.com')).pageClass).not.toBe('captcha');
     } finally {
-      await browser2.close();
+      await browser.close();
     }
   }, 90_000);
   it.skipIf(resolveChromeExecutable() === null)('plain warm-up runs Chrome with no debugging connection, quits it, and refuses while the automated browser is open', async () => {
@@ -218,39 +214,37 @@ describe('ChromeCdpReloginBrowser real process', () => {
   }, 60_000);
 
   it.skipIf(resolveChromeExecutable() === null)('matches one exact chooser leaf and refuses missing, duplicate, and substring collisions', async () => {
-    const withPage = async (html: string, run: (browser: ChromeCdpReloginBrowser) => Promise<void>) => {
-      const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chooser-profile-'));
-      dirs.push(profile);
-      const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
-      try { await browser.open(`data:text/html,${encodeURIComponent(html)}`); await run(browser); }
-      finally { await browser.close(); }
-    };
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chooser-profile-'));
+    dirs.push(profile);
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
+    try {
+      await browser.open('about:blank');
 
       const unique = `<!doctype html><body>Choose an account
         <button data-email="operator@example.com">Operator operator@example.com</button>
         <button data-email="other-operator@example.com">Other other-operator@example.com</button>
         <script>document.querySelector('[data-email="operator@example.com"]').onclick=()=>document.body.dataset.picked='expected'</script>`;
-    await withPage(unique, async (browser) => {
+      await browser.navigateTo(`data:text/html,${encodeURIComponent(unique)}`);
       expect(await browser.snapshot('operator@example.com')).toMatchObject({
         pageClass: 'account-chooser', expectedAccountVisible: true, expectedAccountMatchCount: 1,
       });
       await browser.chooseExpectedAccount('operator@example.com');
-    });
 
-    const missing = '<!doctype html><body>Choose an account<button data-email="someone@example.com">someone@example.com</button>';
-    await withPage(missing, async (browser) => {
+      const missing = '<!doctype html><body>Choose an account<button data-email="someone@example.com">someone@example.com</button>';
+      await browser.navigateTo(`data:text/html,${encodeURIComponent(missing)}`);
       expect(await browser.snapshot('operator@example.com')).toMatchObject({
         pageClass: 'account-chooser', expectedAccountVisible: false, expectedAccountMatchCount: 0,
       });
       await expect(browser.chooseExpectedAccount('operator@example.com')).rejects.toThrow('browser-element-not-found');
-    });
 
-    const duplicate = '<!doctype html><body>Choose an account<button data-email="operator@example.com">operator@example.com</button><button data-identifier="operator@example.com">operator@example.com</button>';
-    await withPage(duplicate, async (browser) => {
+      const duplicate = '<!doctype html><body>Choose an account<button data-email="operator@example.com">operator@example.com</button><button data-identifier="operator@example.com">operator@example.com</button>';
+      await browser.navigateTo(`data:text/html,${encodeURIComponent(duplicate)}`);
       expect(await browser.snapshot('operator@example.com')).toMatchObject({
         pageClass: 'account-chooser', expectedAccountVisible: false, expectedAccountMatchCount: 2,
       });
       await expect(browser.chooseExpectedAccount('operator@example.com')).rejects.toThrow('browser-element-not-found');
-    });
+    } finally {
+      await browser.close();
+    }
   }, 60_000);
 });

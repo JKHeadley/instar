@@ -12,6 +12,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { admission, compileOriginWorker } from '../helpers/telegramOriginStore.js';
 import { waitForOriginDisplayReady } from '../helpers/telegramOriginReady.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import type { OriginSessionLifecycle } from '../../src/messaging/telegram-origin/OriginSessionRegistry.js';
 import express from 'express';
 import { PendingRelayStore } from '../../src/messaging/pending-relay-store.js';
@@ -214,7 +215,7 @@ describe('Telegram origin production bootstrap', () => {
     // independent boot refresh must observe that attachment before readiness.
     await vi.waitFor(async () => expect((await boot.runtime.status()).activation.observations).toEqual(expect.arrayContaining([
       expect.objectContaining({ obligation: 'send-policy', state: 'ready', reason: 'send-policy-authority-attached' }),
-    ])), { timeout: 7000, interval: 100 });
+    ])), { timeout: waitDeadlineMs(7_000), interval: 100 });
     await waitForOriginDisplayReady(boot.runtime, { chatId: '-100123', topicId: '77' });
     const server = await new Promise<import('node:http').Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     cleanup.push(() => new Promise<void>((resolve, reject) => {

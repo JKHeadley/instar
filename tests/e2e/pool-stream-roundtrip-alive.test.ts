@@ -19,6 +19,7 @@ import { WebSocket } from 'ws';
 import { WebSocketManager } from '../../src/server/WebSocketManager.js';
 import { StreamTicketStore } from '../../src/server/StreamTicketStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 let dir: string;
 let servingHttp: http.Server;
@@ -103,8 +104,13 @@ function browserSubscribeAndCollect(): Promise<any[]> {
     const frames: any[] = [];
     const ws = new WebSocket(`ws://127.0.0.1:${requestingPort}/ws`);
     ws.on('open', () => ws.send(JSON.stringify({ type: 'subscribe', session: 'mini-sess', machineId: 'm_serving' })));
-    ws.on('message', (d) => { try { frames.push(JSON.parse(d.toString())); } catch { /* noop */ } });
-    setTimeout(() => { try { ws.close(); } catch { /* noop */ } resolve(frames); }, 700);
+    const finish = () => { clearTimeout(limit); try { ws.close(); } catch { /* noop */ } resolve(frames); };
+    // Ends at the first output frame; the limit only ends a stream that never delivers one.
+    const limit = setTimeout(finish, waitDeadlineMs(5_000));
+    ws.on('message', (d) => {
+      try { frames.push(JSON.parse(d.toString())); } catch { return; }
+      if (frames.at(-1).type === 'output') finish();
+    });
   });
 }
 

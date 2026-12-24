@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { UnixFlockProvider } from '../../src/core/PhysicalEffectLock.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const unix = process.platform === 'darwin' || process.platform === 'linux';
 const describeUnix = unix ? describe : describe.skip;
@@ -30,8 +31,8 @@ describeUnix('PhysicalEffectLock provider process conformance', () => {
     expect(Number.isInteger(helperPid)).toBe(true);
 
     process.kill(helperPid, 'SIGKILL');
-    await new Promise(resolve => setTimeout(resolve, 30));
-    expect(() => crashed.assertHeld()).toThrow();
+    // The kill is seen when Node reports the helper's exit; a busy machine needs more than a fixed 30 ms for that.
+    await vi.waitFor(() => expect(() => crashed.assertHeld()).toThrow(), { timeout: waitDeadlineMs(2_000), interval: 10 });
 
     const recovered = await provider.acquire('conversation:59199', Date.now() + 2_000);
     expect(recovered.epoch).toBe(crashed.epoch + 1);
