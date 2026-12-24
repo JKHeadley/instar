@@ -22,8 +22,10 @@ export const PEER_TRUST_LIMITS = Object.freeze({
   peerMainGreensKept: 50,
   locallyVerifiedKept: 20,
   durationsKept: 10,
-  /** Upper cap on the refresh age (under the 6 h suspect bound, with room for a local run). */
-  refreshCapMs: 2.5 * 60 * 60 * 1000,
+  /** Upper cap on the refresh age: this machine checks main itself at least this often (under the 6 h suspect bound, with room for a local run). */
+  refreshCapMs: 4 * 60 * 60 * 1000,
+  /** How old saved proof of a local main check may be after a restart. */
+  receiptMaxAgeMs: 2.5 * 60 * 60 * 1000,
 });
 
 export interface PeerMainGreen { head: string; peer: string; verifierVersion: string; policyHash: string; at: number }
@@ -213,13 +215,13 @@ export function matchingLocalMainReceipt(
     || !state.holding || !lease.holds || holdingDecision(state.holding, lease, expected.machineId) !== 'keep') return null;
   const finishedAt = Date.parse(anchor.finishedAt);
   if (!Number.isFinite(finishedAt) || finishedAt > expected.now
-    || expected.now - finishedAt >= PEER_TRUST_LIMITS.refreshCapMs) return null;
+    || expected.now - finishedAt >= PEER_TRUST_LIMITS.receiptMaxAgeMs) return null;
   return anchor;
 }
 
 /**
  * When peers stop serving `main` here: `suspectMs` − 1.5 × p90 of the last 10 local main durations,
- * capped at 2.5 h, no floor. `null` = not enough measurements yet (main stays local). `<= 0` = peers
+ * capped at 4 h, no floor. `null` = not enough measurements yet (main stays local). `<= 0` = peers
  * never serve main on this machine (its own runs leave no room inside the bound).
  */
 export function refreshAgeMs(durations: readonly number[], suspectMs: number): number | null {

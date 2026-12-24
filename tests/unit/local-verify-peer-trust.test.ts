@@ -61,8 +61,8 @@ describe('refresh age and routing', () => {
   it('fewer than 10 local durations: no measurement, so main stays local', () => {
     expect(refreshAgeMs(ten(20 * MIN).slice(0, 9), H)).toBeNull();
   });
-  it('fast runs reach the 2.5 h cap; a slow p90 hands main back earlier; too slow leaves no room', () => {
-    expect(refreshAgeMs(ten(20 * MIN), H)).toBe(PEER_TRUST_LIMITS.refreshCapMs);
+  it('fast runs reach the 4 h cap; a slow p90 hands main back earlier; too slow leaves no room', () => {
+    expect(refreshAgeMs(ten(20 * MIN), 2 * H)).toBe(4 * 60 * MIN);
     expect(refreshAgeMs(ten(90 * MIN), H)).toBe(H - 135 * MIN); // 45 minutes
     expect(refreshAgeMs(ten(120 * MIN), H)!).toBeLessThanOrEqual(0);
   });
@@ -138,7 +138,7 @@ describe('boot receipt reuse', () => {
     expect(matchingLocalMainReceipt({ ...state, anchor: { head: anchor.head, finishedAt: anchor.finishedAt } }, expected, lease)).toBeNull();
     for (const mismatch of [{ head: 'b'.repeat(40) }, { machineId: 'other' },
       { verifierVersion: 'v2' }, { policyHash: 'p2' }, { nodeVersion: 'v26' }, { now: now - 60 * MIN },
-      { now: Date.parse(anchor.finishedAt) + PEER_TRUST_LIMITS.refreshCapMs }]) {
+      { now: Date.parse(anchor.finishedAt) + PEER_TRUST_LIMITS.receiptMaxAgeMs }]) {
       expect(matchingLocalMainReceipt(state, { ...expected, ...mismatch }, lease)).toBeNull();
     }
     expect(matchingLocalMainReceipt(state, expected, { ...lease, epoch: 9 })).toBeNull();

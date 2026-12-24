@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-main-check-clock-only",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T13:25:20.545Z",
+  "artifactPath": "upgrades/side-effects/group-main-check-clock-only.md",
+  "artifactSha256": "512e7bc9c38d2d575dca59029029ffb6b61c44924302d42c145b6e648a141cbc",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-check-by-clock.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/unit/local-verify-peer-trust.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition, one removal from the waiting line and one limit. Which changes may land stays as it was; a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/main-check-clock-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-check-clock-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5bf517d6929aead30d523aacf07abb8e2abcaa62513755ccd411cf74a5a65290",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T13:25:20.889Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; fewer checks are ordered."
+  }
+}
