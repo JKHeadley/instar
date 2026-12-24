@@ -18,6 +18,7 @@ import {
   FEEDBACK_READINESS_SCHEMA_ID,
 } from './FeedbackReadinessArbiter.js';
 import { resolveCliFlag } from '../../core/models.js';
+import { CODEX_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { resolveCliModelFlag as codexModelFlag } from '../../providers/adapters/openai-codex/models.js';
 import { resolveCliModelFlag as geminiModelFlag } from '../../providers/adapters/gemini-cli/models.js';
 
@@ -114,6 +115,18 @@ export function brakePlainWords(reason: string): string {
   }
 }
 
+/**
+ * The same model in a newer version, e.g. gpt-6.2-astra then gpt-6.3-astra. The operator's
+ * approval still covers that: Codex calls stay pinned to the approved version. Other providers'
+ * calls are not pinned, so there the readiness proposal still asks.
+ */
+export function isNewerVersionOf(approved: string, offered: string): boolean {
+  const parse = (id: string) => /^(\D+)(\d+)(?:\.(\d+))?(-[a-z]+)$/.exec(id);
+  const a = parse(approved), b = parse(offered);
+  if (!a || !b || a[1] !== b[1] || a[4] !== b[4]) return false;
+  return Number(b[2]) > Number(a[2]) || (a[2] === b[2] && Number(b[3] ?? 0) > Number(a[3] ?? 0));
+}
+
 const BINDING_FIELDS = ['agentId', 'ownerMachineId', 'ownerEpoch', 'provider', 'modelFamily', 'promptVersion', 'schemaVersion', 'decisionPointId'] as const;
 
 export function buildReadinessAuthorityProposal(input: ReadinessAuthorityProposalInput): ReadinessAuthorityProposal {
@@ -143,7 +156,8 @@ export function buildReadinessAuthorityProposal(input: ReadinessAuthorityProposa
   } : null;
 
   const matches = Boolean(current && proposal &&
-    BINDING_FIELDS.every((field) => current[field] === proposal[field] || (field === 'ownerEpoch' && input.currentOwnerValid === true)) &&
+    BINDING_FIELDS.every((field) => current[field] === proposal[field] || (field === 'ownerEpoch' && input.currentOwnerValid === true) ||
+      (field === 'modelFamily' && proposal.provider === CODEX_CLI_FRAMEWORK && isNewerVersionOf(current.modelFamily, proposal.modelFamily))) &&
     current.maxBatch === proposal.maxBatch && current.maxTokens === proposal.maxTokens &&
     current.maxDailySpendUsd === proposal.maxDailySpendUsd);
   const status: ReadinessAuthorityProposal['status'] = !current ? 'none'

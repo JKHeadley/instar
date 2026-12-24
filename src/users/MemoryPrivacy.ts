@@ -200,12 +200,12 @@ export class MemoryPrivacy {
 
   /**
    * A fingerprint of who counts as the operator (the baseline's operator keys,
-   * the owner, and the configured Telegram owner `isOwnerSender` compares with), so a reader that labelled rows earlier can tell the
+   * the owner, the configured Telegram owner `isOwnerSender` compares with, and the owner's own number), so a reader that labelled rows earlier can tell the
    * binding has changed and relabel (context-budget §8, U). Identity only.
    */
   operatorBindingFingerprint(): string {
     const keys = [...this.state.operatorKeys].sort().join('\n');
-    return createHash('sha256').update(`${this.state.baselineDone ? 1 : 0}\n${this.ownerUserId() ?? ''}\n${this.deps.reachable().telegramOwnerId ?? ''}\n${keys}`).digest('hex');
+    return createHash('sha256').update(`${this.state.baselineDone ? 1 : 0}\n${this.ownerUserId() ?? ''}\n${this.deps.reachable().telegramOwnerId ?? ''}\n${this.ownerTelegramKey() ?? ''}\n${keys}`).digest('hex');
   }
 
   /** True when this sender is the operator recorded at baseline. */
@@ -299,6 +299,23 @@ export class MemoryPrivacy {
     if (owner !== null && owner !== OPERATOR_PERSON_ID) return false;
     const telegramOwner = this.deps.reachable().telegramOwnerId;
     return telegramOwner != null && senderKey === `telegram:${telegramOwner}`;
+  }
+
+  /**
+   * Whether a stored message is the operator's own words (its label in the topic layers; it unlocks no memory).
+   * Beside the two checks above it knows the owner's Telegram number from the owner's own profile: a stored
+   * message carries the number Telegram vouches for, and often no profile id.
+   */
+  isOperatorMessage(senderKey: string | null, personId: string | null): boolean {
+    if (this.isOperator(senderKey) || this.isOwnerSender(senderKey, personId)) return true;
+    const key = this.ownerTelegramKey();
+    return key !== null && senderKey === key;
+  }
+
+  private ownerTelegramKey(): string | null {
+    const owner = this.ownerUserId();
+    const number = this.deps.users().find((u) => u.id === owner)?.telegramUserId;
+    return number != null ? `telegram:${number}` : null;
   }
 
   ownerUserId(): string | null {

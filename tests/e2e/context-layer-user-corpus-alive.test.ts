@@ -71,7 +71,7 @@ describe('U with referent stubs — alive on the production init path', () => {
           layers: _contextLayers, store: topicIntentStore, sessions: { listRunningSessions: () => [], checkSessionWorkState: async () => 'idle' as const },
           machine: 'm_e2e', projectDir: sd,
           topicMemory: topicMemory ?? null,
-          isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperator(senderKey) || _memoryPrivacyWired.isOwnerSender(senderKey, userId),
+          isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperatorMessage(senderKey, userId),
           bindingFingerprint: () => _memoryPrivacyWired.operatorBindingFingerprint(),
         })
       : null;
@@ -132,7 +132,7 @@ describe('U with referent stubs — alive on the production init path', () => {
   it('WIRED: server.ts passes TopicMemory and the operator binding; the route and the capture seam exist', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain('topicMemory: topicMemory ?? null,');
-    expect(src).toContain('isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperator(senderKey) || _memoryPrivacyWired.isOwnerSender(senderKey, userId),');
+    expect(src).toContain('isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperatorMessage(senderKey, userId),');
     expect(src).toContain('bindingFingerprint: () => _memoryPrivacyWired.operatorBindingFingerprint(),');
     expect(src).toContain('...(layerWiring ? layerWiring.captureDeps : {}),');
     const wiring = fs.readFileSync(path.join(ROOT, 'src/monitoring/contextLayers/layerCaptureWiring.ts'), 'utf-8');

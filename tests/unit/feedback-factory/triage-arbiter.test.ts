@@ -330,6 +330,19 @@ describe('triage authority proposal', () => {
   });
 });
 
+describe('triage authority proposal — model versions', () => {
+  it('a newer version of the approved model asks nothing; an older one, another provider or a paused approval asks', () => {
+    const ask = (approved: string, offered: string, provider = 'codex-cli', currentMode: 'active' | 'proposal-only' = 'active') => buildTriageAuthorityProposal({
+      agentId: 'echo', binding: { ownerMachineId: 'm1', ownerEpoch: 1 }, route: { framework: 'codex-cli', model: offered },
+      current: { ...authority, provider, modelFamily: approved }, currentMode, maxCallsPerDay: 150,
+    }).approveAction;
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra')).toBeNull();
+    expect(ask('gpt-6.3-astra', 'gpt-6.2-astra')).toBe('replace');
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra', 'claude-code')).toBe('replace');
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra', 'codex-cli', 'proposal-only')).toBe('replace');
+  });
+});
+
 describe('triage packet — withheld evidence is a cut', () => {
   it('an oversize report the scrubber withholds marks the packet truncated (so it can never be ignored)', () => {
     const cluster = { clusterId: 'big', title: 'Huge log paste', description: '', type: 'bug', reportCount: 1 };

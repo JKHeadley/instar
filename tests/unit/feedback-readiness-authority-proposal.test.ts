@@ -92,6 +92,33 @@ describe('buildReadinessAuthorityProposal', () => {
     expect(p.approveAction).toBe('replace');
   });
 
+  it('a newer version of the approved model asks nothing; anything else still asks', () => {
+    const ask = (approved: string, offered: string, over: Partial<AuthorityRecord> = {}) => buildReadinessAuthorityProposal({
+      ...BASE, route: { framework: 'codex-cli', model: offered }, current: record({ modelFamily: approved, ...over }), currentMode: 'active',
+    }).approveAction;
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra')).toBeNull();
+    expect(ask('gpt-6-astra', 'gpt-6.3-astra')).toBeNull();
+    expect(ask('gpt-6.3-astra', 'gpt-6.2-astra')).toBe('replace');
+    expect(ask('gpt-6.2-sol', 'gpt-6.3-astra')).toBe('replace');
+    expect(ask('gpt-5.5', 'gpt-6.3-astra')).toBe('replace');
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra', { provider: 'claude-code' })).toBe('replace');
+    expect(ask('gpt-6.2-astra', 'gpt-6.3-astra', { promptVersion: 'older-prompt' })).toBe('replace');
+  });
+
+  it('a provider whose calls are not pinned to the approved version still asks', () => {
+    const p = buildReadinessAuthorityProposal({
+      ...BASE, route: { framework: 'gemini-cli', model: 'gemini-2.5-pro' }, current: record({ provider: 'gemini-cli', modelFamily: 'gemini-2.4-pro' }), currentMode: 'active',
+    });
+    expect(p.proposal?.modelFamily).toBe('gemini-2.5-pro');
+    expect(p.approveAction).toBe('replace');
+  });
+
+  it('a newer version does not hide a raised limit or a paused approval', () => {
+    const input = { ...BASE, route: { framework: 'codex-cli' as const, model: 'gpt-6.3-astra' }, current: record({ modelFamily: 'gpt-6.2-astra' }) };
+    expect(buildReadinessAuthorityProposal({ ...input, currentMode: 'active', envelope: { maxDailySpendUsd: 6 } }).approveAction).toBe('replace');
+    expect(buildReadinessAuthorityProposal({ ...input, currentMode: 'proposal-only' }).approveAction).toBe('replace');
+  });
+
   it('active record keeps its envelope unless the operator edits it', () => {
     const kept = buildReadinessAuthorityProposal({ ...BASE, current: record({ maxBatch: 20, maxDailySpendUsd: 2 }), currentMode: 'active' });
     expect(kept.proposal).toMatchObject({ maxBatch: 20, maxDailySpendUsd: 2 });

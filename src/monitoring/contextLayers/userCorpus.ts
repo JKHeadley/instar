@@ -365,6 +365,8 @@ export class UserCorpus {
       rowId,
       pastedArtifact: m.text.length > PASTED_ARTIFACT_CHARS,
       ...(m.text.length > PASTED_ARTIFACT_CHARS ? { pasteHandling: 'whole-until-superseded' } : {}),
+      // A part set off by a line of dashes is often somebody else's text the sender pasted in.
+      ...(/^\s*[-—]{2,}\s*$/m.test(m.text) ? { mayHoldPaste: true } : {}),
       ...(m.fromUser !== true ? { agentAuthored: true } : {}),
       ...(m.fromUser === true && senderKeyOf(m) === null ? { unattributed: true } : {}),
     });

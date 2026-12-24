@@ -21010,7 +21010,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   machine: _meshSelfId ?? 'local', projectDir: config.projectDir,
                   // §6 row U, §8: the protected user corpus from TopicMemory sender rows, bound to the operator through memory privacy.
                   topicMemory: topicMemory ?? null,
-                  isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperator(senderKey) || _memoryPrivacyWired.isOwnerSender(senderKey, userId),
+                  isOperator: ({ senderKey, userId }) => _memoryPrivacyWired.isOperatorMessage(senderKey, userId),
                   bindingFingerprint: () => _memoryPrivacyWired.operatorBindingFingerprint(),
                   // §6.1 S7: the Anchor/ledger backfill (history entries backfilled-unconfirmed, one
                   // confirmation folded into a reply). Its own switch, default off, read live.
@@ -39504,7 +39504,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const due = commitmentTracker.getActiveByTopicId(Number(t)).flatMap((c) => [c.checkInAt, c.nextUpdateDueAt]).map((x) => (x ? Date.parse(String(x)) : NaN)).filter((x) => Number.isFinite(x));
               return due.length ? Math.min(...due) : null;
             },
-            messages: (t, limit) => topicMemory ? topicMemory.getRecentMessages(Number(t), limit).map((m) => foldMessageRow(m, _memoryPrivacyWired ? ({ senderKey, userId }) => _memoryPrivacyWired!.isOperator(senderKey) || _memoryPrivacyWired!.isOwnerSender(senderKey, userId) : undefined)) : [],
+            messages: (t, limit) => topicMemory ? topicMemory.getRecentMessages(Number(t), limit).map((m) => foldMessageRow(m, _memoryPrivacyWired ? ({ senderKey, userId }) => _memoryPrivacyWired!.isOperatorMessage(senderKey, userId) : undefined)) : [],
             archivedEntryIds: (t) => new Set(Object.keys(layers.archive.readIndex(t).entries)),
             artifactSignals: (t, h) => {
               // §7.1: an OPEN commitment of this topic naming a finished stretch's artifact contests that stretch.

@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-owners-words-kept-and-approvals-not-asked-twice",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T21:19:55.306Z",
+  "artifactPath": "upgrades/side-effects/group-owners-words-kept-and-approvals-not-asked-twice.md",
+  "artifactSha256": "8c34fe44f035b4ff451b112f88bed55b95eb930bfe2b030aeea0068e328e66fc",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/feedback-factory/drain/readinessAuthorityProposal.ts",
+    "src/feedback-factory/triage/triageAuthorityProposal.ts",
+    "src/monitoring/contextLayers/anchorLedger.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "src/users/MemoryPrivacy.ts",
+    "tests/e2e/context-layer-anchor-ledger-alive.test.ts",
+    "tests/e2e/context-layer-backfill-alive.test.ts",
+    "tests/e2e/context-layer-user-corpus-alive.test.ts",
+    "tests/unit/context-layer-anchor-ledger.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/context-layer-user-corpus.test.ts",
+    "tests/unit/feedback-factory/triage-arbiter.test.ts",
+    "tests/unit/feedback-readiness-authority-proposal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number compared with the owner's profile for the marks of stored messages, and one comparison of two version numbers; no new route or stored data, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/owners-words-kept-and-approvals-not-asked-twice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owners-words-kept-and-approvals-not-asked-twice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "341384b1e06714b9439bde4a35ba64abe21ea7b1100f7df4146b98ee62ef0d58",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T21:19:56.000Z"
+  },
+  "classClosure": {
+    "defectClass": "instrument-semantic-darkness",
+    "closure": "n/a",
+    "reason": "one missing step in recognising the owner, held by tests of the four senders; the model member adds no loop, timer or retry"
+  }
+}
