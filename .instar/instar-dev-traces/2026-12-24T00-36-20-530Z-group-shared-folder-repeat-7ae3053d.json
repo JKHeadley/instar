@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-shared-folder-repeat",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T00:36:20.530Z",
+  "artifactPath": "upgrades/side-effects/group-shared-folder-repeat.md",
+  "artifactSha256": "cdc3c5891830fb5aad4f14d978c67856a1780d6dd858d8c1755fec614be33f15",
+  "coveredFiles": [
+    "tests/integration/telegram-forward-refused-inbound.test.ts",
+    "tests/unit/MacDesktopHostCapture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two test files only; no product code changes, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/shared-folder-repeat.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shared-folder-repeat.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97fc17ddb767c0623d9b5e2264ca8502185cf3cc5076a088c0d7610388940bff",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T00:36:20.673Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
