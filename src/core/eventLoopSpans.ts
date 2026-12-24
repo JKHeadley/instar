@@ -18,7 +18,7 @@
  * the loop inside this call). Work it does after an await is not attributed.
  */
 
-import { performance } from 'node:perf_hooks';
+import { performance, PerformanceObserver } from 'node:perf_hooks';
 import type { Request, Response, NextFunction } from 'express';
 
 let longestMs = 0;
@@ -78,6 +78,19 @@ export function spanMiddleware(): (req: Request, res: Response, next: NextFuncti
       }
     }
   };
+}
+
+/**
+ * Counts each garbage-collection pause as a span, so a freeze it caused is named
+ * like any other step. One pause counts by itself: many short ones in a window
+ * are not added up. Returns the function that stops it.
+ */
+export function watchGarbageCollection(): () => void {
+  const observer = new PerformanceObserver((list) => {
+    for (const pause of list.getEntries()) noteSpan('garbage collection', pause.duration);
+  });
+  observer.observe({ entryTypes: ['gc'] });
+  return () => observer.disconnect();
 }
 
 /** The longest span since the last call, then start a new window. Called once per gauge window. */

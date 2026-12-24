@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-freeze-log-gc-pause",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T05:07:37.225Z",
+  "artifactPath": "upgrades/side-effects/group-freeze-log-gc-pause.md",
+  "artifactSha256": "f17d1d563b59879504778532a711ae1ba7bc1e1ba3e8922717a0032bb7b64579",
+  "coveredFiles": [
+    "src/core/WriteAdmission.ts",
+    "src/core/eventLoopSpans.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more step name in a log; nothing acts on it; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/freeze-log-gc-pause.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-freeze-log-gc-pause.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "81224099cafc5d250d1a75dd00b51b0864a993fea3b0b4a9acc13318c459cb98",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T05:07:37.427Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
