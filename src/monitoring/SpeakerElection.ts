@@ -47,7 +47,8 @@ export interface SpeakerElectionDeps {
   leaseStable: () => boolean;
   /** Dwell window ms for both defer-bounding and speaker-identity hold. */
   dwellMs?: number;
-  /** Observability hook (P7): every verdict is reported, never silent. */
+  /** Observability hook (P7): a topic's verdict is reported when it differs from the last one
+   *  reported. A 'dwell-hold' repeats a verdict already reported, so it is never reported itself. */
   onVerdict?: (topicId: number, verdict: SpeakerVerdict) => void;
   /**
    * Owner-liveness ENFORCE flag (speaker-election-owner-liveness Layer 1/2).
@@ -107,6 +108,8 @@ export class SpeakerElection {
   private readonly unstableSince = new Map<number, number>();
   /** Per topic+owner consecutive dark checks (sustained-dark, ACT-1196). */
   private readonly darkStreak = new Map<string, { first: number; misses: number }>();
+  /** Per topic the reason last reported to onVerdict. */
+  private readonly reported = new Map<number, SpeakerVerdict['reason']>();
 
   constructor(deps: SpeakerElectionDeps) {
     this.deps = deps;
@@ -119,7 +122,11 @@ export class SpeakerElection {
    */
   decide(topicId: number, stampedOwner?: string | null): SpeakerVerdict {
     const v = this.decideInner(topicId, stampedOwner ?? null);
-    try { this.deps.onVerdict?.(topicId, v); } catch { /* observability never gates */ }
+    if (v.reason !== 'dwell-hold' && this.reported.get(topicId) !== v.reason) {
+      if (this.reported.size > 512) this.reported.clear(); // bounded; a reset only repeats a line
+      // Remembered only once it was reported: a failed report is tried again at the next decision.
+      try { this.deps.onVerdict?.(topicId, v); this.reported.set(topicId, v.reason); } catch { /* observability never gates */ }
+    }
     if (!v.speak && !v.defer && v.reason !== 'dwell-hold') {
       // decide() runs per emission: one row per topic and reason per hour.
       featureEvidence.recordAtMostEvery('multiMachine.seamlessness.ws3OneVoice', `withheld|${topicId}|${v.reason}`, 60 * 60_000, { kind: 'fired', reason: `send withheld: ${v.reason}`, context: { topicId, verdict: v.reason, poolSize: this.deps.poolMachineIds().length } });
