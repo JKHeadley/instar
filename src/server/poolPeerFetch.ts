@@ -189,6 +189,11 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
     ])
     : await pending;
   pending.catch(() => { /* @silent-fallback-ok: the abort above already ended this read */ });
+  return signedAnswerResponse(res);
+}
+
+/** The answer of a signed command that ran one of the peer's own routes, as the Response of that route; throws when it did not run. */
+export function signedAnswerResponse(res: Awaited<ReturnType<PoolRouteSignedRead>>): Response {
   if (!res.ok) throw new Error(`signed pool read refused: ${res.reason ?? `HTTP ${res.status}`}`);
   const body = res.result as { ok?: unknown; status?: unknown; body?: unknown; reason?: unknown } | null | undefined;
   if (!body || body.ok !== true || typeof body.status !== 'number' || typeof body.body !== 'string') {

@@ -34,6 +34,7 @@ interface RouteRule {
 const INT = /^\d{1,9}$/;
 const HOURS = /^\d{1,6}(?:\.\d{1,17})?$/; // a fraction of an hour is a caller shape too
 const NONE: readonly Shape[] = [{ required: {} }];
+const TYPED = /^[^\u0000-\u001f]{0,200}$/; // a filter passed on as the user typed it, empty included
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
 
 const ROUTES: readonly RouteRule[] = [
@@ -50,6 +51,13 @@ const ROUTES: readonly RouteRule[] = [
       { required: { scope: /^local$/, part: /^review$/ } },
     ],
   },
+  // The open cases the failure-callout investigator claims, and one case; its writes go as `correction-write`.
+  {
+    path: /^\/corrections$/,
+    shapes: [{ required: { limit: INT }, optional: { before: TYPED, since: TYPED, severity: TYPED, unresolved: TYPED, kind: TYPED, status: TYPED, investigable: TYPED } }],
+  },
+  { path: /^\/corrections\/CORR-[A-Za-z0-9._-]{1,150}$/, shapes: NONE },
+  { path: /^\/corrections\/CORR-[A-Za-z0-9._-]{1,150}\/failure-episodes$/, shapes: [{ required: { limit: INT }, optional: { beforeVersion: INT } }] },
   { path: /^\/telegram\/topics$/, shapes: NONE },
   {
     path: /^\/telegram\/topics\/-?\d{1,20}\/messages$/,
@@ -163,7 +171,7 @@ export function redactPoolRouteBody(text: string, clean: (s: string) => string):
 }
 
 /** Read a body to text, stopping as soon as it passes `maxBytes`; null when it is too large. */
-async function readBounded(r: Response, maxBytes: number): Promise<string | null> {
+export async function readBounded(r: Response, maxBytes: number): Promise<string | null> {
   if (!r.body) return '';
   const reader = r.body.getReader();
   const chunks: Uint8Array[] = [];

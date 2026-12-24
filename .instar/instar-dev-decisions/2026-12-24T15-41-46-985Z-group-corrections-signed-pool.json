@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-24T15:41:46.985Z",
+  "slug": "group-corrections-signed-pool",
+  "headCommit": "730845736fa143a2d422b24ccf398b6b8357b5b9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 119,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/correctionWrite.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/poolRouteGet.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 101,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3abe7d50f9abeed3e3018eb8730688713cae21843ed68d9ea94a24138874d3d3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; at most three cases per run and bounded attempts per case, as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Moves existing calls to the signed mesh and adds one command that calls an existing route; no rule changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T15-41-20-275Z-group-corrections-signed-pool-3d69aee9.json",
+      "hash": "007b028b15ec9943793d9dc05b11b79634a40443",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-corrections-signed-pool.md",
+      "hash": "29d94e47724e935304eaa67a4e812c9beb59bbb4",
+      "stagedHash": "29d94e47724e935304eaa67a4e812c9beb59bbb4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 169
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 122
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 96
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 104
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 32
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 188
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 34
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 283
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 28
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 28
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 386
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "da1939dbc9414c1a337fd9477d674598d85048c3",
+        "stagedBlob": "3a9f036f856a946ede287f1618f0b15638f4b60b"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "77a0e72ef763f614397184054ca3ada239f7a1f7",
+        "stagedBlob": "64fcd2035a1a413d0d66dd7f9798262451029121"
+      },
+      {
+        "path": "src/core/correctionWrite.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3f6a322ce00e3f5fcd5d5b93a8fdc93eec9733c7"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c8ba7c6655a87b4f2cfc00b6edcc5eb05d4e2446",
+        "stagedBlob": "9704bbb6c67daf91eb69b2869dc6a0baeff54816"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "9545fdc21accf9f9feb41c23376abff5548f905e",
+        "stagedBlob": "1f8c2775f7f3e694b8dd6a7d3882c433729047e8"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a6574911e4eab5269da0487c40cf2bb9b8ee2c2c",
+        "stagedBlob": "dd9fc177fe16b4712b3057d141e83e67c8173ac3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 29,
+        "deleted": 17,
+        "baseBlob": "4119ec3b2c6873a26a2237dd41b60df2c895ee81",
+        "stagedBlob": "6a5be3a17c37204f66b13a23a815eb3f6977c95a"
+      }
+    ]
+  }
+}
