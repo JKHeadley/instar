@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-three-tests-that-needed-a-second-try",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T20:01:16.864Z",
+  "artifactPath": "upgrades/side-effects/group-three-tests-that-needed-a-second-try.md",
+  "artifactSha256": "ac801af54eaeb6626c020f576d0aa30a3257a550e11cf61248e0c5a34bb1d094",
+  "coveredFiles": [
+    "tests/unit/job-portable-bundle.test.ts",
+    "tests/unit/telegram-origin-store.test.ts",
+    "tests/unit/tmux-private-launch.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only; no installed file changes, and a revert undoes all of it.",
+  "eli16Path": "upgrades/side-effects/three-tests-that-needed-a-second-try.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-tests-that-needed-a-second-try.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "075581ae452f64a523b36451bd608f5529d4918eaa65afba6b1898db11aedf38",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T20:01:17.059Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No program file changes; no loop, timer or retry is added to the program."
+  }
+}
