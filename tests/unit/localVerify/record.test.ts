@@ -5,8 +5,9 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  validateRecord, recordKey, executionKey, statusDescription, stateLabel, type LocalVerifyRecord,
+  FLAKY_RETRIED_MAX, validateRecord, recordKey, executionKey, statusDescription, stateLabel, type LocalVerifyRecord,
 } from '../../../src/localVerify/record.js';
+import { LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 
 const H = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -236,11 +237,12 @@ describe('validateRecord — flakyRetried name fields', () => {
     });
     const first = named('tests/unit/first.test.ts', ['a', 'b']);
     expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c'])] as never })).ok).toBe(true);
-    // The cap counts named FILES (6, the re-run budget), not names: 2 + 2 names is fine, a seventh file is not.
+    // The cap counts named FILES (10, the re-run budget), not names: 2 + 2 names is fine, an eleventh file is not.
     expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c', 'd'])] as never })).ok).toBe(true);
-    const six = Array.from({ length: 6 }, (_, k) => named(`tests/unit/f${k}.test.ts`, ['a', 'b', 'c']));
-    expect(validateRecord(rec({ flakyRetried: six as never })).ok).toBe(true);
-    expect(validateRecord(rec({ flakyRetried: [...six, named('tests/unit/f6.test.ts', ['a'])] as never })).ok).toBe(false);
+    expect(LOCAL_VERIFY_LIMITS.isolationRerunBudget).toBeLessThanOrEqual(FLAKY_RETRIED_MAX); // else a green run loses names
+    const ten = Array.from({ length: 10 }, (_, k) => named(`tests/unit/f${k}.test.ts`, ['a', 'b', 'c']));
+    expect(validateRecord(rec({ flakyRetried: ten as never })).ok).toBe(true);
+    expect(validateRecord(rec({ flakyRetried: [...ten, named('tests/unit/f10.test.ts', ['a'])] as never })).ok).toBe(false);
     expect(validateRecord(rec({ flakyRetried: [named('tests/unit/many.test.ts', ['a', 'b', 'c', 'd'])] as never })).ok).toBe(false); // per entry still 3
   });
   const ev = (test: string) => ({ test, mainAt: '2026-11-16T10:00:00.000Z', mainLine: 'Error: x', prLine: 'Error: x', mainRunLog: 'a'.repeat(32) + '.log' });

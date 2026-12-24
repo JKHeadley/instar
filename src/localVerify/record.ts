@@ -332,7 +332,7 @@ function flakyNameFieldsOk(r: Record<string, unknown>): boolean {
   });
 }
 
-/** At most this many flaky entries on a record (the re-run cap is smaller). */
+/** At most this many flaky entries on a record (the re-run budget may not be larger). */
 export const FLAKY_RETRIED_MAX = 10;
 
 /** The `pr` value a `main` verify carries (records keyed by PR never use it). */
@@ -416,9 +416,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
       return !!r && typeof r.file === 'string' && r.file.length > 0 && r.file.length <= 300 && typeof r.lane === 'string'
         && typeof r.firstMessage === 'string' && r.firstMessage.length <= 2000 && flakyNameFieldsOk(r);
     });
-    // Named recovery is capped per FILE, at most 6 named files (mirrors policy.ts
-    // LOCAL_VERIFY_LIMITS.isolationRerunBudget; each entry still names at most 3 tests, above).
-    if (!ok || (x.flakyRetried as FlakyRetry[]).filter((r) => r.namedRetry).length > 6) errors.push('flakyRetried');
+    if (!ok) errors.push('flakyRetried');
   }
   if (x.failedFiles !== undefined) {
     if (!isBoundedFailedFileSet(x.failedFiles) || x.outcome !== 'failure' || x.kind === 'main') errors.push('failedFiles');

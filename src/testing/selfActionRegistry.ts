@@ -3861,14 +3861,14 @@ const localVerifyStatusPassBackoff: SelfActionController = {
 
 /**
  * local-verify-flake-rerun — the isolation re-run inside one verify: a lane whose only
- * problem is 1..3 failed files re-runs exactly those files, and the cap (3) covers the whole
+ * problem is 1..3 failed files re-runs exactly those files, and the cap (10) covers the whole
  * verify and counts FILES. A plain file is re-run once. A file that imports a changed file and
  * whose failed tests `main` has all shown flaky is re-run up to three times in a row (spec
  * local-verify-import-related-rerun.md); its first run that does not pass ends its sequence.
  * Pinned worst case (targetAlwaysRejects): every lane of every verify has 3 failing files, all
  * of them import-related with main evidence, and every solo run passes, so each file gets all
- * three runs. Per verify: lanes 1 and 2 re-run their 3 files three times each, lane 3 none (the
- * budget of 6 files is spent) ⇒ ≤ 6 × 3 = 18 solo runs, each file at most 3. The model drives ONE verify
+ * three runs. Per verify: the three lanes re-run their 3 files three times each (27 solo runs),
+ * inside the budget of 10 files ⇒ ≤ 10 × 3 = 30 solo runs, each file at most 3. The model drives ONE verify
  * (verifies themselves are bounded by the queue's own controllers), so the bound is
  * horizon-independent.
  */

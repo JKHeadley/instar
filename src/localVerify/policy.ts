@@ -67,8 +67,11 @@ export const LOCAL_VERIFY_LIMITS = Object.freeze({
    * of one file costs 1 however many of its tests failed. Was 3, shared with the per-lane cap
    * above: on main adc2966c (2026-12-10) one unit file's 3 failed tests spent it all and three
    * integration files that failed on timing got no re-run, so main was red (Chief 53556791).
+   * Was 6: on main 126956c6 (2026-12-23) three re-run files passed and four unit files that failed
+   * on time limits got none, so a 48-minute check was lost. At most FLAKY_RETRIED_MAX (record.ts):
+   * a record names no more files than that, and a longer list would be cut without a word.
    */
-  isolationRerunBudget: 6,
+  isolationRerunBudget: 10,
   /** Consecutive solo passes, each by name, that clear an import-related file with main evidence. */
   isolationRerunImportRelatedPasses: 3,
   /**

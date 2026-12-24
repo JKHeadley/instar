@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-repeat-allowance-ten-files",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T11:28:29.546Z",
+  "artifactPath": "upgrades/side-effects/group-repeat-allowance-ten-files.md",
+  "artifactSha256": "eadfed621dc5568d4afcd7ec847d3873cc69f05579b301722fba4559bb9925dc",
+  "coveredFiles": [
+    "src/localVerify/policy.ts",
+    "src/localVerify/record.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/record.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number rises to the limit the record already has and one duplicate limit goes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/repeat-allowance-ten-files.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-repeat-allowance-ten-files.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67e57bb3ebf94fefa47ec82de2f004c81a1d4dff6f448d69529376b3ca084b54",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T11:28:29.933Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
