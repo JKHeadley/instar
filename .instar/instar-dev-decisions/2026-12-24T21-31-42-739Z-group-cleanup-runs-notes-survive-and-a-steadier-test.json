@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-24T21:31:42.739Z",
+  "slug": "group-cleanup-runs-notes-survive-and-a-steadier-test",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/MemoryExporter.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/diskSteward/pruneRunner.ts",
+      "src/monitoring/diskStewardMain.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 50
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5383163a0bd3115e23f6a30e1d253233eb78905983e8cdde886e48f55a08a525",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one real cleanup in six hours at most, a time budget and a lock; no loop or timer is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One rule is removed from the automatic cleanup, one function keeps lines the export did not write, and one test repeats a step; no new route or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T21-31-17-110Z-group-cleanup-runs-notes-survive-and-a-steadier-test-9cce7f82.json",
+      "hash": "cb970eadacf79862c4bec32c9c407165f5764e55",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-cleanup-runs-notes-survive-and-a-steadier-test.md",
+      "hash": "04d3b4326b110ee10d1adaf21db7fbd01125f9d8",
+      "stagedHash": "04d3b4326b110ee10d1adaf21db7fbd01125f9d8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 95
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/MemoryExporter.ts",
+        "added": 27,
+        "deleted": 2,
+        "baseBlob": "ffecbb52101fa3c8bb4c0726abed8fc71b76a1c5",
+        "stagedBlob": "c1f6111aa35b38905bdcd28c2435cbdbe9fe5d45"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 4,
+        "deleted": 22,
+        "baseBlob": "3900dd3c75a2290cdc2b843db46479e5a2eb2252",
+        "stagedBlob": "8992b4b2f07906567f0cc1abbfd6e68dda1d9f3a"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "503a03d6cc87657b3d4c65c92fc3d08f283c5390",
+        "stagedBlob": "ea0bedf3a3d191a1a3d299e68016ceff3177d44a"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneRunner.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "bc156050c5ba66e534590f0c6874394ce236455c",
+        "stagedBlob": "60169d96724eee9c69db8963a11f6b80bc745c6c"
+      },
+      {
+        "path": "src/monitoring/diskStewardMain.ts",
+        "added": 18,
+        "deleted": 23,
+        "baseBlob": "c42fd76e96c3c389f48ac5cdda4a10f752f5cddb",
+        "stagedBlob": "55f8ffbf7952e2fdf93a644fe4df5c4a2b41ab88"
+      }
+    ]
+  }
+}

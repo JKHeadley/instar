@@ -103,6 +103,26 @@ const DOMAIN_ORDER = [
   'security', 'business', 'relationships', 'communication',
 ];
 
+/** The footer line that ends the generated part of the file. */
+const GENERATED_FOOTER = /^\*Auto-generated from SemanticMemory \(.*\*$/gm;
+
+/**
+ * The part of an existing MEMORY.md this exporter did not write: everything below
+ * the last generated footer, or the whole file when it has none (hand-written).
+ * Pre-compaction pointer lines are left out: each points to its own file in
+ * `.instar/memory/`, and hundreds arrive a day, so keeping them would grow the
+ * file without limit.
+ */
+function notesToKeep(existing: string): string {
+  const footer = [...existing.matchAll(GENERATED_FOOTER)].at(-1);
+  const below = footer ? existing.slice(footer.index + footer[0].length) : existing;
+  return below
+    .split('\n')
+    .filter(line => !line.startsWith('- [precompact: ') && line.trimEnd() !== '## Pre-Compaction Saves')
+    .join('\n')
+    .trim();
+}
+
 // ─── Implementation ─────────────────────────────────────────────
 
 export class MemoryExporter {
@@ -168,7 +188,9 @@ export class MemoryExporter {
   }
 
   /**
-   * Generate and write MEMORY.md to a file path.
+   * Generate and write MEMORY.md to a file path. Notes added below the generated
+   * part (jobs and sessions append there) are kept. Without the footer the two
+   * parts cannot be told apart, so `includeFooter: false` still replaces the file.
    */
   write(filePath: string): WriteResult {
     const result = this.generate();
@@ -191,7 +213,10 @@ export class MemoryExporter {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    fs.writeFileSync(filePath, result.markdown, 'utf-8');
+    const kept = this.includeFooter && fs.existsSync(filePath)
+      ? notesToKeep(fs.readFileSync(filePath, 'utf-8'))
+      : '';
+    fs.writeFileSync(filePath, kept ? `${result.markdown}\n${kept}\n` : result.markdown, 'utf-8');
 
     const fileSizeBytes = fs.statSync(filePath).size;
 

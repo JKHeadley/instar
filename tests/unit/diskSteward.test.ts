@@ -325,99 +325,58 @@ describe('DiskSteward', () => {
   });
 });
 
-describe('one critical cleanup while automatic pruning is paused', () => {
-  async function paused(critical: boolean) {
+describe('weak cleanups never turn the next one into a dry run', () => {
+  /** The Studio on 21 December: three weak cleanups counted, the shortage still open. */
+  async function afterThreeWeakRuns() {
     const h = harness({ prune: true });
-    const original = h.deps.runner.start;
-    h.deps.runner.start = req => {
-      expect(req.npmCacheOnly).toBe(false);
-      return original(req);
-    };
-    h.setFree(critical ? 35 : 80);
+    h.setFree(80);
     await h.tickAll(h.make());
-    h.deps.runner.start = original;
     const state = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
-    state.breaker = 3;
-    delete state.criticalRetryUsed; // The installed version predates this field.
-    fs.writeFileSync(h.deps.stateFile, JSON.stringify(state));
-    // Retain the setup run because the harness uses the array length to assign unique run IDs.
-    return h;
+    fs.writeFileSync(h.deps.stateFile, JSON.stringify({ ...state, breaker: 3, criticalRetryUsed: true }));
+    return h; // runs[0] is the setup run; the harness numbers runs by the array length
   }
 
-  it('keeps a warning paused, then permits one real attempt on first critical even within the interval', async () => {
-    const h = await paused(false);
+  it('cleans for real again after a try that met a running npm', async () => {
+    const h = await afterThreeWeakRuns();
     const start = h.deps.runner.start;
-    h.deps.runner.start = req => {
-      expect(req.npmCacheOnly).toBe(!req.dryRun);
-      return start(req);
+    h.deps.runner.start = (req) => {
+      const run = start(req)!;
+      return { ...run, done: run.done.then((r) => ({ ...r!, bytesFreed: 0,
+        categories: [{ category: 'npm-cache', plannedBytes: 2 * GiB, plannedItems: 1, removedItems: 0, bytesFreed: 0, skipped: 'npm-busy' }] })) };
     };
+    h.advance(49 * 60 * MIN);
+    await h.tickAll(h.make());
+    h.deps.runner.start = start; // npm is idle again
+    h.advance(49 * 60 * MIN);
     const s = h.make();
-    h.advance(15 * MIN);
     await h.tickAll(s);
-    expect(h.runs.slice(1)).toEqual([]);
-    h.setFree(35);
-    h.advance(15 * MIN);
-    await h.tickAll(s);
-    expect(h.runs.slice(1)).toEqual([{ trigger: 'auto', dryRun: false }]);
-    expect(s.status().prune.breaker).toBe(4);
-    h.advance(25 * 60 * MIN);
-    await h.tickAll(h.make());
-    expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(1);
+    expect(h.runs.slice(1)).toEqual([{ trigger: 'auto', dryRun: false }, { trigger: 'auto', dryRun: false }]);
+    expect(s.status().prune.lastRun?.bytesFreed).toBe(9 * GiB);
   });
 
-  it('covers a persisted critical episode once, even across restarts, and rearms only on recovery', async () => {
-    const h = await paused(true);
-    const start = h.deps.runner.start;
-    h.deps.runner.start = req => {
-      if (!req.dryRun) {
-        expect(req.npmCacheOnly).toBe(true);
-        expect(req.measure || req.wholeDisk).toBe(false);
-        expect(JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8')).criticalRetryUsed).toBe(true);
-      }
-      return start(req);
-    };
-    for (let i = 0; i < 3; i++) {
-      h.advance(25 * 60 * MIN);
-      await h.tickAll(h.make());
-    }
-    expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(1);
-    expect(h.make().status().prune.breaker).toBe(4);
-    h.setFree(220);
-    h.advance(25 * 60 * MIN);
+  it('still says in the notice that cleaning does not help', async () => {
+    const h = await afterThreeWeakRuns();
+    h.advance(49 * 60 * MIN);
     await h.tickAll(h.make());
-    const saved = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
-    expect(saved.criticalRetryUsed).toBe(false);
-    expect(saved.breaker).toBe(0);
+    expect(h.sent.at(-1)?.cleanupNotHelping).toBe(true);
   });
 
-  it('respects disabled and dry-only settings and returns the reservation if the runner declines', async () => {
-    const h = await paused(true);
-    const start = h.deps.runner.start;
-    for (const mode of ['disabled', 'dry', 'busy', 'enabled']) {
+  it('stays dry when cleanup is switched off or set to dry runs', async () => {
+    const h = await afterThreeWeakRuns();
+    for (const mode of ['disabled', 'dry']) {
       h.deps.pruneEnabled = () => mode !== 'disabled';
       h.deps.pruneDryRun = () => mode === 'dry';
-      h.deps.runner.start = mode === 'busy' ? () => null : start;
-      h.advance(25 * 60 * MIN);
+      h.advance(49 * 60 * MIN);
       await h.tickAll(h.make());
-      expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(mode === 'enabled' ? 1 : 0);
     }
-  });
-
-  it('leaves cleanup paused when it cannot persist the reservation', async () => {
-    const h = await paused(true);
-    const s = h.make();
-    h.deps.stateFile = path.join(h.deps.stateFile, 'cannot-write-under-a-file');
-    h.advance(25 * 60 * MIN);
-    await h.tickAll(s);
-    expect(h.runs.slice(1)).toEqual([]);
-    expect(h.logs.some(r => r.event === 'state-write-failed')).toBe(true);
-    expect(s.status().prune.breaker).toBe(3);
+    expect(h.runs.length).toBeGreaterThan(1);
+    expect(h.runs.slice(1).filter((r) => !r.dryRun)).toEqual([]);
   });
 });
 
-describe('critical retry scope through the runner and child', () => {
-  for (const mode of ['idle', 'busy', 'locked', 'ordinary']) {
-    it('limits only the extra attempt and preserves the npm safeguards when ' + mode, async () => {
+describe('cleanup through the runner and child', () => {
+  for (const mode of ['idle', 'busy', 'locked']) {
+    it('preserves the npm safeguards when ' + mode, async () => {
       const cache = path.join(dir, '.npm');
       fs.mkdirSync(path.join(cache, '_cacache'), { recursive: true });
       let argv: string[] = [];
@@ -430,10 +389,8 @@ describe('critical retry scope through the runner and child', () => {
         killGroup: () => {}, readFile: () => null, writeFile: () => true,
         now: Date.now, setTimer: () => ({ cancel() {} }),
       });
-      const restricted = mode !== 'ordinary';
-      runner.start({ trigger: 'auto', dryRun: false, npmCacheOnly: restricted, measure: false });
+      runner.start({ trigger: 'auto', dryRun: false, measure: false });
       const { input } = parseArgs(argv)!;
-      expect(input.npmCacheOnly).toBe(restricted);
       const calls: string[][] = [];
       if (mode === 'locked') {
         const lock = path.join(dir, '.instar', 'disk-steward');
@@ -447,7 +404,7 @@ describe('critical retry scope through the runner and child', () => {
         run: async (cmd, args) => { calls.push([cmd, ...args]); return { stdout: cache }; },
         remove: async () => { throw new Error('unexpected removal'); },
       });
-      expect(result.categories.map(c => c.category)).toEqual(restricted ? ['npm-cache'] :
+      expect(result.categories.map(c => c.category)).toEqual(
         ['npm-cache', 'derived-data', 'context-archive', 'update-leftovers']);
       expect(calls.filter(c => c[1] === 'cache')).toHaveLength(mode === 'busy' || mode === 'locked' ? 0 : 1);
       if (mode === 'busy') expect(result.categories[0].skipped).toBe('npm-busy');
