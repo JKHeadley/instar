@@ -30,10 +30,30 @@ export function passkeyOpener<T extends { open(url: string): Promise<void> }>(
   };
 }
 
+const CLEAR_CACHE_TIMEOUT = 'cdp-timeout:Network.clearBrowserCache';
+
+// The same for a whole cold proof: one fresh proof per file, only when Chrome did not answer the
+// clearing of its cache, before the sign-in page or at sign-out. Every other result is returned as it is.
+export function passkeyProver<R extends { transportDetail?: string; teardown: { error?: string } }>(
+  report: (elapsedMs: number) => void,
+  now: () => number = () => performance.now(),
+) {
+  let used = false;
+  return async (proof: () => Promise<R>): Promise<R> => {
+    const start = now();
+    const first = await proof();
+    const unanswered = first.transportDetail === CLEAR_CACHE_TIMEOUT || first.teardown.error === `signout:Error:${CLEAR_CACHE_TIMEOUT}`;
+    if (used || !unanswered) return first;
+    used = true;
+    report(Math.round(now() - start));
+    return proof();
+  };
+}
+
 // Passing verifier runs discard their output. Keep one small row per file
 // invocation alongside our test lock. Never record profile paths or URLs.
-export function recordPasskeyStarts(lock: string, elapsedOpenMs: number | null): void {
-  const row = JSON.stringify({ at: new Date().toISOString(), retries: elapsedOpenMs === null ? 0 : 1, elapsedOpenMs });
+export function recordPasskeyStarts(lock: string, elapsedOpenMs: number | null, cause?: 'clear-cache'): void {
+  const row = JSON.stringify({ at: new Date().toISOString(), retries: elapsedOpenMs === null ? 0 : 1, elapsedOpenMs, cause });
   console.info('[passkey-starts]', row);
   if (!process.getuid) return;
   try {

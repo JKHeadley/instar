@@ -18,6 +18,21 @@ describe('resolveAdvertisedMeshUrl', () => {
       .toBe('https://abc-def.trycloudflare.com');
   });
 
+  it('a hostname served from outside the agent wins over a throwaway tunnel name', () => {
+    expect(resolveAdvertisedMeshUrl({ enabled: true, type: 'quick', hostname: 'machine.example.com' }, 'https://abc-def.trycloudflare.com/'))
+      .toBe('https://machine.example.com');
+  });
+
+  it.each([{ token: 't' }, { configFile: '/x/config.yml' }])('the throwaway name still wins as the backup of an own named tunnel: %j', (own) => {
+    expect(resolveAdvertisedMeshUrl({ enabled: true, type: 'named', hostname: 'echo.dawn-tunnel.dev', ...own }, 'https://abc-def.trycloudflare.com'))
+      .toBe('https://abc-def.trycloudflare.com');
+  });
+
+  it('any other resolved address still wins over the hostname', () => {
+    expect(resolveAdvertisedMeshUrl({ enabled: true, type: 'quick', hostname: 'echo.dawn-tunnel.dev' }, 'https://other.example.com'))
+      .toBe('https://other.example.com');
+  });
+
   it('strips a trailing slash from the resolved URL', () => {
     expect(resolveAdvertisedMeshUrl({ type: 'quick' }, 'https://x.trycloudflare.com/'))
       .toBe('https://x.trycloudflare.com');

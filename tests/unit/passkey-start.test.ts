@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { passkeyOpener, recordPasskeyStarts } from '../helpers/passkeyStart.js';
+import { passkeyOpener, passkeyProver, recordPasskeyStarts } from '../helpers/passkeyStart.js';
 
 const timeout = new Error('cdp-timeout:Target.setAutoAttach');
 
@@ -67,6 +67,46 @@ it('refuses a new launch when cleanup cannot confirm exit', async () => {
   expect(t.events).toEqual(['open 1 holder', 'close 1']);
 });
 
+const unanswered = 'cdp-timeout:Network.clearBrowserCache';
+type Proof = { transportDetail?: string; teardown: { error?: string } };
+
+function proofs(results: Proof[]) {
+  const reported: number[] = [];
+  let runs = 0;
+  const times = [100, 60_150];
+  const prove = passkeyProver<Proof>(ms => reported.push(ms), () => times.shift() ?? 0);
+  return { prove: () => prove(async () => results[runs++]!), reported, runs: () => runs };
+}
+
+it.each<Proof>([{ transportDetail: unanswered, teardown: {} }, { teardown: { error: `signout:Error:${unanswered}` } }])(
+  'proves once more when Chrome left the clearing of its cache unanswered: %j', async first => {
+    const good = { teardown: {} };
+    const t = proofs([first, good]);
+    expect(await t.prove()).toBe(good);
+    expect(t.reported).toEqual([60_050]);
+  },
+);
+
+it.each<Proof>([
+  { teardown: {} },
+  { transportDetail: 'cdp-timeout:Page.navigate', teardown: {} },
+  { transportDetail: 'cdp-timeout:Network.clearBrowserCookies', teardown: {} },
+  { teardown: { error: `remove:Error:${unanswered}` } },
+])('returns every other result at once: %j', async first => {
+  const t = proofs([first]);
+  expect(await t.prove()).toBe(first);
+  expect([t.runs(), t.reported]).toEqual([1, []]);
+});
+
+it('proves again only once per file and returns a second miss as it is', async () => {
+  const miss = () => ({ transportDetail: unanswered, teardown: {} });
+  const [a, b, c] = [miss(), miss(), miss()];
+  const t = proofs([a, b, c]);
+  expect(await t.prove()).toBe(b);
+  expect(await t.prove()).toBe(c);
+  expect(t.runs()).toBe(3);
+});
+
 it.skipIf(!process.getuid)('reports zero and one without storing browser data', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-start-count-'));
   try {
@@ -74,10 +114,12 @@ it.skipIf(!process.getuid)('reports zero and one without storing browser data', 
     fs.writeFileSync(lock, String(process.pid));
     recordPasskeyStarts(lock, null);
     recordPasskeyStarts(lock, 30_027);
+    recordPasskeyStarts(lock, 60_050, 'clear-cache');
     const rows = fs.readFileSync(path.join(root, 'passkey-starts.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
     expect(rows).toEqual([
       { at: expect.any(String), retries: 0, elapsedOpenMs: null },
       { at: expect.any(String), retries: 1, elapsedOpenMs: 30_027 },
+      { at: expect.any(String), retries: 1, elapsedOpenMs: 60_050, cause: 'clear-cache' },
     ]);
   } finally {
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/passkey-start.test.ts:cleanup' });

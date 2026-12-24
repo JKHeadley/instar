@@ -1692,6 +1692,8 @@ export class SessionManager extends EventEmitter {
   /** Terminal child status sampled from a tmux pane retained by
    * `remain-on-exit failed`; consumed by the self-exit transition. */
   private readonly terminalExitCodes = new Map<string, number>();
+  /** The unknown pane command last logged for each session. */
+  private readonly loggedPaneCommands = new Map<string, string>();
   /** Sessions whose `remain-on-exit failed` was set successfully. For these a FAILED exit keeps
    * its pane (and its status), so a pane that vanished instead exited 0. */
   private readonly failedExitRetained = new Set<string>();
@@ -7827,8 +7829,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.log(`[SessionManager] Session "${tmuxSession}" has bare shell (${paneCmd}) — marking dead. start_command: ${startCmd}`);
       return false;
     }
-    // Unknown command — log it and assume alive
-    if (paneCmd) {
+    // Unknown command — log it once per session and command (this runs at every check), and assume alive
+    if (paneCmd && this.loggedPaneCommands.get(tmuxSession) !== paneCmd) {
+      this.loggedPaneCommands.set(tmuxSession, paneCmd);
       console.log(`[SessionManager] Session "${tmuxSession}" has unknown pane command: "${paneCmd}" — assuming alive`);
     }
     return true;
@@ -9780,6 +9783,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ? Math.max(0, Math.round((Date.now() - new Date(fresh.startedAt).getTime()) / 1000))
       : undefined;
     this.terminalExitCodes.delete(session.tmuxSession);
+    this.loggedPaneCommands.delete(session.tmuxSession);
     // A headless one-shot (`claude -p` / completionMode 'exit') finishes BY exiting, often well
     // inside the startup window. Under `remain-on-exit failed` a failed exit keeps its pane and
     // status, so one that vanished after the option was set exited 0: it finished its work, it

@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-24T17:56:18.197Z",
+  "slug": "group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 29,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MeshUrlAdvertiser.ts",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9ddd313dbac9e8e8f4f3565d2e7912bb963a005e038fac85ead3b6cf19f60fc4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer; one test file may repeat one proof once."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A few lines in two places: one condition in the function that picks an address, and one memory of which line was written already; three test files. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T17-55-50-764Z-group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt-53b8d8b4.json",
+      "hash": "f10bce31090ceaf66e19c231530b3bb75b0da342",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt.md",
+      "hash": "f93c05d33f69927efa6837fb6cedd362c2113cca",
+      "stagedHash": "f93c05d33f69927efa6837fb6cedd362c2113cca"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MeshUrlAdvertiser.ts",
+        "added": 13,
+        "deleted": 8,
+        "baseBlob": "12509e39d05e54bc89f00f4eced0bf7261279aac",
+        "stagedBlob": "164820e5ff9c192f1dc68ce207e828b7e0f57069"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "bb915b55abf5b432c2ae4f458786fa79873ee039",
+        "stagedBlob": "dc8c719e15a05ccd69ff69c32070a55ad38f7afc"
+      }
+    ]
+  }
+}

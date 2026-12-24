@@ -30,6 +30,8 @@ export interface MeshTunnelConfig {
   enabled?: boolean;
   type?: string;
   hostname?: string;
+  token?: string;
+  configFile?: string;
 }
 
 /**
@@ -37,7 +39,11 @@ export interface MeshTunnelConfig {
  *
  * Preference order:
  *  1. A concretely-resolved tunnel URL (quick tunnels only know it at runtime;
- *     `tunnel.start()` returns it). This is authoritative when present.
+ *     `tunnel.start()` returns it). This is authoritative when present, except a
+ *     throwaway trycloudflare.com name on a machine whose `hostname` is served from
+ *     outside the agent (no token, no configFile): that name dies at the next
+ *     restart, the hostname stays. With a token or configFile the throwaway tunnel
+ *     is the backup for a named one that failed, so its address keeps winning.
  *  2. A named tunnel's deterministic `https://<hostname>`.
  *  3. null — no reachable URL (tunnel disabled / not configured). A machine
  *     with no tunnel is genuinely not reachable cross-machine; advertising
@@ -47,14 +53,13 @@ export function resolveAdvertisedMeshUrl(
   tunnel: MeshTunnelConfig | undefined,
   resolvedTunnelUrl?: string | null,
 ): string | null {
-  if (resolvedTunnelUrl && /^https?:\/\/\S+$/.test(resolvedTunnelUrl.trim())) {
-    return resolvedTunnelUrl.trim().replace(/\/+$/, '');
+  const host = tunnel?.enabled !== false ? tunnel?.hostname?.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') : '';
+  const resolved = resolvedTunnelUrl?.trim().replace(/\/+$/, '') ?? '';
+  if (/^https?:\/\/\S+$/.test(resolved)) {
+    const throwaway = /^https:\/\/[^/]+\.trycloudflare\.com$/i.test(resolved);
+    if (!(throwaway && host && !tunnel?.token && !tunnel?.configFile)) return resolved;
   }
-  if (tunnel?.enabled !== false && tunnel?.hostname && tunnel.hostname.trim()) {
-    const host = tunnel.hostname.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    if (host) return `https://${host}`;
-  }
-  return null;
+  return host ? `https://${host}` : null;
 }
 
 /** Minimal slice of MachineIdentityManager this module needs (keeps it testable). */
