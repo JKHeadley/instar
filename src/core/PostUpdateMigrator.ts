@@ -29586,25 +29586,23 @@ ${HOOK_TOKEN_REFRESH_JS}// Unjustified Stop Gate router.
   // loop) regardless of the gate's shadow/enforce mode — shadow is exactly when
   // these stalls slip through (telemetry only). The re-feed allows a clean exit:
   // do the work, OR send the user one honest message that you are stopping and
-  // why. Pure substring matching (no regex-escape hazards in this template).
+  // why. The promise and its "now" must stand in the SAME one of the last two sentences:
+  // searched anywhere in the message, two unrelated words stopped finished turns.
   (function statedContinuationGuard() {
-    const lc = String(input.last_assistant_message || '').toLowerCase();
+    const lc = String(input.last_assistant_message || '').toLowerCase().replace(/\\u2019/g, "'");
     if (lc.length < 8) return;
-    function hasAny(arr) { for (let i = 0; i < arr.length; i++) { if (lc.indexOf(arr[i]) !== -1) return arr[i]; } return null; }
-    const commit = hasAny([
-      "i'm going to", 'i am going to', "i'll ", 'i will ', 'about to ', 'gonna ',
-      'next phase', 'next step', 'next up', 'next round', 'kicking off',
-      'getting started', 'starting now', 'on it', "i'll build", "i'll ship",
-      "i'll continue", "i'll finish", "i'll fix", "i'll start", "i'll do",
-    ]);
-    const imminent = hasAny([
-      ' now', 'right now', 'immediately', 'starting now', 'next phase',
-      'next step', 'next up', 'this turn', 'this session', 'then i',
-    ]);
-    if (!commit || !imminent) return;
+    const commit = /\\b(i'm going to|i am going to|i'll|i will|about to|gonna|kicking off|getting started)\\b/;
+    const imminent = /\\b(now|immediately|this turn|this session|then i|next phase|next step|next round)\\b/;
+    const lastTwo = (t) => t.split(/[.!?]+(?:[ "')*_]+|$)|[\\r\\n]+/).map((s) => s.replace(/^[ *_>#-]+/, '').trim()).filter(Boolean).slice(-2);
+    // Read a second time without list lines: "I'll fix these now:" stands above its list.
+    const said = [...lastTwo(lc), ...lastTwo(lc.replace(/^[ \\t]*(?:[-*\u2022]|\\d+[.)])[ \\t].*$/gm, ''))].find((s) => {
+      if (/^(next (phase|step|steps|up|round)( is)?:|starting now|on it(,| —| -|$))/.test(s)) return true;
+      return commit.test(s) && imminent.test(s.replace(/\\b(from now on|for now|until now|by now)\\b/g, ''));
+    });
+    if (!said) return;
     process.stdout.write(JSON.stringify({
       decision: 'block',
-      reason: 'STOP-GATE (stated-continuation): your final message tells the user you are about to act ("' + commit + '" / "' + imminent + '") but you are ending the turn without doing it. Do NOT give the impression you are continuing and then stall silently. Either (a) actually do that work now, or (b) if you are genuinely blocked, finished, or need the user, send ONE short honest message saying you are stopping and exactly why — then you may stop. This guard fires once.',
+      reason: 'STOP-GATE (stated-continuation): your final message tells the user you are about to act ("' + said.slice(0, 160) + '") but you are ending the turn without doing it. Do NOT give the impression you are continuing and then stall silently. Either (a) actually do that work now, or (b) if you are genuinely blocked, finished, or need the user, send ONE short honest message saying you are stopping and exactly why — then you may stop. This guard fires once.',
     }));
     process.exit(2);
   })();

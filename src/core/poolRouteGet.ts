@@ -32,6 +32,7 @@ interface RouteRule {
 }
 
 const INT = /^\d{1,9}$/;
+const HOURS = /^\d{1,6}(?:\.\d{1,17})?$/; // a fraction of an hour is a caller shape too
 const NONE: readonly Shape[] = [{ required: {} }];
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
 
@@ -68,6 +69,11 @@ const ROUTES: readonly RouteRule[] = [
   },
   { path: /^\/subscription-relogin\/[A-Za-z0-9._:-]{1,128}\/events$/, family: /^\/subscription-relogin\/[^/]+\/events$/, shapes: NONE },
   { path: /^\/evolution\/archive$/, shapes: [{ required: { offset: INT, limit: /^50$/ } }] },
+  // Views only. A pool list whose rows are then acted on over the bearer route (sign-ins waiting, corrections
+  // to investigate, stand-down) must not be added alone: the row would show and the action still be refused.
+  { path: /^\/decision-quality$/, shapes: [{ required: {}, optional: { sinceHours: HOURS } }] },
+  { path: /^\/judgment-provenance$/, shapes: [{ required: { limit: INT }, optional: { sinceHours: HOURS } }] },
+  { path: /^\/threadline\/pairing$/, shapes: NONE },
 ];
 
 /** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */
