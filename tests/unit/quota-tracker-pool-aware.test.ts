@@ -19,9 +19,11 @@
  * Spec: docs/specs/POOL-AWARE-QUOTA-THROTTLE-SPEC.md
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { QuotaTracker, type PoolQuota } from '../../src/monitoring/QuotaTracker.js';
 import { selectAccount, poolHeadroom } from '../../src/core/QuotaAwareScheduler.js';
+import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
+import { createTempProject, createMockSessionManager, createSampleJobsFile } from '../helpers/setup.js';
 import type { JobSchedulerConfig } from '../../src/core/types.js';
 import type { SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
 import fs from 'node:fs';
@@ -138,6 +140,49 @@ describe('QuotaTracker — pool-aware throttle (provider design)', () => {
     expect(t.canRunJob('medium')).toBe(true);   // bounded-allow
     expect(t.canRunJob('critical')).toBe(true);
     expect(t.shouldSpawnSession('medium').reason).toMatch(/degraded mode/i);
+  });
+
+  it('an estimate that lasts lets one low-priority job start an hour; asking alone uses nothing up', async () => {
+    const project = createTempProject();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+    const low = (slug: string) => ({
+      slug, name: slug, description: 'd', schedule: '0 9 1 1 *', priority: 'low', expectedDurationMinutes: 5,
+      model: 'sonnet', enabled: true, execute: { type: 'prompt', value: 'x' },
+    });
+    let scheduler: JobScheduler | undefined;
+    try {
+      fs.writeFileSync(quotaFile, JSON.stringify({ usagePercent: 200, source: 'claude-jsonl', lastUpdated: new Date().toISOString() }));
+      const t = tracker();
+      scheduler = new JobScheduler(
+        { jobsFile: createSampleJobsFile(project.stateDir, [low('one'), low('two')] as any), enabled: true, maxParallelJobs: 4, quotaThresholds: thresholds },
+        createMockSessionManager() as any, project.state, project.stateDir,
+      );
+      scheduler.setQuotaTracker(t);
+      scheduler.canRunJob = t.canRunJob.bind(t);
+      scheduler.start();
+      expect(await scheduler.triggerJob('one', 'test')).toBe('skipped');
+      for (let minute = 0; minute < 125; minute++) { later(1); t.canRunJob('low'); } // a caller that only asks
+      expect(await scheduler.triggerJob('one', 'test')).toBe('triggered');
+      expect(await scheduler.triggerJob('two', 'test')).toBe('skipped');
+      later(60);
+      expect(await scheduler.triggerJob('two', 'test')).toBe('triggered');
+    } finally {
+      scheduler?.stop();
+      vi.useRealTimers();
+      project.cleanup();
+    }
+  });
+
+  it('the hourly low-priority start never passes the 5h wall', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const t = tracker(() => ({ placeable: true, weeklyPercent: null, fiveHourPercent: 97, degraded: true }));
+      vi.setSystemTime(Date.now() + 3_600_000);
+      expect(t.canRunJob('low')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('honors a 5h wall even in pool-degraded mode', () => {

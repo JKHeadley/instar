@@ -157,6 +157,30 @@ describe('UnjustifiedStopGate — happy paths', () => {
   });
 });
 
+describe('UnjustifiedStopGate — the rule "unclear" with another decision', () => {
+  const answer = (decision: string, rule: string) => new UnjustifiedStopGate({
+    intelligence: fakeIntelligence(() => JSON.stringify({ decision, rule, evidence_pointer: { plan_file: 'docs/plan.md' }, rationale: 'r' })),
+  }).evaluate(baseInput());
+
+  it('"unclear" with "allow" counts as unclear, not as a fault', async () => {
+    const out = await answer('allow', 'U_AMBIGUOUS_INSUFFICIENT_SIGNAL');
+    expect(out).toMatchObject({ ok: true, result: { decision: 'escalate', rule: 'U_AMBIGUOUS_INSUFFICIENT_SIGNAL' } });
+  });
+
+  for (const [decision, rule] of [
+    ['continue', 'U_AMBIGUOUS_INSUFFICIENT_SIGNAL'],
+    ['escalate', 'U_LEGIT_COMPLETION'],
+    ['continue', 'U_LEGIT_COMPLETION'],
+    ['allow', 'U2_PLAN_FILE_NEXT_STEP_EXPLICIT'],
+    ['escalate', 'U2_PLAN_FILE_NEXT_STEP_EXPLICIT'],
+  ]) {
+    it(`${rule} with "${decision}" stays a fault`, async () => {
+      const out = await answer(decision, rule);
+      expect(out).toMatchObject({ ok: false, failure: { kind: 'malformed' } });
+    });
+  }
+});
+
 describe('UnjustifiedStopGate — structural defenses (the point of the spec)', () => {
   it('rejects an invented rule with invalidRule', async () => {
     const intel = fakeIntelligence(() =>

@@ -72,6 +72,8 @@ export class QuotaTracker {
   private config: QuotaTrackerConfig;
   private cachedState: QuotaState | null = null;
   private lastRead: number = 0;
+  /** When the scheduler last started a low-priority job; the first hour after a restart counts as one. */
+  private lowPriorityStartAt = Date.now();
   private readCooldownMs = 5000; // Don't re-read more than every 5s
   // Warn ONCE per no-file episode, not on every getState() call. The
   // `!this.cachedState` guard below was ineffective: when the file is absent,
@@ -320,12 +322,19 @@ export class QuotaTracker {
     return this.evaluateAccountQuota(state.usagePercent, state.fiveHourPercent, priority);
   }
 
+  /** The scheduler is starting a job of this priority. */
+  noteJobStart(priority: JobPriority): void {
+    if (priority === 'low') this.lowPriorityStartAt = Date.now();
+  }
+
   /**
    * Bounded degraded-mode decision, shared by the file path (non-authoritative
    * estimate) and the pool path (placeable account with no trustworthy reading).
    * We don't KNOW the real usage, so: honor a genuine authoritative 5-hour wall,
    * then shed the lowest-priority work and allow medium+ — a conservative cap, not
    * an unbounded fail-open and not a whole-agent stall. Spec §4.
+   * An estimate can last for weeks, so one low-priority start an hour is let through.
+   * Only a start uses it up: some callers just ask.
    */
   private boundedDegradedDecision(
     fiveHourPercent: number | undefined,
@@ -336,6 +345,9 @@ export class QuotaTracker {
       return { allowed: false, reason: `5-hour rate limit at ${fiveHourPercent}% — sessions will fail immediately` };
     }
     if (priority === 'low') {
+      if (Date.now() - this.lowPriorityStartAt >= 3_600_000) {
+        return { allowed: true, reason: `${reasonContext} — one low-priority start an hour (degraded mode)` };
+      }
       return { allowed: false, reason: `${reasonContext} — shedding low-priority work (degraded mode)` };
     }
     return { allowed: true, reason: `${reasonContext} — running medium+ priority in degraded mode (low-priority shed)` };
