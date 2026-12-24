@@ -5,11 +5,13 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  authorOfLatestInbound,
   standingPeerEligibility, identityKeyDigest, normalizeStandingRequest, standingSendActionId, isStandingRequest,
   classifyStandingSender, StandingSendAdmissions, standingGateBranch, standingRelaySendBranch, ordinaryPairedSend,
   STANDING_ADMISSION_TTL_MS, STANDING_ADMISSION_MAX, type StandingDispatchDeps,
 } from '../../src/threadline/StandingPeerSend.js';
 import type { AgentTrustProfile } from '../../src/threadline/AgentTrustManager.js';
+import type { ThreadLogEntry } from '../../src/threadline/ThreadLog.js';
 import { TrustProfilesUnavailableError } from '../../src/threadline/AgentTrustManager.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 
@@ -124,6 +126,56 @@ describe('ordinary chat with a verified agent', () => {
     profile({ blockedOperations: ['message'] }), profile({}, PUB2),
   ])('requires an active pairing with a matching key', (peer) => {
     expect(ordinaryPairedSend(send, message, { ...deps, profileOf: () => peer })).toBe('governed');
+  });
+
+  describe('a reply to the agent that wrote last on the thread, with no pairing', () => {
+    const reply = { agentId: 'neighbour', message: 'Thanks, noted.', threadId: 't1', inReplyTo: 'm9' };
+    const unpaired = { ...deps, profileOf: () => null, latestInboundPeer: (t: string, m: string) => t === 't1' && m === 'm9' ? 'neighbour' : null };
+
+    it('goes out, addressed by the recorded name or by a fingerprint', () => {
+      expect(ordinaryPairedSend(send, reply, unpaired)).toBe('ordinary');
+      expect(ordinaryPairedSend(send, { ...reply, agentId: FP2 }, { ...unpaired, latestInboundPeer: () => FP2 })).toBe('ordinary');
+      expect(ordinaryPairedSend(send, { ...reply, agentId: 'peer' }, { ...unpaired, latestInboundPeer: () => FP })).toBe('ordinary');
+    });
+
+    it.each([
+      ['we wrote last', reply, { latestInboundPeer: () => null }],
+      ['another agent wrote last', reply, { latestInboundPeer: () => 'someone-else' }],
+      ['it answers an older message', { ...reply, inReplyTo: 'm8' }, {}],
+      ['it names no message', { ...reply, inReplyTo: undefined }, {}],
+      ['it is a new thread', { agentId: 'neighbour', message: 'Hello' }, {}],
+      ['messages with that agent are blocked', reply, { messagesBlocked: (a: string) => a === 'neighbour' }],
+      ['it carries another field', { ...reply, credentialShare: true }, {}],
+    ])('keeps the existing policy when %s', (_why, input, change) => {
+      expect(ordinaryPairedSend(send, input, { ...unpaired, ...change })).toBe('governed');
+    });
+
+    it('keeps the existing policy on a thread recorded for a different agent', () => {
+      expect(ordinaryPairedSend(send, { ...reply, threadId: 'other' }, { ...unpaired, latestInboundPeer: () => 'neighbour' })).toBe('governed');
+    });
+
+    it('still matches a name after the hook added its fingerprint', () => {
+      expect(ordinaryPairedSend(send, { ...reply, agentId: `neighbour:${FP2.slice(0, 32)}` }, unpaired)).toBe('ordinary');
+    });
+
+    it('leaves a paired agent to its own check, so a reply on another agent’s thread stays a mismatch', () => {
+      expect(ordinaryPairedSend(send, { ...reply, agentId: FP, threadId: 'other' }, { ...deps, latestInboundPeer: () => FP })).toBe('mismatch');
+    });
+  });
+
+  it('names the author of the newest message only while it wrote every received one and the list is complete', () => {
+    const from = (messageId: string, peerFingerprint?: string) => ({ messageId, direction: 'inbound', peerFingerprint }) as ThreadLogEntry;
+    const ours = { messageId: 'm2', direction: 'outbound', peerFingerprint: FP } as ThreadLogEntry;
+    const author = (entries: ThreadLogEntry[], messageId: string, hasMore = false) => authorOfLatestInbound({ entries, hasMore }, messageId);
+    expect(author([from('m1', 'bob')], 'm1')).toBe('bob');
+    expect(author([from('m1', 'bob'), ours, from('m3', 'bob')], 'm3')).toBe('bob');
+    expect(author([], 'm1')).toBeNull();
+    expect(author([from('m1', 'bob'), ours], 'm1')).toBeNull();
+    expect(author([from('m1', 'bob'), from('m3', 'bob')], 'm1')).toBeNull();
+    expect(author([from('m1', 'bob'), from('m3', 'eve')], 'm3')).toBeNull();
+    expect(author([from('m1'), from('m3', 'bob')], 'm3')).toBeNull();
+    expect(author([from('m1')], 'm1')).toBeNull();
+    expect(author([from('m1', 'bob')], 'm1', true)).toBeNull();
   });
 
   it('does not treat a different tool as a send', () => {

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-reply-latest",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T02:38:52.619Z",
+  "artifactPath": "upgrades/side-effects/group-reply-latest.md",
+  "artifactSha256": "cc2cc2589a2a54a4867eb1b9aef8ef77562d22be01639ec7c2d9d3536d3977d1",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/StandingPeerSend.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/threadline-standing-peer-send.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more case in the function that already separates ordinary chat from sends that need approval. No setting, migration or stored format; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/reply-latest.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reply-latest.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5efd1e11a7da57fd23838ba5a12ecc52af5ee130d52599024cf7af9c59c15d17",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T02:38:52.874Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "After our answer the newest entry is ours, so a second one needs the present check."
+  }
+}

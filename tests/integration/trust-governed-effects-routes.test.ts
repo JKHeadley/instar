@@ -20,6 +20,7 @@ import { ThreadlineNicknames } from '../../src/threadline/ThreadlineNicknames.js
 import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
+import { ThreadLog } from '../../src/threadline/ThreadLog.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
@@ -136,6 +137,52 @@ describe('ordinary Threadline messages through the operation gate', () => {
     }
     expect(sent).toEqual([]);
     expect(runtime.store.openRequests()).toEqual([]);
+  });
+
+  describe('a reply to an unpaired neighbour, read from the thread log', () => {
+    const threadId = '338952fb-9a55-4b29-9f06-a3f8f34c8903';
+    const answer = { agentId: 'bob', message: 'Thanks, noted.', threadId, inReplyTo: 'msg-in-1' };
+    let log: ThreadLog;
+    const leg = (messageId: string, direction: 'inbound' | 'outbound', peerFingerprint = 'bob') => {
+      const createdAt = '2026-12-24T00:13:59.896Z';
+      expect(log.append({ threadId, messageId, direction, peerFingerprint, createdAt, contentDigest: messageId,
+        textRef: { kind: 'inline', text: messageId } }).status).toBe('appended');
+    };
+    beforeEach(() => {
+      log = new ThreadLog(stateDir);
+      routeContext.threadLog = log as never;
+      routeContext.listenerManager = { readCanonicalInboxEntry: () => null } as never;
+      leg('msg-in-1', 'inbound');
+    });
+
+    it.each([sendTool, 'threadline_send'])('goes out through %s when that agent wrote last', async (tool) => {
+      expect((await check(tool, answer)).body.action).toBe('proceed');
+      expect(runtime.store.allRequests()).toEqual([]);
+      expect(sent).toEqual([]);
+    });
+
+    it('goes out again in the next round, also when our own answer was logged under the key of that agent', async () => {
+      leg('msg-out-1', 'outbound', 'a'.repeat(32));
+      leg('msg-in-2', 'inbound');
+      expect((await check(sendTool, { ...answer, inReplyTo: 'msg-in-2' })).body.action).toBe('proceed');
+      expect(sent).toEqual([]);
+    });
+
+    it.each([
+      ['we wrote last', () => leg('msg-out-1', 'outbound'), answer],
+      ['a second agent is recorded on the thread', () => { leg('msg-in-2', 'inbound', 'eve'); leg('msg-in-3', 'inbound'); }, { ...answer, inReplyTo: 'msg-in-3' }],
+      ['another agent wrote last', () => leg('msg-in-2', 'inbound', 'eve'), { ...answer, inReplyTo: 'msg-in-2' }],
+      ['the call names an older message', () => leg('msg-in-2', 'inbound'), answer],
+      ['the named message is not in the log', () => {}, { ...answer, inReplyTo: 'msg-invented' }],
+      ['it opens a new thread', () => {}, { agentId: 'bob', message: 'Hello' }],
+      ['the thread id leads out of the log folder', () => {}, { ...answer, threadId: '../../outside' }],
+      ['messages with that agent are blocked', () => routeContext.unifiedTrust!.trustManager.blockOperation('bob', 'message'), answer],
+    ] as const)('still needs an approval when %s', async (_why, arrange, input) => {
+      arrange();
+      const response = await check(sendTool, input);
+      expect(response.body.trust.verdict).toBe('ask');
+      expect(['ask', 'block']).toContain(response.body.action);
+    });
   });
 
   it.each(['moved', 'unreadable'])('never sends after a name binding is %s', async failure => {
