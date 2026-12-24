@@ -112,7 +112,7 @@ export type PairingNotice =
   | { kind: 'accept-sent'; iid: string; peerFp: string; peerName: string; delivery: 'delivered' | 'queued' | 'rejected' | 'unconfirmed'; detail?: string }
   | { kind: 'accept-received'; iid: string; peerFp: string; peerName: string; state: ReceiptState }
   | { kind: 'accept-refused'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; reason: RefusalReason; told?: boolean }
-  | { kind: 'finishing'; iid: string; peerFp: string; peerName: string; auto: boolean }
+  | { kind: 'finishing'; iid: string; peerFp: string; peerName: string; auto: boolean; bound?: boolean }
   | { kind: 'finish-received'; iid: string; peerFp: string; peerName: string }
   | { kind: 'paired'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; checked: boolean }
   | { kind: 'pairing-timeout'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; stage: 'no-answer' | 'not-finished' | 'no-hello' }
@@ -134,6 +134,7 @@ export interface HandshakeFlow {
 
 interface StoredInviteView {
   iid: string;
+  bind?: string;
   exp: string;
   state: string;
   agent?: string;
@@ -298,7 +299,9 @@ export function pairingNoticeText(n: PairingNotice, opts: { unpairLine?: string 
         : `An agent that calls itself ${peer} tried to use your invite, and I turned it down: ${REASON_TEXT_INVITER[n.reason]}.${n.told === false ? ' It runs an older version, so I couldn\'t tell it why.' : ' I told it why.'}`;
     case 'finishing':
       return n.auto
-        ? `${peer} accepted your invite. You said it's one of your own agents, so I'm finishing by myself and checking we can talk… If that isn't your agent, ${opts.unpairLine ?? 'unpair it on the dashboard\'s Threadline tab.'}`
+        ? n.bound
+          ? `${peer} (${n.peerFp}) accepted the invite I made for exactly this agent, so I'm finishing by myself and checking we can talk… If that isn't your agent, ${opts.unpairLine ?? 'unpair it on the dashboard\'s Threadline tab.'}`
+          : `${peer} (${n.peerFp}) accepted your invite. You said it's one of your own agents, so I'm finishing by myself and checking we can talk… If that isn't your agent, ${opts.unpairLine ?? 'unpair it on the dashboard\'s Threadline tab.'}`
         : `Finishing — checking we can talk with ${peer}…`;
     case 'finish-received':
       return `${peer} finished its side. Checking we can talk…`;
@@ -634,7 +637,7 @@ export class PairingHandshake {
       this.asInviter.set(iid, s);
     }
     s.localVerified = true;
-    this.emit({ kind: 'finishing', iid, peerFp: s.peerFp, peerName: s.peerName, auto });
+    this.emit({ kind: 'finishing', iid, peerFp: s.peerFp, peerName: s.peerName, auto, bound: inv?.bind === s.peerFp });
     this.afterLocalVerified(s);
     return r;
   }
@@ -748,11 +751,17 @@ export class PairingHandshake {
     const peerHs = p.hs === 1 || p.hs === '1' || p.hs === true;
     const attributable = peerHs && isHex(iid, 16) && isHex(idB, 32) && lower(p.fpB) === idB.slice(0, 32) && idB.slice(0, 32) === from;
     const before = isHex(iid, 16) ? this.deps.store.getInternal(iid) : undefined;
+    // A binding is the inviter's explicit choice of the one agent that may use this invite.
+    // Set it before the engine emits its finish prompt so the bound path can complete in one tap.
+    // The engine still verifies the invite secret, key and binding. A failed accept clears the hint.
+    const boundToSender = before?.bind === from;
+    if (boundToSender) this.preauthorized.add(iid);
     // Before the engine: a valid accept uses the invite up and posts the Finish prompt.
     const r: HandshakeResult = this.deps.ownerPolicy && !this.deps.ownerPolicy.clean(p.owner)
       ? { ok: false, reason: ACCEPT_OWNER_MISSING_REASON }
       : await this.engine().handleControl(OP_ACCEPT, from, p);
     if (!r.ok) {
+      if (boundToSender) this.preauthorized.delete(iid);
       const reason = refusalFor(r.reason);
       this.log(`accept from ${from.slice(0, 12)} for ${iid.slice(0, 8)} refused: ${r.reason}${reason ? (attributable ? ` (told it: ${reason})` : ' (it does not speak the handshake; not told)') : ' (silent on the wire)'}`);
       if (reason) {

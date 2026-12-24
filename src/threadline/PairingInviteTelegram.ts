@@ -29,8 +29,8 @@ import { pairingDashboardLine, readPairingOrigin, PAIRING_PAGE_ROUTE, PAIRING_PA
 export const CALLBACK_PREFIX = 'pi:';
 const TOKEN_TTL_MS = 24 * 60 * 60_000; // a button outlives no invite (24 h max)
 
-type Step = 'approve' | 'decline' | 'finish' | 'not-them' | 'own-agent';
-interface Pending { iid: string; step: Step; exp: number; siblings: string[] }
+type Step = 'approve' | 'decline' | 'finish' | 'not-them' | 'own-agent' | 'unpair';
+interface Pending { iid: string; step: Step; exp: number; siblings: string[]; peerFp?: string }
 
 export interface InviteTelegramDeps {
   flow: {
@@ -43,6 +43,8 @@ export interface InviteTelegramDeps {
     preauthorizeFinish?(iid: string): Result;
     listPendingAccepts?(): Array<{ iid: string; exp: string }>;
   };
+  /** Unpair a peer after an automatic bound pairing, through the same trust-manager action as the dashboard. */
+  unpairPeer?: (peerFp: string) => Result;
   /** 'event': the engine's InviteEvent. 'notice': a PairingNotice from the handshake (spec §11.7). */
   events: EventEmitter;
   /** Post to a topic, optionally with one row of buttons. */
@@ -325,11 +327,11 @@ export class PairingInviteTelegram {
     return null;
   }
 
-  private mint(iid: string, steps: Step[]): Record<Step, string> {
+  private mint(iid: string, steps: Step[], peerFp?: string): Record<Step, string> {
     const out = {} as Record<Step, string>;
     const ids = steps.map(() => crypto.randomBytes(12).toString('hex'));
     steps.forEach((step, i) => {
-      this.tokens.set(ids[i], { iid, step, exp: this.now() + TOKEN_TTL_MS, siblings: ids });
+      this.tokens.set(ids[i], { iid, step, exp: this.now() + TOKEN_TTL_MS, siblings: ids, peerFp });
       out[step] = `${CALLBACK_PREFIX}${ids[i]}`;
     });
     return out;
@@ -383,6 +385,7 @@ export class PairingInviteTelegram {
       : p.step === 'decline' ? this.deps.flow.declineAccept(p.iid)
       : p.step === 'finish' ? this.deps.flow.approveFinish(p.iid)
       : p.step === 'own-agent' ? (this.deps.flow.preauthorizeFinish?.(p.iid) ?? { ok: false as const, reason: 'finishing by myself is not available on this agent' })
+      : p.step === 'unpair' ? (p.peerFp ? (this.deps.unpairPeer?.(p.peerFp) ?? { ok: false as const, reason: 'unpair is not available on this agent' }) : { ok: false as const, reason: 'the peer fingerprint is missing' })
       : this.deps.flow.rejectFinish(p.iid);
     // The toast is the instant answer; the handshake's notices (spec §11.7) post the fuller line in
     // the invite's topic at the same moment ("Approved — finishing the connection with …").
@@ -392,6 +395,7 @@ export class PairingInviteTelegram {
       finish: 'Finishing. Checking we can talk…',
       'not-them': 'Not paired. That invite is used up; make a new one if you still want to pair.',
       'own-agent': OWN_AGENT_DONE,
+      unpair: 'Unpaired. This agent is no longer trusted.',
     };
     await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : `That didn't work: ${r.reason}.`);
     if (r.ok && p.step === 'own-agent') await this.post(p.iid, OWN_AGENT_DONE, 'own-agent confirmation');
@@ -463,8 +467,12 @@ export class PairingInviteTelegram {
   }
 
   private async onNotice(n: PairingNotice): Promise<void> {
-    const unpairLine = n.kind === 'finishing' && n.auto ? this.dashboardLine('unpair it', PAIRING_PAGE_ROUTE) : undefined;
-    await this.post(n.iid, pairingNoticeText(n, { unpairLine }), `pairing notice ${n.kind}`, undefined, true);
+    const autoBound = n.kind === 'finishing' && n.auto;
+    const unpairLine = autoBound ? this.dashboardLine('unpair it', PAIRING_PAGE_ROUTE) : undefined;
+    const buttons = autoBound && this.deps.enforcing()
+      ? [{ text: 'Unpair', data: this.mint(n.iid, ['unpair'], n.peerFp).unpair }]
+      : undefined;
+    await this.post(n.iid, pairingNoticeText(n, { unpairLine }), `pairing notice ${n.kind}`, buttons, true);
   }
 
   private async onEvent(e: InviteEvent): Promise<void> {

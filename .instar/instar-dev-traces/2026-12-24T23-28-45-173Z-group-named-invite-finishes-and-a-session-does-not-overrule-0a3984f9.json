@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-named-invite-finishes-and-a-session-does-not-overrule",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:28:45.173Z",
+  "artifactPath": "upgrades/side-effects/group-named-invite-finishes-and-a-session-does-not-overrule.md",
+  "artifactSha256": "814548a8bebe2ba4b5732cf8c35a3a8a7412cf628a171a17ab32b049b74758dd",
+  "coveredFiles": [
+    "packages/threadline-core/src/handshake.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "src/threadline/pairingHandshake.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/unit/PostUpdateMigrator-boundInviteFinish.test.ts",
+    "tests/unit/ThreadlineRouter-peer-place.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram.test.ts",
+    "tests/unit/threadline/pairing-handshake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An automatic finish that exists already gets a second, exact condition with an undo button, and one paragraph is added to a session's instructions; no new route, setting or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/named-invite-finishes-and-a-session-does-not-overrule.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-named-invite-finishes-and-a-session-does-not-overrule.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0fd9dfbdac8f4592d2155867ae9472d3baea3cec83745915c669865c6aa186c7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:28:45.962Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most one finish for an invite that works once; no loop, timer or retry is added"
+  }
+}

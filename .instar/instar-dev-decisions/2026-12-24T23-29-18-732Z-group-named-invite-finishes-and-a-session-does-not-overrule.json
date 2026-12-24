@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-24T23:29:18.732Z",
+  "slug": "group-named-invite-finishes-and-a-session-does-not-overrule",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/threadline/PairingInviteTelegram.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/pairingHandshake.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0fd9dfbdac8f4592d2155867ae9472d3baea3cec83745915c669865c6aa186c7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most one finish for an invite that works once; no loop, timer or retry is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An automatic finish that exists already gets a second, exact condition with an undo button, and one paragraph is added to a session's instructions; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-28-45-173Z-group-named-invite-finishes-and-a-session-does-not-overrule-0a3984f9.json",
+      "hash": "f532beff0de5529eaa55461e41973c8c6b809cde",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-named-invite-finishes-and-a-session-does-not-overrule.md",
+      "hash": "e188552b58c2b6fabf02284fe6072fcd8e69fd97",
+      "stagedHash": "e188552b58c2b6fabf02284fe6072fcd8e69fd97"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 120
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "6197f4739d927eaeaba74bd80a04a4ec115246d4"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a1be186cf33873cfc5e37e4df63285b4b635f95b",
+        "stagedBlob": "85e45850c2146021e2e8b215996fbec69e1c33e5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "28223905dc515db84e1fd28a7872ae029dab7848",
+        "stagedBlob": "19544cb4eab76f6eb9256666b9472e33ccd2346b"
+      },
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "e9d6f17e8d7e2a99bbc0379c73170166e3cc5d57",
+        "stagedBlob": "01030ed237c97aa5c77bbdcd75e9b1d81278ba29"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "aaceb9e0270430f4fcbc4a4e18c81aafcb0cf7c8",
+        "stagedBlob": "2ad1ff735b0714f7090821acbc33ed20343d1374"
+      },
+      {
+        "path": "src/threadline/pairingHandshake.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "6510f8c5baf64b39ac497eb8240880d74d56b19e",
+        "stagedBlob": "35174decc4f6105db71f90eefa1ef122ec7a8116"
+      }
+    ]
+  }
+}

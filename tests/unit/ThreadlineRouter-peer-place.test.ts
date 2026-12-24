@@ -144,6 +144,26 @@ describe('ThreadlineRouter — another agent\'s place', () => {
     expect(saved.audienceKey).toBe(peerPlaceAudienceKey(placeOf(A)));
   });
 
+  // A placed session cannot see what the agent's other sessions told this peer. Without a rule it
+  // read "I cannot see that go" as "there is no go" and called off work another session had started.
+  it('the place prompt says never to decide on a word given in another conversation, on spawn and on resume', async () => {
+    const expectRule = (context: string) => {
+      expect(context).toContain('Never give, refuse, pause or change a go, a hold or an order that was given there');
+      expect(context).toContain('your answer changes nothing in it');
+      expect(context).toContain('the question belongs on the thread it came from');
+      expect(context).toContain('Answer everything else as usual');
+    };
+    await router.handleInboundMessage(envelope(A, 't1'), relay(A), { memoryPeerFingerprint: A });
+    expect(spawnManager.evaluate.mock.calls[0][0].resumeSessionId).toBeUndefined();
+    expectRule(spawnManager.evaluate.mock.calls[0][0].context);
+
+    spawnManager.evaluate.mockClear();
+    resumeMap.entries.set('t2', { remoteAgent: A, peerFingerprint: A, sessionName: '', uuid: 'place-uuid', messageCount: 1, state: 'idle', pinned: false, audienceKey: peerPlaceAudienceKey(placeOf(A)) });
+    await router.handleInboundMessage(envelope(A, 't2'), relay(A), { memoryPeerFingerprint: A });
+    expect(spawnManager.evaluate.mock.calls[0][0].resumeSessionId).toBe('place-uuid');
+    expectRule(spawnManager.evaluate.mock.calls[0][0].context);
+  });
+
   it('a thread owned by another peer is never reused: the message moves to a fresh id', async () => {
     resumeMap.entries.set('victim', { remoteAgent: B, peerFingerprint: B, sessionName: 'b-session', uuid: 'u', messageCount: 3, state: 'idle', pinned: false });
     sessionAudience.set('b-session', peerPlaceAudienceKey(placeOf(B)));

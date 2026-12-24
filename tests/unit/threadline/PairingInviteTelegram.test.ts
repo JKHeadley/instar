@@ -32,6 +32,7 @@ function setup(opts: { enforcing?: boolean; operatorTopic?: number | undefined; 
       receiveInvite: async (text: string) => { calls.push('receive'); return decodeInvite(findInviteToken(text) ?? '').ok ? { ok: true, iid: IID, claimedAgent: 'Scout', claimedOwner: 'Justin', checkCode: 'K7Q2' } : { ok: false, reason: 'bad' }; },
       approveAccept: ok('approve'), declineAccept: ok('decline'), approveFinish: ok('finish'), rejectFinish: ok('not-them'),
     },
+    unpairPeer: (peerFp: string) => { calls.push(`unpair:${peerFp}`); return { ok: true as const }; },
     events,
     send: async (topicId, text, buttons) => { sent.push({ topicId, text, buttons }); },
     answer: async (_id, text) => { answers.push(text); },
@@ -147,6 +148,20 @@ describe('PairingInviteTelegram', () => {
     expect(await tg.onCallback(tap(`${CALLBACK_PREFIX}${'0'.repeat(24)}`))).toBe(true);
     expect(calls).toEqual([]);
     expect(answers[0]).toMatch(/expired/);
+  });
+
+  it('an automatic bound finish notice names the fingerprint and offers one working Unpair button', async () => {
+    const { tg, sent, calls, events, answers } = setup();
+    const peerFp = 'cd'.repeat(16);
+    events.emit('notice', { kind: 'finishing', iid: IID, peerFp, peerName: 'Scout', auto: true, bound: true });
+    await new Promise((r) => setImmediate(r));
+    expect(sent[0].text).toContain(peerFp);
+    expect(sent[0].text).toContain('invite I made for exactly this agent');
+    expect(sent[0].text).not.toContain("You said it's one of your own agents");
+    expect(sent[0].buttons?.map((b) => b.text)).toEqual(['Unpair']);
+    await tg.onCallback(tap(sent[0].buttons![0].data));
+    expect(calls).toContain(`unpair:${peerFp}`);
+    expect(answers.at(-1)).toContain('Unpaired');
   });
 
   it('a finish prompt goes to the operator topic with Finish / Not them, and a tap finishes', async () => {
@@ -483,7 +498,7 @@ describe('every dashboard redirect carries a direct link (topic 10000002573)', (
 
   it('the "finishing by myself" notice links where to unpair', async () => {
     const { sent, events } = setup({ dashboardOrigin: PUBLIC });
-    events.emit('notice', { kind: 'finishing', iid: IID, peerName: 'Scout', auto: true });
+    events.emit('notice', { kind: 'finishing', iid: IID, peerName: 'Scout', auto: true, bound: true });
     await new Promise((r) => setTimeout(r, 0));
     expect(sent[0].text).toContain(`If that isn't your agent, unpair it on the dashboard with your PIN: ${PAGE_URL}`);
     expect(sent[0].text).not.toContain('Threadline tab');
