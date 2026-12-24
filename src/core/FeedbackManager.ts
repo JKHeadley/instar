@@ -382,11 +382,23 @@ export class FeedbackManager {
 
   private loadFeedback(): FeedbackItem[] {
     if (!fs.existsSync(this.feedbackFile)) return [];
+    let raw: string;
     try {
-      return JSON.parse(fs.readFileSync(this.feedbackFile, 'utf-8'));
+      raw = fs.readFileSync(this.feedbackFile, 'utf-8');
     } catch {
       return [];
     }
+    try {
+      const items: unknown = JSON.parse(raw);
+      if (Array.isArray(items)) return items as FeedbackItem[];
+    } catch { /* @silent-fallback-ok — not JSON: handled below like any other damaged content */ }
+    // The next save replaces this file, so damaged content moves aside instead of being overwritten.
+    const kept = `${this.feedbackFile}.damaged-${Date.now()}`;
+    try {
+      fs.renameSync(this.feedbackFile, kept);
+      console.warn(`[feedback] ${this.feedbackFile} is damaged; kept as ${kept}, starting a new list`);
+    } catch { /* @silent-fallback-ok — another process moved it first */ }
+    return [];
   }
 
   private saveFeedback(items: FeedbackItem[]): void {
