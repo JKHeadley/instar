@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-24T15:34:14.467Z",
+  "slug": "group-main-check-repeat-retry",
+  "headCommit": "730845736fa143a2d422b24ccf398b6b8357b5b9",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-main-check-by-clock.md",
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6fd94e5156f027de72ca1848fe3d351b5bba1e4d2da5f2c8d35c96e0d8c23b38",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; fewer checks are ordered."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One exception is taken out of one condition. Which changes may land stays as it was; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T15-33-48-351Z-group-main-check-repeat-retry-179806f2.json",
+      "hash": "3cd367608bccafda5660855d4470b368667a8e8d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-main-check-repeat-retry.md",
+      "hash": "7b9ffa7090b743ac97b93cf773b6961bbd07f33a",
+      "stagedHash": "7b9ffa7090b743ac97b93cf773b6961bbd07f33a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-main-check-by-clock.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "06c163673e57e7dbd8bfa7756a7ce8050ae31f1c",
+        "stagedBlob": "d630b7dbbcab5e45f859bfb68063554fadd81747"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "2950b7e0bb395656f8acb0aa6b81f5ab040a0fc0",
+        "stagedBlob": "f327dea26c951c56529870709ccd66182f4c6baa"
+      }
+    ]
+  }
+}

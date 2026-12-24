@@ -1580,7 +1580,7 @@ export class LocalVerifyService {
   private mainBaselineRefusedMain: { headSha: string; at: string; failedChecks: string[]; retriedFiles: number; retryHistoryKnown: boolean } | null = null;
   /** Gives pending markers a process identity so a later boot can replace only stale attempts. */
   private readonly equalTreeRetryHistoryProcessToken = crypto.randomBytes(16).toString('hex');
-  /** A repeat-retry decline invalidates proofs but still needs its full-run fallback dispatched. */
+  /** A repeat-retry decline invalidates proofs but its landing still needs a full check: its own, or the clock's (leaveMainCheckToClock). */
   private equalTreeRepeatRetryFallback: { headSha: string; generation: number } | null = null;
   /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
   private equalTreeMainCreditedHeads = new Set<string>();
@@ -3233,7 +3233,7 @@ export class LocalVerifyService {
             const repeatRetry = repeatRetryFallbackStillCurrent();
             if (currentObservation() || repeatRetry) {
               this.equalTreeRepeatRetryFallback = null;
-              if (repeatRetry || !this.leaveMainCheckToClock(sha)) this.enqueueMain(sha, 'head-changed');
+              if (!this.leaveMainCheckToClock(sha)) this.enqueueMain(sha, 'head-changed');
             }
             return;
           }
@@ -5877,7 +5877,7 @@ export class LocalVerifyService {
   /**
    * True when a landing that got no credit starts no full check of its own: main is healthy and the
    * clock read by maybeEnqueueLocalCorroboration is running, so that one check covers every landing
-   * since the last. A repeated retry and a missing clock keep their own check; so does a suspect or red main until it is green again.
+   * since the last. A missing clock keeps its own check; so does a suspect or red main until it is green again.
    */
   private leaveMainCheckToClock(sha: string): boolean {
     if (!this.mainChecksRunByClock() || this.trust().notLocallyVerifiedAt === null) return false;
