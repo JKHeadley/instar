@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-corrections-signed-pool",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T14:19:30.061Z",
+  "artifactPath": "upgrades/side-effects/group-corrections-signed-pool.md",
+  "artifactSha256": "d11a2f0ab70561c9de4f68f9c0c8892e80ecf6804cbbf0273441e79b022adb4c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/correctionWrite.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/routes.ts",
+    "tests/integration/corrections-signed-pool.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Moves existing calls to the signed mesh and adds one command that calls an existing route; no rule changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/corrections-signed-pool.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-corrections-signed-pool.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99845fba54987e28510c91b0f782f44a8ff3999107bfa15d6e5402366a29a395",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T14:19:30.511Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; at most three cases per run and bounded attempts per case, as before"
+  }
+}
