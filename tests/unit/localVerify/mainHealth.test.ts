@@ -170,14 +170,14 @@ describe('MainHealth — transitions', () => {
     expect(h.snapshot().state).toBe('healthy');
   });
 
-  it('main unverified for more than 3 hours → main-suspect + one main-unverified signal', () => {
+  it('main unverified for more than 6 hours → main-suspect + one main-unverified signal', () => {
     const d = tmp(); watermark(d, {});
     const { h, signals } = health(d);
     h.load();
-    h.noteUnverifiedAge(1_000 - 2 * 60 * MIN);
-    expect(h.snapshot().state).toBe('healthy');
-    h.noteUnverifiedAge(1_000 - 4 * 60 * MIN);
     h.noteUnverifiedAge(1_000 - 5 * 60 * MIN);
+    expect(h.snapshot().state).toBe('healthy');
+    h.noteUnverifiedAge(1_000 - 7 * 60 * MIN);
+    h.noteUnverifiedAge(1_000 - 8 * 60 * MIN);
     expect(h.snapshot()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
     expect(signals).toEqual(['local-verify:main-unverified']);
   });
@@ -197,14 +197,14 @@ function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
 const mainRecord = (head: string, outcome: 'success' | 'failure' | 'error'): LocalVerifyRecord =>
   record({ kind: 'main', pr: 0, headSha: head, baseSha: head, outcome, ...(outcome === 'error' ? { errorStep: 'fetch', mergeTree: '' } : {}) });
 
-function svcSetup(opts: { healthy?: boolean; views?: Record<number, PrView>; ancestor?: (a: string, d: string) => boolean | null; commitInfo?: (sha: string) => Promise<CommitInfo | null>; wm?: Record<string, unknown> } = {}) {
-  const stateDir = tmp();
-  if (opts.healthy !== false) watermark(stateDir, opts.wm ?? {});
+function svcSetup(opts: { stateDir?: string; startAt?: number; healthy?: boolean; views?: Record<number, PrView>; ancestor?: (a: string, d: string) => boolean | null; commitInfo?: (sha: string) => Promise<CommitInfo | null>; wm?: Record<string, unknown> } = {}) {
+  const stateDir = opts.stateDir ?? tmp();
+  if (opts.healthy !== false && !opts.stateDir) watermark(stateDir, opts.wm ?? {});
   const spawned: Array<{ inputPath: string; resultPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }> = [];
   const signals: string[] = [];
   const signalDetails: Array<{ key: string; detail: Record<string, unknown> }> = [];
   const healthChanges: string[] = [];
-  let t = Date.parse('2026-10-21T12:00:00.000Z');
+  let t = opts.startAt ?? Date.parse('2026-10-21T12:00:00.000Z');
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views?.[pr] ?? null,
     baseHead: async (branch) => Object.values(opts.views ?? {}).find((v) => v.baseRefName === branch)?.baseRefOid ?? null,
@@ -284,6 +284,103 @@ describe('LocalVerifyService — the main verify', () => {
     s.advance(MIN); s.svc.noteMainHead(sha('7'));
     expect(s.spawned).toHaveLength(3); // the 30-minute cap fired
     expect(s.inputOf(2).headSha).toBe(sha('7'));
+  });
+
+  describe('mainCheckByClock: landings without a credit share one check', () => {
+    const plain = async () => ({ subject: 'feat: x (#1)', parents: [sha('0')], files: [{ filename: 'src/x.ts' }] });
+    const verified = async (on: boolean) => {
+      const s = svcSetup({ commitInfo: plain });
+      s.svc.setMainCheckByClock(() => on);
+      // Boot without a baseline of its own: the first or the second read starts a check, whatever the switch says.
+      s.svc.noteMainHead(sha('1')); await s.svc.settle();
+      s.svc.noteMainHead(sha('1')); await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      await s.finish(0, ok(mainRecord(sha('1'), 'success')));
+      return s;
+    };
+    const land = async (s: Awaited<ReturnType<typeof verified>>, head: string) => {
+      s.svc.noteMainHead(head); s.advance(2 * MIN); s.svc.noteMainHead(head); await s.svc.settle(); await s.svc.tick();
+    };
+
+    it('off: the landing starts its own check after 2 minutes', async () => {
+      const s = await verified(false);
+      await land(s, sha('2'));
+      expect(s.spawned).toHaveLength(2);
+      expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('2') });
+    });
+
+    it('on: no landing starts one; the clock starts one check of the newest head, and main stays healthy', async () => {
+      const s = await verified(true);
+      const first = s.now();
+      await land(s, sha('2'));
+      s.advance(60 * MIN); await land(s, sha('3'));
+      s.advance(first + 119 * MIN - s.now()); await s.svc.tick();
+      expect(s.spawned).toHaveLength(1);
+      expect(s.auditLines().filter((l) => l.event === 'main-check-left-to-clock').map((l) => l.headSha).slice(-2)).toEqual([sha('2'), sha('3')]);
+      s.advance(2 * MIN); await s.svc.tick(); // fewer than ten measured runs: the clock is two hours
+      expect(s.spawned).toHaveLength(2);
+      expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('3') });
+      s.advance(45 * MIN); await s.svc.tick();
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      await s.finish(1, ok(mainRecord(sha('3'), 'success')));
+      s.advance(170 * MIN); await s.svc.tick();
+      expect(s.spawned).toHaveLength(2); // nothing landed since: nothing is due
+      expect(s.signals).not.toContain('local-verify:main-unverified');
+    });
+
+    it('on, with ten measured runs: one landing and no other, the check starts after 2.5 hours and main stays healthy until it ends', async () => {
+      const s = await verified(true);
+      const trust = (s.svc as unknown as { trust(): { durations: number[]; notLocallyVerifiedAt: number | null } }).trust();
+      trust.durations = Array.from({ length: 10 }, () => 50 * MIN);
+      s.svc.noteMainHead(sha('2')); // the landing: the clock starts here
+      const seen = s.now();
+      expect(trust.notLocallyVerifiedAt).toBe(seen);
+      s.advance(2 * MIN); s.svc.noteMainHead(sha('2')); await s.svc.settle();
+      s.advance(seen + 150 * MIN - s.now()); await s.svc.tick();
+      expect(s.spawned).toHaveLength(1);
+      s.advance(MIN); await s.svc.tick();
+      expect(s.spawned).toHaveLength(2);
+      expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('2') });
+      s.advance(60 * MIN); await s.svc.tick();
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      expect(s.signals).not.toContain('local-verify:main-unverified');
+    });
+
+    it('on, restarted during the wait: the check is still owed and starts on the same clock', async () => {
+      const s = await verified(true);
+      await land(s, sha('2'));
+      const seen = s.now() - 2 * MIN;
+      s.advance(30 * MIN); s.svc.shutdown();
+      const n = svcSetup({ commitInfo: plain, stateDir: s.stateDir, startAt: s.now() });
+      n.svc.setMainCheckByClock(() => true);
+      await n.svc.boot();
+      for (const _ of [1, 2]) { n.svc.noteMainHead(sha('2')); await n.svc.settle(); }
+      n.advance(seen + 121 * MIN - n.now()); n.svc.noteMainHead(sha('2')); await n.svc.settle(); await n.svc.tick();
+      expect(n.spawned).toHaveLength(1);
+      expect(n.inputOf(0)).toMatchObject({ kind: 'main', headSha: sha('2') });
+      expect(n.svc.mainHealth().state).toBe('healthy');
+      n.svc.shutdown();
+    });
+
+    it('an unreadable switch reads as off', async () => {
+      const s = await verified(true);
+      s.svc.setMainCheckByClock(() => { throw new Error('unreadable'); });
+      await land(s, sha('2'));
+      expect(s.spawned).toHaveLength(2);
+    });
+
+    it('on, main red: the repair keeps its own check after 2 minutes', async () => {
+      const s = await verified(true);
+      s.advance(121 * MIN); await land(s, sha('2'));
+      s.advance(121 * MIN); await s.svc.tick();
+      expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('2') });
+      await s.finish(1, ok(mainRecord(sha('2'), 'failure')));
+      await s.finish(2, ok(mainRecord(sha('2'), 'failure')));
+      expect(s.svc.mainHealth().state).toBe('main-red');
+      await land(s, sha('3'));
+      expect(s.spawned).toHaveLength(4);
+      expect(s.inputOf(3)).toMatchObject({ kind: 'main', headSha: sha('3') });
+    });
   });
 
   it('priority over PR verifies, outside the cap of 10, at most one pending; a newer head replaces a pending one; a running one is never cancelled', async () => {
@@ -402,7 +499,7 @@ describe('LocalVerifyService — the main verify', () => {
     const exhausted = s.spawned.length;
     expect(exhausted).toBe(MAIN_VERIFY_LIMITS.errorRetries + 1);
     // main stays unverified long enough to become suspect; nothing re-queues it on its own.
-    s.advance(4 * 60 * MIN); await s.svc.tick();
+    s.advance(7 * 60 * MIN); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('main-suspect');
     expect(s.spawned).toHaveLength(exhausted);
     // A PR run on this machine goes green: one main verify is queued again.
@@ -417,16 +514,16 @@ describe('LocalVerifyService — the main verify', () => {
     expect(s.inputOf(exhausted + 1)).toMatchObject({ kind: 'main', headSha: sha('1') });
   });
 
-  it('sustained merging: green verifies of heads that have already moved on keep main healthy past the 3 h alarm', async () => {
+  it('sustained merging: green verifies of heads that have already moved on keep main healthy past the 6 h alarm', async () => {
     // 2026-11-14: a verify takes ~35 min and merges landed every 20-40, so no verify was ever of the
-    // current head; the unverified clock was never cleared and every merge stopped 3 h after a restart.
-    const heads = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(sha);
+    // current head; the unverified clock was never cleared and every merge stopped 3 h (the limit then) after a restart.
+    const heads = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd'].map(sha);
     const s = svcSetup({ ancestor: (a, b) => heads.includes(a) && heads.indexOf(a) <= heads.indexOf(b) });
     let now = Date.parse('2026-10-21T12:00:00.000Z');
     const adv = (ms: number) => { s.advance(ms); now += ms; };
     s.svc.noteMainHead(heads[0]);
     expect(s.spawned).toHaveLength(1);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const startedAt = now;
       adv(5 * MIN); s.svc.noteMainHead(heads[i + 1]); // a merge lands 5 minutes into the run
       adv(30 * MIN); await s.svc.tick();
@@ -437,11 +534,11 @@ describe('LocalVerifyService — the main verify', () => {
       expect(s.spawned).toHaveLength(i + 2);
       expect(s.svc.mainHealth().state).toBe('healthy');
     }
-    // 8 runs of 35 minutes = 4 h 40 min of merging with a green verify every 35 minutes.
+    // 12 runs of 35 minutes = 7 h of merging with a green verify every 35 minutes.
     expect(s.signals).not.toContain('local-verify:main-unverified');
   });
 
-  it('the alarm still fires: the clock moves to when the last verified head was replaced, and 3 h after that main is suspect', async () => {
+  it('the alarm still fires: the clock moves to when the last verified head was replaced, and 6 h after that main is suspect', async () => {
     const s = svcSetup();
     const t0 = Date.parse('2026-10-21T12:00:00.000Z');
     let now = t0;
@@ -457,14 +554,14 @@ describe('LocalVerifyService — the main verify', () => {
     adv(5 * MIN); s.svc.noteMainHead(sha('3'));       // merge during run 1: nothing will ever cover it
     adv(30 * MIN);
     await s.finish(1, ok({ ...mainRecord(sha('2'), 'success'), startedAt: iso(run1Start), finishedAt: iso(now) }));
-    // 3 h after t0 (the old, never-moved clock) main is still healthy: runs 0 and 1 covered everything up to t0+35.
-    adv(t0 + 3 * 60 * MIN + 10 * MIN - now); await s.svc.tick();
+    // 6 h after t0 (the old, never-moved clock) main is still healthy: runs 0 and 1 covered everything up to t0+35.
+    adv(t0 + 6 * 60 * MIN + 10 * MIN - now); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('healthy');
     expect(s.signals).not.toContain('local-verify:main-unverified');
     // Head 3 was first seen 5 minutes into run 1. Run 1 covers head 2, so the clock is at the moment head 2
-    // was replaced (run1Start+5), which is later and more exact than run 1's start: still healthy 3 h after
-    // run 1 started, suspect 3 h after head 3 was seen.
-    adv(run1Start + 3 * 60 * MIN + MIN - now); await s.svc.tick();
+    // was replaced (run1Start+5), which is later and more exact than run 1's start: still healthy 6 h after
+    // run 1 started, suspect 6 h after head 3 was seen.
+    adv(run1Start + 6 * 60 * MIN + MIN - now); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('healthy');
     adv(5 * MIN); await s.svc.tick();
     expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
@@ -490,8 +587,8 @@ describe('LocalVerifyService — the main verify', () => {
     expect(s.svc.mainHealth().state).toBe('healthy');
     // Head 2 (observed at t0+5) is in no green verify. The green re-run covers head 1 only, so the clock
     // moves to the moment head 1 was replaced (t0+5), NOT to the re-run's start (t0+35): the alarm fires
-    // 3 h after t0+5.
-    adv(t0 + 5 * MIN + 3 * 60 * MIN - MIN - now); await s.svc.tick();
+    // 6 h after t0+5.
+    adv(t0 + 5 * MIN + 6 * 60 * MIN - MIN - now); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('healthy');
     adv(2 * MIN); await s.svc.tick();
     expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
@@ -506,7 +603,7 @@ describe('LocalVerifyService — the main verify', () => {
     const h = (n: number) => n.toString(16).padStart(2, '0').repeat(20);
     s.svc.noteMainHead(h(1));                           // boot: run 0 on head 1, the current head
     let run = 0; let runHead = 1; let runStart = now; let next = 2;
-    for (let round = 1; round <= 7; round++) {
+    for (let round = 1; round <= 11; round++) {
       adv(5 * MIN); s.svc.noteMainHead(h(next));        // a merge 5 minutes into the run
       adv(10 * MIN); s.svc.noteMainHead(h(next));       // unchanged 10 minutes: queued behind the running verify
       adv(5 * MIN); s.svc.noteMainHead(h(next + 1));    // the next merge replaces it before it can start
@@ -519,7 +616,7 @@ describe('LocalVerifyService — the main verify', () => {
       runHead = next + 1; runStart = now; next += 2;
       expect(s.svc.mainHealth().state, `round ${round} at +${Math.round((now - t0) / MIN)} min`).toBe('healthy');
     }
-    expect(now - t0).toBeGreaterThan(4 * 60 * MIN);     // over four hours, never suspect (the old clock alarmed at three)
+    expect(now - t0).toBeGreaterThan(6 * 60 * MIN);     // over six hours, never suspect (the old clock would alarm at six)
     expect(s.signals).not.toContain('local-verify:main-unverified');
   });
 
@@ -541,7 +638,7 @@ describe('LocalVerifyService — the main verify', () => {
     adv(13 * MIN);
     await s.finish(0, ok({ ...mainRecord(sha('a'), 'success'), startedAt: iso(t0), finishedAt: iso(now) }));
     // Covered: the merge and its release commit. Oldest uncovered: head c, first observed at t0+22.
-    adv(t0 + 22 * MIN + 3 * 60 * MIN - MIN - now); await s.svc.tick();
+    adv(t0 + 22 * MIN + 6 * 60 * MIN - MIN - now); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('healthy');
     adv(2 * MIN); await s.svc.tick();
     expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
@@ -554,8 +651,8 @@ describe('LocalVerifyService — the main verify', () => {
     s.advance(5 * MIN); s.svc.noteMainHead(sha('2'));
     s.advance(30 * MIN);
     await s.finish(0, ok({ ...mainRecord(sha('1'), 'success'), startedAt: '2026-11-15T09:51:00.000Z', finishedAt: '2026-11-15T10:24:00.000Z' }));
-    // Head 2 (seen at t0+5) is uncovered; the clock is at most "now" (t0+35), so the alarm comes by t0+35+3h.
-    s.advance(3 * 60 * MIN + MIN); await s.svc.tick();
+    // Head 2 (seen at t0+5) is uncovered; the clock is at most "now" (t0+35), so the alarm comes by t0+35+6h.
+    s.advance(6 * 60 * MIN + MIN); await s.svc.tick();
     expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
     expect(t0).toBeLessThan(Date.parse('2026-11-15T09:51:00.000Z'));
   });
@@ -617,8 +714,8 @@ describe('a pending main verify starts on the head current at its start (2026-11
     s.advance(30 * MIN); s.svc.noteMainHead(B); await s.svc.tick();
     expect(s.spawned).toHaveLength(2);
     expect(mainQueue(s)).toEqual([]);
-    // Nothing is left unverified: main is still healthy long past the 3 h alarm.
-    s.advance(4 * 60 * MIN); s.svc.noteMainHead(B); await s.svc.tick();
+    // Nothing is left unverified: main is still healthy long past the 6 h alarm.
+    s.advance(7 * 60 * MIN); s.svc.noteMainHead(B); await s.svc.tick();
     expect(s.svc.mainHealth().state).toBe('healthy');
     expect(s.spawned).toHaveLength(2);
   });
@@ -1471,17 +1568,17 @@ describe('MainHealth: the age of the oldest unverified merge is kept in the wate
     expect(stored(d2)).not.toHaveProperty('unknownSince');
   });
 
-  it('the 3-hour signal says "at least" when the time given is a lower bound', () => {
+  it('the unverified signal says "at least" when the time given is a lower bound', () => {
     const d = tmp(); watermark(d, { lastGreenHead: G });
     const a = aged(d);
     a.h.load();
-    a.h.noteUnverifiedAge(T - 4 * 60 * MIN, { atLeast: true });
-    expect(a.signals).toEqual([{ key: 'local-verify:main-unverified', detail: { ageMs: 4 * 60 * MIN, atLeast: true } }]);
+    a.h.noteUnverifiedAge(T - 7 * 60 * MIN, { atLeast: true });
+    expect(a.signals).toEqual([{ key: 'local-verify:main-unverified', detail: { ageMs: 7 * 60 * MIN, atLeast: true } }]);
     const d2 = tmp(); watermark(d2, { lastGreenHead: G });
     const b = aged(d2);
     b.h.load();
-    b.h.noteUnverifiedAge(T - 4 * 60 * MIN);
-    expect(b.signals).toEqual([{ key: 'local-verify:main-unverified', detail: { ageMs: 4 * 60 * MIN } }]);
+    b.h.noteUnverifiedAge(T - 7 * 60 * MIN);
+    expect(b.signals).toEqual([{ key: 'local-verify:main-unverified', detail: { ageMs: 7 * 60 * MIN } }]);
   });
 });
 

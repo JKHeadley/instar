@@ -899,7 +899,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setAdoptRunningRunEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs' | 'setChangeCausedMarksEnabled'>>,
+    & Partial<Pick<LocalVerifyService, 'setMainCheckByClock' | 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs' | 'setChangeCausedMarksEnabled'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -914,6 +914,8 @@ export function wireLocalVerifySwitches(
   svc.setImportRelatedRerunEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.importRelatedRerun', false) === true);
   // Off unless set to `true`: no failure mark is read or written (docs/specs/local-verify-change-caused-failure-mark.md).
   svc.setChangeCausedMarksEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.changeCausedMarks', false) === true);
+  // Off unless set to `true`: every landing without a credit queues its own full check of main, as before.
+  svc.setMainCheckByClock?.(() => liveConfig.get<boolean>('monitoring.localVerify.mainCheckByClock', false) === true);
   svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
   svc.setSplitPractice?.(() => liveConfig.get<unknown>('monitoring.localVerify.splitPractice', 'off'));
   svc.setRoutineMainDispatch?.(() => liveConfig.get<unknown>('monitoring.localVerify.routineMainDispatch', null));

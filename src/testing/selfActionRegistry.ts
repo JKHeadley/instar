@@ -75,7 +75,7 @@ import { matchesMainRetry, canPlanFollowingEntry, mayMarkSlotForObservation, nex
 import { decideIsolationRerun, type ParsedLaneReport } from '../localVerify/laneReport.js';
 import { HANDOFF_READ_RETRY, isMergerNotReady, isRetryableHandoffReadFailure } from '../localVerify/handoffReadRetry.js';
 import { selectLeftovers, type ProcRow } from '../localVerify/leftoverReaper.js';
-import { MAIN_VERIFY_LIMITS, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, type MainHeadObservation } from '../localVerify/mainHealth.js';
+import { MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, type MainHeadObservation } from '../localVerify/mainHealth.js';
 import { LOCAL_VERIFY_LIMITS } from '../localVerify/policy.js';
 import { decideKeyRefresh, REFRESH_MAX_ATTEMPTS } from '../core/ClaudeKeyHealth.js';
 import { decideRefusedRetry, RETRY_DELAYS_MS } from '../core/SlackRefusedHold.js';
@@ -3939,8 +3939,8 @@ const localVerifyMainFairShare: SelfActionController = {
           if (running.kind === 'main') oldestUnverifiedMainAt = null; // its green verify covers the backlog
           running = null;
         }
-        if (oldestUnverifiedMainAt !== null && now - oldestUnverifiedMainAt > 3 * 60 * 60_000) {
-          throw new Error('local-verify let a healthy main wait past the 3 h unverified alarm');
+        if (oldestUnverifiedMainAt !== null && now - oldestUnverifiedMainAt > MAIN_HEALTH_LIMITS.unverifiedSuspectMs) {
+          throw new Error('local-verify let a healthy main wait past the unverified alarm');
         }
         if (running) return;
         const queue: Array<{ kind?: 'main'; head?: string }> = [

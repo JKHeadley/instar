@@ -2253,8 +2253,9 @@ describe('protected main equal-tree verification credit', () => {
     };
     const landL = async (c: ReturnType<typeof carried>) => { await c.start(); c.s.svc.noteMainHead(L); await c.s.svc.settle(); };
 
-    it('after the carried credit of L, the next ordinary landing (#4754) is credited from its own run, with no second release proof', async () => {
+    it.each([false, true])('after the carried credit of L, the next ordinary landing (#4754) is credited from its own run, with no second release proof (mainCheckByClock %s)', async (byClock) => {
       const c = carried();
+      c.s.svc.setMainCheckByClock(() => byClock);
       const land = nextLanding(c);
       try {
         await landL(c);
@@ -2266,6 +2267,7 @@ describe('protected main equal-tree verification credit', () => {
         expect(credit.parentContinuity).toBeUndefined();
         expect(c.s.svc.mainHealth().lastGreenHead).toBe(M);
         expect(c.calls).toHaveLength(1); // only L's release proof
+        expect(c.s.svc.snapshot().queue.filter((e) => e.kind === 'main')).toEqual([]);
       } finally { c.s.svc.shutdown(); }
     });
 
@@ -6225,7 +6227,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     withBaseHead(s, async () => live);
     try {
       await s.svc.request(1);
-      state.health.noteUnverifiedAge(s.now() - 4 * 3_600_000);
+      state.health.noteUnverifiedAge(s.now() - 7 * 3_600_000);
       await s.finish(0, ok(greenHandoffRecord()));
       await flushMergeProof(s);
       expect(state.healthDeclinedGreens.has(1)).toBe(true);
@@ -8065,7 +8067,7 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     s.svc.shutdown();
   });
 
-  it('unknown persisting across two boots with erroring main verifies raises the signal 3 hours after the first unknown', async () => {
+  it('unknown persisting across two boots with erroring main verifies raises the signal 6 hours after the first unknown', async () => {
     const dir = stateDirWith();
     const s1 = setup({ stateDir: dir });
     await s1.svc.boot();
@@ -8082,14 +8084,14 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     expect(s2.svc.mainUnverifiedAge()).toEqual({ since: T0, atLeast: true });
     expect(unknownLines(dir)).toEqual(['field-absent', 'carried']);
     if (s2.spawned.length > 0) await finishAndSettle(s2, 0, mainRecord(sha('1'), 'error'));
-    s2.advance(79 * MIN); // T+179 minutes
+    s2.advance(259 * MIN); // T+359 minutes
     await s2.svc.tick();
     expect(s2.signals.map((x) => x.key)).not.toContain('local-verify:main-unverified');
-    s2.advance(2 * MIN); // T+181 minutes: 81 minutes after this boot, 3 hours after the first unknown
+    s2.advance(2 * MIN); // T+361 minutes: 261 minutes after this boot, 6 hours after the first unknown
     await s2.svc.tick();
     const raised = s2.signals.filter((x) => x.key === 'local-verify:main-unverified');
     expect(raised).toHaveLength(1);
-    expect(raised[0].detail).toMatchObject({ ageMs: 181 * MIN, atLeast: true });
+    expect(raised[0].detail).toMatchObject({ ageMs: 361 * MIN, atLeast: true });
     expect(s2.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
     s2.svc.shutdown();
   });
@@ -8100,24 +8102,24 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     await s.svc.boot();
     expect(s.svc.mainUnverifiedAge()).toEqual({ since: null, atLeast: false }); // nothing observed yet
     s.svc.noteMainHead(sha('1'));
-    s.advance(200 * MIN);
+    s.advance(400 * MIN);
     const shown = s.svc.mainUnverifiedAge();
     expect(shown).toEqual({ since: T0, atLeast: true });
-    expect(shown.since).not.toBe(T0 + 200 * MIN); // not "0 minutes old"
+    expect(shown.since).not.toBe(T0 + 400 * MIN); // not "0 minutes old"
     await s.svc.tick();
     const detail = s.signals.find((x) => x.key === 'local-verify:main-unverified')!.detail;
-    expect(detail).toEqual({ ageMs: 200 * MIN, atLeast: true });
+    expect(detail).toEqual({ ageMs: 400 * MIN, atLeast: true });
     const line = audits(dir).find((a) => a.event === 'signal' && a.key === 'local-verify:main-unverified')!;
-    expect(line).toMatchObject({ ageMs: 200 * MIN, atLeast: true });
+    expect(line).toMatchObject({ ageMs: 400 * MIN, atLeast: true });
     s.svc.shutdown();
     // A known age carries no "at least".
-    const dir2 = stateDirWith({ oldestUnverifiedAt: T0 - 200 * MIN });
+    const dir2 = stateDirWith({ oldestUnverifiedAt: T0 - 400 * MIN });
     const k = setup({ stateDir: dir2 });
     await k.svc.boot();
     k.svc.noteMainHead(sha('1'));
-    expect(k.svc.mainUnverifiedAge()).toEqual({ since: T0 - 200 * MIN, atLeast: false });
+    expect(k.svc.mainUnverifiedAge()).toEqual({ since: T0 - 400 * MIN, atLeast: false });
     await k.svc.tick();
-    expect(k.signals.find((x) => x.key === 'local-verify:main-unverified')!.detail).toEqual({ ageMs: 200 * MIN });
+    expect(k.signals.find((x) => x.key === 'local-verify:main-unverified')!.detail).toEqual({ ageMs: 400 * MIN });
     k.svc.shutdown();
   });
 

@@ -1096,7 +1096,7 @@ export interface FairShareState {
 
 /**
  * With `main` healthy, a `main` verify goes ahead of waiting PRs once its oldest unverified
- * merge is this old (so a healthy main never nears the 3 h unverified alarm just by waiting:
+ * merge is this old (so a healthy main never nears the 6 h unverified alarm just by waiting:
  * 90 min + one PR verify + its own verify stays under it); before that, PRs go first.
  */
 export const MAIN_FAIR_SHARE_MS = 90 * 60_000;
@@ -3228,14 +3228,15 @@ export class LocalVerifyService {
             if (await this.maybeCreditEqualTreeMain(sha, info)) return;
             // A repeated retry intentionally advances the credit generation to invalidate
             // competing proofs. Preserve only that exact fallback under the same head and lease.
-            if (currentObservation() || repeatRetryFallbackStillCurrent()) {
+            const repeatRetry = repeatRetryFallbackStillCurrent();
+            if (currentObservation() || repeatRetry) {
               this.equalTreeRepeatRetryFallback = null;
-              this.enqueueMain(sha, 'head-changed');
+              if (repeatRetry || !this.leaveMainCheckToClock(sha)) this.enqueueMain(sha, 'head-changed');
             }
             return;
           }
           if (!parentHasLocalRun && !await this.creditRelease(sha, parent, info!, currentObservation)) {
-            if (currentObservation() && this.health.snapshot().lastGreenHead !== sha) this.enqueueMain(sha, 'head-changed');
+            if (currentObservation() && this.health.snapshot().lastGreenHead !== sha && !this.leaveMainCheckToClock(sha)) this.enqueueMain(sha, 'head-changed');
             return;
           }
           if (!currentObservation()) return;
@@ -5867,6 +5868,23 @@ export class LocalVerifyService {
     }
   }
 
+  /** `monitoring.localVerify.mainCheckByClock`; absent ⇒ off: every landing without a credit queues its own full check. */
+  setMainCheckByClock(fn: (() => boolean) | null): void { this.mainCheckByClock = fn; }
+  private mainCheckByClock: (() => boolean) | null = null;
+
+  /**
+   * True when a landing that got no credit starts no full check of its own: main is healthy and the
+   * clock read by maybeEnqueueLocalCorroboration is running, so that one check covers every landing
+   * since the last. A repeated retry, a suspect or red main and a missing clock keep their own check.
+   */
+  private leaveMainCheckToClock(sha: string): boolean {
+    let on = false;
+    try { on = this.mainCheckByClock?.() === true; } catch { on = false; } // @silent-fallback-ok: an unreadable switch reads as off (every landing queues its check)
+    if (!on || this.cfg.peerOnly || !this.health.isHealthy() || this.trust().notLocallyVerifiedAt === null) return false;
+    this.audit({ event: 'main-check-left-to-clock', headSha: sha });
+    return true;
+  }
+
   /** The `main` episode the corroboration trigger last fired for (one per head and clock episode). */
   private corroborationFiredFor: string | null = null;
 
@@ -7424,7 +7442,7 @@ export class LocalVerifyService {
     // coordinator's own).
     if (e.kind === 'main' && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
-    // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
+    // refresh age: `main` runs here, so a peer's green can never carry main past the 6 h bound alone.
     if (e.kind === 'main' && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
@@ -9035,7 +9053,7 @@ export class LocalVerifyService {
     this.checkStarved();
     if (!this.cfg.peerOnly) this.checkTrustHolding();
     // SEC-113 D2.2: the older of the two clocks; peers can never move the second one.
-    // An unknown age is at least as old as the moment it became unknown: that bound feeds the same 3-hour signal.
+    // An unknown age is at least as old as the moment it became unknown: that bound feeds the same unverified signal.
     const age = this.health.unverifiedAge();
     this.health.noteUnverifiedAge(
       olderClock(age.unknownSince ?? this.mainObs.oldestUnverifiedAt, this.cfg.peerOnly ? null : this.trust().notLocallyVerifiedAt),
