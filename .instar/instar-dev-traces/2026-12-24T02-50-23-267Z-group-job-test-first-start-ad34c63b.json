@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-job-test-first-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T02:50:23.267Z",
+  "artifactPath": "upgrades/side-effects/group-job-test-first-start.md",
+  "artifactSha256": "51a2f845ee3b37b71755c475bc52ce4d4146a3aa581ff85f73bb5174a6a10e03",
+  "coveredFiles": [
+    "tests/e2e/job-mode-instructions-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One start of a stand-in in the preparation of one test; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/job-test-first-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-job-test-first-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e3da7b9690f6e12501e937a9e20d46e6fc0a8f8b707c774efa103f4b9348dd12",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T02:50:23.368Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
