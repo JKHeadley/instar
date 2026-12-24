@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-24T08:40:34.079Z",
+  "slug": "group-slack-message-survives-copy",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "313afc366cc7161dfe16cc30f4c5f54ea79edd331629fce108eb72424f1072e2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two runtime files, one small method and one catch around a listener that already exists; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T08-40-05-369Z-group-slack-message-survives-copy-13fa07f3.json",
+      "hash": "fbc1825669c298ad883b813dae79df5f3cfaccfc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-slack-message-survives-copy.md",
+      "hash": "a178e48cd94a017747391ba8f7931e79fa977029",
+      "stagedHash": "a178e48cd94a017747391ba8f7931e79fa977029"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 19
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 115
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 155
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 111
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 180
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 988
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 23,
+        "deleted": 5,
+        "baseBlob": "34c18714854df280e191f2cf4f1af932776dd02a",
+        "stagedBlob": "f3e9129f56290253886559c990e61879a13dfe67"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 9,
+        "baseBlob": "d92e609638386e78b26f441dbe63f1fe8f9ec1a7",
+        "stagedBlob": "1f47ee6dbdf9b2430dd08ae982381115bf0716d5"
+      }
+    ]
+  }
+}

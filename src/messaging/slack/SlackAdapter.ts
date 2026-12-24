@@ -2119,7 +2119,7 @@ export class SlackAdapter implements MessagingAdapter {
       ...(threadTs && threadTs !== ts ? { threadTs } : {}),
     };
     this.logger.append(logEntry);
-    this.onMessageLogged?.(logEntry);
+    this.notifyMessageLogged(logEntry);
 
     // Acknowledge with reaction (fire-and-forget)
     this.addReaction(channelId, ts, 'eyes');
@@ -2325,7 +2325,7 @@ export class SlackAdapter implements MessagingAdapter {
       platform: 'slack',
     };
     this.logger.append(logEntry);
-    this.onMessageLogged?.(logEntry);
+    this.notifyMessageLogged(logEntry);
 
     // Convert to Instar Message format and route to handler
     const isDM = channelId.startsWith('D');
@@ -2437,9 +2437,27 @@ export class SlackAdapter implements MessagingAdapter {
     // operator message sent from the Instar app is a row too (context-budget §14). A caller that
     // already notifies for this row itself passes `notify: false` (the agent-reply route does).
     if (opts.notify !== false) {
-      try { this.onMessageLogged?.(row); } catch (err) {
-        console.error(`[slack] onMessageLogged failed for a logged row: ${(err as Error).message}`);
-      }
+      this.notifyMessageLogged(row);
+    }
+  }
+
+  /**
+   * Tells the subscriber about a logged row. In production the subscriber writes the searchable copy to SQLite;
+   * when that fails, the message itself must still go on to its handler. TelegramAdapter does the same.
+   */
+  private notifyMessageLogged(row: LogEntry): void {
+    try {
+      this.onMessageLogged?.(row);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(`[slack] onMessageLogged failed for a logged row: ${detail}`);
+      DegradationReporter.getInstance().report({
+        feature: 'TopicMemory.dualWrite',
+        primary: 'SQLite dual-write of messages for search and summaries',
+        fallback: 'Message only in slack-messages.jsonl (no search, no summary updates)',
+        reason: `onMessageLogged callback failed: ${detail}`,
+        impact: 'Message may be missing from topic search and context summaries; delivery itself is unaffected.',
+      });
     }
   }
 
