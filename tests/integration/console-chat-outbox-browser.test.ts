@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { passkeyOpener } from '../helpers/passkeyStart.js';
 import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
@@ -37,8 +38,13 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
   async function open(profile?: string) {
     const dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'instar-chat-outbox-'));
     if (!profile) dirs.push(dir);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS, originPolicy: { holderOrigin: origin, apexHost: 'localhost', allowInsecure: true } });
-    browsers.push(browser); await browser.open(origin); await browser.runInPage(`(async()=>{${setup};return true})()`);
+    // Chrome started right after a close of the same profile has once not answered its first question.
+    const start = passkeyOpener(() => {
+      const made = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS, originPolicy: { holderOrigin: origin, apexHost: 'localhost', allowInsecure: true } });
+      browsers.push(made);
+      return made;
+    }, (failed) => failed.close(), (ms) => console.info('[chat-outbox] Chrome started a second time after ms', ms));
+    const browser = await start(origin); await browser.runInPage(`(async()=>{${setup};return true})()`);
     return { browser, dir };
   }
 

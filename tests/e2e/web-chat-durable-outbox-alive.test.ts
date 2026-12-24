@@ -16,6 +16,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { useHermeticMediaDisk } from '../helpers/hermeticMediaDisk.js';
+import { passkeyOpener } from '../helpers/passkeyStart.js';
 import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
@@ -100,11 +101,15 @@ type Fixture = Awaited<ReturnType<typeof boot>>;
 async function open(fixture: Fixture, profile?: string, noLocks = false) {
   const dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'instar-outbox-chrome-'));
   if (!profile) dirs.push(dir);
-  const browser = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true,
-    launchTimeoutMs: 30_000, operationTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS,
-    originPolicy: { holderOrigin: fixture.origin, apexHost: 'localhost', allowInsecure: true } });
-  browsers.push(browser);
-  await browser.open(`${fixture.origin}/dashboard/console/`);
+  // Chrome started right after a close of the same profile has once not answered its first question.
+  const start = passkeyOpener(() => {
+    const made = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true,
+      launchTimeoutMs: 30_000, operationTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS,
+      originPolicy: { holderOrigin: fixture.origin, apexHost: 'localhost', allowInsecure: true } });
+    browsers.push(made);
+    return made;
+  }, (failed) => failed.close(), (ms) => console.info('[durable-outbox] Chrome started a second time after ms', ms));
+  const browser = await start(`${fixture.origin}/dashboard/console/`);
   await initialize(browser, noLocks);
   return { browser, dir };
 }

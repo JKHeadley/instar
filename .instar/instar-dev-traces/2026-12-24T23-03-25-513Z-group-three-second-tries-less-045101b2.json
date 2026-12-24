@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-three-second-tries-less",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:03:25.513Z",
+  "artifactPath": "upgrades/side-effects/group-three-second-tries-less.md",
+  "artifactSha256": "1c87bc4d6fad9883cdbbd456612746f37a7f451f228cb7f8e5ddb692f4b3c54c",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    "src/localVerify/diagnosisSeams.ts",
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/integration/console-chat-outbox-browser.test.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/localVerify/diagnosisSeams.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs of checks: one more column in a listing, the package's own switch in a workflow, and an existing helper in two tests; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/three-second-tries-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-second-tries-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87a55320cbdc2b5b25e6be67f3b1178d8ea913fb4ad2c64f6a376e16b430e989",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:03:25.949Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the program gets no loop, timer or retry; in two test files a browser start may be repeated once after one named error, through a helper that exists"
+  }
+}

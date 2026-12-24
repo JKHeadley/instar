@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
 
-type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string }> };
+type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string; env?: Record<string, unknown> }> };
 type Workflow = { on?: Record<string, unknown>; jobs?: Record<string, Job> };
 
 function load(file: string): Workflow {
@@ -47,6 +47,16 @@ describe('ci.yml — every job has a timeout (ACT-059)', () => {
     expect(t('unit')).toBeGreaterThanOrEqual(45); // slowest shard 29.6 min
     expect(t('integration')).toBeGreaterThanOrEqual(40); // slowest 24.4 min
     expect(t('e2e')).toBeGreaterThanOrEqual(55); // slowest 34.9 min
+  });
+});
+
+describe('ci.yml: installing packages needs no graphics-card files', () => {
+  it('every Linux job that runs install scripts skips the CUDA download of onnxruntime-node', () => {
+    const installs = Object.entries(load('ci.yml').jobs ?? {})
+      .filter(([, job]) => String(job['runs-on']).startsWith('ubuntu'))
+      .flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.trim() === 'npm ci').map((step) => ({ id, step })));
+    expect(installs.length).toBeGreaterThan(0);
+    expect(installs.filter(({ step }) => step.env?.ONNXRUNTIME_NODE_INSTALL !== 'skip').map(({ id }) => id)).toEqual([]);
   });
 });
 
