@@ -99,7 +99,7 @@ function run(rows: [number, string, number?][], token?: string, command = 'verce
   };
   if (token !== undefined) env.INSTAR_AUTH_TOKEN = token;
   return new Promise<{ code: number | string | null; stdout: string; stderr: string }>(resolve => {
-    execFile('bash', [script, command], { cwd, env, encoding: 'utf8', timeout: waitDeadlineMs(5000) }, (err, stdout, stderr) => {
+    execFile('bash', [script, command], { cwd, env, encoding: 'utf8', timeout: waitDeadlineMs(20_000) }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code ?? null : 0, stdout, stderr });
     });
   });

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-steadier-tests-on-a-loaded-computer",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T19:02:07.708Z",
+  "artifactPath": "upgrades/side-effects/group-steadier-tests-on-a-loaded-computer.md",
+  "artifactSha256": "2d20fecc2a59ab7ea4b232768ff9fe268ee2e2ab1f928dde164f9c776527cf8a",
+  "coveredFiles": [
+    "tests/e2e/compaction-telegram-context.test.ts",
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts",
+    "tests/e2e/deployment-coherence.test.ts",
+    "tests/e2e/pool-stream-roundtrip-alive.test.ts",
+    "tests/e2e/telegram-origin-production-boot.test.ts",
+    "tests/integration/chrome-cdp-relogin-browser.test.ts",
+    "tests/integration/commitment-mutate-roundtrip.test.ts",
+    "tests/integration/physical-effect-lock-provider.test.ts",
+    "tests/integration/skill-learning-live.test.ts",
+    "tests/integration/skill-learning-retire.test.ts",
+    "tests/unit/codexCapabilities.test.ts",
+    "tests/unit/grok-build-adapter-policy.test.ts",
+    "tests/unit/headless-prompt-off-argv.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only; no installed file changes, and a revert undoes all of it.",
+  "eli16Path": "upgrades/side-effects/steadier-tests-on-a-loaded-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-steadier-tests-on-a-loaded-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b87be356a32d51b3c33cf87cb1ab0e20f14f301a32b757190d9ef7112ae71d2f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T19:02:08.280Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No program file changes; no loop, timer or retry is added to the program."
+  }
+}

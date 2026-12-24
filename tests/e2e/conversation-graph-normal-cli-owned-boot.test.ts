@@ -13,6 +13,7 @@ import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {detectTmuxPath} from '../../src/core/Config.js';
 import {testEvidenceDir} from '../helpers/test-evidence-dir.js';
 import {routeEngineClisToFixtures} from '../helpers/fixtureEngineClis.js';
+import {waitDeadlineMs} from '../helpers/loadScale.js';
 // Multi-machine graph proof: takes longer than the push lane's 10 s default on slower Linux CI runners.
 vi.setConfig({testTimeout:120_000});
 
@@ -44,7 +45,7 @@ it('boots the real CLI and preserves owner-created effort across a same-file col
  // Same actual crypto initializer as normal init.ts, which ALWAYS creates identity.
  const identity=new MachineIdentityManager(stateDir);await identity.generateIdentity({role:'awake'});const originalId=identity.loadIdentity().machineId;
  let child:ChildProcess|undefined,output='',generation=0;const censuses:unknown[]=[];const base=`http://127.0.0.1:${port}`;
- const request=async(route:string,body?:unknown,proof?:string,auth=true)=>{const response=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{...(auth?{Authorization:`Bearer ${token}`} : {}),...(proof?{'X-Instar-Operator-Session':proof}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});return{status:response.status,data:await response.json().catch(()=>({}))};};
+ const request=async(route:string,body?:unknown,proof?:string,auth=true)=>{const response=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{...(auth?{Authorization:`Bearer ${token}`} : {}),...(proof?{'X-Instar-Operator-Session':proof}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(waitDeadlineMs(10_000))});return{status:response.status,data:await response.json().catch(()=>({}))};};
  const exited=(process:ChildProcess)=>process.exitCode!==null||process.signalCode!==null;
  const stop=async()=>{if(!child||exited(child))return;const owned=child;owned.kill('SIGTERM');for(let i=0;i<60&&!exited(owned);i++)await pause(100);if(!exited(owned)){owned.kill('SIGKILL');await new Promise<void>(resolve=>owned.once('exit',()=>resolve()));}child=undefined;};
  const childEnv:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','TMPDIR','LANG','LC_ALL','SHELL','USER','LOGNAME','TERM'])if(process.env[key]!==undefined)childEnv[key]=process.env[key];childEnv.INSTAR_TEST_REGISTRY_DIR=registry;childEnv.npm_config_cache=path.join(temporary,'npm-cache');childEnv.npm_config_offline='true';

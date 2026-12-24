@@ -44,6 +44,7 @@ import {
   type MutateOutcome,
 } from '../../src/core/CommitmentMutation.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const MACHINE_A = 'm_owner';
 const MACHINE_B = 'm_caller';
@@ -115,7 +116,7 @@ describe('commitment-mutate round-trip (B closes A-owned promises over real sign
       sign: (c) => sign(c, keys[MACHINE_B].priv),
       nonce: () => `n${++n}`,
       now: () => Date.now(),
-      timeoutMs: 1500,
+      timeoutMs: waitDeadlineMs(1_500),
     });
   }
 

@@ -52,6 +52,7 @@ import {
 } from '../../src/providers/adapters/grok-build/transport/oneShotCompletion.js';
 import { detectGrokReviewer } from '../../src/core/crossModelReviewer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { QuotaError, AuthError } from '../../src/providers/errors.js';
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -913,7 +914,7 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test' }),
     );
     const stub = path.join(dir, 'grok');
-    fs.writeFileSync(stub, '#!/bin/sh\necho "grok 9.9.9 (deadbeef)"\n', { mode: 0o755 });
+    writeStandInScript(stub, '#!/bin/sh\necho "grok 9.9.9 (deadbeef)"\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -934,7 +935,7 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test2' }),
     );
     const stub = path.join(dir, 'grok');
-    fs.writeFileSync(stub, `#!/bin/sh\necho "grok ${PROBED_GROK_VERSION} (d846eb93d94d)"\n`, { mode: 0o755 });
+    writeStandInScript(stub, `#!/bin/sh\necho "grok ${PROBED_GROK_VERSION} (d846eb93d94d)"\n`);
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -959,7 +960,7 @@ describe('checkGrokVersionDrift', () => {
     );
     const stub = path.join(dir, 'grok');
     // A valid probe may take longer than the old 800ms snapshot.
-    fs.writeFileSync(stub, '#!/bin/sh\nsleep 1.2\necho "grok 1.0.40 (deadbeef)"\n', { mode: 0o755 });
+    writeStandInScript(stub, '#!/bin/sh\nsleep 1.2\necho "grok 1.0.40 (deadbeef)"\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -980,7 +981,7 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test4' }),
     );
     const stub = path.join(dir, 'grok');
-    fs.writeFileSync(stub, '#!/bin/sh\necho "grok build tool"\n', { mode: 0o755 });
+    writeStandInScript(stub, '#!/bin/sh\necho "grok build tool"\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -1007,7 +1008,7 @@ describe('checkGrokVersionDrift', () => {
     );
     // Exits non-zero: `--version` unreadable, which is itself a drift signal.
     const stub = path.join(dir, 'grok');
-    fs.writeFileSync(stub, '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    writeStandInScript(stub, '#!/bin/sh\nexit 3\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -1027,9 +1028,9 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test6' }),
     );
     const failing = path.join(dir, 'grok-fail');
-    fs.writeFileSync(failing, '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    writeStandInScript(failing, '#!/bin/sh\nexit 3\n');
     const drifted = path.join(dir, 'grok-ok');
-    fs.writeFileSync(drifted, '#!/bin/sh\necho "grok 9.9.9 (deadbeef)"\n', { mode: 0o755 });
+    writeStandInScript(drifted, '#!/bin/sh\necho "grok 9.9.9 (deadbeef)"\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -1056,7 +1057,7 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test8' }),
     );
     const stub = path.join(dir, 'grok');
-    fs.writeFileSync(stub, '#!/bin/sh\necho "grok 1.0.4" >&2\nexit 0\n', { mode: 0o755 });
+    writeStandInScript(stub, '#!/bin/sh\necho "grok 1.0.4" >&2\nexit 0\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
@@ -1077,7 +1078,7 @@ describe('checkGrokVersionDrift', () => {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'grok-drift-test7' }),
     );
     const failing = path.join(dir, 'grok');
-    fs.writeFileSync(failing, '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    writeStandInScript(failing, '#!/bin/sh\nexit 3\n');
     const warns: string[] = [];
     const orig = console.warn;
     console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };

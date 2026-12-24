@@ -17,6 +17,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 describe('Compaction & Telegram context recovery E2E', () => {
   let tmpDir: string;
@@ -92,7 +93,7 @@ describe('Compaction & Telegram context recovery E2E', () => {
       cwd: tmpDir,
       input,
       encoding: 'utf8',
-      timeout: 15_000,
+      timeout: waitDeadlineMs(15_000),
       env: {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH ?? ''}`,

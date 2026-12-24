@@ -14,6 +14,7 @@ import {
   buildHeadlessLaunch,
 } from '../../src/core/frameworkSessionLaunch.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { ensureCleanTmuxServer, setCleanTmuxServerCheckForTests, TmuxCleanServerUnavailableError } from '../../src/core/tmuxCleanServer.js';
 
@@ -90,7 +91,7 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
     state = path.join(dir, 'server-exit-empty'); // present = a server is running; content = its exit-empty
     // A fake tmux that behaves like the real one for the three commands the check uses: show-options
     // fails with "no server" when none runs, start-server starts one, set-option needs a server.
-    fs.writeFileSync(fakeTmux, [
+    writeStandInScript(fakeTmux, [
       '#!/bin/sh',
       `echo "$*" >> '${log}'`,
       'case "$1" in',
@@ -101,7 +102,7 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
       'esac',
       'exit 0',
       '',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n'));
   });
   afterEach(() => {
     for (const k of FAKE_ENV) delete process.env[k];
