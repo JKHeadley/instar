@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { validateRecord, type LocalVerifyRecord } from '../../../src/localVerify/record.js';
@@ -129,6 +130,49 @@ describe('one signed Linux receipt per ordered child', () => {
     }
     expect(db.load(a)?.run).toBeUndefined();
   });
+
+  /** Another program inside the file: an open read, as a progress query holds it. */
+  function readerInside(root: string) {
+    const reader = new Database(join(root, 'rental.sqlite'), { readonly: true });
+    reader.exec('BEGIN');
+    reader.prepare('SELECT count(*) FROM rental_evidence').get();
+    return reader;
+  }
+  const mode = (root: string) => {
+    const db = new Database(join(root, 'rental.sqlite'), { readonly: true });
+    try { return db.pragma('journal_mode', { simple: true }); } finally { db.close(); }
+  };
+
+  it('saves the answer, the join and the claim while another program is reading the file', () => {
+    const { root, a, db, packet, run } = fixture();
+    db.claim(a);
+    const reader = readerInside(root);
+    try {
+      expect(db.consume(a, packet, () => true).reports).toEqual(run.reports);
+      db.saveJoin(a, { lanes: ['unit'] });
+      db.finishClaim(a, requestDigest({ lanes: ['unit'] }));
+      // The booking check opens read-only and never waits; it must see the save at once.
+      expect(RentalEvidenceStore.available({ stateDir: root, generation: a.generation + 1 })).toBe(true);
+    } finally { reader.close(); }
+    expect(db.load(a)?.joined).toEqual({ lanes: ['unit'] });
+  });
+
+  it('works on in the old mode when a reader is inside at the switch, and switches at the next opening', () => {
+    const { root, a, db, open, packet } = fixture();
+    db.close();
+    const old = new Database(join(root, 'rental.sqlite'));
+    old.pragma('journal_mode = DELETE');
+    old.close();
+    const reader = readerInside(root);
+    let during: RentalEvidenceStore;
+    try { during = open(); } finally { reader.close(); }
+    expect(mode(root)).toBe('delete');
+    during.claim(a);
+    during.consume(a, packet, () => true);
+    during.close();
+    expect(open().load(a)?.run).toBeDefined();
+    expect(mode(root)).toBe('wal');
+  }, 20_000);
 
   it('persists a failing answer and join across reopen, refusing conflicting replacements', () => {
     const { a, db, guest, digest, packet, run, open } = fixture();
