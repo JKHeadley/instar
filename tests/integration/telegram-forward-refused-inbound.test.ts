@@ -6,17 +6,24 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { chiefOfStaffRefusesInbound } from '../../src/core/chiefOfStaffOwner.js';
 import { telegramInboundStatusNotice } from '../../src/messaging/userNotices.js';
 
 const COS = 4242;
+// Its own state folder: the reply route remembers there for 15 minutes what it sent, so in a shared folder
+// a second run of this file within that time answers 200 without sending.
+let stateDir: string;
 
 function mount(telegram: unknown, extra: Partial<RouteContext> = {}): express.Express {
   const ctx = {
-    config: { projectName: 't', projectDir: '/tmp', stateDir: '/tmp/.instar', port: 0, authToken: '' } as any,
+    config: { projectName: 't', projectDir: '/tmp', stateDir, port: 0, authToken: '' } as any,
     sessionManager: { listRunningSessions: () => [], isSessionAlive: () => false } as any,
     state: { getJobState: () => null, getSession: () => null } as any,
     scheduler: null, telegram, relationships: null, feedback: null, dispatches: null,
@@ -31,8 +38,14 @@ function mount(telegram: unknown, extra: Partial<RouteContext> = {}): express.Ex
   return app;
 }
 
-beforeEach(() => { ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.49', null); });
-afterEach(() => { ProcessIntegrity.reset(); });
+beforeEach(() => {
+  stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-refused-inbound-'));
+  ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.49', null);
+});
+afterEach(() => {
+  ProcessIntegrity.reset();
+  SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/integration/telegram-forward-refused-inbound.test.ts:cleanup' });
+});
 
 function adapter(owner: number | undefined) {
   const seen: Array<{ topicId: number; senderId: number }> = [];

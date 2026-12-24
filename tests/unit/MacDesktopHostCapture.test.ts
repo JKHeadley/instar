@@ -175,10 +175,8 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost persistent pipes'
     const host = helper('record-release-exit-after-ack');
     const filename = helpers.at(-1)! + '.release';
     await host.input({ kind: 'keyDown', key: 'Meta' });
-    await waitFor(() => fs.existsSync(filename), 1000);
-    for (let attempt = 0; attempt < 50 && !fs.existsSync(filename); attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    // The file exists a moment before its content does.
+    await waitFor(() => fs.existsSync(filename) && fs.statSync(filename).size > 0, 1000);
     expect(JSON.parse(fs.readFileSync(filename, 'utf8'))).toEqual({ buttons: [], keys: ['Meta'] });
     await expect(host.input({ kind: 'move', x: 0.5, y: 0.5 }))
       .rejects.toThrow('mac-desktop-host-input-uncertain');
