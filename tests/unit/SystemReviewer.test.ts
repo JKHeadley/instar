@@ -13,6 +13,8 @@ import os from 'node:os';
 import { SystemReviewer } from '../../src/monitoring/SystemReviewer.js';
 import type { Probe, ProbeResult, SystemReviewerDeps } from '../../src/monitoring/SystemReviewer.js';
 import { createSessionProbes } from '../../src/monitoring/probes/SessionProbe.js';
+import { buildSyntheticAgent, mkAgentMd, mkManifest } from './scheduler/agentmd-helpers.js';
+import { loadJobsDetailed } from '../../src/scheduler/JobLoader.js';
 import { createSchedulerProbes } from '../../src/monitoring/probes/SchedulerProbe.js';
 import { createMessagingProbes } from '../../src/monitoring/probes/MessagingProbe.js';
 import { createLifelineProbes } from '../../src/monitoring/probes/LifelineProbe.js';
@@ -1622,6 +1624,42 @@ describe('SchedulerProbes', () => {
     const result = await probe.run();
     expect(result.passed).toBe(true);
     expect(result.description).toContain('2 job(s)');
+  });
+
+  it('scheduler.loaded counts mixed job sources once and detects a missing job', async () => {
+    const agent = buildSyntheticAgent({
+      jobsJson: ['legacy', 'shared'].map(slug => ({
+        slug, name: slug, description: 'legacy job', schedule: '0 * * * *', priority: 'low',
+        expectedDurationMinutes: 1, model: 'haiku', enabled: true,
+        execute: { type: 'prompt', value: 'check' },
+      })),
+      manifests: { shared: mkManifest({ slug: 'shared' }), extra: mkManifest({ slug: 'extra' }) },
+      instarMd: { shared: mkAgentMd(), extra: mkAgentMd() },
+    });
+    try {
+      const jobs = loadJobsDetailed(agent.jobsFile, { quiet: true }).jobs.map(j => ({ id: j.slug, name: j.name }));
+      expect(jobs.map(j => j.id).sort()).toEqual(['extra', 'legacy', 'shared']);
+      const probe = createSchedulerProbes({
+        getJobs: () => jobs,
+        getStatus: () => ({ running: true, paused: false, jobCount: jobs.length, enabledJobs: jobs.length, queueLength: 0 }),
+        jobsFilePath: agent.jobsFile,
+      }).find(p => p.id === 'instar.scheduler.loaded')!;
+      expect((await probe.run()).passed).toBe(true);
+      const extra = jobs.find(j => j.id === 'extra')!;
+      jobs.splice(jobs.indexOf(extra), 1);
+      expect(await probe.run()).toMatchObject({ passed: false, diagnostics: { schedulerCount: 2, fileCount: 3 } });
+
+      // An unreadable job body can leave the last good copy running until restart.
+      SafeFsExecutor.safeRmSync(path.join(agent.jobsRoot, 'instar', 'extra.md'), {
+        force: true, operation: 'tests/unit/SystemReviewer.test.ts:missing-job-body',
+      });
+      jobs.push(extra);
+      expect((await probe.run()).passed).toBe(true);
+      jobs.pop();
+      expect((await probe.run()).passed).toBe(true);
+    } finally {
+      agent.cleanup();
+    }
   });
 
   it('scheduler.loaded fails when count mismatches jobs.json', async () => {

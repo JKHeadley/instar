@@ -29436,12 +29436,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const rollupDays = sinceHours > 0 ? Math.max(1, Math.ceil(sinceHours / 24)) : 0;
     const rollup = ledger.decisionQualityRollupDaily(rollupDays > 0 ? { sinceDays: rollupDays } : {})
       .map((r) => ({ ...r, decisionPoint: canonicalDecisionPoint(r.decisionPoint) }));
-    const featureRollup = ledger.byFeature(sinceHours > 0 ? { sinceHours } : {});
 
     const statByPoint = new Map(stats.map((s) => [s.decisionPoint, s]));
     const expiredByPoint = new Map<string, number>();
     for (const e of expired) expiredByPoint.set(e.decisionPoint, (expiredByPoint.get(e.decisionPoint) ?? 0) + e.expired);
-    const llmCallsByComponent = new Map(featureRollup.map((f) => [f.feature, f.llmCalls]));
     const brByPoint = new Map<string, typeof breakdown>();
     for (const r of breakdown) {
       const a = brByPoint.get(r.decisionPoint) ?? [];
@@ -29471,9 +29469,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const st = statByPoint.get(entry.decisionPoint);
       const isWired = entry.status === 'wired';
       const decisions = st?.decisions ?? 0;
-      const llmCalls = llmCallsByComponent.get(entry.component) ?? 0;
-      const wiredButSilent = isWired && llmCalls >= wiredSilentMin && decisions === 0;
-      const exemptButActive = entry.status === 'exempt:deterministic-only' && llmCalls > 0;
+      // Asked only where the answer matters, and only up to the limit: a full
+      // per-feature overview here held the main thread for more than a second.
+      const madeLlmCalls = (n: number): boolean =>
+        ledger.hasLlmCalls(entry.component, n, sinceHours > 0 ? { sinceHours } : {});
+      const wiredButSilent = isWired && decisions === 0 && madeLlmCalls(wiredSilentMin);
+      const exemptButActive = entry.status === 'exempt:deterministic-only' && madeLlmCalls(1);
       // Keep the surface bounded: wired points, points with actual decisions, or
       // a live contradiction flag — never a wall of empty pending rows.
       if (!isWired && decisions === 0 && !exemptButActive) continue;

@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-24T19:55:59.270Z",
+  "slug": "group-server-stops-shorter-and-job-count-right",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/EpisodicMemory.ts",
+      "src/monitoring/FeatureMetricsLedger.ts",
+      "src/monitoring/probes/SchedulerProbe.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "880bd078406417b601019e469427569bb0e6348dd2e31e8a4fde60cc5e6ed68e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; one existing timer is set again after each file read and ends with the last file."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three narrow corrections of reading the own records; no setting and no stored format changes, and a revert undoes all of it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T19-55-33-665Z-group-server-stops-shorter-and-job-count-right-99f906c0.json",
+      "hash": "2b13a64f0fd46f4cfdce80f85d1b082759b166da",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-server-stops-shorter-and-job-count-right.md",
+      "hash": "224ac864e1c81ba99794959b7daf561bcc857aee",
+      "stagedHash": "224ac864e1c81ba99794959b7daf561bcc857aee"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "e87aab3adecd01935123393d13430efb6e914205",
+        "stagedBlob": "030fd10d8cff4858a317a4ddaa8b04b30fc0a65b"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "6d5951eeab8198af9421f05a57c1ae69073807f8",
+        "stagedBlob": "f5d267bfdb5154c1ea3bff893c57fe3a8c5d91df"
+      },
+      {
+        "path": "src/monitoring/probes/SchedulerProbe.ts",
+        "added": 23,
+        "deleted": 17,
+        "baseBlob": "635c03d74062353bde843e249b73602b3385e2ba",
+        "stagedBlob": "22f63a7630b4f3d429f1eb146256f32a8a0f6de8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "5dc26d6e1b11ec2d16d4552d49b5d04da7f92f76",
+        "stagedBlob": "7ec117f2b3e0d79218d4851726bd6d158b09260e"
+      }
+    ]
+  }
+}

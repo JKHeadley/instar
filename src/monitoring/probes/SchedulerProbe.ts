@@ -6,6 +6,8 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { loadJobsDetailed } from '../../scheduler/JobLoader.js';
 import type { Probe, ProbeResult } from '../SystemReviewer.js';
 
 export interface SchedulerProbeDeps {
@@ -63,18 +65,22 @@ export function createSchedulerProbes(deps: SchedulerProbeDeps): Probe[] {
             };
           }
 
-          // Cross-reference with jobs.json if it exists
+          // A schedule manifest overrides the legacy entry for the same slug.
+          // Use the scheduler's merge rules instead of adding the two counts.
+          const hasSchedules = fs.existsSync(path.join(path.dirname(deps.jobsFilePath), 'jobs', 'schedule'));
+          const source = hasSchedules ? 'combined job definitions' : 'jobs.json';
           let fileJobCount: number | null = null;
-          try {
-            if (fs.existsSync(deps.jobsFilePath)) {
-              const content = fs.readFileSync(deps.jobsFilePath, 'utf-8');
-              const parsed = JSON.parse(content);
-              fileJobCount = Array.isArray(parsed) ? parsed.length
-                : Array.isArray(parsed.jobs) ? parsed.jobs.length
-                : null;
-            }
-          } catch {
-            // jobs.json may not be valid JSON — that's a signal worth reporting
+          if (hasSchedules) {
+            const loaded = loadJobsDetailed(deps.jobsFilePath, { quiet: true });
+            // On a body read failure refreshJobs can retain the last validated
+            // version. Count it only if the scheduler actually kept that job.
+            const kept = loaded.bodyFailures.filter(f => jobs.some(j => j.id === f.manifest.slug));
+            fileJobCount = loaded.jobs.length + kept.length;
+          } else if (fs.existsSync(deps.jobsFilePath)) {
+            const parsed = JSON.parse(fs.readFileSync(deps.jobsFilePath, 'utf-8'));
+            fileJobCount = Array.isArray(parsed) ? parsed.length
+              : Array.isArray(parsed.jobs) ? parsed.jobs.length
+              : null;
           }
 
           const mismatch = fileJobCount !== null && fileJobCount !== jobs.length;
@@ -83,13 +89,13 @@ export function createSchedulerProbes(deps: SchedulerProbeDeps): Probe[] {
             return {
               ...base,
               passed: false,
-              description: `Job count mismatch: scheduler has ${jobs.length}, jobs.json has ${fileJobCount}`,
-              expected: `${fileJobCount} jobs (from jobs.json)`,
+              description: `Job count mismatch: scheduler has ${jobs.length}, expected ${fileJobCount} from ${source}`,
+              expected: `${fileJobCount} jobs (from ${source})`,
               actual: `${jobs.length} jobs loaded in scheduler`,
               diagnostics: { schedulerCount: jobs.length, fileCount: fileJobCount },
               remediation: [
-                'jobs.json may have been edited while the scheduler was running',
-                'Restart the server to reload job definitions',
+                'Check the job definitions and scheduler logs for changes or rejected jobs',
+                'Restore unreadable job files before reloading any definitions',
               ],
             };
           }
@@ -97,7 +103,7 @@ export function createSchedulerProbes(deps: SchedulerProbeDeps): Probe[] {
           return {
             ...base,
             passed: true,
-            description: `${jobs.length} job(s) loaded${fileJobCount !== null ? ' (matches jobs.json)' : ''}`,
+            description: `${jobs.length} job(s) loaded${fileJobCount !== null ? ` (matches ${source} count)` : ''}`,
             diagnostics: { count: jobs.length },
           };
         } catch (err) {
@@ -107,7 +113,7 @@ export function createSchedulerProbes(deps: SchedulerProbeDeps): Probe[] {
             description: 'Failed to get job definitions',
             error: err instanceof Error ? err.message : String(err),
             stack: err instanceof Error ? err.stack : undefined,
-            remediation: ['Check JobScheduler initialization and jobs.json format'],
+            remediation: ['Check JobScheduler initialization, jobs.json and the schedule files'],
           };
         }
       },

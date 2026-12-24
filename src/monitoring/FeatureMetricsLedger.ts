@@ -1186,6 +1186,17 @@ export class FeatureMetricsLedger {
     return this.byFeatureCore(this.sinceMsFrom(opts), { includeProviderScan: true });
   }
 
+  /** Did this feature make at least `n` LLM calls in the window? Stops counting at `n`. */
+  hasLlmCalls(feature: string, n: number, opts: { sinceHours?: number } = {}): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM (
+           SELECT 1 FROM feature_metrics WHERE feature = ? AND ts >= ? AND kind = 'llm' LIMIT ?)`,
+      )
+      .get(feature, this.sinceMsFrom(opts), Math.ceil(n)) as { n: number };
+    return Number(row.n) >= n;
+  }
+
   /**
    * Core per-feature rollup. `includeProviderScan: false` skips the DISTINCT
    * frameworks/models window scan — summary() derives those arrays from the
@@ -2316,8 +2327,8 @@ export class FeatureMetricsLedger {
         .prepare(
           `SELECT q.decision_point AS decisionPoint, w.rule_id AS ruleId, w.rung,
                   w.evidence_strength AS evidenceStrength, w.grade, COUNT(*) AS n
-             FROM decision_quality q
-             JOIN decision_winning_grade w ON w.correlation_id = q.correlation_id
+             FROM decision_winning_grade w
+             CROSS JOIN decision_quality q ON q.correlation_id = w.correlation_id
             WHERE q.ts >= ?
             GROUP BY q.decision_point, w.rule_id, w.rung, w.evidence_strength, w.grade`,
         )
@@ -2351,8 +2362,8 @@ export class FeatureMetricsLedger {
         .prepare(
           `SELECT q.decision_point AS decisionPoint, COUNT(*) AS n
              FROM decision_quality q
-             LEFT JOIN decision_winning_grade w ON w.correlation_id = q.correlation_id
-            WHERE q.ts >= ? AND q.ts < ? AND w.correlation_id IS NULL
+            WHERE q.ts >= ? AND q.ts < ?
+              AND NOT EXISTS (SELECT 1 FROM decision_outcomes o WHERE o.correlation_id = q.correlation_id)
             GROUP BY q.decision_point`,
         )
         .all(sinceMs, opts.expiryCutoffMs) as Array<{ decisionPoint: string; n: number }>;

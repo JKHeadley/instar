@@ -168,6 +168,28 @@ describe('EpisodicMemory digest index warm-up', () => {
     expect(memory.getByTheme('deployment')).toHaveLength(SESSIONS * Math.floor(PER / 2));
   });
 
+  it('a steady warm-up longer than the bound is finished, and the next query reads no digest synchronously', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const memory = new EpisodicMemory({ stateDir: dir });
+      const real = fs.promises.readFile.bind(fs.promises);
+      // Every read takes 20 ms of the faked clock: 6 s in all, with a bound of 100 ms.
+      vi.spyOn(fs.promises, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.promises.readFile>) => {
+        const data = await real(...args);
+        vi.advanceTimersByTime(20);
+        return data;
+      }) as typeof fs.promises.readFile);
+      const logged: string[] = [];
+      await memory.startIndexWarmup((m) => { logged.push(m); }, { boundMs: 100 });
+      expect(logged).toEqual([]);
+      const spy = vi.spyOn(fs, 'readFileSync');
+      expect(memory.getByTheme('no digest has this theme')).toEqual([]);
+      expect(spy.mock.calls.filter((c) => String(c[0]).startsWith(activitiesDir))).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('startIndexWarmup is idempotent', () => {
     const memory = new EpisodicMemory({ stateDir: dir });
     const a = memory.startIndexWarmup(() => {});
