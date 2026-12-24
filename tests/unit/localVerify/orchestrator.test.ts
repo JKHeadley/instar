@@ -1848,18 +1848,18 @@ describe('runVerify — isolation re-run of failed files (evidence-per-run known
     const re = vitestCalls(f)[LANE_PROCS];
     expect(re.deadlineMs).toBeLessThanOrEqual(30_000);
   });
-  // The budget is 6 files (was 3, Chief 53556791): three lanes of 3 failed files each, so two
-  // lanes fit and the third is refused, whichever lane ends first.
-  it('the cap covers the whole verify: 3 + 3 + 3 failed files re-run only the first two lanes\' 6', async () => {
+  // The budget is 10 files: three lanes of 4 failed files each, so two lanes fit and the third is
+  // refused, whichever lane ends first.
+  it('the cap covers the whole verify: 4 + 4 + 4 failed files re-run only the first two lanes\' 8', async () => {
     const f = fake({
       laneFiles: {
-        unit: { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/x.test.ts': ['failed'], 'tests/unit/y.test.ts': ['failed'], 'tests/unit/z.test.ts': ['failed'] },
-        integration: { 'tests/integration/b.test.ts': ['passed'], 'tests/integration/m.test.ts': ['failed'], 'tests/integration/n.test.ts': ['failed'], 'tests/integration/o.test.ts': ['failed'] },
-        e2e: { 'tests/e2e/c.test.ts': ['passed'], 'tests/e2e/p.test.ts': ['failed'], 'tests/e2e/q.test.ts': ['failed'], 'tests/e2e/s.test.ts': ['failed'] },
+        unit: { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/x.test.ts': ['failed'], 'tests/unit/y.test.ts': ['failed'], 'tests/unit/z.test.ts': ['failed'], 'tests/unit/z2.test.ts': ['failed'] },
+        integration: { 'tests/integration/b.test.ts': ['passed'], 'tests/integration/m.test.ts': ['failed'], 'tests/integration/n.test.ts': ['failed'], 'tests/integration/o.test.ts': ['failed'], 'tests/integration/o2.test.ts': ['failed'] },
+        e2e: { 'tests/e2e/c.test.ts': ['passed'], 'tests/e2e/p.test.ts': ['failed'], 'tests/e2e/q.test.ts': ['failed'], 'tests/e2e/s.test.ts': ['failed'], 'tests/e2e/s2.test.ts': ['failed'] },
       },
     });
     const r = await runVerify(input(), f.seams);
-    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 6); // the lane processes + 6 re-runs
+    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 8); // the lane processes + 8 re-runs
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
     expect(f.logs.some((l) => l.event === 'isolation-rerun-skipped' && l.reason === 'rerun-budget-spent')).toBe(true);
   });
@@ -2386,11 +2386,12 @@ describe('runVerify — a failed file that imports a changed file, on named main
   });
 
   it('detail-only pin: after a final failure in the lane, the next eligible file gets exactly one solo run, clears nothing and is never recorded', async () => {
+    const more = (lane: string) => Object.fromEntries([1, 2].map((k) => [`tests/${lane}/more${k}.test.ts`, [{ name: `more${k}`, status: 'failed' as const }]]));
     const f = fake(related({
       laneNamed: {
         unit: { [A]: [{ name: 'a', status: 'passed' }], [X]: LANE, [Y]: LANE },
-        integration: { 'tests/integration/b.test.ts': [{ name: 'b', status: 'passed' }], 'tests/integration/m.test.ts': [{ name: 'm', status: 'failed' }], 'tests/integration/n.test.ts': [{ name: 'n', status: 'failed' }], 'tests/integration/o.test.ts': [{ name: 'o', status: 'failed' }] },
-        e2e: { 'tests/e2e/c.test.ts': [{ name: 'c', status: 'passed' }], 'tests/e2e/p.test.ts': [{ name: 'p', status: 'failed' }], 'tests/e2e/q.test.ts': [{ name: 'q', status: 'failed' }], 'tests/e2e/s.test.ts': [{ name: 's', status: 'failed' }] },
+        integration: { 'tests/integration/b.test.ts': [{ name: 'b', status: 'passed' }], 'tests/integration/m.test.ts': [{ name: 'm', status: 'failed' }], 'tests/integration/n.test.ts': [{ name: 'n', status: 'failed' }], 'tests/integration/o.test.ts': [{ name: 'o', status: 'failed' }], ...more('integration') },
+        e2e: { 'tests/e2e/c.test.ts': [{ name: 'c', status: 'passed' }], 'tests/e2e/p.test.ts': [{ name: 'p', status: 'failed' }], 'tests/e2e/q.test.ts': [{ name: 'q', status: 'failed' }], 'tests/e2e/s.test.ts': [{ name: 's', status: 'failed' }], ...more('e2e') },
       },
       rerunNamed: { [X]: [[{ name: 's ok', status: 'passed' }, { name: 's flaky', status: 'failed', msg: 'AssertionError: again' }]], [Y]: [SOLO_OK] },
     }));
@@ -2398,18 +2399,17 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(r.record.outcome).toBe('failure');
     const solo = vitestCalls(f).slice(LANE_PROCS);
     expect(solo.map((c) => c.args.at(-1)).filter((file) => file === X || file === Y)).toEqual([X, Y]); // one run each: x failed its first, y is detail only
-    // Neither unit file is recorded (with a budget of 6 another lane's files may now be).
+    // Neither unit file is recorded (with a budget of 10 another lane's files may now be).
     expect((r.record.flakyRetried ?? []).filter((x) => x.file === X || x.file === Y)).toEqual([]);
     const y = r.failures!.find((x) => x.file === Y)!;
     expect(y.rerunMessage).toBe('solo run 1 of 1 (detail only, the lane had already failed): passed');
     expect(y.failed).toBe(1); // still failed, with the lane run's counts
     expect(r.reasons).toContain(`file-failed:${Y}:1`);
-    // seconds reads the shared fake clock, which the other lanes' re-runs (now inside the budget of 6) also move.
+    // seconds reads the shared fake clock, which the other lanes' re-runs (now inside the budget of 10) also move.
     expect(f.logs.filter((l) => l.event === 'isolation-rerun' && l.file === Y)).toEqual([{ event: 'isolation-rerun', lane: 'unit', file: Y, outcome: 'passed', importRelated: true, run: 1, of: 1, detailOnly: true, seconds: expect.any(Number) }]);
-    // Neither unit file writes a full failure (another lane's files, now inside the budget of 6, may).
+    // Neither unit file writes a full failure (another lane's files, now inside the budget of 10, may).
     expect(f.logs.some((l) => l.event === 'failure-full' && (l.file === X || l.file === Y))).toBe(false);
-    // It counted against the budget of 6 files: after unit's 2, the other two lanes' 3 + 3 no longer
-    // both fit (the budget was 3 and the other lane had 2 files before Chief 53556791 raised it).
+    // It counted against the budget of 10 files: after unit's 2, the other two lanes' 5 + 5 no longer both fit.
     expect(f.logs.some((l) => l.event === 'isolation-rerun-skipped' && (l.lane === 'integration' || l.lane === 'e2e') && l.reason === 'rerun-budget-spent')).toBe(true);
   });
 

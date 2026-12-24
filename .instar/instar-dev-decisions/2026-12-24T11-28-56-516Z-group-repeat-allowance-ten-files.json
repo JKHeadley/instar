@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-24T11:28:56.516Z",
+  "slug": "group-repeat-allowance-ten-files",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/policy.ts",
+      "src/localVerify/record.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67e57bb3ebf94fefa47ec82de2f004c81a1d4dff6f448d69529376b3ca084b54",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One number rises to the limit the record already has and one duplicate limit goes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T11-28-29-546Z-group-repeat-allowance-ten-files-6f1fd858.json",
+      "hash": "8cb7d247e360e1654407fba9670009139e2427d0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-repeat-allowance-ten-files.md",
+      "hash": "42a12de7a07cafa1de7056ba18446e4bf0da154d",
+      "stagedHash": "42a12de7a07cafa1de7056ba18446e4bf0da154d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 44
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 121
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 51
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 63
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 70
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 137
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 125
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 122
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 78
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/policy.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "8d3d330b10d33ed856fd189a69da20ad8c5ee888",
+        "stagedBlob": "9edd96afe860e7fa4f7523e2dac4de0df3c82cce"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 2,
+        "deleted": 4,
+        "baseBlob": "9c8bab92177fa895af6d4e17a7787e51b4f8aa00",
+        "stagedBlob": "c2f9281cfdd952d402e1297dd664d1de6d5b288c"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "3ecdfa6173657958ac3d64af6cd2f77eb74eb27b",
+        "stagedBlob": "5b1c0b50bdfbb74c687686585f094cd8ae6c1d9d"
+      }
+    ]
+  }
+}
