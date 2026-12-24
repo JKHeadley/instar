@@ -78,7 +78,8 @@ describe('isolated command final read', () => {
     vi.spyOn(process, 'kill').mockImplementation(() => true);
     for (const last of [empty, '', empty + '\nmalformed', empty + '\n42 1 ' + process.pid + ' worker']) {
       // The TERM and KILL checks and their two wait conditions all see an empty group.
-      state.snapshots = [empty, empty, empty, empty, '', last];
+      // A worker seen in the last look: the listing to end it from, its wait condition, one more look.
+      state.snapshots = [empty, empty, empty, empty, '', last, ...(last.endsWith('worker') ? [last, empty, last] : [])];
       const result = await realExec('true', [], { cwd: process.cwd(), env, deadlineMs: 10_000, isolatedGroup: true });
       expect(state.snapshots).toHaveLength(0);
       expect(result.status).toBe(0);
@@ -95,16 +96,23 @@ describe('mixed process listings', () => {
   const mixed = [leader, worker, 'malformed'].join('\n');
   const run = () => realExec('true', [], { cwd: process.cwd(), env, deadlineMs: 10_000, isolatedGroup: true });
 
-  it('never discards a visible worker or consumes a later empty listing', async () => {
+  it('ends a worker the last look finds, looks once more, and takes no third look', async () => {
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    for (const listing of [mixed, worker + '\nmalformed']) {
-      state.snapshots = [leader, leader, leader, leader, listing, leader];
+    for (const [listing, second, quiescent, signalled] of [
+      [mixed, leader, true, true],
+      [mixed, mixed, false, true],
+      // No leader in the listing: nothing is signalled, and the worker still counts as alive.
+      [worker + '\nmalformed', worker + '\nmalformed', false, false],
+    ] as const) {
+      kill.mockClear();
+      state.snapshots = [leader, leader, leader, leader, listing, listing, leader, second, leader];
       const result = await run();
-      expect(result.quiescent).toBe(false);
+      expect(result.quiescent).toBe(quiescent);
       expect(result.groupReadUnknown).toBeUndefined();
+      expect(result.groupLeftover).toBe(quiescent ? undefined : 'worker');
       expect(state.snapshots).toEqual([leader]);
+      expect(kill.mock.calls).toEqual(signalled ? [[42, 'SIGKILL']] : []);
     }
-    expect(kill).not.toHaveBeenCalled();
   });
 
   it("takes the listing's own ps for no worker when macOS prints its name in brackets, and names a real leftover", async () => {
@@ -115,7 +123,8 @@ describe('mixed process listings', () => {
       [`42 1 ${process.pid} (ps)`, '(ps)'],
       [`42 1 ${process.pid} /opt/tools/worker`, 'worker'],
     ] as const) {
-      state.snapshots = [leader, leader, leader, leader, `${leader}\n${row}`];
+      const seen = `${leader}\n${row}`;
+      state.snapshots = [leader, leader, leader, leader, seen, ...(leftover ? [seen, leader, seen] : [])];
       const result = await run();
       expect(result.quiescent).toBe(leftover === undefined);
       expect(result.groupLeftover).toBe(leftover);

@@ -337,9 +337,21 @@ export function realExec(
         const until = Date.now() + KILL_GRACE_MS;
         while (groupAlive() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
         if (groupAlive()) signalGroup('SIGKILL');
-        const killUntil = Date.now() + CLOSE_AFTER_EXIT_MS;
-        while (groupAlive() && Date.now() < killUntil) await new Promise((r) => setTimeout(r, 100));
-        const finalGroup = confirmGroupEmpty((timeout) => groupMembers(timeout, 'confirm'));
+        const waitUntilGone = async () => {
+          const killUntil = Date.now() + CLOSE_AFTER_EXIT_MS;
+          while (groupAlive() && Date.now() < killUntil) await new Promise((r) => setTimeout(r, 100));
+        };
+        await waitUntilGone();
+        const look = () => confirmGroupEmpty((timeout) => groupMembers(timeout, 'confirm'));
+        let finalGroup = look();
+        // A worker the reads above missed (one just starting or ending under load) is killed and
+        // the group is looked at once more. It is never only waited for, and there is no third look.
+        // Only pids from a listing that shows us as the leader are signalled.
+        if (finalGroup === 'live') {
+          signalTree(groupMembers() ?? [], 'SIGKILL');
+          await waitUntilGone();
+          finalGroup = look();
+        }
         groupReadUnknown = finalGroup === 'unknown';
         quiescent = finalGroup === 'empty';
         done(status ?? null, signal ?? null);

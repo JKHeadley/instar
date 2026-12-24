@@ -15,7 +15,8 @@ export function parseDiagnosisGroupMembers(rows: string, leaderPid: number): num
     .filter((m): m is RegExpMatchArray => !!m);
   if (!parsed.some((m) => Number(m[1]) === leaderPid && Number(m[3]) === leaderPid)) return null;
   return parsed.filter((m) => Number(m[3]) === leaderPid && Number(m[1]) !== leaderPid
-    && !(Number(m[2]) === leaderPid && path.basename(m[4]) === 'ps')).map((m) => Number(m[1]));
+    // macOS prints a name in brackets when it cannot read that process's arguments.
+    && !(Number(m[2]) === leaderPid && ['ps', '(ps)'].includes(path.basename(m[4])))).map((m) => Number(m[1]));
 }
 
 function membersOfOurGroup(): number[] | null {
