@@ -76,7 +76,7 @@ async function boot(ownerId: string | null) {
     getSessionForChannel: () => null,
     isAuthorized: (u: string) => u === OWNER,
     resolveRoutingKey: (c: string) => c,
-    onMessageLogged: null,
+    onMessageLogged: null as (() => void) | null,
     trackPromise: undefined,
   };
   const dispatched: Message[] = [];
@@ -86,7 +86,7 @@ async function boot(ownerId: string | null) {
     slackInboundDispatch: () => async (m) => { dispatched.push(m); return 'delivered'; },
   });
   servers.push(server);
-  return { server, stateDir, logPath, posted, dispatched, conversationId };
+  return { server, stateDir, logPath, posted, dispatched, conversationId, slack };
 }
 
 async function pairPhone(app: ReturnType<AgentServer['getApp']>, server: AgentServer) {
@@ -193,5 +193,16 @@ describe('Slack from the app — production wiring', () => {
     expect(r.status).toBe(503);
     expect(r.body.error).toBe('slack-owner-unset');
     expect(dispatched).toHaveLength(0);
+  });
+
+  it('a reply that Slack has is answered 200 when the subscriber that stores its search copy fails', async () => {
+    const { server, posted, slack } = await boot(OWNER);
+    let notified = 0;
+    slack.onMessageLogged = () => { notified++; throw new Error('SQLITE_FULL'); };
+    const reply = await request(server.getApp()).post('/slack/reply/C0E2ECHAN')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'slack-e2e').send({ text: 'The copy of this one fails.' });
+    expect(notified).toBe(1);
+    expect(posted).toEqual([{ channelId: 'C0E2ECHAN', text: 'The copy of this one fails.' }]);
+    expect(reply.status).toBe(200);
   });
 });

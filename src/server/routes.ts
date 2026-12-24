@@ -26994,15 +26994,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
       // Notify onMessageLogged that the agent responded (so PresenceProxy cancels standby)
       if (ctx.slack.onMessageLogged) {
-        ctx.slack.onMessageLogged({
-          messageId: ts,
-          channelId,
-          text,
-          fromUser: false,
-          timestamp: new Date().toISOString(),
-          sessionName: null,
-          platform: 'slack',
-        });
+        try {
+          ctx.slack.onMessageLogged({
+            messageId: ts,
+            channelId,
+            text,
+            fromUser: false,
+            timestamp: new Date().toISOString(),
+            sessionName: null,
+            platform: 'slack',
+          });
+        } catch (err) {
+          // @silent-fallback-ok: the reply is already in Slack. A 500 here could have it sent a second time.
+          console.error(`[slack-reply] onMessageLogged failed after a sent reply: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
 
       // Track for promise detection (detect "give me a minute" patterns).

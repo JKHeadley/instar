@@ -15,11 +15,12 @@ import request from 'supertest';
 
 import { createRoutes, type RouteContext, AdapterSendTimeoutError } from '../../src/server/routes.js';
 
-function appWith(sendToChannel: (ch: string, text: string) => Promise<string>): express.Express {
+function appWith(sendToChannel: (ch: string, text: string) => Promise<string>, slackParts: Record<string, unknown> = {}): express.Express {
   const slack = {
     sendToChannel,
     resolveRoutingKey: (ch: string) => ch,
     getSessionForChannel: () => null,
+    ...slackParts,
   };
   const ctx = {
     config: { projectName: 'test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, users: [], sessions: {} as unknown },
@@ -66,5 +67,21 @@ describe('POST /slack/reply — adapter-send timeout → 408 ambiguous (R8-M1 Ar
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(res.body.ts).toBe('1700000001.000001');
+  });
+
+  it('a failing onMessageLogged subscriber does not turn a delivered reply into a 500, and the steps after it still run', async () => {
+    let notified = 0;
+    const tracked: unknown[] = [];
+    const app = appWith(async () => '1700000002.000002', {
+      getSessionForChannel: () => 'session-a',
+      trackPromise: (...args: unknown[]) => { tracked.push(args); },
+      logMessage: () => {},
+      onMessageLogged: () => { notified++; throw new Error('SQLITE_READONLY'); },
+    });
+    const res = await request(app).post('/slack/reply/C_MAIN').send({ text: 'hello' });
+    expect(notified).toBe(1);
+    expect(res.status).toBe(200);
+    expect(res.body.ts).toBe('1700000002.000002');
+    expect(tracked).toEqual([['C_MAIN', 'session-a', 'hello']]);
   });
 });

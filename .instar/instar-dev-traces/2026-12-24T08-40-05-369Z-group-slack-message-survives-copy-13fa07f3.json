@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-slack-message-survives-copy",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T08:40:05.369Z",
+  "artifactPath": "upgrades/side-effects/group-slack-message-survives-copy.md",
+  "artifactSha256": "9dc13c22d587b90bf7eeb8f7f4414d6da4f5b45cb8def95c9c5a06a813ee657a",
+  "coveredFiles": [
+    "src/messaging/slack/SlackAdapter.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-slack-from-app-alive.test.ts",
+    "tests/integration/slack-reply-adapter-timeout.test.ts",
+    "tests/unit/slack-message-logged-dispatch-contained.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two runtime files, one small method and one catch around a listener that already exists; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/slack-message-survives-copy.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slack-message-survives-copy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "313afc366cc7161dfe16cc30f4c5f54ea79edd331629fce108eb72424f1072e2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T08:40:05.699Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
