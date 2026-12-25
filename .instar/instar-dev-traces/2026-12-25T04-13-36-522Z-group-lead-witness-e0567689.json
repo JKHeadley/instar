@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-lead-witness",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:13:36.522Z",
+  "artifactPath": "upgrades/side-effects/group-lead-witness.md",
+  "artifactSha256": "34845d53f8956a8a2bcec0a3283b69c6bc7507647011197b8890a52e5be67ab5",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/LeaseCoordinator.ts",
+    "src/core/TakeoverWitness.ts",
+    "src/core/types.ts",
+    "src/data/awareness/takeover-witness.md",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/unit/TakeoverWitness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One additional condition in front of an existing takeover, off by default; it can only hold a takeover back; undone by its switch or a revert.",
+  "eli16Path": "upgrades/side-effects/lead-witness.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lead-witness.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6403060d592560f9f3898f208bc507a81cd06f6dacedcf2f3b3099f8b001df7c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:13:36.900Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/TakeoverWitness.test.ts",
+      "howCaught": "a claim without a witness makes a test fail"
+    }
+  }
+}

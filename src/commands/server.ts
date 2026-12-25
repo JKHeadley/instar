@@ -11,6 +11,7 @@ import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapsho
 import { getProjectMomentumS10 } from '../server/projectMomentumS10Handle.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
 import { resolveStallReconfirm } from '../core/StallReconfirm.js';
+import { resolveTakeoverWitness, UnfetchedMessagesWatch } from '../core/TakeoverWitness.js';
 import {ConversationGraphDelegationManager} from '../server/ConversationGraphDelegationManager.js';
 import { crossTopicEligible, applyCrossTopicConfirm, safeConversationName } from '../core/topicCreationProvenance.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
@@ -1766,6 +1767,9 @@ let _staleOwnerAdvertSet: ((machineId: string) => { endpoints: Array<{ kind: str
 // veto (a SUSPENDED pin is not "the reconciler bringing the topic back", so it
 // must not veto the returned owner's post-claim teardown).
 let _sorClaimSuspensionsRead: (() => Map<number, { suspended: boolean; hlc: import('../core/HybridLogicalClock.js').HlcTimestamp }>) | null = null;
+/** takeover-witness — set once the Telegram adapter exists; until then the count is unknown. */
+let _unfetchedMessageCount: (() => Promise<number | null>) | null = null;
+const _unfetchedMessagesWatch = new UnfetchedMessagesWatch(async () => (_unfetchedMessageCount ? _unfetchedMessageCount() : null));
 let _staleOwnerProbeEndpoint: ((machineId: string, endpoint: { kind: string; url: string }, timeoutMs: number) => Promise<boolean>) | null = null;
 let _staleOwnerSelfProof: (() => Promise<boolean>) | null = null;
 let _hasDurableLeaseAuthority: (() => boolean) | null = null;
@@ -7779,6 +7783,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           },
           // stall-wake-lease-reconfirm (fb-fdb55c1c-a79) — read live; dark unless set explicitly.
           stallReconfirm: () => resolveStallReconfirm(config),
+          takeoverWitness: () => resolveTakeoverWitness(config),
+          unfetchedMessagesSince: () => _unfetchedMessagesWatch.since(),
           isPreferredAwakeAgreed: () => {
             const pref = config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId;
             return !!pref && pref === selfMachineId;
@@ -10909,6 +10915,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // pass asks the store about every `…:ep-N` row it owns (ids of any other
     // shape are 'unknown' = not this resolver's).
     if (telegram) {
+      { const adapter = telegram; _unfetchedMessageCount = () => adapter.unfetchedMessageCount(); }
       const tg = telegram;
       attentionConditionClear = (baseKey) => {
         try { tg.clearAttentionCondition({ idPrefix: `${baseKey}:ep-` }, 'cleared: the condition ended'); }

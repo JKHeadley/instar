@@ -3308,6 +3308,12 @@ export interface MultiMachineConfig {
       stallGapMs?: number;
     };
     /**
+     * takeover-witness: this machine takes over another machine's lapsed lead only when another
+     * machine has answered for two minutes and names no live leader, or when nobody answers and Telegram has held
+     * unfetched messages for five minutes. Off: only an explicit `enabled: true` turns it on.
+     */
+    takeoverWitness?: { enabled?: boolean };
+    /**
      * R1 boot claim safety (fb-2bf6ccd0-705): a restarted machine never claims from its own
      * lapsed lease before asking its peers, never claims while the named preferred machine
      * answers, and claims only after the preferred machine (every known peer when none is

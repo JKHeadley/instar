@@ -1,0 +1,130 @@
+{
+  "ts": "2026-12-25T04:14:02.442Z",
+  "slug": "group-lead-witness",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 159,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/TakeoverWitness.ts",
+      "src/core/types.ts",
+      "src/data/awareness/takeover-witness.md",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 159,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6403060d592560f9f3898f208bc507a81cd06f6dacedcf2f3b3099f8b001df7c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/TakeoverWitness.test.ts",
+      "howCaught": "a claim without a witness makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One additional condition in front of an existing takeover, off by default; it can only hold a takeover back; undone by its switch or a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T04-13-36-522Z-group-lead-witness-e0567689.json",
+      "hash": "d2d3b636fd7a820331054efd8533fb946999a72e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lead-witness.md",
+      "hash": "9b5b452419206f5a09f521bc502ae8d4401d8085",
+      "stagedHash": "9b5b452419206f5a09f521bc502ae8d4401d8085"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 137
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 979
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "8109d42374fdec84bf5827465e885ee687714c73",
+        "stagedBlob": "cd6bacae2d8450bb914f4a61f934a8297971a6f7"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "010998abd4c8052fe5fb591cc244591bf3275864",
+        "stagedBlob": "1bc175d739f2f7c6089999a250bbc44216b253ce"
+      },
+      {
+        "path": "src/core/TakeoverWitness.ts",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8214b7d5ee24c09a81bf3ac8f82483f5cfc690c2"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "d227c6d4d1b106077800ac5a11a92e1903703a04",
+        "stagedBlob": "fe9d9adc40e9669dce4a4ed956dca19a653fb1ec"
+      },
+      {
+        "path": "src/data/awareness/takeover-witness.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "aece358f70796100e1d21a62c2f8b3cb086024a3"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "1ed6d04cdee7e9c696f89ca16eb760185e5bbcb9",
+        "stagedBlob": "470c173556a9701579830f0bca680c29ab699c7d"
+      }
+    ]
+  }
+}
