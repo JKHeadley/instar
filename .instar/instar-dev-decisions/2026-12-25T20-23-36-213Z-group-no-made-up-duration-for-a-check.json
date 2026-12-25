@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-25T20:23:36.213Z",
+  "slug": "group-no-made-up-duration-for-a-check",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js"
+    ],
+    "addedLines": 3,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9f8c95266f63bbc4cfc8eae8601559f3f8a6248697b3eea5f1fe7a66004dbf52",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Wording of one dashboard page, no route and no stored data; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T20-23-14-261Z-group-no-made-up-duration-for-a-check-92725ce1.json",
+      "hash": "0a34b11f5c7c798c6122fd88b99913c42c870490",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-made-up-duration-for-a-check.md",
+      "hash": "155f948a1cdb660497c1f0b6685d26d6b1de2978",
+      "stagedHash": "155f948a1cdb660497c1f0b6685d26d6b1de2978"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 25
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 24
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 73
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 117
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 283
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 71
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 185
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1246
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 512
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "b45d148144e644822d2ef6770e2c9b839fa9de4c",
+        "stagedBlob": "09c5fdaeccf84c16023f77d5840f6edd4e0a00d6"
+      }
+    ]
+  }
+}

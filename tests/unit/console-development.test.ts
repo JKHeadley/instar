@@ -98,7 +98,7 @@ describe('Shipping', () => {
     expect(s.rows.map((r) => [r.group, r.pr])).toEqual([['needs', 2391], ['testing', 2388], ['armed', 2380], ['held', 2377]]);
     expect(s.rows[0].sub).toBe('waiting for your approval on GitHub');
     expect(s.rows[0].href).toBe('https://github.com/JKHeadley/instar/pull/2391/files');
-    expect(s.rows[1].sub).toBe('1st in line · about 45 min each');
+    expect(s.rows[1].sub).toBe('1st in line');
     expect(s.rows[2].stage).toBe('set to merge');
     expect(s.rows[3].tone).toBe('unknown');
     expect(s.line).toBe('Shipping: 3 on the way, 1 needs you');
@@ -115,7 +115,7 @@ describe('Shipping', () => {
     expect(s.tiles.find((t) => t.key === 'stuck')).toMatchObject({ n: 2, tone: 'bad' });
     expect(s.rows.find((r) => r.pr === 2299)!.sub).toBe('checks have been red for 3 h (unit, lint)');
     expect(s.rows.find((r) => r.pr === 2301)!.group).toBe('needs');
-    expect(s.rows.find((r) => r.pr === 2388)!.sub).toBe('testing now · about 45 min');
+    expect(s.rows.find((r) => r.pr === 2388)!.sub).toBe('testing now');
     expect(s.headline).toBe('5 pull requests on the way. 1 needs your approval on GitHub. 2 are stuck.');
     expect(s.release).toMatchObject({ text: 'Release watchdog: 1 unresolved episode · last checked 10 min ago.', tone: 'attn', attentionId: 'ATT-9' });
     expect(s.rows.find((r) => r.pr === 2301)!.href).toBeNull(); // no repo known: no fabricated link
@@ -163,7 +163,8 @@ describe('Shipping', () => {
     expect(holdWords(502, { ok: false, pr: 5, detail: 'hold marker applied but could not disable the in-flight auto-merge — PR may still merge; disable it on GitHub directly' })).toMatchObject({ ok: false });
     expect(holdWords(502, { ok: false, pr: 5, detail: 'hold marker applied but could not disable the in-flight auto-merge' }).text).toContain('may still merge');
     expect(holdWords(404, { ok: false, pr: 5, detail: 'PR not eligible for hold' }).text).toBe('PR not eligible for hold');
-    expect(verifyWords(202, { ok: true, status: 'queued', position: 1 }).text).toBe('Queued, 2nd in line. A full verify takes about 45 min.');
+    expect(verifyWords(202, { ok: true, status: 'queued', position: 1 }).text).toBe('Queued, 2nd in line.');
+    expect(verifyWords(202, { ok: true, status: 'queued' }).text).toBe('Queued.');
     expect(verifyWords(200, { ok: true, status: 'recorded', record: { verdict: 'pass' } }).text).toContain('Already verified');
     expect(verifyWords(409, { error: 'not-lease-holder', holderMachineId: 'studio' }).text).toBe('Testing runs on studio; ask there.');
     expect(verifyWords(429, { ok: false, code: 'queue-full' }).text).toContain('queue is full');

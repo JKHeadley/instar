@@ -21,7 +21,6 @@ import { ago } from './home-model.js';
 
 export const DEV_TOOLS_KEY = 'instar_console_dev_tools';   // per-browser "show developer tools" switch
 export const WATCHER_CADENCE_MS = 600000;                  // GreenPrAutoMerger tickIntervalMs default (10 min)
-export const VERIFY_MINUTES = 45;                           // a full local verify takes about this long
 export const ARMED_OVERDUE_MS = 24 * 3600000;               // the watcher's own armed-confirm ceiling
 export const STALL_TICKS = 6;                               // readiness ticks in a row with no usable answer (about 3 h)
 export const DEV_FOLDS = ['shipping', 'feedback', 'pace'];
@@ -155,8 +154,8 @@ export function buildShipping({ watcher, verify, release } = {}, now = Date.now(
   if (v) {
     const queue = (Array.isArray(v.queue) ? v.queue : []).filter((q) => q && q.kind !== 'main');
     const inflight = v.inFlight && v.inFlight.kind !== 'main' ? v.inFlight : null;
-    if (inflight) rows.push(shippingRow('testing', inflight.pr, `testing now · about ${VERIFY_MINUTES} min`, '', null, inflight, repo, 'verifying'));
-    queue.forEach((q, i) => rows.push(shippingRow('testing', q.pr, `${ordinal(i + 1)} in line · about ${VERIFY_MINUTES} min each`, q.firstQueuedAt ? ago(q.firstQueuedAt, now) : '', null, q, repo, 'queued')));
+    if (inflight) rows.push(shippingRow('testing', inflight.pr, 'testing now', '', null, inflight, repo, 'verifying'));
+    queue.forEach((q, i) => rows.push(shippingRow('testing', q.pr, `${ordinal(i + 1)} in line`, q.firstQueuedAt ? ago(q.firstQueuedAt, now) : '', null, q, repo, 'queued')));
     const n = queue.length + (inflight ? 1 : 0);
     tiles.push(tile('testing', 'Testing', n, null, v.blocked ? 'the verifier is blocked' : null));
   } else if (vStatus === 409) {
@@ -248,7 +247,7 @@ export function holdWords(status, data) {
 export function verifyWords(status, data) {
   const d = data || {};
   if (d.ok === true) {
-    if (d.status === 'queued') return { ok: true, text: `Queued${typeof d.position === 'number' ? `, ${ordinal(d.position + 1)} in line` : ''}. A full verify takes about ${VERIFY_MINUTES} min.` };
+    if (d.status === 'queued') return { ok: true, text: `Queued${typeof d.position === 'number' ? `, ${ordinal(d.position + 1)} in line` : ''}.` };
     if (d.status === 'already-queued') return { ok: true, text: 'Already in line; nothing changed.' };
     if (d.status === 'in-flight') return { ok: true, text: 'It is being tested right now.' };
     if (d.status === 'recorded') return { ok: true, text: `Already verified at this commit: ${d.record && d.record.verdict ? String(d.record.verdict) : 'a record exists'}.` };
