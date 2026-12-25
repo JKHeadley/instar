@@ -402,6 +402,8 @@ export class SessionActivitySentinel {
         const window: DigestWindow = {
           sessionName: session.name, startedAt: unit.startedAt, endedAt: unit.endedAt,
           telegramTopicId: topicId, boundarySignal: unit.boundarySignal,
+          // A cleanup transcript can recreate a forgotten lesson under a different name.
+          ...(session.jobSlug === 'memory-hygiene' ? { skipEntityMaterialization: true } : {}),
         };
         const prompt = this.buildDigestPrompt(session, unit);
         let digest: ActivityDigest | null = null;
@@ -496,7 +498,8 @@ export class SessionActivitySentinel {
     // for this particular unit. The digest's `entities: []` field falls back
     // to an empty array on any materialization error.
     let entityIds: string[] = [];
-    if (this.config.semanticMemory && parsed.entities.length > 0) {
+    const { skipEntityMaterialization, ...digestWindow } = window;
+    if (!skipEntityMaterialization && this.config.semanticMemory && parsed.entities.length > 0) {
       try {
         entityIds = this.materializeEntities(sessionId, parsed.entities);
       } catch (err) {
@@ -512,7 +515,7 @@ export class SessionActivitySentinel {
     }
 
     const digestId = this.episodicMemory.saveDigest({
-      ...window,
+      ...digestWindow,
       sessionId,
       summary: parsed.summary,
       actions: parsed.actions,

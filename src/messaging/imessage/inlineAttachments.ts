@@ -12,7 +12,7 @@ import { escapeTypedPathTags } from '../../core/inboundMedia.js';
 // CONTRACT-EVIDENCE: EXEMPT — a pure text helper extracted from server.ts; it reads the attachment list
 // the iMessage adapter already produced and calls no iMessage API.
 
-export interface IMessageAttachmentRef { filename?: string; mimeType?: string; path?: string }
+export interface IMessageAttachmentRef { filename?: string; mimeType?: string; path?: string; mirrorFailed?: boolean }
 
 export function inlineIMessageAttachments(content: string, attachments: ReadonlyArray<IMessageAttachmentRef>): string {
   let text = escapeTypedPathTags(content ?? '');
@@ -20,7 +20,8 @@ export function inlineIMessageAttachments(content: string, attachments: Readonly
   const tags = attachments.map((a) => {
     if (!a.path) return '[attachment path unavailable]';
     const isImage = (a.mimeType || '').startsWith('image/');
-    return `[${isImage ? 'image' : 'file'}:${a.path}]`;
+    const tag = `[${isImage ? 'image' : 'file'}:${a.path}]`;
+    return a.mirrorFailed ? `${tag} This attachment was not mirrored. The original may need extra access.` : tag;
   });
   if (text.includes('\uFFFC')) {
     let i = 0;

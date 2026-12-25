@@ -57,7 +57,10 @@ export interface ActivityDigest {
 }
 
 export type DigestWindow = Pick<ActivityDigest,
-  'sessionName' | 'startedAt' | 'endedAt' | 'telegramTopicId' | 'boundarySignal'>;
+  'sessionName' | 'startedAt' | 'endedAt' | 'telegramTopicId' | 'boundarySignal'> & {
+  /** Keep the same extraction decision if a pending window outlives its session. */
+  skipEntityMaterialization?: boolean;
+};
 
 export interface SessionSynthesis {
   sessionId: string;

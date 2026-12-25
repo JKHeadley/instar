@@ -1678,7 +1678,7 @@ export class ResumeQueue {
     // the most diagnostic event this feature produces (P14).
     const tombstone = this.tombstoneFor(stableKey);
     if (tombstone?.lastResumeAt) {
-      const windowFresh = this.now() - Date.parse(tombstone.windowStartAt) < RESURRECTION_WINDOW_MS;
+      const windowFresh = this.resurrectionWindowFresh(tombstone);
       if (input.seenWorkingPastAgeLimit) {
         // The revived session worked past its whole age limit — not a loop.
         // Restart the ledger; later re-reaps are counted from here.
@@ -1772,16 +1772,21 @@ export class ResumeQueue {
     return this.refusedWhileDisabled;
   }
 
+  private resurrectionWindowFresh(tombstone: ResurrectionTombstone): boolean {
+    return this.now() - Date.parse(tombstone.windowStartAt) < RESURRECTION_WINDOW_MS;
+  }
+
   private tombstoneFor(stableKey: string): ResurrectionTombstone | undefined {
     return this.state.tombstones.find((t) => t.stableKey === stableKey);
   }
 
   /**
    * Public read of the resurrection count for a topic — the SAME stable key the
-   * queue's own cap uses. Read-only; never mutates. 0 when no tombstone exists.
+   * queue's own cap uses. Read-only; never mutates. 0 when the window has expired or no tombstone exists.
    */
   resurrectionCountForTopic(topicId: number): number {
-    return this.tombstoneFor(topicStableKey(topicId))?.resurrections ?? 0;
+    const tombstone = this.tombstoneFor(topicStableKey(topicId));
+    return tombstone && this.resurrectionWindowFresh(tombstone) ? (tombstone.resurrections ?? 0) : 0;
   }
 
   /** Record a successful resume (drainer, after spawn verification). */

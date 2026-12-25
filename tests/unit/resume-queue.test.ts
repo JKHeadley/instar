@@ -193,6 +193,36 @@ describe('ResumeQueue — resurrection ledger (R2.9)', () => {
     q.stop();
   });
 
+  it('expires the count at 24h without another enqueue or a ledger write', () => {
+    const { q, advance } = makeQueue({ cfg: { maxResurrections: 1 } });
+    q.start();
+    try {
+      q.recordResumeSuccess('topic:42');
+      expect(q.considerEnqueue(candidate()).why).toBe('resurrection-cap');
+      const file = path.join(tmpDir, 'state', 'resume-queue.json');
+      const before = fs.readFileSync(file, 'utf8');
+      advance(24 * 3600_000 - 1);
+      expect(q.resurrectionCountForTopic(42)).toBe(1);
+      advance(1);
+      expect(q.resurrectionCountForTopic(42)).toBe(0);
+      expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    } finally { q.stop(); }
+  });
+
+  it('treats an unreadable window start as expired on both read and enqueue', () => {
+    const { q } = makeQueue({ cfg: { maxResurrections: 1 } });
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'resume-queue.json'), JSON.stringify({
+      version: 1, entries: [], tombstones: [{ stableKey: 'topic:42', resurrections: 1,
+        windowStartAt: 'invalid', lastResumeAt: new Date().toISOString() }],
+    }));
+    q.start();
+    try {
+      expect(q.resurrectionCountForTopic(42)).toBe(0);
+      expect(q.considerEnqueue(candidate()).enqueued).toBe(true);
+    } finally { q.stop(); }
+  });
+
   it('the 24h window resets the ledger', () => {
     const { q, advance } = makeQueue({ cfg: { maxResurrections: 1 } });
     q.start();

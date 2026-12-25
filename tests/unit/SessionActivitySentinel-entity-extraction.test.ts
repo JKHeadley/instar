@@ -101,6 +101,43 @@ describe('SessionActivitySentinel — activity-digest entity extraction', () => 
   });
   afterEach(() => setup.cleanup());
 
+  it.each([
+    { jobSlug: 'memory-hygiene', retry: false, writes: false },
+    { jobSlug: 'memory-hygiene', retry: true, writes: false },
+    { jobSlug: 'memory-hygiene-review', retry: false, writes: true },
+  ])('keeps the digest for $jobSlug (retry=$retry, writes entities=$writes)', async ({ jobSlug, retry, writes }) => {
+    const session = makeSession({ jobSlug });
+    let fail = retry;
+    const config = {
+      stateDir: setup.stateDir, semanticMemory: setup.semanticMemory,
+      getActiveSessions: () => [],
+      captureSessionOutput: () => 'Removed the duplicate lesson "Check permissions first". '.repeat(20),
+      intelligence: { async evaluate() {
+        if (fail) { fail = false; throw new Error('temporary model failure'); }
+        return JSON.stringify({
+          summary: 'Removed a duplicate.', actions: ['forgot a lesson'], learnings: ['Check permissions first'],
+          significance: 6, themes: ['memory'],
+          entities: [{ name: 'Verify permissions before starting', type: 'lesson', content: 'Check permissions first.' }],
+        });
+      } },
+    };
+    let sentinel = new SessionActivitySentinel(config);
+    const first = await sentinel.digestActivity(session);
+    if (retry) {
+      expect(first).toEqual([]);
+      expect(sentinel.getEpisodicMemory().getPending(session.id)).toHaveLength(1);
+      sentinel = new SessionActivitySentinel(config);
+      await sentinel.scan();
+    }
+    const memory = sentinel.getEpisodicMemory();
+    const entities = setup.semanticMemory.export().entities;
+    expect(entities.map(e => e.name)).toEqual(writes ? ['Verify permissions before starting'] : []);
+    expect(memory.getSessionActivities(session.id)).toMatchObject([{
+      summary: 'Removed a duplicate.', learnings: ['Check permissions first'], entities: entities.map(e => e.id),
+    }]);
+    expect(memory.getPending(session.id)).toEqual([]);
+  });
+
   it('saves a failed window and its entities exactly once when a later scan succeeds after restart', async () => {
     const session = makeSession();
     const prompts: string[] = [];

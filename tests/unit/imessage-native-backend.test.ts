@@ -7,11 +7,12 @@
  * Tier 1: Module in isolation with real dependencies (better-sqlite3).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { inlineIMessageAttachments } from '../../src/messaging/imessage/inlineAttachments.js';
 import { NativeBackend } from '../../src/messaging/imessage/NativeBackend.js';
 import type { IMessageIncoming } from '../../src/messaging/imessage/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -159,6 +160,35 @@ describe('Feature: NativeBackend reads Messages database', () => {
   });
 
   describe('Scenario: Polls for new messages', () => {
+    it.each([true, false])('warns only for a failed attachment mirror (configured=%s)', async configured => {
+      const attachmentsDir = configured ? path.join(tmpDir, 'mirror') : undefined;
+      const backend = new NativeBackend({ dbPath, attachmentsDir, pollIntervalMs: 100_000 });
+      const received: IMessageIncoming[] = [];
+      backend.on('message', msg => received.push(msg));
+      await backend.connect();
+      const link = vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => { throw new Error('EPERM'); });
+      try {
+        seedMessages(testDb, [{ text: 'Review', sender: '+14081234567', isFromMe: false, minutesAgo: 0 }]);
+        for (const name of ['project.dc', 'notes.pdf']) {
+          const file = path.join(tmpDir, name);
+          fs.writeFileSync(file, 'sample');
+          const row = testDb.prepare('INSERT INTO attachment (filename) VALUES (?)').run(file);
+          testDb.prepare('INSERT INTO message_attachment_join VALUES (1, ?)').run(row.lastInsertRowid);
+        }
+        backend._poll();
+        const [msg] = received;
+        const [project, notes] = msg.attachments!;
+        expect(project.path).toBe(path.join(tmpDir, 'project.dc'));
+        expect(path.dirname(notes.path)).toBe(attachmentsDir ?? tmpDir);
+        const warning = configured ? ' This attachment was not mirrored. The original may need extra access.' : '';
+        expect(inlineIMessageAttachments(msg.text, [project, notes]))
+          .toBe(`Review [file:${project.path}]${warning} [file:${notes.path}]`);
+      } finally {
+        link.mockRestore();
+        await backend.disconnect();
+      }
+    });
+
     it('Given messages at ROWID 1-5 and lastRowId=3, When poll fires, Then events emit for ROWIDs 4 and 5', async () => {
       // Seed 5 messages
       seedMessages(testDb, [

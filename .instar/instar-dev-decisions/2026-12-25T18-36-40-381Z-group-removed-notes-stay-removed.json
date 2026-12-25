@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-25T18:36:40.381Z",
+  "slug": "group-removed-notes-stay-removed",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/EpisodicMemory.ts",
+      "src/messaging/imessage/NativeBackend.ts",
+      "src/messaging/imessage/inlineAttachments.ts",
+      "src/messaging/imessage/types.ts",
+      "src/monitoring/ResumeQueue.ts",
+      "src/monitoring/SessionActivitySentinel.ts"
+    ],
+    "addedLines": 30,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb06647bf49093ccde10409acbf06327e912895f2f6286a88a4aa349e7f72a02",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T18-36-20-102Z-group-removed-notes-stay-removed-ab9e5189.json",
+      "hash": "d79948ffaf64f113d721b3d8e057b2b57d576394",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-removed-notes-stay-removed.md",
+      "hash": "ca062857da35999cfa1cb3d1281f5b6d1b7d8972",
+      "stagedHash": "ca062857da35999cfa1cb3d1281f5b6d1b7d8972"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 148
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9cce4a2621bf348603021b6238bac09668552673",
+        "stagedBlob": "5dafbf3c4abd148507e78d2d3c6b1e08cd35682f"
+      },
+      {
+        "path": "src/messaging/imessage/NativeBackend.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "7feeb489c5f8070d4536d976fd1a2e63cc779c5b",
+        "stagedBlob": "332c4cc71bd374c5719a02f4594f140f540f3e6b"
+      },
+      {
+        "path": "src/messaging/imessage/inlineAttachments.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "c27a14246d0934fec26df1cc52138371f51720a4",
+        "stagedBlob": "029295c47c65263da28fedb9777e4fd04e6c87a7"
+      },
+      {
+        "path": "src/messaging/imessage/types.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "bce4d4b385e4ee5c0c554f68909e8a851f9a0857",
+        "stagedBlob": "45ea02f00ab2be40b2fe2fa42009cadf73598f86"
+      },
+      {
+        "path": "src/monitoring/ResumeQueue.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "54ab9373952584fb8bd784e27b848d470c282315",
+        "stagedBlob": "623ce13e69acc2c251fd6ed3be6fe28ffd3d19a1"
+      },
+      {
+        "path": "src/monitoring/SessionActivitySentinel.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "fac87661baaf4f148c74b38b8646f3b659a2502f",
+        "stagedBlob": "24fd9382773cea1a000e47b42ecd5094b5d33c4d"
+      }
+    ]
+  }
+}
