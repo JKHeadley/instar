@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-cut-tmux-answer-keeps-session",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:47:11.521Z",
+  "artifactPath": "upgrades/side-effects/group-cut-tmux-answer-keeps-session.md",
+  "artifactSha256": "6a3435b84d0c9bfc07f3b250d838fcfbb388382a66048ce5ef593f2bdab20b4e",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rule of one line, asked in three places of one file; it can only keep a session; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/cut-tmux-answer-keeps-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cut-tmux-answer-keeps-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "636f222969dd1e8a6b42caf46f5cacedaff9cc00e539433ed3e62e91ac7a2cc1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T20:47:11.697Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check answers when it is asked and starts nothing by itself"
+  }
+}

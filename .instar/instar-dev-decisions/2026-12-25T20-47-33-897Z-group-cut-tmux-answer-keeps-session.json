@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-25T20:47:33.897Z",
+  "slug": "group-cut-tmux-answer-keeps-session",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "636f222969dd1e8a6b42caf46f5cacedaff9cc00e539433ed3e62e91ac7a2cc1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check answers when it is asked and starts nothing by itself"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One rule of one line, asked in three places of one file; it can only keep a session; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T20-47-11-521Z-group-cut-tmux-answer-keeps-session-3a0b88a2.json",
+      "hash": "056831578e3423ed09084b5c41c8f020afd78ae4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-cut-tmux-answer-keeps-session.md",
+      "hash": "9bec0b2fb1a9d0ede3be92211e712c4a35d3a1d2",
+      "stagedHash": "9bec0b2fb1a9d0ede3be92211e712c4a35d3a1d2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 97
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 107
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 154
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 62
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 119
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 166
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 154
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 137
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 195
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "aad64f9a38f7782681c792a001d1ddda8fd30007",
+        "stagedBlob": "9701a269c82b1bd3ffeb4590ca6fd1fa04f526a1"
+      }
+    ]
+  }
+}
