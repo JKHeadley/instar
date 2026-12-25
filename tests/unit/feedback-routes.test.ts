@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -173,6 +174,52 @@ describe('Feedback Routes', () => {
       expect(last.os).toBeTruthy();
 
       global.fetch = originalFetch;
+    });
+  });
+
+  describe('POST /feedback receipt', () => {
+    // Only this block's fetch spy is put back: the file's update-check stub must stay in place.
+    let fetchSpy: { mockRestore: () => void } | undefined;
+    afterEach(() => {
+      ProcessIntegrity.reset();
+      fetchSpy?.mockRestore();
+    });
+
+    it('names the report number and the running version together when stored only', async () => {
+      // The running version, not the configured 0.1.9, is what the report was filed on.
+      ProcessIntegrity.initialize('1.3.1944', null);
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+      const res = await request(app).post('/feedback').send({
+        type: 'bug', title: 'Receipt stored only', description: 'The receipt must name the affected version.',
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.instarVersion).toBe('1.3.1944');
+      expect(res.body.forwarded).toBe(false);
+      expect(res.body.message).toBe(`Report ${res.body.id}, filed on Instar 1.3.1944. Feedback stored locally. Will retry forwarding later.`);
+      expect(feedback.get(res.body.id)?.instarVersion).toBe('1.3.1944');
+    });
+
+    it('names them on a forwarded report and claims no fix', async () => {
+      ProcessIntegrity.initialize('1.3.1944', null);
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+      const res = await request(app).post('/feedback').send({
+        type: 'bug', title: 'Receipt forwarded', description: 'The receipt must name the affected version.',
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.forwarded).toBe(true);
+      expect(res.body.message).toBe(`Report ${res.body.id}, filed on Instar 1.3.1944. Feedback submitted and forwarded upstream.`);
+      expect(res.body.message).not.toMatch(/fixed/i);
+    });
+
+    it('says the version is not known instead of showing 0.0.0', async () => {
+      ProcessIntegrity.initialize('0.0.0', null);
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+      const res = await request(app).post('/feedback').send({
+        type: 'bug', title: 'Receipt without a version', description: 'The receipt must not invent a version.',
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.instarVersion).toBeNull();
+      expect(res.body.message).toContain(`Report ${res.body.id}, filed on Instar (version not known).`);
     });
   });
 
