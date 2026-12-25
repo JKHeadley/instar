@@ -482,6 +482,33 @@ These rules can be measured without a person. They are the ones to build automat
 - **Check**: review. Open the actual native menu over both words and background, by keyboard and pointer, at ordinary and large text. Exercise two windows, stale identifiers, wrong-machine and permission failures, destructive cancellation and platform mirror failures against the real action contracts.
 - **Earned from**: DF-0003.
 
+### DS-ACTION-9 · An owner ask explains the decision or step and its button
+- **Rule**: The first sentence on an owner-action card says why the owner is being asked and what the main button will do. The collapsed card has at most three short context lines. Internal IDs, paths, code terms and unexplained abbreviations stay behind a labelled **Details** disclosure.
+- **Why**: A person should understand the decision or step and its consequence before opening the card or tapping.
+- **Bad**: A technical diagnosis presented as an approval request.
+- **Good**: A plain request that names the decision or step and says what approving or completing saves or changes.
+- **Surfaces**: All.
+- **Check**: review. Show the collapsed card to someone unfamiliar with the project. They can explain why it needs the owner and what the main button does.
+- **Earned from**: DF-0017.
+
+### DS-ACTION-10 · An owner ask is only for that owner's open decision or step
+- **Rule**: A card appears in the owner's action list only when that owner has a real decision or step to complete. Agent work, automated repair, uncertain outcomes and another person's account remain status information. A decision or step already answered for the same item and revision is not offered again. A changed revision requires a fresh review.
+- **Why**: Background work should not consume the owner's attention or invite approval of work that is already done or does not belong to them.
+- **Bad**: An agent-only repair or an already answered revision shown with an action button.
+- **Good**: Only the current unanswered owner decision or step appears in the action list.
+- **Surfaces**: All.
+- **Check**: review. Check the authoritative source and action handler for the owner, decision or step, item and revision. Confirm that agent-only work, another person's account, stale work and answered decisions or steps are not actionable owner asks.
+- **Earned from**: DF-0017.
+
+### DS-ACTION-11 · The button keeps the card's promise
+- **Rule**: The main button performs the action the card describes on the exact item and revision shown. If it only opens another screen, its label says **Review** or **Open**. It never claims that work was approved, fixed or completed when it only navigates. The handler refuses a stale or replaced item and presents a fresh review instead.
+- **Why**: A clear sentence is misleading if the button does something else or acts on a different revision.
+- **Bad**: A completion claim that opens an unrelated screen.
+- **Good**: A review button that opens the exact pending item and leaves it pending until the owner confirms.
+- **Surfaces**: All.
+- **Check**: review. Follow the button through its handler and verify that the same item and revision are current before it acts.
+- **Earned from**: DF-0017.
+
 ## 6. Words and status vocabulary
 
 ### DS-WORDS-1 · One word and one colour per state
@@ -762,6 +789,7 @@ Rule ids are permanent. A retired rule keeps its id and is marked "Retired", so 
 | `docs/UX-AND-AGENT-AGENCY-STANDARD.md` and principle P8 | DS-WORDS-2, 3, 6; DS-STATE-3, 4; DS-DELIGHT-3 |
 | `docs/specs/frontier-design-review-standard.md` | DS-DELIGHT-5 |
 | `docs/design-feedback/DF-0001-accounts-usage-mac-vs-web.md` | See the changelog |
+| `docs/design-feedback/DF-0017-owner-card-coherence.md` | DS-ACTION-9 to 11 |
 
 The earlier documents stay in force for the details they hold (for example the dashboard's test names). Where they and this standard differ on a design rule, this standard is the one to follow, and the difference is fixed in the older document.
 
@@ -776,3 +804,4 @@ The earlier documents stay in force for the details they hold (for example the d
 | 2026-11-22 | Added the generated-work provenance rule DS-LAYOUT-13. Implementation and release evidence remain open in its record. | DF-0004 |
 | 2026-11-27 | Added DS-WORDS-7: a document's settings block never renders as its text, with a machine check on the real renderer. The renderer fix is owned by the documents project. | DF-0007 |
 | 2026-12-10 | Added DS-DATA-12: a summary leads with visuals and its detailed text is revealed by a tap, proved by a three-second read of a phone screenshot by someone who did not make it. It is a review check; no machine check exists for it. | DF-0016 |
+| 2026-12-24 | Added DS-ACTION-9 to 11: owner asks explain the decision or step and button, exclude work that is not the owner's open decision or step, and keep the button bound to the current item and revision. | DF-0017 |

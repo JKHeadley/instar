@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-owner-action-rules",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:24:10.719Z",
+  "artifactPath": "upgrades/side-effects/group-owner-action-rules.md",
+  "artifactSha256": "b90c7c2c5422da692f966660599a2dfab91995801f629e0106652cc2547d90c0",
+  "coveredFiles": [
+    "docs/design/rule-ids.lock.json",
+    "tests/unit/design-standard-parser.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documents and one count in a test change; no program, screen or setting changes, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/owner-action-rules.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owner-action-rules.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cb1a5c4d108837856eea88d4268f9ce12cbb0f82e3936215e205f10ff56ccf9a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:24:10.933Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no program changes; three written rules, their numbers and one count in a test"
+  }
+}
