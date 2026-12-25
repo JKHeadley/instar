@@ -101,6 +101,44 @@ describe('JobScheduler.reapStuckRuns', () => {
     }
   });
 
+  it('its own five-minute timer starts a job held back by memory once memory is free, and only once', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      createScheduler({ maxParallelJobs: 1 });
+      const reconcile = vi.fn().mockResolvedValue(undefined);
+      Object.assign(mockSM, { reconcileDeadJobSlots: reconcile });
+      const fiveMinutes = () => vi.advanceTimersByTimeAsync(5 * 60_000);
+      await scheduler.triggerJob('health-check', 'test');
+      await scheduler.triggerJob('email-check', 'test');
+      // A start looks at the queue once more when it settles; that look must not fall into the counting below.
+      await vi.waitFor(() => expect((scheduler as any).activeSessionSpawns.size).toBe(0));
+      expect(scheduler.getStatus().queueLength).toBe(1);
+      // The running job ends while memory is short: the waiting one stays, and no session is left to end.
+      mockSM._sessions[0].status = 'completed';
+      mockSM._aliveSet.delete(mockSM._sessions[0].tmuxSession);
+      const memory = vi.fn().mockReturnValue({ allowed: false, reason: 'memory-pressure' });
+      scheduler.canRunJob = memory;
+      scheduler.processQueue();
+      memory.mockClear();
+      for (let i = 0; i < 3; i++) await fiveMinutes();
+      // Still short: one question per check, nothing started, the job keeps its place.
+      expect(reconcile).toHaveBeenCalledTimes(3);
+      expect(memory).toHaveBeenCalledTimes(3);
+      expect(scheduler.getStatus().queueLength).toBe(1);
+      expect(mockSM._spawnCount).toBe(1);
+
+      memory.mockReturnValue({ allowed: true });
+      await fiveMinutes();
+      await vi.waitFor(() => expect(mockSM._spawnCount).toBe(2));
+      expect(scheduler.getStatus().queueLength).toBe(0);
+      await fiveMinutes();
+      expect(mockSM._spawnCount).toBe(2);
+    } finally {
+      scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('does nothing when sleep is shorter than the minimum threshold', async () => {
     createScheduler();
     const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60_000).toISOString();

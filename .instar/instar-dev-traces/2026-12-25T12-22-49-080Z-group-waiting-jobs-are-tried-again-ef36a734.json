@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-waiting-jobs-are-tried-again",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T12:22:49.080Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-jobs-are-tried-again.md",
+  "artifactSha256": "d24d980f8edd13fd9641b2d7fdf2c78e0188142587f5078ce00980fee0dd879e",
+  "coveredFiles": [
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/JobScheduler-reaper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One call of an existing function in a check that already runs every five minutes; every limit that decides about a start stays the same.",
+  "eli16Path": "upgrades/side-effects/waiting-jobs-are-tried-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-jobs-are-tried-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2c041de576b68db63e9ccb1ae927666ce1774431c37e00d3d8986053fcafffb4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T12:22:49.252Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check runs every five minutes as before and tries one job; under lasting pressure it starts nothing, and the queue holds at most 50 jobs"
+  }
+}
