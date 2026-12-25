@@ -102,6 +102,27 @@ export function findLiveClaudeTranscript(sessionId: string, projectDir: string, 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
+ * The file names of a rollout day folder. A folder's time changes when a file is added or
+ * removed, so an unchanged folder is not read again: every waiting message asks for the same
+ * few folders every 15 seconds, and one can hold thousands of files. A folder that changed
+ * within the last two seconds is not kept, because a second change could carry the same time.
+ */
+const dayFolders = new Map<string, { mtimeMs: number; names: string[] }>();
+const MAX_DAY_FOLDERS = 200;
+function namesInDayFolder(dir: string): string[] {
+  const { mtimeMs } = fs.statSync(dir);
+  const known = dayFolders.get(dir);
+  if (known?.mtimeMs === mtimeMs) return known.names;
+  const names = fs.readdirSync(dir);
+  dayFolders.delete(dir);
+  if (Date.now() - mtimeMs > 2_000) {
+    if (dayFolders.size >= MAX_DAY_FOLDERS) dayFolders.clear();
+    dayFolders.set(dir, { mtimeMs, names });
+  }
+  return names;
+}
+
+/**
  * The live copy of a Codex session's rollout. Instar runs Codex under per-account
  * homes (`~/.codex-<name>`) as well as `~/.codex`, and files them under the LOCAL
  * start day, so only the start day and the days either side are listed in each
@@ -131,7 +152,7 @@ export function findLiveCodexRollout(threadId: string, startedAt: string | undef
     for (const day of days) {
       const dir = path.join(home, 'sessions', day);
       let names: string[] = [];
-      try { names = fs.readdirSync(dir); } catch { continue; /* @silent-fallback-ok: absent day folder */ }
+      try { names = namesInDayFolder(dir); } catch { continue; /* @silent-fallback-ok: absent day folder */ }
       for (const f of names) {
         if (!f.startsWith('rollout-') || !f.endsWith(suffix)) continue;
         try {

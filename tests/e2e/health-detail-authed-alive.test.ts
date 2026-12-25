@@ -8,6 +8,8 @@
  * reliability detail; the same read with the bearer token carries the degradation text.
  */
 import { describe, it, expect, afterAll } from 'vitest';
+import { CoherenceMonitor } from '../../src/monitoring/CoherenceMonitor.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,5 +63,27 @@ describe('SEC-130 E2E (health detail is authenticated-only, alive on the real se
       expect(Array.isArray(authed.body.degradationSummary)).toBe(true);
       expect(JSON.stringify(authed.body.degradationSummary)).toContain('private-path');
     } finally { await server.stop(); DegradationReporter.resetForTesting(); }
+  });
+
+  it('keeps the repair in history without retaining the generated PIN on the next check', async () => {
+    const { config, stateDir } = mkConfig();
+    const liveConfig = new LiveConfig(stateDir);
+    fs.writeFileSync(path.join(stateDir, 'state', 'kv.json'), JSON.stringify({ 'dashboard-topic': 123 }));
+    const coherenceMonitor = new CoherenceMonitor({ stateDir, liveConfig });
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), coherenceMonitor });
+    await server.start();
+    try {
+      const app = server.getApp();
+      await request(app).get('/health/coherence').expect(401);
+      await request(app).post('/health/coherence/check').set('Authorization', `Bearer ${AUTH}`).expect(200);
+      const pin = liveConfig.get<string>('dashboardPin', '');
+      expect(pin).toMatch(/^\d{6}$/);
+      await request(app).post('/health/coherence/check').set('Authorization', `Bearer ${AUTH}`).expect(200);
+      const { body } = await request(app).get('/health/coherence').set('Authorization', `Bearer ${AUTH}`).expect(200);
+      expect(body.checks).toContainEqual(expect.objectContaining({ name: 'readiness-dashboard-pin', passed: true }));
+      expect(liveConfig.get('dashboardPin', '')).toBe(pin);
+      expect(body.corrections).toContainEqual(expect.objectContaining({ check: 'readiness-dashboard-pin' }));
+      expect(JSON.stringify(body.corrections)).not.toContain(pin);
+    } finally { await server.stop(); }
   });
 });

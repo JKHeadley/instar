@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-start-walk-ends",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:14:44.198Z",
+  "artifactPath": "upgrades/side-effects/group-start-walk-ends.md",
+  "artifactSha256": "f40e820cc4870c2b4abb6db9e364a56513facbbec46abcad3bc86ea6d727a629",
+  "coveredFiles": [
+    "src/core/CartographerTree.ts",
+    "src/core/UpgradeNotifyManager.ts",
+    "src/messaging/recipientTranscriptRead.ts",
+    "src/monitoring/CoherenceMonitor.ts",
+    "tests/e2e/health-detail-authed-alive.test.ts",
+    "tests/e2e/upgrade-guide-lifecycle.test.ts",
+    "tests/integration/coherence-routes.test.ts",
+    "tests/unit/UpgradeNotifyManager.test.ts",
+    "tests/unit/cartographer-tree.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/timed-sync.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two folder reads that no longer block, and two texts without a number; no stored format changes and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/start-walk-ends.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-start-walk-ends.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f4a8981106ff5a66bae4709ac3f10d4ad4be9b12e45051829e0ebad07152ef67",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:14:44.759Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer, retry or message; the kept list of folder names has an upper limit."
+  }
+}

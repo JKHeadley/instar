@@ -4,7 +4,7 @@
  * not there 5 minutes after the resend: failed, and the sender is told. Unknown:
  * today's behaviour.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -375,6 +375,37 @@ describe('findLiveCodexRollout', () => {
     const live = put('.codex-acct', started, line(ago(1000), 'x'));
     expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(live);
     expect(old).not.toBe(live);
+  });
+
+  it('does not list an unchanged day folder again, and finds a copy that is added later', () => {
+    const first = put('.codex-acct', started, line(ago(1000), 'x'), new Date(Date.now() - 3_600_000));
+    const other = put('.codex-other', started, line(ago(1000), 'x'));
+    SafeFsExecutor.safeUnlinkSync(other, { operation: OP });
+    const long = new Date(Date.now() - 600_000);
+    const folders = [first, other].map((f) => path.dirname(f));
+    for (const dir of folders) fs.utimesSync(dir, long, long);
+    const list = vi.spyOn(fs, 'readdirSync');
+    const listed = () => list.mock.calls.filter(([d]) => folders.includes(String(d))).length;
+    try {
+      for (let i = 0; i < 5; i++) expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(first);
+      expect(listed()).toBe(2); // each folder once, not five times
+
+      // The session moved to the other account: its new copy is found at the next question, and at every one after it.
+      put('.codex-other', started, line(ago(1000), 'x'));
+      for (let i = 0; i < 3; i++) expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(other);
+    } finally { list.mockRestore(); }
+  });
+
+  it('lists a folder that has just changed again, so a second file in the same moment is not missed', () => {
+    const old = put('.codex-acct', started, line(ago(1000), 'x'), new Date(Date.now() - 3_600_000));
+    const dir = path.dirname(old);
+    const fresh = new Date(Date.now() + 60_000); // ahead of the clock, so a slow machine cannot make it old
+    SafeFsExecutor.safeUnlinkSync(old, { operation: OP });
+    fs.utimesSync(dir, fresh, fresh);
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBeNull();
+    const f = put('.codex-acct', started, line(ago(1000), 'x'));
+    fs.utimesSync(dir, fresh, fresh); // the same time as before
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(f);
   });
 
   it('does not look in Codex homes for a Claude session', () => {
