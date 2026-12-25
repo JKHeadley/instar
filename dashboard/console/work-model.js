@@ -465,7 +465,12 @@ export function donePageFrom(query) {
   } catch { return 0; }
 }
 export function cardFromQuery(query) {
-  try { const c = new URLSearchParams(String(query || '').replace(/^\?/, '')).get('card'); return c && /^wc_[0-9a-f]{16}$/.test(c) ? c : null; } catch { return null; }
+  const named = cardsInQuery(query);
+  return named.length === 1 && /^wc_[0-9a-f]{16}$/.test(named[0]) ? named[0] : null;
+}
+/** The different cards one link names. Two or more: the page says so and opens none of them, rather than picking the first. */
+export function cardsInQuery(query) {
+  try { return [...new Set(new URLSearchParams(String(query || '').replace(/^\?/, '')).getAll('card').filter(Boolean))]; } catch { return []; }
 }
 /** { shownFrom, shownTo, next, prev } hrefs for the Done lane. */
 export function donePaging(total, page) {

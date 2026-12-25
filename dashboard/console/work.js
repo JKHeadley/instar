@@ -15,7 +15,7 @@ import { projectsSection } from './projects.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
   LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
-  cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, donePaging, evidenceByItem, linkLines, principalWords,
+  cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
   cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
@@ -141,6 +141,10 @@ export async function renderWork(main, ctx) {
     board.settings ? settingsPanel(board, refresh) : null,
   ));
 
+  // A link that names two different cards opens neither: the page says so and lets the person choose.
+  const named = cardsInQuery(query);
+  if (named.length > 1) main.prepend(cardConflict(named, board));
+
   // A link to one card (Home's row) opens it once.
   const want = cardFromQuery(query);
   if (want && visit.opened !== want) {
@@ -163,6 +167,16 @@ export async function renderWork(main, ctx) {
     // again on a later tap; the page's own refresh still never reopens a card the person closed.
     clearCardFromHash(visit);
   }
+}
+
+function cardConflict(named, board) {
+  const all = LANES.flatMap((l) => board.lanes[l.id].cards);
+  const choices = named.map((id, i) => ({ id, card: all.find((x) => x.id === id), nth: i + 1 }))
+    .filter((c) => cardFromQuery(`card=${encodeURIComponent(c.id)}`));
+  return el('section', { class: 'need-card work-link-conflict', role: 'alert' },
+    el('p', { class: 'need-title', text: `This link names ${named.length} different cards.` }),
+    el('p', { class: 'need-sub', text: choices.length ? 'None of them was opened, because the link does not say which one is meant. Choose the card you want, or ask whoever sent it for a new link.' : 'None of them could be opened. Ask whoever sent it for a new link.' }),
+    choices.map((c) => el('a', { class: 'btn-quiet btn-inline', href: `#/work/board?card=${encodeURIComponent(c.id)}`, text: c.card ? `Open “${String(c.card.title || 'Card')}”` : `Open card ${c.nth} in the link` })));
 }
 
 function laneSection(lane, cards, refresh, { lead = false, count, folded = false, open = false } = {}) {

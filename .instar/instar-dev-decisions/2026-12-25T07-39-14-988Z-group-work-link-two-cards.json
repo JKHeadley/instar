@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-25T07:39:14.988Z",
+  "slug": "group-work-link-two-cards",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 27,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/data/awareness/agent-links.md"
+    ],
+    "addedLines": 25,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2fe495286d09fa05f2e49e2e0a609e5c4f8bacbdee22da636b615293c7accacb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "three dashboard files, one sentence for agents and test cases in two files; no server code"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A dashboard page asks instead of guessing when a link names two cards; no route, setting or stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T07-38-49-163Z-group-work-link-two-cards-5c85e4cd.json",
+      "hash": "83c31fd0cef87e033393a8c10171c64be6b29084",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-link-two-cards.md",
+      "hash": "e9ccb692334de91eee56fbc8e856afd1c5707092",
+      "stagedHash": "e9ccb692334de91eee56fbc8e856afd1c5707092"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 255
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 259
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 9
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 458
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 532
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 361
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "f645fe133e930ef2a36a9bea93ccbb7fa37feddc",
+        "stagedBlob": "077f5f0d99f3ab2eb40ef74a6287cd4b1b7e30f6"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "99865764e1bf40631855b758fb7f439117e5ecf1",
+        "stagedBlob": "9941b6ee069448266312fabe1531d5d59db9b2d3"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "637b79fba81d41d0eba154ea5541622de1182bbc",
+        "stagedBlob": "b733fd0abc5c4171c21bc76c534c26e3567fb902"
+      },
+      {
+        "path": "src/data/awareness/agent-links.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "06551e9410f9f57564cf488d680f669c84bf3b2e",
+        "stagedBlob": "e878bbae44209a809d8a87e655d65fd05bb4c493"
+      }
+    ]
+  }
+}
