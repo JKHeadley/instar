@@ -8,9 +8,10 @@
  * Governed by: No Unbounded Loops — Every Repeating Behavior Carries Its Own Brakes.
  */
 
-/** Default stop-check time budget. A loaded machine's real verdicts took ~1.9s
- *  and a `claude -p` judgment ~5-6s; 2s left no headroom (M5, 29 Nov 2026). */
-export const DEFAULT_STOP_GATE_TIME_BUDGET_MS = 8_000;
+/** Default stop-check time budget. Measured on 24 Dec 2026: 8s cut off half of one
+ *  agent's 14,897 verdicts in 48 hours (codex-cli); the slowest 5 percent took 11.4s
+ *  to 13.5s on three agents. Only a verdict that is late makes a turn end wait longer. */
+export const DEFAULT_STOP_GATE_TIME_BUDGET_MS = 14_000;
 /** Lowest accepted budget; a smaller positive value is raised to this. */
 export const MIN_STOP_GATE_TIME_BUDGET_MS = 1_000;
 /** Highest accepted budget; it delays a turn end by at most this (+ margin). */

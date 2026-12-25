@@ -157,7 +157,7 @@ describe('local-verify queue controls lifecycle (production wiring)', () => {
     await p.svc.boot();
     const a = serve(ctx(stateDir, p.svc));
     for (const pr of [3, 4]) expect((await request(a).post('/local-verify').send({ pr })).status).toBe(202);
-    const held = await post(a, 'hold', { pr: 3, by: BY, reason: 'known wrong', until: '2027-01-01T00:00:00Z' });
+    const held = await post(a, 'hold', { pr: 3, by: BY, reason: 'known wrong', until: '2099-01-01T00:00:00Z' });
     expect(held.status).toBe(200);
     expect(held.body).toMatchObject({ held: true, running: false, removed: 'queue' });
     // Written where the server reads it, with the entry the hold took out.
@@ -175,7 +175,7 @@ describe('local-verify queue controls lifecycle (production wiring)', () => {
     await q.svc.boot();
     const b = serve(ctx(stateDir, q.svc));
     const v = (await request(b).get('/local-verify')).body;
-    expect(v.operator.held).toEqual([expect.objectContaining({ pr: 3, reason: 'known wrong', by: BY, until: '2027-01-01T00:00:00.000Z', savedEntry: true })]);
+    expect(v.operator.held).toEqual([expect.objectContaining({ pr: 3, reason: 'known wrong', by: BY, until: '2099-01-01T00:00:00.000Z', savedEntry: true })]);
     expect((await request(b).post('/local-verify').send({ pr: 3 })).body).toEqual({ ok: false, code: 'held' });
     await q.freeSlotAndWaitForStart(); // the run PR 4's restart interrupted comes back; the held change still does not start
     expect(q.started).not.toContain(3);

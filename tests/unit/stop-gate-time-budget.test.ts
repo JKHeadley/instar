@@ -4,7 +4,7 @@
  * The M5 ran six days with the stop-check breaker open: its only real verdict
  * took 1948 ms against a fixed 2000 ms client budget, and the half-open probe
  * ran under the same 2000 ms, so the breaker could never close. These tests pin
- * the fix: one derived, configurable budget (default 8000 ms), a probe that
+ * the fix: one derived, configurable budget (default 14000 ms), a probe that
  * gets the full budget, the CMT-1006 per-call widening still only lengthening,
  * the precise fail-open kind for every outcome, bounded short-circuit logging,
  * and ONE alarm per long-open breaker episode.
@@ -43,10 +43,10 @@ function clock(start = 10_000_000) {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('stop-gate time budget — derivation', () => {
-  it('defaults to 8000 ms and derives client, LLM and hook numbers from it', () => {
-    expect(DEFAULT_STOP_GATE_TIME_BUDGET_MS).toBe(8_000);
+  it('defaults to 14000 ms and derives client, LLM and hook numbers from it', () => {
+    expect(DEFAULT_STOP_GATE_TIME_BUDGET_MS).toBe(14_000);
     expect(deriveStopGateTimeBudget(undefined)).toEqual({
-      timeBudgetMs: 8_000, clientTimeoutMs: 8_000, llmTimeoutMs: 7_600, hookTimeoutMs: 8_500,
+      timeBudgetMs: 14_000, clientTimeoutMs: 14_000, llmTimeoutMs: 13_600, hookTimeoutMs: 14_500,
     });
   });
 
@@ -64,7 +64,7 @@ describe('stop-gate time budget — derivation', () => {
     expect(deriveStopGateTimeBudget(10 * MAX_STOP_GATE_TIME_BUDGET_MS).timeBudgetMs).toBe(MAX_STOP_GATE_TIME_BUDGET_MS);
     expect(deriveStopGateTimeBudget(7_500.9).timeBudgetMs).toBe(7_500);
     expect(resolveStopGateTimeBudget({}).timeBudgetMs).toBe(DEFAULT_STOP_GATE_TIME_BUDGET_MS);
-    expect(resolveStopGateTimeBudget({ monitoring: { unjustifiedStopGate: { timeBudgetMs: 'x' } } }).timeBudgetMs).toBe(8_000);
+    expect(resolveStopGateTimeBudget({ monitoring: { unjustifiedStopGate: { timeBudgetMs: 'x' } } }).timeBudgetMs).toBe(14_000);
   });
 
   it('server.ts options come from the same resolution', () => {
@@ -76,7 +76,7 @@ describe('stop-gate time budget — derivation', () => {
   it('an unconfigured gate runs on the new default, not the old 2000/1400 numbers', () => {
     const gate = new UnjustifiedStopGate({ intelligence: { evaluate: async () => ALLOW } });
     expect(gate.timeBudget()).toMatchObject({
-      timeBudgetMs: 8_000, clientTimeoutMs: 8_000, llmTimeoutMs: 7_600, hookTimeoutMs: 8_500,
+      timeBudgetMs: 14_000, clientTimeoutMs: 14_000, llmTimeoutMs: 13_600, hookTimeoutMs: 14_500,
     });
   });
 });
@@ -97,8 +97,8 @@ describe('stop-gate time budget — CMT-1006 widening still only lengthens', () 
 
   it('a shorter request is clamped up to the derived default; a longer one is honored up to the cap', () => {
     const gate = new UnjustifiedStopGate({ intelligence: { evaluate: async () => ALLOW } });
-    expect(effective(gate, 5)).toBe(8_000);
-    expect(effective(gate, 7_999)).toBe(8_000);
+    expect(effective(gate, 5)).toBe(14_000);
+    expect(effective(gate, 13_999)).toBe(14_000);
     expect(effective(gate, 30_000)).toBe(30_000);
     expect(effective(gate, 10 * MAX_CALL_TIMEOUT_MS)).toBe(MAX_CALL_TIMEOUT_MS);
   });

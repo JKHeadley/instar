@@ -19,9 +19,9 @@ Logins carry tokens and quota, never the agent's data. When a session moves to a
 
 Account Follow-Me is built on a set of hardened primitives, each proven before any live credential path exists:
 
-- **`AccountCredentialShare`** — the dedicated `account-credential-share` mesh verb and its RBAC-gated handler. `AccountCredentialShare` runs the authorization gate (recipient match → operator mandate → single-use grant) *before* any decryption, and is structurally separate from the general secret-sync path so a credential can never ride the looser channel.
+- **`AccountCredentialShare`** — the dedicated `account-credential-share` mesh verb and its RBAC-gated handler. **Written, not connected yet:** no login is sent over it today. `AccountCredentialShare` runs the authorization gate (recipient match → operator mandate → single-use grant) *before* any decryption, and is structurally separate from the general secret-sync path so a credential can never ride the looser channel.
 - **`CrossMachineMandate`** — the asymmetric Ed25519 issuance signature that lets one machine prove an authorization came from *your* operator machine. `CrossMachineMandate` is required because the existing mandate authorship proof is a machine-local HMAC that a peer cannot verify.
-- **`PairingEpochManager`** — de-pair key rotation. `PairingEpochManager` rotates a machine's X25519 key when it is removed, which instantly makes every credential ever sealed to it undecryptable, and anchors the rotation generation in durable, rollback-resistant storage.
+- **`PairingEpochManager`** — de-pair key rotation. **Written, not connected yet:** no key is rotated when a machine is removed today. `PairingEpochManager` is meant to rotate a machine's X25519 key when it is removed, so that every credential ever sealed to it becomes undecryptable, and to anchor the rotation generation in durable, rollback-resistant storage.
 - **`AccountFollowMeGrants`** — single-use grants plus a per-account, sum-of-leases spend ceiling. `AccountFollowMeGrants` keeps a shared account from being over-drawn across machines and re-derives outstanding spend safely across a lease-holder failover.
 
 ## Authorization

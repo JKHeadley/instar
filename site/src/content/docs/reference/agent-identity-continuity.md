@@ -37,7 +37,7 @@ this one, written by the pairing flow before the server ever starts. Not a heuri
 **Every uncertain reading resolves toward minting** — no registry, an unreadable registry, a
 registry listing only this machine, a missing self machine-id. An unrelated filesystem problem
 must never deny a legitimate standalone agent its identity. The residual risk (a joined machine
-with a corrupt registry can still mint) is what the divergence detector catches.
+with a corrupt registry can still mint) is what the divergence detector is meant to catch.
 
 ### The mint refusal
 
@@ -70,6 +70,8 @@ expiry, any other machine is refused.
 
 ### `AgentIdentityDivergenceDetector` — noticing a split at all
 
+**Written, not connected yet:** no boot runs this comparison today.
+
 A boot-time comparison of what each machine publishes, wired delayed and unref'd so it can never
 block or fail a boot.
 
@@ -85,6 +87,8 @@ a silent split survives. It pages on `disagree` only, but reports all three.
 Signal only: it raises one Attention item and repairs nothing.
 
 ### `AgentIdentityReconciler` — repairing without guessing
+
+**Written, not connected yet:** nothing asks it for a decision today.
 
 Returns a **decision**; performs nothing, so a caller cannot act on an unresolved one.
 

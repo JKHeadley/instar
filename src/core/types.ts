@@ -8092,7 +8092,7 @@ export interface MonitoringConfig {
    * UnjustifiedStopGate time budget (CMT-2817). ONE number from which the
    * authority's client abort (= budget), LLM share (budget − 400ms) and the Stop
    * hook's wait (budget + 500ms, read from /internal/stop-gate/hot-path) are
-   * derived. Default 8000ms; a positive value is clamped to [1000, 20000]; an
+   * derived. Default 14000ms; a positive value is clamped to [1000, 20000]; an
    * invalid value uses the default. Read at boot (restart applies a change).
    * Intentionally NOT in ConfigDefaults so the code default can move forward.
    */

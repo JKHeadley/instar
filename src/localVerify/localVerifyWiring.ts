@@ -947,7 +947,7 @@ export function wireLocalVerifySwitches(
  * Queue controls: how a lease-loss notice reaches the session that operates the line (spec
  * docs/specs/local-verify-queue-controls.md, Multi-machine posture). The session's name is
  * `monitoring.localVerify.operatorSession`, read live; absent or empty means not set, and the
- * service then raises an attention item instead. `send` is the server's agent-message sender
+ * service then raises an attention item instead. A notice with `to` goes to that session (the one that set a hold). `send` is the server's agent-message sender
  * (the one POST /messages/send uses); only a `delivered` (or `read`) phase counts as sent.
  */
 export function wireLocalVerifyOperatorNotice(
@@ -957,8 +957,8 @@ export function wireLocalVerifyOperatorNotice(
     send: (session: string, subject: string, body: string) => Promise<{ phase?: string } | null | undefined>;
   },
 ): void {
-  svc.setOperatorNotifier(async ({ subject, body }) => {
-    const raw = o.liveConfig.get<unknown>('monitoring.localVerify.operatorSession', null);
+  svc.setOperatorNotifier(async ({ subject, body, to }) => {
+    const raw = to ?? o.liveConfig.get<unknown>('monitoring.localVerify.operatorSession', null);
     const session = typeof raw === 'string' ? raw.trim() : '';
     if (!session || session.length > 200) return { sent: false, phase: 'no-session-set' };
     const r = await o.send(session, subject, body);

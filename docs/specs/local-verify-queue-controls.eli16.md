@@ -23,7 +23,7 @@ Every change to Instar waits in a queue to be tested on our two computers before
 
 **The regular check of the shared code cannot be starved.** When that check is due, at most one "do this next" change goes ahead of it.
 
-**A hold cannot be forgotten silently.** Held changes are listed where the queue is shown, and one reminder is raised if a hold outlasts its expected date, or a day.
+**A hold cannot be forgotten silently.** Held changes are listed where the queue is shown, and a hold with a date ends on that date: the change is tested again, and whoever set the hold gets one message. A hold without a date is reminded once, after a day.
 
 **Neither control cancels a running test.** That is the cost this change exists to avoid.
 

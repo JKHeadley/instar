@@ -106,13 +106,13 @@ describe('local-verify queue controls (integration, the real router)', () => {
     const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
     s.setHolders([90_001]); // another suite holds the slot: nothing starts
     for (const pr of [1, 2, 3]) expect((await request(a).post('/local-verify').send({ pr })).status).toBe(202);
-    const held = await post(a, 'hold', { pr: 2, by: BY, reason: 'waiting on PR 120', until: '2026-12-01T18:00:00Z' });
+    const held = await post(a, 'hold', { pr: 2, by: BY, reason: 'waiting on PR 120', until: '2099-12-01T18:00:00Z' });
     expect(held.status).toBe(200);
     expect(held.body).toEqual({ ok: true, pr: 2, held: true, alreadyHeld: false, running: false, removed: 'queue', queueHold: true, mergeHold: 'not-requested' });
     const v = await request(a).get('/local-verify');
     expect(v.status).toBe(200);
     expect(v.body.queue.map((e: { pr: number }) => e.pr)).toEqual([1, 3]);
-    expect(v.body.operator.held).toEqual([expect.objectContaining({ pr: 2, reason: 'waiting on PR 120', by: BY, until: '2026-12-01T18:00:00.000Z', savedEntry: true, running: false })]);
+    expect(v.body.operator.held).toEqual([expect.objectContaining({ pr: 2, reason: 'waiting on PR 120', by: BY, until: '2099-12-01T18:00:00.000Z', savedEntry: true, running: false })]);
     expect(v.body.operator.fronted).toEqual([]);
     // The operator file is where the service reads it, written before the entry left the queue file.
     expect(s.operatorFile().records).toEqual([expect.objectContaining({ pr: 2, hold: expect.objectContaining({ by: BY, reason: 'waiting on PR 120' }) })]);
