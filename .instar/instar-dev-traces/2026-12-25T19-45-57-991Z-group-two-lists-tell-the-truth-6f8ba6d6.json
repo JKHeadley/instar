@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-two-lists-tell-the-truth",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T19:45:57.991Z",
+  "artifactPath": "upgrades/side-effects/group-two-lists-tell-the-truth.md",
+  "artifactSha256": "c1162e95178367d1b852f2e5f088584532340b48e8576ede7a56f39096718521",
+  "coveredFiles": [
+    "src/core/WorkBoardRequestGate.ts",
+    "src/core/WorkBoardRuntime.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/data/awareness/agent-withdraw-own-card.md",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts",
+    "tests/unit/work-card-agent-withdraw.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-lists-tell-the-truth.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-lists-tell-the-truth.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c1c33a82036b6f021c11cbf4bf8c654e775127f46957910fd4cd09716ca43e8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T19:45:58.600Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The existing sweep runs only on the lease holder, archives at most sweepPerTick cards per pass, each at most once, and stops when another machine is not ready.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/agent-work-cards-gate.test.ts",
+      "howCaught": "The sweep converges: each card is archived at most once and a card put back is left alone, so the steady state is zero archives. The cases on putting a card back and on the budget with a machine that is not ready hold this bound."
+    }
+  }
+}

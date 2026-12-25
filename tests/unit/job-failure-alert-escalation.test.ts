@@ -8,6 +8,7 @@ import type { JobDefinition, MessagingAdapter, Session, SessionManagerConfig } f
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { loadJobs } from '../../src/scheduler/JobLoader.js';
+import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
 
 vi.mock('node:child_process', () => ({
   execFileSync: vi.fn().mockReturnValue(''),
@@ -124,6 +125,7 @@ describe('JobScheduler bounded failure escalation', () => {
 
   it('records a missing sink durably and retries on 5m, 15m, then 1h-capped backoff', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-attention-items.json'), { recursive: true });
     await alert(scheduler, 2);
 
     expect(error).toHaveBeenCalled();
@@ -148,6 +150,50 @@ describe('JobScheduler bounded failure escalation', () => {
       .toBe('2026-08-03T19:05:00.000Z');
 
     expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(4);
+  });
+
+  it('keeps one local attention item when no delivery sink exists', async () => {
+    await alert(scheduler, 2);
+    const store = new LocalAttentionItems(stateDir);
+    expect(store.list('OPEN')).toHaveLength(1);
+    expect(store.get('job-failure:health-check')).toMatchObject({ raisedCount: 1, status: 'OPEN', surface: 'local' });
+
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(store.list('OPEN')).toHaveLength(1);
+    expect(store.get('job-failure:health-check')?.raisedCount).toBe(2);
+  });
+
+  it('does not write a local attention item when Telegram is attached', async () => {
+    const sendToTopic = vi.fn().mockResolvedValue(undefined);
+    scheduler.setTelegram({ sendToTopic } as unknown as import('../../src/messaging/TelegramAdapter.js').TelegramAdapter);
+    await (scheduler as unknown as {
+      alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void>;
+    }).alertOnConsecutiveFailures({ ...job, topicId: 88 }, 2, 'spawn refused');
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    expect(new LocalAttentionItems(stateDir).list()).toEqual([]);
+  });
+
+  it('waits for startup to settle before it uses the local list', async () => {
+    const starting = new JobScheduler({ jobsFile: path.join(tmpDir, 'jobs.json'), startupGraceMs: 0 } as never, sessions, state, stateDir);
+    await alert(starting, 2);
+    expect(new LocalAttentionItems(stateDir).list()).toEqual([]);
+    expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(1);
+  });
+
+  it('closes the local attention item when the job recovers', async () => {
+    await alert(scheduler, 2);
+    expect(new LocalAttentionItems(stateDir).get('job-failure:health-check')?.status).toBe('OPEN');
+    // The owner has seen it; the recovery still closes it.
+    new LocalAttentionItems(stateDir).setStatus('job-failure:health-check', 'ACKNOWLEDGED');
+    (scheduler as unknown as { clearFailureAlertState(slug: string): void }).clearFailureAlertState('health-check');
+    expect(new LocalAttentionItems(stateDir).get('job-failure:health-check')?.status).toBe('DONE');
+
+    // Later good runs leave the closed entry alone.
+    const file = path.join(stateDir, 'state', 'local-attention-items.json');
+    const before = fs.readFileSync(file, 'utf8');
+    await vi.advanceTimersByTimeAsync(1000);
+    (scheduler as unknown as { clearFailureAlertState(slug: string): void }).clearFailureAlertState('health-check');
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
   });
 
   it('widens successful reminder cadence instead of alerting every run', async () => {
@@ -202,6 +248,7 @@ describe('JobScheduler bounded failure escalation', () => {
 
   it('rehydrates a missing-sink retry after scheduler reconstruction', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-attention-items.json'), { recursive: true }); // the local list cannot be written either
     await alert(scheduler, 2);
     expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(1);
     expect(state.get<AlertState>('job-failure-alert-health-check')?.nextEligibleAt)
@@ -222,6 +269,7 @@ describe('JobScheduler bounded failure escalation', () => {
 
   it('does not wake a persisted episode before startup composition is finalized', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-attention-items.json'), { recursive: true }); // the local list cannot be written either
     await alert(scheduler, 2);
 
     const jobsFile = path.join(tmpDir, 'jobs.json');
@@ -256,6 +304,7 @@ describe('JobScheduler bounded failure escalation', () => {
 
   it('re-arms an overdue missing-sink retry when the scheduler resumes from pause', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-attention-items.json'), { recursive: true }); // the local list cannot be written either
     await alert(scheduler, 2);
     expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(1);
 

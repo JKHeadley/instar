@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { WorkBoardService, resolveWorkBoardSettings, transcriptLineFor, agentArchivePeerReadiness, AGENT_ARCHIVE_ADVERT_MAX_AGE_MS, type WorkPrincipal, type PeerReadiness } from '../../src/core/WorkBoardService.js';
+import { WorkBoardService, resolveWorkBoardSettings, transcriptLineFor, agentArchivePeerReadiness, agentArchivePeersFrom, AGENT_ARCHIVE_ADVERT_MAX_AGE_MS, type WorkPrincipal, type PeerReadiness } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, buildRecord, foldCard, toFoldRecords, agentArchiveBar, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 import { lessonsJson } from '../../src/server/workBoardRoutes.js';
@@ -155,11 +155,24 @@ describe('fold: a replicated agent archive never touches what a person decided',
     expect(v.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-agent-opened' });
     expect(v.card.archives).toEqual([]);
   });
-  it('an agent archive on the agent\'s own inward card or a server-owned (cos:) card is rejected (not-withdrawable)', () => {
+  it('an agent archive on the agent\'s own inward card stands only while no work is recorded on it; a server-owned (cos:) card is never withdrawable', () => {
     const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
     t.replicate('tap', inward.cardId, { action: 'archive', reason: 'x', by: { kind: 'agent' } });
-    expect(t.svc.view(inward.cardId)!.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-withdrawable' });
-    expect(agentArchiveBar({ created: true, createdBy: { kind: 'agent' }, requester: null, outward: true, carrier: 'agent', covers: ['cos:waiting:x'], redacted: null }, false, false)).toBe('not-withdrawable');
+    expect(t.svc.view(inward.cardId)!.card.agentWithdrawals[0]).toMatchObject({ state: 'standing' });
+    const f = { created: true, createdBy: { kind: 'agent' as const }, requester: null, outward: false, carrier: 'agent' as const, covers: [] as string[], redacted: null, evidence: [], claims: [] };
+    expect(agentArchiveBar(f, false, false)).toBeNull();
+    expect(agentArchiveBar({ ...f, evidence: [{}] as never }, false, false)).toBe('not-withdrawable');
+    expect(agentArchiveBar({ ...f, claims: [{}] as never }, false, false)).toBe('not-withdrawable');
+    expect(agentArchiveBar({ ...f, outward: true, covers: ['cos:waiting:x'] }, false, false)).toBe('not-withdrawable');
+  });
+  it('the peer gate read from the registry: alone is ready; a mesh identity without a registry, or a throw, is refused; this machine is not its own peer', () => {
+    const now = Date.parse('2026-12-11T10:00:00Z'); const at = new Date(now - 60_000).toISOString();
+    const cap = (machineId: string, agentArchiveReader?: boolean) => ({ machineId, seamlessnessFlags: { agentArchiveReader }, seamlessnessFlagsReceivedAt: at });
+    expect(agentArchivePeersFrom(null, null, now)).toEqual({ ok: true });
+    expect(agentArchivePeersFrom(null, 'm_a', now)).toEqual({ ok: false, reason: 'peers-unreadable' });
+    expect(agentArchivePeersFrom({ getCapacities: () => { throw new Error('x'); } }, 'm_a', now)).toEqual({ ok: false, reason: 'peers-unreadable' });
+    expect(agentArchivePeersFrom({ getCapacities: () => [cap('m_a'), cap('m_b', true)] }, 'm_a', now)).toEqual({ ok: true });
+    expect(agentArchivePeersFrom({ getCapacities: () => [cap('m_b')] }, 'm_a', now)).toMatchObject({ ok: false, reason: 'peer-without-reader', machines: ['m_b'] });
   });
   it('an agent archive on a phone-only card never takes effect', () => {
     const recs = toFoldRecords(t.journal);
@@ -218,7 +231,7 @@ describe('writer: withdraw, its refusals, and the person-tap-wins ordering', () 
     const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
     expect(t.svc.agentWithdraw(AGENT, o.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-agent-opened' });
   });
-  it('is refused 409 not-withdrawable for the agent\'s own inward card or a phone-only card', () => {
+  it('is refused 409 not-withdrawable for the agent\'s own inward card that is not in the never-started state, or a phone-only card', () => {
     const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
     expect(t.svc.agentWithdraw(AGENT, inward.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: true, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });

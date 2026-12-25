@@ -257,7 +257,7 @@ export class WorkBoardRuntime {
       try {
         const r = this.gate.sweep();
         this.holderStats.sweeps++; this.holderStats.cardsSwept += r.written + r.linked; this.holderStats.lastSweep = r;
-        budget -= r.written + r.linked;
+        budget -= r.written + r.linked + r.archived;
       } catch (err) { /* @silent-fallback-ok: logged; the sweep runs again on the next tick and the commitments stay cardPending until it lands */ this.seams.log?.('work-board-sweep-failed', { error: (err as Error)?.message }); }
     }
     // 2. the note drain

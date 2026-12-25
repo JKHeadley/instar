@@ -6,6 +6,7 @@ import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { publishRestartRequestUnderLock, readRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
+import { agentArchivePeersFrom } from '../core/WorkBoardService.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Live-User-Channel Proof Before Done*
 
@@ -10674,6 +10675,7 @@ export class AgentServer {
         supersedeSentinels: (conversationKey, userRequest, agentResponse, byId) => tracker.supersedeSentinelsFor(conversationKey, userRequest, agentResponse, byId),
       },
       teamKey: () => pairing.teamLog()?.state().ownerPersonKey ?? 'owner',
+      agentArchivePeers: () => agentArchivePeersFrom(options.machinePoolRegistry, options.meshSelfId ?? null, Date.now()),
       log: (event, detail) => {
         console.log(`  [work-board] ${event} ${JSON.stringify(detail)}`);
         // Maturation evidence (workBoard.agentWorkCards ladder): one `fired` per card the gate wrote, one `error` per refusal.
