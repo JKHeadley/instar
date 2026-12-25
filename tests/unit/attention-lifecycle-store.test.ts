@@ -162,6 +162,24 @@ describe('attention store lifecycle', () => {
     expect(log.filter((e) => e.closedBy === 'cause-cleared')).toHaveLength(3);
   });
 
+  it('keeps a saved notice with a non-text source and clears the resolved notice beside it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-attn-source-'));
+    const now = new Date().toISOString();
+    const row = { status: 'OPEN', createdAt: now, updatedAt: now, priority: 'NORMAL', category: 'general' };
+    const sourceContext = { name: 'agent' };
+    fs.mkdirSync(path.join(dir, 'state'));
+    fs.writeFileSync(path.join(dir, 'state', 'attention-items.json'), JSON.stringify({ items: [
+      { ...row, id: 'legacy', title: 'Check the deployment', summary: 'Waiting', sourceContext },
+      { ...row, id: 'resolved', title: 'Service unavailable', summary: 'Check status', sourceContext: 'monitor' },
+    ] }));
+    makeAdapter({}, dir);
+    adapter.registerAttentionConditionResolver('monitor', item => item.id === 'resolved' ? 'cleared' : 'unknown');
+
+    expect(adapter.runAttentionLifecyclePass().causeCleared).toBe(1);
+    expect(adapter.getAttentionItem('legacy')).toMatchObject({ status: 'OPEN', sourceContext });
+    expect(adapter.getAttentionItem('resolved')).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
+  });
+
   it('the reconciliation pass supersedes legacy duplicates, applies verified clears, lists expiry on the FIRST pass and applies it on the second', async () => {
     makeAdapter();
     stubApi(adapter);

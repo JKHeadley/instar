@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T15:55:50.880Z",
+  "slug": "group-three-small-stumbling-blocks-gone",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/attentionHubPolicy.ts",
+      "src/scaffold/templates.ts",
+      "src/scheduler/JobLoader.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d98d86b2dd705620e72527a3650876392d003511146bca60cd7cfa2c4ccc9e66",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three one-line corrections of an example, a warning and a tidying rule; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T15-55-27-080Z-group-three-small-stumbling-blocks-gone-0f303651.json",
+      "hash": "545b6e026ac69ffae6fe43d608ab863a364db7dd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-small-stumbling-blocks-gone.md",
+      "hash": "656a0833582defa2d74a2888b979cfd35a0375e3",
+      "stagedHash": "656a0833582defa2d74a2888b979cfd35a0375e3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 143
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/attentionHubPolicy.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "97ee5ef11abecf4d38e7282b6c2fc733f669c5a6",
+        "stagedBlob": "d3b0214c3d4356c464a7c25a4461286b29645577"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8932b5bd8d507ab397914e6dbc6f081d4372b167",
+        "stagedBlob": "0b3ff6570ace0ce4504891ea07e6e9e96987c5aa"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "08de2c1f229a6ba44c70a25f2eda0a53a89ee7c0",
+        "stagedBlob": "9c841382ffd7eeb4d082a549271ff192cf6f87b1"
+      }
+    ]
+  }
+}

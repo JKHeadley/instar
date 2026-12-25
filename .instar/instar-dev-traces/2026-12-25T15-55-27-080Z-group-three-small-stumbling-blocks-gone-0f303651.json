@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-three-small-stumbling-blocks-gone",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:55:27.080Z",
+  "artifactPath": "upgrades/side-effects/group-three-small-stumbling-blocks-gone.md",
+  "artifactSha256": "40c21a9a1f97c1fdfe9e7f4f38861485e5a1bcccdeab98cd04f5791274ae8b9e",
+  "coveredFiles": [
+    "src/messaging/attentionHubPolicy.ts",
+    "src/scaffold/templates.ts",
+    "src/scheduler/JobLoader.ts",
+    "tests/integration/guardian-jobs.test.ts",
+    "tests/unit/attention-lifecycle-store.test.ts",
+    "tests/unit/scheduler/JobLoader.agentmd.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three one-line corrections of an example, a warning and a tidying rule; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/three-small-stumbling-blocks-gone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-small-stumbling-blocks-gone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d98d86b2dd705620e72527a3650876392d003511146bca60cd7cfa2c4ccc9e66",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T15:55:27.560Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -70,7 +70,7 @@ export function admitItemToHub(item: HubItemLike, mode: AttentionHubFilterMode):
   if (mode === 'all') return { admit: true, reason: 'filter-off' };
   if (item.priority === 'URGENT') return { admit: true, reason: 'urgent' };
   if (item.needsUser === true) return { admit: true, reason: 'needs-user' };
-  const source = item.sourceContext ?? '';
+  const source = typeof item.sourceContext === 'string' ? item.sourceContext : '';
   // Raised by the agent itself (POST /attention): the agent judged it worth the user's eyes.
   if (source === 'agent') return { admit: true, reason: 'agent-raised' };
   for (const rule of NEEDS_USER_SOURCES) {

@@ -33,6 +33,7 @@ import {
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { refreshHooksAndSettings } from '../../src/commands/init.js';
+import { generateClaudeMd } from '../../src/scaffold/templates.js';
 
 describe('Guardian Jobs (integration)', () => {
   let project: TempProject;
@@ -103,6 +104,7 @@ describe('Guardian Jobs (integration)', () => {
       port: 0,
       authToken: AUTH_TOKEN,
       sessions: {
+        projectName: 'guardian-test',
         tmuxPath: '/usr/bin/tmux',
         claudePath: '/usr/bin/claude',
         projectDir: project.dir,
@@ -312,6 +314,20 @@ describe('Guardian Jobs (integration)', () => {
       // Should return 200 (even if empty) or 404 if not wired
       // Either way, it shouldn't crash
       expect([200, 404]).toContain(res.status);
+    });
+
+    it('the documented register-work example is accepted by the real route', async () => {
+      const md = generateClaudeMd('guardian-test', 'Guardian Test Agent', 0, false);
+      const line = md.split('\n').find((entry) => entry.includes('Register work:'));
+      const match = line?.match(/-d '([^']+)'/);
+      expect(match).not.toBeNull();
+      const payload = JSON.parse(match![1]) as Record<string, unknown>;
+      const res = await request(app)
+        .post('/skip-ledger/workload')
+        .set(auth)
+        .send(payload);
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({ recorded: true, slug: 'job-name' });
     });
   });
 });
