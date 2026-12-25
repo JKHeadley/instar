@@ -845,7 +845,9 @@ class ChatsPage {
     v.newMessages = el('button', { class: 'btn-quiet chat-new-messages', type: 'button', text: 'New messages', hidden: true });
     v.newMessages.addEventListener('click', () => this.scrollToEnd(v));
     v.msgs.addEventListener('scroll', () => {
-      if (this.atChatEnd(v)) v.newMessages.hidden = true;
+      if (!this.atChatEnd(v)) return;
+      v.newMessages.hidden = true;
+      if (v.readHeld) this.maybeMarkRead(v);
     }, { passive: true });
     v.historyWords = el('p', { class: 'card-line chat-muted' });
     v.historyRetry = el('button', { class: 'btn-quiet chat-history-retry', type: 'button', text: 'Try again', hidden: true });
@@ -889,7 +891,11 @@ class ChatsPage {
         const m = conversationSession(res, key);
         if (!m) return;
         setKids(v.liveSession, m.href ? el('a', { class: 'btn-quiet btn-inline', href: m.href, text: m.label }) : null, el('span', { text: m.href ? ` ${m.words}` : m.words }));
+        // The line takes height from the messages: a reader at the end stays there. One who moved up, or came
+        // for one message, keeps their place.
+        const follow = !v.sourceTarget && this.atChatEnd(v);
         v.liveSession.hidden = false;
+        if (follow) this.scrollToEnd(v);
       });
   }
 
@@ -1056,9 +1062,13 @@ class ChatsPage {
    * Reading here clears the count everywhere (dashboard-read-markers, like Telegram Web and the phone):
    * the focused, visible tab reports the newest message shown as read, through the same per-person
    * marker the phone uses. Only when something newer than the last report is shown; one at a time.
+   * An arrival still out of sight (the "New messages" button shows and the end is not on the screen) is not
+   * read yet: the report is held, and asked for again when the end is reached or a running report is done.
    */
   async maybeMarkRead(v) {
-    if (!v || !v.live || v.markInFlight || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
+    if (!v || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
+    v.readHeld = Boolean(v.markInFlight) || (!v.newMessages.hidden && !this.atChatEnd(v));
+    if (v.readHeld) return;
     const row = this.rows.find((r) => r.key === refString(v.ref));
     const mark = readMarkFor(v.ref, v.list, row ? row.machine : null, v.lastMark || null);
     if (!mark) return;
@@ -1070,7 +1080,10 @@ class ChatsPage {
       // A refused or unknown mark is not retried for this position; a pending one is retried when newer messages arrive.
       if (r.ok && (!res || res.ok || res.error === 'unknown-conversation')) v.lastMark = { atMs: mark.atMs, id: mark.id };
       if (r.ok && res && res.ok && v.live) this.loadList(false);
-    } catch { /* @silent-fallback-ok — a read report is best-effort; the next new message reports again */ } finally { v.markInFlight = false; }
+    } catch { /* @silent-fallback-ok — a read report is best-effort; the next new message reports again */ } finally {
+      v.markInFlight = false;
+      if (v.readHeld) this.maybeMarkRead(v);
+    }
   }
 
   async refreshReplyPreviews(v) {
@@ -1133,6 +1146,7 @@ class ChatsPage {
     v.newMessages.hidden = true;
     v.msgs.scrollTop = v.msgs.scrollHeight;
     if (focusPill) v.msgs.focus({ preventScroll: true });
+    if (v.readHeld) this.maybeMarkRead(v);
   }
 
   bubbleNode(v, b) {

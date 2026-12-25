@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T21:36:41.208Z",
+  "slug": "group-nothing-that-arrives-is-passed-over",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 76,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/feedback-factory/store/FeedbackSourceGenerations.ts",
+      "src/feedback-factory/store/JsonlFeedbackStore.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce8a884e9b6b9c08d641cf39adabf06ef4b232aadaf2d721c1b62e9c9ce0696e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer is added; a held read report closes when the end is reached."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T21-36-15-793Z-group-nothing-that-arrives-is-passed-over-938e02df.json",
+      "hash": "555a3b65cf3be830615dde538ba5b295f057a533",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-nothing-that-arrives-is-passed-over.md",
+      "hash": "2d5e3cb7fb852610aa7c13efabec68e97847f1b8",
+      "stagedHash": "2d5e3cb7fb852610aa7c13efabec68e97847f1b8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 102
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 504
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 744
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "5d2937fced03ae8a3a88c0be3ed819ba946522c2",
+        "stagedBlob": "094a09c5085ac47eb357c6b8520296bb43303aa6"
+      },
+      {
+        "path": "src/feedback-factory/store/FeedbackSourceGenerations.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "5290b902d6bc0605479c59c7738a140240c9ec24",
+        "stagedBlob": "1e8b4d59ff426cad4994e0687928bc344cfcc9cc"
+      },
+      {
+        "path": "src/feedback-factory/store/JsonlFeedbackStore.ts",
+        "added": 26,
+        "deleted": 19,
+        "baseBlob": "97ebad792e7f492b21655a8995c803eccb02eb8f",
+        "stagedBlob": "6d937ad6a1447fb0d6148d7d5954ba9358722297"
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-nothing-that-arrives-is-passed-over",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:36:15.793Z",
+  "artifactPath": "upgrades/side-effects/group-nothing-that-arrives-is-passed-over.md",
+  "artifactSha256": "f30e3e419d898fc687bd1816e298bcfc0a0209956f8b3d7e94c5bdac428eb378",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "src/feedback-factory/store/FeedbackSourceGenerations.ts",
+    "src/feedback-factory/store/JsonlFeedbackStore.ts",
+    "tests/e2e/lifeline-keep-server-adoption.test.ts",
+    "tests/unit/console-chats-visible-read.test.ts",
+    "tests/unit/feedback-factory/feedback-store-foreign-row.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/nothing-that-arrives-is-passed-over.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-nothing-that-arrives-is-passed-over.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce8a884e9b6b9c08d641cf39adabf06ef4b232aadaf2d721c1b62e9c9ce0696e",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-25T21:36:16.469Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer is added; a held read report closes when the end is reached."
+  }
+}
