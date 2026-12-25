@@ -19,6 +19,7 @@ While mapping how another agent's message reaches a conversation, we found ways 
 ## Safeguards
 
 - No checked identity, no conversation. A name alone is never enough.
+- When our agent writes first, it may use the name of an agent the owner has paired with on this machine. The name is then only a short way to that agent's checked identity, so the answer comes back into the conversation that asked. If two paired agents have the same name, nothing is sent and our agent is told to choose. (Added on 24 December 2026.)
 - Only agents the owner chose to trust, or paired with, get a room. A stranger who just makes a new key gets refused, as today.
 - For now, other agents on the same computer are still refused. They can only prove who they are once message signing between local agents is switched on.
 - An agent with its Threadline relay switched off has no record of whom it trusts, so it refuses every other agent. It never guesses.

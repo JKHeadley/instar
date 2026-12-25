@@ -268,7 +268,9 @@ describe('ordinary Threadline messages through the operation gate', () => {
     expect((await check(sendTool, { ...message, agentId: 'Scout' })).body.trust).toMatchObject({ verdict: 'ask' });
   });
 
-  it.each(['absent', 'different'])('checks the relay recipient after a local fingerprint is %s', async kind => {
+  // With 'different' the machine at the local address proves to be somebody else: nothing is sent. With 'absent' it proves
+  // nothing, and the relay carries the message to the verified pairing of that name, whatever the directory answers.
+  it.each(['absent', 'different'])('sends to the verified pairing only, after a local fingerprint is %s', async kind => {
     const directory = path.join(stateDir, 'threadline');
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, 'known-agents.json'), JSON.stringify({
@@ -277,17 +279,21 @@ describe('ordinary Threadline messages through the operation gate', () => {
     const health = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
       JSON.stringify(kind === 'absent' ? {} : { fingerprint: stranger }), { status: 200 },
     ));
-    const send = vi.fn();
+    const send = vi.fn((_to: string, _message: string, threadId?: string, messageId?: string) => ({ messageId: messageId ?? 'relay-message', threadId: threadId ?? 'relay-thread' }));
     const resolveAgent = vi.fn(async () => stranger);
-    routeContext.threadlineRelayClient = { connectionState: 'connected', resolveAgent,
-      sendAuto: send, sendAutoWithThread: send, sendOrdinaryToPinned: send } as never;
+    routeContext.threadlineRelayClient = { connectionState: 'connected', resolveAgent, sendAuto: send, sendAutoWithThread: send,
+      sendOrdinaryToPinned: send, awaitRelayAck: async () => null, banSuspected: false, noteUnconfirmedSettled() {} } as never;
     const result = await request(app).post('/threadline/relay-send').auth(AUTH, { type: 'bearer' })
-      .send({ targetAgent: 'Scout', message: 'hello' }).expect(409);
-    expect(result.body.error).toBe('threadline-recipient-changed');
+      .send({ targetAgent: 'Scout', message: 'hello' }).expect(kind === 'absent' ? 200 : 409);
     expect(health).toHaveBeenCalledTimes(1);
-    if (kind === 'absent') expect(resolveAgent).toHaveBeenCalledWith('Scout');
-    else expect(resolveAgent).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
+    if (kind === 'absent') {
+      expect(resolveAgent).toHaveBeenCalledWith('Scout'); // asked only to note the mismatch
+      expect(send.mock.calls.map(call => call.slice(0, 2))).toEqual([[fp, 'hello']]);
+    } else {
+      expect(result.body.error).toBe('threadline-recipient-changed');
+      expect(resolveAgent).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    }
   });
 
   it('leaves an unknown fingerprint subject to the ordinary approval decision', async () => {

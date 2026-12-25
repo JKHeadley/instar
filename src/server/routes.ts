@@ -51330,8 +51330,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // telegramBridge.mirrorOutbound, which already stores the resolved fingerprint
     // as `remoteAgent` and the raw target as `remoteAgentName`.
     // The fingerprint this send addressed: a fingerprint given directly, or an owner-curated
-    // nickname (`nicknames.json`, or a standby's forwarded nickname result). Never a directory
-    // or trust-profile name lookup (memory-privacy-agent-places §2).
+    // nickname (`nicknames.json`, or a standby's forwarded nickname result), or the one agent of
+    // that name whose pairing was verified on this machine. Never a directory lookup or the name
+    // of an unverified profile (memory-privacy-agent-places §2).
     // Read lazily: the nickname is resolved further down this handler.
     const addressedFpNow = (): string | null => (looksLikeFingerprint ? targetAgent.toLowerCase() : (nicknameResolvedFp ? nicknameResolvedFp.toLowerCase() : null));
     const captureOrigin = async (
@@ -51340,7 +51341,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       displayName?: string,
     ): Promise<void> => {
       // Memory privacy (memory-privacy-agent-places §2): a send that addressed a fingerprint,
-      // or an owner-curated nickname, owns its thread for that peer. Write-once; a thread
+      // an owner-curated nickname or a verified pairing's name, owns its thread for that peer. Write-once; a thread
       // addressed any other way stays unowned.
       const addressedFp = addressedFpNow();
       if (ctx.threadResumeMap) {
@@ -51407,7 +51408,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Without this, "Dawn:abcd" would skip nickname lookup entirely and
         // the documented disambiguation path would be a dead end.
         const lookupName = fpPrefixParse ? fpPrefixParse.name : targetAgent;
-        const lookup = nicknameStore.resolveByName(lookupName);
+        // No nickname: the name of an agent whose pairing was verified on this machine counts the same.
+        const lookup = nicknameStore.resolveByName(lookupName)
+          ?? ctx.unifiedTrust?.trustManager?.resolveVerifiedPeerByName(lookupName) ?? null;
         if (lookup && 'ambiguous' in lookup) {
           if (fpPrefixParse) {
             const matched = lookup.candidates.filter(c =>
@@ -51440,7 +51443,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               .join(', ');
             res.status(409).json({
               success: false,
-              error: `Ambiguous nickname "${targetAgent}" — multiple fingerprints share this name in nicknames.json: ${hints}. Send by fingerprint or use "name:fpPrefix" syntax.`,
+              error: `Ambiguous nickname "${targetAgent}" — multiple fingerprints share this name in nicknames.json or among verified pairings: ${hints}. Send by fingerprint or use "name:fpPrefix" syntax.`,
             });
             return;
           }
