@@ -217,6 +217,8 @@ export interface SubscriptionAccount {
    * rather than a re-auth event.
    */
   lastRefreshAt?: string;
+  /** Local expiry (epoch ms) for which a 429 renewal was already attempted. */
+  last429RefreshExpiry?: number;
   /**
    * The credential currently found in this account's labelled slot proved to
    * belong to another pool account. This is first-class operational state:
@@ -628,6 +630,8 @@ export interface UpdateAccountInput {
   lastQuota?: AccountQuotaSnapshot | null;
   lastUsedAt?: string;
   lastRefreshAt?: string;
+  /** Local expiry (epoch ms) for which a 429 renewal was already attempted. */
+  last429RefreshExpiry?: number;
   identityDrifted?: boolean;
   identityDrift?: SubscriptionAccount['identityDrift'] | null;
   /** Device-limit tripwire fields (internal writers only; the PATCH route never forwards them).
@@ -1202,6 +1206,9 @@ export class SubscriptionPool {
     }
     if (patch.lastRefreshAt !== undefined) {
       acct.lastRefreshAt = patch.lastRefreshAt;
+    }
+    if (patch.last429RefreshExpiry !== undefined) {
+      acct.last429RefreshExpiry = patch.last429RefreshExpiry;
     }
     if (patch.identityDrifted !== undefined) {
       acct.identityDrifted = patch.identityDrifted;

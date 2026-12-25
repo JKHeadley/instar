@@ -6,10 +6,11 @@
  * and the deterministic branch of the default token resolver.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { defaultCredentialStore } from '../../src/core/OAuthRefresher.js';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
@@ -257,6 +258,106 @@ describe('QuotaPoller', () => {
       accountId: 'claude-1',
       outcome: { kind: 'observation-absence', causeClass: 'credential-absent-or-unreadable' },
     }]);
+  });
+
+  describe('429 on the first usage read', () => {
+    const now = 2_000_000;
+    const expired = now - 100;
+    const renewed = { ok: true, accessToken: 'fixture-new', expiresAt: now + 100, rotated: true } as const;
+    const config = () => ({ stateDir: dir, machineId: 'm_local' });
+    const stored = (expiresAt?: number) => JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat-fixture', expiresAt } });
+
+    beforeEach(() => {
+      pool = new SubscriptionPool(config());
+      pool.addFixture({ ...ACCT, status: 'active' });
+      vi.spyOn(defaultCredentialStore as Required<typeof defaultCredentialStore>, 'readAsync').mockResolvedValue(stored(expired));
+    });
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('saves the attempt before renewing, using the same credential read, then reads usage once more', async () => {
+      const fetchImpl = vi.fn(okFetch(LIVE_USAGE_BODY)).mockImplementationOnce(statusFetch(429));
+      const refresher = vi.fn(async () => {
+        expect(new SubscriptionPool(config()).get(ACCT.id)?.last429RefreshExpiry).toBe(expired);
+        return renewed;
+      });
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl, refresher });
+      expect((await poller.pollAccount(pool.get(ACCT.id)!))?.sevenDay?.utilizationPct).toBe(71);
+      expect(defaultCredentialStore.readAsync).toHaveBeenCalledTimes(1);
+      expect(refresher).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves another 429 unavailable, including after restart, until a new expiry', async () => {
+      const fetchImpl = vi.fn(statusFetch(429));
+      const refresher = vi.fn(async () => renewed);
+      const start = () => new QuotaPoller({ pool, now: () => now, fetchImpl, refresher });
+      const first = start();
+      expect(await first.pollAccount(pool.get(ACCT.id)!)).toBeNull();
+      expect(first.loginCheck(ACCT.id)).toBe('unavailable');
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      pool = new SubscriptionPool(config());
+      const restarted = start();
+      expect(await restarted.pollAccount(pool.get(ACCT.id)!)).toBeNull();
+      expect(refresher).toHaveBeenCalledTimes(1);
+      vi.mocked(defaultCredentialStore.readAsync!).mockResolvedValue(stored(expired + 1));
+      await restarted.pollAccount(pool.get(ACCT.id)!);
+      expect(refresher).toHaveBeenCalledTimes(2);
+      // An older read arriving late must not reopen either expiry.
+      vi.mocked(defaultCredentialStore.readAsync!).mockResolvedValue(stored(expired));
+      await restarted.pollAccount(pool.get(ACCT.id)!);
+      expect(refresher).toHaveBeenCalledTimes(2);
+      expect(pool.get(ACCT.id)?.last429RefreshExpiry).toBe(expired + 1);
+    });
+
+    it('admits only one exchange for concurrent reads of the same account', async () => {
+      const refresher = vi.fn(async () => renewed);
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl: statusFetch(429), refresher });
+      const account = pool.get(ACCT.id)!;
+      await Promise.all([poller.pollAccount(account), poller.pollAccount(account)]);
+      expect(refresher).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([undefined, 0, -1, now, now + 1])('leaves a 429 alone without a proven past expiry (%s)', async expiry => {
+      vi.mocked(defaultCredentialStore.readAsync!).mockResolvedValue(stored(expiry));
+      const refresher = vi.fn(async () => renewed);
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl: statusFetch(429), refresher });
+      expect(await poller.pollAccount(pool.get(ACCT.id)!)).toBeNull();
+      expect(refresher).not.toHaveBeenCalled();
+      expect(poller.loginCheck(ACCT.id)).toBe('unavailable');
+    });
+
+    it('does not renew if the attempt cannot be saved', async () => {
+      const refresher = vi.fn(async () => renewed);
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl: statusFetch(429), refresher });
+      const save = vi.spyOn(pool, 'update').mockImplementationOnce(() => { throw new Error('disk full'); });
+      expect(await poller.pollAccount(pool.get(ACCT.id)!)).toBeNull();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(refresher).not.toHaveBeenCalled();
+      expect(pool.get(ACCT.id)?.last429RefreshExpiry).toBeUndefined();
+    });
+
+    it.each([
+      { ok: false, reason: 'exchange-failed', status: 400 },
+      { ok: false, reason: 'exchange-failed', status: 401 },
+      { ok: false, reason: 'no-refresh-token' },
+    ] as const)('asks for a new sign-in when the renewal is really refused (%o)', async refused => {
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl: statusFetch(429), refresher: async () => refused });
+      await poller.pollAccount(pool.get(ACCT.id)!);
+      expect(pool.get(ACCT.id)?.status).toBe('needs-reauth');
+    });
+
+    it.each([
+      { ok: false, reason: 'exchange-failed', status: 429 },
+      { ok: false, reason: 'exchange-failed', status: 503 },
+      { ok: false, reason: 'exchange-failed' },
+    ] as const)('keeps the account in use when the renewal itself is throttled or unreachable (%o)', async failed => {
+      const refresher = vi.fn(async () => failed);
+      const poller = new QuotaPoller({ pool, now: () => now, fetchImpl: statusFetch(429), refresher });
+      expect(await poller.pollAccount(pool.get(ACCT.id)!)).toBeNull();
+      expect(refresher).toHaveBeenCalledTimes(1);
+      expect(pool.get(ACCT.id)?.status).toBe('active');
+      expect(poller.loginCheck(ACCT.id)).toBe('unavailable');
+    });
   });
 
   it('pollAccount flags needs-reauth on a 401 when the refresh token is dead', async () => {

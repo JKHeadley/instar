@@ -1346,6 +1346,10 @@ const codexCliHeadlessBuilder: HeadlessBuilder = (options) => {
     // control: if a host/policy removes this grant, commands inside the worker
     // see it set rather than having to infer sandbox denial from curl's 000.
     argv.push('-c', 'sandbox_workspace_write.network_access=true');
+    // Codex 0.180.0 turned automatic approval review ON for workspace-write runs: a job could ask to
+    // leave the sandbox and be let out with nobody there. `never` was `codex exec`'s behaviour before.
+    // Set as config: `codex exec` has no --ask-for-approval flag.
+    argv.push('-c', 'approval_policy="never"');
   }
   // Run instar's own safety hooks without a persisted-trust requirement (same
   // rationale as the interactive builder; capability-gated for codex <0.133).

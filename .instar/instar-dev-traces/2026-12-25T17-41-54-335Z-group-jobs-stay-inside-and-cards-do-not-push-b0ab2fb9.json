@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-jobs-stay-inside-and-cards-do-not-push",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:41:54.335Z",
+  "artifactPath": "upgrades/side-effects/group-jobs-stay-inside-and-cards-do-not-push.md",
+  "artifactSha256": "b0db248f6c330bd0209713bd5775acd07df68b77fb77bdf627c2e76d97da612f",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "src/core/QuotaPoller.ts",
+    "src/core/SubscriptionPool.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/frameworkSessionLaunch.test.ts",
+    "tests/unit/job-launch-golden.test.ts",
+    "tests/unit/quota-poller.test.ts",
+    "tests/unit/supervisor-tmux-probe-unknown.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/jobs-stay-inside-and-cards-do-not-push.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-jobs-stay-inside-and-cards-do-not-push.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97d606ebe94e18196a33a9f379e4f27881433424bf291929e4c805b321c29261",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T17:41:55.334Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or timer is added. An expired login is renewed at most once per expiry; the mark is saved before the attempt."
+  }
+}
