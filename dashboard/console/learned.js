@@ -363,7 +363,8 @@ function correctionsBlocks(corrections, deps) {
     const older = el('button', { class: 'link-btn', type: 'button', text: 'Show older corrections', 'data-older': '1' });
     older.addEventListener('click', async () => {
       older.disabled = true; status.textContent = 'Loading…';
-      olderPages = [...olderPages, await deps.get(correctionsUrl(corrections.nextBefore, PAGE))];
+      // A new answer takes the place of a failed one, which would hide every page after it.
+      olderPages = [...olderPages.filter((p) => p && p.ok), await deps.get(correctionsUrl(corrections.nextBefore, PAGE))];
       deps.refresh();
     });
     body.append(older, status);

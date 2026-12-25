@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-pages-show-the-answer-asked-for-and-first-replies-are-not-held",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T22:15:41.360Z",
+  "artifactPath": "upgrades/side-effects/group-pages-show-the-answer-asked-for-and-first-replies-are-not-held.md",
+  "artifactSha256": "8ad4ef42ae7558ccb477218efb41df63b994e909cf42004566979aaca78a77b1",
+  "coveredFiles": [
+    "dashboard/console/development.js",
+    "dashboard/console/inside.js",
+    "dashboard/console/learned.js",
+    "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "tests/unit/console-corrections-retry.test.ts",
+    "tests/unit/console-lookup-order.test.ts",
+    "tests/unit/console-pace-window.test.ts",
+    "tests/unit/telegram-origin/egress-capacity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/pages-show-the-answer-asked-for-and-first-replies-are-not-held.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pages-show-the-answer-asked-for-and-first-replies-are-not-held.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7821cd2888bd25bc539c17f39992acb1c214c8010fc29b55d66766bbf3cad128",
+    "excludedPaths": [],
+    "withheldPathCount": 12,
+    "checkedAt": "2026-12-25T22:15:42.211Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

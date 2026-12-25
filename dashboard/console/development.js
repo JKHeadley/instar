@@ -23,6 +23,7 @@ const PROBE_FRESH_MS = 5 * 60000;
 // The open fold, a link's section still to scroll to, the Pace controls and any limits the operator typed, kept across refreshes (F9: a poll never rebuilds typed input).
 const view = { open: null, scrollTo: null, days: 14, person: 'team', metric: 'merges', day: null, envelope: { readiness: null, triage: null } };
 let last = null;
+let paceRun = 0; // moves with every newer Pace choice or answer; an older read never writes the figures
 let probe = null; // { at, promise } — the maintainer-mode reads, once per page load
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
@@ -98,23 +99,28 @@ export async function renderDevelopment(main, ctx) {
     const want = foldFromHash(location.hash);
     if (want) { view.open = want; view.scrollTo = want; }
   }
+  const run = paceRun;
   const [watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace, helper] = await Promise.all([
     read('/green-pr-automerge'), read('/local-verify'), read('/release-readiness'),
     read('/feedback-factory/readiness-authorities/proposal'), read('/feedback-factory/triage/summary'), read('/feedback-factory/triage/authority/proposal'),
     read('/feedback-factory/execute/status'), read('/feedback-factory/triage/queue'), read('/feedback-factory/drain/status'), read('/feedback-factory/consumer/promotion/proposal'),
-    read(`/throughput/series?days=${view.days}`, 15000),
+    readPace(view.days),
     // Borrowed-machine helper role (docs/specs/local-verify-borrowed-unit-slices.md, G): 404 while off, so no card.
     read('/local-verify/helper-status'),
   ]);
-  last = { res: { watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace, helper }, main, ctx };
+  if (!main.isConnected) return;
+  // A choice made or an answer shown since this read began is newer and stays. Otherwise this answer is the newest.
+  const newer = last && run !== paceRun;
+  if (!newer) paceRun += 1;
+  last = { res: { watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace: newer ? last.res.pace : pace, helper }, main, ctx };
   paint();
 }
 
 function paint() {
   const { res, main, ctx } = last;
   const now = Date.now();
-  const pace = buildPace(res.pace, { days: view.days, person: view.person }, now);
-  const shipping = buildShipping({ watcher: res.watcher, verify: res.verify, release: res.release }, now, { repo: pace.repo || null });
+  const pace = paceModel(res.pace, now);
+  const shipping = buildShipping({ watcher: res.watcher, verify: res.verify, release: res.release }, now, { repo: (res.pace.ok && res.pace.data && res.pace.data.repo) || null });
   const feedback = buildFeedback({ readiness: res.readiness, triageSummary: res.triageSummary, triageProposal: res.triageProposal, execute: res.execute, queue: res.queue, drain: res.drain, consumerPromotion: res.consumerPromotion }, now);
   const h = developmentHeadline({ shipping, feedback, pace });
   const refresh = () => renderDevelopment(main, ctx);
@@ -619,9 +625,25 @@ function collapsible(id, title, body) {
 }
 
 // ── Pace ─────────────────────────────────────────────────────────────────────
+/** The answer keeps the window it was asked for, so its figures are never shown under another one. */
+async function readPace(days) { return { ...(await read(`/throughput/series?days=${days}`, 15000)), days }; }
+
+function paceModel(res, now) {
+  const pace = buildPace(res, { days: view.days, person: view.person }, now);
+  if (res.days === view.days) return pace;
+  return { ...pace, state: 'loading', reason: `Reading the last ${view.days} days…`, fix: null, line: `Pace: reading the last ${view.days} days…` };
+}
+
 async function changePace(patch) {
   Object.assign(view, patch);
-  if (patch.days !== undefined) { last.res.pace = await read(`/throughput/series?days=${view.days}`, 15000); view.day = null; }
+  if (patch.days !== undefined) {
+    const run = ++paceRun;
+    view.day = null;
+    paint();
+    const answer = await readPace(patch.days);
+    if (run !== paceRun || !last.main.isConnected) return;
+    last.res.pace = answer;
+  }
   paint();
 }
 
@@ -632,6 +654,7 @@ function paceBody(p) {
   const controls = el('div', { class: 'page-controls' },
     chips(p.windows.map((d) => ({ key: d, label: `${d} days` })), p.window, 'days', 'Window'),
     chips(p.people, p.person, 'person', 'Person'));
+  if (p.state === 'loading') return [controls, el('p', { class: 'card-line', role: 'status', text: p.reason })];
   if (p.state !== 'ok') return [controls, cantTell(p.reason), p.fix ? note(p.fix) : null];
   const main = p.numbers.filter((n) => !n.more);
   const more = p.numbers.filter((n) => n.more);

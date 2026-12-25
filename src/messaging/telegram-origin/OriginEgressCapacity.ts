@@ -72,13 +72,15 @@ export class OriginEgressCapacity implements OriginCapacityAuthority {
     /** lease-freshness-lapse-retry — the coordinator's one-snapshot verdict and renewal gap. When present it is
      * the lease read (permission and reason from the same sample); `ownsLease()` is read only without it. */
     leaseFreshness?: () => LeaseFreshness | null }) {
-    this.#readyAt = this.#now() + (this.options.quietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
+    this.#readyAt = this.#steadyNow() + (this.options.quietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
   }
   #now(): number { return this.options.now?.() ?? Date.now(); }
+  /** For the quiet interval only: a length of time, so a wall clock set back must not lengthen it. */
+  #steadyNow(): number { return this.options.now?.() ?? performance.now(); }
   /** The first failing liveness check, in the order `#live()` always used; null when live. */
   #liveCause(accountId: string): { cause: OriginCapacityRefusalCause; leaseFreshness: LeaseFreshness | null } | null {
     if (this.#closed) return { cause: 'owner-closed', leaseFreshness: null };
-    if (this.#now() < this.#readyAt) return { cause: 'owner-not-ready', leaseFreshness: null };
+    if (this.#steadyNow() < this.#readyAt) return { cause: 'owner-not-ready', leaseFreshness: null };
     let freshness: LeaseFreshness | null = null, held: boolean;
     try {
       freshness = this.options.leaseFreshness?.() ?? null;
