@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-no-made-up-duration-for-a-check",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:23:14.261Z",
+  "artifactPath": "upgrades/side-effects/group-no-made-up-duration-for-a-check.md",
+  "artifactSha256": "3f3560c6c555ff4d72299801d5a7b20108d491dbbec57a1bc04a4af49ca6aab9",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "tests/unit/console-development.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording of one dashboard page, no route and no stored data; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/no-made-up-duration-for-a-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-made-up-duration-for-a-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9f8c95266f63bbc4cfc8eae8601559f3f8a6248697b3eea5f1fe7a66004dbf52",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T20:23:14.653Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
