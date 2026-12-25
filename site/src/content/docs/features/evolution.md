@@ -50,6 +50,37 @@ curl localhost:4040/evolution/actions
 curl localhost:4040/evolution/actions/overdue
 ```
 
+### Fast-track lane (session start)
+
+The 4-hourly `evolution-overdue-check` job keeps one dashboard row with the number of overdue items. It names none of them and closes none of them; that is left to the agent's own sessions.
+
+The fast-track lane is the in-session half. The session-start hook reads it and prints the slipped work before any other work begins.
+
+```bash
+curl localhost:4040/evolution/session-brief
+```
+
+Two populations share the lane:
+
+- **Overdue** — any pending or in-progress action whose `dueBy` has passed. It needs no tag, but without one it appears only in the first 7 days after its deadline, so a long backlog does not open every session. A critical one, or one with the `fast-track` tag, appears until it is closed.
+- **In-window** — opt-in. Create the action with the `fast-track` tag and it surfaces *before* the deadline too.
+
+Put the reason it cannot wait in `source.context` and the nag will say it:
+
+```bash
+curl -X POST localhost:4040/evolution/actions \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Flip the shadow gate","description":"Soak window closed.",
+       "priority":"critical","dueBy":"2026-10-05T00:00:00.000Z","tags":["fast-track"],
+       "source":{"context":"the gate is observation-only in production"}}'
+```
+
+The brief also reports **deadline follow-through** — how many completed, dated actions actually met their deadline. It is `null` until something dated completes, rather than a 0% or 100% computed from an empty denominator. A rate that sits at 100% over many items usually means deadlines are being set to be trivially met, not that the lane is working.
+
+The answer carries at most 20 rows, with whole counts, and a reason is cut after 200 characters and then ends in "…". `GET /evolution/actions/overdue` lists every overdue action.
+
+The brief is silent when the lane is empty. A block that prints "all clear" every session teaches you to skip it.
+
 ## Serendipity Integration
 
 The [Serendipity Protocol](/features/serendipity/) feeds directly into evolution. When sub-agents capture findings during focused tasks, the `/triage-findings` skill reviews them and promotes actionable ones to evolution proposals. This means every task — even a narrow sub-agent task — can contribute to the agent's growth.

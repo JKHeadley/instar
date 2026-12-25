@@ -28,6 +28,8 @@ import type {
   GapCategory,
   ActionItem,
   ActionArchiveEntry,
+  FastTrackItem,
+  EvolutionSessionBrief,
   EvolutionManagerConfig,
 } from './types.js';
 import type { TrustElevationTracker } from './TrustElevationTracker.js';
@@ -1626,6 +1628,157 @@ export class EvolutionManager {
       (a.status === 'pending' || a.status === 'in_progress') &&
       a.dueBy && new Date(a.dueBy) < now
     );
+  }
+
+  /**
+   * Tag that opts an action into pre-deadline surfacing.
+   *
+   * Set at creation (`POST /evolution/actions` accepts `tags`). An action does
+   * NOT need it to be surfaced once overdue — see getFastTrackItems.
+   */
+  static readonly FAST_TRACK_TAG = 'fast-track';
+
+  /** How many lane rows the rendered brief prints before summarising the rest. */
+  private static readonly BRIEF_LINE_CAP = 5;
+
+  /** How many lane rows the brief carries. The counts stay whole. */
+  private static readonly BRIEF_ITEM_CAP = 20;
+
+  /**
+   * How long an overdue row stays in the lane when it is neither marked nor critical. An agent with a long backlog
+   * would otherwise open every session with the same old rows, and nobody reads that twice.
+   */
+  private static readonly UNMARKED_OVERDUE_MS = 7 * 24 * 3_600_000;
+
+  /** The reason is free text; a row in the brief stays one readable line. A cut one ends in "…". */
+  private static readonly BLOCKING_MAX_CHARS = 200;
+
+  /**
+   * The evolution fast-track lane, overdue rows first.
+   *
+   * The 4-hourly `evolution-overdue-check` job keeps one dashboard row with the
+   * COUNT of overdue items and leaves the items to the agent's sessions. This lane
+   * names them to a session. It also shows a marked item before it slips, and
+   * whether past deadlines were met.
+   *
+   * Ordering is deliberate: most-overdue first (the thing that has been ignored
+   * longest leads), then soonest in-window deadline.
+   */
+  getFastTrackItems(): FastTrackItem[] {
+    const actions = this.loadActions().actions;
+    const nowMs = Date.parse(this.now());
+    const rows: FastTrackItem[] = [];
+
+    for (const action of actions) {
+      if (action.status !== 'pending' && action.status !== 'in_progress') continue;
+      if (!action.dueBy) continue;
+      const dueMs = Date.parse(action.dueBy);
+      if (Number.isNaN(dueMs)) continue;
+
+      const marked = (action.tags ?? []).includes(EvolutionManager.FAST_TRACK_TAG);
+      const overdue = dueMs < nowMs;
+      // A marked row is surfaced before its deadline and until it is closed, a critical
+      // one from its deadline until it is closed, any other in the first days after it.
+      if (!marked && !overdue) continue;
+      if (!marked && action.priority !== 'critical' && nowMs - dueMs > EvolutionManager.UNMARKED_OVERDUE_MS) continue;
+
+      const reason = action.source?.context;
+      const max = EvolutionManager.BLOCKING_MAX_CHARS;
+      const base = {
+        id: action.id,
+        title: action.title,
+        priority: action.priority,
+        status: action.status,
+        dueBy: action.dueBy,
+        marked,
+        ...(reason ? { blocking: reason.length > max ? `${reason.slice(0, max)}…` : reason } : {}),
+      };
+      // Both directions round toward urgency: overdue floors ("at LEAST this
+      // long ignored"), remaining ceils ("at MOST this long left"). Flooring
+      // the remainder would render a deadline 5h out as "due in 4h".
+      rows.push(overdue
+        ? { ...base, state: 'overdue', hoursOverdue: Math.floor((nowMs - dueMs) / 3_600_000) }
+        : { ...base, state: 'in-window', hoursRemaining: Math.ceil((dueMs - nowMs) / 3_600_000) });
+    }
+
+    return rows.sort((a, b) => {
+      if (a.state !== b.state) return a.state === 'overdue' ? -1 : 1;
+      if (a.state === 'overdue') return (b.hoursOverdue ?? 0) - (a.hoursOverdue ?? 0);
+      return Date.parse(a.dueBy) - Date.parse(b.dueBy);
+    });
+  }
+
+  /**
+   * Deadline follow-through over completed, dated actions.
+   *
+   * Returns null rather than a rate when nothing dated has completed yet: a 0%
+   * or 100% computed from an empty denominator reads as a verdict when it is
+   * really an absence of evidence.
+   */
+  private getDeadlineFollowThrough(): { met: number; total: number; rate: number } | null {
+    let met = 0;
+    let total = 0;
+    for (const action of this.loadActions().actions) {
+      if (action.status !== 'completed') continue;
+      if (!action.dueBy || !action.completedAt) continue;
+      const due = Date.parse(action.dueBy);
+      const done = Date.parse(action.completedAt);
+      if (Number.isNaN(due) || Number.isNaN(done)) continue;
+      total += 1;
+      if (done <= due) met += 1;
+    }
+    if (total === 0) return null;
+    return { met, total, rate: Math.round((met / total) * 100) / 100 };
+  }
+
+  /**
+   * What the session-start hook reads.
+   *
+   * `lines` is rendered here, not in bash, so every hook copy surfaces the same
+   * text. It is empty when the lane is empty — a forcing function that prints
+   * "all clear" every session teaches the reader to skip the block.
+   */
+  getSessionBrief(): EvolutionSessionBrief {
+    const items = this.getFastTrackItems();
+    const overdue = items.filter(i => i.state === 'overdue');
+    const inWindow = items.filter(i => i.state === 'in-window');
+    const datedPendingCount = this.loadActions().actions.filter(a =>
+      (a.status === 'pending' || a.status === 'in_progress') && !!a.dueBy).length;
+    const onTimeRate = this.getDeadlineFollowThrough();
+
+    const lines: string[] = [];
+    if (items.length > 0) {
+      const head = [
+        overdue.length > 0 ? `${overdue.length} OVERDUE` : null,
+        inWindow.length > 0 ? `${inWindow.length} in-window` : null,
+      ].filter(Boolean).join(', ');
+      lines.push(`${overdue.length > 0 ? '🔴' : '🟡'} EVOLUTION FAST-TRACK: ${head}`);
+
+      for (const item of items.slice(0, EvolutionManager.BRIEF_LINE_CAP)) {
+        const when = item.state === 'overdue'
+          ? `OVERDUE ${item.hoursOverdue}h`
+          : `due in ${item.hoursRemaining}h`;
+        const why = item.blocking ? ` — blocking: ${item.blocking}` : '';
+        lines.push(`  [${when}] ${item.id} ${item.title}${why}`);
+      }
+      const hidden = items.length - EvolutionManager.BRIEF_LINE_CAP;
+      if (hidden > 0) lines.push(`  ... +${hidden} more — GET /evolution/actions/overdue lists every overdue one`);
+
+      lines.push('  → resolve: PATCH /evolution/actions/<id> {"status":"completed","resolution":"..."}');
+      lines.push('    or cancel it with a reason. Left open, it comes back next session: a critical or fast-track one until closed, any other for 7 days.');
+      if (onTimeRate) {
+        lines.push(`  deadline follow-through so far: ${onTimeRate.met}/${onTimeRate.total} (${Math.round(onTimeRate.rate * 100)}%)`);
+      }
+    }
+
+    return {
+      overdueCount: overdue.length,
+      inWindowCount: inWindow.length,
+      datedPendingCount,
+      items: items.slice(0, EvolutionManager.BRIEF_ITEM_CAP),
+      onTimeRate,
+      lines,
+    };
   }
 
   getActionStats(): ActionState['stats'] {

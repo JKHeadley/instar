@@ -22781,6 +22781,36 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
   fi
 fi
 
+# EVOLUTION FAST-TRACK: names slipped action items to the session that can finish them.
+# The 4-hourly evolution-overdue-check job only keeps a count on the dashboard. An
+# overdue item appears for 7 days after its deadline, a critical one until it is closed,
+# one tagged 'fast-track' before its deadline too. The text is rendered on the server, so
+# every copy of this script prints the same. Nothing is printed when the list is empty,
+# the server does not answer or the answer cannot be read.
+if [ -f "$INSTAR_DIR/config.json" ]; then
+  PORT=\${PORT:-\$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "$INSTAR_DIR/config.json" | head -1 | grep -oE '[0-9]+' | head -1)}
+  TOKEN="\${INSTAR_AUTH_TOKEN:-\$(grep -o '"authToken":"[^"]*"' "$INSTAR_DIR/config.json" | head -1 | sed 's/"authToken":"//;s/"\$//')}"
+  if [ -n "\$PORT" ] && [ -n "\$TOKEN" ]; then
+    FAST_TRACK_BRIEF=\$(ir_curl "" "Authorization: Bearer \$TOKEN" -- -sf --max-time 5 "http://localhost:\${PORT}/evolution/session-brief" 2>/dev/null)
+    if [ -n "\$FAST_TRACK_BRIEF" ]; then
+      python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    lines = d.get('lines') or []
+    if isinstance(lines, list) and lines:
+        print('')
+        for line in lines[:12]:
+            if isinstance(line, str):
+                print(line.replace(chr(10), ' ').replace(chr(13), ' '))
+        print('')
+except Exception:
+    pass
+" <<< "\$FAST_TRACK_BRIEF" 2>/dev/null
+    fi
+  fi
+fi
+
 # ORG-INTENT injection — Phase 2 of the ORG-INTENT runtime project.
 # Fetches the parsed three-rule contract (constraints / goals / values /
 # tradeoff hierarchy) from /intent/org/session-context and injects it at

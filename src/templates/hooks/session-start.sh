@@ -277,6 +277,30 @@ except Exception:
 " <<< "$ACTIVE_COMMITMENTS" 2>/dev/null
 fi
 
+# EVOLUTION FAST-TRACK: names slipped action items to the session that can finish them.
+# The 4-hourly evolution-overdue-check job only keeps a count on the dashboard. An
+# overdue item appears for 7 days after its deadline, a critical one until it is closed,
+# one tagged `fast-track` before its deadline too. The text is rendered on the server, so
+# every copy of this script prints the same. Nothing is printed when the list is empty,
+# the server does not answer or the answer cannot be read.
+FAST_TRACK_BRIEF=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- \
+  -s --max-time 5 "http://localhost:${PORT}/evolution/session-brief" 2>/dev/null)
+if [ -n "$FAST_TRACK_BRIEF" ]; then
+  python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    lines = d.get('lines') or []
+    if isinstance(lines, list) and lines:
+        for line in lines[:12]:
+            if isinstance(line, str):
+                print(line.replace(chr(10), ' ').replace(chr(13), ' '))
+        print()
+except Exception:
+    pass
+" <<< "$FAST_TRACK_BRIEF" 2>/dev/null
+fi
+
 # Soul.md fallback injection — until the Being layer is in the self-knowledge tree,
 # inject Personality Seed + Core Values at session start for identity grounding.
 if [ -f "$INSTAR_DIR/soul.md" ]; then

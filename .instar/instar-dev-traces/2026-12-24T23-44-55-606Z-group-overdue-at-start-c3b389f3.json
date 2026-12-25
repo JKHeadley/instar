@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-overdue-at-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:44:55.606Z",
+  "artifactPath": "upgrades/side-effects/group-overdue-at-start.md",
+  "artifactSha256": "dde3bc62dce090704abc8c8eb65b4b31dd021880a72ed3681314d3cf71f7cf5b",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "site/src/content/docs/features/evolution.md",
+    "site/src/content/docs/reference/api.md",
+    "src/core/EvolutionManager.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/types.ts",
+    "src/server/routes.ts",
+    "src/templates/hooks/session-start.sh",
+    "tests/e2e/evolution-session-brief-alive.test.ts",
+    "tests/integration/evolution-session-brief-route.test.ts",
+    "tests/unit/evolution-fast-track-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read-only page and one block in the session-start text; it closes nothing and stops nothing; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/overdue-at-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-overdue-at-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "580a416e01b4b347a23067ef4aa17d33e4ef93fb2e08298d9b74146c9d3795cd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:44:56.126Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "a read once at a session start, no loop, timer or retry"
+  }
+}
