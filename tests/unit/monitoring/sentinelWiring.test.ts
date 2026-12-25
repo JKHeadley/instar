@@ -13,6 +13,7 @@
  * Spec: docs/specs/silently-stopped-trio.md
  */
 
+import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
   makeAttentionPoster,
@@ -106,6 +107,19 @@ describe('buildSocketDisconnectDeps — wiring integrity', () => {
     expect(deps.getRecentOutput('agent-1')).toBe('');
     expect(captureCalls.length).toBe(1);
     expect(captureCalls[0].tmuxSession).toBe('agent-1');
+  });
+
+  it('hands the tick the read that does not block, and the server supplies it', async () => {
+    const calls: Call[] = [];
+    const captureOutputAsync = async (tmuxSession: string, lines?: number) => { calls.push({ tmuxSession, lines }); return 'frame'; };
+    const deps = buildSocketDisconnectDeps({ sessions: { ...makeSurface(), captureOutputAsync }, escalate: async () => {} });
+    expect(await deps.getRecentOutputAsync!('agent-1')).toBe('frame');
+    expect(calls).toEqual([{ tmuxSession: 'agent-1', lines: 40 }]);
+    expect(buildSocketDisconnectDeps({ sessions: makeSurface(), escalate: async () => {} }).getRecentOutputAsync).toBeUndefined();
+
+    const server = fs.readFileSync(new URL('../../../src/commands/server.ts', import.meta.url), 'utf-8');
+    const wired = server.slice(server.indexOf('new SocketDisconnectSentinel('));
+    expect(wired.slice(0, wired.indexOf('socketCfg,'))).toContain('sessionManager.captureOutputAsync(');
   });
 
   it('resumeFn returns false when the session is not alive (no key sent)', async () => {

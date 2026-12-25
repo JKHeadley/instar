@@ -7,7 +7,7 @@
  * Spec: docs/specs/silently-stopped-trio.md
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   SocketDisconnectSentinel,
   detectSocketDisconnect,
@@ -199,6 +199,49 @@ describe('SocketDisconnectSentinel — self-driving scan loop', () => {
     sentinel.tick();
     expect(sentinel.isRecoveryActive('agent-1')).toBe(false);
     expect(sentinel.isRecoveryActive('agent-2')).toBe(true);
+  });
+
+  describe('with a read that does not block', () => {
+    const LOST = 'socket connection closed unexpectedly';
+    const flush = () => new Promise<void>((r) => setImmediate(r));
+    const make = (read: (name: string) => Promise<string | null>) => new SocketDisconnectSentinel({
+      ...makeDeps(),
+      getRecentOutput: () => { throw new Error('the tick must not block'); },
+      getRecentOutputAsync: read,
+      listSessionNames: () => ['agent-1', 'agent-2', 'agent-3', 'agent-4'],
+    });
+
+    it('one tick reads every session and reports only the one that lost its connection', async () => {
+      const seen: string[] = [];
+      const sentinel = make(async (name) => {
+        seen.push(name);
+        if (name === 'agent-1') throw new Error('tmux busy');
+        return name === 'agent-2' ? null : name === 'agent-3' ? LOST : 'all good';
+      });
+      sentinel.tick();
+      await flush();
+      expect(seen).toEqual(['agent-1', 'agent-2', 'agent-3', 'agent-4']);
+      expect(sentinel.listActive().map((s) => s.sessionName)).toEqual(['agent-3']);
+      sentinel.tick();
+      await flush();
+      expect(seen.filter((n) => n === 'agent-3')).toHaveLength(1);
+      expect(seen.filter((n) => n === 'agent-4')).toHaveLength(2);
+      sentinel.stop();
+    });
+
+    it('starts no second pass while one still reads, and nothing after stop', async () => {
+      let answer = (_: string) => {};
+      const read = vi.fn(() => new Promise<string>((r) => { answer = r; }));
+      const sentinel = make(read);
+      sentinel.tick();
+      sentinel.tick();
+      expect(read).toHaveBeenCalledTimes(1);
+      sentinel.stop();
+      answer(LOST);
+      await flush();
+      expect(sentinel.listActive()).toEqual([]);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('start() is a no-op when listSessionNames is not provided', () => {

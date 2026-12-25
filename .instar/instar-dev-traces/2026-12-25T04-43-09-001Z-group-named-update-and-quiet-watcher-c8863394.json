@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-named-update-and-quiet-watcher",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:43:09.001Z",
+  "artifactPath": "upgrades/side-effects/group-named-update-and-quiet-watcher.md",
+  "artifactSha256": "beb3d974e532f6abfee739b9532c8b72480b06e8110699de7baa1354ccaa9f7b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/update-to-a-named-release.md",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/monitoring/SocketDisconnectSentinel.ts",
+    "src/monitoring/sentinelWiring.ts",
+    "src/server/routes.ts",
+    "tests/integration/update-apply.test.ts",
+    "tests/unit/monitoring/SocketDisconnectSentinel.test.ts",
+    "tests/unit/monitoring/sentinelWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional field passed to an installer that exists, and one existing read handed to an existing watcher; nothing is stored and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/named-update-and-quiet-watcher.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-named-update-and-quiet-watcher.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7be4a5fe985f3e83a922d7b7095156698ad17d943ea07dceb0d2f9a34a7810dd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:43:09.493Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new repeats; one request makes at most one install, and the watcher keeps its round."
+  }
+}

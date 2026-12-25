@@ -48,6 +48,8 @@ export interface SocketDisconnectSentinelDeps {
   /** Peek at the session's most recent tmux output. Returns a string that
    * may be empty if the session has no recent output. */
   getRecentOutput: (sessionName: string) => string;
+  /** The same read without blocking the server, for the tick over every session. `null`: not readable now. */
+  getRecentOutputAsync?: (sessionName: string) => Promise<string | null>;
   /**
    * Optional: list the session names to scan on each tick. Required for the
    * self-driving `start()` loop; without it the sentinel is event-driven only
@@ -142,9 +144,28 @@ export class SocketDisconnectSentinel extends EventEmitter {
   tick(): void {
     this.lastTickAt = Date.now();
     if (!this.cfg.enabled) return;
+    const read = this.deps.getRecentOutputAsync;
+    if (read && this.pass) return; // the last pass still reads
     const names = this.deps.listSessionNames?.() ?? [];
-    for (const name of names) this.scanSession(name);
+    if (!read) {
+      for (const name of names) this.scanSession(name);
+      return;
+    }
+    const pass = {};
+    this.pass = pass;
+    void (async () => {
+      for (const name of names) {
+        if (this.states.has(name)) continue; // already handling
+        const output = await read(name).catch(() => null); // @silent-fallback-ok: an unreadable pane is read again at the next tick
+        if (this.pass !== pass) return; // stopped while reading
+        if (output !== null && detectSocketDisconnect(output)) this.report(name);
+      }
+      this.pass = null;
+    })();
   }
+
+  /** The pass that is reading panes now; `shutdown` drops it, so a late answer starts nothing. */
+  private pass: object | null = null;
 
   /** Called by the tick loop (or by an event trigger) for each tracked session. */
   scanSession(sessionName: string): void {
@@ -200,6 +221,7 @@ export class SocketDisconnectSentinel extends EventEmitter {
 
   /** Cancel all in-flight recovery (server shutdown). */
   shutdown(): void {
+    this.pass = null;
     for (const t of this.timers.values()) this.clearTimer(t);
     this.timers.clear();
     this.states.clear();

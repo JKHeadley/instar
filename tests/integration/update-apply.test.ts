@@ -6,7 +6,7 @@
  * stubbed to avoid flaky timeouts under full-suite CPU/IO contention.
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
@@ -173,6 +173,48 @@ describe('Update Apply API (integration)', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`).send({ forceRestart: null });
     expect(nullOverride.status).toBe(400);
     expect(applyPendingUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  describe('one named release', () => {
+    const applyExactVersion = vi.fn();
+    const applyPendingUpdate = vi.fn(async () => {});
+    const serve = (more: Record<string, unknown> = {}) => new AgentServer({
+      config, sessionManager: createMockSessionManager() as any, state: project.state,
+      updateChecker, autoUpdater: { applyExactVersion, applyPendingUpdate, getStatus: () => ({}) } as any, ...more,
+    }).getApp();
+    const post = (to: ReturnType<typeof serve>, body: object) => request(to).post('/updates/apply').set('Authorization', `Bearer ${AUTH_TOKEN}`).send(body);
+    beforeEach(() => { applyExactVersion.mockReset(); applyPendingUpdate.mockClear(); });
+
+    it('installs exactly that release through the updater, not the newest', async () => {
+      const done = { ok: true, previousVersion: '1.3.2439', newVersion: '1.3.2471', restartRequested: true };
+      applyExactVersion.mockResolvedValue(done);
+      const res = await post(serve(), { version: '1.3.2471' });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(done);
+      expect(applyExactVersion).toHaveBeenCalledWith('1.3.2471', { reason: 'updates-apply' });
+      expect(applyPendingUpdate).not.toHaveBeenCalled();
+    });
+
+    it('answers a refusal of the updater with its reason', async () => {
+      for (const [reason, status] of [['applier-busy', 409], ['custody-hold', 409], ['install-failed', 500]] as const) {
+        applyExactVersion.mockResolvedValue({ ok: false, reason, detail: 'x' });
+        const res = await post(serve(), { version: '1.3.2471' });
+        expect([res.status, res.body.reason]).toEqual([status, reason]);
+      }
+    });
+
+    it('installs nothing for a wrong number, a call from outside, or a machine of the test line', async () => {
+      const to = serve();
+      for (const body of [{ version: 'latest' }, { version: '1.3.2471-dev.1.abcdef012345' }, { version: null }, { version: '1.3.2471', forceRestart: true }]) {
+        expect((await post(to, body)).status).toBe(400);
+      }
+      expect((await post(to, { version: '1.3.2471' }).set('CF-Connecting-IP', '203.0.113.9')).status).toBe(403);
+      const onTestLine = await post(serve({ lineSteward: {} }), { version: '1.3.2471' });
+      expect(onTestLine.status).toBe(409);
+      expect(onTestLine.body.error).toContain('/updates/apply-exact');
+      expect(applyExactVersion).not.toHaveBeenCalled();
+      expect(applyPendingUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it('persists update check state to disk', async () => {
