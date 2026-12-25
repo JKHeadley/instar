@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-a-check-and-three-pages-say-what-they-know",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:46:09.957Z",
+  "artifactPath": "upgrades/side-effects/group-a-check-and-three-pages-say-what-they-know.md",
+  "artifactSha256": "08427642af39150d1e9dc0ebbaa3cf4388b3db194f4b3f6f948f47e41139a590",
+  "coveredFiles": [
+    "dashboard/console/plans.js",
+    "dashboard/console/repos-model.js",
+    "dashboard/console/schedule-model.js",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/console-plans-filter.test.ts",
+    "tests/unit/console-repos-partial.test.ts",
+    "tests/unit/console-schedule-last-run.test.ts",
+    "tests/unit/job-script-reports.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-check-and-three-pages-say-what-they-know.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-check-and-three-pages-say-what-they-know.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "573b01baaf490148c1ebf672c8cc1e7924a75c3e9ae562fec0d293567dc87f1c",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2026-12-25T23:46:11.119Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

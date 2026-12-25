@@ -78,6 +78,7 @@ export function buildReposPage(res) {
       id: String(m.machineId || ''),
       name: String(m.machineName || m.machineId || 'a machine'),
       source: m.source,
+      unseen: m.source === 'unknown' || m.error === 'switched-off',
       note: m.source === 'unknown' ? 'I couldn’t reach it and have nothing it shared, so I can’t say what is there.' : m.source === 'replicated' ? 'Unreachable just now: this is what it last shared.' : m.error === 'switched-off' ? 'The repository list is switched off there.' : '',
       repos: (Array.isArray(m.repos) ? m.repos : []).filter((r) => r && typeof r.displayPath === 'string')
         // warning-exempt: a listing line; the defect it belongs to leads the page as a need card with its ask link
@@ -85,7 +86,15 @@ export function buildReposPage(res) {
         .sort((a, b) => Number(b.alone) - Number(a.alone) || a.path.localeCompare(b.path)),
     }));
   const total = machines.reduce((n, m) => n + m.repos.length, 0);
-  const headline = needs.length ? (needs.length === 1 ? needs[0].main : `${needs.length} things need copying off a machine`) : total ? 'No overdue unpushed work found' : 'No repositories found yet';
+  // What nobody has looked at is no all clear: a machine that gave nothing, one known from its last shared state, a search still running here.
+  const unseen = machines.some((m) => m.unseen);
+  const older = machines.some((m) => m.source === 'replicated');
+  const unfinished = Boolean(d.scan) && d.scan.state !== 'complete';
+  const where = unseen || older ? ' on the machines I could check' : '';
+  const nothing = total ? `No overdue unpushed work found${unfinished ? ' so far' : ''}` : `No repositories found ${unfinished ? 'so far' : 'yet'}`;
+  // A need counted from an older copy may be done by now, so "at least" would promise too much there.
+  const many = older ? `${needs.length} items flagged in the available reports` : `${unseen || unfinished ? 'At least ' : ''}${needs.length} things need copying off a machine`;
+  const headline = needs.length === 1 ? needs[0].main : needs.length ? many : nothing + where;
   // warning-exempt: the headline restates the need cards that lead the page, and each card carries its ask link
-  return { ok: true, headline, tone: needs.length ? 'attn' : 'ok', needs, machines, total, scan: d.scan || null };
+  return { ok: true, headline, tone: needs.length ? 'attn' : unseen || older || unfinished ? 'muted' : 'ok', needs, machines, total, scan: d.scan || null };
 }

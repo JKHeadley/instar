@@ -40,7 +40,11 @@ export async function renderPlans(main, ctx) {
 
 function paint() {
   const { res, chatId, post, main, ctx, topicNames } = last;
-  const page = buildPlansPage(res, Date.now(), { filter, topicNames });
+  const build = () => buildPlansPage(res, Date.now(), { filter, topicNames });
+  let page = build();
+  // Only a state that is present has a button, so a chosen state that is gone could never be cleared: the choice goes with it.
+  const gone = page.ok ? [['status', page.chips], ['done', page.doneChips]].filter(([key, chips]) => filter[key] && !chips.some((c) => c.on)) : [];
+  if (gone.length) { for (const [key] of gone) filter[key] = null; page = build(); }
   const refresh = () => renderPlans(main, ctx);
   if (!page.ok) { setKids(main, el('div', { class: 'plans-page' }, pageHead({ eyebrow: EYEBROW, headline: 'Plans', tone: 'muted' }), cantTell(page.reason), legacyLink())); return; }
   const { sections: s, counts: n, inTheWay: w, runs } = page;
