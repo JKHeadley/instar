@@ -43,6 +43,32 @@ describe('machines page model', () => {
     expect(Object.keys(old.byName)).toEqual(['Mac Studio']);
     expect(poolUsageOf({ ok: false, reason: 'timed out' })).toEqual({ ok: false, reason: 'timed out' });
   });
+  describe('a list of sessions that leaves some out says so (What’s using it)', () => {
+    const session = (n: number) => ({ name: `job ${n}`, cpuPercent: 1, memoryBytes: 1e8 });
+    const rowsFor = (shown: number, sessionsShownOf?: unknown) => poolUsageOf(ok({ machines: [{
+      name: 'Machine A', state: 'answering', line: '43% CPU · 6.1 GB', server: { name: 'The agent server', cpuPercent: 4, memoryBytes: 1e9 },
+      sessions: Array.from({ length: shown }, (_, i) => session(i)), sessionsShownOf,
+    }] })).byName['Machine A'].rows as Array<{ main: string; sub: string }>;
+
+    it('partial: the last row names both numbers, and the server is in neither', () => {
+      const rows = rowsFor(5, 12);
+      expect(rows).toHaveLength(7);
+      expect(rows[0]).toEqual({ main: 'The agent server', sub: '4% CPU · 1.0 GB' });
+      expect(rows[1]).toEqual({ main: 'job 0', sub: '1% CPU · 0.1 GB' });
+      expect(rows.at(-1)).toEqual({ main: 'Showing 5 of 12 sessions', sub: '' });
+    });
+
+    it('complete, or no usable total: nothing is added', () => {
+      for (const total of [5, undefined, null, 'many', 0]) expect(rowsFor(5, total).map((r) => r.main).join()).not.toContain('Showing');
+      expect(rowsFor(0, 0)).toHaveLength(1);
+    });
+
+    it('the answer of an older server, which is cut on this page, says so too', () => {
+      const old = (n: number) => poolUsageOf(ok({ machine: 'Machine A', enabled: true, headline: 'x', sessions: Array.from({ length: n }, (_, i) => session(i)) })).self.rows as Array<{ main: string }>;
+      expect(old(7).map((r) => r.main)).toEqual(['job 0', 'job 1', 'job 2', 'job 3', 'job 4', 'Showing 5 of 7 sessions']);
+      expect(old(5)).toHaveLength(5);
+    });
+  });
   it('names a struggling machine, and one that is not answering, never "offline"', () => {
     const p = buildMachinesPage(ok({ machines: [mach({}), mach({ machineId: 'm2', nickname: 'Mama PC', loadAvg: 64 })] }), null, NOW);
     expect(p.headline).toBe('Mama PC is struggling.');
