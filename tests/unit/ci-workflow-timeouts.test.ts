@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
 
-type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string }> };
+type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string; env?: Record<string, unknown> }> };
 type Workflow = { on?: Record<string, unknown>; jobs?: Record<string, Job> };
 
 function load(file: string): Workflow {
@@ -75,5 +75,15 @@ describe('stacked PRs are never shown CLEAN (ACT-053)', () => {
     // A branch name is attacker-chosen text: it must reach the script via env.
     expect(run).not.toContain('github.base_ref');
     expect(run).not.toContain('head_ref');
+  });
+});
+
+describe('ux-impact-pr-gate.yml: installing packages needs no graphics-card files', () => {
+  it('every step that runs install scripts skips the CUDA download of onnxruntime-node', () => {
+    const installs = Object.values(load('ux-impact-pr-gate.yml').jobs ?? {})
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => /\bpnpm install\b/.test(step.run ?? '') && !step.run?.includes('--ignore-scripts'));
+    expect(installs.length).toBeGreaterThan(0);
+    expect(installs.filter((step) => step.env?.ONNXRUNTIME_NODE_INSTALL !== 'skip')).toEqual([]);
   });
 });
