@@ -358,8 +358,21 @@ export class RequiredAckService {
 
   // ── D4: the session's acknowledgment ──────────────────────────────
 
+  // Resolve the server's watches, never a caller-supplied address. A receipt can outlive a session.
+  resolveAckRefs(refs: string[], threadId: string | null, peerFp?: string) {
+    const rows: WatchRow[] = [], unknown: string[] = [];
+    for (const ref of refs) {
+      const row = this.store.watchForRef(ref);
+      if (!row || (threadId && row.threadId && row.threadId !== threadId) || (peerFp && row.peerFp !== peerFp)) unknown.push(ref);
+      else rows.push(row);
+    }
+    return { rows, unknown };
+  }
+
   /** POST /threadline/ack. Success means the `read` is durably accepted as a pending row. */
-  async acceptSessionAck(input: { threadId?: unknown; ackRefs?: unknown; summary?: unknown; peerFp?: string }): Promise<AckToolResult> {
+  async acceptSessionAck(input: { threadId?: unknown; ackRefs?: unknown; summary?: unknown; peerFp?: string },
+    restriction?: (peer: string, thread: string | null, summary: string) => string | null,
+  ): Promise<AckToolResult> {
     if (!this.d.enabled()) return { status: 200, body: { sent: false, reason: 'disabled' } };
     const problem = summaryProblem(input.summary);
     if (problem) return { status: 400, body: { sent: false, error: problem } };
@@ -368,14 +381,12 @@ export class RequiredAckService {
     if (refs.length === 0) return { status: 400, body: { sent: false, error: 'ackRefs must name at least one handle' } };
     const summary = sanitizeAckSummary(input.summary) as string;
 
-    const rows: WatchRow[] = [];
-    const unknown: string[] = [];
-    for (const ref of refs) {
-      const row = this.store.watchForRef(ref);
-      // The ack covers only the handles listed: a handle proves receipt of that message and no other.
-      // A peer place acknowledges only its own peer's messages (memory-privacy-agent-places §5).
-      if (!row || (threadId && row.threadId && row.threadId !== threadId) || (input.peerFp && row.peerFp !== input.peerFp)) unknown.push(ref);
-      else rows.push(row);
+    // Pairing qualifies at the gate. Losing only the pairing between then and now is not detected.
+    // Read the current threads and peer restrictions for the entire batch before the first write.
+    const { rows, unknown } = this.resolveAckRefs(refs, threadId, input.peerFp);
+    for (const row of rows) {
+      const reason = restriction?.(row.peerFp, row.threadId, summary);
+      if (reason) return { status: 403, body: { sent: false, error: reason } };
     }
     if (rows.length === 0) {
       const peer = threadId ? this.d.threadPeer?.(threadId) ?? null : null;

@@ -8,7 +8,7 @@ import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
-import { authorOfLatestInbound, ordinaryPairedSend, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
@@ -845,7 +845,7 @@ import type { QuotaManager } from '../monitoring/QuotaManager.js';
 import type { ThreadlineRouter } from '../threadline/ThreadlineRouter.js';
 import { evaluateAndRecordInbound } from '../threadline/WarrantsReplyGate.js';
 import { isAutoAckBody, autoAckBodyRecognition, looksLikeAutoAckText } from '../threadline/autoAck.js';
-import { parseKindedAck } from '../threadline/requiredAck.js';
+import { parseKindedAck, sanitizeAckSummary, summaryProblem } from '../threadline/requiredAck.js';
 import { wireTypeOf } from '../threadline/PeerUserMeantJudge.js';
 import type { HandshakeManager } from '../threadline/HandshakeManager.js';
 import { createThreadlineRoutes } from '../threadline/ThreadlineEndpoints.js';
@@ -41284,6 +41284,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return { reason, fingerprint };
   };
 
+  const ackChat = (peer: string, thread: string | null, summary: string) => {
+    const profile = ctx.unifiedTrust?.trustManager.getProfileByFingerprint(peer);
+    if (profile?.blockedOperations?.includes('message')) return { reason: 'peer-message-restricted' };
+    // No inReplyTo: the latest-message reply exception is never proof of pairing.
+    return pairedChat('threadline_send', { agentId: peer, threadId: thread ?? undefined, message: summary });
+  };
+  const ackRestriction = (peer: string, thread: string | null, summary: string) =>
+    ackChat(peer, thread, summary)?.reason ?? null;
+
+  const pairedAck = (input: Record<string, unknown>, peer?: string) => {
+    if (!ctx.requiredAck || !input || Object.keys(input).some(k => !['threadId', 'ackRefs', 'summary'].includes(k))) return null;
+    const { ackRefs, threadId, summary } = input;
+    // Unlike normal receipt processing, admission must cover every original handle.
+    if (!Array.isArray(ackRefs) || !ackRefs.length || ackRefs.length > 50
+      || ackRefs.some(r => typeof r !== 'string' || !r.trim())
+      || (threadId !== undefined && (typeof threadId !== 'string' || !threadId.trim()))
+      || summaryProblem(summary)) return null;
+    const text = sanitizeAckSummary(summary);
+    if (!text) return null;
+    const { rows, unknown } = ctx.requiredAck.resolveAckRefs(ackRefs, threadId ?? null, peer);
+    const fp = rows[0]?.peerFp;
+    if (unknown.length || !fp || rows.some(r => r.peerFp !== fp || !r.threadId?.trim())) return null;
+    for (const row of rows) {
+      const chat = ackChat(fp, row.threadId, text);
+      if (!chat || chat.reason) return chat;
+    }
+    if (!standingPeerEligibility(fp, ctx.unifiedTrust?.trustManager.getProfileByFingerprint(fp)).ok) return null;
+    return { reason: null };
+  };
+
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
     // The description route spec, section 3, Budget: the caller's deadline counts from the request's arrival.
@@ -41374,6 +41404,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (g?.handled && g.action === 'proceed') return res.json({ action: 'proceed', reason: 'current Threadline send policy for this verified peer' });
         const why = !standing ? 'standing sends are not available on this machine' : g?.handled && g.action === 'refuse' ? g.reason : 'not a standing request';
         return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
+      }
+      if (req.body.tool_name === 'mcp__threadline__threadline_ack' || req.body.tool_name === 'threadline_ack') {
+        const ack = pairedAck(req.body.tool_input, peerFingerprintOfPlace(res.locals.memorySession?.placeKey) ?? undefined);
+        if (ack) return res.json({ action: ack.reason ? 'block' : 'proceed', reason: ack.reason ?? 'Verified Threadline receipt',
+          llmEvaluated: false, evaluatedAt: new Date().toISOString() });
       }
       if (STANDING_SEND_TOOL_NAMES.has(req.body.tool_name)) {
         const chat = pairedChat(req.body.tool_name, req.body.tool_input);
@@ -52665,7 +52700,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         answer.ack = { sent: false, error: 'Acknowledgments are not available on this agent right now.' };
       } else {
         try {
-          answer.ack = (await ctx.requiredAck.acceptSessionAck({ threadId, ackRefs, summary: req.body?.summary, peerFp })).body;
+          answer.ack = (await ctx.requiredAck.acceptSessionAck({ threadId, ackRefs, summary: req.body?.summary, peerFp }, ackRestriction)).body;
         } catch (err) {
           answer.ack = { sent: false, error: err instanceof Error ? err.message : String(err) };
         }
@@ -52782,7 +52817,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         threadId: req.body?.threadId,
         ackRefs: req.body?.ackRefs,
         summary: req.body?.summary,
-      });
+        peerFp: peerFingerprintOfPlace(res.locals.memorySession?.placeKey) ?? undefined,
+      }, ackRestriction);
       res.status(answer.status).json(answer.body);
     } catch (err) {
       console.warn(`[required-ack] acknowledgment not accepted: ${err instanceof Error ? err.message : String(err)}`);
