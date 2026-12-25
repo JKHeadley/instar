@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const HOOK_REL = path.join('.claude', 'skills', 'autonomous', 'hooks', 'autonomous-stop-hook.sh');
 const HOOK_PATH = path.join(process.cwd(), HOOK_REL);
@@ -120,8 +121,7 @@ function runHookWithSleepProbe(extraEnv: Record<string, string> = {}) {
   const callsFile = path.join(tmp, 'sleep-calls');
   fs.mkdirSync(binDir, { recursive: true });
   const sleepScript = path.join(binDir, 'sleep');
-  fs.writeFileSync(sleepScript, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTAR_TEST_SLEEP_CALLS"\nexec /bin/sleep "$@"\n');
-  fs.chmodSync(sleepScript, 0o755);
+  writeStandInScript(sleepScript, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTAR_TEST_SLEEP_CALLS"\nexec /bin/sleep "$@"\n');
   const result = runHook({ PATH: `${binDir}${path.delimiter}${process.env.PATH ?? '/usr/bin:/bin'}`, INSTAR_TEST_SLEEP_CALLS: callsFile, ...extraEnv });
   const sleepCalls = fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n') : [];
   return { ...result, sleepCalls };
@@ -242,7 +242,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const calls = path.join(tmp, 'sleep-calls');
     fs.mkdirSync(bin);
     const sleep = path.join(bin, 'sleep');
-    fs.writeFileSync(sleep, `#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTAR_TEST_SLEEP_CALLS"\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
+    writeStandInScript(sleep, `#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTAR_TEST_SLEEP_CALLS"\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`);
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, INSTAR_TEST_SLEEP_CALLS: calls, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
     const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {
@@ -266,7 +266,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const marker = path.join(tmp, 'backoff-sleep-started');
     fs.mkdirSync(bin);
     const sleep = path.join(bin, 'sleep');
-    fs.writeFileSync(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
+    writeStandInScript(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`);
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
     const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {
@@ -290,7 +290,7 @@ describe('IDLE_BACKOFF — early breaks (responsiveness + safety)', () => {
     const marker = path.join(tmp, 'backoff-sleep-started');
     fs.mkdirSync(bin);
     const sleep = path.join(bin, 'sleep');
-    fs.writeFileSync(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
+    writeStandInScript(sleep, `#!/bin/sh\n: > "$INSTAR_BACKOFF_SLEEP_MARKER"\nexec /bin/sleep "$@"\n`);
     const pending = runHookAsync({ INSTAR_HOOK_BACKOFF_T3: '8', INSTAR_BACKOFF_SLEEP_MARKER: marker, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` });
     const deadline = Date.now() + waitDeadlineMs(10_000);
     while (!fs.existsSync(marker) && Date.now() < deadline) {

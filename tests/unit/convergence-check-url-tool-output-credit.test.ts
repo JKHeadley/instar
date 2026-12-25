@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECK = path.resolve(__dirname, '../../src/templates/scripts/convergence-check.sh');
@@ -190,7 +191,7 @@ describe('URL_PROVENANCE credits a link from this session\'s tool output', () =>
     const t = writeTranscript();
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'python3'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'python3'), '#!/bin/bash\nexit 1\n');
     expect(check(`Buy ${SHOP}`, t, bin)).toContain(SHOP);
   });
 });

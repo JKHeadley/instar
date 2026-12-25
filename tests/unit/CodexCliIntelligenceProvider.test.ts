@@ -20,6 +20,7 @@ import path from 'node:path';
 import { CodexCliIntelligenceProvider } from '../../src/core/CodexCliIntelligenceProvider.js';
 import { CODEX_CHATGPT_FALLBACK_MODEL } from '../../src/providers/adapters/openai-codex/models.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const FAKE_CODEX_SCRIPT = `#!/bin/sh
 # Echo every argv as one line each, prefixed so we can parse it back.
@@ -136,7 +137,7 @@ describe('CodexCliIntelligenceProvider — spawn args', () => {
 
   it('rejects with a wrapped error when the codex binary exits non-zero', async () => {
     const failingScript = path.join(tmpDir, 'fail-codex');
-    fs.writeFileSync(failingScript, '#!/bin/sh\necho "bad arg" >&2\nexit 2\n', { mode: 0o755 });
+    writeStandInScript(failingScript, '#!/bin/sh\necho "bad arg" >&2\nexit 2\n');
     const provider = new CodexCliIntelligenceProvider({
       codexPath: failingScript,
       workingDirectory: nonGitDir,
@@ -155,7 +156,7 @@ describe('CodexCliIntelligenceProvider — per-call timeout (IntelligenceOptions
 
   beforeAll(() => {
     slowCodexPath = path.join(tmpDir, 'slow-codex');
-    fs.writeFileSync(slowCodexPath, '#!/bin/sh\nsleep 1\necho "DONE"\nexit 0\n', { mode: 0o755 });
+    writeStandInScript(slowCodexPath, '#!/bin/sh\nsleep 1\necho "DONE"\nexit 0\n');
   });
 
   it('honors a short timeoutMs — kills a slow call (pre-fix this budget was ignored)', async () => {
@@ -204,7 +205,7 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
   it('pins file-backed credentials for the same auth.json used by quota admission', async () => {
     const argsFile = path.join(tmpDir, 'fenced-triage-args');
     const binary = path.join(tmpDir, 'fenced-triage-args-codex');
-    fs.writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`, { mode: 0o755 });
+    writeStandInScript(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`);
     const provider = new CodexCliIntelligenceProvider({ codexPath: binary, workingDirectory: nonGitDir,
       resolveExecJson: () => false });
     const requiredRoute = { framework: 'codex-cli' as const, modelId: 'gpt-6-astra' };
@@ -227,7 +228,7 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
   ])('CLI "%s", tier %s launches --model %s', async (versionLine, tier, expected) => {
     const argsFile = path.join(tmpDir, `older-cli-args-${tier}-${versionLine.replace(/\W/g, '')}`);
     const binary = path.join(tmpDir, `older-cli-codex-${tier}-${versionLine.replace(/\W/g, '')}`);
-    fs.writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${versionLine}"; exit 0; fi\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`, { mode: 0o755 });
+    writeStandInScript(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${versionLine}"; exit 0; fi\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`);
     const provider = new CodexCliIntelligenceProvider({ codexPath: binary, workingDirectory: nonGitDir, resolveExecJson: () => false });
     let reported: string | undefined;
     await expect(provider.evaluate('hello', { model: tier as 'balanced', onModel: (m) => { reported = m.model; } })).resolves.toBe('DONE');
@@ -239,7 +240,7 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
   it('never swaps a strict pin, even on an older CLI', async () => {
     const argsFile = path.join(tmpDir, 'older-cli-strict-args');
     const binary = path.join(tmpDir, 'older-cli-strict-codex');
-    fs.writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.165.0"; exit 0; fi\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`, { mode: 0o755 });
+    writeStandInScript(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.165.0"; exit 0; fi\nprintf '%s\\n' "$@" > "${argsFile}"\necho DONE\n`);
     const provider = new CodexCliIntelligenceProvider({ codexPath: binary, workingDirectory: nonGitDir, resolveExecJson: () => false });
     await expect(provider.evaluate('hello', { model: 'gpt-6.2-astra' as 'capable', strictModelPin: true })).resolves.toBe('DONE');
     const args = fs.readFileSync(argsFile, 'utf8').split('\n');
@@ -249,7 +250,7 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
   it('requires an explicit subscription account and refuses before spawning when the launch fence fails', async () => {
     const calls = path.join(tmpDir, 'fenced-triage-calls');
     const binary = path.join(tmpDir, 'fenced-triage-codex');
-    fs.writeFileSync(binary, `#!/bin/sh\necho called >> "${calls}"\necho DONE\n`, { mode: 0o755 });
+    writeStandInScript(binary, `#!/bin/sh\necho called >> "${calls}"\necho DONE\n`);
     const provider = new CodexCliIntelligenceProvider({ codexPath: binary, workingDirectory: nonGitDir });
     const requiredRoute = { framework: 'codex-cli' as const, modelId: 'gpt-6-astra' };
     await expect(provider.evaluate('triage', { model: 'gpt-6-astra', strictModelPin: true, requiredRoute }))
@@ -273,7 +274,7 @@ describe('CodexCliIntelligenceProvider — retired-model fallback', () => {
     const fixture = fs.mkdtempSync(path.join(tmpDir, 'retired-model-'));
     const calls = path.join(fixture, 'calls');
     const binary = path.join(fixture, 'fake-codex');
-    fs.writeFileSync(binary, `#!/bin/sh
+    writeStandInScript(binary, `#!/bin/sh
 model=""
 prev=""
 for arg in "$@"; do
@@ -286,7 +287,7 @@ if [ "$model" != "${CODEX_CHATGPT_FALLBACK_MODEL}" ]; then
   exit 1
 fi
 ${fallbackAlsoFails ? 'echo "fallback failed" >&2\nexit 1' : 'echo "RECOVERED"\nexit 0'}
-`, { mode: 0o755 });
+`);
     return { binary, calls };
   }
 

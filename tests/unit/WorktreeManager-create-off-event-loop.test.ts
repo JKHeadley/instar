@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { createTwoSessionHarness, type HarnessHandle } from '../fixtures/two-session-harness.js';
 import { HEAVY_GIT_TIMEOUT_MS } from '../../src/core/WorktreeManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const REAL_GIT = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
 const SLOW_MS = 700;
@@ -31,14 +32,14 @@ beforeEach(async () => {
   h = await createTwoSessionHarness(); // built with the real git
   shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slow-git-'));
   callLog = path.join(shimDir, 'calls.log');
-  fs.writeFileSync(path.join(shimDir, 'git'), [
+  writeStandInScript(path.join(shimDir, 'git'), [
     '#!/bin/bash',
     'for a in "$@"; do',
     `  if [ "$a" = worktree ] || [ "$a" = clone ]; then echo "$a" >> "${callLog}"; sleep ${SLOW_MS / 1000}; break; fi`,
     'done',
     `exec "${REAL_GIT}" "$@"`,
     '',
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   savedPath = process.env.PATH;
   process.env.PATH = `${shimDir}${path.delimiter}${savedPath ?? ''}`;
 });
@@ -92,10 +93,10 @@ describe('workspace creation runs off the event loop', () => {
 
   it('a failed creation is not remembered: the next request tries again', async () => {
     const internals = h.manager as unknown as { creatingBindings: Map<string, unknown> };
-    fs.writeFileSync(path.join(shimDir, 'git'), '#!/bin/bash\nfor a in "$@"; do if [ "$a" = clone ]; then echo "fatal: disk says no" >&2; exit 128; fi; done\n' + `exec "${REAL_GIT}" "$@"\n`, { mode: 0o755 });
+    writeStandInScript(path.join(shimDir, 'git'), '#!/bin/bash\nfor a in "$@"; do if [ "$a" = clone ]; then echo "fatal: disk says no" >&2; exit 128; fi; done\n' + `exec "${REAL_GIT}" "$@"\n`);
     await expect(h.spawn({ topicId: 4103, slug: 'retry' })).rejects.toThrow(/^git clone failed \(exit 128\): fatal: disk says no$/);
     expect(internals.creatingBindings.size).toBe(0);
-    fs.writeFileSync(path.join(shimDir, 'git'), `#!/bin/bash\nexec "${REAL_GIT}" "$@"\n`, { mode: 0o755 });
+    writeStandInScript(path.join(shimDir, 'git'), `#!/bin/bash\nexec "${REAL_GIT}" "$@"\n`);
     const s = await h.spawn({ topicId: 4103, slug: 'retry' });
     expect(fs.existsSync(path.join(s.cwd!, 'README.md'))).toBe(true);
   });
@@ -110,7 +111,7 @@ describe('gitWriteOffLoop', () => {
     // and keeps the output pipe open. This git does the same: a background helper that would run
     // for 30 s, holding stderr.
     const helperPid = path.join(shimDir, 'helper.pid');
-    fs.writeFileSync(path.join(shimDir, 'git'), `#!/bin/bash\nsleep 30 &\necho $! > "${helperPid}"\nwait\n`, { mode: 0o755 });
+    writeStandInScript(path.join(shimDir, 'git'), `#!/bin/bash\nsleep 30 &\necho $! > "${helperPid}"\nwait\n`);
     const target = path.join(h.stateDir, 'worktrees', 'timeout-probe');
     const started = Date.now();
     await expect(run(['-C', h.projectDir, 'worktree', 'add', '--detach', target], 1500)).rejects.toThrow(/^git worktree add timed out after 1500ms$/);
@@ -127,7 +128,7 @@ describe('gitWriteOffLoop', () => {
   });
 
   it('a failed git reports its own words and exit code, with no paths from the command', async () => {
-    fs.writeFileSync(path.join(shimDir, 'git'), '#!/bin/bash\necho "fatal: not today" >&2\nexit 3\n', { mode: 0o755 });
+    writeStandInScript(path.join(shimDir, 'git'), '#!/bin/bash\necho "fatal: not today" >&2\nexit 3\n');
     const target = path.join(h.stateDir, 'worktrees', 'fail-probe');
     await expect(run(['-C', h.projectDir, 'worktree', 'add', '--detach', target], 5000)).rejects.toThrow(/^git worktree add failed \(exit 3\): fatal: not today$/);
   });

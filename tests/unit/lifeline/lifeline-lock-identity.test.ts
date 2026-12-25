@@ -17,6 +17,7 @@ import path from 'node:path';
 import { acquireLockFile, provenLifelineRecords, startLockHeartbeat } from '../../../src/lifeline/lifelineLock.js';
 import { checkRecordedProcess, processStartMs } from '../../../src/core/processIdentity.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 const children: ChildProcess[] = [];
 const dirs: string[] = [];
@@ -195,7 +196,7 @@ describe('failed start-time lookup (ps denied / erroring)', () => {
   /** Put a `ps` that always fails first on PATH — the shape of a denied or broken lookup. */
   function breakPs(): void {
     const bin = lockDir();
-    fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\necho "ps: operation not permitted" >&2\nexit 1\n', { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'ps'), '#!/bin/sh\necho "ps: operation not permitted" >&2\nexit 1\n');
     savedPath = process.env.PATH;
     process.env.PATH = `${bin}:${savedPath ?? ''}`;
   }
@@ -229,7 +230,7 @@ describe('failed start-time lookup (ps denied / erroring)', () => {
     // `ps` answers the first identity check, then fails for the rest.
     const bin = lockDir();
     const count = path.join(bin, 'count');
-    fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nif [ -f "${count}" ]; then exit 1; fi\n: > "${count}"\nexec /bin/ps "$@"\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'ps'), `#!/bin/sh\nif [ -f "${count}" ]; then exit 1; fi\n: > "${count}"\nexec /bin/ps "$@"\n`);
     savedPath = process.env.PATH;
     process.env.PATH = `${bin}:${savedPath ?? ''}`;
     expect(acquireLockFile(lockPath)).toBe(false);

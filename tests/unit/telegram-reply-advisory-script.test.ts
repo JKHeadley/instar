@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const execFileAsync = promisify(execFile);
 const SCRIPT = path.resolve(__dirname, '../../src/templates/scripts/telegram-reply.sh');
@@ -58,7 +59,7 @@ case "$url" in
     ;;
 esac
 `;
-  fs.writeFileSync(path.join(shimDir, 'curl'), fake, { mode: 0o755 });
+  writeStandInScript(path.join(shimDir, 'curl'), fake);
   return shimDir;
 }
 

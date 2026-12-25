@@ -13,6 +13,7 @@ import { installBrowserScripts, BROWSER_CARE_SCRIPT_NAMES } from '../../src/comm
 import { ledgerFileName } from '../../src/monitoring/machineMaintenance/BrowserCare.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { JSDOM } from 'jsdom';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const HAS_PY = fs.existsSync('/usr/bin/python3');
 const TEMPLATE_DIR = path.resolve(process.cwd(), 'src/templates/scripts/browser');
@@ -20,7 +21,7 @@ const TEMPLATE_DIR = path.resolve(process.cwd(), 'src/templates/scripts/browser'
 let tmp: string; let home: string; let bin: string; let scripts: string;
 const profile = (id: string) => path.join(home, '.instar', 'state', 'playwright-profiles', id);
 const ledgerFile = (dir: string) => path.join(home, '.instar', 'state', 'browser-instances', ledgerFileName(dir));
-function stub(name: string, body: string): void { fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 }); }
+function stub(name: string, body: string): void { writeStandInScript(path.join(bin, name), `#!/bin/bash\n${body}\n`); }
 function run(script: string, args: string[], env: Record<string, string> = {}) {
   return spawnSync('/bin/bash', [path.join(scripts, script), ...args], { encoding: 'utf-8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } });
 }

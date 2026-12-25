@@ -20,6 +20,7 @@ import {
 } from '../../src/core/CircuitBreakingIntelligenceProvider.js';
 import { LlmCircuitBreaker } from '../../src/core/LlmCircuitBreaker.js';
 import { CODEX_CHATGPT_FALLBACK_MODEL } from '../../src/providers/adapters/openai-codex/models.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 let fixtureDir: string;
 let prevEnv: string | undefined;
@@ -43,7 +44,7 @@ function writeFakeCodex(opts: { resultText?: string; writeFile?: boolean } = {})
   const resultText = opts.resultText ?? 'RESULT';
   const writeFile = opts.writeFile !== false;
   const p = path.join(fixtureDir, 'fake-codex.sh');
-  fs.writeFileSync(
+  writeStandInScript(
     p,
     `#!/bin/sh
 ARGS_OUT="${argvFile()}"
@@ -65,7 +66,6 @@ else
 fi
 exit 0
 `,
-    { mode: 0o755 },
   );
   return p;
 }
@@ -92,7 +92,7 @@ describe('exec-json mode (default)', () => {
   it('self-heals a retired model through the real exec-json spawn path', async () => {
     const calls = path.join(fixtureDir, 'fallback-calls.txt');
     const script = path.join(fixtureDir, 'retired-model.sh');
-    fs.writeFileSync(script, `#!/bin/sh
+    writeStandInScript(script, `#!/bin/sh
 OUTFILE=""
 MODEL=""
 PREV=""
@@ -109,7 +109,7 @@ if [ "$MODEL" != "${CODEX_CHATGPT_FALLBACK_MODEL}" ]; then
 fi
 printf '%s' 'RECOVERED-JSON' > "$OUTFILE"
 exit 0
-`, { mode: 0o755 });
+`);
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
 
     await expect(provider.evaluate('p', { model: 'gpt-5.5' })).resolves.toBe('RECOVERED-JSON');
@@ -203,7 +203,7 @@ exit 0
 
   it('rejects an oversized result file instead of an unbounded read', async () => {
     const script = path.join(fixtureDir, 'oversize.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh
 OUTFILE=""
@@ -216,7 +216,6 @@ cat > /dev/null
 head -c 17000000 /dev/zero > "$OUTFILE"
 exit 0
 `,
-      { mode: 0o755 },
     );
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
     await expect(provider.evaluate('p')).rejects.toThrow(/refusing unbounded read/);
@@ -224,10 +223,9 @@ exit 0
 
   it('unknown-flag fast-exit (old CLI) rejects naming BOTH recovery levers — while a ≥1MB prompt write is in flight, without crashing', async () => {
     const script = path.join(fixtureDir, 'oldcli.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh\necho "error: unexpected argument '--json' found" >&2\nexit 2\n`,
-      { mode: 0o755 },
     );
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
     const bigPrompt = 'P'.repeat(1024 * 1024 + 16);
@@ -243,7 +241,7 @@ exit 0
   it('carries the last error/turn.failed message from the event stream into the thrown Error, bounded', async () => {
     const script = path.join(fixtureDir, 'ratelimited.sh');
     const filler = 'x'.repeat(1_000);
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh
 cat > /dev/null
@@ -252,7 +250,6 @@ echo '{"type":"turn.started"}'
 echo '{"type":"turn.failed","error":{"message":"exceeded retry limit, last status: 429 Too Many Requests ${filler}"}}'
 exit 1
 `,
-      { mode: 0o755 },
     );
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
     const err = await provider.evaluate('p').then(() => null, (e: Error) => e);
@@ -349,7 +346,7 @@ describe('createCodexExecJsonConfigResolver', () => {
 describe('end-to-end: funnel error row carries post-SIGTERM tokens', () => {
   it('timeout-mid-stream records an error row WITH the final flushed usage', async () => {
     const script = path.join(fixtureDir, 'trap.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh
 # A real codex answers --version at once (the older-CLI model check reads it).
@@ -359,7 +356,6 @@ cat > /dev/null
 printf %s\\\\n '{"msg":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}}}'
 i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
 `,
-      { mode: 0o755 },
     );
     const captured: Array<Record<string, unknown>> = [];
     setFeatureMetricsRecorder({ record: (e) => captured.push(e as Record<string, unknown>) });
@@ -406,7 +402,7 @@ describe('codex 0.144 shutdown-linger — early terminal settle', () => {
    */
   function writeLingerFakeCodex(resultText = 'EVENT-RESULT'): string {
     const p = path.join(fixtureDir, 'linger-codex.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       p,
       `#!/bin/sh
 # A real codex answers --version at once (the older-CLI model check reads it).
@@ -418,7 +414,6 @@ printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":120,"cached_inp
 sleep 30
 exit 0
 `,
-      { mode: 0o755 },
     );
     return p;
   }
@@ -467,14 +462,13 @@ exit 0
     // Emits turn.failed (NOT turn.completed) then exits non-zero: no terminal
     // completion → no early settle → the existing error path throws.
     const script = path.join(fixtureDir, 'failed-codex.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh
 cat > /dev/null
 printf '%s\\n' '{"type":"turn.failed","error":{"message":"model refused"}}'
 exit 1
 `,
-      { mode: 0o755 },
     );
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
     await expect(provider.evaluate('p', { timeoutMs: 5000 })).rejects.toThrow(/Codex CLI error/);
@@ -485,7 +479,7 @@ exit 1
     // exit and reads the file as authority (unchanged behavior). Here the
     // process exits promptly and writes the file.
     const script = path.join(fixtureDir, 'nomsg-codex.sh');
-    fs.writeFileSync(
+    writeStandInScript(
       script,
       `#!/bin/sh
 OUTFILE=""
@@ -499,7 +493,6 @@ printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":3,"output_token
 printf '%s' 'FILE-AUTHORITY' > "$OUTFILE"
 exit 0
 `,
-      { mode: 0o755 },
     );
     const provider = new CodexCliIntelligenceProvider({ codexPath: script });
     await expect(provider.evaluate('p', { timeoutMs: 5000 })).resolves.toBe('FILE-AUTHORITY');

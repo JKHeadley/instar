@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPT_PATH = path.join(process.cwd(), 'src/templates/scripts/telegram-reply.sh');
 
@@ -118,7 +119,7 @@ async function runScript(opts: RunOpts): Promise<RunResult> {
     fs.mkdirSync(bin);
     const curl = path.join(bin, 'curl');
     const marker = path.join(tmpCwd, 'curl-ran');
-    fs.writeFileSync(curl, CURL_STUB_PRELUDE + `: > '${marker}'\n` + 'printf "%s\\n" "$@" >&2\nexit 7\n', { mode: 0o755 });
+    writeStandInScript(curl, CURL_STUB_PRELUDE + `: > '${marker}'\n` + 'printf "%s\\n" "$@" >&2\nexit 7\n');
     env.PATH = `${bin}:${env.PATH}`;
   }
   if (opts.envPort !== undefined) env.INSTAR_PORT = opts.envPort;

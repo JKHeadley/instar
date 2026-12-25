@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { scaled } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -44,10 +45,10 @@ const SCRIPT = 'scripts/post-publish-smoke.mjs';
 function runStep(step: Step, env: Record<string, string>, ghFailures = 0) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-smoke-step-'));
   try {
-    fs.writeFileSync(path.join(dir, 'gh'),
+    writeStandInScript(path.join(dir, 'gh'),
       '#!/bin/bash\nprintf "%s\\n" "$*" >> "$PROBE_DIR/calls"\n' +
-      '[ "$(wc -l < "$PROBE_DIR/calls")" -gt "$GH_FAILURES" ]\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(dir, 'sleep'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+      '[ "$(wc -l < "$PROBE_DIR/calls")" -gt "$GH_FAILURES" ]\n');
+    writeStandInScript(path.join(dir, 'sleep'), '#!/bin/bash\nexit 0\n');
     const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step.run ?? 'exit 99'], {
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PROBE_DIR: dir, GH_FAILURES: String(ghFailures),
         GITHUB_REPOSITORY: 'owner/repo', GITHUB_STEP_SUMMARY: path.join(dir, 'summary'), ...env },

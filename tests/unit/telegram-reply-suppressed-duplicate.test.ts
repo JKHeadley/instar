@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPT = path.resolve('src/templates/scripts/telegram-reply.sh');
 const TOPIC = '458';
@@ -63,7 +64,7 @@ function runWithReplyBody(
   // `printf '%s'` (not echo) so the body is emitted byte-exactly; the script
   // appends the status line via curl's -w, which the stub reproduces.
   const curlStub = path.join(binDir, 'curl');
-  fs.writeFileSync(
+  writeStandInScript(
     curlStub,
     `${CURL_STUB_PRELUDE}for arg in "$@"; do
   case "$arg" in
@@ -76,7 +77,6 @@ done
 exit 1
 `,
   );
-  fs.chmodSync(curlStub, 0o755);
 
   return new Promise((resolve, reject) => {
     const child = spawn('bash', [SCRIPT, TOPIC, 'a message the user may or may not have seen'], {

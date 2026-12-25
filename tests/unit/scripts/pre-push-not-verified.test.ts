@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 const HOOK = path.resolve('.husky/pre-push');
 const SMOKE = path.resolve('scripts/pre-push-smoke.mjs');
@@ -12,7 +13,7 @@ const SMOKE = path.resolve('scripts/pre-push-smoke.mjs');
 describe('what the push check says when it stops a push', () => {
   let root: string;
   let cwd: string;
-  const fake = (name: string, body: string) => fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const fake = (name: string, body: string) => writeStandInScript(path.join(root, name), `#!/bin/sh\n${body}\n`);
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-push-not-verified-'));

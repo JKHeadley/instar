@@ -8,21 +8,29 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SRC = path.resolve('src/templates/scripts');
 
+const NAMES = ['xdrive.sh', 'x-drive.py', 'xdrive-provision.sh'];
+// One copy for the whole file; each home links to it, because macOS checks every NEW program file at its first start.
+let shared = '';
 function homeWithScripts(): string {
+  if (!shared) {
+    shared = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xw-shared-')));
+    for (const name of NAMES) fs.copyFileSync(path.join(SRC, 'browser', name), path.join(shared, name));
+  }
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xw-')));
   const browser = path.join(home, '.instar/scripts/browser');
   fs.mkdirSync(browser, { recursive: true });
-  for (const name of ['xdrive.sh', 'x-drive.py', 'xdrive-provision.sh']) fs.copyFileSync(path.join(SRC, 'browser', name), path.join(browser, name));
+  for (const name of NAMES) fs.linkSync(path.join(shared, name), path.join(browser, name));
   fs.copyFileSync(path.join(SRC, 'secret-drop-retrieve.mjs'), path.join(home, '.instar/scripts/secret-drop-retrieve.mjs'));
   return home;
 }
 function stubs(home: string, map: Record<string, string>): string {
   const bin = path.join(home, 'bin');
   fs.mkdirSync(bin, { recursive: true });
-  for (const [name, body] of Object.entries(map)) fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  for (const [name, body] of Object.entries(map)) writeStandInScript(path.join(bin, name), `#!/bin/bash\n${body}\n`);
   return bin;
 }
 function wrapper(home: string, args: string[], env: Record<string, string> = {}, linux = true) {
@@ -103,8 +111,8 @@ describe('the Secret Drop helper', () => {
   /** Replaces xdrive.sh with a recorder of its argv, env marker and stdin. */
   function recorder(home: string, exit: number) {
     const file = path.join(home, 'called.txt');
-    fs.writeFileSync(path.join(home, '.instar/scripts/browser/xdrive.sh'),
-      `#!/bin/bash\n{ echo "args=$*"; echo "marker=$XD_SECRET_BROWSER"; echo "stdin=$(cat)"; } > ${file}\nexit ${exit}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(home, '.instar/scripts/browser/xdrive.sh'),
+      `#!/bin/bash\n{ echo "args=$*"; echo "marker=$XD_SECRET_BROWSER"; echo "stdin=$(cat)"; } > ${file}\nexit ${exit}\n`);
     return file;
   }
 

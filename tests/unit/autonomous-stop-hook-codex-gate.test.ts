@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const HOOK_PATH = path.join(process.cwd(), '.claude', 'skills', 'autonomous', 'hooks', 'autonomous-stop-hook.sh');
 
@@ -135,7 +136,7 @@ describe('autonomous stop hook — codex dark-launch gate (#28)', () => {
     const bin = path.join(homeDir, 'bin');
     const argsLog = path.join(homeDir, 'curl-args.log');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsLog)}\nprintf '%s\\n' '{"decision":"continue","reasonText":"Continue explicit work."}'\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'curl'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsLog)}\nprintf '%s\\n' '{"decision":"continue","reasonText":"Continue explicit work."}'\n`);
     const r = runHook({ codex: true, tmuxSession: 'echo-codey', pathPrefix: bin });
     expect(r.exitCode).toBe(0);
     expect(r.decision).toBe('block');
@@ -148,7 +149,7 @@ describe('autonomous stop hook — codex dark-launch gate (#28)', () => {
     writeConfig(false, true);
     const bin = path.join(homeDir, 'bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nprintf \'%s\\n\' \'{"decision":"continue","reasonText":"Continue W32 preparation."}\'\n', { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'curl'), '#!/bin/sh\nprintf \'%s\\n\' \'{"decision":"continue","reasonText":"Continue W32 preparation."}\'\n');
     const r = runHook({ codex: true, tmuxSession: 'echo-w32', pathPrefix: bin });
     expect(r.exitCode).toBe(0);
     expect(r.decision).toBe('block');
@@ -160,7 +161,7 @@ describe('autonomous stop hook — codex dark-launch gate (#28)', () => {
     writeConfig(false, true);
     const bin = path.join(homeDir, 'bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'curl'), '#!/bin/sh\nexit 7\n');
     const r = runHook({ codex: true, tmuxSession: 'echo-w32', pathPrefix: bin });
     expect(r.exitCode).toBe(0);
     expect(r.stdout.trim()).toBe('');
