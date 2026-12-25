@@ -1,6 +1,8 @@
 /** Bound a coordinator's intentional wait for one operator-nominated verification group. */
 export const ROUTINE_MAIN_GRACE_MS = 5 * 60_000;
 export const PREFERRED_PEER_OFFER_MS = 2_000;
+/** How long an unlanded green of the first lane keeps the second waiting, from its run's end or its hand-off's: two rounds of the merge watcher, which may land it without telling the verifier. */
+export const FIRST_LANE_GREEN_MS = 20 * 60_000;
 
 // Use a conservative slot estimate for each full run, including isolation retries and finalization.
 // This is an admission estimate, not a deadline that cancels a running verifier.
@@ -23,20 +25,26 @@ export interface RoutineMainDispatchPolicy {
   reserveOrdinaryForPreferredPeer?: boolean;
   allowPeerStackOnLocal: boolean;
   expectedReadyAt: number | null;
+  /** The machine that may run one independent change beside the preferred peer's. Absent: one ordinary change at a time. */
+  secondLaneMachineId?: string;
 }
 
 export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatchPolicy | null {
   if (!raw || typeof raw !== 'object') return null;
-  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; reserveOrdinaryForPreferredPeer?: unknown; allowPeerStackOnLocal?: unknown };
+  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; reserveOrdinaryForPreferredPeer?: unknown; allowPeerStackOnLocal?: unknown; secondLaneMachineId?: unknown };
   if (value.enabled !== true) return null;
   const groupPr = typeof value.groupPr === 'number' && Number.isSafeInteger(value.groupPr) && value.groupPr > 0
     ? value.groupPr : null;
   const preferredPeerMachineId = typeof value.preferredPeerMachineId === 'string'
     && /^[a-zA-Z0-9_-]+$/.test(value.preferredPeerMachineId) ? value.preferredPeerMachineId : null;
   if (!groupPr && !preferredPeerMachineId) return null;
+  const reserve = !!preferredPeerMachineId && value.reserveOrdinaryForPreferredPeer === true;
+  const second = reserve && typeof value.secondLaneMachineId === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.secondLaneMachineId)
+    && value.secondLaneMachineId !== preferredPeerMachineId ? value.secondLaneMachineId : null;
   const expectedReadyAt = typeof value.expectedReadyAt === 'string' ? Date.parse(value.expectedReadyAt) : NaN;
   return { groupPr, preferredPeerMachineId,
-    ...(preferredPeerMachineId && value.reserveOrdinaryForPreferredPeer === true ? { reserveOrdinaryForPreferredPeer: true } : {}),
+    ...(reserve ? { reserveOrdinaryForPreferredPeer: true } : {}),
+    ...(second ? { secondLaneMachineId: second } : {}),
     allowPeerStackOnLocal: !!preferredPeerMachineId && value.allowPeerStackOnLocal === true,
     expectedReadyAt: Number.isFinite(expectedReadyAt) ? expectedReadyAt : null };
 }

@@ -16,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
+import { LANES } from '../../../src/localVerify/inventory.js';
+import { parseRoutineMainDispatchPolicy } from '../../../src/localVerify/routineMainDispatch.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import {
@@ -432,7 +434,7 @@ import { generateSigningKeyPair, sign as edSign } from '../../../src/core/Machin
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../../src/core/AppRecordSignatures.js';
 import { requestDigest, signPeerResult, verifyPeerResult } from '../../../src/localVerify/peerResultSignature.js';
 import { maskedPeerPrRun, stackImportProblem } from '../../../src/localVerify/LocalVerifyService.js';
-import { registerLocalVerifyRestartHold, updatePendingFromAutoUpdater } from '../../../src/localVerify/localVerifyWiring.js';
+import { hasPassingRecord, registerLocalVerifyRestartHold, updatePendingFromAutoUpdater } from '../../../src/localVerify/localVerifyWiring.js';
 import { AutoUpdater } from '../../../src/core/AutoUpdater.js';
 import type { UpdateChecker } from '../../../src/core/UpdateChecker.js';
 import type { StateManager } from '../../../src/core/StateManager.js';
@@ -470,6 +472,250 @@ function coordinator(opts: { ordered?: 1 | 2; pair?:boolean; stateDir?:string; e
 }
 
 // ── coordinator ────────────────────────────────────────────────────────
+
+describe('coordinator — a second lane beside the preferred peer', () => {
+  const base = { enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true };
+  const START = sha('b');
+  const lanes = LANES.filter((l) => l.gating).map((l) => ({ name: l.name, gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 }));
+  const head = (pr: number) => String(pr).repeat(40);
+
+  /** Changes 1..5 wait, and main really moves: each hand-off that acts lands its change as one new commit. */
+  async function lane(opts: { second?: string | null; files?: Record<number, string[] | undefined>; prs?: number[]; stateDir?: string } = {}) {
+    const second = opts.second === undefined ? 'coord' : opts.second;
+    const c = coordinator({ peerIds: ['peer1', 'peer2'], watermark: { lastGreenHead: START, lastGreenAt: '2026-10-21T12:00:00.000Z' }, ...(opts.stateDir ? { stateDir: opts.stateDir } : {}) });
+    const policy: Record<string, unknown> = { ...base, ...(second ? { secondLaneMachineId: second } : {}) };
+    const files = (pr: number) => (opts.files && pr in opts.files ? opts.files[pr] : [`src/part${pr}.ts`]);
+    for (const pr of [1, 2, 3, 4, 5]) c.views[pr] = view({ headRefOid: head(pr), title: `change ${pr}`, body: '', ...(files(pr) ? { files: files(pr)!.map((f) => ({ path: f })) } : {}) });
+    const main = [START];
+    const landed: number[] = [];
+    c.seams.baseHead = async () => main.at(-1)!;
+    c.seams.commitInfo = async (x) => (main.indexOf(x) > 0 ? { subject: 'fix: a landing', parents: [main[main.indexOf(x) - 1]], tree: x, files: null } as never : { subject: 'start', parents: [], tree: x, files: null } as never);
+    c.seams.changedPaths = async (_from, to) => files(main.includes(to) ? landed[main.indexOf(to) - 1] : Number(to[0])) ?? null;
+    c.seams.mergedPrOnMain = async (pr, at) => landed.indexOf(pr) >= 0 && landed.indexOf(pr) < main.indexOf(at);
+    c.svc.setRoutineMainDispatch(() => policy);
+    const github = { answer: Promise.resolve() };
+    c.svc.setMergeHandoff(async (r) => {
+      await github.answer;
+      landed.push(r.pr);
+      main.push(`${r.pr}f`.repeat(20));
+      return { acted: true, reason: 'merged' };
+    });
+    c.svc.noteMainHead(START, false);
+    for (const pr of opts.prs ?? [1, 2, 3, 4]) { await c.svc.request(pr); await c.runTimers(); }
+    // A hand-off after a moved main re-reads twice, 250 ms apart in real time: wait for it before the fake clock goes on.
+    const handedOver = () => vi.waitFor(() => { expect((c.svc as unknown as { mergeHold: unknown }).mergeHold).toBeNull(); }, { timeout: 5_000, interval: 20 });
+    const settle = async () => { for (let i = 0; i < 3; i++) { c.advance(31_000); await c.svc.tick(); await c.flush(); await handedOver(); await c.runTimers(); await handedOver(); } };
+    const pass = (r: { pr: number; baseSha: string }, machineId: string) => record({ pr: r.pr, headSha: head(r.pr), baseSha: r.baseSha, machineId, lanes,
+      startedAt: new Date(c.now() - 60_000).toISOString(), finishedAt: new Date(c.now()).toISOString() });
+    const done = new Map<string, LocalVerifyRecord>();
+    c.peer.signAs('self');
+    c.peer.setResult((id) => (done.has(id) ? { state: 'done', record: done.get(id)! } : { state: 'running' }));
+    const peerEnds = (i: number) => { const r = c.peer.runs()[i]; done.set(r.attemptId, { ...pass(r, 'peer1'), attempt: { id: r.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } }); };
+    const peerDone = async (i: number) => { peerEnds(i); await settle(); };
+    const localEnds = async () => {
+      const { pr, baseSha } = JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')) as { pr: number; baseSha: string };
+      await c.finish(0, { kind: 'record', record: pass({ pr, baseSha }, 'coord'), reasons: [], overlaps: [], keptWorktree: null });
+    };
+    const localDone = async () => { await localEnds(); await settle(); };
+    const events = (name: string) => fs.readFileSync(c.svc.auditPath, 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === name);
+    const local = () => c.spawned.map((x) => (JSON.parse(fs.readFileSync(x.inputPath, 'utf-8')) as { pr: number }).pr);
+    const passes = (pr: number) => hasPassingRecord(c.svc, pr, head(pr), 'main');
+    return { ...c, policy, main, landed, github, settle, handedOver, peerEnds, peerDone, localEnds, localDone, events, local, passes, peerRuns: () => c.peer.runs().map((r) => r.pr) };
+  }
+
+  it('is off without the setting: one change at a time, and the parsed policy has no new field', async () => {
+    const c = await lane({ second: null });
+    try {
+      await c.settle();
+      expect(c.peerRuns()).toEqual([1]);
+      expect(c.local()).toEqual([]);
+      expect(Object.keys(parseRoutineMainDispatchPolicy(base)!).sort()).toEqual(['allowPeerStackOnLocal', 'expectedReadyAt', 'groupPr', 'preferredPeerMachineId', 'reserveOrdinaryForPreferredPeer']);
+      for (const bad of ['peer1', '', 'a b', 7, null]) expect(parseRoutineMainDispatchPolicy({ ...base, secondLaneMachineId: bad })).toEqual(parseRoutineMainDispatchPolicy(base));
+      expect(parseRoutineMainDispatchPolicy({ ...base, reserveOrdinaryForPreferredPeer: false, secondLaneMachineId: 'coord' })).not.toHaveProperty('secondLaneMachineId');
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each([['this machine', 'coord'], ['another peer', 'peer2']])('runs one independent change beside the preferred peer on %s', async (_name, second) => {
+    const c = await lane({ second });
+    try {
+      await c.settle();
+      const beside = second === 'coord' ? c.local() : c.peerRuns().slice(1);
+      expect(c.peerRuns()[0]).toBe(1);
+      expect(beside).toEqual([2]);
+      expect([...c.peerRuns(), ...c.local()]).toHaveLength(2);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each([
+    ['shares a file with the running change', { files: { 2: ['src/part1.ts'], 3: ['src/part1.ts'], 4: ['src/part1.ts'] } }],
+    ['shares a file with the next waiting changes', { files: { 2: ['src/x.ts'], 3: ['src/x.ts'], 4: ['src/x.ts'] } }],
+    ['touches what every test uses', { files: { 2: ['package.json'], 3: ['package.json'], 4: ['package.json'] } }],
+    ['has no readable file list', { files: { 2: undefined, 3: undefined, 4: undefined } }],
+    ['has a list that may be cut short', { files: { 2: Array.from({ length: 100 }, (_, i) => `src/a${i}.ts`), 3: undefined, 4: undefined } }],
+    ['would leave fewer than two for the preferred peer', { prs: [1, 2, 3] }],
+  ])('keeps a change for the preferred peer when it %s', async (_name, opts) => {
+    const c = await lane(opts);
+    try {
+      await c.settle();
+      expect(c.peerRuns()).toEqual([1]);
+      expect(c.local()).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('lands its green only between two runs, and refuses or repeats no run of the preferred peer', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      await c.localDone(); // 2 is green while 1 still runs
+      expect(c.landed).toEqual([]);
+      expect(c.passes(2)).toBe(false); // nor may the merge watcher's own round take it
+      expect(c.events('second-lane-green-waits')).toMatchObject([{ pr: 2 }]);
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1, 2]);
+      expect(c.peer.runs()[1]).toMatchObject({ pr: 3, baseSha: c.main[2] }); // the next run tests both
+      expect((c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors).toEqual([2]);
+      await c.peerDone(1);
+      expect(c.landed).toEqual([1, 2, 3]);
+      expect(c.peerRuns()).toEqual([1, 3, 4]); // each once
+      expect(c.events('merge-handoff-stale-base')).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('gives the preferred peer its next change while the second lane still runs', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4, 5] });
+    try {
+      await c.settle();
+      expect(c.local()).toEqual([2]);
+      await c.peerDone(0);
+      await c.peerDone(1);
+      expect(c.landed).toEqual([1, 3]);
+      expect(c.peerRuns()).toEqual([1, 3, 4]);
+      await c.localDone();
+      expect(c.landed).toEqual([1, 3]);
+      await c.peerDone(2);
+      expect(c.landed).toEqual([1, 3, 4, 2]);
+      expect(c.events('merge-handoff-stale-base')).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('waits as well when it ends while a change of the preferred peer is landing', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      let answer!: () => void;
+      c.github.answer = new Promise<void>((resolve) => { answer = resolve; });
+      c.peerEnds(0);
+      c.advance(31_000);
+      await c.svc.tick();
+      await c.flush();
+      c.advance(21 * 60_000); // longer than the green of 1 counts by its age: only the open hand-off holds 2 back
+      await c.localEnds(); // GitHub has not answered for change 1 yet
+      expect(c.landed).toEqual([]);
+      expect(c.events('second-lane-green-waits')).toMatchObject([{ pr: 2 }]);
+      answer();
+      await c.flush();
+      await c.handedOver();
+      await c.settle();
+      expect(c.landed).toEqual([1, 2]);
+      expect(c.events('merge-handoff-stale-base-reverify')).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('waits for a green of the preferred peer that has not landed yet, but not for ever', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4] });
+    try {
+      await c.settle();
+      const index = (c.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index;
+      index.set('left for the watcher', record({ pr: 7, headSha: head(7), machineId: 'peer1', finishedAt: new Date(c.now()).toISOString() }));
+      await c.localDone();
+      c.peer.setStatus({ inFlight: null, slotBusy: true, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH });
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1]);
+      c.advance(20 * 60_000); // the merge watcher landed 7 in one of its rounds, or it is stuck
+      await c.settle();
+      expect(c.landed).toEqual([1, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('is not landed over a green of the preferred peer whose hand-off timed out, until the late answer', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      await c.localDone();
+      let answer!: () => void;
+      c.github.answer = new Promise<void>((resolve) => { answer = resolve; });
+      c.peer.setStatus({ inFlight: null, slotBusy: true, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH });
+      c.peerEnds(0);
+      c.advance(31_000);
+      await c.svc.tick();
+      await c.flush();
+      c.advance(30 * 60_000);
+      await c.runTimers(); // the hand-off of 1 gives up; GitHub has still not answered
+      expect(c.events('merge-handoff-result')).toMatchObject([{ pr: 1, outcome: 'timeout', acted: false }]);
+      await c.settle();
+      expect(c.events('second-lane-green-offered')).toEqual([]);
+      answer();
+      await c.flush();
+      await c.settle();
+      expect(c.landed).toEqual([1, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('leaves a repair to the merge watcher while main is red, and starts nothing beside', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      const health = (c.svc as unknown as { health: { isHealthy(): boolean } }).health;
+      health.isHealthy = () => false;
+      await c.localEnds(); // 2 turns out to be the repair
+      expect(c.passes(2)).toBe(true);
+      expect(c.events('second-lane-green-waits')).toEqual([]);
+      expect((c.svc as unknown as { secondLaneTakes(e: unknown, m: string): boolean }).secondLaneTakes(c.svc.snapshot().queue[1], 'coord')).toBe(false);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('keeps a green waiting for the gap when the setting is removed meanwhile', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      await c.localDone();
+      delete c.policy.secondLaneMachineId;
+      await c.settle();
+      expect(c.landed).toEqual([]);
+      expect(c.passes(2)).toBe(false);
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('never puts a second untested combination on main: the green is tested again instead', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      await c.localDone();
+      (c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors = [9];
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1]);
+      expect(c.events('merge-handoff-landing-apart')).toMatchObject([{ pr: 2, survives: false, reason: 'earlier-survivor-untested' }]);
+      expect(c.events('merge-handoff-stale-base-reverify')).toMatchObject([{ pr: 2 }]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('finds a waiting green again after a restart lost it, and lands it by the same way', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      await c.localDone();
+      (c.svc as unknown as { secondLaneGreens: Map<number, unknown> }).secondLaneGreens.clear();
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1]);
+      expect(c.passes(2)).toBe(false);
+      expect(await c.svc.request(2, { explicit: false })).toMatchObject({ ok: true });
+      await c.peerDone(1);
+      expect(c.landed).toEqual([1, 3, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+});
 
 describe('coordinator — reserving ordinary changes for the preferred peer', () => {
   const policy = { enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true };
