@@ -15,7 +15,6 @@
  * downstream consumers must re-ground against the code before acting on one.
  */
 import fs from 'node:fs';
-import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
@@ -152,6 +151,9 @@ const DEFAULT_MAX_DEPTH = 12;
 const DEFAULT_LEAF_EXTENSIONS = ['.ts', '.js', '.mjs', '.cjs'];
 const DEFAULT_EXCLUDE_SUBSTRINGS = ['.test.', '.spec.', '.d.ts'];
 const GIT_OP = 'cartographer-tree';
+
+/** A folder below the root with its own `.git` is another checkout (a worktree, a submodule): named in the map, not entered. */
+const isOtherCheckout = (entries: fs.Dirent[]): boolean => entries.some((e) => e.name === '.git');
 
 interface ChunkedScaffoldOptions {
   chunkNodes: number;
@@ -304,6 +306,7 @@ export class CartographerTree {
         // nodes; the scaffold treats it as empty and moves on (read-only map).
         return [];
       }
+      if (depth > 0 && isOtherCheckout(entries)) return [];
       const children: string[] = [];
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.isDirectory()) {
@@ -382,12 +385,13 @@ export class CartographerTree {
     while (stack.length > 0) {
       const { abs, rel, depth } = stack.pop()!;
       let real: string;
-      try { real = timedSync('CartographerTree.realpathSync', () => fs.realpathSync(abs)); } catch { continue; }
+      try { real = await fs.promises.realpath(abs); } catch { continue; }
       if (visitedReal.has(real)) continue;
       visitedReal.add(real);
       if (depth > this.maxDepth) continue;
       let entries: fs.Dirent[];
-      try { entries = timedSync('CartographerTree.readdirSync', () => fs.readdirSync(abs, { withFileTypes: true })); } catch { continue; }
+      try { entries = await fs.promises.readdir(abs, { withFileTypes: true }); } catch { continue; }
+      if (depth > 0 && isOtherCheckout(entries)) continue;
       const kids: string[] = [];
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.isDirectory()) {
@@ -447,17 +451,6 @@ export class CartographerTree {
       }
       await tick();
     }
-    // Prune node files for paths that disappeared.
-    if (fs.existsSync(this.nodesDir)) {
-      for (const f of fs.readdirSync(this.nodesDir)) {
-        if (f.endsWith('.json') && !keep.has(f)) {
-          try { SafeFsExecutor.safeUnlinkSync(path.join(this.nodesDir, f), { operation: 'cartographer-prune-stale-node' }); }
-          catch { /* best-effort prune */ }
-        }
-        await tick();
-      }
-    }
-
     // ── Pass 3: STREAM the index to a tmp file incrementally (bounded per-yield),
     //    then atomic-rename. NOT a single 67MB JSON.stringify — that one synchronous
     //    serialize would block the event loop on a real tree (the boot half of the
@@ -496,6 +489,15 @@ export class CartographerTree {
       fs.closeSync(fd);
     }
     fs.renameSync(tmp, this.indexPath);
+
+    // Prune node files for paths that disappeared. After the index is published: a long clean-up
+    // that runs out of time stops here and goes on at the next start, and the map stays usable.
+    for await (const { name } of await fs.promises.opendir(this.nodesDir)) {
+      if (opts.shouldAbort?.()) break;
+      if (!name.endsWith('.json') || keep.has(name)) continue;
+      try { await SafeFsExecutor.safeUnlink(path.join(this.nodesDir, name), { operation: 'cartographer-prune-stale-node' }); }
+      catch { /* best-effort prune */ }
+    }
     return { nodeCount: nodes.size };
   }
 

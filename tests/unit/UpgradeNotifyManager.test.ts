@@ -255,7 +255,7 @@ describe('UpgradeNotifyManager', () => {
 
   describe('buildPrompt()', () => {
     // Silent-by-default (mature-update-announcements spec): the dashboard
-    // URL/PIN/version/reply-script are injected only when there is a user-facing
+    // URL/version/reply-script are injected only when there is a user-facing
     // announcement to compose. A guide carrying a `user_announcement` user entry
     // exercises that announce branch.
     const ANNOUNCE_GUIDE = [
@@ -288,11 +288,12 @@ describe('UpgradeNotifyManager', () => {
       expect(prompt).toContain('https://test.trycloudflare.com/dashboard');
     });
 
-    it('includes dashboard PIN (announce branch)', () => {
+    it('omits the dashboard PIN and the suggestion to share it', () => {
       const manager = new UpgradeNotifyManager(config, spawnSession, isSessionComplete, logActivity, TEST_TIMING);
       const prompt = manager.buildPrompt(ANNOUNCE_GUIDE);
 
-      expect(prompt).toContain('123456');
+      expect(prompt).not.toContain(config.dashboardPin);
+      expect(prompt).not.toMatch(/\bPINs?\b/i);
     });
 
     it('includes current version (announce branch)', () => {

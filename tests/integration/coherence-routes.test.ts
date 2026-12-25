@@ -6,6 +6,10 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { CoherenceMonitor } from '../../src/monitoring/CoherenceMonitor.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { ProjectMapper } from '../../src/core/ProjectMapper.js';
@@ -63,7 +67,11 @@ describe('Coherence Gate + Project Map API routes', () => {
       users: [],
     };
 
+    const { stateDir } = project;
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    const coherenceMonitor = new CoherenceMonitor({ stateDir, liveConfig: new LiveConfig(stateDir) });
     server = new AgentServer({
+      coherenceMonitor,
       config,
       sessionManager: mockSM as any,
       state: project.state,
@@ -78,6 +86,22 @@ describe('Coherence Gate + Project Map API routes', () => {
   afterAll(async () => {
     await server.stop();
     project.cleanup();
+  });
+
+  it('repairs a missing dashboard PIN without putting the digits in the response or saved report', async () => {
+    const { stateDir } = project;
+    fs.writeFileSync(path.join(stateDir, 'state', 'kv.json'), JSON.stringify({ 'dashboard-topic': 123 }));
+    const result = await request(app).post('/health/coherence/check')
+      .set('Authorization', `Bearer ${AUTH_TOKEN}`).expect(200);
+    const pin = new LiveConfig(stateDir).get<string>('dashboardPin', '');
+    expect(pin).toMatch(/^\d{6}$/);
+    const saved = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'coherence-report.json'), 'utf8'));
+    for (const report of [result.body, saved]) {
+      expect(report.checks).toContainEqual(expect.objectContaining({
+        name: 'readiness-dashboard-pin', corrected: true,
+      }));
+      expect(JSON.stringify(report.checks)).not.toContain(pin);
+    }
   });
 
   // ── Project Map ────────────────────────────────────────────────

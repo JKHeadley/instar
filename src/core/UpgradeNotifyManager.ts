@@ -30,7 +30,7 @@ export interface UpgradeNotifyConfig {
   stateDir: string;
   /** Server port */
   port: number;
-  /** Dashboard PIN (if set) */
+  /** Retained for caller compatibility. Announcements never need the PIN. */
   dashboardPin: string;
   /** Tunnel URL (if available) */
   tunnelUrl: string;
@@ -195,7 +195,7 @@ export class UpgradeNotifyManager {
    * Build the upgrade-notify prompt with all context.
    */
   buildPrompt(guideContent: string): string {
-    const { dashboardPin, currentVersion, replyScript, notifyTopicId } = this.config;
+    const { currentVersion, replyScript, notifyTopicId } = this.config;
     const dashboardUrl = this.config.tunnelUrl
       ? `${this.config.tunnelUrl}/dashboard`
       : `http://localhost:${this.config.port}/dashboard`;
@@ -221,7 +221,7 @@ export class UpgradeNotifyManager {
           '   - Write like you\'re texting a friend — warm, conversational, no jargon',
           '   - This should NOT look like a changelog or release notes',
           '   - Apply each announcement\'s maturity framing and badge verbatim in spirit (experimental ⇒ say it is early and not ready for general use)',
-          '   - Include CONCRETE details — actual URLs, PINs, things they can click/use right now (only for STABLE features they can actually use)',
+          '   - Include CONCRETE details — links they can use right now (only for STABLE features they can actually use)',
           '   - NEVER mention "bearer tokens", "auth tokens", version numbers in headers, or internal implementation details',
           '   - NO bullet lists, NO markdown headers, NO technical formatting — just natural sentences',
           '',
@@ -230,7 +230,6 @@ export class UpgradeNotifyManager {
           '',
           '   CONCRETE DETAILS YOU MAY USE:',
           `   - Dashboard URL: ${dashboardUrl}`,
-          dashboardPin ? `   - Dashboard PIN: ${dashboardPin}` : '   - No dashboard PIN set',
           `   - Current version: ${currentVersion}`,
           '',
           'Send the message via Telegram:',

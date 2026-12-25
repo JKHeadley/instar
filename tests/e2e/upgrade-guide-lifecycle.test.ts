@@ -301,7 +301,7 @@ New stuff.
   it('notification prompt contains guide content, steps, and concrete details', async () => {
     cleanState();
     // A user-facing announcement so the prompt's announce branch fires (the
-    // concrete dashboard/PIN/reply details are injected only when composing a
+    // concrete dashboard link and reply details are injected only when composing a
     // user message — silent-by-default, mature-update-announcements spec).
     writeVersionedGuide('0.9.86', { announce: true });
 
@@ -331,7 +331,7 @@ New stuff.
 
     // Concrete details
     expect(prompt).toContain('test.tunnel.dev');
-    expect(prompt).toContain('test-pin');
+    expect(prompt).not.toContain('test-pin');
     expect(prompt).toContain('telegram-reply.sh');
   });
 

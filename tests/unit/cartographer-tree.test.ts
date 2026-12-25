@@ -76,6 +76,63 @@ describe('CartographerTree.scaffoldChunked', () => {
     }
     expect(t.getNode('src/index.ts')?.summary).toBe('entry point');
   });
+
+  const run = (t: CartographerTree, shouldAbort?: () => boolean) => t.scaffoldChunked({
+    chunkNodes: 500,
+    onYield: () => new Promise<void>((resolve) => setImmediate(resolve)),
+    ...(shouldAbort ? { shouldAbort } : {}),
+  });
+  const indexFile = () => path.join(stateDir, 'cartographer', 'index.json');
+  const indexed = () => Object.keys(JSON.parse(fs.readFileSync(indexFile(), 'utf8')).nodes);
+
+  it('names another checkout inside the project but does not map its contents', async () => {
+    for (const dir of ['copies/one', 'copies/two']) {
+      fs.mkdirSync(path.join(repo, dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(repo, dir, 'src', 'index.ts'), 'export const a = 1;\n');
+    }
+    fs.writeFileSync(path.join(repo, 'copies', 'one', '.git'), 'gitdir: /elsewhere\n'); // a worktree
+    fs.mkdirSync(path.join(repo, 'copies', 'two', '.git')); // a clone
+    fs.mkdirSync(path.join(repo, 'copies', 'plain'));
+    fs.writeFileSync(path.join(repo, 'copies', 'plain', 'own.ts'), 'export const b = 1;\n');
+
+    await run(tree());
+    const chunked = indexed();
+    expect(chunked).toEqual(expect.arrayContaining(['src/index.ts', 'copies/one', 'copies/two', 'copies/plain/own.ts']));
+    expect(chunked.filter((p) => /^copies\/(one|two)\//.test(p))).toEqual([]);
+
+    expect(Object.keys(tree().scaffold().nodes).sort()).toEqual([...chunked].sort());
+  });
+
+  it('walks the folders without a blocking read', async () => {
+    const list = vi.spyOn(fs, 'readdirSync');
+    const resolve = vi.spyOn(fs, 'realpathSync');
+    try {
+      await run(tree());
+      const walked = (calls: unknown[][]) => calls.map(([p]) => String(p)).filter((p) => p === repo || p.startsWith(path.join(repo, 'src')));
+      expect(walked(list.mock.calls)).toEqual([]);
+      expect(walked(resolve.mock.calls)).toEqual([]);
+    } finally {
+      list.mockRestore();
+      resolve.mockRestore();
+    }
+    expect(indexed()).toContain('src/core/Thing.ts');
+  });
+
+  it('publishes the map before it clears old entries, and goes on clearing at the next start', async () => {
+    const nodesDir = path.join(stateDir, 'cartographer', 'nodes');
+    fs.mkdirSync(nodesDir, { recursive: true });
+    const old = Array.from({ length: 20 }, (_, i) => path.join(nodesDir, `old-${i}.json`));
+    for (const f of old) fs.writeFileSync(f, '{}');
+
+    // Time is up as soon as the map is there: the clean-up has not begun.
+    await run(tree(), () => fs.existsSync(indexFile()));
+    expect(indexed()).toContain('src/index.ts');
+    expect(old.filter((f) => fs.existsSync(f))).toHaveLength(20);
+
+    await run(tree());
+    expect(old.filter((f) => fs.existsSync(f))).toEqual([]);
+    expect(tree().getNode('src/index.ts')?.path).toBe('src/index.ts');
+  });
 });
 
 describe('CartographerTree.scaffold', () => {

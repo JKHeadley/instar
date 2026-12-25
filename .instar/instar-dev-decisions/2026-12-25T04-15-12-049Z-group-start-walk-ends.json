@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-25T04:15:12.049Z",
+  "slug": "group-start-walk-ends",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 65,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CartographerTree.ts",
+      "src/core/UpgradeNotifyManager.ts",
+      "src/messaging/recipientTranscriptRead.ts",
+      "src/monitoring/CoherenceMonitor.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f4a8981106ff5a66bae4709ac3f10d4ad4be9b12e45051829e0ebad07152ef67",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer, retry or message; the kept list of folder names has an upper limit."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two folder reads that no longer block, and two texts without a number; no stored format changes and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T04-14-44-198Z-group-start-walk-ends-9bfdf6c2.json",
+      "hash": "9ffedf2110b9ed0f71f25028d30ddcf8bd5ffe1c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-start-walk-ends.md",
+      "hash": "4ab82f7b1e34f52b7df3ffb5ad47f022a1e6b228",
+      "stagedHash": "4ab82f7b1e34f52b7df3ffb5ad47f022a1e6b228"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 107
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 208
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CartographerTree.ts",
+        "added": 16,
+        "deleted": 14,
+        "baseBlob": "136d8f7e35ad937b6a00536514a79f1edcccfc4e",
+        "stagedBlob": "05e2cba3464b036d1b860b54e0de912448a8f087"
+      },
+      {
+        "path": "src/core/UpgradeNotifyManager.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "8c96fcd3a4936c3d9e2369045109956409f606fd",
+        "stagedBlob": "9ebe16e8d65abdd79e1fb0a637acd2cd897bf5c7"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "a099b7688c3eb9140e5486012df0f2830752c1a3",
+        "stagedBlob": "8b01548d423d138c44fc2c5badb7c5b4a42760d6"
+      },
+      {
+        "path": "src/monitoring/CoherenceMonitor.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e534329b6422f1f96ca06de48ec90c28e8dba7c1",
+        "stagedBlob": "af341168cf1558d8f5b31ea66e2614062304a62b"
+      }
+    ]
+  }
+}

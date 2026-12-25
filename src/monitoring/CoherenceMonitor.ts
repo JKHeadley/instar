@@ -593,14 +593,15 @@ export class CoherenceMonitor extends EventEmitter {
           // Self-correct: generate a PIN
           const newPin = String(randomInt(100000, 1000000));
           liveConfig.set('dashboardPin', newPin);
+          const detail = 'Generated a missing dashboard PIN';
           results.push({
             name: 'readiness-dashboard-pin',
             passed: false,
             message: 'Dashboard PIN was missing',
             corrected: true,
-            correctionDetail: `Generated PIN: ${newPin}`,
+            correctionDetail: detail,
           });
-          this.logCorrection('readiness-dashboard-pin', `Generated missing dashboard PIN: ${newPin}`);
+          this.logCorrection('readiness-dashboard-pin', detail);
         }
       }
     } catch {
