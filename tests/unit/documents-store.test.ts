@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
@@ -72,6 +72,50 @@ describe('DocumentStore', () => {
     ready = true;
     expect(B.s.recheckPending()).toBe(1);
     expect(B.s.health().pending).toBe(0);
+  });
+
+  it('rows that go on waiting are not written again at every re-check or resend; what changes is written once', () => {
+    const k = keys(); let known = false;
+    const A = store('A', k);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-')); tmp.push(dir);
+    const open = () => new DocumentStore(dir, { signer: k.signer('B'), keyLookup: (id) => (known ? k.lookup(id) : { status: 'unknown' }), standing: () => 'ok' });
+    const B = open();
+    const rows = [A.s.append(DOC, created, { actor: agent, access: {}, primaryRow: null })];
+    for (let i = 0; i < 19; i++) rows.push(A.s.append(DOC, { eventKind: 'title', titleHash: H(`t${i}`) }, { actor: agent, access: {}, primaryRow: rowKeyOf(rows[0]!) }));
+    for (const r of rows) expect(B.ingest(r)).toBe('pending');
+    const file = path.join(dir, 'documents', 'pending.jsonl');
+    const lines = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
+    expect(lines()).toBe(20);
+
+    const write = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync');
+    const writes = () => write.mock.calls.filter((c) => c[0] === file).length;
+    try {
+      expect(B.recheckPending()).toBe(0);
+      for (const r of rows) expect(B.ingest(JSON.parse(JSON.stringify(r)) as DocRow)).toBe('pending'); // a peer sends them again
+      expect(writes()).toBe(0);
+      expect(B.health().pending).toBe(20);
+      // The same row with another signature is another text: it replaces the waiting one, on disk too.
+      B.ingest({ ...rows[19]!, machineSig: { ...rows[19]!.machineSig, sig: rows[18]!.machineSig.sig } });
+      expect(writes()).toBe(1);
+      B.ingest(rows[19]!);
+      expect(writes()).toBe(2);
+      // A write that fails while a row is replaced is repeated at the next re-check.
+      write.mockImplementationOnce(() => { throw new Error('disk full'); });
+      expect(() => B.ingest({ ...rows[19]!, machineSig: { ...rows[19]!.machineSig, sig: rows[17]!.machineSig.sig } })).toThrow('disk full');
+      B.recheckPending();
+      expect(fs.readFileSync(file, 'utf8').split(rows[17]!.machineSig.sig)).toHaveLength(3);
+      B.ingest(rows[19]!);
+      write.mockClear();
+      expect(open().health().pending).toBe(20); // a restart still knows every waiting row
+
+      known = true;
+      expect(B.recheckPending()).toBe(20);
+      expect(writes()).toBe(1);
+      expect(lines()).toBe(0);
+      expect(B.recheckPending()).toBe(0);
+      expect(writes()).toBe(1);
+    } finally { write.mockRestore(); }
+    expect(open().rowsOf(DOC).length).toBe(20);
   });
 
   it('purge deletes text everywhere and refuses it again; prune keeps blobs a kept version shares', () => {

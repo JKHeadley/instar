@@ -76,6 +76,8 @@ export class DocumentStore {
   private heads = new Map<string, { seq: number; hash: string }>();
   private byDoc = new Map<string, DocRow[]>();
   private pending = new Map<string, DocRow>();
+  /** Rows in the pending file. Between writes rows only leave `pending`, so an equal count means the file is current. */
+  private pendingOnDisk = 0;
   private purged = new Set<string>();
   private pruned = new Map<string, Set<string>>();
   private ignored: Record<string, number> = {};
@@ -123,7 +125,9 @@ export class DocumentStore {
       const head = this.heads.get(m.s);
       if (!head || m.seq > head.seq) this.heads.set(m.s, { seq: m.seq, hash: m.hash });
     }
-    for (const row of readJsonl<DocRow>(this.pendingFile)) if (!this.held.has(rowKeyOf(row))) this.pending.set(rowKeyOf(row), row);
+    const waiting = readJsonl<DocRow>(this.pendingFile);
+    this.pendingOnDisk = waiting.length;
+    for (const row of waiting) if (!this.held.has(rowKeyOf(row))) this.pending.set(rowKeyOf(row), row);
     for (const [k, why] of Object.entries(readJson<Record<string, 'origin-pending' | 'origin-held' | 'origin-denied' | 'standing'>>(this.hiddenFile) ?? {})) this.hidden.set(k, why);
   }
 
@@ -288,12 +292,12 @@ export class DocumentStore {
       again = false;
       const rows = [...this.pending.values()].sort((a, b) => a.seq - b.seq);
       for (const r of rows) {
-        this.pending.delete(rowKeyOf(r));
-        const res = this.ingest(r);
+        const res = this.ingest(r); // a row that still waits stays in place and writes nothing
+        if (res !== 'pending') this.pending.delete(rowKeyOf(r));
         if (res === 'applied') { applied++; again = true; }
       }
     }
-    this.writePending();
+    if (this.pending.size !== this.pendingOnDisk) this.writePending();
     return applied;
   }
 
@@ -404,6 +408,8 @@ export class DocumentStore {
   }
 
   private hold(row: DocRow): IngestResult {
+    const known = this.pending.get(rowKeyOf(row));
+    if (known && (known === row || JSON.stringify(known) === JSON.stringify(row))) return 'pending'; // already in the file
     this.pending.set(rowKeyOf(row), row);
     this.writePending();
     return 'pending';
@@ -415,7 +421,9 @@ export class DocumentStore {
   }
 
   private writePending(): void {
+    this.pendingOnDisk = -1; // unknown until the write succeeds, so a failed one is repeated at the next re-check
     SafeFsExecutor.atomicWriteFileSync(this.pendingFile, [...this.pending.values()].map((r) => JSON.stringify(r)).join('\n') + (this.pending.size ? '\n' : ''), { operation: 'documents.pending', mode: 0o600 });
+    this.pendingOnDisk = this.pending.size;
   }
 }
 

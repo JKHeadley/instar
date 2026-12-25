@@ -394,7 +394,9 @@ const JUDGMENT_CHARS = 140;
 
 function renderConfirmBlocks(blocks: NoteItem[], cap: number, statusUrl: string | null): string {
   const n = blocks.length;
-  const head = n === 1 ? '1 project looks finished and needs your OK' : `${n} projects look finished and need your OK`;
+  // "Finished" is only said when nothing is left for the owner to judge; passing automatic checks alone do not show it.
+  const open = blocks.some((i) => i.confirm!.judgment.length > 0);
+  const head = n === 1 ? `1 project ${open ? 'needs your decision' : 'looks finished and needs your OK'}` : `${n} projects ${open ? 'need your decision' : 'look finished and need your OK'}`;
   const shown = blocks.slice(0, cap).map((i, idx) => {
     const c = i.confirm!;
     const lines = [`${idx + 1}. ${c.title}`];

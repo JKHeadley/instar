@@ -71,13 +71,13 @@ describe('confirmButtonLabel', () => {
   });
 });
 
-describe('composeNote — grouped "looks finished" blocks', () => {
+describe('composeNote — grouped confirm blocks', () => {
   it('one headline with the count, one block per project, no repeated boilerplate', () => {
     const t = composeNote([
       confirm('Monroe launch', 5, ['The launch checklist reads complete to you'], 'https://cos.example/p/1'),
       confirm('AI spend', 1, [], null),
     ], 5, 'https://cos.example/cos', null)!;
-    expect(t.split('\n')[0]).toBe('2 projects look finished and need your OK');
+    expect(t.split('\n')[0]).toBe('2 projects need your decision');
     expect(t).toContain('1. Monroe launch\nAll 5 automatic checks pass.\nYour call:\n  "The launch checklist reads complete to you"\nDetails: https://cos.example/p/1');
     expect(t).toContain('2. AI spend\nIts one automatic check passes.');
     expect(t).not.toContain('Needs you');
@@ -85,9 +85,15 @@ describe('composeNote — grouped "looks finished" blocks', () => {
   });
   it('singular headline; several judgment items are quoted and the overflow is counted', () => {
     const t = composeNote([confirm('X', 2, ['a', 'b', 'c'], null)], 5, null, null)!;
-    expect(t.startsWith('1 project looks finished and needs your OK')).toBe(true);
+    expect(t.startsWith('1 project needs your decision')).toBe(true);
     expect(t).toContain('1. X\n'); expect(t).toContain('Tap "Done: 1" below');
     expect(t).toContain('Your calls:\n  "a"\n  "b"\n  +1 more on its page');
+  });
+  it('"looks finished" is said only when nothing is left for the owner to judge', () => {
+    const head = (blocks: NoteItem[]) => composeNote(blocks, 5, null, null)!.split('\n')[0];
+    expect(head([confirm('X', 2, [], null)])).toBe('1 project looks finished and needs your OK');
+    expect(head([confirm('X', 2, [], null), confirm('Y', 1, [], null)])).toBe('2 projects look finished and need your OK');
+    expect(head([confirm('X', 2, ['It feels finished'], null)])).toBe('1 project needs your decision');
   });
   it('other Needs-you items follow under "Also needs you"', () => {
     const t = composeNote([confirm('X', 2, [], null), { kind: 'needs-you', text: 'Y is parked. Unpark?' }], 5, null, null)!;

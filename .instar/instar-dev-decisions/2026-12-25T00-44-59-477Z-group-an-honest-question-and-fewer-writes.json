@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T00:44:59.477Z",
+  "slug": "group-an-honest-question-and-fewer-writes",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/documents/store.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9091c10e49f1a8873a6929c1fbaeb20c3edd6f4aa4bc0191748eb6ea874b52cc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; an existing check writes less"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Wording that exists already is used in more cases, and one file is written less often; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T00-44-30-503Z-group-an-honest-question-and-fewer-writes-0dcbf631.json",
+      "hash": "b4cdbd2480e213cf19721637dd8b0ed96fef5913",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-an-honest-question-and-fewer-writes.md",
+      "hash": "cef1ec7dabd3e51148c557f3e67541de8c4382dc",
+      "stagedHash": "cef1ec7dabd3e51148c557f3e67541de8c4382dc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 240
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 72
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "a76e974505a90181fe0efb14b62d41d4d8227db8",
+        "stagedBlob": "b5ddbf42b2f975ff037ebaaad0d628835c69802f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "1a2afd6ab80b447686434d5ef40b5f38ac11d763",
+        "stagedBlob": "cc5219647654047cd2dc68e6a2f9806ab3f10dc4"
+      },
+      {
+        "path": "src/documents/store.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "288327410414b51574d109b619b13a88640e61e0",
+        "stagedBlob": "6047a88eb0cf8118aad86d5d10de81d2e24e3c4e"
+      }
+    ]
+  }
+}
