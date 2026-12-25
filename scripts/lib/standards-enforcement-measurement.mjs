@@ -156,6 +156,47 @@ function directorySnapshot(root) {
   };
 }
 
+/** Every file under one folder of a commit, read by one git process. Null when the answer is not complete. */
+export function readBlobs(root, revision, prefix) {
+  const listed = git(root, ['ls-tree', '-r', '-z', revision, '--', prefix]);
+  if (listed === null) return null;
+  const entries = listed.split('\0').filter(Boolean).map((row) => {
+    const tab = row.indexOf('\t');
+    const [, type, oid] = row.slice(0, tab).split(' ');
+    return { type, oid, rel: row.slice(tab + 1) };
+  }).filter((entry) => entry.type === 'blob');
+  const child = spawnSync(SYSTEM_GIT, ['cat-file', '--batch'], {
+    cwd: root,
+    input: entries.map((entry) => `${entry.oid}\n`).join(''),
+    timeout: 60_000,
+    maxBuffer: 512 * 1024 * 1024,
+    env: scrubbedGitEnv(root),
+  });
+  if (child.error || child.status !== 0) return null;
+  const files = new Map();
+  let at = 0;
+  for (const { oid, rel } of entries) {
+    const end = child.stdout.indexOf(10, at);
+    const [gotOid, type, size] = child.stdout.toString('latin1', at, end).split(' ');
+    if (end < 0 || gotOid !== oid || type !== 'blob') return null;
+    at = end + 1 + Number(size);
+    if (child.stdout[at] !== 10) return null;
+    files.set(rel, child.stdout.subarray(end + 1, at));
+    at += 1;
+  }
+  return files;
+}
+
+const isWordByte = (byte) => byte === 95 || (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122);
+
+/** The same whole-word answer as `git grep -w --fixed-strings`. */
+export function hasWord(blob, word) {
+  for (let i = blob.indexOf(word); i >= 0; i = blob.indexOf(word, i + 1)) {
+    if (!isWordByte(blob[i - 1]) && !isWordByte(blob[i + word.length])) return true;
+  }
+  return false;
+}
+
 /**
  * Resolve the measurement oracle. Production ignores candidate remotes and tracking refs:
  * the server-advertised main SHA is reduced to a content-addressed merge base. An explicit
@@ -186,7 +227,12 @@ export function resolveProtectedMeasurementSnapshot({ root, fixtureRoot = null }
       return value;
     };
   };
-  const show = memo((rel) => git(root, ['show', `${baseRevision}:${rel}`]));
+  // Most questions are about files under src: hundreds of reads and one search per
+  // marker. One batch answers them all; without it every question below asks git alone.
+  let batch;
+  const src = () => (batch ??= { files: readBlobs(root, baseRevision, 'src') }).files;
+  const show = memo((rel) => (rel.startsWith('src/') ? src()?.get(rel)?.toString('utf8') : undefined) ??
+    git(root, ['show', `${baseRevision}:${rel}`]));
   const lsTree = memo((prefix) => git(root, ['ls-tree', '-r', '--name-only', baseRevision, '--', prefix]));
   const grep = memo((marker) => git(root, ['grep', '-q', '-w', '--fixed-strings', marker, baseRevision, '--', 'src']));
   return {
@@ -204,7 +250,8 @@ export function resolveProtectedMeasurementSnapshot({ root, fixtureRoot = null }
     },
     hasMarker(marker) {
       if (typeof marker !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(marker)) return false;
-      return grep(marker) !== null;
+      const files = src();
+      return files ? [...files.values()].some((blob) => hasWord(blob, marker)) : grep(marker) !== null;
     },
   };
 }

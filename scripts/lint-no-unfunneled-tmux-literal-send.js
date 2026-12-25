@@ -138,7 +138,9 @@ export function collectStringConsts(code) {
 const MAX_ARRAY_CHARS = 4000;
 export function arrayRegions(code) {
   const regions = [];
+  let line = 1;
   for (let i = 0; i < code.length; i++) {
+    if (code[i] === '\n') line += 1;
     if (code[i] !== '[') continue;
     let depth = 0;
     let quote = null;
@@ -156,7 +158,6 @@ export function arrayRegions(code) {
     }
     if (depth !== 0) continue;
     const text = code.slice(i, j + 1);
-    const line = code.slice(0, i).split('\n').length;
     regions.push({ text, line });
   }
   return regions;

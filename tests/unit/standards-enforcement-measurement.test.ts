@@ -1,12 +1,15 @@
-// safe-git-allow: no git operations; isolated directory snapshots exercise the protected/candidate boundary.
+// safe-git-allow: git runs only in a throwaway repository under the temp folder; the other cases use directory snapshots.
 import { afterEach, describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   gradeFileReference,
+  hasWord,
   measureAnchoredEnforcement,
+  readBlobs,
   resolveProtectedMeasurementSnapshot,
 } from '../../scripts/lib/standards-enforcement-measurement.mjs';
 
@@ -306,5 +309,48 @@ describe('protected standards enforcement measurement', () => {
     expect(result.population).toEqual(expect.objectContaining({ protectedBase: 0, candidate: 0, continuity: 0 }));
     expect(result.errors.join('\n')).toContain('protected rule population is empty or unreadable');
     expect(result.errors.join('\n')).toContain('candidate rule population is empty or unreadable');
+  });
+});
+
+describe('one batch read of a folder at a commit', () => {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (root: string, ...args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: root, env, encoding: 'utf8' });
+  const repo = (files: Record<string, string | Buffer>): string => {
+    const root = makeRoot();
+    git(root, 'init', '-q');
+    for (const [rel, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), content);
+    }
+    git(root, 'add', '-A');
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'fixture');
+    return root;
+  };
+
+  it('returns every file byte for byte, as committed and not as it lies on disk', () => {
+    const files = {
+      'src/a.ts': 'const a = 1;\n',
+      'src/empty.ts': '',
+      'src/no newline.ts': 'x',
+      'src/grüße.ts': '\ufeffconst g = "ü";\n',
+      'src/deep/bin.dat': Buffer.from([0, 10, 255, 10, 0]),
+      'docs/other.md': 'not asked for\n',
+    };
+    const root = repo(files);
+    fs.writeFileSync(path.join(root, 'src/a.ts'), 'changed after the commit');
+    const read = readBlobs(root, 'HEAD', 'src')!;
+    expect([...read.keys()].sort()).toEqual(Object.keys(files).filter((rel) => rel.startsWith('src/')).sort());
+    for (const [rel, blob] of read) expect(blob.equals(Buffer.from(files[rel as keyof typeof files])), rel).toBe(true);
+  });
+
+  it('says null for a commit it cannot read, so the caller asks file by file', () => {
+    expect(readBlobs(repo({ 'src/a.ts': 'a' }), 'f'.repeat(40), 'src')).toBeNull();
+  });
+
+  it.each(['Guard', 'GuardMap', 'my_Guard', 'Guar', 'end', 'absent'])('answers the whole word %s like git grep', (word) => {
+    const root = repo({ 'src/a.ts': 'GuardMap my_Guard Guard2 (Guard)\nüend', 'src/b.ts': 'Guar_ Guard' });
+    const read = readBlobs(root, 'HEAD', 'src')!;
+    const byGit = spawnSync('/usr/bin/git', ['grep', '-q', '-w', '--fixed-strings', word, 'HEAD', '--', 'src'], { cwd: root, env }).status === 0;
+    expect([...read.values()].some((blob) => hasWord(blob, word))).toBe(byGit);
   });
 });

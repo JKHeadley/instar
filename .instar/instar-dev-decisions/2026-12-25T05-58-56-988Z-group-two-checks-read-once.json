@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T05:58:56.988Z",
+  "slug": "group-two-checks-read-once",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 54,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/standards-enforcement-measurement.mjs",
+      "scripts/lint-no-unfunneled-tmux-literal-send.js"
+    ],
+    "addedLines": 51,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "baa91374a6fdfe3aaedd6a6ba2033f8e9f4eb0667442bc11ebb8621da100b1af",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two read-only checks read and count less; no action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two read-only checks change how they read and count; their results were compared and are the same, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-58-26-987Z-group-two-checks-read-once-2e53eef4.json",
+      "hash": "ccea762321e55dd1350f928c50c1c9ca4a65f66d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-checks-read-once.md",
+      "hash": "92b77894a21a92459351c06a37cb5a5bbb7672c2",
+      "stagedHash": "92b77894a21a92459351c06a37cb5a5bbb7672c2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 114
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/standards-enforcement-measurement.mjs",
+        "added": 49,
+        "deleted": 2,
+        "baseBlob": "7c93d062e27f7072dfca3d70c0d6a3fe76c0d2aa",
+        "stagedBlob": "ce13f17573b6933b4da09f49847e618db6a84c80"
+      },
+      {
+        "path": "scripts/lint-no-unfunneled-tmux-literal-send.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "6c9921fba9a16b57f6eee0cee83e94967ac4f261",
+        "stagedBlob": "25241e3eabaa3f8635b999eff31dda115d01ab37"
+      }
+    ]
+  }
+}
