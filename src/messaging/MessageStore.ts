@@ -62,6 +62,8 @@ export class MessageStore implements IMessageStore {
   private readonly basePath: string;
   private lastInboxSkipCount = 0;
   private retryInboxCache = new Map<string, CachedRetryEntry>();
+  /** Files whose message was read. No transition leads out of 'read', so they are not looked at again. */
+  private readMessageFiles = new Set<string>();
 
   constructor(basePath: string) {
     this.basePath = basePath;
@@ -343,10 +345,16 @@ export class MessageStore implements IMessageStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       this.retryInboxCache.clear();
+      this.readMessageFiles.clear();
       return [];
     }
 
-    const names = files.filter(file => file.endsWith('.json'));
+    const nextRead = new Set<string>();
+    const names: string[] = [];
+    for (const file of files) {
+      if (this.readMessageFiles.has(file)) nextRead.add(file);
+      else if (file.endsWith('.json')) names.push(file);
+    }
     const nextCache = new Map<string, CachedRetryEntry>();
     const entries: RetryInboxEntry[] = [];
     for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
@@ -354,11 +362,16 @@ export class MessageStore implements IMessageStore {
       const results = await Promise.all(batch.map(file => this.readRetryEntry(storeDir, file)));
       for (const [index, cached] of results.entries()) {
         if (!cached) continue;
+        if (cached.entry.delivery.phase === 'read') {
+          nextRead.add(batch[index]);
+          continue;
+        }
         nextCache.set(batch[index], cached);
         if (cached.recipient === agentName || cached.recipient === '*') entries.push(cached.entry);
       }
     }
     this.retryInboxCache = nextCache;
+    this.readMessageFiles = nextRead;
     return entries.sort((a, b) =>
       new Date(b.message.createdAt).getTime() - new Date(a.message.createdAt).getTime());
   }

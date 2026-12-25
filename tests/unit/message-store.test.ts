@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
+import { VALID_TRANSITIONS } from '../../src/messaging/types.js';
 import type {
   MessageEnvelope,
   MessageThread,
@@ -146,6 +147,40 @@ describe('MessageStore', () => {
     } finally {
       readFile.mockRestore();
     }
+  });
+
+  it('does not look again at a message that was read, and still sees the others', async () => {
+    const seen = makeEnvelope({ id: 'retry-seen' });
+    seen.delivery.phase = 'read';
+    const waiting = makeEnvelope({ id: 'retry-waiting' });
+    waiting.delivery.phase = 'delivered';
+    await store.save(seen);
+    await store.save(waiting);
+    const ids = async () => (await store.queryRetryInbox('target-agent')).map(entry => entry.message.id);
+    expect(await ids()).toEqual(['retry-waiting']);
+
+    const stat = vi.spyOn(fs.promises, 'stat');
+    try {
+      const looked = () => stat.mock.calls.map(([file]) => path.basename(String(file)));
+      expect(await ids()).toEqual(['retry-waiting']);
+      expect(looked()).toEqual(['retry-waiting.json']);
+
+      // Read in the meantime: found once more, then left alone as well.
+      await store.updateDelivery('retry-waiting', { ...waiting.delivery, phase: 'read' });
+      expect(await ids()).toEqual([]);
+      stat.mockClear();
+      expect(await ids()).toEqual([]);
+      expect(looked()).toEqual([]);
+
+      await store.save(makeEnvelope({ id: 'retry-new' }));
+      expect(await ids()).toEqual(['retry-new']);
+    } finally {
+      stat.mockRestore();
+    }
+  });
+
+  it('has no transition that leads out of read, which the retry inbox relies on', () => {
+    expect(VALID_TRANSITIONS.filter(([from]) => from === 'read')).toEqual([]);
   });
 
   it('returns an empty retry inbox before the store directory exists', async () => {

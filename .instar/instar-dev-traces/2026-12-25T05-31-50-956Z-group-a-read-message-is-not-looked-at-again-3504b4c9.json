@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-read-message-is-not-looked-at-again",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:31:50.956Z",
+  "artifactPath": "upgrades/side-effects/group-a-read-message-is-not-looked-at-again.md",
+  "artifactSha256": "02e8013d14c52664fcbe0abb8eba5e3d1ed28013399ffcf30b62a7944e818c15",
+  "coveredFiles": [
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "tests/unit/message-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One runtime file, about 14 lines: files of read messages are left out of a repeated look; all other messages are handled as before and it is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-read-message-is-not-looked-at-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-read-message-is-not-looked-at-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1994f702c19e4edd35ae968a15bfa4f0136a65c07a1d926ae7a50dd887512e87",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:31:51.191Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  }
+}
