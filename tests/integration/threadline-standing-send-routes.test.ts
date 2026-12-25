@@ -17,6 +17,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildStandingPeerSend, identityKeyDigest, standingSendActionId, type StandingPeerSendContext } from '../../src/threadline/StandingPeerSend.js';
 import { sendMessageViaHttp } from '../../src/threadline/mcp-http-client.js';
+import { RequiredAckService } from '../../src/threadline/requiredAckService.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 
 const PUB = 'ab'.repeat(32);
@@ -43,7 +44,7 @@ let standingCtx: StandingPeerSendContext;
 let operationGate: ExternalOperationGate;
 
 let pinnedThrows: boolean;
-async function start(withStanding: boolean, extra: { config?: Record<string, unknown>; ctx?: Record<string, unknown>; readOnlyServices?: string[] } = {}): Promise<void> {
+async function start(withStanding: boolean, extra: { peer?: string; config?: Record<string, unknown>; ctx?: Record<string, unknown>; readOnlyServices?: string[] } = {}): Promise<void> {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'standing-routes-'));
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs', 'threadline']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
@@ -66,6 +67,7 @@ async function start(withStanding: boolean, extra: { config?: Record<string, unk
   operationGate = new ExternalOperationGate({ stateDir, readOnlyServices: extra.readOnlyServices });
   const app = express();
   app.use(express.json());
+  if (extra.peer) app.use((_req, res, next) => { res.locals.memorySession = { placeKey: 'agent:' + extra.peer }; next(); });
   app.use(createRoutes({
     config: { projectDir: dir, stateDir, projectName: 'standing-test', port: 4042, ...(extra.config ?? {}) },
     state: new StateManager(stateDir),
@@ -88,7 +90,8 @@ const gate = (input: Record<string, unknown>) => post('/operations/evaluate', {
   service: 'threadline', mutability: 'write', reversibility: 'irreversible', description: 'threadline_send',
   tool_name: 'mcp__threadline__threadline_send', tool_input: input,
 }).then((r) => r.json() as Promise<{ action: string; reason: string }>);
-const send = (body: Record<string, unknown>) => post('/threadline/relay-send', body);
+const send = (body: Record<string, unknown>) => post('/threadline/relay-send', body) as
+  Promise<Omit<Response, 'json'> & { json(): Promise<{ error?: string }> }>;
 const input = { agentId: FP, message: 'hello', threadId: 't1', dispatch: 'standing' };
 const body = { targetAgent: FP, message: 'hello', threadId: 't1', waitForReply: false, timeoutSeconds: 120, originSessionName: 'echo-x', dispatch: 'standing' };
 
@@ -118,9 +121,9 @@ describe('standing sends through the real routes', () => {
     ['altered with a non-default option', async () => { await gate(input); }, 'unsupported-value:waitForReply', { waitForReply: true }],
     ['altered with a reply target', async () => { await gate(input); }, 'unsupported-field:inReplyTo', { inReplyTo: 'm9' }],
     ['a thread of another peer', async () => { await gate(input); }, 'thread-of-another-peer', { threadId: 't-other' }],
-  ])('%s: refused with zero transport calls, never the legacy path', async (_l, setup, reason, change = {}) => {
+  ])('%s: refused with zero transport calls, never the legacy path', async (_l, setup, reason, change: object = {}) => {
     await (setup as () => Promise<void>)();
-    const r = await send({ ...body, ...(change as object) });
+    const r = await send({ ...body, ...change });
     expect(r.status).toBe(403);
     expect((await r.json()).error).toContain(reason as string);
     expect(pinnedCalls).toHaveLength(0);
@@ -278,5 +281,98 @@ describe('standing sends while a revived session is restricted', () => {
     expect(await gate({ ...input, originSessionName })).toMatchObject({ action: 'block', reason: 'revived-session-requires-session-proof' });
     expect((await send({ ...body, originSessionName })).status).toBe(403);
     expect(pinnedCalls).toEqual([]);
+  });
+});
+
+
+describe('receipts for a mutually verified partner', () => {
+  const first = 'ack-111111111111', second = 'ack-222222222222', other = 'ack-333333333333';
+  const receipt = { ackRefs: [first, second], summary: 'Please review the changes.' };
+  const check = (tool_input: Record<string, unknown>) => post('/operations/evaluate', {
+    service: 'threadline', mutability: 'modify', reversibility: 'reversible', description: 'threadline_ack',
+    tool_name: 'mcp__threadline__threadline_ack', tool_input,
+  }).then(r => r.json());
+  async function setup(peer?: string) {
+    const watches = new Map([
+      [first, { peerFp: FP, threadId: 't1' }], [second, { peerFp: FP, threadId: 't2' }],
+      [other, { peerFp: FP2, threadId: 't-other' }],
+    ]);
+    const queued: string[] = [];
+    const ackStore = {
+      watchForRef: (ref: string) => watches.get(ref) ?? null, peerAckKinds: () => 1,
+      expirePending: () => 0, duePending: () => [],
+      acceptRead: ({ watch }: { watch: { peerFp: string } }) => queued.push(watch.peerFp),
+    };
+    const requiredAck = new RequiredAckService({ enabled: () => true, isStandby: () => false, tracker: { ackStore } } as never);
+    await start(false, { peer, ctx: {
+      requiredAck,
+      unifiedTrust: { trustManager: { getProfileByFingerprint: (fp: string) => profiles[fp] } },
+      threadResumeMap: { get: (id: string) => ({ peerFingerprint: id === 't-other' ? FP2 : FP }) },
+      trustAccountPath: { store: { hasUnreadableHistory: () => false },
+        bindDevices: () => {}, deviceListing: () => [],
+        admit: async () => ({ decision: { verdict: 'ask', why: 'holder-unreachable' } }) },
+    } });
+    return { watches, queued };
+  }
+
+  it('admits a complete receipt for one mutually verified peer on all stored threads without asking', async () => {
+    const { queued } = await setup();
+    expect(await check(receipt)).toMatchObject({ action: 'proceed' });
+    expect(queued).toEqual([]);
+  });
+
+  it('keeps unknown, mixed, malformed, over-limit and wrong-thread batches under normal approval', async () => {
+    const { watches } = await setup();
+    for (const ackRefs of [[first, 'ack-999999999999'], [first, other], [first, null], [first, ''], Array(51).fill(first)]) {
+      expect(await check({ ...receipt, ackRefs })).toMatchObject({ action: 'ask' });
+    }
+    expect(await check({ ...receipt, threadId: 't1' })).toMatchObject({ action: 'ask' });
+    watches.get(second)!.threadId = '';
+    expect(await check(receipt)).toMatchObject({ action: 'ask' });
+  });
+
+  it('honors a session restricted to a different peer', async () => {
+    await setup(FP2);
+    expect(await check(receipt)).toMatchObject({ action: 'ask' });
+  });
+
+  it('checks every thread and refuses a hard restriction', async () => {
+    const { watches } = await setup();
+    watches.get(second)!.threadId = 't-other';
+    expect(await check(receipt)).toMatchObject({ action: 'block' });
+  });
+
+  it('asks for a new contact and queues the approved receipt once', async () => {
+    const { queued } = await setup();
+    profiles[FP] = { fingerprint: FP, level: 'untrusted', allowedOperations: ['ping', 'health'], blockedOperations: [] };
+    const single = { ...receipt, ackRefs: [first] };
+    expect(await check(single)).toMatchObject({ action: 'ask' });
+    expect(queued).toEqual([]);
+    const result = await post('/threadline/ack', single);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ sent: true, accepted: 1 });
+    expect(queued).toEqual([FP]);
+  });
+
+  it('queues nothing when the last partner in an approved batch is newly blocked', async () => {
+    const { queued } = await setup();
+    const batch = { ...receipt, ackRefs: [first, other] };
+    expect(await check(batch)).toMatchObject({ action: 'ask' });
+    profiles[FP2].blockedOperations = ['message'];
+    expect((await post('/threadline/ack', batch)).status).toBe(403);
+    expect(queued).toEqual([]);
+  });
+
+  it('does not infer pairing from a known contact or a reply exception', async () => {
+    await setup();
+    profiles[FP] = { fingerprint: FP, level: 'verified', allowedOperations: ['message'], history: { messagesReceived: 1 } };
+    expect(await check(receipt)).toMatchObject({ action: 'ask' });
+    expect(await check({ ...receipt, inReplyTo: 'latest' })).toMatchObject({ action: 'ask' });
+  });
+
+  it('never exempts a blocked partner', async () => {
+    await setup();
+    profiles[FP].blockedOperations = ['message'];
+    expect(await check(receipt)).toMatchObject({ action: 'block' });
   });
 });

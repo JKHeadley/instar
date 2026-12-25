@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-receipt-to-a-verified-partner-no-longer-asks",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:19:44.896Z",
+  "artifactPath": "upgrades/side-effects/group-a-receipt-to-a-verified-partner-no-longer-asks.md",
+  "artifactSha256": "b11d1334e36b20e0add0ef5b11fd3f9542f3e83143b5f806847c65d2b0bc2480",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/requiredAckService.ts",
+    "tests/integration/threadline-standing-send-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An existing rule used for one more call, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-receipt-to-a-verified-partner-no-longer-asks.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-receipt-to-a-verified-partner-no-longer-asks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26cc53d7687aae997e5e8d364ec8004ba79d517a144c00c0dcc6665a28e26b71",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T21:19:45.144Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
