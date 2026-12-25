@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-stop-keeps-lead",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:27:42.247Z",
+  "artifactPath": "upgrades/side-effects/group-stop-keeps-lead.md",
+  "artifactSha256": "abfcb93c9cd8dde3ba9919ea01661c02d87d7d3fa9c732435c4527a0aa3fe003",
+  "coveredFiles": [
+    "src/core/LeaseCoordinator.ts",
+    "src/core/MultiMachineCoordinator.ts",
+    "tests/e2e/planned-restart-keeps-lead-boot-path.test.ts",
+    "tests/unit/LeaseCoordinator-plannedRestartContinuity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The first step of the shutdown handler calls the extension that announced restarts already use. No new state, message, timer or setting; a newer epoch still wins.",
+  "eli16Path": "upgrades/side-effects/stop-keeps-lead.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-keeps-lead.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4224ad9a74097e61b550eaf3b33afbf14ed202e387903d3f5a87e01f2f9170ec",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T21:27:42.565Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one call at the stop of the server; no loop, timer or retry is added"
+  }
+}

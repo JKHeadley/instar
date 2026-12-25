@@ -411,6 +411,56 @@ describe('every renewal in an open episode carries the window; the episode ends 
   });
 });
 
+describe('a stop nobody announced (a signal, launchctl)', () => {
+  it('keeps the lead with one answering peer; a sleeping one is not waited for', async () => {
+    const r = await holderAtEpoch41({ peers: ['laptop', 'mini'] });
+    const epoch = r.lc.currentEpoch();
+    r.lc.stampContinuityExit(); // nobody waits for the broadcast: the process is going
+    expect(expiryOf(r.store.read().lease)).toBe(r.clock.wall + WINDOW);
+    r.advance(10_000);
+    const boot = rig({ dir: r.dir, clock: r.clock, peers: ['laptop', 'mini'] });
+    boot.tunnel.answers = { laptop: 'silent', mini: 'signed' };
+    expect(boot.lc.bootReclaimPending()).toBe(true);
+    expect(boot.lc.holdsLease()).toBe(false);
+    await boot.lc.pullFromPeers();
+    expect(await boot.lc.acquireIfEligible()).toBe(true);
+    expect(boot.lc.holdsLease()).toBe(true);
+    expect(boot.lc.currentEpoch()).toBe(epoch);
+  });
+
+  it('gives way when a peer took a newer epoch meanwhile', async () => {
+    const r = await holderAtEpoch41({ peers: ['laptop', 'mini'] });
+    const epoch = r.lc.currentEpoch();
+    r.lc.stampContinuityExit();
+    r.advance(10_000);
+    const boot = rig({ dir: r.dir, clock: r.clock, peers: ['laptop', 'mini'] });
+    boot.tunnel.answers = { laptop: 'silent', mini: 'signed' };
+    boot.tunnel.leases.mini = fl('mini').signLease(epoch + 1, new Date(r.clock.wall).toISOString(), new Date(r.clock.wall + TTL).toISOString(), 9);
+    await boot.lc.pullFromPeers();
+    expect(await boot.lc.acquireIfEligible()).toBe(false);
+    expect(boot.lc.holdsLease()).toBe(false);
+    expect(boot.lc.currentHolder()).toBe('mini');
+  });
+
+  it('writes nothing on a machine that does not lead, or with the switch off', async () => {
+    const standby = rig();
+    expect(standby.lc.stampContinuityExit()).toBe(false);
+    expect(fs.existsSync(standby.continuity.filePath)).toBe(false);
+    const off = await holderAtEpoch41({ continuityOn: false });
+    expect(off.lc.stampContinuityExit()).toBe(false);
+    expect(fs.existsSync(off.continuity.filePath)).toBe(false);
+  });
+
+  it('leaves an announced restart as it is', async () => {
+    const r = await holderAtEpoch41();
+    await r.lc.beginPendingRestart({ requestedBy: 'role-change', reason: 'x', requestedAt: new Date(r.clock.wall).toISOString() });
+    const sent = r.tunnel.broadcasts.length;
+    expect(r.lc.stampContinuityExit()).toBe(true);
+    expect(r.tunnel.broadcasts.length).toBe(sent);
+    expect(r.continuity.read().file?.meta.requestedBy).toBe('role-change');
+  });
+});
+
 describe('rule 1b at boot — the window lease on disk', () => {
   async function restartedHolder(o: { laptopEpoch?: number | null; laptopAnswer?: ProbeAnswer; continuityOn?: boolean; safetyOn?: boolean; bootMs?: number } = {}) {
     const r = await holderAtEpoch41();

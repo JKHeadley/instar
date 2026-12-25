@@ -266,7 +266,10 @@ The holder's renewal is the extension. Nothing new is sent; the renewal's `expir
    is never renewed from the file at the next boot. The signature is not a defence against an attacker on this disk (who
    could read the key); its adversary is corruption and stray tooling, which `verifyLease` and the structural checks
    mostly cover already — it is kept because it is cheap and makes a damaged file fail closed with a reason.
-5. **At exit, bookkeeping only.** The shutdown handler's first synchronous action, above its first `await`, stamps
+5. **At exit, bookkeeping; and a stop nobody announced is announced here.** (Amended 2026-12-25: a stop by a signal or
+   `launchctl` writes no request, so the next boot waited 64 s for a sleeping peer.) A holder with no open episode, unless
+   it is observe-only, first opens one as `process-stop`; its window renewal is on disk before the handler's first `await`. Where the process is
+   killed before that, the boot asks its peers as before. The shutdown handler's first synchronous action, above its first `await`, stamps
    `exitedAt` into the continuity file if it names a lease this process confirmed (one write, under 5 ms). If the process
    is killed first the stamp is missing and boot uses the later of `renewedAt` and the consumption row's time for this
    request (matched by `requestedAt`; the row is written before the unlink, so it understates the gap by a few seconds
@@ -547,7 +550,7 @@ carries that update; the config edit itself is outside this PR.
    fold it with code they already run; a mixed pool degrades to today's behaviour on the unflagged side, never to a protocol
    error.
 2. **Nothing depends on the shutdown.** The supervisor's 3-second kill and its deletion of the request files make any
-   exit-time step unreliable; exit does bookkeeping only.
+   exit-time step unreliable; an announced restart needs nothing from it. Only an unannounced stop gains by it (§1 step 5).
 3. **Writers announce before the file is visible through one shared signal; the three hot writers and the in-process
    consumer await confirmation.** Out-of-process writers are covered by a 2-second poll and the residual race is stated.
 4. **The episode is latched by one state-based rule**: it ends only on withdrawal, on a file absent for 60 s with no consumption recorded, on a consumption row 60 s old with
