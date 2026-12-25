@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-three-pages-keep-what-you-typed-while-they-were-answering",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:47:12.887Z",
+  "artifactPath": "upgrades/side-effects/group-three-pages-keep-what-you-typed-while-they-were-answering.md",
+  "artifactSha256": "fe9ba9bd457ea934a6cf8ad9f2a3b33eb12bc471fb34d220ff484ae4928be2d9",
+  "coveredFiles": [
+    "dashboard/console/files.js",
+    "dashboard/console/paste.js",
+    "dashboard/console/work-discovery.js",
+    "tests/unit/console-files-save-race.test.ts",
+    "tests/unit/console-paste-race.test.ts",
+    "tests/unit/console-work-discovery-stale.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/three-pages-keep-what-you-typed-while-they-were-answering.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-pages-keep-what-you-typed-while-they-were-answering.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de12c391d240ee7fb1323107d9b87f00e586e9aaa916d9dd2ef30d531de14a35",
+    "excludedPaths": [],
+    "withheldPathCount": 10,
+    "checkedAt": "2026-12-25T21:47:13.475Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -433,27 +433,46 @@ function cancelEdit(status) {
 }
 
 async function save(status, { force = false } = {}) {
-  if (!S.edit) return;
-  const { path, text } = S.edit;
+  const edit = S.edit;
+  if (!edit) return;
+  // One save at a time: asked again meanwhile, the newest text follows after the answer.
+  if (edit.saving) { edit.again = true; return; }
+  const { path, text } = edit;
+  edit.saving = true;
+  edit.again = false;
   status.textContent = 'Saving…';
   const btn = page.querySelector('[data-save]');
   if (btn) btn.disabled = true;
-  const r = await call('POST', '/api/files/save', saveBody(path, text, S.edit.baseModified, { force }));
+  const r = await call('POST', '/api/files/save', saveBody(path, text, edit.baseModified, { force }));
   const res = saveResult(r.status, r.data);
+  edit.saving = false;
   if (btn) btn.disabled = false;
+  // Meanwhile the person may have typed on, opened another file or begun another edit: the answer
+  // counts only for the edit that was sent, and names its file when another one is on screen.
+  const here = Boolean(S.file && S.file.path === path);
+  const line = (page && page.querySelector('.files-status')) || status;
   if (res.ok) {
+    if (here) S.file = { ...S.file, content: text, modified: res.modified, lines: text === '' ? 0 : text.split('\n').length, size: new TextEncoder().encode(text).length };
+    const saved = here ? 'Saved' : `Saved ${baseName(path)}`;
+    if (S.edit && S.edit !== edit) { line.textContent = `${saved}.`; return; }
     dropStash();
-    S.file = { ...S.file, content: text, modified: res.modified, lines: text === '' ? 0 : text.split('\n').length, size: new TextEncoder().encode(text).length };
+    if (S.edit && edit.text !== text) {
+      edit.base = text;
+      edit.baseModified = res.modified;
+      line.textContent = `${saved}, except what you typed since.`;
+      if (edit.again) await save(line);
+      return;
+    }
     S.edit = null;
-    S.status = 'Saved.';
+    S.status = `${saved}.`;
     paint();
     return;
   }
-  // Every failure keeps the text: in the page, and (for a sign-out or a conflict) in the
+  // Every failure keeps the newest text: in the page, and (for a sign-out or a conflict) in the
   // same session stash the legacy dashboard uses.
-  if (res.signin || res.conflict) keep(path, text);
-  status.textContent = res.text;
-  if (res.conflict) conflictSheet(res.currentModified, status);
+  if (res.signin || res.conflict) keep(path, edit.text);
+  line.textContent = here ? res.text : `${baseName(path)}: ${res.text}`;
+  if (res.conflict && S.edit === edit) conflictSheet(res.currentModified, line);
 }
 
 function conflictSheet(currentModified, status) {

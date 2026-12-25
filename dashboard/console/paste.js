@@ -80,17 +80,22 @@ export function openPasteSheet(api) {
   go.addEventListener('click', async () => {
     const c = choice();
     if (c && c.kind === 'remote') { openRemote(c); return; }
-    const req = pasteBody({ text: text.value, label: label.value, choice: c });
+    const sent = { text: text.value, label: label.value };
+    const req = pasteBody({ ...sent, choice: c });
     // warning-exempt: an input problem with the text or the target, fixed in the boxes right above it
     if (!req.ok) { show({ text: req.problems.join(' '), tone: 'bad' }, { ask: false }); return; }
     go.disabled = true; show({ text: 'Sending…', tone: 'unknown' });
     const x = await call('POST', '/pastes', req.body);
     const w = pasteResultWords(x.status, x.data, { titleOf });
-    show(w);
+    // The answer is about what was sent: a text or label written meanwhile is the next draft and stays.
+    const next = w.state !== 'failed' && text.value !== sent.text && text.value.trim();
+    show(next ? { ...w, text: `${w.text} Your new text hasn’t been sent.` } : w);
     go.disabled = false;
     if (w.state !== 'failed') {
       lastPasteId = w.pasteId;
-      text.value = ''; label.value = ''; counts.textContent = countWords('');
+      if (text.value === sent.text) text.value = '';
+      if (label.value === sent.label) label.value = '';
+      counts.textContent = countWords(text.value);
       loadRecent();
     }
   });
