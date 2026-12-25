@@ -338,7 +338,8 @@ export class StuckInputSentinel {
   private readonly records: Map<string, SessionStuckRecord> = new Map();
 
   private intervalHandle: NodeJS.Timeout | null = null;
-  private tickInProgress = false;
+  /** The pass that is reading panes now; `stop` drops it, so a late answer fires nothing. */
+  private pass: object | null = null;
   private degradationReportedOnce = false;
   /** Monotonic tick counter — drives the bounded escalation wait. */
   private tickCounter = 0;
@@ -399,21 +400,37 @@ export class StuckInputSentinel {
   start(): void {
     if (this.intervalHandle) return;
     this.intervalHandle = setInterval(() => {
-      if (this.tickInProgress) return;
-      this.tickInProgress = true;
-      try {
-        this.tick();
-      } catch (err) {
-        console.error(`[StuckInputSentinel] tick error: ${err instanceof Error ? err.message : err}`);
-      } finally {
-        this.tickInProgress = false;
-      }
+      void this.runPass();
     }, this.tickMs);
     // Don't keep the event loop alive just for this sentinel.
     this.intervalHandle.unref?.();
   }
 
+  /** The timer's tick: as `tick()`, but the server goes on working while tmux answers. */
+  private async runPass(): Promise<void> {
+    if (this.pass) return; // the last pass still reads
+    const pass = {};
+    this.pass = pass;
+    try {
+      this.tickCounter += 1;
+      const running = this.sessionManager.listRunningSessions();
+      // Before the reads: a session that starts while they run is not in this list and must keep its marker.
+      this.dropGoneSessions(new Set(running.map((s) => s.tmuxSession)));
+      for (const { tmuxSession, framework } of running) {
+        // Codex is read only while a tracked draft waits: evaluateSession decides that and reads it itself.
+        const pane = this.readOnlyForDraft(framework) ? undefined : await this.sessionManager.captureOutputAsync(tmuxSession, 30);
+        if (this.pass !== pass) return; // stopped while reading
+        this.evaluateSession(tmuxSession, framework, pane);
+      }
+    } catch (err) {
+      console.error(`[StuckInputSentinel] tick error: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      if (this.pass === pass) this.pass = null;
+    }
+  }
+
   stop(): void {
+    this.pass = null;
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = null;
@@ -421,7 +438,7 @@ export class StuckInputSentinel {
   }
 
   /**
-   * One tick. Public for unit tests; production code uses start()/stop().
+   * One tick, reading each pane with a blocking call. For unit tests; production code uses start()/stop().
    *
    * Iterates running sessions, captures each pane, and decides whether the
    * session looks stuck. Fires one recovery action per stuck session per
@@ -437,7 +454,10 @@ export class StuckInputSentinel {
       seenSessions.add(name);
       this.evaluateSession(name, session.framework);
     }
+    this.dropGoneSessions(seenSessions);
+  }
 
+  private dropGoneSessions(seenSessions: Set<string>): void {
     // GC: drop records for sessions that are no longer running.
     for (const key of this.records.keys()) {
       if (!seenSessions.has(key)) {
@@ -454,8 +474,13 @@ export class StuckInputSentinel {
     }
   }
 
-  /** Evaluate a single tmux session for stuck-input recovery. */
-  private evaluateSession(tmuxSession: string, framework?: string): void {
+  /** A Codex composer is read only while a tracked draft waits; evaluateSession says why. */
+  private readOnlyForDraft(framework?: string): boolean {
+    return framework === 'codex-cli';
+  }
+
+  /** Evaluate a single tmux session for stuck-input recovery. `read`: its pane, when the caller has just read it. */
+  private evaluateSession(tmuxSession: string, framework?: string, read?: string | null): void {
     const priorRecord = this.records.get(tmuxSession);
     // Codex's empty composer contains model-generated placeholder text that is
     // byte-indistinguishable from typed input once styling is stripped.  A
@@ -465,14 +490,15 @@ export class StuckInputSentinel {
     // 10-second tick.  On hosts with thousands of global tmux sessions, each
     // such command can take hundreds of milliseconds and starve `/health`.
     const pendingBeforeCapture = this.sessionManager.getStrandedDraftMarker(tmuxSession);
-    if (framework === 'codex-cli' && !pendingBeforeCapture) {
+    if (this.readOnlyForDraft(framework) && !pendingBeforeCapture) {
       this.finalizePendingRecovery(tmuxSession, priorRecord, 'no-tracked-draft');
       this.records.delete(tmuxSession);
       return;
     }
     let pane: string | null;
     try {
-      pane = timedSync('StuckInputSentinel.captureOutput', () => this.sessionManager.captureOutput(tmuxSession, 30));
+      pane = read !== undefined ? read
+        : timedSync('StuckInputSentinel.captureOutput', () => this.sessionManager.captureOutput(tmuxSession, 30));
       // A pane that was read proves the session exists; only a missing one needs the second tmux start.
       if (!pane && !this.sessionManager.tmuxSessionExists(tmuxSession)) {
         this.finalizePendingRecovery(tmuxSession, priorRecord, 'session-gone');

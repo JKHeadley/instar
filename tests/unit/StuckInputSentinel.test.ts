@@ -333,6 +333,58 @@ describe('StuckInputSentinel — tick lifecycle', () => {
     expect(sentinel.getRecordForTest('echo-A')).toBeUndefined();
   });
 
+  it('the timer reads panes without a blocking call, one pass at a time, and fires as a tick does', async () => {
+    vi.useFakeTimers();
+    try {
+      const mgr = buildStubManager({ 'echo-A': STUCK_PANE_IDLE });
+      let answer: (pane: string | null) => void = () => {};
+      const read = vi.fn(() => new Promise<string | null>((resolve) => { answer = resolve; }));
+      const sentinel = buildSentinel(Object.assign(mgr, { captureOutputAsync: read }), { tickMs: 1000, minTicksBeforeFire: 2 });
+      sentinel.start();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(read).toHaveBeenCalledTimes(1); // the first read is still open
+      answer(STUCK_PANE_IDLE);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(mgr.fireStuckInputRecovery).not.toHaveBeenCalled();
+      answer(STUCK_PANE_IDLE);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mgr.fireStuckInputRecovery).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      sentinel.stop();
+      answer(STUCK_PANE_IDLE); // an answer after stop fires nothing
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(mgr.fireStuckInputRecovery).toHaveBeenCalledTimes(1);
+      expect(mgr.captureOutput).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the timer reads no pane of an idle codex session, and drops a session that is gone', async () => {
+    vi.useFakeTimers();
+    try {
+      const panes: Record<string, string> = { 'echo-A': STUCK_PANE_IDLE, 'echo-codex': STUCK_PANE_IDLE };
+      const mgr = buildStubManager(panes);
+      mgr.listRunningSessions.mockImplementation(() => Object.keys(panes).map((name) => (
+        { tmuxSession: name, framework: name === 'echo-codex' ? 'codex-cli' : 'claude-code' })));
+      const read = vi.fn(async (name: string) => panes[name] ?? null);
+      const sentinel = buildSentinel(Object.assign(mgr, { captureOutputAsync: read }), { tickMs: 1000 });
+      sentinel.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read.mock.calls.map(([name]) => name)).toEqual(['echo-A']);
+      expect(mgr.captureOutput).not.toHaveBeenCalled();
+      expect(sentinel.getRecordForTest('echo-A')).toBeDefined();
+      delete panes['echo-A'];
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentinel.getRecordForTest('echo-A')).toBeUndefined();
+      sentinel.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tracks multiple stuck sessions independently', () => {
     const mgr = buildStubManager({
       'echo-A': STUCK_PANE_IDLE,

@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-stuck-input-reads-without-waiting",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:26:05.653Z",
+  "artifactPath": "upgrades/side-effects/group-stuck-input-reads-without-waiting.md",
+  "artifactSha256": "2d8eb4f386a75613ee990f6d5f9b10d0f34ca7a5cc680433b4a61088da797c3b",
+  "coveredFiles": [
+    "src/core/StuckInputSentinel.ts",
+    "tests/unit/StuckInputSentinel.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One timer of an existing watcher uses the non-blocking read that already exists and hands the screen to the same decision as before; a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/stuck-input-reads-without-waiting.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stuck-input-reads-without-waiting.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "07acdf273c1d9e2dd1f74a0c7b550404a61d24e9dbb191ed986234f37803c223",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:26:05.812Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; the existing round waits for its answers without stopping the server, one round at a time"
+  }
+}
