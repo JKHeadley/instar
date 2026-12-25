@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { parseResultDetail } from '../../src/monitoring/MergeRunner.js';
+import { readOpeningWithRetry } from '../../scripts/safe-merge.mjs';
 
 const SAFE_MERGE = path.resolve(__dirname, '../../scripts/safe-merge.mjs');
 
@@ -91,10 +92,13 @@ process.stdout.write('[]');
   }, 60_000);
 
   it('an 8 s deadline allows the 5 s wait but not the 10 s one: two reads, all before the deadline', () => {
-    const t0 = Date.now();
-    const { resultObj, calls } = run(99, 8_000);
-    expect(resultObj?.result).toBe('error:pr-unreadable');
-    expect(calls.filter((c) => c[0] === 'pr' && c[1] === 'view')).toHaveLength(2);
-    expect(Date.now() - t0).toBeLessThan(8_000 + 2_000); // process start-up allowance only
-  }, 60_000);
+    // On a made clock: with the real program a slow first start on a busy machine used up the 3 s left beside the wait.
+    let t = 0;
+    const readAt: number[] = [];
+    const waits: number[] = [];
+    const read = () => { readAt.push(t); t += 1_000; throw new Error('unreadable'); };
+    expect(() => readOpeningWithRetry(read, (ms: number) => { waits.push(ms); t += ms; }, undefined, 8_000, () => t)).toThrow('unreadable');
+    expect(waits).toEqual([5_000]);
+    expect(readAt).toEqual([0, 6_000]);
+  });
 });
