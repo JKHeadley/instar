@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-25T03:13:18.009Z",
+  "slug": "group-guard-reads",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85d12e6afb95c886b0b479c9d499e0a600df2786b2d12f170e6c2e30301c692f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One text pattern of a fixed rule, the same in two files. No setting or stored state; a revert fully undoes it at the next update.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T03-12-47-359Z-group-guard-reads-9209a0e1.json",
+      "hash": "8e629081b875b00d5b705adbb4b39cd0cb96e372",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guard-reads.md",
+      "hash": "80097a0272c3ab68415a966cea5db4f9dffdbb83",
+      "stagedHash": "80097a0272c3ab68415a966cea5db4f9dffdbb83"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 152
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 125
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 141
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 187
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 84
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 75
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 89
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 672
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "ec04e5ac9fc18eb18a3b0e7fba29062878261949",
+        "stagedBlob": "043ee971c8e37751e8ad6c6f3155a67d618daf24"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "d07b0e40ffbfe04c2be88202f5b29aee524cb7fd"
+      }
+    ]
+  }
+}

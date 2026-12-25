@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-guard-reads",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T03:12:47.359Z",
+  "artifactPath": "upgrades/side-effects/group-guard-reads.md",
+  "artifactSha256": "9eb91fb51fe6debda80b3bba683a8a467774c4a3c69a004d71298981a4b32d2e",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One text pattern of a fixed rule, the same in two files. No setting or stored state; a revert fully undoes it at the next update.",
+  "eli16Path": "upgrades/side-effects/guard-reads.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guard-reads.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85d12e6afb95c886b0b479c9d499e0a600df2786b2d12f170e6c2e30301c692f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T03:12:47.611Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}
