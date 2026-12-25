@@ -1455,6 +1455,7 @@ export class JobScheduler {
     // Clear retry state on successful trigger
     this.clearRetryState(slug);
 
+    this.quotaTracker?.noteJobStart(job.priority);
     this.spawnJobSession(job, reason, syncHint);
     return 'triggered';
     } finally { if (serializesGate) this.gatedStarts.delete(slug); }

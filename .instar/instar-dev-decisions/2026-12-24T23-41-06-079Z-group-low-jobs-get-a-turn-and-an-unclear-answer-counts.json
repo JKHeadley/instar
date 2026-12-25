@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-24T23:41:06.079Z",
+  "slug": "group-low-jobs-get-a-turn-and-an-unclear-answer-counts",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UnjustifiedStopGate.ts",
+      "src/monitoring/QuotaTracker.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "34ed1d1de5b8fa5428145059fd8d3917d782bff92a3a5648023e44e7665dcdae",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; at most one low-priority start an hour"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One rule allows one start an hour instead of none, and one pair of values is read as what it says; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-40-39-930Z-group-low-jobs-get-a-turn-and-an-unclear-answer-counts-34d1e362.json",
+      "hash": "5fd5683ef303e23c16511d685b65f2c5ea6d0b58",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-low-jobs-get-a-turn-and-an-unclear-answer-counts.md",
+      "hash": "abe93f7bd825262b68c602f9d26e7c232c07b89e",
+      "stagedHash": "abe93f7bd825262b68c602f9d26e7c232c07b89e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 83
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 67
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UnjustifiedStopGate.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "9d31cc4e674889434a488863bf14bb7afc8b7d51",
+        "stagedBlob": "1b0793b8ac60062c4b64e367736b9d38600b7e0a"
+      },
+      {
+        "path": "src/monitoring/QuotaTracker.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "951d85d08e86aa33689118e4130c3681817fbf18",
+        "stagedBlob": "21b411a997e630a34d4b4124a0e4d42960caab53"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b715b4bfa116b50e2dd3b1f615f733b88f8079c0",
+        "stagedBlob": "61583315407d97822e0f37e340dd8ec4dafe3d8b"
+      }
+    ]
+  }
+}

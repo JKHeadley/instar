@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-low-jobs-get-a-turn-and-an-unclear-answer-counts",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:40:39.930Z",
+  "artifactPath": "upgrades/side-effects/group-low-jobs-get-a-turn-and-an-unclear-answer-counts.md",
+  "artifactSha256": "9a2611060d457cf2d024f96031e5be83e1a48de36eb3351fca56dd8d21fd29c5",
+  "coveredFiles": [
+    "src/core/UnjustifiedStopGate.ts",
+    "src/monitoring/QuotaTracker.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/UnjustifiedStopGate.test.ts",
+    "tests/unit/quota-tracker-pool-aware.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rule allows one start an hour instead of none, and one pair of values is read as what it says; no new route, setting or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/low-jobs-get-a-turn-and-an-unclear-answer-counts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-low-jobs-get-a-turn-and-an-unclear-answer-counts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "34ed1d1de5b8fa5428145059fd8d3917d782bff92a3a5648023e44e7665dcdae",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:40:40.230Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; at most one low-priority start an hour"
+  }
+}

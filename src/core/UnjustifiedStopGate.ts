@@ -1136,15 +1136,19 @@ export class UnjustifiedStopGate {
     }
     const obj = parsed as Record<string, unknown>;
 
-    const decision = obj.decision;
-    if (decision !== 'continue' && decision !== 'allow' && decision !== 'escalate') {
-      return { ok: false, failure: { kind: 'malformed', detail: `invalid decision: ${String(decision)}` } };
+    const given = obj.decision;
+    if (given !== 'continue' && given !== 'allow' && given !== 'escalate') {
+      return { ok: false, failure: { kind: 'malformed', detail: `invalid decision: ${String(given)}` } };
     }
 
     const rule = obj.rule;
     if (typeof rule !== 'string' || !ALL_RULES.has(rule as Rule)) {
       return { ok: false, failure: { kind: 'invalidRule', detail: `rule not in enumerated set: ${String(rule)}` } };
     }
+
+    // "Unclear" said with "allow" is a usable answer: the rule says what the model meant. The
+    // session stops either way (only `continue` keeps one going), so no stop is newly let through.
+    const decision = given === 'allow' && isEscalateRule(rule) ? 'escalate' : given;
 
     // Decision/rule coherence check.
     const ruleClass = isContinueRule(rule) ? 'continue' : isAllowRule(rule) ? 'allow' : 'escalate';
