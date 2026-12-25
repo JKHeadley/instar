@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-25T17:46:59.885Z",
+  "slug": "group-four-false-alarms-and-stuck-places",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/templates/scripts/secret-get.mjs matches SecretDrop / never-on-disk invariant",
+    "safety-invariant proximity: src/templates/scripts/secret-set.mjs matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 29,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/SessionManager.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/templates/scripts/convergence-check.sh",
+      "src/templates/scripts/secret-get.mjs",
+      "src/templates/scripts/secret-set.mjs"
+    ],
+    "addedLines": 24,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "31a9e80b01285b8d31794d82d35e88622982e2cb0a9d7184f9d8843ff4eb6c47",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-46-37-689Z-group-four-false-alarms-and-stuck-places-e896ea6e.json",
+      "hash": "bf74b27912dabf606e8e64c0baed3bfa81066f04",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-four-false-alarms-and-stuck-places.md",
+      "hash": "78e2e17b6ce9ce30df3077c9c3d719cc2b3cfec3",
+      "stagedHash": "78e2e17b6ce9ce30df3077c9c3d719cc2b3cfec3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 142
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e89a30c388c36ae5ee8fd44441c7ce6b8acb7a44",
+        "stagedBlob": "656b87856551d155955dc0f700507e90771c7257"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "aad64f9a38f7782681c792a001d1ddda8fd30007",
+        "stagedBlob": "f8185ca7fdfeb948690556bd961d2527f22a5516"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "fc7bfede59d1c6f2bfb597c82d71c8ff00bac6c2",
+        "stagedBlob": "fa04b7d21661b25407211daf31ca38d251d1b8ae"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "e5dfeeb7b04fbf31e60c25c0c2875b1dfd53d0df",
+        "stagedBlob": "f59ff70cd7238d22fca2707772ad8f9022791757"
+      },
+      {
+        "path": "src/templates/scripts/secret-get.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bbbb6b81566e305fd3510a3240fa0e184adb5d07",
+        "stagedBlob": "15e9f6c7b3fdacb6bafe998c091ab409640b8878"
+      },
+      {
+        "path": "src/templates/scripts/secret-set.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "26724408bd4e1dd4508615d7288f63013c988603",
+        "stagedBlob": "6c4f5b75c585f4a732bdf9917cacb6a65a929c80"
+      }
+    ]
+  }
+}

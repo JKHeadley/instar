@@ -93,6 +93,14 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
       expect(result.stderr).toContain('site-human-presence-check-refused');
     }
   });
+  it.each(['secret-get.mjs', 'secret-set.mjs'])('does not mistake the shipped %s for a purchase', helper => {
+    // Only the guard runs. The helper and browser command are input text.
+    fs.copyFileSync(path.resolve('src/templates/scripts', helper), path.join(root, helper));
+    const result = run('Bash', { command: `node ${helper} && ${launch()}` });
+    expect(result.status, result.stderr).toBe(0);
+    expect(auditLines()).toMatchObject([{ decision: 'allowed' }]);
+  });
+
   it('inspects the script an interpreter launches, matching the incident command, and no file a command merely names', () => {
     // A kept refusal (spending) inside a launched script is found in every launch form.
     fs.writeFileSync(path.join(root, 'dawn.mjs'), `import { chromium } from 'playwright'; await chromium.launchPersistentContext('${profile}'); await page.click('#place-order');`);

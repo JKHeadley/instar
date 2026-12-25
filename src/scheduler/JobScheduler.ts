@@ -4573,6 +4573,10 @@ export class JobScheduler {
         const intervalMs = next[1].getTime() - next[0].getTime();
         const graceMs = Math.max(5 * 60_000, Math.min(intervalMs * 0.5, 60 * 60_000));
         if (now > next[0].getTime() + graceMs) {
+          if (state?.lastResult === 'pending' && state.lastRun && job.expectedDurationMinutes > 0) {
+            const elapsed = now - Date.parse(state.lastRun);
+            if (elapsed >= 0 && elapsed <= job.expectedDurationMinutes * 60_000) continue;
+          }
           this.raiseContinuityAlert(job, `it has not finished a run since ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}, and it was due again by now`, `job-silence-${job.slug}`);
         }
       } catch (error) {

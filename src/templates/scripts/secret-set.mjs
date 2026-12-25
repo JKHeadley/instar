@@ -58,7 +58,7 @@ if (process.stdin.isTTY) {
 }
 
 // Resolve the instar dist: deployed agents run from the shadow-install; the dev
-// checkout falls back to its own dist. Never print resolution paths on success.
+// tree falls back to its own dist. Never print resolution paths on success.
 const require = createRequire(import.meta.url);
 const candidates = [
   path.resolve('.instar/shadow-install/node_modules/instar/dist/core/SecretStore.js'),

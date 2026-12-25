@@ -163,7 +163,7 @@ PY
   # never a helper agent's or another session's report (those are model-written), and
   # never an earlier URL_PROVENANCE refusal (it quotes the link back). The match is the
   # whole link, so a shorter link that is only the start of a longer one in tool output
-  # is not credited. No transcript, or one that cannot be read: nothing is credited, and
+  # is not credited, except up to a comma: a table row continues there with its next cell. No transcript, or one that cannot be read: nothing is credited, and
   # the check behaves as before. Reads at most the last 64 MB of the transcript.
   if [ -n "$URL_CANDIDATES" ]; then
     if [ -n "${CONVERGENCE_TRANSCRIPT_PATH:-}" ] && [ -f "$CONVERGENCE_TRANSCRIPT_PATH" ]; then
@@ -229,6 +229,8 @@ with open(path, "rb") as f:
                 for u in URL.findall(t):
                     seen.add(u)
                     seen.add(u.rstrip(TRAIL))
+                    if "," in u:
+                        seen.add(u.split(",", 1)[0].rstrip(TRAIL))
 for u in cands:
     if u in seen or u.rstrip(TRAIL) in seen:
         continue

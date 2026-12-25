@@ -1002,9 +1002,21 @@ export function isExecTimeout(err: unknown): boolean {
   return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
 }
 
+/** True only when ps names the process a zombie (state Z). */
+function processIsZombie(pid: number): boolean {
+  try {
+    const state = withSyncOp(() => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf-8', timeout: 2000 }));
+    return state.trim().startsWith('Z');
+  } catch {
+    // @silent-fallback-ok — no answer from ps: the job keeps its slot and the next pass asks again
+    return false;
+  }
+}
+
 /**
  * Whether the process behind a dead tmux pane has exited, for a pane tmux marked
  * dead before reporting an exit status. ESRCH (no such process) means it ended.
+ * A zombie has ended too: signal 0 still reaches it until its parent collects it.
  * EPERM means it still exists under another user. Any other error is reported,
  * and the session is treated as still running so a later pass can check again.
  */
@@ -1012,10 +1024,11 @@ export function deadPaneProcessGone(
   processId: number,
   tmuxSession: string,
   probe: (pid: number, signal: 0) => unknown = (pid, signal) => process.kill(pid, signal),
+  isZombie: (pid: number) => boolean = processIsZombie,
 ): boolean {
   try {
     probe(processId, 0);
-    return false;
+    return isZombie(processId);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return true;
