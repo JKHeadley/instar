@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-two-scheduled-jobs-report-what-they-did",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T16:52:46.266Z",
+  "artifactPath": "upgrades/side-effects/group-two-scheduled-jobs-report-what-they-did.md",
+  "artifactSha256": "d731af796064cdad58c3230d5c37c78ed2c53978448139466d907594326a8d4a",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/job-script-reports.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two shipped scripts and one step of the updater that existed; no new setting; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/two-scheduled-jobs-report-what-they-did.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-scheduled-jobs-report-what-they-did.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ee79d567e3ea73df66acee732a7c91f1c637466659bc5f55767add3b3635b685",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T16:52:46.502Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

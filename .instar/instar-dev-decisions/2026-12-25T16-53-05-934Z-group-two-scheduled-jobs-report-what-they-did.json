@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-25T16:53:05.934Z",
+  "slug": "group-two-scheduled-jobs-report-what-they-did",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 46,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 33,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ee79d567e3ea73df66acee732a7c91f1c637466659bc5f55767add3b3635b685",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two shipped scripts and one step of the updater that existed; no new setting; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T16-52-46-266Z-group-two-scheduled-jobs-report-what-they-did-0c453b7c.json",
+      "hash": "bcb65ac203fbc71801ccd895c6d74994a8a696aa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-scheduled-jobs-report-what-they-did.md",
+      "hash": "0bab01397ee7ab9cf43729db224104650a300fe2",
+      "stagedHash": "0bab01397ee7ab9cf43729db224104650a300fe2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 69
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 99
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 169
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 161
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 153
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 75
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1391
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "12e40bf1e4cfa464bbc9e6be8be0db4f177d43f2",
+        "stagedBlob": "d9882bff0e7efc4304feea687f284d58fb0f065c"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 25,
+        "deleted": 11,
+        "baseBlob": "06099b05d7c79775ae1e23c53f9d25c0570ec336",
+        "stagedBlob": "c445228628c478488ddd461dd69f29a8e150bcf7"
+      }
+    ]
+  }
+}

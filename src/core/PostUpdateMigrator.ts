@@ -187,7 +187,7 @@ import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '..
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
 import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
-import { getDefaultJobs, OLD_TEMPLATES_DRIFT_COMMAND, TEMPLATES_DRIFT_COMMAND, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
+import { getDefaultJobs, OLD_TEMPLATES_DRIFT_COMMAND, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { recordInstallProvenanceIfAbsent, hasInstallProvenanceRecord } from './ApprenticeshipStallGate.js';
 import { IdentityManager } from '../threadline/client/IdentityManager.js';
@@ -9150,7 +9150,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
   /**
    * Reconcile legacy default jobs on every update, before a pending jobs.json
    * migration reads that file. Built-in agentmd jobs are handled separately.
-   * One shipped script command is replaced (see below); every other body is left as it is.
+   * Replace only exact shipped script commands, preserving local edits.
    * The legacy git-sync default is disabled and never auto-enabled by refresh.
    */
   private migrateLegacyDefaultJobs(result: MigrationResult): void {
@@ -9165,8 +9165,9 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         throw new Error('jobs.json must be an array of jobs with slugs');
       }
       const slugs = new Set(jobs.map(job => job.slug));
-      const missing = (getDefaultJobs(this.config.port) as Array<{ slug: string; enabled?: boolean }>)
-        .filter(job => !slugs.has(job.slug));
+      const port = this.config.port;
+      const defaults = getDefaultJobs(port) as Array<{ slug: string; enabled?: boolean; execute: { type: string; value: string } }>;
+      const missing = defaults.filter(job => !slugs.has(job.slug));
       // An update may add shipped defaults, but must not rewrite an existing
       // legacy body before jobsMigrate can classify and preserve user edits.
       // A Git remote is never an opt-in to running git-sync.
@@ -9174,17 +9175,30 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         if (job.slug === 'git-sync') job.enabled = false;
         jobs.push(job);
       }
-      // The one exception: this shipped command never checked anything. An edited one is left alone, and
-      // jobsMigrate classifies prompt jobs only, so a script job loses nothing by it.
-      const dead = jobs.filter(job => job.slug === 'templates-drift-verifier'
-        && job.execute?.type === 'script' && job.execute.value === OLD_TEMPLATES_DRIFT_COMMAND);
-      for (const job of dead) job.execute.value = TEMPLATES_DRIFT_COMMAND;
-      if (missing.length > 0 || dead.length > 0) {
+      // Recognize an unedited prior command by the checksum of its text, with the configured port as PORT.
+      // The old text itself stays out of this file: it reads the token the way no script here may.
+      const digest = (value: string) => crypto.createHash('sha256').update(value.replaceAll(`:-${port}}`, ':-PORT}')).digest('hex');
+      const previous = new Map([
+        ['templates-drift-verifier', digest(OLD_TEMPLATES_DRIFT_COMMAND)],
+        ['memory-export', 'cd74926127c62a2bdefcb06707cc158ec99a316d04bf4a64eaf623bb74181031'],
+        ['project-map-refresh', 'ad3f1c08787e1950e9d463d96b265c6872bc0d138faf0e99d119a23593fcdbf9'],
+      ]);
+      const repaired: string[] = [];
+      for (const job of jobs) {
+        const old = previous.get(job.slug);
+        if (!old || job.execute?.type !== 'script' || typeof job.execute.value !== 'string') continue;
+        if (digest(job.execute.value) !== old) continue;
+        const replacement = defaults.find(d => d.slug === job.slug)?.execute;
+        if (replacement?.type !== 'script') continue;
+        job.execute.value = replacement.value;
+        repaired.push(job.slug);
+      }
+      if (missing.length > 0 || repaired.length > 0) {
         SafeFsExecutor.atomicWriteJsonSync(jobsPath, jobs, {
           operation: 'PostUpdateMigrator.migrateLegacyDefaultJobs', indent: 2,
         });
         if (missing.length > 0) result.upgraded.push(`legacy default jobs: ${missing.length} missing job(s) installed`);
-        if (dead.length > 0) result.upgraded.push('legacy default jobs: the daily check of the reply scripts now really runs');
+        if (repaired.length) result.upgraded.push(`Updated the built-in scripts for ${repaired.join(', ')}.`);
       } else {
         result.skipped.push('legacy default jobs: already present');
       }
