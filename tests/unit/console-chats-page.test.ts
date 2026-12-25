@@ -1060,6 +1060,23 @@ describe('card source message navigation', () => {
   const message = (eventId: string) => ({ eventId, role: 'agent', text: eventId === 'source-event' ? 'The original request' : 'Later discussion', at: '2026-11-17T12:00:00Z' });
   const reply = (ids: string[], nextBefore: string | null = null) => ({ status: 200, body: { conversationKey: UUID, messages: ids.map(message), nextBefore } });
 
+  it('a damaged conversation link says that nothing was opened, and a whole link then opens the conversation without it', async () => {
+    const { doc, page } = await sourcePage(() => reply(['source-event']));
+    const noteEl = () => doc.querySelector('.chat-list .chat-link-note') as HTMLElement | null;
+    await vi.waitFor(() => expect(doc.querySelector('.chat-title')?.textContent).toBe('Project planning'));
+    expect(noteEl()?.hidden).toBe(true);
+    page.onQuery(`c=${encodeURIComponent(`app:${UUID.slice(0, 30)}`)}`);
+    expect(doc.querySelector('.chats-page')?.classList.contains('has-open')).toBe(false);
+    expect(noteEl()?.hidden).toBe(false);
+    expect(noteEl()?.getAttribute('role')).toBe('alert');
+    expect(noteEl()?.textContent).toContain('This conversation link is incomplete or damaged, so no conversation was opened.');
+    page.onQuery(`c=${encodeURIComponent(`app:${UUID}`)}`);
+    expect(doc.querySelector('.chats-page')?.classList.contains('has-open')).toBe(true);
+    expect(noteEl()?.hidden).toBe(true);
+    page.onQuery(''); // back to the list: no link, nothing to say
+    expect(noteEl()?.hidden).toBe(true);
+  });
+
   it('hides the attachment entry when the connected server has not advertised it', async () => {
     const { doc } = await sourcePage(() => reply(['source-event']), 'source-event', undefined, false);
     await vi.waitFor(() => expect(doc.querySelector('.chat-title')?.textContent).toBe('Project planning'));

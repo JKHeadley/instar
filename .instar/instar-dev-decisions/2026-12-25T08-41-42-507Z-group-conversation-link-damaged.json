@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-25T08:41:42.507Z",
+  "slug": "group-conversation-link-damaged",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js"
+    ],
+    "addedLines": 9,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cd8f850a626e6c3dcf98399c401a42d2465c9e5255aae1fb8976881752567f5e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "two dashboard files and test cases in two files; no server code"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A dashboard page adds one line of text for a damaged link; no route, setting or stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T08-41-17-171Z-group-conversation-link-damaged-02bc774e.json",
+      "hash": "01259a3d820bba15a67697ac07e7e919b65fc71c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-conversation-link-damaged.md",
+      "hash": "02d604c3d3c4f0af19d928a077ae02785afa4bac",
+      "stagedHash": "02d604c3d3c4f0af19d928a077ae02785afa4bac"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 275
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 76
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 9
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 402
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 724
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 309
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "4c6aa016370ec626575534dc94b52c29f16d6757",
+        "stagedBlob": "8ac8adb56ea0da34ece611654b49b6adaa9a4df4"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "b3337b2acf8c8980ec3ea17ab586f28df574d37c",
+        "stagedBlob": "5d2937fced03ae8a3a88c0be3ed819ba946522c2"
+      }
+    ]
+  }
+}

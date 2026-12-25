@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-conversation-link-damaged",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:41:17.171Z",
+  "artifactPath": "upgrades/side-effects/group-conversation-link-damaged.md",
+  "artifactSha256": "2ffd33400637df7df960ca5e604125d4123facedf8462e13372e4effd9248b12",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A dashboard page adds one line of text for a damaged link; no route, setting or stored data, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/conversation-link-damaged.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-conversation-link-damaged.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cd8f850a626e6c3dcf98399c401a42d2465c9e5255aae1fb8976881752567f5e",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T08:41:17.469Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "two dashboard files and test cases in two files; no server code"
+  }
+}
