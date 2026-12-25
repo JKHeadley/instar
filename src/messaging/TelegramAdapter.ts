@@ -28,6 +28,7 @@ import { recordTelegramEditRejection, takeTelegramEditRejection } from './Telegr
  * No external dependencies — uses native fetch for Telegram API calls.
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity.js';
 import { LogLineCounter } from './shared/LogLineCounter.js';
@@ -3246,8 +3247,17 @@ export class TelegramAdapter implements MessagingAdapter {
     const message = this.formatDashboardMessage(url, isNamed);
 
     // Try to edit the existing pinned message (no new message = no unread badge)
-    const existingMessageId = this.loadDashboardMessageId();
+    const saved = this.loadDashboardMessage();
+    const existingMessageId = saved?.messageId;
+    const fingerprint = (id: number) => createHash('sha256')
+      .update(JSON.stringify([this.config.chatId, id, message])).digest('hex');
     if (existingMessageId) {
+      // Dedup remembers earlier edits too. Forget A before trying B, even if
+      // the process stops or loses the response after Telegram accepts B.
+      const textHash = fingerprint(existingMessageId);
+      if (saved.textHash && saved.textHash !== textHash) {
+        this.saveDashboardMessage(existingMessageId, undefined);
+      }
       try {
         await this.apiCall('editMessageText', {
           chat_id: this.config.chatId,
@@ -3255,13 +3265,15 @@ export class TelegramAdapter implements MessagingAdapter {
           text: message,
           parse_mode: 'Markdown',
         });
+        this.saveDashboardMessage(existingMessageId, textHash);
         console.log(`[telegram] Edited dashboard message ${existingMessageId} in-place`);
         return { edited: true, messageId: existingMessageId, warnings }; // Success — no new message, no unread badge
       } catch (err) {
         const rejection = takeTelegramEditRejection(err, { method: 'editMessageText',
           accountId: typeof this.config.token === 'string' ? this.config.token.split(':')[0] : '',
           params: { chat_id: this.config.chatId, message_id: existingMessageId } });
-        if (rejection === 'not-modified') {
+        if (rejection === 'not-modified' ||
+            (err instanceof TelegramOriginHoldError && err.reason === 'duplicate-content' && saved.textHash === textHash)) {
           console.log(`[telegram] Dashboard message unchanged — skipping`);
           return { edited: true, messageId: existingMessageId, warnings };
         }
@@ -3299,7 +3311,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
 
         // Save message ID for future edit-in-place
-        this.saveDashboardMessageId(result.messageId);
+        this.saveDashboardMessage(result.messageId, fingerprint(result.messageId));
       }
       return { edited: false, messageId: result.messageId, warnings };
     } catch (err) {
@@ -3352,12 +3364,12 @@ export class TelegramAdapter implements MessagingAdapter {
     ].join('\n');
   }
 
-  private loadDashboardMessageId(): number | null {
+  private loadDashboardMessage(): { messageId: number; textHash?: string } | null {
     try {
       const statePath = path.join(this.stateDir, 'state', 'dashboard-message.json');
       if (fs.existsSync(statePath)) {
         const data = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
-        return data.messageId ?? null;
+        return data.messageId ? { messageId: data.messageId, textHash: data.textHash } : null;
       }
     } catch {
       // @silent-fallback-ok — missing state file means first run
@@ -3365,15 +3377,17 @@ export class TelegramAdapter implements MessagingAdapter {
     return null;
   }
 
-  private saveDashboardMessageId(messageId: number): void {
+  private saveDashboardMessage(messageId: number, textHash: string | undefined): void {
     try {
       const stateSubdir = path.join(this.stateDir, 'state');
       fs.mkdirSync(stateSubdir, { recursive: true });
       const statePath = path.join(stateSubdir, 'dashboard-message.json');
       const tmpPath = `${statePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify({ messageId, savedAt: new Date().toISOString() }));
+      fs.writeFileSync(tmpPath, JSON.stringify({ messageId, textHash, savedAt: new Date().toISOString() }));
       fs.renameSync(tmpPath, statePath);
     } catch (err) {
+      // A stale fingerprint must never survive a change of text.
+      if (textHash === undefined) throw err;
       console.warn(`[telegram] Failed to save dashboard message ID: ${err}`);
     }
   }

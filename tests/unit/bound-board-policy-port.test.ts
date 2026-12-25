@@ -51,9 +51,8 @@ function rig(opts: { durable?: (seq: number) => Promise<void>; owner?: string | 
 const FACTS = { countWhenAsked: 0, record: { approvedUnchanged: 0, changed: 0, declined: 0 }, ttlMinutes: 120 };
 
 describe('build: the card names exactly the waiting inward agent cards', () => {
-  it('lists the inward agent cards, leaves outward ones out, and refuses when nothing waits', () => {
+  it('lists the inward agent cards, leaves outward ones out', () => {
     const t = rig();
-    expect(t.port.build(FACTS)).toMatchObject({ ok: false, reason: 'nothing-waiting' });
     const a = t.card(); const b = t.card(); t.card({ outward: true });
     const r = t.port.build(FACTS);
     if (!r.ok) throw new Error(r.message);
@@ -61,6 +60,21 @@ describe('build: the card names exactly the waiting inward agent cards', () => {
     expect(r.change.cohort.map((e) => e.split(':')[0]).sort()).toEqual([a, b].sort());
     expect(r.change.cardText).toContain('2');
     expect(r.change.basePolicyRecordId).toBe('none');
+  });
+  it('with no card waiting: a card that comes before the tap makes it stale; approved, new inward cards start and outward ones still ask', async () => {
+    const t = rig();
+    const r = t.port.build(FACTS); if (!r.ok) throw new Error(r.message);
+    expect(r.change).toMatchObject({ count: 0, cohort: [] });
+    expect(t.port.check(r.change)).toEqual({ ok: true });
+    t.card();
+    expect(t.port.check(r.change)).toMatchObject({ ok: false, stale: true });
+
+    const u = rig();
+    const q = u.port.build(FACTS); if (!q.ok) throw new Error(q.message);
+    u.tick();
+    expect(await u.port.apply(q.change, { requestId: 'r1', consumptionId: 'c1' })).toEqual({ ok: true, detail: 'new agent-only cards may start' });
+    expect(u.workable(u.card())).toBe(true);
+    expect(u.workable(u.card({ outward: true }))).toBe(false);
   });
   it('clamps the window to the ceiling', () => {
     const t = rig(); t.card();

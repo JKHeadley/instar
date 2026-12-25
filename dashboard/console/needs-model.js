@@ -134,7 +134,7 @@ export function chiefOfStaffNeedRows(cos, now) {
     if (p.pausedBy) continue;
     if (p.breakerTripped) out.push(row(`cos:breaker:${p.conversationKey}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', projectHref(p)));
     else if (p.parked) out.push(row(`cos:parked:${p.conversationKey}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', projectHref(p)));
-    else if (p.lastVerdict === 'waiting-on-user') out.push({ ...row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)),
+    else if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)),
       // The current wait's kind from the Chief of Staff's own record (needs-you-owner-source-adapters §6); data, never shown.
       ...(p.waitKind === 'confirm' || p.waitKind === 'answer' ? { waitKind: p.waitKind } : {}),
       ...(typeof p.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(p.waitEpisode) ? { waitEpisode: p.waitEpisode } : {}) });

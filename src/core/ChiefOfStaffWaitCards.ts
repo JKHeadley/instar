@@ -512,6 +512,16 @@ export class ChiefOfStaffWaitCards {
     if (!r.ok) this.once(`${ck}:not-yet:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'not-yet', reason: r.error });
   }
 
+  /** A standing owner close answers only the confirmation they saw, never the project itself. */
+  confirmedDone(ck: string, ref: string, binding: HlcTimestamp): boolean {
+    const card = this.d.enabled() ? this.d.board()?.view(waitCardId(ck))?.card : null;
+    const mirror = card?.mirror;
+    const close = card?.closeout;
+    return !!card && !card.redacted && !!mirror && !mirror.cleared && mirror.waitKind === 'confirm'
+      && mirror.waitRef === ref && compareHlc(mirror.hlc, binding) > 0
+      && close?.as === 'done' && close.by.kind === 'person' && close.by.isOwner === true;
+  }
+
   /** The owner's newest "Not yet" on this project's card (a person's tap only), or null. */
   notYet(ck: string): { at: number; hlc: HlcTimestamp } | null {
     const card = this.d.enabled() ? this.d.board()?.view(waitCardId(ck))?.card : null;

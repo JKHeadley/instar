@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-owner-is-not-asked-or-warned-for-nothing",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T13:43:03.626Z",
+  "artifactPath": "upgrades/side-effects/group-owner-is-not-asked-or-warned-for-nothing.md",
+  "artifactSha256": "267a451447898e2d220331329c11c537133fc4fabdbd53bc190894964572282f",
+  "coveredFiles": [
+    "dashboard/console/needs-model.js",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/boundBoardPolicyCard.ts",
+    "src/core/trustJourney/boundBoardPolicyPort.ts",
+    "src/data/awareness/work-board-bound-approval.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/integration/bound-board-policy-route.test.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/integration/telegram-dashboard-edit-rejection.test.ts",
+    "tests/unit/bound-board-policy-card.test.ts",
+    "tests/unit/bound-board-policy-port.test.ts",
+    "tests/unit/console-chief-of-staff-needs.test.ts",
+    "tests/unit/job-continuity-alert.test.ts",
+    "tests/unit/telegram-dashboard-edit-rejection.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four existing checks read one more fact before they warn, ask, refuse or fail; no authority, timer or route is added, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/owner-is-not-asked-or-warned-for-nothing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owner-is-not-asked-or-warned-for-nothing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7ec6fa2b66233e491a513719c0513bd6809c95fa4c2492fb0421501ce3eec261",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T13:43:04.618Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Four existing checks read one more fact; no action is added."
+  }
+}

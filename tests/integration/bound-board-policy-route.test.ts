@@ -113,11 +113,12 @@ describe('POST /trust/board-policy-bound', () => {
     expect(r.body.error).toBe('bound-policy-unavailable');
   });
 
-  it('refuses with a reason when no inward agent card waits, and refuses a malformed quote', async () => {
+  it('previews a card for new cards only when none waits, and refuses a malformed quote', async () => {
     const app = boot(true);
     const none = await post(app, { dryRun: true });
-    expect(none.status).toBe(409);
-    expect(none.body.error).toBe('nothing-waiting');
+    expect(none.status).toBe(200);
+    expect(none.body).toMatchObject({ preview: true, count: 0 });
+    expect(none.body.cardText).toContain('every new agent-only card by itself');
     card();
     expect((await post(app, { dryRun: true, ownerQuote: { text: 'agent cards start', when: '22 November' } })).status).toBe(400);
     expect((await post(app, { dryRun: true, ownerQuote: { topicId: 141385, messageId: -1 } })).status).toBe(400);
@@ -152,9 +153,9 @@ describe('POST /trust/board-policy-bound', () => {
     expect(sent).toEqual([]);
   });
 
-  it('with no device that has turned on approvals, nothing is sent and the answer says so', async () => {
+  it.each([1, 0])('with %i waiting cards and no device that has turned on approvals, nothing is sent and the answer says so', async (waiting) => {
     const app = boot(true);
-    card();
+    for (let i = 0; i < waiting; i++) card();
     const r = await post(app, {});
     expect(r.status).toBe(409);
     expect(r.body.status).toBe('no-approver');

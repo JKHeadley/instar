@@ -22,6 +22,12 @@ describe('chiefOfStaffNeedRows', () => {
     expect(chiefOfStaffNeedRows({ ok: false, status: 500 }, NOW)).toBeNull();
     expect(chiefOfStaffNeedRows(ok({ hello: 1 }), NOW)).toBeNull();
   });
+  it('Done covers only the confirmed wait, leaving other decisions and alerts visible', () => {
+    const project = { conversationKey: 'telegram:3', goal: 'Site', lastVerdict: 'waiting-on-user', waitKind: 'confirm', waitDone: true };
+    const rows = (change: object) => chiefOfStaffNeedRows(ok({ lease: { live: true, expiresAt: '2026-11-13T08:00:00Z' }, projects: [{ ...project, ...change }] }), NOW);
+    expect(rows({})).toEqual([]);
+    for (const change of [{ waitDone: false }, { waitKind: 'answer' }, { parked: true }, { breakerTripped: true }]) expect(rows(change)).toHaveLength(1);
+  });
   it('parked, breaker and waiting projects become rows; a live lease with time left adds nothing', () => {
     const rows = chiefOfStaffNeedRows(ok({ lease: { live: true, expiresAt: '2026-11-13T08:00:00Z' }, projects: [
       { conversationKey: 'telegram:1', goal: 'Ship the thing', parked: true, restartsWithoutProgress: 3 },
