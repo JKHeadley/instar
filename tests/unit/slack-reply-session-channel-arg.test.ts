@@ -22,6 +22,7 @@ function shim(): string {
   const shimDir = path.join(dir, 'bin');
   fs.mkdirSync(shimDir, { recursive: true });
   fs.writeFileSync(path.join(shimDir, 'curl'), `#!/bin/bash
+cat > /dev/null # like the real curl: a stand-in that ends without reading breaks the pipe of a late writer
 for a in "$@"; do printf 'ARG:%s\\n' "$a" >> "${curlLog}"; done
 printf '%s\\n%s' '{"ok":true,"ts":"1.1"}' '200'
 `, { mode: 0o755 });

@@ -25,6 +25,7 @@ function writeFakeCurl(sendHttpCode: string, sendBody: string) {
   const shimDir = path.join(dir, 'bin');
   fs.mkdirSync(shimDir, { recursive: true });
   const fake = `#!/bin/bash
+cat > /dev/null # like the real curl: a stand-in that ends without reading breaks the pipe of a late writer
 printf '%s\\n' "CURL_CALL_BEGIN" >> "${curlLog}"
 for a in "$@"; do printf 'ARG:%s\\n' "$a" >> "${curlLog}"; done
 printf '%s\\n' "CURL_CALL_END" >> "${curlLog}"
