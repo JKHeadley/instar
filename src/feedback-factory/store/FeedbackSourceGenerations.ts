@@ -95,26 +95,29 @@ export class FeedbackSourceGenerations {
     return out;
   }
 
-  append(record: Record<string, unknown>, crashPoint?: 'before-append' | 'after-append' | 'after-append-fsync'): void {
+  /** Returns where this row stands in the current file, measured under the lock, so no other writer's row is in it. */
+  append(record: Record<string, unknown>, crashPoint?: 'before-append' | 'after-append' | 'after-append-fsync'): { start: number; end: number } {
     const deadline = performance.now() + APPEND_LOCK_WAIT_MS;
     let backoffMs = 5;
     for (;;) {
       try {
-        this.withLock(() => {
+        return this.withLock(() => {
           const current = this.current();
           const durable = { ...record };
           if (typeof durable.sourceRecordId !== 'string' || !durable.sourceRecordId) durable.sourceRecordId = `feedback-source:${randomUUID()}`;
           if (crashPoint === 'before-append') throw new Error('injected crash before source append');
           const fd = fs.openSync(current.filePath, 'a', 0o600);
           try {
-            fs.writeFileSync(fd, `${JSON.stringify(durable)}\n`, 'utf8');
+            const start = fs.fstatSync(fd).size;
+            const row = Buffer.from(`${JSON.stringify(durable)}\n`, 'utf8');
+            fs.writeFileSync(fd, row);
             if (crashPoint === 'after-append') throw new Error('injected crash after source append');
             fs.fsyncSync(fd);
             if (crashPoint === 'after-append-fsync') throw new Error('injected crash after source append fsync');
+            return { start, end: start + row.length };
           }
           finally { fs.closeSync(fd); }
         });
-        return;
       } catch (error) {
         if (!(error instanceof FeedbackSourceBusyError)) throw error;
         const remainingMs = deadline - performance.now();

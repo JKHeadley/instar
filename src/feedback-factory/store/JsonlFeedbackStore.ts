@@ -33,6 +33,8 @@ import { FeedbackSourceGenerations, type FeedbackSourceGeneration, type Feedback
 interface LoadResult<T> {
   rows: Map<string, T>;
   totalLines: number;
+  /** The bytes this fold has seen. */
+  end: number;
 }
 
 export class JsonlFeedbackStore implements FeedbackStore {
@@ -64,9 +66,9 @@ export class JsonlFeedbackStore implements FeedbackStore {
 
   /**
    * Re-fold all three on-disk JSONL files into fresh in-memory state — the SAME
-   * load the constructor runs. Use this when another PROCESS may have appended to
-   * the shared store since this instance was built (e.g. the InboxDrainer, a
-   * separate launchd process, appends `unprocessed` rows to `feedback.jsonl`
+   * load the constructor runs. Use this when another INSTANCE may have appended to
+   * the shared store since this one was built (e.g. the InboxDrainer, which runs in
+   * the same server with its own instance, appends `unprocessed` rows to `feedback.jsonl`
    * continuously; without a reload this in-memory Map is frozen at construction
    * time and the processing pass becomes a permanent no-op over everything
    * ingested after boot).
@@ -84,9 +86,7 @@ export class JsonlFeedbackStore implements FeedbackStore {
   }
 
   private loadAll(): void {
-    this.feedback = this.loadAppendOnly<FeedbackItem>(this.feedbackPath, (r) =>
-      pickId(r, 'feedbackId', 'feedback_id', 'id'),
-    );
+    this.loadFeedback();
     this.clusters = this.loadAppendOnly<Cluster>(this.clustersPath, (r) =>
       pickId(r, 'clusterId', 'cluster_id', 'id'),
     );
@@ -94,7 +94,7 @@ export class JsonlFeedbackStore implements FeedbackStore {
       pickId(r, 'dispatchId', 'dispatch_id', 'id'),
     );
     this.offsets = {
-      feedback: existsSync(this.feedbackPath) ? statSync(this.feedbackPath).size : 0,
+      feedback: this.offsets.feedback,
       clusters: existsSync(this.clustersPath) ? statSync(this.clustersPath).size : 0,
       dispatches: existsSync(this.dispatchesPath) ? statSync(this.dispatchesPath).size : 0,
     };
@@ -111,8 +111,7 @@ export class JsonlFeedbackStore implements FeedbackStore {
     if (current.generationId !== this.feedbackGenerationId) {
       this.feedbackGenerationId = current.generationId;
       this.feedbackPath = current.filePath;
-      this.feedback = this.loadAppendOnly<FeedbackItem>(this.feedbackPath, (row) => pickId(row, 'feedbackId', 'feedback_id', 'id'));
-      this.offsets.feedback = existsSync(this.feedbackPath) ? statSync(this.feedbackPath).size : 0;
+      this.loadFeedback();
     }
     const bounded = Math.max(0, Math.min(500, Math.trunc(maxRecords)));
     let remaining = bounded;
@@ -157,6 +156,13 @@ export class JsonlFeedbackStore implements FeedbackStore {
     return { projected, lagBytes: this.sourceLagBytes };
   }
 
+  /** Another program may append to this file at any time, so the cursor stops where the READ stopped. */
+  private loadFeedback(): void {
+    const loaded = loadJsonl<FeedbackItem>(this.feedbackPath, (row) => pickId(row, 'feedbackId', 'feedback_id', 'id'));
+    this.feedback = loaded.rows;
+    this.offsets.feedback = loaded.end;
+  }
+
   private loadAppendOnly<T extends Record<string, unknown>>(
     path: string,
     idOf: (row: Record<string, unknown>) => string,
@@ -165,15 +171,15 @@ export class JsonlFeedbackStore implements FeedbackStore {
   }
 
   private appendFeedback(row: FeedbackItem): void {
-    const priorSize = existsSync(this.feedbackPath) ? statSync(this.feedbackPath).size : 0;
-    this.sourceGenerations.append(row as unknown as Record<string, unknown>);
+    const own = this.sourceGenerations.append(row as unknown as Record<string, unknown>);
     const current = this.sourceGenerations.current();
     if (current.generationId !== this.feedbackGenerationId) {
       this.feedbackGenerationId = current.generationId;
       this.feedbackPath = current.filePath;
       this.offsets.feedback = 0;
     }
-    if (this.offsets.feedback === priorSize) this.offsets.feedback = statSync(this.feedbackPath).size;
+    // Only past our own row: another program may have written before or after it.
+    if (this.offsets.feedback === own.start) this.offsets.feedback = own.end;
   }
 
   private appendCluster(row: Cluster): void {
@@ -390,14 +396,14 @@ export class JsonlFeedbackStore implements FeedbackStore {
  * cached `rows` Map is cloned on serve so a caller's mutations never poison the
  * cache (and the next genuine change still re-reads from disk).
  */
-const loadCache = new Map<string, { size: number; mtimeMs: number; rows: Map<string, unknown>; totalLines: number }>();
+const loadCache = new Map<string, { size: number; mtimeMs: number; rows: Map<string, unknown>; totalLines: number; end: number }>();
 
 function loadJsonl<T>(path: string, idOf: (row: Record<string, unknown>) => string): LoadResult<T> {
   const rows = new Map<string, T>();
   let totalLines = 0;
   if (!existsSync(path)) {
     loadCache.delete(path);
-    return { rows, totalLines };
+    return { rows, totalLines, end: 0 };
   }
   // (size, mtime) cache: serve a clone of the prior fold when the file is unchanged.
   let fingerprint: { size: number; mtimeMs: number } | null = null;
@@ -406,11 +412,12 @@ function loadJsonl<T>(path: string, idOf: (row: Record<string, unknown>) => stri
     fingerprint = { size: st.size, mtimeMs: st.mtimeMs };
     const cached = loadCache.get(path);
     if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) {
-      return { rows: new Map(cached.rows as Map<string, T>), totalLines: cached.totalLines };
+      return { rows: new Map(cached.rows as Map<string, T>), totalLines: cached.totalLines, end: cached.end };
     }
   } catch { /* fall through to a full read — never let stat failure skip the load */ }
-  const txt = readFileSync(path, 'utf8');
-  for (const line of txt.split('\n')) {
+  const bytes = readFileSync(path);
+  const end = bytes.length;
+  for (const line of bytes.toString('utf8').split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     totalLines++;
@@ -428,9 +435,9 @@ function loadJsonl<T>(path: string, idOf: (row: Record<string, unknown>) => stri
   // is served from memory next time. Store a clone so a caller mutating the
   // returned Map can never poison the cache.
   if (fingerprint) {
-    loadCache.set(path, { ...fingerprint, rows: new Map(rows), totalLines });
+    loadCache.set(path, { ...fingerprint, rows: new Map(rows), totalLines, end });
   }
-  return { rows, totalLines };
+  return { rows, totalLines, end };
 }
 
 /** Test-only: clear the (size, mtime) load cache between cases. */

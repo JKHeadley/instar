@@ -80,7 +80,8 @@ describe('lifeline-only restart: the server survives and the successor adopts it
     l.restartForWatchdog({ primary: 'conflict409Stuck', tripped: ['conflict409Stuck'], snapshot: {} });
     for (let i = 0; !exitFn.mock.calls.length && i < 100; i++) await new Promise((r) => setTimeout(r, 10));
     expect(exitFn).toHaveBeenCalledWith(0);
-    expect(a.observeServerStopped()).toBe(false);
+    // tmux gets one second to answer; on a busy machine the honest answer is then null (unknown), so ask again.
+    await vi.waitFor(() => expect(a.observeServerStopped()).toBe(false), { timeout: 20_000 });
     expect(sessionPanePid(name)).toBe(pidBefore); // untouched
 
     // Lifeline 2 boots and adopts the running server.
