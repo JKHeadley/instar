@@ -1,0 +1,139 @@
+{
+  "ts": "2026-12-25T12:11:40.332Z",
+  "slug": "group-drift-check",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 155,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/verify-deployed-templates.ts",
+      "scripts/verify-deployed-templates.ts"
+    ],
+    "addedLines": 61,
+    "deletedLines": 94
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ed131fbf02fce6504f503bc7aa2bdbddb504aa63527124ad215dca4b1a1345f2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the job runs once a day as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One daily job starts the built form of an existing check, and an update replaces exactly one old command; it repairs and blocks nothing; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T12-11-18-746Z-group-drift-check-e89c477c.json",
+      "hash": "ac9050fe209764d288e507c3e9da53c1175e1e70",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-drift-check.md",
+      "hash": "43a2e40d386437114522f1b6b16aa840a701e549",
+      "stagedHash": "43a2e40d386437114522f1b6b16aa840a701e549"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 373
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 476
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 88
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 91
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 29
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 424
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 33
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 171
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 176
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 71
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 64
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 369
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/verify-deployed-templates.ts",
+        "added": 0,
+        "deleted": 87,
+        "baseBlob": "dd6e85d3bad58307aa0a5dd7172b6d72a12be994",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "adfdadcf86652b623bf6490614ec7c25ee1220ea",
+        "stagedBlob": "12e40bf1e4cfa464bbc9e6be8be0db4f177d43f2"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "bc2ea117fff37b85a8c0723c147af8dda176ba38",
+        "stagedBlob": "06099b05d7c79775ae1e23c53f9d25c0570ec336"
+      },
+      {
+        "path": "src/monitoring/verify-deployed-templates.ts",
+        "added": 44,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "12c63cc6162a4899c3b5cf531f1a924bd3753bfe"
+      }
+    ]
+  }
+}

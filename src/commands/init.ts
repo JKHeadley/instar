@@ -3373,6 +3373,11 @@ function installAutonomousSkill(skillsDir: string): void {
   }
 }
 
+/** What the drift check ran until December 2026: it never checked anything and always succeeded. An update replaces exactly this text. */
+export const OLD_TEMPLATES_DRIFT_COMMAND = `cd "$(npm root -g 2>/dev/null)/instar" 2>/dev/null || cd "$(dirname $(which instar 2>/dev/null) 2>/dev/null)/.." 2>/dev/null; pnpm tsx scripts/verify-deployed-templates.ts 2>&1 || node -e "console.log('templates-drift-verifier: instar source not locally available; skipping')"`;
+/** Starts the built check from the agent's own install, else from the global one. No catch-all: a failure is a failed run. */
+export const TEMPLATES_DRIFT_COMMAND = `P=.instar/shadow-install/node_modules/instar; [ -d "$P" ] || P="$(npm root -g)/instar"; node "$P/dist/monitoring/verify-deployed-templates.js" "$PWD"`;
+
 export function getDefaultJobs(port: number): object[] {
   return [
     {
@@ -3623,19 +3628,17 @@ If no overdue or stale items, exit silently (after the clear above).`,
     {
       slug: 'templates-drift-verifier',
       name: 'Templates Drift Verifier',
-      description: 'Scan deployed instar relay-script templates across host agents and report drift via DegradationReporter. Default-on; disable via config.monitoring.templatesDriftVerifier.enabled = false for intentional customizations.',
+      description: 'Compare this agent\'s own reply scripts with the shipped ones and report drift via DegradationReporter. Default-on; disable via config.monitoring.templatesDriftVerifier.enabled = false for intentional customizations.',
       schedule: '0 2 * * *',
       priority: 'low',
       expectedDurationMinutes: 1,
       model: 'haiku',
       enabled: true,
       // Pre-flight gate: only run when the kill switch is unset OR true.
-      // The verifier itself also honors the same flag, but gating here
-      // skips the spawn entirely when disabled.
       gate: `python3 -c "import json,sys; c=json.load(open('.instar/config.json')); sys.exit(0 if (c.get('monitoring') or {}).get('templatesDriftVerifier',{}).get('enabled', True) else 1)" 2>/dev/null`,
       execute: {
         type: 'script',
-        value: `cd "$(npm root -g 2>/dev/null)/instar" 2>/dev/null || cd "$(dirname $(which instar 2>/dev/null) 2>/dev/null)/.." 2>/dev/null; pnpm tsx scripts/verify-deployed-templates.ts 2>&1 || node -e "console.log('templates-drift-verifier: instar source not locally available; skipping')"`,
+        value: TEMPLATES_DRIFT_COMMAND,
       },
       tags: ['cat:guardian', 'role:worker', 'exec:script'],
     },
