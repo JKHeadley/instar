@@ -12,7 +12,7 @@
  * Inspects the canonical instar repo's worktree list and emits AT MOST ONE
  * aggregated AttentionItem (or, when no Telegram adapter is configured, one
  * JSONL fallback line) summarizing every worktree that lives outside an
- * agent's `<agent_home>/.worktrees/` area. Never one item per worktree —
+ * agent's home directory. Never one item per worktree —
  * per-element emission is a notification flood by construction (the
  * 2026-06-05 incident: 110 false-positive items in one boot).
  *
@@ -24,8 +24,8 @@
  * detector (in v1, signal only)".
  *
  * Signal vs authority: the detector's only decision rule is path-based
- * (`worktree_path` starts with `realpath(<agent_home>/.worktrees)` for
- * some registered agent). The audit ledger from Layer 1 is **not**
+ * (`worktree_path` is inside `realpath(<agent_home>)` for some registered
+ * agent). The audit ledger from Layer 1 is **not**
  * consumed as an allowlist — the rule lives here and only here, so future
  * maintainers can't drift it into ledger-membership.
  */
@@ -49,7 +49,7 @@ export interface DetectorOptions {
    *  attributing the audit entry. */
   stateDir: string;
   /** Roots considered "safe" worktree locations. Each entry is the
-   *  realpath of `<agent_home>/.worktrees` for some registered agent.
+   *  realpath of a registered agent home (or a narrower caller-specific root).
    *  Detector emits an item for any worktree whose path is NOT under one
    *  of these. */
   safeRoots: ReadonlyArray<string>;
@@ -357,7 +357,7 @@ async function emitOrFallback(
 // ── Public helper: enumerate safe roots from the agents directory ────────
 
 /**
- * Enumerates safe roots by scanning `~/.instar/agents/<name>/.worktrees`
+ * Enumerates safe roots by scanning `~/.instar/agents/<name>`
  * directories DIRECTLY on disk — NOT via the agent registry.
  *
  * 2026-06-05 flood root cause: the previous implementation iterated
@@ -368,8 +368,8 @@ async function emitOrFallback(
  * `.worktrees/` stopped being a safe root and every properly-placed worktree
  * was flagged as misplaced (110 false positives in one boot).
  *
- * The disk IS the ground truth here: a safe root is "an agent home's
- * `.worktrees` directory", and those are directly observable. No shared
+ * The disk IS the ground truth here: a safe root is an agent home, and
+ * those are directly observable. No shared
  * mutable file in the read path → the transient-empty failure class is gone.
  */
 export function enumerateSafeRoots(agentsDir?: string): string[] {
@@ -390,14 +390,12 @@ export function enumerateSafeRoots(agentsDir?: string): string[] {
     // are the ones the convention applies to. Project-bound agents have
     // worktrees in the project dir, which the lifeline detector doesn't
     // police.
-    const candidate = path.join(base, name, '.worktrees');
+    const candidate = path.join(base, name);
     try {
       const real = fs.realpathSync(candidate);
       roots.push(real);
     } catch {
-      // @silent-fallback-ok — agent's .worktrees/ doesn't exist yet (no
-      //   `instar worktree create` calls or no Layer 3 migrator run).
-      //   Skip — there's nothing under it to be a "safe root" for.
+      // @silent-fallback-ok — agent home is missing or inaccessible.
     }
   }
   return roots;
@@ -557,7 +555,7 @@ export function resolveDetectorInstarRepo(opts: ResolveDetectorRepoOptions = {})
   //
   // THE CALLER MUST NAME ITS OWN ROOT. There is deliberately no default here,
   // and `enumerateSafeRoots()` is deliberately NOT it: that helper enumerates
-  // EVERY agent on the machine, so defaulting to it resolved this agent to a
+  // EVERY agent home on the machine, so defaulting to it resolved this agent to a
   // DIFFERENT agent's repo — whichever one happened to own the most worktrees.
   // (Measured, not hypothesised: with the default in place, echo resolved to
   // instar-codey's repo.) A confident wrong repo is worse than the null this

@@ -210,6 +210,26 @@ describe('runDetection', () => {
     expect(result.skipped).toBeGreaterThanOrEqual(2); // main + safe wt
   });
 
+  it('accepts worktrees anywhere inside an agent home, but rejects a similarly prefixed sibling', async () => {
+    const agents = path.join(fix.tmpRoot, 'agents');
+    const home = path.join(agents, 'echo');
+    fs.mkdirSync(path.join(home, '.instar', 'worktrees'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.claude', 'worktrees'), { recursive: true });
+    git(['worktree', 'add', '-b', 'inside-instar', path.join(home, '.instar', 'worktrees', 'inside')], fix.bareRepo);
+    git(['worktree', 'add', '-b', 'inside-claude', path.join(home, '.claude', 'worktrees', 'inside')], fix.bareRepo);
+    const sibling = path.join(fix.tmpRoot, 'echo-old');
+    git(['worktree', 'add', '-b', 'outside-sibling', sibling], fix.bareRepo);
+
+    const result = await runDetection({
+      instarRepo: fix.bareRepo,
+      stateDir: fix.stateDir,
+      safeRoots: enumerateSafeRoots(agents),
+      fallbackPath: fix.fallbackPath,
+    });
+    expect(result.misplacedCount).toBe(1);
+    expect(result.emitted).toBe(1);
+  });
+
   it('writes JSONL fallback line when no AttentionItem emitter is configured', async () => {
     const misplaced = path.join(fix.tmpRoot, 'misplaced-jsonl');
     git(['worktree', 'add', '-b', 'feat-c', misplaced], fix.bareRepo);
@@ -303,7 +323,7 @@ describe('enumerateSafeRoots (disk-scan — registry-free)', () => {
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'awd-roots-')); });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  it('finds each agent home with a .worktrees dir, skipping homes without one', () => {
+  it('finds each agent home directly, including homes without a .worktrees dir', () => {
     // 2026-06-05 root cause: the registry-based enumeration could
     // transiently return a list WITHOUT this agent (lost-update race /
     // silent parse-failure → empty entries), so the agent's own worktrees
@@ -316,8 +336,9 @@ describe('enumerateSafeRoots (disk-scan — registry-free)', () => {
 
     const roots = enumerateSafeRoots(agents);
     expect(roots.sort()).toEqual([
-      fs.realpathSync(path.join(agents, 'codey', '.worktrees')),
-      fs.realpathSync(path.join(agents, 'echo', '.worktrees')),
+      fs.realpathSync(path.join(agents, 'codey')),
+      fs.realpathSync(path.join(agents, 'echo')),
+      fs.realpathSync(path.join(agents, 'no-worktrees-yet')),
     ].sort());
   });
 
