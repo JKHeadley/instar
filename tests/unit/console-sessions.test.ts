@@ -517,6 +517,76 @@ describe('sessions in a DOM', () => {
   });
 });
 
+describe('Copy on an unconfirmed draft', () => {
+  let dom: JSDOM;
+  afterEach(() => { vi.unstubAllGlobals(); dom?.window.close(); });
+  const TEXT = 'Please keep this message.';
+  /** Waits for the thing itself, not for a fixed time. One case stays under the 10 seconds of the push lane. */
+  const until = (check: () => void, timeout = 2000) => vi.waitFor(check, { timeout, interval: 25 });
+
+  /** The shipped console with one draft that this machine could not confirm, and the clipboard given. */
+  async function openDraft(clipboard: { writeText: (t: string) => Promise<void> } | undefined) {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/sessions?s=echo-fix' });
+    Object.defineProperty(dom.window.navigator, 'clipboard', { configurable: true, value: clipboard });
+    vi.stubGlobal('navigator', dom.window.navigator);
+    const g = globalThis as Record<string, unknown>;
+    Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    dom.window.localStorage.setItem('instar_token', 't');
+    const sockets: Array<{ onmessage?: (e: { data: string }) => void }> = [];
+    g.WebSocket = class {
+      readyState = 0; onopen?: () => void; onmessage?: (e: { data: string }) => void;
+      constructor() { sockets.push(this); setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 0); }
+      send() {} close() {}
+    };
+    const table: Record<string, unknown> = { '/sessions': [sess()], '/sessions?scope=pool': poolOf([sess()]).data, '/health': { project: { name: 'echo' } } };
+    g.fetch = async (url: string) => ({ ok: url in table, status: url in table ? 200 : 404, json: async () => table[url] ?? {} });
+    const flush = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 20)); };
+    vi.resetModules();
+    await import('../../dashboard/console/console.js');
+    const doc = dom.window.document;
+    // A machine that cannot answer by id: what is sent stays above the composer as a draft.
+    // To every socket: the console of an earlier case may reconnect a second after it closed, so the last one need not be ours.
+    const caps = () => { for (const s of sockets) s.onmessage?.({ data: JSON.stringify({ type: 'input_caps', session: 'echo-fix', inputAck: 1, remoteInput: true }) }); };
+    await until(() => {
+      caps();
+      (doc.querySelector('.sess-input') as HTMLTextAreaElement).value = TEXT;
+      (doc.querySelector('button[data-send]') as HTMLButtonElement).click();
+      expect(doc.querySelector('.sess-draft-text')!.textContent).toBe(TEXT);
+    }, 5000);
+    const said = () => [...doc.querySelectorAll('.sess-draft [role="status"]:not([hidden])')].map((n) => n.textContent).join(' ');
+    return { doc, flush, repaint: caps, said, copy: () => (doc.querySelector('button[data-copy]') as HTMLButtonElement).click() };
+  }
+
+  it.each([
+    ['refuses', { writeText: () => Promise.reject(new Error('Write permission denied.')) }],
+    ['is missing', undefined],
+  ])('a clipboard that %s: the page says so, selects the text and keeps the draft', async (_name, clipboard) => {
+    const p = await openDraft(clipboard);
+    p.copy();
+    await until(() => expect(p.said()).toContain('Not copied: copying is blocked here. Select the text above and copy it by hand.'));
+    expect(p.said()).not.toContain('Copied.');
+    expect(dom.window.getSelection()!.toString()).toBe(TEXT);
+    p.repaint();
+    expect(p.said()).toContain('Not copied');
+    expect(p.doc.querySelector('.sess-draft-text')!.textContent).toBe(TEXT);
+  });
+
+  it('says "Copied." only once the clipboard has taken the text, and keeps the draft', async () => {
+    let taken = () => {};
+    const writeText = vi.fn(() => new Promise<void>((resolve) => { taken = resolve; }));
+    const p = await openDraft({ writeText });
+    p.copy();
+    await until(() => expect(writeText).toHaveBeenCalledWith(TEXT));
+    await p.flush();
+    expect(p.said()).not.toContain('Copied.');
+    taken();
+    await until(() => expect(p.said()).toContain('Copied.'));
+    p.repaint();
+    expect(p.said()).toContain('Copied.');
+    expect(p.doc.querySelector('.sess-draft-text')!.textContent).toBe(TEXT);
+  });
+});
+
 describe('Session settings (Justin, 2026-11-05: a clear button for the defaults)', () => {
   let dom: JSDOM;
   afterEach(() => dom?.window.close());

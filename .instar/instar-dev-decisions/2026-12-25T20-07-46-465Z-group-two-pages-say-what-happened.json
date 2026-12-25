@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T20:07:46.465Z",
+  "slug": "group-two-pages-say-what-happened",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/repos-model.js",
+      "dashboard/console/sessions.js"
+    ],
+    "addedLines": 31,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21eebc0d0228ae1f7cf3bd99cdf59292c3452f8dab71ce54d2772466ae5e2b73",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T20-07-26-300Z-group-two-pages-say-what-happened-7a34be8b.json",
+      "hash": "f00febd4c67897b6c0e6e94e7c7373d7fad200aa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-pages-say-what-happened.md",
+      "hash": "4053725fbe6f11e73bd74997fdacf05723df0892",
+      "stagedHash": "4053725fbe6f11e73bd74997fdacf05723df0892"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 81
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 473
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 650
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/repos-model.js",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "70c604a51d4ca70a3d74f4feacbf5e55ec3e7c3f",
+        "stagedBlob": "d8717c65a7e3d6d062c503d132c085432d888e75"
+      },
+      {
+        "path": "dashboard/console/sessions.js",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "c21e08c19ca2352429bb0b1b7ae1339fb832ffeb",
+        "stagedBlob": "704a0d47614a38be76bfeca0288c95d55f0b01af"
+      }
+    ]
+  }
+}
