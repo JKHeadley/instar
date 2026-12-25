@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-node-sandbox-test-tmp",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T07:49:23.393Z",
+  "artifactPath": "upgrades/side-effects/group-node-sandbox-test-tmp.md",
+  "artifactSha256": "c5fc5ece04265a93ddad6be8a87f45290a884e9819af355fcb7f5abe927f61be",
+  "coveredFiles": [
+    "tests/integration/feedback-execute-dns-sandbox.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line in one test; no product file, no sandbox rule, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/node-sandbox-test-tmp.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-node-sandbox-test-tmp.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4682ce20cc7c1f9b397387ac243244127edfa4a3393378d9872ab9d49b9a5a76",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T07:49:23.493Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one test file; no product code"
+  }
+}
