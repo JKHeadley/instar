@@ -50,6 +50,114 @@ describe('attention store lifecycle', () => {
     priority: 'HIGH' as const, sourceContext: 'assisted-subscription-relogin', ...over,
   });
 
+  describe('closed notice archive', () => {
+    const old = new Date(Date.now() - 8 * DAY).toISOString();
+    const closed = { ...obs('old'), status: 'DONE', aliases: ['alias'], createdAt: old, updatedAt: old };
+    const active = () => path.join(tmpDir, 'state', 'attention-items.json');
+    const archive = () => path.join(tmpDir, 'state', 'attention-items-archive.json');
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')).items;
+    async function seed(items: unknown[], archived?: string) {
+      makeAdapter();
+      await adapter.stop();
+      fs.mkdirSync(path.dirname(active()), { recursive: true });
+      fs.writeFileSync(active(), JSON.stringify({ items }));
+      if (archived !== undefined) fs.writeFileSync(archive(), archived);
+    }
+
+    it('moves only closed rows older than a week at startup and restores ID and alias lookups', async () => {
+      const keep = [
+        { ...closed, id: 'open', status: 'OPEN', aliases: [] },
+        { ...closed, id: 'recent', updatedAt: new Date(Date.now() - 6 * DAY).toISOString(), aliases: [] },
+        { ...closed, id: 'unknown', updatedAt: 'invalid', aliases: [] },
+      ];
+      await seed([closed, ...keep]);
+      makeAdapter({}, tmpDir);
+      expect(read(active())).toEqual(keep);
+      expect(read(archive())).toEqual([closed]);
+      await adapter.stop();
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItem('old')).toEqual(closed);
+      expect(adapter.getAttentionItem('alias')).toBe(adapter.getAttentionItem('old'));
+      expect(adapter.getAttentionItems()).toHaveLength(4);
+    });
+
+    it('keeps the last duplicate and unrelated notices when saving a legacy active file', async () => {
+      const open = { ...closed, status: 'OPEN' };
+      await seed([open, null, { ...open, summary: 'latest' }, { ...open, id: 'good', aliases: [] }]);
+      makeAdapter({}, tmpDir);
+      await adapter.updateAttentionStatus('good', 'ACKNOWLEDGED');
+      expect(read(active())).toMatchObject([
+        { id: 'old', summary: 'latest' }, { id: 'good', status: 'ACKNOWLEDGED' },
+      ]);
+    });
+
+    it('resolves a shared alias to the open keeper after archiving its superseded row', async () => {
+      await seed([{ ...closed, closedBy: 'superseded' }, { ...closed, id: 'kept', status: 'OPEN' }]);
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItem('alias')?.id).toBe('kept');
+      await adapter.stop();
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItem('alias')?.id).toBe('kept');
+      expect(adapter.getAttentionItem('old')?.status).toBe('DONE');
+    });
+
+    it('uses the active copy once if both files contain the same ID after a crash', async () => {
+      const newer = { ...closed, summary: 'new resolution', aliases: ['new-alias'] };
+      await seed([newer], JSON.stringify({ items: [closed] }));
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItems()).toEqual([newer]);
+      expect(adapter.getAttentionItem('alias')).toBeUndefined();
+      expect(adapter.getAttentionItem('new-alias')).toEqual(newer);
+      expect(read(archive())).toEqual([newer]);
+      expect(read(active())).toEqual([]);
+    });
+
+    it('writes a reopened row to the active file and removes its stale archive copy only on restart', async () => {
+      await seed([closed]);
+      makeAdapter({}, tmpDir);
+      await adapter.updateAttentionStatus('alias', 'OPEN');
+      expect(read(active())).toMatchObject([{ id: 'old', status: 'OPEN' }]);
+      expect(read(archive())).toEqual([closed]);
+      await adapter.stop();
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItems()).toMatchObject([{ id: 'old', status: 'OPEN' }]);
+      expect(read(archive())).toEqual([]);
+    });
+
+    it('keeps a repeat of a held WONT_DO even though the status and closing time do not change', async () => {
+      await seed([{ ...closed, status: 'WONT_DO', conditionKey: 'held' }]);
+      makeAdapter({}, tmpDir);
+      await adapter.createAttentionItem(obs('repeat', { conditionKey: 'held' }));
+      expect(read(active())).toMatchObject([{ id: 'old', status: 'WONT_DO', occurrences: 2, updatedAt: old }]);
+      await adapter.stop();
+      makeAdapter({}, tmpDir);
+      expect(adapter.getAttentionItem('repeat')?.id).toBe('old');
+    });
+
+    it.each(['{broken', '{"items":{}}'])('never replaces an unreadable archive (%s)', async broken => {
+      await seed([closed], broken);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      makeAdapter({}, tmpDir);
+      expect(read(active())).toEqual([closed]);
+      await adapter.updateAttentionStatus('old', 'OPEN');
+      expect(read(active())[0].status).toBe('OPEN');
+      expect(fs.readFileSync(archive(), 'utf8')).toBe(broken);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('attention archive'));
+    });
+
+    it('keeps the active file intact when the archive cannot be installed', async () => {
+      await seed([closed]);
+      const rename = fs.renameSync;
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === archive()) throw new Error('disk full');
+        rename(from, to);
+      });
+      makeAdapter({}, tmpDir);
+      expect(read(active())).toEqual([closed]);
+      expect(adapter.getAttentionItem('alias')).toEqual(closed);
+    });
+  });
+
   it('two observations with the same conditionKey land on ONE row; a repeat is silent and counted', async () => {
     makeAdapter();
     const rec = stubApi(adapter);

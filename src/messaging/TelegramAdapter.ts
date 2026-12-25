@@ -769,6 +769,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private attentionTopicToItem: Map<number, string> = new Map();
   private attentionItems: Map<string, AttentionItem> = new Map();
   private attentionFilePath: string;
+  // Only untouched rows can be omitted from the active file after startup.
+  private readonly archivedAttentionIds = new Set<string>();
   // Per-source forum-topic circuit breaker (2026-05-28 topic-flood lockdown).
   private attentionTopicGuard!: AttentionTopicGuard;
   // LAST-RESORT auto-topic ceiling enforced inside createForumTopic itself
@@ -6018,6 +6020,7 @@ export class TelegramAdapter implements MessagingAdapter {
     const existing = this.resolveAttentionRow(item.id);
     if (!existing) return this.createAttentionItem(item);
 
+    this.archivedAttentionIds.delete(existing.id);
     const wasClosed = !isOpenAttentionStatus(existing.status);
     Object.assign(existing, item, {
       needsUser: item.needsUser === true,
@@ -6450,6 +6453,7 @@ export class TelegramAdapter implements MessagingAdapter {
     const item = this.resolveAttentionRow(itemId);
     if (!item) return false;
     itemId = item.id;
+    this.archivedAttentionIds.delete(itemId);
 
     item.status = status;
     if (opts?.resolution !== undefined) item.resolution = opts.resolution;
@@ -6547,6 +6551,7 @@ export class TelegramAdapter implements MessagingAdapter {
     const nowIso = new Date().toISOString();
     const cfg = this.attentionLifecycleConfig();
     if (!cfg.enabled) {
+      this.archivedAttentionIds.delete(obs.id);
       const exact = this.attentionItems.get(obs.id);
       if (exact) return { kind: 'existing', item: exact, repost: false };
       return { kind: 'new', item: { ...obs, status: 'OPEN', createdAt: nowIso, updatedAt: nowIso } };
@@ -6555,6 +6560,8 @@ export class TelegramAdapter implements MessagingAdapter {
     if (!row) {
       return { kind: 'new', item: { ...obs, status: 'OPEN', createdAt: nowIso, updatedAt: nowIso, occurrences: 1, lastSeenAt: nowIso, episode: 1 } };
     }
+    // Even a held WONT_DO gains occurrences and aliases without changing updatedAt.
+    this.archivedAttentionIds.delete(row.id);
     const alias = row.id !== obs.id;
     if (alias) {
       row.aliases = Array.from(new Set([...(row.aliases ?? []), obs.id])).slice(-50);
@@ -6850,37 +6857,84 @@ export class TelegramAdapter implements MessagingAdapter {
     return false;
   }
 
-  private loadAttentionItems(): void {
-    try {
-      if (!fs.existsSync(this.attentionFilePath)) return;
-      const data = JSON.parse(fs.readFileSync(this.attentionFilePath, 'utf-8'));
-      if (data.items) {
-        for (const item of data.items) {
-          this.attentionItems.set(item.id, item);
-          for (const alias of (Array.isArray(item.aliases) ? item.aliases : [])) {
-            if (typeof alias === 'string') this.attentionAliasIndex.set(alias, item.id);
-          }
-          // Coalesced items share ONE notice topic; registering them in the
-          // per-item maps would last-writer-win-corrupt the reverse map and make
-          // resolving one close the shared topic. They are managed via /attention.
-          if (item.topicId && !item.coalesced) {
-            this.attentionItemToTopic.set(item.id, item.topicId);
-            this.attentionTopicToItem.set(item.topicId, item.id);
-          }
-        }
-        console.log(`[telegram] Loaded ${this.attentionItems.size} attention items`);
+  private readAttentionFile(file: string): AttentionItem[] {
+    let raw: string;
+    try { raw = fs.readFileSync(file, 'utf8'); }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    const items = JSON.parse(raw)?.items;
+    if (file === this.attentionFilePath) {
+      // Older stores may repeat an ID. Keep the last row, as the original loader did.
+      const active = new Map<string, AttentionItem>();
+      for (const row of Array.isArray(items) ? items : []) {
+        if (typeof row?.id === 'string' && row.id) active.set(row.id, row);
       }
-    } catch { /* file doesn't exist yet */ }
+      return [...active.values()];
+    }
+    if (!Array.isArray(items) || items.some(row => !row || typeof row.id !== 'string')
+      || new Set(items.map(row => row.id)).size !== items.length) {
+      throw new Error('Invalid attention records');
+    }
+    return items;
+  }
+
+  private loadAttentionItems(): void {
+    const archive = path.join(path.dirname(this.attentionFilePath), 'attention-items-archive.json');
+    let active: AttentionItem[];
+    try { active = this.readAttentionFile(this.attentionFilePath); }
+    catch (err) {
+      console.warn(`[telegram] Could not read active attention items. Skipping the archive split. ${err}`);
+      return;
+    }
+    try {
+      // A crash between the two renames leaves both copies. The active file
+      // also contains any rows reopened since the previous startup.
+      const prior = this.readAttentionFile(archive);
+      const activeIds = new Set(active.map(row => row.id));
+      const archived = prior.filter(row => !activeIds.has(row.id));
+      const cutoff = Date.now() - 7 * 86_400_000;
+      const moving = active.filter(row => (row.status === 'DONE' || row.status === 'WONT_DO')
+        && Date.parse(row.updatedAt) < cutoff);
+      const changed = moving.length > 0 || archived.length !== prior.length;
+      archived.push(...moving);
+      // Active rows must win shared aliases over superseded archive rows.
+      for (const row of archived) this.attentionItems.set(row.id, row);
+      if (changed) this.writeAttentionFile(archive, archived);
+      for (const row of archived) this.archivedAttentionIds.add(row.id);
+      if (moving.length) console.log(`[telegram] Copied ${moving.length} closed notices to the attention archive.`);
+    } catch (err) {
+      console.warn(`[telegram] Could not read or write the attention archive. Keeping the active file intact. ${err}`);
+    }
+
+    for (const row of active) this.attentionItems.set(row.id, row);
+    if (active.some(row => this.archivedAttentionIds.has(row.id))) this.saveAttentionItems();
+
+    // Build indexes only after resolving duplicate IDs across the two files.
+    for (const item of this.attentionItems.values()) {
+      for (const alias of (Array.isArray(item.aliases) ? item.aliases : [])) {
+        if (typeof alias === 'string') this.attentionAliasIndex.set(alias, item.id);
+      }
+      // Coalesced notices share a topic. Closing one must never close the shared topic.
+      if (item.topicId && !item.coalesced) {
+        this.attentionItemToTopic.set(item.id, item.topicId);
+        this.attentionTopicToItem.set(item.topicId, item.id);
+      }
+    }
+  }
+
+  private writeAttentionFile(file: string, items: AttentionItem[]): void {
+    const tmpPath = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify({ items }, null, 2));
+    fs.renameSync(tmpPath, file);
   }
 
   private saveAttentionItems(): void {
     try {
-      const dir = path.dirname(this.attentionFilePath);
-      fs.mkdirSync(dir, { recursive: true });
-      const data = { items: Array.from(this.attentionItems.values()) };
-      const tmpPath = `${this.attentionFilePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
-      fs.renameSync(tmpPath, this.attentionFilePath);
+      fs.mkdirSync(path.dirname(this.attentionFilePath), { recursive: true });
+      const active = Array.from(this.attentionItems.values()).filter(row => !this.archivedAttentionIds.has(row.id));
+      this.writeAttentionFile(this.attentionFilePath, active);
     } catch (err) {
       console.error(`[telegram] Failed to save attention items: ${err}`);
     }

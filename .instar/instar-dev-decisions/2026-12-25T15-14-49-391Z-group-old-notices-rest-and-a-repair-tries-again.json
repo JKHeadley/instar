@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-25T15:14:49.391Z",
+  "slug": "group-old-notices-rest-and-a-repair-tries-again",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 110,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/FileClassifier.ts",
+      "src/data/state-coherence-registry.json",
+      "src/feedback-factory/drain/FeedbackFactoryDefaultsSelfHeal.ts",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "050373ccc96a5709d244a71713d7c362a11c02114897f9a4630ec7073ff27fb8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Old rows move into a second file at start and one existing clean-up is called; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T15-14-20-267Z-group-old-notices-rest-and-a-repair-tries-again-c9e3159d.json",
+      "hash": "d6a8d1eec4cbc553d145708ee22e8eeacd10e2fa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-notices-rest-and-a-repair-tries-again.md",
+      "hash": "0d8d50dc1981456b1419c0be74d6154124055e7d",
+      "stagedHash": "0d8d50dc1981456b1419c0be74d6154124055e7d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 57
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 142
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "796b6d61d4fb63eb014e3a5ee4ffcdd0b56367b4",
+        "stagedBlob": "d553b91d7a3afd6c147e8e312b5ff3e364b66946"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "3a4085a32464c3a87b8dd58be7f847e8f1e2dfa3",
+        "stagedBlob": "7b108ecf9dd15b670e64cb770d3ffc194893a8b7"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackFactoryDefaultsSelfHeal.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "f328b3d22b2208f52afb6f2f8b6398c65ff6ee51",
+        "stagedBlob": "329a5dcafbb2129cc41d1dc07345f83c020b2439"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 78,
+        "deleted": 24,
+        "baseBlob": "470c173556a9701579830f0bca680c29ab699c7d",
+        "stagedBlob": "df5abd64bc2a0daee56515497b6afd054a1a8d14"
+      }
+    ]
+  }
+}
