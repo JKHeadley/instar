@@ -56,7 +56,7 @@ afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursi
 
 interface Rig { runtime: WorkBoardRuntime; journal: CoherenceJournal; tracker: CommitmentTracker; noteEvents: Map<string, Array<{ eventId: string; text: string; at: string }>>; telegramRows: Map<string, TelegramRow> }
 
-function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEvents: Rig['noteEvents']): Rig {
+function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEvents: Rig['noteEvents'], attachGate = true): Rig {
   const reg = new ReplicatedKindRegistry(); reg.register(WORK_CARD_KIND_REGISTRATION);
   const journal = new CoherenceJournal({ stateDir, machineId: 'm1', flushIntervalMs: 1_000_000 } as never);
   journal.open(); journal.setReplicatedKindRegistry(reg);
@@ -87,7 +87,8 @@ function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEve
     detectCredential: (text) => (/sk-ant-[A-Za-z0-9]{10,}/.test(text) ? 'anthropic-api-key' : null), ledgerNote: () => {}, degradation: () => {}, leaseHolder: () => 'm1',
   });
   const tracker = new CommitmentTracker({ stateDir, originMachineId: 'm1' } as never);
-  runtime.attachRequestGate({
+  // Without a gate here, AgentServer attaches its own at start: the production wiring.
+  if (attachGate) runtime.attachRequestGate({
     operatorConversation: (k) => (k.startsWith('telegram:') ? { ok: true, projectKey: null } : { ok: false }),
     telegramRow: (topic, mid) => ({ entry: telegramRows.get(`${topic}:${mid}`) ?? null }),
     deviceRecord: () => null, telegramOwnerId: () => 777, teamPersonForTelegramId: (id) => (id === 888 ? 'adriana' : null),
@@ -214,4 +215,31 @@ describe('Agent work cards E2E (feature is alive)', () => {
       } finally { try { await server.stop(); } catch { /* stopped above */ } }
     } finally { closeRig(); }
   });
+
+  it('through the server\'s own gate wiring, a delivered promise takes its never-started card off the open board, and the card is kept as archived', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = mkRig(stateDir, new Map(), new Map(), false);
+    try {
+      rig.runtime.start();
+      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
+      await server.start();
+      const app = server.getApp();
+      try {
+        await waitFor(() => rig.runtime.gate !== null);
+        const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'tidy the notes', agentResponse: 'I will tidy them', topicId: 42, source: 'agent', followThroughOptOutReason: 'test fixture' });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        // No messaging adapter in this test, so the gate writes no card by itself; the card is written as the gate writes it.
+        const made = rig.runtime.svc.createCard({ kind: 'agent', server: true }, { title: 'tidy the notes', need: 'tidy the notes', doneWhen: [{ id: 'm1', text: 'Done', certify: 'agent-may-certify' }], carrier: 'agent', outward: false, refs: [{ kind: 'commitment', id: `m1:${r.body.id}` }] }, { cardId: requestCardId('m1', r.body.id) });
+        if (!made.ok) throw new Error(made.error);
+        rig.runtime.holderPass();
+        expect((await request(app).get(`/work-board/cards/${made.cardId}`).set(auth())).body.card.status).toBe('not-started');
+        const d = await request(app).post(`/commitments/${r.body.id}/deliver`).set(auth()).send({});
+        expect(d.status, JSON.stringify(d.body)).toBe(200);
+        rig.runtime.holderPass();
+        const after = await request(app).get(`/work-board/cards/${made.cardId}`).set(auth());
+        expect(after.status).toBe(200);
+        expect(after.body.card).toMatchObject({ status: 'archived', agentWithdrawal: { reason: 'The promise behind this card was delivered, and the card itself never started.' } });
+      } finally { await server.stop(); }
+    } finally { try { rig.runtime.stop(); } finally { rig.journal.close(); } }
+  }, 60_000);
 });

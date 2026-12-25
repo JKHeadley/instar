@@ -67,6 +67,7 @@ import type { JobDefinition, JobSchedulerConfig, JobState, JobPriority, Session 
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import { TelegramOriginHoldError } from '../messaging/telegram-origin/types.js';
 import { reportDeliverySinkFailure } from '../messaging/DeliverySinkFailure.js';
+import { LocalAttentionItems } from '../core/LocalAttentionItems.js';
 import { RerouteRefusedError } from '../core/rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from '../core/sessionCapacityRefusedError.js';
 import { jobCapacityNotice, jobFailureNotice } from '../messaging/userNotices.js';
@@ -4380,7 +4381,10 @@ export class JobScheduler {
         ? () => withNotificationEnvelope(verifiedJobEnvelope(job.slug), async () => (this.telegram!)!.sendToTopic(noticeTopic, alertText))
         : !this.telegram && this.messenger
           ? () => this.messenger!.send({ userId: 'system', content: alertText })
-          : null;
+          // Active only once startup has settled which services exist, so Telegram is not just late.
+          : this.failureAlertDeliveryActive && !this.telegram
+            ? async () => this.keepFailureNoticeLocally(job, alertText)
+            : null;
 
       if (!send) {
         this.recordFailureAlertDeliveryFailure(job, alertState, 'No scheduler delivery sink is configured', now);
@@ -4620,6 +4624,26 @@ export class JobScheduler {
     if (timer) clearTimeout(timer);
     this.failureAlertTimers.delete(slug);
     this.state.delete(this.failureAlertStateKey(slug));
+    try {
+      const local = new LocalAttentionItems(this.stateDir);
+      const kept = local.get(`job-failure:${slug}`);
+      if (kept && kept.status !== 'DONE' && kept.status !== 'WONT_DO') local.setStatus(kept.id, 'DONE', 'This notice is no longer current.');
+    } catch (error) {
+      console.warn(`[scheduler] Could not close the local failure notice for ${slug}:`, error);
+    }
+  }
+
+  /** No messaging service at all: keep one entry per job on the list the owner sees in the app. */
+  private keepFailureNoticeLocally(job: JobDefinition, text: string): void {
+    const kept = new LocalAttentionItems(this.stateDir).raise({
+      id: `job-failure:${job.slug}`,
+      title: `Scheduled job failed: ${job.name}`,
+      summary: text,
+      category: 'job',
+      priority: job.priority === 'critical' || job.priority === 'high' ? 'HIGH' : 'NORMAL',
+      source: 'agent',
+    });
+    if (!kept) throw new Error('the local attention list could not be written');
   }
 
   private scheduleFailureAlert(job: JobDefinition, alertState: JobFailureAlertState): void {

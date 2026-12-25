@@ -16,7 +16,7 @@
  * `requestTextHash`, `recordedAsHash`, `pickupHold`) accept.
  */
 
-import type { WorkBoardService, WorkBoardSettings, Refusal } from './WorkBoardService.js';
+import type { WorkBoardService, WorkBoardSettings, Refusal, PeerReadiness } from './WorkBoardService.js';
 import { TERMINAL_CARD_REASONS } from './WorkBoardService.js';
 import {
   requestCardId, commitmentRefId, requestTextHashOf, cutAtWord, GENERAL_PROJECT_KEY, SCHEMA_MAX, MAX_REFS,
@@ -105,6 +105,8 @@ export interface RequestGateDeps {
   teamKey: () => string;
   /** The holder has completed an exchange with every live peer since boot (§3 "The first run"); absent ⇒ single machine. */
   caughtUpWithAllPeers?: () => boolean;
+  /** Every other machine runs the reader that accepts an agent archive. Absent ⇒ no finished promise takes its card with it. */
+  agentArchivePeers?: () => PeerReadiness;
   /** Write a progress note on a card (the runtime's note writer: conversation event first, pointer by the holder). */
   writeNote?: (cardId: string, text: string, writerBinding: string) => { ok: true; eventId: string } | Refusal;
   log?: (event: string, detail: Record<string, unknown>) => void;
@@ -112,6 +114,8 @@ export interface RequestGateDeps {
 
 export interface GateOutcome { cardId: string; written: boolean; reason?: string; retryable?: boolean; linked?: boolean }
 
+/** Over by its own record. `expired` is NOT here: it only says nobody touched the promise, so a person decides. */
+const OVER_STATUSES: ReadonlySet<string> = new Set(['delivered', 'withdrawn']);
 const OPEN_STATUSES: ReadonlySet<string> = new Set(['pending', 'verified', 'violated']);
 
 /** `telegram:<topic>` → the numeric topic, else null. */
@@ -354,9 +358,9 @@ export class WorkBoardRequestGate {
    * recent open requests (uncounted, held as backfill); every later pass drains retryable gaps and repairs `refs`.
    * Returns what it did; writes at most `sweepPerTick` cards.
    */
-  sweep(): { written: number; linked: number; skipped: number; refused: number; enabledAt: string | null; pending: number } {
+  sweep(): { written: number; linked: number; skipped: number; refused: number; archived: number; enabledAt: string | null; pending: number } {
     const s = this.d.settings();
-    const out = { written: 0, linked: 0, skipped: 0, refused: 0, enabledAt: null as string | null, pending: 0 };
+    const out = { written: 0, linked: 0, skipped: 0, refused: 0, archived: 0, enabledAt: null as string | null, pending: 0 };
     if (!s.requestCards.enabled) return out;
     const teamKey = this.d.teamKey();
     let enabled = this.d.svc.enabledAt(teamKey);
@@ -408,7 +412,33 @@ export class WorkBoardRequestGate {
       if (!this.d.svc.view(derived)?.card.created) continue;
       if (this.ensureRef(derived, refId)) { budget--; out.linked++; }
     }
+    out.archived = this.archiveFinished(budget);
     return out;
+  }
+
+  /**
+   * A never-started internal card whose every promise is delivered or withdrawn has nothing left to start, and no other
+   * path closes it: archive it with that reason, at most `budget` per pass. Kept (and restorable), never deleted.
+   * A promise this machine cannot read keeps the card. A card that was archived once and put back is left alone.
+   */
+  private archiveFinished(budget: number): number {
+    if (budget <= 0 || !this.d.agentArchivePeers) return 0;
+    const statusOf = new Map<string, string>();
+    // Own rows come first in the list; an own row wins over a replica of it.
+    for (const c of this.d.commitments.list()) { const k = commitmentRefId(c.originMachineId, c.id); if (!statusOf.has(k)) statusOf.set(k, c.status); }
+    let archived = 0;
+    for (const cardId of this.d.svc.notStartedCardIds()) {
+      if (archived >= budget) break;
+      const card = this.d.svc.view(cardId)!.card;
+      if (card.requester || card.personActed || card.agentWithdrawals.length) continue;
+      const states = card.refs.filter((r) => r.kind === 'commitment').map((r) => statusOf.get(r.id) ?? 'unknown');
+      if (!states.length || !states.every((x) => OVER_STATUSES.has(x))) continue;
+      const how = [...new Set(states)].sort().join(' or ');
+      const r = this.d.svc.agentWithdraw({ kind: 'agent' }, cardId, { reason: `The promise behind this card was ${how}, and the card itself never started.`, writerBinding: 'server:promise-over' }, { phoneOnly: false, peers: this.d.agentArchivePeers });
+      if (r.ok) { archived++; continue; }
+      if (r.error === 'mixed-versions' || r.error === 'store-unavailable') break; // the same for every card: try again on a later pass
+    }
+    return archived;
   }
 
   /**

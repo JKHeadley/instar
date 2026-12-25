@@ -203,12 +203,22 @@ export function agentArchivePeerReadiness(peers: Array<{ machineId: string; adve
   if (without.length) return { ok: false, reason: 'peer-without-reader', machines: without };
   return { ok: true };
 }
+/** The same gate read from the live machine registry. No registry on a machine with a mesh identity, or a throw ⇒ refused. */
+export function agentArchivePeersFrom(
+  reg: { getCapacities(): Array<{ machineId: string; seamlessnessFlags?: { agentArchiveReader?: boolean }; seamlessnessFlagsReceivedAt?: string }> } | null | undefined,
+  selfId: string | null, nowMs: number,
+): PeerReadiness {
+  if (!reg) return selfId ? { ok: false, reason: 'peers-unreadable' } : { ok: true };
+  let caps: ReturnType<typeof reg.getCapacities>;
+  try { caps = reg.getCapacities(); } catch { return { ok: false, reason: 'peers-unreadable' }; } // @silent-fallback-ok — fail closed: refused, never written blind
+  return agentArchivePeerReadiness(caps.filter((c) => c.machineId !== selfId).map((c) => ({ machineId: c.machineId, advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined, reportedAt: c.seamlessnessFlagsReceivedAt })), nowMs);
+}
 function withdrawMessage(code: string): Record<string, unknown> {
   switch (code) {
     case 'person-acted': return { message: 'A person has acted on this card, so it stays as they left it. Only a card no person has touched can be withdrawn by the agent.' };
     case 'not-agent-opened': return { message: 'This card was opened by a person or from a person\'s request; only the person can close it.' };
     case 'already-withdrawn': return { message: 'This card is already withdrawn.' };
-    default: return { message: 'This card cannot be withdrawn by the agent (it is the agent\'s own inward work, or it is server-owned, phone-only, archived or finished).' };
+    default: return { message: 'This card cannot be withdrawn by the agent (it is the agent\'s own inward work that has started, or it is server-owned, phone-only, archived or finished).' };
   }
 }
 export const RETRYABLE_CARD_REASONS: ReadonlySet<string> = new Set(['mixed-versions', 'daily-card-ceiling', 'store-unavailable', 'rate-limited', 'crash-before-gate']);
@@ -1168,7 +1178,7 @@ export class WorkBoardService {
   /**
    * agent-withdraw-own-card: the agent withdraws a card it opened that no person has touched. Allowed only when the fold's
    * rule (`agentArchiveBar`) passes for the card as it stands: opened by the agent (not a person, not a person's request),
-   * outward or carried by a person, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
+   * outward, carried by a person, or inward and never started, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
    * `person-acted` or `not-withdrawable`. The check runs again inside the journal append (the write's fence), so a
    * person's tap that landed first always wins; one that lands after overrides the withdrawal in the fold on every machine.
    * `peers`: every peer runs the reader that accepts this record; otherwise 409 `mixed-versions` and nothing is written.
@@ -1191,6 +1201,8 @@ export class WorkBoardService {
       if (b) return b;
       // An archived or finished card is not on the owner's list; there is nothing to withdraw.
       if (v.card.archives.length || v.card.done) return 'not-withdrawable';
+      // The agent's own inward work: only a card that never started.
+      if (!v.card.outward && v.card.carrier === 'agent' && v.status !== 'not-started') return 'not-withdrawable';
       return null;
     };
     const first = bar();

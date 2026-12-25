@@ -539,11 +539,13 @@ export type AgentArchiveBar = 'not-agent-opened' | 'person-acted' | 'not-withdra
  * `personActed`: any valid person-written record on the card (a tap of any kind, an edit, a question, evidence). The
  * cos: test is `isServerOwnedCard`'s (WorkBoardService), inlined to keep this module free of the service.
  */
-export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'carrier' | 'covers' | 'redacted'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
+export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'carrier' | 'covers' | 'redacted' | 'evidence' | 'claims'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
   if (!f.created || f.createdBy?.kind !== 'agent' || f.requester) return 'not-agent-opened';
   if (personActed) return 'person-acted';
-  // An inward card waits on the owner only when a person carries it; the agent's own inward work is no ask to take back.
-  if ((!f.outward && f.carrier === 'agent') || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
+  // The agent's own inward work can be taken back only while nothing was done on it: a work record keeps the card.
+  // The writer is stricter still: it asks for the `not-started` status (WorkBoardService.agentWithdraw).
+  const workedInward = !f.outward && f.carrier === 'agent' && (f.evidence.length > 0 || f.claims.length > 0);
+  if (workedInward || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
   return null;
 }
 

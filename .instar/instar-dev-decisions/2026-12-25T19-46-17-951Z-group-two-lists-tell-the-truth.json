@@ -1,0 +1,146 @@
+{
+  "ts": "2026-12-25T19:46:17.951Z",
+  "slug": "group-two-lists-tell-the-truth",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 104,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardRequestGate.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/data/awareness/agent-withdraw-own-card.md",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 83,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c1c33a82036b6f021c11cbf4bf8c654e775127f46957910fd4cd09716ca43e8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The existing sweep runs only on the lease holder, archives at most sweepPerTick cards per pass, each at most once, and stops when another machine is not ready.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/agent-work-cards-gate.test.ts",
+      "howCaught": "The sweep converges: each card is archived at most once and a card put back is left alone, so the steady state is zero archives. The cases on putting a card back and on the budget with a machine that is not ready hold this bound."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T19-45-57-991Z-group-two-lists-tell-the-truth-6f8ba6d6.json",
+      "hash": "fe0c6d8af0054a070bd3e045479b9882f6997c45",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-lists-tell-the-truth.md",
+      "hash": "dd552083cc6c326f10d63ea08619bb35789b16c4",
+      "stagedHash": "dd552083cc6c326f10d63ea08619bb35789b16c4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 98
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 103
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 33,
+        "deleted": 3,
+        "baseBlob": "4c97a9999fb43779a9b493c196257817c740ca65",
+        "stagedBlob": "4dfefe9a2ded6b0156dedba30c7c3a7336ead9f7"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5da2441cfea1aa7584a8f8a6b95b450590715611",
+        "stagedBlob": "3f8573d440210d858b7bfcb89cc198578d2b129f"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "84db19ddd9434a7cc0b111c54c2fd8b32478e231",
+        "stagedBlob": "11e8bafb70404eb19ebb3284c775f2060cb665ba"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "38a9d3d49eb1f4d5775329d241f010a7d4d3dd22",
+        "stagedBlob": "f8d0df4bca5c1dbe3fa0daa340ca8c2ce1a4405e"
+      },
+      {
+        "path": "src/data/awareness/agent-withdraw-own-card.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1f54d5935715cb6dc53a9b48f41b47f8fa96a7cc",
+        "stagedBlob": "c9185fe5d1b4cd62d4db7fa6b5a7b59fdd3ae38a"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "fc7bfede59d1c6f2bfb597c82d71c8ff00bac6c2",
+        "stagedBlob": "ace4c09c8f15980e9752c2671adcc8509511ff8d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a00ab7bb2cac1f9507c32256a28921619d327a8d",
+        "stagedBlob": "c9c068b2d07b8cdbab7cdf8162f161c86ab9e9d0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 10,
+        "baseBlob": "bfbead1b3a9a293c1a0d9c815a00e2ce3763a22c",
+        "stagedBlob": "397c0a4a1759fbeca5ed483b046f5cb32b908d15"
+      }
+    ]
+  }
+}

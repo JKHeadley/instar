@@ -52,6 +52,7 @@ function rig(over: Partial<RequestGateDeps> = {}, settingsOver: Record<string, u
       supersedeSentinels: (ck, ur, ar, by) => { superseded.push([ck, ur, ar, by]); return []; },
     },
     teamKey: () => 'justin',
+    agentArchivePeers: () => ({ ok: true }),
     writeNote: (cardId, text, by) => { notes.push({ cardId, text, by }); return { ok: true, eventId: `wbn-${notes.length}` }; },
     ...over,
   };
@@ -250,6 +251,59 @@ describe('the sweep', () => {
     t.commitment({ sourceConversationKey: 'telegram:42', sourceMessageId: '1' });
     expect(t.gate.sweep()).toMatchObject({ written: 0, enabledAt: null });
     expect(t.svc.enabledAt('justin')).toBeNull();
+  });
+});
+
+describe('a finished promise takes its never-started card with it', () => {
+  const swept = (t: ReturnType<typeof rig>) => t.gate.sweep().archived ?? 0;
+  const KEY = { sourceConversationKey: 'telegram:42' };
+  const carded = (t: ReturnType<typeof rig>, over: Partial<GateCommitmentRow> = {}) => { const c = t.commitment({ ...KEY, ...over }); return { c, id: t.gate.onRecorded(c)!.cardId }; };
+
+  it('delivered and withdrawn promises archive their card with that reason, and the card can be put back and then stays', () => {
+    const t = rig(); const a = carded(t); const b = carded(t); const open = carded(t);
+    expect(t.svc.view(a.id)!.status).toBe('not-started');
+    expect(swept(t)).toBe(0);
+    a.c.status = 'delivered'; b.c.status = 'withdrawn';
+    expect(swept(t)).toBe(2);
+    expect(t.svc.view(a.id)!).toMatchObject({ status: 'archived', card: { created: true, done: false, agentWithdrawal: { reason: 'The promise behind this card was delivered, and the card itself never started.', writerBinding: 'server:promise-over' } } });
+    expect(t.svc.view(b.id)!.card.agentWithdrawal!.reason).toContain('was withdrawn');
+    expect(t.svc.view(open.id)!.status).toBe('not-started');
+    expect(t.svc.agentRestore({ kind: 'agent' }, a.id, {}, { peers: () => ({ ok: true }) }).ok).toBe(true);
+    expect(swept(t)).toBe(0);
+    expect(t.svc.view(a.id)!.status).toBe('not-started');
+  });
+  it('expired stays: an expired promise never archives its card, and neither does a violated or a verified one', () => {
+    const t = rig(); const rows = ['expired', 'violated', 'verified'].map((status) => { const x = carded(t); x.c.status = status; return x; });
+    expect(swept(t)).toBe(0);
+    for (const x of rows) expect(t.svc.view(x.id)!.status).toBe('not-started');
+  });
+  it('a card naming several promises waits for all of them, and a promise this machine cannot read keeps the card', () => {
+    const t = rig(); const a = carded(t); const second = t.commitment(KEY); t.gate.onRecorded(second);
+    const SERVER = { kind: 'agent', server: true } as const;
+    t.svc.edit(SERVER, a.id, { refs: [{ kind: 'commitment', id: `m_a:${a.c.id}` }, { kind: 'commitment', id: 'm_b:CMT-900' }] });
+    a.c.status = 'delivered';
+    expect(swept(t)).toBe(0);
+    const other = t.commitment({ ...KEY, id: 'CMT-900', originMachineId: 'm_b', status: 'pending' });
+    expect(swept(t)).toBe(0);
+    other.status = 'withdrawn';
+    expect(swept(t)).toBe(1);
+    expect(t.svc.view(a.id)!.card.agentWithdrawal!.reason).toContain('was delivered or withdrawn');
+  });
+  it('a card a person touched, or one from a person\'s verified message, is left alone', () => {
+    const t = rig(); const a = carded(t);
+    expect(t.svc.tap(OWNER, a.id, { action: 'hold' }).ok).toBe(true);
+    const m = carded(t, { sourceMessageId: '2', sourceVerified: true, requesterPersonKey: 'adriana', requesterIsOwner: false, requestText: TEXT, requestTextHash: requestTextHashOf(TEXT) });
+    a.c.status = 'delivered'; m.c.status = 'delivered';
+    expect(swept(t)).toBe(0);
+    expect(t.svc.view(m.id)!.card.archives).toEqual([]);
+  });
+  it('is paced by the sweep budget, and writes nothing while another machine lacks the reader', () => {
+    const t = rig({}, { requestCards: { sweepPerTick: 2 } }); const xs = [1, 2, 3].map(() => carded(t)); for (const x of xs) x.c.status = 'delivered';
+    expect(swept(t)).toBe(2);
+    expect(swept(t)).toBe(1);
+    const old = rig({ agentArchivePeers: () => ({ ok: false, reason: 'peer-without-reader', machines: ['m_b'] }) }); const y = carded(old); y.c.status = 'delivered';
+    expect(swept(old)).toBe(0);
+    expect(old.svc.view(y.id)!.card.agentWithdrawals).toEqual([]);
   });
 });
 
