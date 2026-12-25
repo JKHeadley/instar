@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-recent-activity-is-looked-up-in-the-background",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:49:41.026Z",
+  "artifactPath": "upgrades/side-effects/group-recent-activity-is-looked-up-in-the-background.md",
+  "artifactSha256": "4d45da4732416e112745fbb65d216693cb54f676afe9cd86fbd0818e34e5e6fc",
+  "coveredFiles": [
+    "src/memory/EpisodicMemory.ts",
+    "src/memory/WorkingMemoryAssembler.ts",
+    "src/server/routes.ts",
+    "tests/integration/working-memory-background-look.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read ahead of an existing read on one route, about 55 lines; the answer is the same and it is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/recent-activity-is-looked-up-in-the-background.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-recent-activity-is-looked-up-in-the-background.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8cabdb3de7731c7ccb18043e921e05ecd57eb135720f0c400596773b9a1b0c48",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:49:41.301Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  }
+}
