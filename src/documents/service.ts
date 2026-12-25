@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import { canonicalJson } from './chain.js';
 import { AUDIENCE_UNKNOWN_SENTENCE, mayDoDocument, type DocFacts, type DocOp, type Principal, type TeamView } from './access.js';
-import { audienceOf } from './teamAdapter.js';
+import { audienceOf, type Audience } from './teamAdapter.js';
 import { reanchor, makeQuote, verifyQuote, type Anchor, type Quote } from './anchor.js';
 import { blobHash, listHash, newSalt, textToBlobs, type Blob } from './blobs.js';
 import { chunkText } from './chunker.js';
@@ -24,6 +24,17 @@ export class DocError extends Error {
   constructor(readonly status: number, readonly code: string, message?: string) { super(message ?? code); }
 }
 const notFound = (): DocError => new DocError(404, 'unknown-document');
+
+/** The same team view, asking who can read a conversation only once per conversation. For one listing, never kept. */
+function askingOnce(team: TeamView): TeamView {
+  const answers = new Map<ConversationRef, Audience>();
+  const audience = (ref: ConversationRef): Audience => {
+    let a = answers.get(ref);
+    if (a === undefined) { a = audienceOf(team, ref); answers.set(ref, a); }
+    return a;
+  };
+  return { ...team, audience, ownerOnly: (ref) => audience(ref) === 'owner-only' };
+}
 
 /** Who is calling, resolved by the route, plus how to stamp the row it writes. */
 export interface Caller {
@@ -345,11 +356,14 @@ export class DocumentService {
   listAll(caller: Caller, q?: string): Array<{ id: string; title: string | null; primary: ConversationRef; version: number | null; openComments: number }> {
     const out: Array<{ id: string; title: string | null; primary: ConversationRef; version: number | null; openComments: number; last: string }> = [];
     const needle = q?.trim().toLowerCase() || null;
+    // About five audience questions per document, each reading files on the server's only thread:
+    // with hundreds of documents one listing held the server for 3 to 4 seconds.
+    const svc = new DocumentService(this.store, askingOnce(this.team), this.limits);
     for (const id of this.store.docIds()) {
-      const f = this.facts(id);
+      const f = svc.facts(id);
       if (!f || f.tombstoned || f.purged) continue;
-      if (!mayDoDocument(caller.principal, f, 'read-metadata', this.team).ok) continue;
-      const m = this.metadata(id, caller);
+      if (!mayDoDocument(caller.principal, f, 'read-metadata', svc.team).ok) continue;
+      const m = svc.metadata(id, caller);
       if (needle && !(m.title ?? '').toLowerCase().includes(needle)) continue;
       const rows = this.store.rowsOf(id);
       out.push({ id, title: m.title, primary: f.primary, version: m.version, openComments: m.openComments, last: rows.length ? rows[rows.length - 1].receivedAt : '' });

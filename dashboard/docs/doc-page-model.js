@@ -508,7 +508,8 @@ const shortTime = (iso) => { const t = Date.parse(iso || ''); return Number.isFi
 /**
  * What the decision panel shows. Pure: the page draws it. Decisions are made on the owner's phone,
  * never by this page; in the app the buttons hand off to the app's own sheet.
- *   controls: 'app-buttons' (in the app, it can decide) | 'update-app' (in an older app) |
+ *   controls: 'app-buttons' (in the app, it can decide) | 'update-app' (in an older app, no hello) |
+ *             'other-device' (an app that said hello and cannot decide, e.g. a Mac without Touch ID) |
  *             'phone-buttons' (a browser or the Mac app: Approve/Decline here, confirmed on the phone) |
  *             'open-in-app' (a browser that can't ask the phone: open it in the app) | 'open-latest' | 'none'
  */
@@ -548,7 +549,7 @@ export function decisionPanel(page, { inApp = false, appOps = null } = {}) {
   const canAct = isOwner && d.ask && !d.concurrentEdits && !d.writesBlockedBy;
   if (canAct) {
     if (!latestShown) controls = 'open-latest';
-    else if (inApp) controls = appOps && appOps.includes('decide') ? 'app-buttons' : 'update-app';
+    else if (inApp) controls = !appOps ? 'update-app' : appOps.includes('decide') ? 'app-buttons' : 'other-device';
     else controls = page.me && page.me.canAskPhone ? 'phone-buttons' : 'open-in-app';
   }
   return { headline, question: d.ask ? d.ask.question : null, lines, tone, controls, waiting: Boolean(d.waitingOnOwner), changeAnswer: Boolean(dec && dec.latest) };

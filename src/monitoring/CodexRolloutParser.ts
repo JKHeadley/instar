@@ -153,10 +153,10 @@ export type CodexRolloutEntry =
   /**
    * A real user prompt (a `response_item` message with role `user` whose text is
    * not one of Codex's own tagged context blocks such as `<environment_context>`).
-   * `topic`: it names a topic (`[telegram:N]`), so the per-prompt hook would
-   * carry the next-prompt seed (§9.6) on it. `textSha256` identifies the prompt.
+   * The per-prompt hook carries the next-prompt seed (§9.6) on the first one after a
+   * compaction, whether or not it names a topic. `textSha256` identifies the prompt.
    */
-  | { kind: 'prompt'; at: number | null; topic: boolean; textSha256: string }
+  | { kind: 'prompt'; at: number | null; textSha256: string }
   /**
    * The next-prompt seed as the MODEL received it: a developer message with a
    * line that is the seed header (the per-prompt hook's output, recorded by
@@ -200,7 +200,7 @@ export function classifyCodexRolloutEntry(d: Record<string, unknown>): CodexRoll
     }
     const text = raw.trimStart();
     if (text === '' || text.startsWith('<')) return null; // Codex's own context blocks travel as user-role messages
-    return { kind: 'prompt', at, topic: /\[telegram:\d+/.test(text), textSha256: crypto.createHash('sha256').update(raw).digest('hex') };
+    return { kind: 'prompt', at, textSha256: crypto.createHash('sha256').update(raw).digest('hex') };
   }
   if (type === 'compacted') {
     const windowId = payload['window_id'];

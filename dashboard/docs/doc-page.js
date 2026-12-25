@@ -953,6 +953,8 @@ function renderDecision(page) {
     if (current !== 'decline') actions.appendChild(button('Decline', () => askApp('decline'), current ? 'btn primary' : 'btn'));
   } else if (v.controls === 'update-app') {
     actions.appendChild(el('p', { cls: 'decision-line', text: 'Update the Instar app to decide here.' }));
+  } else if (v.controls === 'other-device') {
+    actions.appendChild(el('p', { cls: 'decision-line', text: 'Open this document on a device set up to approve decisions.' }));
   } else if (v.controls === 'phone-buttons' && (v.waiting || v.changeAnswer)) {
     // On a computer: the buttons stay on the document; one tap sends it to the phone for Face ID.
     // After an answer, only the other answer is offered (the current one is already recorded).

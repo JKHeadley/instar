@@ -43,8 +43,8 @@ describe('classifyCodexRolloutEntry (the rollout parser change)', () => {
     expect(classifyCodexRolloutEntry({ type: 'response_item', payload: { type: 'message' } })).toBeNull();
   });
   it('a real user prompt is a prompt; Codex\'s own tagged context blocks and other roles are not (S17)', () => {
-    expect(classifyCodexRolloutEntry(prompt(2_000, '[telegram:5] hello'))).toMatchObject({ kind: 'prompt', at: 2_000, topic: true });
-    expect(classifyCodexRolloutEntry(prompt(2_000, 'plain'))).toMatchObject({ kind: 'prompt', topic: false });
+    expect(classifyCodexRolloutEntry(prompt(2_000, '[telegram:5] hello'))).toMatchObject({ kind: 'prompt', at: 2_000 });
+    expect(classifyCodexRolloutEntry(prompt(2_000, 'plain'))).toMatchObject({ kind: 'prompt', at: 2_000 });
     expect(classifyCodexRolloutEntry(prompt(2_000, '<environment_context>cwd</environment_context>'))).toBeNull();
     expect(classifyCodexRolloutEntry({ ...prompt(2_000, 'note'), payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'note' }] } })).toBeNull();
     expect(classifyCodexRolloutEntry(prompt(2_000, ''))).toBeNull();

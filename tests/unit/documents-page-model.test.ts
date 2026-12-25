@@ -327,6 +327,10 @@ describe('the decision panel (document-decisions §3.3)', () => {
     expect(m.decisionPanel(base(null), { inApp: true, appOps: ['reply', 'decide'] })!.controls).toBe('app-buttons');
     expect(m.decisionPanel(base(null), { inApp: true, appOps: null })!.controls).toBe('update-app');
   });
+  it('an app that said hello but cannot decide points to another device, not to an update', () => {
+    expect(m.decisionPanel(base(null), { inApp: true, appOps: ['reply', 'resolve', 'reopen', 'edit'] })!.controls).toBe('other-device');
+    expect(m.decisionPanel(base(null), { inApp: true, appOps: [] })!.controls).toBe('other-device');
+  });
   it('a PIN-only browser gets the path to the app, a member sees status only, an older version says open the latest', () => {
     expect(m.decisionPanel(base(null, { isOwner: true, canAskPhone: false }))!.controls).toBe('open-in-app');
     const member = m.decisionPanel(base(null, { isOwner: false }))!;

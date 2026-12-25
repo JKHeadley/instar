@@ -31,9 +31,10 @@ describe('DocumentService.listForConversation', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doclist-')); tmp.push(dir);
     const store = new DocumentStore(dir, { signer, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }), standing: () => 'ok' });
     const asked: string[] = [];
+    let nowShared = false;
     const team: TeamView = {
       personMay: () => false,
-      ownerOnly: (ref) => { asked.push(ref); return ref === OWN; },
+      ownerOnly: (ref) => { asked.push(ref); return ref === OWN && !nowShared; },
       sessionInPlace: (k, ref) => k === `place:${ref}`, teamRefusal: () => null, sendReachesOwner: () => false,
     };
     const svc = new DocumentService(store, team);
@@ -50,5 +51,16 @@ describe('DocumentService.listForConversation', () => {
     const own = svc.listForConversation(OWN, bearer);
     expect(own.map((d) => d.title).sort()).toEqual(['Private one', 'Private two']);
     expect(asked).not.toContain(SHARED);
+
+    // Every document at once: one question per conversation, however many documents it holds.
+    asked.length = 0;
+    const all = svc.listAll(bearer);
+    expect(all.map((d) => d.title).sort()).toEqual([null, 'Private one', 'Private two'].sort());
+    expect([...asked].sort()).toEqual([OWN, SHARED].sort());
+    // Nothing is remembered between two listings: a conversation shared since then is seen as shared.
+    asked.length = 0;
+    nowShared = true;
+    expect(svc.listAll(bearer).map((d) => d.title)).toEqual([null, null, null]);
+    expect([...asked].sort()).toEqual([OWN, SHARED].sort());
   });
 });
