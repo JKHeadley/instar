@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-document-shows-its-own-pictures",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:23:53.861Z",
+  "artifactPath": "upgrades/side-effects/group-a-document-shows-its-own-pictures.md",
+  "artifactSha256": "f13a6e541a1eb942c972c722f158f4d7af46c9588e9d1987dde06741893c7ec0",
+  "coveredFiles": [
+    "dashboard/docs/doc-page.css",
+    "dashboard/docs/doc-page.js",
+    "src/data/awareness/instar-documents.md",
+    "src/documents/render.ts",
+    "tests/unit/doc-page-pictures.test.ts",
+    "tests/unit/documents-render.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One field in the renderer and one image element on the page, for pictures the document text itself carries; no new route, no stored state, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-document-shows-its-own-pictures.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-document-shows-its-own-pictures.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3583ebbb98e3f0f809b042c75acf855249a50cc291e1e624c5de801582df62b8",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T01:23:54.326Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; an action that started by itself waits for a tap"
+  }
+}
