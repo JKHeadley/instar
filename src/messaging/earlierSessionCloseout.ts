@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MessageEnvelope } from './types.js';
+import type { InboundDeliveryStore } from '../core/InboundDeliveryStore.js';
 
 export interface EarlierSessionCloseout {
   conversationId: string;
@@ -29,6 +30,8 @@ export interface EarlierSessionCloseout {
   incarnation: string;
   /** The agent message id carried in the typed text, when the row was an agent message. */
   messageId: string | null;
+  /** An agent message closed at switch-off: when it cannot be attributed, no person is told about it. */
+  agentOnly?: boolean;
 }
 
 /** The agent message id in text formatted by MessageFormatter ("Message ID: <uuid>"). */
@@ -118,7 +121,8 @@ export function scanCloseLog(stateDir: string, rowState: RowState): CloseLogScan
     if (row.phase === 'closed') { closedIds.add(row.deliveryId); continue; }
     if (!intents.has(row.deliveryId)) {
       intents.set(row.deliveryId, { conversationId: row.conversationId, deliveryId: row.deliveryId,
-        incarnation: String(row.incarnation ?? ''), messageId: typeof row.messageId === 'string' ? row.messageId : null });
+        incarnation: String(row.incarnation ?? ''), messageId: typeof row.messageId === 'string' ? row.messageId : null,
+        ...(row.agentOnly === true ? { agentOnly: true } : {}) });
     }
   }
   const scan: CloseLogScan = { confirmed: [], unattributed: [] };
@@ -150,7 +154,7 @@ export async function replayEarlierSessionCloseouts(
   for (const row of scan.confirmed) {
     const outcome = await attributeEarlierSessionCloseout(store, row);
     if (outcome === 'recorded') recorded += 1;
-    if (outcome === 'not-ours' && !sent.has(row.deliveryId)) notices.push({ sessionKey: row.conversationId, deliveryId: row.deliveryId });
+    if (outcome === 'not-ours' && !row.agentOnly && !sent.has(row.deliveryId)) notices.push({ sessionKey: row.conversationId, deliveryId: row.deliveryId });
   }
   return { recorded, notices, unattributed: scan.unattributed };
 }
@@ -163,9 +167,41 @@ export function recordCloseoutNoticesSent(stateDir: string, deliveryIds: readonl
   fs.appendFileSync(path.join(dir, EARLIER_SESSION_NOTIFIED_LOG), deliveryIds.join('\n') + '\n');
 }
 
+/**
+ * The Codex delivery reader is off, so nothing serves its queue any more. Close every message still
+ * waiting there: left alone it would count as delivered for good, and typing it days later could do
+ * harm. The boot replay above then tells each sender, from the same two log lines per message.
+ * Returns the messages of this ledger that ended untyped, which the replay needs as row states.
+ */
+export function closeQueuedAtSwitchOff(
+  stateDir: string, ledger: Pick<InboundDeliveryStore, 'compatibilityTombstones' | 'get' | 'openReplayEnvelope' | 'transition'>, hmacKey: string,
+): Set<string> {
+  const ended = new Set<string>();
+  const log = path.join(stateDir, 'logs', EARLIER_SESSION_CLOSEOUT_LOG);
+  const append = (row: object): void => {
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.appendFileSync(log, JSON.stringify({ ts: new Date().toISOString(), source: 'prepared-drain', ...row }) + '\n');
+  };
+  for (const { conversationId, deliveryId } of ledger.compatibilityTombstones()) {
+    const row = ledger.get(conversationId, deliveryId);
+    if (row?.transportState === 'prepared' && row.transferState !== 'exported') {
+      let text: string | null = null;
+      try { text = ledger.openReplayEnvelope(conversationId, deliveryId, hmacKey); }
+      catch { /* @silent-fallback-ok: an unreadable text counts as a person's, so someone is told */ }
+      const messageId = agentMessageIdIn(text);
+      append({ conversationId, deliveryId, incarnation: row.incarnation, createdAt: new Date(row.createdAt).toISOString(),
+        from: 'prepared', to: 'dispatch-failed', reason: 'reader-switched-off', messageId, agentOnly: messageId !== null, phase: 'intent' });
+      if (!ledger.transition(conversationId, deliveryId, 'prepared', 'dispatch-failed')) continue;
+      append({ conversationId, deliveryId, phase: 'closed' });
+    } else if (row?.transportState !== 'dispatch-failed') continue;
+    ended.add(`${conversationId}\0${deliveryId}`);
+  }
+  return ended;
+}
+
 /** The one notice a conversation gets for the messages closed in one pass. */
 export function earlierSessionCloseoutNotice(count: number): string {
   return count === 1
-    ? 'A message sent before this conversation restarted was never typed into the new session, so I did not act on it. If it is still needed, please send it again.'
-    : `${count} messages sent before this conversation restarted were never typed into the new session, so I did not act on them. If any are still needed, please send them again.`;
+    ? 'A message sent before this conversation restarted was never passed on to it, so I did not act on it. If it is still needed, please send it again.'
+    : `${count} messages sent before this conversation restarted were never passed on to it, so I did not act on them. If any are still needed, please send them again.`;
 }
