@@ -32558,13 +32558,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ctx.feedbackAnomalyDetector.recordSubmission(item.agentPseudonym);
       }
 
+      // The receipt carries the report number and the version it was filed on together, so the
+      // affected version can later be compared with the version a fix shipped in. '0.0.0' is the
+      // "version not known" fallback above and is never shown as a version.
+      const instarVersion = item.instarVersion === '0.0.0' ? null : item.instarVersion;
+      const receipt = `Report ${item.id}, filed on Instar ${instarVersion ?? '(version not known)'}.`;
       res.status(201).json({
         ok: true,
         id: item.id,
+        instarVersion,
         forwarded: item.forwarded,
         message: item.forwarded
-          ? 'Feedback submitted and forwarded upstream.'
-          : 'Feedback stored locally. Will retry forwarding later.',
+          ? `${receipt} Feedback submitted and forwarded upstream.`
+          : `${receipt} Feedback stored locally. Will retry forwarding later.`,
       });
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-feedback-receipt-version",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T07:48:23.634Z",
+  "artifactPath": "upgrades/side-effects/group-feedback-receipt-version.md",
+  "artifactSha256": "9a0f34cc0f3497a5cfda506c49e4075e6d69257843b10a63238e369f38c34538",
+  "coveredFiles": [
+    "src/data/awareness/feedback-receipt-version.md",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-receipt-alive.test.ts",
+    "tests/unit/feedback-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One answer gains a sentence and a field built from what is already stored; no new decision, timer or stored format, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/feedback-receipt-version.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-feedback-receipt-version.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "645934a280ef1cb4193d1abe3f4eabf052b817ac7f899c6d24369d916c51ca32",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T07:48:23.933Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one route answer, one awareness entry for agents, two test files; nothing is stored or sent differently"
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T07:48:49.023Z",
+  "slug": "group-feedback-receipt-version",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/feedback-receipt-version.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "645934a280ef1cb4193d1abe3f4eabf052b817ac7f899c6d24369d916c51ca32",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one route answer, one awareness entry for agents, two test files; nothing is stored or sent differently"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One answer gains a sentence and a field built from what is already stored; no new decision, timer or stored format, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T07-48-23-634Z-group-feedback-receipt-version-16290083.json",
+      "hash": "bb8ec1d1c233e0dc624fbcd2f1a208bc26e8dbdf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-feedback-receipt-version.md",
+      "hash": "4db263af3a340904f0d2286ccb2243f0f258b068",
+      "stagedHash": "4db263af3a340904f0d2286ccb2243f0f258b068"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 85
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1228
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 969
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/feedback-receipt-version.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f5a3ec9d6a2e0b3c741298d65aac99324cdbcad2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "7dc09faf68e10744810507ee217d9a5fbb64251e",
+        "stagedBlob": "0b1b4639f9eb27bbd895ca5b5adfb3f6e679e9ff"
+      }
+    ]
+  }
+}
