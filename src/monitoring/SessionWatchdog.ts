@@ -1369,7 +1369,11 @@ export class SessionWatchdog extends EventEmitter {
     // Anthropic's "temporarily limiting requests" throttle exhausted Claude's
     // own retries. Signal-only: emits 'rate-limited' for the RateLimitSentinel
     // to own recovery (backoff-before-nudge).
-    this.checkRateLimited(tmuxSession);
+    // Off the event loop like the other watchers; narrow embedders have only the direct capture.
+    const pane = typeof this.sessionManager.captureOutputMaybeAsync === 'function'
+      ? await this.sessionManager.captureOutputMaybeAsync(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES)
+      : undefined;
+    this.checkRateLimited(tmuxSession, pane);
   }
 
   /**
@@ -1392,8 +1396,10 @@ export class SessionWatchdog extends EventEmitter {
    * The settle guard + the wider window (RATE_LIMIT_SETTLED_CAPTURE_LINES)
    * cover both failure modes while staying false-positive-safe.
    */
-  checkRateLimited(tmuxSession: string): void {
-    const output = this.sessionManager.captureOutput(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES);
+  checkRateLimited(tmuxSession: string, pane?: string | null): void {
+    const output = pane === undefined
+      ? this.sessionManager.captureOutput(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES)
+      : pane;
     const now = Date.now();
     // The usage wall is its own signal (evaluateThrottleSettle reports a wall
     // as 'no-throttle' on purpose — a wall is not something to retry in place).

@@ -88,6 +88,47 @@ describe('SessionWatchdog settled-throttle backstop', () => {
     expect(sessionManager.captureOutput).toHaveBeenCalledWith('sess', RATE_LIMIT_SETTLED_CAPTURE_LINES);
   });
 
+  describe('the round itself', () => {
+    const round = async () => {
+      const wd = watchdog as any;
+      wd.getClaudePid = async () => 4242;
+      wd.getChildProcesses = async () => [];
+      wd.checkCompactionIdle = async () => {};
+      await wd.checkSession('sess');
+    };
+
+    it('finds the throttle with the background capture and never captures synchronously', async () => {
+      sessionManager.captureOutputMaybeAsync = vi.fn().mockResolvedValue(STUCK_THROTTLE_PANE);
+      await round();
+      expect(emitted).toEqual([]);
+      await round();
+      expect(emitted).toEqual(['sess']);
+      expect(sessionManager.captureOutputMaybeAsync).toHaveBeenCalledWith('sess', RATE_LIMIT_SETTLED_CAPTURE_LINES);
+      expect(sessionManager.captureOutput).not.toHaveBeenCalled();
+    });
+
+    it('starts the settle clock again when a background capture gives nothing', async () => {
+      sessionManager.captureOutputMaybeAsync = vi.fn()
+        .mockResolvedValueOnce(STUCK_THROTTLE_PANE)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue(STUCK_THROTTLE_PANE);
+      await round();
+      await round();
+      await round();
+      expect(emitted).toEqual([]);
+      await round();
+      expect(emitted).toEqual(['sess']);
+      expect(sessionManager.captureOutput).not.toHaveBeenCalled();
+    });
+
+    it('uses the direct capture when the session manager has no background one', async () => {
+      sessionManager.captureOutput.mockReturnValue(STUCK_THROTTLE_PANE);
+      await round();
+      await round();
+      expect(emitted).toEqual(['sess']);
+    });
+  });
+
   it('never inspects the process tree (busy session with a background shell still recovers)', () => {
     const getPid = vi.fn();
     const getChildren = vi.fn();

@@ -8354,7 +8354,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   // today's behavior (the await on an already-resolved value is a microtask, no
   // semantic change). Kept tiny so the conversion at each monitorTick callsite
   // is a one-line substitution. ────────────────────────────────────────────
-  private async captureOutputMaybeAsync(tmuxSession: string, lines?: number): Promise<string | null> {
+  async captureOutputMaybeAsync(tmuxSession: string, lines?: number): Promise<string | null> {
     return this.tmuxAsyncEnabled
       ? this.captureOutputAsync(tmuxSession, lines)
       : this.captureOutput(tmuxSession, lines);
