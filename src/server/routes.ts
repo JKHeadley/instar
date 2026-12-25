@@ -822,6 +822,7 @@ import type { SemanticMemory } from '../memory/SemanticMemory.js';
 import type { SessionActivitySentinel } from '../monitoring/SessionActivitySentinel.js';
 import { ProcessIntegrity } from '../core/ProcessIntegrity.js';
 import { buildFeedbackReceipt, normalizeReportNumber, type IntakeReport } from '../core/feedbackReceipt.js';
+import { fixedInVersion } from '../core/reportFixes.js';
 import { isPositiveTopicId, markerFor, MAX_RELEASE_NOTE_CHARS, parseAgentStopClaim, type AgentStopOrigin, type ReleaseConditionVerdict } from '../monitoring/agentStopRelease.js';
 import type { StopClassRead } from '../monitoring/GuardLatchStore.js';
 import type { MessageRouter } from '../messaging/MessageRouter.js';
@@ -32604,7 +32605,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // One receipt by its number. Read-only. Local storage, delivery and a fix are answered separately,
   // and a report that is only in the maintainers' intake on this machine is found there.
-  router.get('/feedback/:id', (req, res) => {
+  router.get('/feedback/:id', async (req, res) => {
     const id = normalizeReportNumber(req.params.id);
     if (!id) {
       res.status(400).json({ error: 'report-number-invalid', message: 'That is not a report number. It looks like fb-135e3043-add.' });
@@ -32623,7 +32624,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       intakeRead = false; // @silent-fallback-ok — answered below: "not found" is never claimed over an unread intake
       console.warn(`[feedback] intake could not be read for a receipt: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: !!(ctx.config.feedback?.enabled && ctx.config.feedback.webhookUrl) });
+    const integrity = ProcessIntegrity.getInstance();
+    let fixedIn: string | null = null;
+    if (integrity && (local || intake)) {
+      try {
+        fixedIn = await fixedInVersion(id, integrity.diskVersion);
+      } catch (err) {
+        // @silent-fallback-ok — without the notes no fix is claimed; the receipt says "not confirmed"
+        console.warn(`[feedback] release notes could not be read for a receipt: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: !!(ctx.config.feedback?.enabled && ctx.config.feedback.webhookUrl), fixedIn, running: integrity?.runningVersion ?? null });
     if (receipt) { res.json(receipt); return; }
     if (!intakeRead) {
       res.status(503).json({ error: 'intake-unreadable', message: 'It is not in this machine’s list, and the received reports could not be read. Try again in a moment.' });

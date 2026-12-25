@@ -3,9 +3,11 @@
  *
  * It keeps three things apart that are easy to mix up: whether the report is in this machine's own
  * list, whether it reached the maintainers, and whether a fix is confirmed. Being received, or being
- * worked on, is never presented as a fix: nothing here has evidence for one, so `fix` always says so.
+ * worked on, is never presented as a fix: `fix` names a version only when the installed release notes
+ * declare one (reportFixes.ts) that is newer than the version the report was filed on.
  */
 
+import { compareSemver } from './MigratorStepEngine.js';
 import type { FeedbackItem } from './types.js';
 
 export interface ReceiptLine<S extends string> { state: S; text: string }
@@ -18,7 +20,7 @@ export interface FeedbackReceipt {
   submittedAt: string | null;
   storage: ReceiptLine<'stored-here' | 'not-in-list'>;
   delivery: ReceiptLine<'received' | 'sent' | 'waiting' | 'off'>;
-  fix: ReceiptLine<'not-confirmed'>;
+  fix: ReceiptLine<'fixed-here' | 'starts-with-restart' | 'not-confirmed'>;
 }
 
 /** The report as the maintainers' intake holds it, when this machine runs that intake. */
@@ -34,15 +36,25 @@ export function normalizeReportNumber(raw: unknown): string | null {
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
 
+/** A fix counts only against a known filed version older than it: a report filed on the fixed version or later is a new sighting. */
+function fixLine(filedOn: string | null, fixedIn: string | null, running: string | null): FeedbackReceipt['fix'] {
+  const comparable = filedOn && fixedIn && running && /^\d+\.\d+\.\d+$/.test(filedOn) && /^\d+\.\d+\.\d+$/.test(running);
+  if (!comparable || compareSemver(filedOn, fixedIn) >= 0) return { state: 'not-confirmed', text: 'No fix is confirmed for this report.' };
+  return compareSemver(running, fixedIn) >= 0
+    ? { state: 'fixed-here', text: `Fixed in Instar ${fixedIn}, according to its release note. This machine runs ${running}, which includes it.` }
+    : { state: 'starts-with-restart', text: `Not active here yet. The fix is installed (Instar ${fixedIn}, according to its release note) and starts when Instar next restarts. ${running} is still running.` };
+}
+
 /** Null when neither the local list nor the intake holds the report. */
-export function buildFeedbackReceipt(id: string, sources: { local: FeedbackItem | null; intake: IntakeReport | null; sendingOn: boolean }): FeedbackReceipt | null {
-  const { local, intake, sendingOn } = sources;
+export function buildFeedbackReceipt(id: string, sources: { local: FeedbackItem | null; intake: IntakeReport | null; sendingOn: boolean; fixedIn: string | null; running: string | null }): FeedbackReceipt | null {
+  const { local, intake, sendingOn, fixedIn, running } = sources;
   if (!local && !intake) return null;
-  const version = text(local?.instarVersion) ?? text(intake?.instarVersion);
+  const named = text(local?.instarVersion) ?? text(intake?.instarVersion);
+  const version = named === '0.0.0' ? null : named;
   return {
     id,
     title: text(local?.title) ?? text(intake?.title) ?? 'Untitled report',
-    instarVersion: version === '0.0.0' ? null : version,
+    instarVersion: version,
     submittedAt: text(local?.submittedAt) ?? text(intake?.submittedAt) ?? text(intake?.receivedAt),
     storage: local
       ? { state: 'stored-here', text: 'Saved in this machine’s list.' }
@@ -54,6 +66,6 @@ export function buildFeedbackReceipt(id: string, sources: { local: FeedbackItem 
         : sendingOn
           ? { state: 'waiting', text: 'Not delivered yet. This machine tries again by itself.' }
           : { state: 'off', text: 'Not delivered. Sending reports is switched off on this agent.' },
-    fix: { state: 'not-confirmed', text: 'No fix is confirmed for this report.' },
+    fix: fixLine(version, fixedIn, running),
   };
 }

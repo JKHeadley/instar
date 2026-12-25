@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -60,11 +61,29 @@ describe('feedback receipt lookup E2E', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/feedback-receipt-lookup-alive.test.ts' });
   });
 
-  it('finds a received report that is no longer in the local list, and claims no fix', async () => {
+  it('finds a received report that is no longer in the local list, and claims no fix without a running version', async () => {
+    ProcessIntegrity.reset();
     const res = await get('FB-135e3043-ADD');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: 'fb-135e3043-add', instarVersion: '1.3.1944', storage: { state: 'not-in-list' }, delivery: { state: 'received' }, fix: { state: 'not-confirmed' } });
     expect(JSON.stringify(res.body)).not.toContain('203.0.113.1');
+  });
+
+  it('says which version fixed it, from the release notes installed beside the server', async () => {
+    const pkg = path.join(tmpDir, 'package.json');
+    const install = (version: string) => fs.writeFileSync(pkg, JSON.stringify({ name: 'instar', version }));
+    try {
+      install('1.3.1951');
+      ProcessIntegrity.initialize('1.3.1951', pkg);
+      expect((await get('fb-135e3043-add')).body.fix.state).toBe('not-confirmed');
+      install('1.3.2471'); // an update lands on disk while 1.3.1951 keeps running
+      expect((await get('fb-135e3043-add')).body.fix).toMatchObject({ state: 'starts-with-restart', text: expect.stringContaining('The fix is installed (Instar 1.3.1952') });
+      ProcessIntegrity.initialize('1.3.2471', pkg); // the restart
+      expect((await get('fb-135e3043-add')).body.fix).toEqual({ state: 'fixed-here', text: 'Fixed in Instar 1.3.1952, according to its release note. This machine runs 1.3.2471, which includes it.' });
+      expect((await get('fb-aaaaaaaa-aaa')).body.fix.state).toBe('not-confirmed');
+    } finally {
+      ProcessIntegrity.reset();
+    }
   });
 
   it('finds a report in the local list that was never delivered', async () => {
