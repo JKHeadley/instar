@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-message-sent-again-says-so",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:17:44.702Z",
+  "artifactPath": "upgrades/side-effects/group-a-message-sent-again-says-so.md",
+  "artifactSha256": "856d28b3eafc7474cf5420c5488ba5b6bc883b854cb9865fa790c6cc2668aa94",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/A2ARedeliverySentinel.ts",
+    "tests/integration/a2a-redelivery-wiring.test.ts",
+    "tests/unit/ThreadlineClient-encrypt-to-pinned.test.ts",
+    "tests/unit/a2a-outbox-redeliver-encrypt-to-pinned.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One argument on an existing call, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-message-sent-again-says-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-message-sent-again-says-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "579702c8d910101c8bda6c688a280e485a659b10661ec4e75d878a9291f04641",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T21:17:45.028Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

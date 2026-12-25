@@ -15,7 +15,7 @@ describe('createOutboxRedeliver', () => {
     const calls: unknown[][] = [];
     const r = createOutboxRedeliver({ readOutboxEntry: () => ({ text: 'body', threadId: 't-0' }), sendAuto: (...a) => { calls.push(a); return 'x'; } });
     expect(r(entry)).toBe(true);
-    expect(calls).toEqual([['ab'.repeat(16), 'body', 't-1']]);
+    expect(calls).toEqual([['ab'.repeat(16), 'body', 't-1', undefined, true]]);
   });
 
   it('a missing body: false, nothing sent', () => {

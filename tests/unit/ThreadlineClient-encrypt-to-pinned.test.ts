@@ -53,6 +53,7 @@ describe('ThreadlineClient: encrypt ordinary chat to the pinned key', () => {
     (client as unknown as { knownAgents: Map<string, unknown> }).knownAgents.set(peer.fp, { publicKey: Buffer.alloc(32, 7), x25519PublicKey: Buffer.alloc(32, 8) });
     client.setEncryptToResolver(() => peer.key);
     client.sendAuto(peer.fp, 'x');
+    expect(encrypted[0].message).not.toHaveProperty('resend');
     expect(encrypted[0].pk.equals(peer.key)).toBe(true);
   });
 
