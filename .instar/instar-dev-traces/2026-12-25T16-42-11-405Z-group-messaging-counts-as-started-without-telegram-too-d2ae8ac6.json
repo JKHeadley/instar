@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-messaging-counts-as-started-without-telegram-too",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T16:42:11.405Z",
+  "artifactPath": "upgrades/side-effects/group-messaging-counts-as-started-without-telegram-too.md",
+  "artifactSha256": "630b7c0c0817e58db319e988cccb4c9d0618863d18f5505b8b6f280eba5dc8aa",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "tests/unit/boot-readiness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One statement that sets an existing note, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/messaging-counts-as-started-without-telegram-too.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-messaging-counts-as-started-without-telegram-too.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "be3ee3dd059ba0e6bbdbfea57247454a7276a2052bb9953f84e512502c1e20a2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T16:42:11.615Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
