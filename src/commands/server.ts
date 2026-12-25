@@ -685,7 +685,7 @@ export function shouldInterceptFixCommand(
 
 /** Where the owner finds the dashboard PIN; the value itself never goes into a chat message. */
 export const DASHBOARD_PIN_WHERE =
-  'For safety the PIN is not shown in chat. It is saved in this agent\'s settings on the machine that runs it, and the Dashboard PIN page in the Instar app shows it after Face ID where that page is turned on.';
+  'For safety the PIN is not shown in chat. It is saved in this agent\'s settings on the machine that runs it, and the Dashboard PIN page in the Instar app shows it after Face ID where that page is turned on. To get it as a private message, the owner opens a private chat with me, says hi, and then writes "fix dashboard" here again.';
 
 /**
  * Handle "fix X" and "clean X" commands from Agent Attention notifications.
@@ -718,13 +718,15 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
 
   if (cmd === 'fix dashboard') {
     // The PIN guards owner approvals, and chat text is stored, synced and read by
-    // the agent, so the value is never put in this message (D-064).
-    if (deps.liveConfig.get<unknown>('dashboardPin', '')) {
-      await send(`Your dashboard already has a PIN. ${DASHBOARD_PIN_WHERE}`);
-      return true;
-    }
-    deps.liveConfig.set('dashboardPin', String(randomInt(100000, 1000000)));
-    await send(`Done! Your dashboard now has a PIN. ${DASHBOARD_PIN_WHERE}`);
+    // the agent, so the value is never put in the group reply (D-064). It goes only
+    // to the owner's private chat, whoever in the group typed the command.
+    const existing = deps.liveConfig.get<unknown>('dashboardPin', '');
+    if (!existing) deps.liveConfig.set('dashboardPin', String(randomInt(100000, 1000000)));
+    const pin = pickDashboardPin(deps.liveConfig.get<unknown>('dashboardPin', ''), deps.config.stateDir);
+    const sent = pin !== null && await withNotificationEnvelope(stampResponse(), async () =>
+      deps.telegram.sendToOwnerDM(`Your dashboard PIN: ${pin}`)) !== null;
+    await send(`${existing ? 'Your dashboard already has a PIN.' : 'Done! Your dashboard now has a PIN.'} ${sent
+      ? 'I sent it to the owner\'s private chat with me.' : DASHBOARD_PIN_WHERE}`);
     return true;
   }
 
@@ -40970,7 +40972,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Every agent gets a dashboard PIN, with or without Telegram: the PIN
     // gates every dashboard operator route, and an agent must work without
     // Telegram. An existing PIN (or an unresolved vault reference) is kept.
-    // Runs before the Telegram dashboard broadcast below, which reads config.dashboardPin.
+    // Runs before the tunnel notifier below, which reads config.dashboardPin.
     const pinStore: { at: 'vault' | 'config' } = { at: 'config' };
     if (ensureDashboardPin(config, pin => {
       pinStore.at = persistDashboardPin(config.stateDir, pin, value => liveConfig.set('dashboardPin', value));
@@ -41014,16 +41016,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           const tunnelType = config.tunnel?.type || 'quick';
 
           if (dashUrl) {
-            // Pass dashboard PIN to TelegramAdapter so the broadcast includes it
-            const telegramConfig = config.messaging?.find(
-              (m: { type: string }) => m.type === 'telegram'
-            );
-            if (telegramConfig?.config) {
-              (telegramConfig.config as Record<string, unknown>).dashboardPin = config.dashboardPin || '';
-              // Update the adapter's config reference
-              (telegram as unknown as { config: { dashboardPin?: string } }).config.dashboardPin = config.dashboardPin || '';
-            }
-
             await telegram.broadcastDashboardUrl(dashUrl, tunnelType as 'quick' | 'named');
 
             // Also broadcast to Slack dashboard channel if configured

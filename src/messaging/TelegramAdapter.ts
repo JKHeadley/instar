@@ -65,7 +65,6 @@ import {
 } from './telegramFormatMetrics.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { transcribeAudioFile, transcriptionFailureReason } from '../core/VoiceTranscription.js';
-import { pickDashboardPin } from '../core/dashboardPin.js';
 import { stopAutonomousTopic, type AutonomousJournalSeam } from '../core/AutonomousSessions.js';
 import { AttentionTopicGuard, TopicFloodBudgetError, type AttentionTopicGuardConfig } from './AttentionTopicGuard.js';
 import { buildStallAlertDecisionContext } from './shared/StallAlertDecisionContext.js';
@@ -143,8 +142,6 @@ export interface TelegramConfig {
   lifelineTopicId?: number;
   /** Dashboard topic thread ID — auto-broadcasts tunnel URL on startup. */
   dashboardTopicId?: number;
-  /** Dashboard PIN (for including in broadcast messages). */
-  dashboardPin?: string;
   /** Content validation configuration — validates outbound messages against topic purpose */
   contentValidation?: ContentValidationConfig;
   /** Prompt Gate configuration for Telegram relay */
@@ -3203,13 +3200,10 @@ export class TelegramAdapter implements MessagingAdapter {
       throw new Error('Dashboard topic is not configured; create or repair the Dashboard forum topic before refreshing the pinned link');
     }
 
-    // Resolve a REAL PIN — never leak the internal placeholder to the user.
-    // A null result means honestly omit the PIN line — see formatDashboardMessage.
-    const pin = this.resolvedDashboardPin();
     const isNamed = tunnelType === 'named';
     const warnings: string[] = [];
 
-    const message = this.formatDashboardMessage(url, pin, isNamed);
+    const message = this.formatDashboardMessage(url, isNamed);
 
     // Try to edit the existing pinned message (no new message = no unread badge)
     const existingMessageId = this.loadDashboardMessageId();
@@ -3275,19 +3269,7 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
-  /**
-   * Resolve the dashboard PIN for the broadcast: the in-memory config value
-   * first (the normal path — already resolved from the vault by loadConfig),
-   * then a fresh vault read so a transient boot-time secret-resolution failure
-   * still yields the real PIN (the 2026-06-06 topic-5 placeholder-leak
-   * incident). Returns null when no real PIN is available; the broadcast then
-   * omits the PIN line rather than ever emitting the internal placeholder.
-   */
-  private resolvedDashboardPin(): string | null {
-    return pickDashboardPin(this.config.dashboardPin, this.stateDir);
-  }
-
-  private formatDashboardMessage(url: string, pin: string | null, isNamed: boolean): string {
+  private formatDashboardMessage(url: string, isNamed: boolean): string {
     const dashboardUrl = url + '/dashboard';
     // /dashboard opens the console; the quick links go to its own pages (a `?tab=` link would
     // open the legacy dashboard).
@@ -3296,12 +3278,8 @@ export class TelegramAdapter implements MessagingAdapter {
       `Files: ${consolePageUrl(url, '#/settings/files')}`,
     ];
 
-    // A null PIN means the value could not be resolved. NEVER substitute an
-    // internal placeholder (the 2026-06-06 leak) — show an honest, actionable
-    // line the user can act on instead.
-    const pinLine = pin
-      ? `PIN: \`${pin}\``
-      : `_PIN unavailable right now — ask me for your dashboard PIN and I'll send it._`;
+    // Every member of the group reads this pinned message, so the PIN is never in it.
+    const pinLine = `_The PIN is not shown here. Write "fix dashboard" in the Attention topic and I'll send it to the owner's private chat._`;
 
     if (isNamed) {
       return [

@@ -1,0 +1,130 @@
+{
+  "ts": "2026-12-25T01:23:25.928Z",
+  "slug": "group-dashboard-pin-private",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "17013403f5075bce482be1b9dbc0a410955e1414189cedc561daff1871c3bbcb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; one private message for one command"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removes one line from one group message and answers one existing command with an existing private send; nothing is stored; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-22-58-500Z-group-dashboard-pin-private-65e6f9ca.json",
+      "hash": "89beb784ed09f734121d413cd4d9bd8a4cf94d95",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-dashboard-pin-private.md",
+      "hash": "d48b8a8b5dc954761bba5d3707f9d7a281804a8f",
+      "stagedHash": "d48b8a8b5dc954761bba5d3707f9d7a281804a8f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 346
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 344
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 124
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 179
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 21
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 278
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 207
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 161
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 97
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 149
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 560
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 11,
+        "deleted": 19,
+        "baseBlob": "a1cfbf9ce4b2f06bcd9a664deea1205e106e1822",
+        "stagedBlob": "56d45ee2076de276796d36e2f0adb0750b1278c2"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 4,
+        "deleted": 26,
+        "baseBlob": "b06dd673cd596d135080d7eeda15debd8b2ec369",
+        "stagedBlob": "d51756b4cade4713b5c3cc905f90cecf5312ecc6"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a1be186cf33873cfc5e37e4df63285b4b635f95b",
+        "stagedBlob": "cf61be1be411fba5fad8049d74603a2fc629ef24"
+      }
+    ]
+  }
+}

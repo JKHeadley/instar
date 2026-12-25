@@ -23,7 +23,7 @@ describe('dashboard refresh preserves rejected edits', () => {
     originalState = JSON.stringify({ messageId: 88, savedAt: '2026-09-10T00:00:00.000Z' });
     fs.writeFileSync(statePath, originalState);
     adapter = new TelegramAdapter({ token: '123456:fixture-token', chatId: '-100123456',
-      dashboardTopicId: 5, dashboardPin: '123456' }, dir);
+      dashboardTopicId: 5 }, dir);
   });
 
   afterEach(async () => {
@@ -52,7 +52,7 @@ describe('dashboard refresh preserves rejected edits', () => {
 
   it.each([null, undefined])('preserves original custody on a tokenless adapter (%s)', async token => {
     await adapter.stop();
-    adapter = new TelegramAdapter({ token: token as never, chatId: '-100123456', dashboardTopicId: 5, dashboardPin: '123456' }, dir);
+    adapter = new TelegramAdapter({ token: token as never, chatId: '-100123456', dashboardTopicId: 5 }, dir);
     const held = new TelegramOriginHoldError('unregistered-credential-owner', 'original-operation');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(held));
     const send = vi.spyOn(adapter, 'sendToTopic');
