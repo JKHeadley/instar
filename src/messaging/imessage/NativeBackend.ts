@@ -439,6 +439,7 @@ export class NativeBackend extends EventEmitter {
                   return {
                     filename: a.transfer_name || path.basename(srcPath),
                     mimeType: a.mime_type || 'application/octet-stream',
+                    ...(this.attachmentsDir && !hardlinked ? { mirrorFailed: true } : {}),
                     path: hardlinked || srcPath, // fall back to original if hardlink fails
                     size: a.total_bytes || undefined,
                   };

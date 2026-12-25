@@ -142,6 +142,15 @@ export interface IMessageIncoming {
 }
 
 export interface IMessageAttachment {
+  /**
+   * Set when our own copy step could not mirror the attachment into the agent's folder.
+   *
+   * CONTRACT-EVIDENCE: EXEMPT — a local field only. NativeBackend sets it from the result of our own hard link,
+   * and inlineAttachments reads it for one sentence to the session. No request to Messages and no answer from it
+   * changes, so a live contract run could neither confirm nor contradict it. This covers this edit in the three
+   * files only; the next change to what is read from or sent to Messages needs `npm run test:contract`.
+   */
+  mirrorFailed?: boolean;
   filename: string;
   mimeType: string;
   path: string;

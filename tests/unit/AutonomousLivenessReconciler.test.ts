@@ -1,3 +1,8 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ResumeQueue } from '../../src/monitoring/ResumeQueue.js';
 import { describe, it, expect } from 'vitest';
 import {
   AutonomousLivenessReconciler,
@@ -9,7 +14,7 @@ import {
 } from '../../src/monitoring/AutonomousLivenessReconciler.js';
 
 /**
- * Unit coverage for the level-triggered reconciler. Every dep is a fake, so we
+ * Unit coverage for the level-triggered reconciler. By default every dep is a fake, so we
  * drive the exact decision boundaries: the 8 candidate criteria (both sides),
  * the debounce (stable-live reset vs blip), the TWO separated counters (redie
  * brake vs spawn-failure budget), the bounded pressure gate, generation, the
@@ -63,7 +68,7 @@ interface Harness {
   };
 }
 
-function build(config: AutonomousLivenessReconcilerConfig = {}): Harness {
+function build(config: AutonomousLivenessReconcilerConfig = {}, queueCount?: (topic: number) => number): Harness {
   const audit: Record<string, unknown>[] = [];
   const respawned: { topicId: number; resumeUuid: string | null; cwd: string }[] = [];
   const settleKilled: number[] = [];
@@ -140,7 +145,7 @@ function build(config: AutonomousLivenessReconcilerConfig = {}): Harness {
     },
     raiseAggregated: (kind, detail) => aggregated.push({ kind, detail }),
     audit: (e) => audit.push(e),
-    queueResurrectionCount: (t) => flags.queueResurrections.get(t) ?? 0,
+    queueResurrectionCount: queueCount ?? ((t) => flags.queueResurrections.get(t) ?? 0),
     saveCapState: (st) => capSaved.push(JSON.parse(JSON.stringify(st))),
   };
 
@@ -621,6 +626,30 @@ describe('AutonomousLivenessReconciler', () => {
       expect(capItems.length).toBe(1); // surfaced once, not every tick
       expect(h.audit.some((e) => e.event === 'capped-gaveup')).toBe(true);
       expect(h.reconciler.status().conditions.find((c) => c.topicId === 100)?.state).toBe('capped');
+    });
+
+    it('revives a capped run when the real queue window expires without another enqueue', async () => {
+      const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'liveness-queue-'));
+      const h = build({ debounceTicks: 1, debounceWindowSec: 0 }, topic => queue.resurrectionCountForTopic(topic));
+      const queue = new ResumeQueue({ stateDir, now: () => h.nowMs.v }, { dryRun: false });
+      try {
+        const start = new Date(h.nowMs.v - 24 * 3600_000 + 1).toISOString();
+        fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
+        fs.writeFileSync(path.join(stateDir, 'state', 'resume-queue.json'), JSON.stringify({
+          version: 1, entries: [], tombstones: [{ stableKey: 'topic:100', resurrections: 2,
+            windowStartAt: start, lastResumeAt: start }],
+        }));
+        expect(queue.start()).toBe(true);
+        await h.reconciler.tick();
+        expect(h.audit.some(row => row.event === 'capped-gaveup')).toBe(true);
+        expect(h.respawned).toHaveLength(0);
+        h.nowMs.v += 1;
+        await h.reconciler.tick();
+        expect(topicsRespawned(h)).toEqual([100]);
+      } finally {
+        queue.stop();
+        SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'liveness-queue-test' });
+      }
     });
 
     it('redie cap is UNIFIED with the queue resurrection count', async () => {
