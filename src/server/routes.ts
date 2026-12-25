@@ -960,6 +960,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
+import { answerWorkCardTap, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
 import { signViewPath } from './middleware.js';
@@ -3693,6 +3694,32 @@ export function createRoutes(ctx: RouteContext): Router {
   };
   let workBoardReadAs: ((req: import('express').Request, opts?: { full?: boolean }) => { status: number; body: unknown }) | null = null;
   registerWorkBoardRoutes(router, workBoardRouteDeps);
+  // Approve and Hold under a Telegram message that links one everyday card: the owner's proven tap runs the board's own action.
+  const workCardTapOn = !!ctx.telegram && typeof ctx.telegram.getOwnerUserId === 'function';
+  if (ctx.telegram && workCardTapOn) {
+    const telegram = ctx.telegram;
+    telegram.onWorkCardTap = (t) => answerWorkCardTap({
+      svc: () => (workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null), ownerPersonKey: workBoardOwnerKey,
+      ownerTelegramId: () => telegram.getOwnerUserId(),
+      ownChat: (id) => { const c = askTelegramChats(); return id !== undefined && id !== null && [c.chatId, c.issuesChatId].some((x) => !!x && String(x) === String(id)); },
+      phoneOnly: (id) => workBoardRouteDeps.phoneOnlyCard?.(id) === true,
+      apply: (svc, cardId, body, p) => performOwnerTap(workBoardRouteDeps, svc, cardId, body, p),
+      log: (event, detail) => workBoardRouteDeps.log?.(event, detail),
+    }, t);
+  }
+  /** The buttons for one outgoing message: only when it links exactly one card on this agent's own console. */
+  const workCardButtonsFor = (text: string, topicId: number): { line: string; buttons: Array<{ text: string; data: string }> } | null => {
+    try {
+      const svc = workCardTapOn && workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null;
+      if (!svc || !text.includes('#/work/board?card=')) return null;
+      const refs = classifyAskLinks(text, { telegramChatId: null, telegramIssuesChatId: null }).cardRefs;
+      const own = askConsoleOrigin();
+      if (refs.length !== 1 || 'pending' in own || refs[0].origin !== own.origin) return null;
+      const view = svc.view(refs[0].cardId);
+      const buttons = workCardButtons(view, workBoardRouteDeps.phoneOnlyCard?.(refs[0].cardId) === true, topicId);
+      return view && buttons.length ? { line: workCardButtonLine(view), buttons } : null;
+    } catch { return null; } // @silent-fallback-ok — the message goes out without buttons; its link still opens the card
+  };
   // The Needs-you list (docs/specs/work-front-doors.md decision 2): one read for the console, the phones and
   // the Mac app, built from Home's own sources over this server's loopback, filtered per viewer.
   const needsSelfRead = async (
@@ -24946,12 +24973,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ? { origin: 'automated' as const, category: 'pairing-outcome' as const,
             sourceContext: PAIRING_OUTCOME_PRODUCER, inboundMessageId: metadata.inboundMessageId }
           : undefined;
+      // A message another machine sends for this one keeps its link and gets neither the line nor the buttons.
+      const cardButtons = isProxy || isSystemTemplate || isInboundStatus || gateSkippedForRelay ? null : workCardButtonsFor(text, topicId);
       const sendOptions = {
         envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
           ? verifiedReplyEnvelope('telegram-reply-route')
           : { origin: 'automated' as const, category: categoryForProducer(originProducer?.producerId, metadataJobSlug || (notificationJobSession ? 'topic-job' : undefined)), sourceContext: metadataJobSlug || originProducer?.producerId || 'reply-route-automation' }),
         skipStallClear: isProxy || isInboundStatus,
+        ...(cardButtons ? { inlineButtons: cardButtons.buttons } : {}),
         provenance,
         // Relay-hop forwarding (§2.5): when this standby relays through the
         // lease holder, the kind metadata must survive the hop so the
@@ -24980,7 +25010,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       };
       let sendResult: Awaited<ReturnType<typeof ctx.telegram.sendToTopic>>;
       try {
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, text, { ...sendOptions, gateSkippedForRelay }));
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, cardButtons ? text + cardButtons.line : text, { ...sendOptions, gateSkippedForRelay }));
       } catch (err) {
         if (!(err instanceof OriginForwardSettledLocallyError) || !gateSkippedForRelay) throw err;
         // The lease settled on THIS machine after the local gate was skipped for
@@ -36221,6 +36251,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         await ctx.telegram.handleMobileApprove({ callbackQueryId, data, fromUserId, chatId, messageId: typeof messageId === 'number' ? messageId : undefined, verified: callbackDecision.verified });
         claimStore.markDone(callbackQueryId);
         res.json({ ok: true, mobileApprove: true });
+      } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
+        claimStore.markFailed(callbackQueryId);
+        res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
+      }
+      return;
+    }
+
+    // Work card Approve or Hold: the same standard as the trust tap below; an unproven or re-forwarded tap changes nothing.
+    if (ctx.telegram && typeof data === 'string' && data.startsWith(WORK_CARD_TAP_PREFIX)) {
+      try {
+        await ctx.telegram.handleWorkCardTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, topicId, messageId,
+          verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF });
+        claimStore.markDone(callbackQueryId);
+        res.json({ ok: true, workCardTap: true });
       } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
         claimStore.markFailed(callbackQueryId);
         res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });

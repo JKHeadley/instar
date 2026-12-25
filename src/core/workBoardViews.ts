@@ -135,7 +135,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
   const pending = v.pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
   const out: Record<string, unknown> = {
     ...base,
-    title: c.title, titleHash: sha256Hex(c.title), need: c.need, recommendation: c.recommendation, whyYou: c.whyYou, doneWhen: c.doneWhen,
+    title: c.title, titleHash: sha256Hex(c.title), need: c.need, recommendation: c.recommendation, whyYou: c.whyYou, act: c.act, doneWhen: c.doneWhen,
     // A server-owned card's structured summary (display only; older clients keep reading `need`). Absent when none.
     ...(c.brief ? { brief: c.brief } : {}),
     // The Needs-you items this card is about (work-board-cards-appear §3); a server-owned card is written by the Chief of Staff itself.

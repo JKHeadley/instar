@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-work-card-telegram-buttons",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T10:40:47.898Z",
+  "artifactPath": "upgrades/side-effects/group-work-card-telegram-buttons.md",
+  "artifactSha256": "3e138c2a5196c50ced7ba5d01111ddfdb6770c02d4a4c95af3b0d9f8413444ee",
+  "coveredFiles": [
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/ownerActionLevels.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/work-board-cards-instead-of-asking.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "src/server/workCardTelegramTap.ts",
+    "tests/e2e/level1-reader-release-alive.test.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/integration/work-card-telegram-tap-routes.test.ts",
+    "tests/unit/WorkCardStore.test.ts",
+    "tests/unit/work-card-telegram-tap.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An optional field on the card and two buttons under a reply; the tap runs the existing owner action; no new store, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/work-card-telegram-buttons.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-card-telegram-buttons.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6d5d6c57ea8be491a1aace43aa4107f451bb53ac64f6657d6c4665591394772f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T10:40:48.484Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "a person's tap starts one write; no timer, retry or message is added"
+  }
+}

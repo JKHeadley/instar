@@ -28,6 +28,8 @@ import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND, WORK_BOARD_STORE_KEY, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
 import { workCardJournalFiles } from '../../src/core/BackupManager.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 
 const AUTH = 'test-e2e-work-board';
 const PIN = '482913';
@@ -107,6 +109,42 @@ describe('Work Board E2E (feature is alive)', () => {
         expect(r.body.error).toBe('work-board-disabled');
       }
     } finally { await server.stop(); }
+  });
+
+  it('an everyday card is approved by the owner\'s Telegram tap on the booted server, and the approval hands it over', async () => {
+    const { config, stateDir } = mkConfig(true);
+    const rig = mkRuntime(stateDir);
+    rig.runtime.start();
+    const calls: Array<{ m: string; p: Record<string, unknown> }> = [];
+    const telegram = Object.create(TelegramAdapter.prototype) as TelegramAdapter;
+    Object.assign(telegram, {
+      config: { chatId: '-100555' }, getOwnerUserId: () => 777, getChatId: () => '-100555', isAuthorizedSender: () => true, onTopicMessage: () => {}, logInboundMessage: () => {}, stop: async () => {},
+      apiCall: async (m: string, body: Record<string, unknown>) => { calls.push({ m, p: body }); return {}; },
+    });
+    (config as unknown as { messaging: unknown[] }).messaging = [{ type: 'telegram', enabled: true, config: { chatId: '-100555' } }];
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), telegram, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+    await server.start();
+    try {
+      const app = server.getApp();
+      const made = await request(app).post('/work-board/cards').set(auth()).send({ title: 'Restart the test machine', need: 'It is stuck.', doneWhen: [{ id: 'd1', text: 'It answers', certify: 'agent-may-certify' }], outward: true, act: 'restart', recommendation: 'Yes.', whyYou: 'It stops a running test.' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const { cardId } = made.body as { cardId: string };
+      const { workCardButtons } = await import('../../src/server/workCardTelegramTap.js');
+      const data = workCardButtons(rig.runtime.svc.view(cardId), false, 42)[0].data;
+      const tap = (n: string) => request(app).post('/internal/telegram-callback').set(auth()).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
+        .send({ callbackQueryId: n, data, fromUserId: 777, fromIsBot: false, chatId: -100555, chatType: 'supergroup', topicId: 42, messageId: 9 });
+      const r = await tap('q1');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.workCardTap).toBe(true);
+      expect(calls[0]).toMatchObject({ m: 'answerCallbackQuery', p: { text: 'Approved. The work can start.' } });
+      const card = (await request(app).get(`/work-board/cards/${cardId}`).set(auth())).body.card as { approved: boolean; act: string };
+      expect(card).toMatchObject({ approved: true, act: 'restart' });
+      await rig.runtime.controller.tick();
+      expect(rig.briefs.length).toBeGreaterThan(0);
+      // The same tap delivered again has no second effect.
+      expect((await tap('q1')).body.deduped).toBe(true);
+      expect(rig.runtime.svc.view(cardId)!.card.taps).toHaveLength(1);
+    } finally { await server.stop(); rig.runtime.stop(); rig.journal.close(); }
   });
 
   it('a card proposed, approved, briefed, asked, evidenced, finished and reopened through the real routes', async () => {

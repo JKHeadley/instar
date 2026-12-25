@@ -32,6 +32,7 @@
  * This module is PURE: schema, builders and folds. No I/O.
  */
 
+import { isOwnerAct, ownerActLevel, type OwnerAct } from './ownerActionLevels.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { StoreFieldSchema, StoreValidateContext } from './ReplicatedRecordEnvelope.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -55,7 +56,7 @@ export const NON_CARD_RECORD_TYPES: ReadonlySet<string> = new Set(['policy', 'gr
 /** System-written record kinds the lease holder's runtime writes (never a route). */
 export type SystemRecordType = 'dispatching' | 'dispatched' | 'note' | 'hold-lifted' | 'quiet-repickup' | 'enabled-at';
 
-export const MATERIAL_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links'] as const;
+export const MATERIAL_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'act'] as const;
 export type MaterialField = typeof MATERIAL_FIELDS[number];
 /** `refs` is NON-material (agent-work-cards-default §3): internal references, never part of the approval hash. */
 const EDITABLE_FIELDS = [...MATERIAL_FIELDS, 'recommendation', 'due', 'projectKey', 'whyYou', 'covers', 'mirror', 'brief', 'refs'] as const;
@@ -180,10 +181,11 @@ export type By = { kind: 'person'; personKey: string; proof: ByProof; isOwner?: 
 export type ByProof = 'pin' | 'presence' | 'device' | 'telegram';
 export const BY_PROOFS: ReadonlyArray<ByProof> = ['pin', 'presence', 'device', 'telegram'];
 /**
- * What a person write is proven with today: the console PIN and the app's Face ID tap. Every writer stays on these two
+ * What a person write is proven with today: the console PIN, the app's Face ID tap and, for everyday cards only, the
+ * owner's tap under a Telegram message (src/server/workCardTelegramTap.ts). Every writer stays on these three
  * (WorkBoardService's `WorkPrincipal`); `ByProof` above is only the wider READ vocabulary for a later release's writers.
  */
-export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner: boolean };
+export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence' | 'telegram'; isOwner: boolean };
 /** Who asked for a gate-written card, read from the durable message row (§3); gate-only. */
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
@@ -403,6 +405,11 @@ function vFields(raw: Record<string, unknown>, requireAll: boolean): Record<stri
     if (raw.brief === null) out.brief = null;
     else { const b = vBrief(raw.brief); if (!b) return null; out.brief = b; }
   }
+  if (has('act')) {
+    // What the card asks the owner to allow (ownerActionLevels). An older machine drops it, hashes the card without it and so reads an approval as not given.
+    if (!isOwnerAct(raw.act)) return null;
+    out.act = raw.act;
+  }
   if (has('refs')) {
     // Non-material internal references (agent-work-cards-default §3): bounded, typed, never a URL. An older
     // machine drops the unknown field and keeps the record.
@@ -545,7 +552,7 @@ export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'req
 const KNOWN_FIELDS = [
   'recordType', 'cardId', 'by', 'at',
   'title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'conversationKey',
-  'whyYou', 'covers', 'mirror', 'brief',
+  'whyYou', 'covers', 'mirror', 'brief', 'act',
   'principal', 'question', 'supersedes', 'reason',
   'action', 'materialHash', 'questionId', 'answer', 'claimId', 'retryOf', 'names', 'titleHash', 'policy',
   'itemId', 'text', 'attachmentIds', 'reopens', 'evidenceIds',
@@ -790,9 +797,10 @@ export function sha256Hex(s: string): string { return createHash('sha256').updat
 
 export interface MaterialFields { title: string; need: string; doneWhen: DoneWhenItem[]; carrier: Carrier; outward: boolean; links: CardLink[] }
 
-export function materialHashOf(m: MaterialFields & { decision?: CardDecision }): string {
-  // `decision` enters the hash only when present (shared card contract §1.3), so every card without one keeps its hash.
-  return sha256Hex(canonicalJson({ title: m.title, need: m.need, doneWhen: m.doneWhen, carrier: m.carrier, outward: m.outward, links: m.links, ...(m.decision ? { decision: m.decision } : {}) }));
+export function materialHashOf(m: MaterialFields & { decision?: CardDecision; act?: OwnerAct | null }): string {
+  // `decision` and `act` enter the hash only when present (shared card contract §1.3), so every card without one keeps its hash.
+  // `act` binds an approval to what was allowed: raising it later voids the approval.
+  return sha256Hex(canonicalJson({ title: m.title, need: m.need, doneWhen: m.doneWhen, carrier: m.carrier, outward: m.outward, links: m.links, ...(m.decision ? { decision: m.decision } : {}), ...(m.act ? { act: m.act } : {}) }));
 }
 
 export function sameValue(a: unknown, b: unknown): boolean { return canonicalJson(a) === canonicalJson(b); }
@@ -859,6 +867,8 @@ export interface CardFold {
   mirror: CardMirror | null;
   /** A server-owned card's structured summary (display only, not material); null on every other card. */
   brief: CardBrief | null;
+  /** What the card asks the owner to allow (ownerActionLevels); null = not named, which counts as sensitive. */
+  act: OwnerAct | null;
   /** The decision the material hash covers: the newest standing (open or answered) question's `decision`; absent on every other card. */
   decision?: CardDecision;
   waitingOn: Principal;
@@ -941,7 +951,7 @@ export interface CardFold {
   holdLifted: { id: string; reason: HoldLiftReason; at: string } | null;
 }
 
-const EMPTY_LAST_WRITER = (): Record<MaterialField, 'person' | 'agent'> => ({ title: 'agent', need: 'agent', doneWhen: 'agent', carrier: 'agent', outward: 'agent', links: 'agent' });
+const EMPTY_LAST_WRITER = (): Record<MaterialField, 'person' | 'agent'> => ({ title: 'agent', need: 'agent', doneWhen: 'agent', carrier: 'agent', outward: 'agent', links: 'agent', act: 'agent' });
 
 export function toFoldRecords(entries: UnionEntry[]): FoldRecord[] {
   const byKey = new Map<string, FoldRecord>();
@@ -991,7 +1001,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   const f: CardFold = {
     cardId, conversationKey: cardConversationKey(cardId), created: false, createdBy: null, createdAt: null,
     title: '', need: '', doneWhen: [], carrier: 'agent', outward: true, links: [], recommendation: null, due: null, projectKey: null, source: null,
-    whyYou: null, covers: [], mirror: null, brief: null,
+    whyYou: null, covers: [], mirror: null, brief: null, act: null,
     waitingOn: 'agent', materialHash: '', lastWriter: EMPTY_LAST_WRITER(), carrierTrail: [], questions: [], openQuestion: null,
     evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], personActed: false, agentWithdrawals: [], agentWithdrawal: null, closeout: null, redacted: null,
     approvalRequired: true, approvalValid: false, approvedBy: null, withdrawn: false, currentClaim: null, needsConfirm: false, done: false, doneByAgentOwnEvidence: false,
@@ -1070,6 +1080,8 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           if (v[k] === undefined) continue;
           // A locked `need` never moves, whichever machine's record says so (the route refuses; the fold is the authority).
           if (k === 'need' && f.needLockedToRequest) continue;
+          // Nor is `act` ever lowered: two machines that write at once must not turn a sensitive card back into an everyday one.
+          if (k === 'act' && ownerActLevel(v.act as OwnerAct) < ownerActLevel(f.act)) continue;
           const cur = (f as unknown as Record<string, unknown>)[k];
           if (sameValue(cur, v[k])) continue;
           // The mirror is a fence and never moves backwards (needs-you-owner-source-adapters §6): an edit carrying an
@@ -1542,7 +1554,7 @@ export function partitionRecords(records: FoldRecord[]): { byCard: Map<string, F
 export function redactedView(f: CardFold, name: string): Partial<CardFold> & { removedBy: string } {
   return {
     cardId: f.cardId, conversationKey: f.conversationKey, redacted: f.redacted, removedBy: name,
-    title: `removed by ${name}`, need: '', doneWhen: [], links: [], recommendation: null, whyYou: null, covers: [], mirror: null, brief: null, questions: [], openQuestion: null, evidence: [], claims: [], refs: [],
+    title: `removed by ${name}`, need: '', doneWhen: [], links: [], recommendation: null, whyYou: null, covers: [], mirror: null, brief: null, act: null, questions: [], openQuestion: null, evidence: [], claims: [], refs: [],
   };
 }
 

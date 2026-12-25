@@ -40,6 +40,24 @@ function fold(entries: UnionEntry[]) {
   return foldCard(ID, byCard.get(ID) ?? [], policies);
 }
 
+describe('the act of a card', () => {
+  it('two machines that raise it at once agree on the higher one, whichever record sorts last', () => {
+    for (const [first, second] of [['secret', 'merge'], ['merge', 'secret']]) {
+      const made = rec('created', { by: AGENT, ...baseCard, act: 'work' });
+      const at = (made.data.hlc as HlcTimestamp).physical;
+      const a = rec('edited', { by: AGENT, act: first }, { at: at + 1000, node: 'm_a' });
+      const b = rec('edited', { by: AGENT, act: second }, { at: at + 1000, node: 'm_b' });
+      expect(fold([made, a, b]).act).toBe('secret');
+      expect(fold([b, a, made]).act).toBe('secret');
+    }
+  });
+  it('a card that named none stays without an everyday one, whatever another machine writes', () => {
+    const made = rec('created', { by: AGENT, ...baseCard });
+    expect(fold([made, rec('edited', { by: AGENT, act: 'work' }, { node: 'm_b' })]).act).toBeNull();
+    expect(fold([made, rec('edited', { by: AGENT, act: 'secret' }, { node: 'm_b' })]).act).toBe('secret');
+  });
+});
+
 describe('registration + gate', () => {
   it('registers the work-card-record kind on the workBoard store', () => {
     expect(WORK_CARD_KIND_REGISTRATION.kind).toBe('work-card-record');

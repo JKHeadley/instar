@@ -14,6 +14,7 @@
  * of one call is atomic per card without an explicit lock (the spec's "per-card lock").
  */
 
+import { isOwnerAct, ownerActLevel, OWNER_ACTS, type OwnerAct } from './ownerActionLevels.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
@@ -131,7 +132,7 @@ export type WorkPrincipal =
 /** Compile-time guard (level1 reader release): the person arm of WorkPrincipal must prove with exactly 'pin' | 'presence'.
  *  Any widening (an inline arm, a `By`/`ByProof` arm, an Extract of By, or a new alias) makes the type `false`, so this line fails tsc. */
 type ExactlyEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence'> = true;
+export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence' | 'telegram'> = true;
 
 export interface Refusal { ok: false; status: number; error: string; detail?: Record<string, unknown> }
 export type Result<T> = ({ ok: true } & T) | Refusal;
@@ -219,8 +220,8 @@ export function lineIdFor(recordId: string): string {
 
 export function newCardId(): string { return `wc_${randomBytes(8).toString('hex')}`; }
 
-const CREATE_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'whyYou', 'covers', 'mirror', 'brief', 'refs', ...GATE_ONLY_FIELDS] as const;
-const EDIT_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'whyYou', 'covers', 'mirror', 'brief', 'refs'] as const;
+const CREATE_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'whyYou', 'covers', 'mirror', 'brief', 'refs', 'act', ...GATE_ONLY_FIELDS] as const;
+const EDIT_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'whyYou', 'covers', 'mirror', 'brief', 'refs', 'act'] as const;
 
 /** An agent-work card (agent-work-cards-default §1) as the WRITE sees it: agent-carried, inward, no recommendation, no owner-confirms item. */
 export function isAgentWorkInput(fields: Record<string, unknown>): boolean {
@@ -580,6 +581,10 @@ export class WorkBoardService {
     return owner ? { personKey: owner } : v;
   }
 
+  private actRefusal(act: unknown): Refusal | null {
+    return isOwnerAct(act) ? null : refuse(400, 'unknown-act', { allowed: OWNER_ACTS, message: 'Say what the card asks the owner to allow with one of these words, or leave it out: then the card needs the app.' });
+  }
+
   /** `isOwner` is stamped here from the resolved principal, never from a body (agent-work-cards-default §3 "Gate-only fields"). */
   private byOf(p: WorkPrincipal): By {
     return p.kind === 'person' ? { kind: 'person', personKey: p.personKey, proof: p.proof, isOwner: p.isOwner } : { kind: 'agent' };
@@ -769,6 +774,7 @@ export class WorkBoardService {
     if (input.seenPolicy !== undefined || input.bound !== undefined || input.voids !== undefined) return refuse(400, 'server-only-field', { field: input.seenPolicy !== undefined ? 'seenPolicy' : input.bound !== undefined ? 'bound' : 'voids' });
     const fields: Record<string, unknown> = {};
     for (const k of CREATE_FIELDS) if (input[k] !== undefined) fields[k] = input[k];
+    if (fields.act !== undefined) { const a = this.actRefusal(fields.act); if (a) return a; }
     const own = this.ownershipRefusal(p, fields, null); if (own) return own;
     const gateOnly = this.gateOnlyRefusal(p, fields); if (gateOnly) return gateOnly;
     if (fields.carrier !== undefined) fields.carrier = this.resolveOwnerAlias(fields.carrier);
@@ -962,6 +968,11 @@ export class WorkBoardService {
     // The owner approved "do what I asked", whole: `need` on such a card is immutable (agent-work-cards-default §1).
     if (changed.need !== undefined && card.needLockedToRequest) return refuse(409, 'need-locked-to-request', { message: 'This card\'s need is the owner\'s own request, word for word, and cannot be changed. Refine the title, the done items or the links; different work is its own card.' });
     if (Array.isArray(changed.refs) && (changed.refs as unknown[]).length > MAX_REFS) return refuse(400, 'too-many-refs', { limit: MAX_REFS });
+    if (changed.act !== undefined) {
+      const a = this.actRefusal(changed.act); if (a) return a;
+      // A card that named no act counts as sensitive, so naming an everyday one afterwards would lower it.
+      if (ownerActLevel(changed.act as OwnerAct) < ownerActLevel(card.act)) return refuse(409, 'act-not-lowered', { message: 'The kind of act on a card can be raised, never lowered, and a card that named none counts as sensitive. Name it when you write the card; different work is its own card.' });
+    }
     const names = Object.keys(changed);
     if (!names.length) return { ok: true, recordId: '', changed: [] };
     const material = names.filter((n) => (MATERIAL_FIELDS as ReadonlyArray<string>).includes(n));
