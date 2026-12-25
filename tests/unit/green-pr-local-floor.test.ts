@@ -763,6 +763,54 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(stored.episodes[100]).toMatchObject({ lastOutcome: 'refused:needs-independent-review' }); // and survived the waiter's save
   }, 8000);
 
+  it('a hand-off that finds an attempt begun during its own reads answers only after that attempt has ended', async () => {
+    const prs = two();
+    const h = harness(prs);
+    const gates: Array<() => void> = [];
+    h.deps.listOpenPrs = () => new Promise((r) => { gates.push(() => r([...prs])); });
+    let releaseRun!: () => void;
+    const runDone = new Promise<void>((r) => { releaseRun = r; });
+    h.deps.runner.run = async (a) => { h.runCalls.push(a); await runDone; prs.shift(); return { outcome: 'merged', confirmedMerged: true }; };
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: both }).lv);
+    const round = w.tick();
+    await vi.waitFor(() => expect(gates).toHaveLength(1)); // the first list is the round's
+    let answered = false;
+    const handoff = w.tick({ handoff: { pr: 100, head: 'sha100' } }).then((r) => { answered = true; return r; });
+    await vi.waitFor(() => expect(gates).toHaveLength(2)); // both passed the busy check
+    gates[0]();
+    await vi.waitFor(() => expect(h.runCalls.map((c) => c.pr)).toEqual([100])); // the round lands 100
+    gates[1]();
+    await vi.waitFor(() => expect(h.audits.some((a) => a.event === 'skipped:busy-in-act' && a.pr === 100)).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(answered).toBe(false); // the landing still runs: the caller keeps its hold
+    releaseRun();
+    expect(await round).toMatchObject({ acted: true });
+    await vi.waitFor(() => expect(gates).toHaveLength(3)); // it reads again, behind the landing
+    gates[2]();
+    expect(await handoff).toEqual({ acted: true, reason: 'merged' }); // landed, so the caller reads main again
+    expect(h.runCalls).toHaveLength(1); // landed once
+  });
+
+  it.each([['the same head', 'sha100', { acted: true, reason: 'merged' }], ['another head', 'other', { acted: false }]] as const)(
+    'a hand-off that waited for the round landing its change answers for %s', async (_name, head, expected) => {
+      const prs = two();
+      const h = harness(prs);
+      let releaseRun!: () => void;
+      const runDone = new Promise<void>((r) => { releaseRun = r; });
+      h.deps.runner.run = async (a) => { h.runCalls.push(a); await runDone; prs.shift(); return { outcome: 'merged', confirmedMerged: true }; };
+      const w = new GreenPrAutoMerger(h.deps, cfg);
+      w.attachLocalVerify(hook({ records: both }).lv);
+      const round = w.tick();
+      await vi.waitFor(() => expect(h.runCalls.map((c) => c.pr)).toEqual([100]));
+      const handoff = w.tick({ handoff: { pr: 100, head } });
+      await vi.waitFor(() => expect(h.audits.some((a) => a.event === 'handoff-waited-in-flight')).toBe(true));
+      releaseRun();
+      await round;
+      expect(await handoff).toMatchObject(expected);
+      expect(h.runCalls).toHaveLength(1);
+    });
+
   it.each(['refused:approval-required', 'refused:constitution-counterpart'] as const)('returns %s without retrying', async (outcome) => {
     const h = harness(two());
     h.deps.runner.run = async (a) => { h.runCalls.push(a); return { outcome, confirmedMerged: false }; };

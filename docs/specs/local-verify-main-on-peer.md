@@ -106,6 +106,6 @@ With this policy active, a second change can start on the Studio only through ex
 - **Landing.** A finished green of the second lane waits while an ordinary change runs, is being handed out, or while any other green that has not landed is less than 20 minutes old, counted from its run or its hand-off, whichever ended last (two rounds of the merge watcher, which may land it without telling the verifier). It is offered in the gap, and the hand-off's hold keeps the next run behind it, so that run tests both. The hand-off reads the real file lists again and allows one untested combination on main at a time, as before; otherwise the change is tested again.
 - **The merge watcher's own round** compares no base, so such a green is no passing record for it outside its hand-off. After a restart the round's request puts the green back to waiting.
 - **Red main.** While main is not healthy no second-lane run starts and no green counts as one: a repair lands exactly as it does without the field.
-- **Field removed.** A green that already waits keeps waiting for the gap and then lands.
+- **Field removed.** No new change is given to the second machine. A run it already has finishes, and its green waits for the gap and then lands, also when the field is removed during the run. The preferred peer goes on beside it. A restart forgets which run it was; its green then lands at once.
 
 Not covered: a hand-off that GitHub answers only after the hold's time limit can still land during a run, as any hand-off can today.

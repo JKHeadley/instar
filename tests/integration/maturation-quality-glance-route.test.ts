@@ -23,7 +23,9 @@ const bad = { id: 'misses', source: 'feature-summary' as const, sourceRef: 'two.
 
 describe('GET /maturation/board?part=quality', () => {
   it('returns every measured item from the real owner, worst first, with honest baseline proof', async () => {
-    const realNow = Date.now(); let time = realNow - 6 * 3600000;
+    // The route leaves out points later than the real clock. macOS can set that clock back a little (80 ms on
+    // 25 Dec 2026), so the newest point is a minute old here and never lies in the future.
+    const realNow = Date.now() - 60_000; let time = realNow - 6 * 3600000;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-glance-')); roots.push(root);
     const ledger = new BlockerLifecycleLedger({ dbPath: path.join(root, 'metrics.db'), now: () => time });
     const tracker = Object.assign(new EventEmitter(), { getAll: () => [], getBlockerEpisodeDropBuckets: () => ({}) }) as never;
