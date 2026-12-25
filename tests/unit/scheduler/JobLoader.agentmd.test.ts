@@ -59,6 +59,34 @@ describe('JobLoader · agentmd (Phase 1a)', () => {
       expect(jobs[0].execute.type).toBe('agentmd');
     });
 
+    it('does not warn for an origin:instar job even when its slug is new', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const a = setup({
+        manifests: { 'new-shipped-job': mkManifest({ slug: 'new-shipped-job' }) },
+        instarMd: { 'new-shipped-job': mkAgentMd({
+          frontmatter: { name: 'New shipped job', description: 'A package default.' },
+          body: 'body',
+        }) },
+      });
+      expect(loadJobs(a.jobsFile)).toHaveLength(1);
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('Grounding audit'));
+      warnSpy.mockRestore();
+    });
+
+    it('still warns for a user-origin job using a built-in slug', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const a = setup({
+        manifests: { 'health-check': mkManifest({ slug: 'health-check', origin: 'user' }) },
+        userMd: { 'health-check': mkAgentMd({
+          frontmatter: { name: 'My health check', description: 'A user job.' },
+          body: 'body',
+        }) },
+      });
+      expect(loadJobs(a.jobsFile)).toHaveLength(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Grounding audit: 1 enabled job(s)'));
+      warnSpy.mockRestore();
+    });
+
     it('falls back to manifest slug when frontmatter omits name/description', () => {
       const a = setup({
         manifests: { foo: mkManifest({ slug: 'foo' }) },

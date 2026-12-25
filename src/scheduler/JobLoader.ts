@@ -669,7 +669,7 @@ function auditGrounding(jobs: JobDefinition[], emit: LoadEmit = LOUD_EMIT): void
 
   for (const job of jobs) {
     if (!job.enabled) continue;
-    if (GROUNDING_EXEMPT_SLUGS.has(job.slug)) continue;
+    if (job.origin === 'instar' || (job.origin === undefined && GROUNDING_EXEMPT_SLUGS.has(job.slug))) continue;
     if (!job.grounding) {
       ungrounded.push(job.slug);
     }
