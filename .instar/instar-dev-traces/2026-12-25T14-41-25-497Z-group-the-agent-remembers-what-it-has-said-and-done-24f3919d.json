@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-the-agent-remembers-what-it-has-said-and-done",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T14:41:25.497Z",
+  "artifactPath": "upgrades/side-effects/group-the-agent-remembers-what-it-has-said-and-done.md",
+  "artifactSha256": "44f1ea69d831107e361c5fa13e911c84240d7e395d9f51da445e063010a7fa48",
+  "coveredFiles": [
+    "src/core/SelfHealGate.ts",
+    "src/memory/EpisodicMemory.ts",
+    "src/monitoring/QuotaManager.ts",
+    "src/monitoring/SessionActivitySentinel.ts",
+    "tests/unit/SelfHealGate.test.ts",
+    "tests/unit/SessionActivitySentinel-entity-extraction.test.ts",
+    "tests/unit/quota-manager.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three existing parts keep or settle one mark correctly; no authority, timer or route is added, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/the-agent-remembers-what-it-has-said-and-done.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-agent-remembers-what-it-has-said-and-done.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba49f83fdebb68aa8dd1c2c0bd6eee5193ca6dc10cf2a07ed2beab7a45f88408",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T14:41:25.997Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

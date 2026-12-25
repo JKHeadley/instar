@@ -56,6 +56,9 @@ export interface ActivityDigest {
   boundarySignal: BoundarySignal;
 }
 
+export type DigestWindow = Pick<ActivityDigest,
+  'sessionName' | 'startedAt' | 'endedAt' | 'telegramTopicId' | 'boundarySignal'>;
+
 export interface SessionSynthesis {
   sessionId: string;
   sessionName: string;
@@ -489,7 +492,7 @@ export class EpisodicMemory {
    * Save raw activity content when LLM digestion fails.
    * Stored for retry by the sentinel.
    */
-  savePending(sessionId: string, content: string): string {
+  savePending(sessionId: string, content: string, window?: DigestWindow): string {
     const id = crypto.randomUUID();
     const sessionPending = path.join(this.pendingDir, sessionId);
     if (!fs.existsSync(sessionPending)) {
@@ -502,6 +505,7 @@ export class EpisodicMemory {
         id,
         sessionId,
         content,
+        window,
         createdAt: new Date().toISOString(),
         retryCount: 0,
       }, null, 2)
@@ -513,7 +517,7 @@ export class EpisodicMemory {
   /**
    * Get all pending items for a session.
    */
-  getPending(sessionId: string): Array<{ id: string; sessionId: string; content: string; createdAt: string; retryCount: number }> {
+  getPending(sessionId: string): Array<{ id: string; sessionId: string; content: string; window?: DigestWindow; createdAt: string; retryCount: number }> {
     const sessionPending = path.join(this.pendingDir, sessionId);
     if (!fs.existsSync(sessionPending)) return [];
 

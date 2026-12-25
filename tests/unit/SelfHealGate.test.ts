@@ -91,6 +91,32 @@ describe('SelfHealGate', () => {
     expect(await new SelfHealGate(spec(() => ({ outcome: 'not-healed', evidence: 'verification-failed' })), d2.value).attempt({ severity: 'recoverable', healthy: true })).toMatchObject({ outcome: 'healed', reason: 'restart-verified' });
   });
 
+  it.each(['memory', 'sqlite'] as const)('settles a verified restart of an exhausted episode once, without a store failure notice (%s)', async (kind) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'self-heal-exhausted-')); dirs.push(dir);
+    const store = kind === 'memory' ? new InMemorySelfHealEpisodeStore() : new SqliteSelfHealEpisodeStore(path.join(dir, 'heal.db'));
+    let clock = 1_000_000; const notify = vi.fn(); const audit = vi.fn();
+    const remediation = vi.fn(() => ({ outcome: 'pending-restart', evidence: 'repaired' } as const));
+    const boot = (bootId: string) => new SelfHealGate(spec(remediation), {
+      ...deps(undefined, { episodeStore: store, notify, audit, now: () => clock, requestRestart: () => true }).value, bootId,
+    });
+    const healthy: Ctx = { severity: 'recoverable', healthy: true };
+    await boot('boot-1').attempt({ severity: 'recoverable' });
+    clock += 60_000; // the restart took longer than the episode's wall clock
+    expect(await boot('boot-2').attempt(healthy)).toMatchObject({ outcome: 'exhausted', reason: 'wall-clock' });
+    expect(notify).toHaveBeenCalledTimes(1);
+    // Still broken: the restart stays open.
+    expect(await boot('boot-3').attempt({ severity: 'recoverable', healthy: false })).toMatchObject({ outcome: 'attempted', reason: 'restart-verification-not-healthy' });
+    expect(boot('boot-3').needsRestartVerification(healthy)).toBe(true);
+    // Healthy: settled once, the episode stays exhausted and nobody is told a second time.
+    expect(await boot('boot-4').attempt(healthy)).toMatchObject({ outcome: 'healed', reason: 'restart-verified' });
+    expect(boot('boot-5').needsRestartVerification(healthy)).toBe(false);
+    expect(store.load('test-heal:same-break')).toMatchObject({ status: 'exhausted', restart: null });
+    expect(await boot('boot-5').attempt({ severity: 'recoverable' })).toMatchObject({ outcome: 'exhausted', reason: 'terminal' });
+    expect(remediation).toHaveBeenCalledTimes(1); expect(notify).toHaveBeenCalledTimes(1);
+    expect(audit.mock.calls.filter(([e]) => e.event === 'state-failure')).toEqual([]);
+    if (store instanceof SqliteSelfHealEpisodeStore) store.close();
+  });
+
   it('persists CAS revisions across two SQLite store instances', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'self-heal-store-')); dirs.push(dir); const db = path.join(dir, 'episodes.db');
     const a = new SqliteSelfHealEpisodeStore(db); const b = new SqliteSelfHealEpisodeStore(db);
