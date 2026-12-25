@@ -22,6 +22,9 @@ describe('conversation refs and the hash', () => {
     expect(m.parseConversationRef('slack:-42')).toEqual({ kind: 'slack', id: '-42' });
     for (const bad of ['app:not-a-uuid', 'telegram:0', 'telegram:abc', 'slack:x', 'mail:1', '', null]) expect(m.parseConversationRef(bad)).toBeNull();
     expect(m.refFromQuery(`c=${encodeURIComponent(`app:${UUID}`)}`)).toEqual({ kind: 'app', id: UUID });
+    // A reference that is there but not whole is told apart from no reference at all.
+    for (const bad of [`app:${UUID.slice(0, 30)}`, `app:${UUID}.`, 'telegram:12345)', 'app:', '']) expect(m.damagedConversationLink(`c=${encodeURIComponent(bad)}`), bad).toBe(true);
+    for (const fine of ['', 'm=1', `c=${encodeURIComponent(`app:${UUID}`)}`, 'c=telegram%3A12345&m=7']) expect(m.damagedConversationLink(fine), fine).toBe(false);
     expect(m.hashFor({ kind: 'telegram', id: '7' })).toBe('#/work/chats?c=telegram%3A7');
   });
 });

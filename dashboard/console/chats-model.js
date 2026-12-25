@@ -25,6 +25,10 @@ export function refString(ref) { return ref ? `${ref.kind}:${ref.id}` : ''; }
 export function refFromQuery(query) {
   try { return parseConversationRef(new URLSearchParams(String(query || '').replace(/^\?/, '')).get('c')); } catch { return null; }
 }
+/** True when a link names a conversation but the reference is not a whole one (cut off, or with a character too many). */
+export function damagedConversationLink(query) {
+  return new URLSearchParams(String(query || '').replace(/^\?/, '')).has('c') && !refFromQuery(query);
+}
 /** Opaque stored message/event identity, bounded by the card-source schema, never a URL. */
 export function messageTarget(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;

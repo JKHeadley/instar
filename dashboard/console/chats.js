@@ -18,7 +18,7 @@ import {
   createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
-  UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
+  UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, damagedConversationLink, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
   bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
   UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
@@ -446,8 +446,11 @@ class ChatsPage {
     const forget = el('button', { class: 'btn-quiet chat-forget', type: 'button', text: 'Forget this browser' });
     forget.addEventListener('click', () => this.forgetBrowser());
     this.viewEl = el('div', { class: 'chat-view' }, el('p', { class: 'chat-pick', text: 'Pick a conversation.' }));
+    // A damaged link opens no conversation; without this line the plain list says nothing about it.
+    this.linkNoteEl = el('p', { class: 'card-note chat-link-note', role: 'alert', hidden: true, text: 'This conversation link is incomplete or damaged, so no conversation was opened. Look for it in the list, or ask whoever sent the link for a new one.' });
     this.pageEl = el('div', { class: 'chats-page' },
       el('div', { class: 'chat-list' },
+        this.linkNoteEl,
         this.needCard(),
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
@@ -790,6 +793,7 @@ class ChatsPage {
     const ref = refFromQuery(query);
     const cur = this.view ? refString(this.view.ref) : '';
     const target = messageFromQuery(query);
+    this.linkNoteEl.hidden = !damagedConversationLink(query);
     if (ref && refString(ref) === cur) {
       if (this.view.sourceTarget !== target) {
         this.view.sourceTarget = target;
