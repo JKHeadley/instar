@@ -17,6 +17,9 @@ import os from 'node:os';
 import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { JournalSyncApplier, type ApplyBatchStream } from '../../src/core/JournalSyncApplier.js';
 import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamReader.js';
+import { ReplicatedStoreReader } from '../../src/core/ReplicatedStoreReader.js';
+import { ConflictStore } from '../../src/core/ConflictStore.js';
+import { DroppedOriginRegistry } from '../../src/core/RollbackUnmerge.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import {
   LEARNING_KIND_REGISTRATION,
@@ -271,6 +274,28 @@ describe('ReplicatedPeerStreamReader', () => {
       for (let i = 0; i < 5; i++) r.loadOriginRecords(LEARNING_STORE_KEY, key);
       r.loadAllOriginRecords(LEARNING_STORE_KEY);
       expect(c.reads()).toBe(0);
+    });
+
+    it('a full read through the union lists the stream folders once, not once per record', () => {
+      for (let i = 0; i < 50; i++) write(`LRN-${100 + i}`, 1000 + i, i + 1);
+      let listings = 0;
+      const io = { ...fs } as unknown as JournalFs;
+      io.readdirSync = ((...args: Parameters<typeof fs.readdirSync>) => { listings++; return fs.readdirSync(...args); }) as JournalFs['readdirSync'];
+      const r = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg(), selfMachineId: SELF, fsImpl: io, autoRebuild: false });
+      r.loadAllOriginRecords(LEARNING_STORE_KEY);
+      const oneLoad = listings;
+      expect(oneLoad).toBeGreaterThan(0);
+      const union = new ReplicatedStoreReader({
+        registry: reg(), stores: { [LEARNING_STORE_KEY]: { enabled: true } }, tierOf: () => 'high',
+        loadOriginRecords: (store, key) => r.loadOriginRecords(store, key),
+        loadAllOriginRecords: (store) => r.loadAllOriginRecords(store),
+        listRecordKeys: (store) => r.listRecordKeys(store),
+        droppedOrigins: new DroppedOriginRegistry({ stateDir: dir }),
+        conflictStore: new ConflictStore({ stateDir: dir, now: () => new Date() }),
+      });
+      listings = 0;
+      expect(union.readAll(LEARNING_STORE_KEY).size).toBe(50);
+      expect(listings).toBe(oneLoad);
     });
 
     it('a write is seen by the very next read', () => {

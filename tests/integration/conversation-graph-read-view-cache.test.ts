@@ -6,6 +6,9 @@ import {canonicalHash} from '../../src/core/GraphWitnessTypes.js';
 import {ConversationGraphHeaderCustody} from '../../src/server/ConversationGraphHeaderCustody.js';
 import {ConversationGraphRuntimeReadSource} from '../../src/server/ConversationGraphReadSource.js';
 import {ConversationGraphReadModel} from '../../src/core/conversationGraphRead.js';
+import {CONVERSATION_GRAPH_STORE} from '../../src/core/ConversationGraphReplication.js';
+import type {ReplicatedStoreReader} from '../../src/core/ReplicatedStoreReader.js';
+import type {ReplicatedPeerStreamReader} from '../../src/core/ReplicatedPeerStreamReader.js';
 import {setupGraphRuntimeFixture as setup} from '../helpers/conversation-graph-runtime.js';
 
 vi.setConfig({testTimeout:120_000});
@@ -58,6 +61,22 @@ describe('conversation graph read view cache',()=>{
   expect(()=>runtime.retainedProjection()).toThrow();
   expect(()=>runtime.readView()).toThrow();
   union.mockRestore();
+ });
+
+ it('a full read asks the shared streams once and equals the reads record by record',async()=>{
+  const {f,runtime,peer}=await setup();
+  expect(await runtime.refreshReadiness()).toBe(true);expect(await peer.refreshReadiness()).toBe(true);
+  for(const id of ['read-once-a','read-once-b']){const r=f.record(id);expect((await runtime.withSourceMutation(token=>runtime.submitPrepared({coreType:r.coreType,idempotencyKey:r.packet.idempotencyKey,
+   requestHash:canonicalHash(id),core:r.core,authorizationProof:r.authorizationProof,plaintextSource:Buffer.from('once '+id)},token))).state).toBe('committed');}
+  await settle();
+  const {reader,options:{peerStreams}}=runtime as unknown as {reader:ReplicatedStoreReader;options:{peerStreams:ReplicatedPeerStreamReader}};
+  const whole=vi.spyOn(peerStreams,'loadAllOriginRecords'),single=vi.spyOn(peerStreams,'loadOriginRecords');
+  const all=reader.readAll(CONVERSATION_GRAPH_STORE);
+  expect(all.size).toBe(2);
+  expect(whole).toHaveBeenCalledTimes(1);
+  expect(single).not.toHaveBeenCalled();
+  for(const [key,union] of all)expect(reader.read(CONVERSATION_GRAPH_STORE,key)).toEqual(union);
+  whole.mockRestore();single.mockRestore();
  });
 
  it('serves page reads from the shared view and verifies each event once per view',async()=>{

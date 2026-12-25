@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-shared-list-in-one-go",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T19:23:04.628Z",
+  "artifactPath": "upgrades/side-effects/group-shared-list-in-one-go.md",
+  "artifactSha256": "2cce3a09b3b9ac2eb0df257ba367cc5e1257002b9624e5b8c43ad31d535ceff6",
+  "coveredFiles": [
+    "src/core/ReplicatedStoreReader.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "tests/integration/conversation-graph-read-view-cache.test.ts",
+    "tests/unit/ReplicatedPeerStreamReader.test.ts",
+    "tests/unit/ReplicatedStoreReader.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/shared-list-in-one-go.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shared-list-in-one-go.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "658cc4d31d9de76fe3388a00f244abf506d09f8ff2a0375bdf8aa9fc72f7e628",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T19:23:04.996Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

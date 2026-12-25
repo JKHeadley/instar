@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T19:23:24.341Z",
+  "slug": "group-shared-list-in-one-go",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ReplicatedStoreReader.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "658cc4d31d9de76fe3388a00f244abf506d09f8ff2a0375bdf8aa9fc72f7e628",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T19-23-04-628Z-group-shared-list-in-one-go-c93b179b.json",
+      "hash": "0db44dbf084242e7e95374e9e6ff738fd34f1771",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shared-list-in-one-go.md",
+      "hash": "c0993689a1c59ae5ae87ea8309ade68077688e9c",
+      "stagedHash": "c0993689a1c59ae5ae87ea8309ade68077688e9c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 122
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ReplicatedStoreReader.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "31cbb625c353c3c6b60557717b58cc20390d7c1d",
+        "stagedBlob": "e8faecbfd6a5bc0226b9eb5b0a67b1f641c73b27"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "9d192a5c5b6dfa557586c2861aa2c2ac2f2808c6",
+        "stagedBlob": "f1b8a949266fe92aa6a2dc0691be826532cc55d3"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "e677450a3e2abe36b0d68630429e681871dfc651",
+        "stagedBlob": "c6a0e915779bdebac0a6a09dc62c07358052bdaf"
+      }
+    ]
+  }
+}

@@ -55,6 +55,8 @@ export interface ReplicatedStoreReaderSeams {
    * origin (so the union is a strict no-op = that one record).
    */
   loadOriginRecords: (store: string, recordKey: string) => OriginRecord[];
+  /** Optional whole-store load used by callers that already need every record. */
+  loadAllOriginRecords?: (store: string) => Map<string, OriginRecord[]>;
   /** Enumerate every recordKey the store currently holds across all origins (for
    *  readAll). The real wiring scans the own + replica streams. */
   listRecordKeys: (store: string) => string[];
@@ -112,8 +114,11 @@ export class ReplicatedStoreReader {
     if (!this.isLive(store)) {
       return { recordKey, value: null, conflict: null, divergenceFlag: false };
     }
+    return this.readLoaded(store, recordKey, this.seams.loadOriginRecords(store, recordKey));
+  }
+
+  private readLoaded(store: string, recordKey: string, all: OriginRecord[]): UnionResult {
     const dropped = this.seams.droppedOrigins.droppedOrigins(store);
-    const all = this.seams.loadOriginRecords(store, recordKey);
     // §7.4 LIVE exclusion: drop any rolled-back origin from the participating set.
     const participating = dropped.size === 0 ? all : all.filter((r) => !dropped.has(r.origin));
     const result = readUnion(recordKey, participating, this.seams.tierOf(store));
@@ -139,8 +144,10 @@ export class ReplicatedStoreReader {
   readAll(store: string): Map<string, UnionResult> {
     const out = new Map<string, UnionResult>();
     if (!this.isLive(store)) return out;
-    for (const recordKey of this.seams.listRecordKeys(store)) {
-      out.set(recordKey, this.read(store, recordKey));
+    const loaded = this.seams.loadAllOriginRecords?.(store);
+    const recordKeys = loaded ? [...loaded.keys()] : this.seams.listRecordKeys(store);
+    for (const recordKey of recordKeys) {
+      out.set(recordKey, loaded ? this.readLoaded(store, recordKey, loaded.get(recordKey) ?? []) : this.read(store, recordKey));
     }
     return out;
   }
