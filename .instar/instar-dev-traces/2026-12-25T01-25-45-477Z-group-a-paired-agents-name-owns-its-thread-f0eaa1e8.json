@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-paired-agents-name-owns-its-thread",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:25:45.477Z",
+  "artifactPath": "upgrades/side-effects/group-a-paired-agents-name-owns-its-thread.md",
+  "artifactSha256": "c05d6806502c9376e020ad22ea92ea44358309a5cda9e62dda34f5682e7b4d5c",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/AgentTrustManager.ts",
+    "tests/integration/threadline-relay-send-paired-name.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One lookup in the trust list, asked where the nickname is asked today; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-paired-agents-name-owns-its-thread.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-paired-agents-name-owns-its-thread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9cd76788f3f3498976212d7a0b19aaac0206e572220088f4ebc2ebd6782f7c81",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:25:45.857Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

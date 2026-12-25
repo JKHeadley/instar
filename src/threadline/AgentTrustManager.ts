@@ -19,6 +19,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { ThreadlineNicknames } from './ThreadlineNicknames.js';
 import { UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { PairingPendingStore, type PendingPairingRecord } from './PairingPendingStore.js';
@@ -30,6 +31,8 @@ import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { peekPairingPolicyGuard } from './pairingPolicyGuard.js';
 
 // ── Types ────────────────────────────────────────────────────────────
+
+type NamedPeer = { fingerprint: string; entry: { nickname: string } };
 
 export type AgentTrustLevel = 'untrusted' | 'verified' | 'trusted' | 'autonomous';
 export type AgentTrustSource =
@@ -439,6 +442,22 @@ export class AgentTrustManager implements InviteTrust {
       }
     }
     return null;
+  }
+
+  /**
+   * The agent of this name whose pairing was verified on THIS machine, in the answer shape of
+   * ThreadlineNicknames.resolveByName. A pairing copied from another machine (`identity-verified`)
+   * and an unpaired profile do not count. A profile's name is written once, by the pairing flow or
+   * a local trust command, so a paired agent cannot rename itself into another's place later.
+   */
+  resolveVerifiedPeerByName(name: string): NamedPeer | { ambiguous: true; candidates: NamedPeer[] } | null {
+    const wanted = ThreadlineNicknames.canonicalizeName(name);
+    if (!wanted) return null;
+    const candidates = Object.values(this.profiles).flatMap(p =>
+      p.fingerprint && p.pairingState === 'mutual-verified' && p.source === 'mutual-verified'
+        && ThreadlineNicknames.canonicalizeName(p.agent) === wanted
+        ? [{ fingerprint: p.fingerprint, entry: { nickname: p.agent } }] : []);
+    return candidates.length > 1 ? { ambiguous: true, candidates } : candidates[0] ?? null;
   }
 
   /**
