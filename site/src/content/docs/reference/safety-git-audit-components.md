@@ -95,10 +95,6 @@ The coverage inventory calls PascalCase source files "classes." Some entries bel
 
 [UpdateGate](https://github.com/JKHeadley/instar/blob/main/src/core/UpdateGate.ts) decides whether the server can restart for an update. Only healthy sessions that are producing output block a restart, and they are never killed for one. The gate waits for as long as they exist and sends warnings at its configured thresholds.
 
-### CrashLoopPauser
-
-[CrashLoopPauser](https://github.com/JKHeadley/instar/blob/main/src/monitoring/CrashLoopPauser.ts) detects a job that keeps crashing and pauses it. That stops the wasted runs and the noise while the cause is investigated. Pausing does not give up on the job.
-
 ### CredentialRepointingLivetest
 
 [CredentialRepointingLivetest](https://github.com/JKHeadley/instar/blob/main/src/core/CredentialRepointingLivetest.ts) holds the orchestration and verdict logic for the live credential re-pointing test battery. That battery decides whether the feature moves from dry run to live. It exchanges real credentials between real accounts, so it never runs in merge CI or on its own. The operator runs it with the agent.

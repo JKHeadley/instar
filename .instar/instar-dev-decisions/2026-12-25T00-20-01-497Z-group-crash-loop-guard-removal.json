@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-25T00:20:01.497Z",
+  "slug": "group-crash-loop-guard-removal",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 348,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/ResumeQueueDrainer.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/monitoring/CrashLoopPauser.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 347
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67348d2cfb72373299959cc10660bd305e3ca4d90dec476ddc1f5aced2f4bd4e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change removes an action the server could take on its own and adds none."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removal of one guard that paused nothing in its recorded passes. It adds no code, route or stored data, no installed agent needs a migration, and one revert restores it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T00-19-29-828Z-group-crash-loop-guard-removal-1b6cd3f1.json",
+      "hash": "4a21acab384d7cc36dc3e282eddcd1bf47039abe",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-crash-loop-guard-removal.md",
+      "hash": "af4e53d536bc5edaf8ea25c4ff278bfef12eb4e1",
+      "stagedHash": "af4e53d536bc5edaf8ea25c4ff278bfef12eb4e1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 47
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 354
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 95
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 115
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 300
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 327
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 92
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 102
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 882
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 0,
+        "deleted": 80,
+        "baseBlob": "481a930df06ee8ba474a3b58be097fe0108c117a",
+        "stagedBlob": "6faf609453d3d529555e7228bb16c2df780f90ea"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 31,
+        "baseBlob": "52d1de0115807d7e51a7bf1944715125e02e42b3",
+        "stagedBlob": "addfd724df5798f983844b86c758494e0cdd605d"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "9e40a5cb848ce33f047a98c6bd1b0ab4ac3efc8c",
+        "stagedBlob": "bddf083d0e8e896c6cc5751449a225f2b422037b"
+      },
+      {
+        "path": "src/monitoring/CrashLoopPauser.ts",
+        "added": 0,
+        "deleted": 215,
+        "baseBlob": "cdcf967b9789523c83130ca23145524cf51e29a5",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/ResumeQueueDrainer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6f0d6db37af04cbc877ab8facf38a5542f5fa87f",
+        "stagedBlob": "99a7f597c5b0d3d37cbef21151b8d333f2588854"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 0,
+        "deleted": 19,
+        "baseBlob": "188a1796ba8060d6059ac6f5d1d6b02767acb8ce",
+        "stagedBlob": "d4fc773e9479df6c9a0e79e02ae01009de970178"
+      }
+    ]
+  }
+}

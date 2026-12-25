@@ -344,7 +344,7 @@ describe('the shipped registry (maturation review 2026-11-05)', async () => {
   if (!parsed.ok) throw new Error(parsed.reason);
   const byId = (id: string) => parsed.registry.entries.find(x => x.id === id)!;
 
-  for (const id of ['monitoring.crashLoopPauser', 'threadline.relayUnknownSenderTrust']) {
+  for (const id of ['threadline.relayUnknownSenderTrust']) {
     it(`${id}: every rung carries a graded-wrong quality bar (at most 5%, at least 5 graded)`, () => {
       for (const r of Object.values(byId(id).rungs)) {
         const m = r!.metrics.find(x => x.id === 'graded-wrong-rate');
