@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-linux-keyring-remembers-a-missing-key",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:24:39.352Z",
+  "artifactPath": "upgrades/side-effects/group-linux-keyring-remembers-a-missing-key.md",
+  "artifactSha256": "3e4802731f47f60a118b9712d63ca42092e59577df4d0fedc9bc4b1e1f8d29ff",
+  "coveredFiles": [
+    "src/core/SecretStore.ts",
+    "tests/unit/secret-store-linux-keyring-memo.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two lines let the Linux read report a missing key to a memory that exists; no new route, setting or loop, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/linux-keyring-remembers-a-missing-key.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-linux-keyring-remembers-a-missing-key.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b28d6013b5d5f367ec182959237caaca687e6de73ccdcb5357d4edef3a8126c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:24:39.544Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; an existing read is asked less often."
+  }
+}

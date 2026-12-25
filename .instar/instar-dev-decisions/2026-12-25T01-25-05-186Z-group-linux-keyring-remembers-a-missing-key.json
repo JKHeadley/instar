@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-25T01:25:05.186Z",
+  "slug": "group-linux-keyring-remembers-a-missing-key",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SecretStore.ts matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SecretStore.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b28d6013b5d5f367ec182959237caaca687e6de73ccdcb5357d4edef3a8126c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; an existing read is asked less often."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two lines let the Linux read report a missing key to a memory that exists; no new route, setting or loop, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-24-39-352Z-group-linux-keyring-remembers-a-missing-key-ae8e3854.json",
+      "hash": "4043117b88c12570b4422903ccca86e62020bd61",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-linux-keyring-remembers-a-missing-key.md",
+      "hash": "36dcefd4235a6942646df19bdc7b7d82da3174cd",
+      "stagedHash": "36dcefd4235a6942646df19bdc7b7d82da3174cd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SecretStore.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "53de7a9c480c67440ab96be0fd50fa07ef6459d9",
+        "stagedBlob": "373809ef83ee5e6483d7fe51ed9dfbda450379cc"
+      }
+    ]
+  }
+}
