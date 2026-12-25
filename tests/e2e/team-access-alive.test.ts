@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -44,14 +45,19 @@ async function boot() {
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {}, threadline: { ownerName: 'Ann' },
   } as unknown as InstarConfig;
-  const privacy = { on: false };
+  const privacy = { on: false, framework: 'claude-code' };
   const changed: string[] = [];
   const spawned: string[] = [];
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   sessionManager.spawnInteractiveSession = async (message: string) => { spawned.push(message); return 'app-session-1'; };
   sessionManager.injectMessage = () => true;
-  sessionManager.memoryPrivacyStatus = () => ({ enabled: privacy.on, sandboxReady: privacy.on, multiPerson: false, ownerUserId: null, blocker: null, fix: null });
+  sessionManager.config = privacy;
+  sessionManager.memoryPrivacyWiring = {
+    privacy: { get enabled() { return privacy.on; }, isMultiPerson: () => false, ownerUserId: () => null },
+    sandboxReady: () => true,
+  };
+  sessionManager.memoryPrivacyStatus = SessionManager.prototype.memoryPrivacyStatus;
   sessionManager.applyConversationChange = async (ref: string, change: () => unknown) => { changed.push(ref); return change(); };
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel });
@@ -140,6 +146,13 @@ describe('team access — production wiring', () => {
 
     expect((await mia('GET', '/mobile/device')).body.standing.tier).toBe('member');
     expect((await owner('GET', '/mobile/team/context')).body.record.restoreNeeded).toBe(false);
+    // The existing phone keeps its pairing, but needs a ready engine for team access.
+    privacy.framework = 'codex-cli';
+    const unavailable = await mia('GET', '/mobile/conversations');
+    expect(unavailable.status).toBe(403);
+    expect(unavailable.body.error).toBe('memory-privacy-required');
+    expect((await owner('GET', '/mobile/team/context')).status).toBe(200);
+    privacy.framework = 'claude-code';
     // She sees and talks only in what she was given.
     const list = await mia('GET', '/mobile/conversations');
     expect(list.status).toBe(200);

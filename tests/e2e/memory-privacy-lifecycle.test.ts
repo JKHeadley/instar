@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { wireMemoryPrivacy } from '../../src/users/wireMemoryPrivacy.js';
@@ -22,6 +23,7 @@ const person = (id: string, slackUserId: string, extra: Partial<UserProfile> = {
   ({ id, name: id, channels: [], permissions: [], preferences: {}, slackUserId, ...extra }) as UserProfile;
 
 describe('memory privacy (alive on the production wiring path)', () => {
+  let config: InstarConfig;
   let dir: string;
   let stateDir: string;
   let app: Parameters<typeof request>[0];
@@ -39,27 +41,27 @@ describe('memory privacy (alive on the production wiring path)', () => {
     fs.writeFileSync(path.join(stateDir, 'users.json'), JSON.stringify([
       person('pat', 'U1', { orgRole: 'owner' }), person('sam', 'U2'), person('newbie', 'U3'),
     ]));
-    const config = {
+    config = {
+      framework: 'claude-code',
       projectName: 'mp-e2e', projectDir: path.join(dir, 'agent'), stateDir, port: 0, authToken: agentToken,
       requestTimeoutMs: 10000, version: '0.0.0',
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [] },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
       messaging: [{ type: 'slack', config: { authorizedUserIds: ['U1', 'U2', 'U3'] } }], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
-    let status: unknown = null;
     const sessionManager = {
       listRunningSessions: () => running, getSession: () => null,
-      setMemoryPrivacy(w: { privacy: { isMultiPerson(): boolean; ownerUserId(): string | null; enabled: boolean }; sandboxReady(): boolean }) {
-        status = () => ({ enabled: w.privacy.enabled, multiPerson: w.privacy.isMultiPerson(), ownerUserId: w.privacy.ownerUserId(), sandboxReady: w.sandboxReady() });
-      },
+      config, memoryPrivacyWiring: undefined as unknown,
+      setMemoryPrivacy(w: unknown) { this.memoryPrivacyWiring = w; },
+      scopedSessionsReady: SessionManager.prototype.scopedSessionsReady,
       retireSessionsForAudienceChange: async () => [],
       retireSessionUnlessAudience: async () => undefined,
-      memoryPrivacyStatus: () => (status as () => unknown)(),
+      memoryPrivacyStatus: SessionManager.prototype.memoryPrivacyStatus,
       memoryAudienceKind: () => 'open',
     };
     wiring = wireMemoryPrivacy({
       projectDir: path.join(dir, 'agent'), stateDir, projectName: 'mp-e2e', instarRoot: path.join(dir, '.instar'),
-      framework: () => 'claude-code', memoryPrivacy: () => ({ enabled: true, privateGroups: [privateTelegramGroup] }),
+      framework: () => config.framework!, memoryPrivacy: () => ({ enabled: true, privateGroups: [privateTelegramGroup] }),
       messaging: () => config.messaging as never, sessionManager: sessionManager as never, probe: async () => true, slackBotUserId: () => 'B',
     });
     await wiring.ready;
@@ -71,6 +73,18 @@ describe('memory privacy (alive on the production wiring path)', () => {
     const res = await request(app).get('/memory-privacy').set('Authorization', `Bearer ${agentToken}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, multiPerson: true, ownerUserId: 'pat', sandboxReady: true });
+  });
+
+  it('keeps local and pool readiness aligned when the engine changes after a successful probe', async () => {
+    config.framework = 'codex-cli';
+    try {
+      const res = await request(app).get('/memory-privacy').set('Authorization', `Bearer ${agentToken}`).expect(200);
+      expect(res.body).toMatchObject({ enabled: true, sandboxReady: false, blocker: 'framework' });
+      expect(wiring.sandboxReady()).toBe(false);
+    } finally {
+      config.framework = 'claude-code';
+    }
+    expect(wiring.sandboxReady()).toBe(true);
   });
 
   it('a second Telegram reader puts a configured private group back inside the boundary', async () => {
