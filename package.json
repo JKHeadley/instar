@@ -1,6 +1,6 @@
 {
   "name": "instar",
-  "version": "1.3.2507",
+  "version": "1.3.2508",
   "description": "Coherence infrastructure for self-evolving AI agents — on the Claude Code or Codex subscription you already have.",
   "type": "module",
   "main": "dist/index.js",
