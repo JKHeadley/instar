@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-25T08:36:16.709Z",
+  "slug": "group-run-folders-go-together",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e9f578263166b48f77866c530390157f7b71997d6b038d32599903e280b80883",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A finished run removes the same folders at the same time; no new action is added and nothing repeats."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One function of the test runner removes the same folders at the same time, with the present way as fallback; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T08-35-51-177Z-group-run-folders-go-together-e56493e0.json",
+      "hash": "7caa7e384460a3eeea7a5c9f3abbfc87256833d0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-run-folders-go-together.md",
+      "hash": "00cd341e9f90281273dc7d191c5635447b786a64",
+      "stagedHash": "00cd341e9f90281273dc7d191c5635447b786a64"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 153
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 706
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 12,
+        "deleted": 8,
+        "baseBlob": "ba61b8d2a9daac483cac1c502cd642258afd4139",
+        "stagedBlob": "b20c661789364e596e822a614fbd89689dd7d957"
+      }
+    ]
+  }
+}

@@ -1085,6 +1085,48 @@ describe('runVerify — independent review of a flagged record (directive 2026-1
   });
 });
 
+describe('runVerify — the end of a run', () => {
+  it('removes the checkout and the temp folders at the same time, and git drops its entry last', async () => {
+    const f = fake({});
+    const removeTree = f.seams.fs.removeTree;
+    let going = 0; let most = 0; let checkoutGone = false; let goneAtGit: boolean | undefined;
+    f.seams.fs.removeTree = async (dir) => {
+      going += 1; most = Math.max(most, going);
+      await new Promise((r) => { setImmediate(r); });
+      await removeTree(dir);
+      if (dir === P.runDir) checkoutGone = true;
+      going -= 1;
+    };
+    const git = f.seams.git;
+    f.seams.git = (args, opts) => {
+      if (args.join(' ') === `worktree remove ${P.runDir}`) goneAtGit = checkoutGone;
+      return git(args, opts);
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(most).toBeGreaterThanOrEqual(3); // checkout, temp folders, reports
+    expect(going).toBe(0); // nothing is still being removed when the run returns
+    expect(goneAtGit).toBe(true);
+    expect(f.dirs.has(P.runDir)).toBe(false);
+  });
+
+  it('falls back to `git worktree remove` when the direct removal fails, and logs why', async () => {
+    const f = fake({});
+    const removeTree = f.seams.fs.removeTree;
+    let refused = false;
+    f.seams.fs.removeTree = async (dir) => {
+      if (dir === P.runDir && f.dirs.has(dir) && !refused) { refused = true; throw new Error('EBUSY'); }
+      await removeTree(dir);
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(refused).toBe(true);
+    expect(f.logs.filter((e) => e.event === 'cleanup-failed')).toEqual([{ event: 'cleanup-failed', detail: 'EBUSY' }]);
+    expect(f.gitCalls.filter((c) => c.args.join(' ') === `worktree remove ${P.runDir}`)).toHaveLength(1);
+    expect(f.dirs.has(P.runDir)).toBe(false);
+  });
+});
+
 describe('runVerify — single flight', () => {
   it('a foreign full suite before lane 1 re-queues without running a lane', async () => {
     const f = fake({ holders: [[777]] });
