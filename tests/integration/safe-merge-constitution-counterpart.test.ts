@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPT = path.resolve('scripts/safe-merge.mjs');
 const HEAD = 'a'.repeat(40);
@@ -46,7 +47,7 @@ case "$*" in
 esac
 `;
     fs.writeFileSync(path.join(dir, 'pr.json'), q({ state: 'open', merged_at: null, base: { ref: 'main' }, body }));
-    fs.writeFileSync(path.join(dir, 'gh'), script, { mode: 0o755 });
+    writeStandInScript(path.join(dir, 'gh'), script);
     const r = spawnSync(process.execPath, [SCRIPT, '2700', '--auto', '--squash', '--repo', 'JKHeadley/instar', '--deadline-ms', String(deadlineMs)], {
       encoding: 'utf-8',
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },

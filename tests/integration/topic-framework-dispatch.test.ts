@@ -19,6 +19,7 @@ import path from 'node:path';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 let tmpDir: string;
 let fakeTmuxLog: string;
@@ -28,14 +29,14 @@ let fakeCodex: string;
 let projectDir: string;
 
 function makeFakeBinary(p: string, name: string): void {
-  fs.writeFileSync(p, `#!/bin/sh\necho "${name} $@"\nexit 0\n`, { mode: 0o755 });
+  writeStandInScript(p, `#!/bin/sh\necho "${name} $@"\nexit 0\n`);
 }
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-framework-dispatch-'));
   fakeTmuxLog = path.join(tmpDir, 'tmux.log');
   fakeTmux = path.join(tmpDir, 'fake-tmux');
-  fs.writeFileSync(
+  writeStandInScript(
     fakeTmux,
     [
       '#!/bin/sh',
@@ -47,7 +48,6 @@ beforeEach(() => {
       'if [ "$1" = "has-session" ]; then exit 1; fi',
       'exit 0',
     ].join('\n'),
-    { mode: 0o755 },
   );
   fakeClaude = path.join(tmpDir, 'fake-claude');
   fakeCodex = path.join(tmpDir, 'fake-codex');
