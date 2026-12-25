@@ -702,6 +702,11 @@ function runElement(run, inCode) {
     if (href) wrap(el('a', { attrs: { href, rel: 'noopener noreferrer', target: '_blank' } }));
     else wrap(el('span', { cls: 'link-text' }));
   }
+  if (run.image) { // the document's own picture; its caption stays text, so comments keep their place
+    wrap(el('span', { cls: 'picture' }));
+    inner.appendChild(el('img', { attrs: { src: run.image, alt: '' }, on: { load: () => positionThreads() } }));
+    wrap(el('span', { cls: 'caption' }));
+  }
   if (marks.includes('strong')) wrap(el('strong'));
   if (marks.includes('em')) wrap(el('em'));
   if (marks.includes('del')) wrap(el('del'));

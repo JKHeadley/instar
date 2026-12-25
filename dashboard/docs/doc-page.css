@@ -184,6 +184,9 @@ code { font-family: var(--font-mono); font-size: 0.9em; background: var(--surfac
 pre code { background: none; padding: 0; }
 a { color: var(--accent); }
 .link-text { text-decoration: underline dotted; }
+.picture { display: block; margin: 0.4em 0; }
+.picture img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+.caption { display: block; margin-top: 0.4em; font-size: 0.9rem; color: var(--text-muted); }
 
 mark.hl { background: var(--hl); color: var(--hl-text); border-radius: 2px; cursor: pointer; }
 mark.hl.multi { box-shadow: inset 0 -2px 0 var(--hl-active); }

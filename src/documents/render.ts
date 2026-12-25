@@ -19,9 +19,9 @@ export type Mark = 'strong' | 'em' | 'code' | 'del' | 'link';
  * `cell` and `sep` exist only on a table row's runs: `cell` is the column the run belongs to and
  * `sep` marks the " | " joiner between columns. The joiner is part of the projection text (so
  * offsets and quotes stay exact) but the page lays the row out as real table cells and does not
- * show it.
+ * show it. `image` is a picture the document itself carries; the run's text is its caption.
  */
-export interface Run { text: string; marks?: Mark[]; href?: string; cell?: number; sep?: true }
+export interface Run { text: string; marks?: Mark[]; href?: string; image?: string; cell?: number; sep?: true }
 export interface Block {
   kind: 'heading' | 'paragraph' | 'code' | 'html' | 'item' | 'row' | 'text';
   level?: number;
@@ -35,16 +35,19 @@ export interface Block {
   runs: Run[];
 }
 
-interface RawRun { text: string; marks: Mark[]; href?: string; cell?: number; sep?: true }
+interface RawRun { text: string; marks: Mark[]; href?: string; image?: string; cell?: number; sep?: true }
 interface RawBlock { kind: Block['kind']; level?: number; ordered?: boolean; header?: boolean; align?: Block['align']; quote: number; runs: RawRun[] }
 
 const LEXER_OPTIONS_V1 = Object.freeze({ gfm: true, breaks: false, pedantic: false });
+
+/** A picture inside the document's own text. An address or a file path is never one: the page loads nothing from elsewhere (§3.6). */
+const OWN_PICTURE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 /** Inline runs, mirroring projection.ts `inlineText` exactly (same text, now with marks). */
 function inlineRuns(tokens: readonly Token[] | undefined, marks: Mark[], href?: string): RawRun[] {
   if (!tokens) return [];
   const out: RawRun[] = [];
-  const push = (text: string, m: Mark[] = marks, h: string | undefined = href): void => { if (text) out.push({ text, marks: m, ...(h ? { href: h } : {}) }); };
+  const push = (text: string, m: Mark[] = marks, h: string | undefined = href, image?: string): void => { if (text) out.push({ text, marks: m, ...(h ? { href: h } : {}), ...(image ? { image } : {}) }); };
   for (const t of tokens) {
     switch (t.type) {
       case 'text': {
@@ -55,7 +58,11 @@ function inlineRuns(tokens: readonly Token[] | undefined, marks: Mark[], href?: 
       case 'escape': case 'html': push((t as { text: string }).text); break;
       case 'codespan': push((t as { text: string }).text, [...marks, 'code']); break;
       case 'br': push(' '); break;
-      case 'image': push((t as Tokens.Image).text); break;
+      case 'image': {
+        const { text, href: src } = t as Tokens.Image;
+        push(text, marks, href, OWN_PICTURE.test(src) ? src : undefined);
+        break;
+      }
       case 'checkbox': break;
       case 'strong': out.push(...inlineRuns((t as Tokens.Strong).tokens, [...marks, 'strong'], href)); break;
       case 'em': out.push(...inlineRuns((t as Tokens.Em).tokens, [...marks, 'em'], href)); break;
@@ -134,7 +141,7 @@ function collapseRuns(runs: RawRun[]): RawRun[] {
     if (last && (last as RawRun & { _r?: number })._r === ch.r) last.text += ch.c;
     else merged.push({ ...runs[ch.r], text: ch.c, _r: ch.r } as RawRun & { _r: number });
   }
-  return merged.map(({ text, marks, href, cell, sep }) => ({ text, marks, ...(href ? { href } : {}), ...(cell !== undefined ? { cell } : {}), ...(sep ? { sep } : {}) }));
+  return merged.map(({ text, marks, href, image, cell, sep }) => ({ text, marks, ...(href ? { href } : {}), ...(image ? { image } : {}), ...(cell !== undefined ? { cell } : {}), ...(sep ? { sep } : {}) }));
 }
 
 /**
@@ -159,7 +166,7 @@ export function renderTree(markdown: string, projectionVersion: number = PROJECT
       kind: b.kind, start, end: offset, quote: b.quote || undefined,
       ...(b.level !== undefined ? { level: b.level } : {}), ...(b.ordered !== undefined ? { ordered: b.ordered } : {}), ...(b.header !== undefined ? { header: b.header } : {}),
       ...(b.align ? { align: b.align } : {}),
-      runs: runs.map((r) => ({ text: r.text, ...(r.marks.length ? { marks: r.marks } : {}), ...(r.href ? { href: r.href } : {}), ...(r.cell !== undefined ? { cell: r.cell } : {}), ...(r.sep ? { sep: r.sep } : {}) })),
+      runs: runs.map((r) => ({ text: r.text, ...(r.marks.length ? { marks: r.marks } : {}), ...(r.href ? { href: r.href } : {}), ...(r.image ? { image: r.image } : {}), ...(r.cell !== undefined ? { cell: r.cell } : {}), ...(r.sep ? { sep: r.sep } : {}) })),
     });
   }
   const joined = blocks.map((b) => b.runs.map((r) => r.text).join('')).join('\n');

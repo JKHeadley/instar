@@ -85,4 +85,28 @@ describe('render tree', () => {
       for (const r of b.runs) { expect(r.cell).toBeUndefined(); expect(r.sep).toBeUndefined(); }
     }
   });
+
+  describe('pictures', () => {
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    it('carries a picture that stands in the text itself, with its caption as the text', () => {
+      const md = `Before.\n\n![Merges  per day](${PNG})\n\nAfter.`;
+      const blocks = renderTree(md);
+      expect(blocks[1].runs).toEqual([{ text: 'Merges per day', image: PNG }]);
+      expect(blocks.map((b) => b.runs.map((r) => r.text).join('')).join('\n')).toBe(projectText(md).text);
+      expect(projectText(md).text).toBe('Before.\nMerges per day\nAfter.');
+    });
+
+    it('keeps the link around a picture and its table column', () => {
+      expect(renderTree(`[![A chart](${PNG})](https://x.y)`)[0].runs).toEqual([{ text: 'A chart', marks: ['link'], href: 'https://x.y', image: PNG }]);
+      expect(renderTree(`| a | b |\n|---|---|\n| x | ![A chart](${PNG}) |`)[1].runs[2]).toEqual({ text: 'A chart', image: PNG, cell: 1 });
+    });
+
+    it.each([
+      ['another web address', 'https://x.y/a.png'], ['an address without a scheme', '//x.y/a.png'], ['a path on this server', '/docs/_assets/a.png'], ['a file', 'file:///a.png'],
+      ['a drawing that can hold a program', 'data:image/svg+xml;base64,PHN2Zy8+'], ['a page', 'data:text/html;base64,PGI+'], ['a picture that is not base64', 'data:image/png,abc'], ['other signs behind it', `${PNG}"onerror`],
+    ])('shows only the caption for %s', (_what, src) => {
+      expect(renderTree(`![A chart](${src})`)[0].runs).toEqual([{ text: 'A chart' }]);
+    });
+  });
 });
