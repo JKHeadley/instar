@@ -38,6 +38,8 @@ import { PEER_PLACE_SESSION_MARKER } from '../users/peerPlaceAdmission.js';
 export interface TmuxOperations {
   getForegroundProcess(tmuxSession: string): string;
   isSessionAlive(tmuxSession: string): boolean;
+  /** True when this foreground process is an agent program: then the session is alive and need not be asked again. */
+  isAgentProgram?(foregroundProcess: string): boolean;
   /** Synchronous incarnation check immediately before injection, after all awaits. */
   currentSessionGeneration?(tmuxSession: string): string | null;
   isSessionGeneration?(tmuxSession: string, sessionId: string): boolean;
@@ -75,8 +77,7 @@ export class MessageDelivery implements IMessageDelivery {
     return this.tmux.isOneShotRun?.(tmuxSession) === true;
   }
 
-  async checkInjectionSafety(tmuxSession: string): Promise<InjectionSafety> {
-    const foregroundProcess = this.tmux.getForegroundProcess(tmuxSession);
+  async checkInjectionSafety(tmuxSession: string, foregroundProcess = this.tmux.getForegroundProcess(tmuxSession)): Promise<InjectionSafety> {
     const isSafeProcess = (ALLOWED_INJECTION_PROCESSES as readonly string[]).includes(foregroundProcess);
     const hasHumanInput = this.tmux.hasActiveHumanInput(tmuxSession);
 
@@ -91,10 +92,11 @@ export class MessageDelivery implements IMessageDelivery {
     let safety: InjectionSafety;
     try {
       // These operations only inspect state; no physical injection has begun.
-      if (!this.tmux.isSessionAlive(sessionId)) {
+      const foreground = this.tmux.getForegroundProcess(sessionId);
+      if (!this.tmux.isAgentProgram?.(foreground) && !this.tmux.isSessionAlive(sessionId)) {
         return { success: false, phase: 'queued', failureReason: 'Session not alive', shouldRetry: true };
       }
-      safety = await this.checkInjectionSafety(sessionId);
+      safety = await this.checkInjectionSafety(sessionId, foreground);
     } catch (error) {
       // @silent-fallback-ok: explicit retryable pre-injection refusal is persisted by the caller; sendKeys was never reached
       return { success: false, phase: 'queued', failureReason: error instanceof Error ? error.message : String(error), shouldRetry: true };

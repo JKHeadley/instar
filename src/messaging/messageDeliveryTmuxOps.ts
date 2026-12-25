@@ -24,6 +24,7 @@ import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSe
 import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import type { TmuxOperations } from './MessageDelivery.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { allFrameworkInjectionProcessNames } from '../core/frameworkInjectionProcesses.js';
 
 /** The slice of SessionManager these operations read and write through. */
 export interface MessageDeliverySessionManager {
@@ -61,11 +62,13 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
     getForegroundProcess(tmuxSession: string): string {
       try {
-        return traceStudioSync('tmux-foreground', () => exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
+        return traceStudioSync('tmux-foreground', () => exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{?pane_dead,unknown,#{pane_current_command}}'], {
           encoding: 'utf-8', timeout: 5000,
         })).trim().split('\n')[0] || 'unknown';
       } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
     },
+    // A dead pane reads 'unknown' above, so an agent program's name proves the session alive.
+    isAgentProgram: (foregroundProcess) => allFrameworkInjectionProcessNames().includes(foregroundProcess),
     isSessionAlive(tmuxSession: string): boolean {
       return traceStudioSync('tmux-session-alive', () => sessionManager.isSessionAlive(tmuxSession));
     },

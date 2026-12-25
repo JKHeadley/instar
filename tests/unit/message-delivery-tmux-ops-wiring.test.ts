@@ -75,6 +75,36 @@ describe('server MessageDelivery → SessionManager inject wiring', () => {
     expect([...new Set(exec.mock.calls.map(([, args]) => args[0]))]).toEqual(['list-panes', 'send-keys']);
   });
 
+  it('a running agent program is asked for once: its name already shows that the session is alive', async () => {
+    const isSessionAlive = vi.fn(() => true);
+    const exec = vi.fn((_f: string, args: string[]) => (args[0] === 'list-panes' ? 'claude\n' : ''));
+    const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({
+      sessionManager: { ...fakeSessionManager('claude-code'), isSessionAlive }, tmuxBin: '/usr/bin/tmux', exec,
+    }));
+
+    expect((await delivery.deliverToSession('claude-target', envelope('claude-target'))).success).toBe(true);
+    expect(exec.mock.calls.filter(([, args]) => args[0] === 'list-panes')).toHaveLength(1);
+    expect(isSessionAlive).not.toHaveBeenCalled();
+  });
+
+  it.each(['bash', 'unknown'])('a pane that shows "%s" is still judged by the full check, and an ended session gets nothing typed', async (shown) => {
+    const isSessionAlive = vi.fn(() => false);
+    const exec = vi.fn((_f: string, args: string[]) => (args[0] === 'list-panes' ? `${shown}\n` : ''));
+    const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({
+      sessionManager: { ...fakeSessionManager('claude-code'), isSessionAlive }, tmuxBin: '/usr/bin/tmux', exec,
+    }));
+
+    expect(await delivery.deliverToSession('ended', envelope('ended'))).toMatchObject({ success: false, failureReason: 'Session not alive', shouldRetry: true });
+    expect(isSessionAlive).toHaveBeenCalledTimes(1);
+    expect(exec.mock.calls.filter(([, args]) => args[0] === 'send-keys')).toEqual([]);
+  });
+
+  it('a dead pane never shows the name of the program that ended in it', () => {
+    const exec = vi.fn((_f: string, _args: string[]) => 'unknown\n');
+    createMessageDeliveryTmuxOps({ sessionManager: fakeSessionManager('claude-code'), tmuxBin: '/usr/bin/tmux', exec }).getForegroundProcess('ended');
+    expect(exec.mock.calls[0][1]).toContain('#{?pane_dead,unknown,#{pane_current_command}}');
+  });
+
   it('a failed codex inject surfaces as an unconfirmed delivery (boolean contract kept)', async () => {
     const sm = fakeSessionManager('codex-cli');
     sm.sendInput.mockReturnValue(false);

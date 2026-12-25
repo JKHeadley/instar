@@ -1239,11 +1239,12 @@ export class FeatureMetricsLedger {
     // window). This is the one full-row-materializing query and stays
     // single-keyed — a future per-model percentile must reuse one
     // composite-key query, never a second full-window load.
+    // As in reliability(), +feature lets SQLite search by time for both latency and error classes.
     const latRows = this.db
       .prepare(
         `SELECT feature, latency_ms FROM feature_metrics
           WHERE ts >= ? AND latency_ms IS NOT NULL
-          ORDER BY feature, latency_ms ASC`,
+          ORDER BY +feature, latency_ms ASC`,
       )
       .all(sinceMs) as Array<{ feature: string; latency_ms: number }>;
     const latByFeature = new Map<string, number[]>();
@@ -1288,7 +1289,7 @@ export class FeatureMetricsLedger {
           `SELECT feature, COALESCE(error_class, 'unrecorded') AS errorClass, COUNT(*) AS n
              FROM feature_metrics
             WHERE ts >= ? AND kind='llm' AND outcome='error'
-            GROUP BY feature, errorClass`,
+            GROUP BY +feature, errorClass`,
         )
         .all(sinceMs) as Array<{ feature: string; errorClass: string; n: number }>;
       for (const row of ecRows) {
