@@ -1,0 +1,89 @@
+{
+  "ts": "2026-12-25T15:54:53.751Z",
+  "slug": "group-memory-journal-recovery",
+  "headCommit": "61d4ce8bb795c135f41fc61581e45c6c340e48f5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 107,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/memory/SemanticMemory.ts"
+    ],
+    "addedLines": 99,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "52fed6f89947fac494cbcfa3235fca34d1441de268e169343e2cb8905aa3bcb3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "recovery runs once when a damaged database is opened, and once more at the next start if it was interrupted; the warning comes once per opened memory; nothing starts itself again"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One recovery path reads the same journal in batches inside one transaction, with a higher default limit and one warning. No route, setting or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T15-54-34-189Z-group-memory-journal-recovery-251a7e67.json",
+      "hash": "2a316add230cfbc80581a1af886ddecf3cc7180b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-memory-journal-recovery.md",
+      "hash": "0d062cec82de87ee1d2aea170e8d1c34f5776db4",
+      "stagedHash": "0d062cec82de87ee1d2aea170e8d1c34f5776db4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 85
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 215
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5981e86a6b69daf1ddc96ab2e7a66cb9f5f4b33e",
+        "stagedBlob": "a853b40f20a5210bf2a3fc9fcaa4e47b9629b5b6"
+      },
+      {
+        "path": "src/memory/SemanticMemory.ts",
+        "added": 97,
+        "deleted": 6,
+        "baseBlob": "f908ee35dbd51d3dcec2cfb89d81919d6250cd66",
+        "stagedBlob": "7691aa4fe409334bbd3f215b16c2465136bd6dfd"
+      }
+    ]
+  }
+}

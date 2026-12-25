@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-memory-journal-recovery",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:54:34.189Z",
+  "artifactPath": "upgrades/side-effects/group-memory-journal-recovery.md",
+  "artifactSha256": "5b1fbfe7bc600b05c587f75e1f2cd4322d504cbdd9cf7068807790f19b6c5007",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/memory/SemanticMemory.ts",
+    "tests/unit/semantic-memory-corruption-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One recovery path reads the same journal in batches inside one transaction, with a higher default limit and one warning. No route, setting or authority is added.",
+  "eli16Path": "upgrades/side-effects/memory-journal-recovery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-memory-journal-recovery.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "52fed6f89947fac494cbcfa3235fca34d1441de268e169343e2cb8905aa3bcb3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T15:54:34.460Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "recovery runs once when a damaged database is opened, and once more at the next start if it was interrupted; the warning comes once per opened memory; nothing starts itself again"
+  }
+}

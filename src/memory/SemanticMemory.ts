@@ -535,6 +535,37 @@ export class SemanticMemory {
   private jsonlPath: string;
   /** Set after corruption auto-recovery — caller should reimport from JSONL */
   private _needsRebuild = false;
+  private warnedAboutJournal = false;
+  // Opening yields during recovery. Never expose uncommitted rows to a second
+  // caller on the same connection or let another local opener begin recovery.
+  private static readonly recovering = new Set<string>();
+
+  private checkRecovery(): void {
+    if (SemanticMemory.recovering.has(path.resolve(this.config.dbPath))) {
+      throw new Error('Memory recovery is still running. Please retry after it finishes.');
+    }
+  }
+
+
+  private get recoveryLimit(): number {
+    // About two months of growth beyond a 79 MB journal at 2.1 MB per day.
+    return this.config.autoRebuildMaxBytes ?? 200 * 1024 * 1024;
+  }
+
+  private checkJournalSize(): void {
+    if (this.warnedAboutJournal || this.recoveryLimit <= 0 || this.config.dbPath === ':memory:') return;
+    try {
+      const bytes = fs.statSync(this.jsonlPath, { throwIfNoEntry: false })?.size ?? 0;
+      if (bytes < this.recoveryLimit * 0.8) return;
+      this.warnedAboutJournal = true;
+      console.warn(
+        `[SemanticMemory] The memory journal is at ${Math.floor(bytes / this.recoveryLimit * 100)}% of the automatic recovery limit. ` +
+        'Above this limit the journal is kept, but a damaged database starts empty. ' +
+        'To restore missing entries, use POST /semantic/rebuild with {"full":false}.'
+      );
+    } catch { /* @silent-fallback-ok — a size check must never interrupt a healthy store */ }
+  }
+
   /** §A57 W-4 — set true when the most recent `open()` ran the JSONL rebuild
    *  path (i.e., a corruption event was observed + recovered). The runbook's
    *  surfaceCallable reads this to record whether recovery actually fired. */
@@ -610,6 +641,7 @@ export class SemanticMemory {
   // ─── Lifecycle ──────────────────────────────────────────────────
 
   async open(): Promise<void> {
+    this.checkRecovery();
     if (this.db) return;
 
     // W-4 — reset the per-open recovery flag so a fresh open() that doesn't
@@ -641,6 +673,7 @@ export class SemanticMemory {
       return BetterSqlite3.default || BetterSqlite3;
     });
 
+    this.checkRecovery();
     this.db = constructor(this.config.dbPath) as Database;
     // Close-on-exit registry (SqliteRegistry.ts) — the closeFn reads this.db live
     // so a corruption-recovery reopen later in open() is still covered. Closed
@@ -732,24 +765,34 @@ export class SemanticMemory {
     // Initialize vector search if embedding provider is attached
     this.initVectorSearch();
 
+    // A killed replay rolls back its rows, but the pending marker survives.
+    const interrupted = this.db!.pragma('user_version', { simple: true }) === -1;
+    if (interrupted) this._needsRebuild = true;
+    if (!this._needsRebuild) this.checkJournalSize();
+
     // Auto-rebuild from JSONL after corruption recovery
     if (this._needsRebuild) {
-      const maxBytes = this.config.autoRebuildMaxBytes ?? 50 * 1024 * 1024;
+      const maxBytes = this.recoveryLimit;
       if (fs.existsSync(this.jsonlPath)) {
         const jsonlSize = fs.statSync(this.jsonlPath).size;
         if (maxBytes > 0 && jsonlSize > maxBytes) {
           console.warn(
-            `[SemanticMemory] JSONL too large for synchronous rebuild ` +
-            `(${(jsonlSize / 1024 / 1024).toFixed(1)} MB, limit ${(maxBytes / 1024 / 1024).toFixed(0)} MB). ` +
-            `Starting with empty DB — rebuild manually via importFromJsonl().`
+            `[SemanticMemory] JSONL too large for automatic recovery ` +
+            `(${(jsonlSize / 1024 / 1024).toFixed(1)} MiB, limit ${(maxBytes / 1024 / 1024).toFixed(0)} MiB). ` +
+            `Starting with empty DB. The journal is kept. Restore with POST /semantic/rebuild and {"full":false}.`
           );
           this.writeSkippedRebuildMarker(jsonlSize, maxBytes);
         } else {
-          const result = this.importFromJsonl(this.jsonlPath);
+          const result = await this.recoverJournal();
           console.log(`[SemanticMemory] Auto-rebuilt from JSONL: ${result.entities} entities, ${result.edges} edges reimported`);
         }
       } else {
         console.warn('[SemanticMemory] No JSONL log found for rebuild — starting fresh');
+      }
+      // A missing or oversized journal switches to manual recovery. Do not
+      // retry against a database that can now accept ordinary writes.
+      if (interrupted && this.db!.pragma('user_version', { simple: true }) === -1) {
+        this.db!.pragma('user_version = 0');
       }
       this._needsRebuild = false;
       // W-4 — flag the recovery so the Remediator-orchestrated path can
@@ -827,6 +870,7 @@ export class SemanticMemory {
   }
 
   private ensureOpen(): Database {
+    this.checkRecovery();
     if (!this.db) throw new Error('Database not open. Call open() first.');
     return this.db;
   }
@@ -914,12 +958,14 @@ export class SemanticMemory {
       } finally { fs.closeSync(fd); }
     }
     fs.appendFileSync(this.jsonlPath, separator + records.join('\n') + '\n');
+    this.checkJournalSize();
   }
 
   private appendToJournal(action: string, data: Record<string, unknown>): void {
     try {
       const entry = JSON.stringify({ action, timestamp: new Date().toISOString(), ...data });
       fs.appendFileSync(this.jsonlPath, entry + '\n');
+      this.checkJournalSize();
     } catch {
       // @silent-fallback-ok: JSONL write failure is non-fatal — DB is still the primary query layer
     }
@@ -2254,7 +2300,50 @@ export class SemanticMemory {
     }
   }
 
-  private replay(db: Database, lines: Iterable<string>, strict: boolean) {
+  /** Only on a fresh replacement database. Preserve event order across batches
+   * and let timers run between them without committing a partial recovery. */
+  private async recoverJournal() {
+    const db = this.ensureOpen();
+    const key = path.resolve(this.config.dbPath);
+    db.pragma('user_version = -1');
+    const input = fs.createReadStream(this.jsonlPath);
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    const batch: string[] = [];
+    let entities = 0;
+    let edges = 0;
+    const flush = () => {
+      const result = this.replay(db, batch, false, false);
+      entities += result.entities;
+      edges += result.edges;
+      batch.length = 0;
+    };
+    SemanticMemory.recovering.add(key);
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      for await (const line of lines) {
+        batch.push(line);
+        if (batch.length === 256) {
+          flush();
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      }
+      if (batch.length) flush();
+      db.pragma('user_version = 1');
+      db.exec('COMMIT');
+      return { entities, edges };
+    } catch (error) {
+      if (db.open && db.inTransaction) db.exec('ROLLBACK');
+      if (db.open) db.close();
+      this.db = null;
+      throw error;
+    } finally {
+      SemanticMemory.recovering.delete(key);
+      lines.close();
+      input.destroy();
+    }
+  }
+
+  private replay(db: Database, lines: Iterable<string>, strict: boolean, rebuildIndex = true) {
     let entities = 0;
     let edges = 0;
     let forgotten = 0;
@@ -2340,6 +2429,8 @@ export class SemanticMemory {
     runReplay();
     if (unreadable) console.warn(`[SemanticMemory] Recovery skipped ${unreadable} unreadable journal records. Check the backup before relying on this memory.`);
 
+    // A new database already indexes every insert using its FTS triggers.
+    if (!rebuildIndex) return { entities, edges, forgotten };
     // Rebuild FTS5 index to match recovered data
     try {
       db.exec(`INSERT INTO entities_fts(entities_fts) VALUES ('rebuild')`);

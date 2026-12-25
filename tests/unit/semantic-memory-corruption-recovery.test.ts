@@ -361,6 +361,123 @@ describe('SemanticMemory corruption auto-recovery', () => {
     expect(marker.reason).toMatch(/integrity_check|probe read failed|pragma threw/);
   });
 
+  it('salvages records around a broken line and a torn final line after damage', async () => {
+    const record = (id: string) => JSON.stringify({ action: 'remember', entity: fact(id) });
+    fs.writeFileSync(setup.jsonlPath, [record('before'), '{broken', record('after'), '{"action":'].join('\n'));
+    writeGarbage(setup.dbPath);
+    const mem = store();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await mem.open();
+      expect(mem.stats().totalEntities).toBe(2);
+      expect(mem.search('Imported').length).toBe(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('skipped 2 unreadable'));
+    } finally { warn.mockRestore(); mem.close(); }
+  });
+
+  it('lets a timer run after the first batch and before the next batch', async () => {
+    // Keep the fixture within a single stream chunk, so a disk read cannot
+    // accidentally supply the yield this test is meant to protect.
+    const lines = Array(513).fill('{"action":"import"}');
+    lines[0] = JSON.stringify({ action: 'remember', entity: fact('first') });
+    lines[512] = JSON.stringify({ action: 'remember', entity: fact('last') });
+    fs.writeFileSync(setup.jsonlPath, lines.join('\n'));
+    writeGarbage(setup.dbPath);
+    const mem = store();
+    let fired = false;
+    let ranBetween = false;
+    let calls = 0;
+    const replay = (mem as any).replay.bind(mem);
+    vi.spyOn(mem as any, 'replay').mockImplementation((...args: unknown[]) => {
+      if (++calls === 1) setImmediate(() => { fired = true; });
+      if (calls === 2) ranBetween = fired;
+      return replay(...args);
+    });
+    try {
+      await mem.open();
+      expect(ranBetween).toBe(true);
+      expect(mem.stats().totalEntities).toBe(2);
+    } finally { mem.close(); }
+  });
+
+  it('rolls back a stop after a batch and resumes on the next open without exposing partial rows', async () => {
+    const records = Array.from({ length: 513 }, (_, i) => JSON.stringify({ action: 'remember', entity: fact(String(i)) }));
+    fs.writeFileSync(setup.jsonlPath, records.join('\n'));
+    writeGarbage(setup.dbPath);
+    const mem = store();
+    const other = store();
+    const replay = (mem as any).replay.bind(mem);
+    let opened: Promise<void> | undefined;
+    let writeError: unknown;
+    vi.spyOn(mem as any, 'replay').mockImplementationOnce((...args: unknown[]) => {
+      const result = replay(...args);
+      opened = other.open();
+      opened!.catch(() => {});
+      try { mem.import(pair()); } catch (error) { writeError = error; }
+      mem.close();
+      return result;
+    });
+    try {
+      await expect(mem.open()).rejects.toThrow();
+      expect(String(writeError)).toContain('recovery is still running');
+      await expect(opened).rejects.toThrow('recovery is still running');
+      const Database = (await import('better-sqlite3')).default;
+      const check = new Database(setup.dbPath, { readonly: true });
+      try {
+        expect(check.prepare('SELECT COUNT(*) FROM entities').pluck().get()).toBe(0);
+        expect(check.pragma('user_version', { simple: true })).toBe(-1);
+      } finally { check.close(); }
+      await other.open();
+      expect(other.stats().totalEntities).toBe(513);
+      expect(other.search('Imported').length).toBeGreaterThan(0);
+      expect(other.recall('512')).toBeTruthy();
+      expect(other.recall('first')).toBeNull();
+    } finally { mem.close(); other.close(); }
+  });
+
+  it.each([799, 800, 1001])('warns once from 80 percent on a healthy journal starting at %i bytes', async (size) => {
+    fs.writeFileSync(setup.jsonlPath, ' '.repeat(size - 1) + '\n');
+    const mem = new SemanticMemory({
+      dbPath: setup.dbPath, decayHalfLifeDays: 30, lessonDecayHalfLifeDays: 90,
+      staleThreshold: 0.2, autoRebuildMaxBytes: 1000,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes('automatic recovery limit'));
+    try {
+      await mem.open();
+      expect(warnings()).toHaveLength(size < 800 ? 0 : 1);
+      for (const name of ['first', 'second']) {
+        mem.remember({ type: 'fact', name, content: 'Test fact', confidence: 1,
+          lastVerified: new Date().toISOString(), source: 'test', tags: [] });
+      }
+      expect(warnings()).toHaveLength(1);
+      expect(warnings()[0][0]).toContain('{"full":false}');
+      expect(mem.stats().totalEntities).toBe(2);
+    } finally {
+      warn.mockRestore();
+      mem.close();
+    }
+  });
+
+  it('uses the recovery budget for the early warning when no limit is configured', async () => {
+    // Sparse files let the real size check run without parsing a huge fixture.
+    const threshold = 200 * 1024 * 1024 * 0.8;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const size of [Math.ceil(threshold) - 1, Math.ceil(threshold)]) {
+        fs.writeFileSync(setup.jsonlPath, '');
+        fs.truncateSync(setup.jsonlPath, size);
+        const mem = new SemanticMemory({ dbPath: setup.dbPath,
+          decayHalfLifeDays: 30, lessonDecayHalfLifeDays: 90, staleThreshold: 0.2 });
+        try {
+          await mem.open();
+          expect(warn.mock.calls.some(([line]) => String(line).includes('automatic recovery limit')))
+            .toBe(size >= threshold);
+        } finally { mem.close(); }
+      }
+    } finally { warn.mockRestore(); }
+  });
+
   it('skips auto-rebuild when JSONL exceeds autoRebuildMaxBytes', async () => {
     // Seed: create entities so JSONL has content
     const seed = new SemanticMemory({ dbPath: setup.dbPath, decayHalfLifeDays: 30, lessonDecayHalfLifeDays: 90, staleThreshold: 0.2 });

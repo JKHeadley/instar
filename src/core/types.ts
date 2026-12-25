@@ -9430,9 +9430,9 @@ export interface SemanticMemoryConfig {
   lessonDecayHalfLifeDays: number;
   /** Minimum confidence before an entity is considered stale (default: 0.2) */
   staleThreshold: number;
-  /** Max JSONL file size (bytes) for synchronous auto-rebuild on corruption recovery.
+  /** Max JSONL file size (bytes) for automatic recovery on corruption recovery.
    *  Files larger than this are skipped with a warning — operator must rebuild manually.
-   *  Default: 50 MB (≈500k entities). Set 0 to disable auto-rebuild entirely. */
+   *  Default: 200 MiB. Set 0 to disable the size limit. A positive limit warns from 80% on. */
   autoRebuildMaxBytes?: number;
 }
 
