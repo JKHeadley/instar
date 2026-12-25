@@ -216,6 +216,25 @@ describe('Agent work cards E2E (feature is alive)', () => {
     } finally { closeRig(); }
   });
 
+  it('through the server\'s own gate wiring, a promise without a message is asked for the newest one of the owner', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = mkRig(stateDir, new Map(), new Map(), false);
+    const now = new Date().toISOString();
+    const rows = [{ messageId: 9, topicId: 42, text: OWNER_TEXT, fromUser: true, forwarded: false, telegramUserId: 777, timestamp: now }, { messageId: 10, topicId: 42, text: 'On it', fromUser: false, timestamp: now }];
+    const telegram = { getOwnerUserId: () => 777, getTopicHistory: () => rows, findTopicMessage: (_t: number, id: number) => ({ entry: rows.find((r) => r.messageId === id) ?? null }) };
+    try {
+      rig.runtime.start();
+      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), telegram: telegram as never, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
+      await server.start();
+      try {
+        await waitFor(() => rig.runtime.gate !== null);
+        const r = await request(server.getApp()).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the list', agentResponse: 'I will fix it', topicId: 42, source: 'agent', followThroughOptOutReason: 'test fixture' });
+        expect(r.status, JSON.stringify(r.body)).toBe(400);
+        expect(r.body).toMatchObject({ error: 'request-message-needed', newestMessage: { messageId: '9', at: now } });
+      } finally { await server.stop(); }
+    } finally { try { rig.runtime.stop(); } finally { rig.journal.close(); } }
+  }, 60_000);
+
   it('through the server\'s own gate wiring, a delivered promise takes its never-started card off the open board, and the card is kept as archived', async () => {
     const { config, stateDir } = mkConfig();
     const rig = mkRig(stateDir, new Map(), new Map(), false);

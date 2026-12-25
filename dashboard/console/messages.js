@@ -92,18 +92,20 @@ function openSettings(dm, refresh, names = {}) {
   };
   scope.addEventListener('change', load);
   const save = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Save' });
+  // Locked from the press of Save until the form closes or the save fails: "Saved." then speaks of what is on screen.
+  const lock = (on) => { for (const control of [scope, master.input, ...parts.map((p) => p.input), save]) control.disabled = on; };
   save.addEventListener('click', async () => {
     const t = dm.topics.find((x) => String(x.id) === scope.value);
     const display = { enabled: master.input.checked, machine: parts[0].input.checked, harness: parts[1].input.checked, model: parts[2].input.checked };
-    save.disabled = true; status.textContent = 'Saving…';
+    lock(true); status.textContent = 'Saving…';
     let r = await opFetch('/telegram/origin-display', { method: 'POST', body: JSON.stringify({ ...(t ? { topicId: t.id } : {}), display, revision: t ? t.revision : dm.revision }) });
     if (r.needsUnlock && await askPin({ title: 'Message footer', explain: 'Saving this needs a recent PIN unlock.', adapter: 'session' })) {
       r = await opFetch('/telegram/origin-display', { method: 'POST', body: JSON.stringify({ ...(t ? { topicId: t.id } : {}), display, revision: t ? t.revision : dm.revision }) });
     }
-    if (r.ok) { status.textContent = 'Saved. New messages use it; nothing already sent changes.'; setTimeout(() => { closeSheet(); refresh(); }, 1000); }
-    else { status.textContent = r.status === 409 ? 'This was changed elsewhere. Close and reopen to see the latest.' : `Not saved: ${r.reason}.`; save.disabled = false; }
+    if (r.ok) { status.textContent = 'Saved. New messages use it; nothing already sent changes.'; setTimeout(() => { if (form.isConnected) closeSheet(); refresh(); }, 1000); }
+    else { status.textContent = r.status === 409 ? 'This was changed elsewhere. Close and reopen to see the latest.' : `Not saved: ${r.reason}.`; lock(false); }
   });
-  sheet({ title: 'Message footer' },
+  const form = sheet({ title: 'Message footer' },
     el('p', { class: 'confirm-text', text: 'A small line under each message saying which machine, app and model wrote it. Recording happens either way; this only changes what is shown.' }),
     scope, master.row, el('div', { class: 'switch-group' }, parts.map((p) => p.row)),
     dm.incomplete ? note('Some conversations may be missing from this list.') : null,

@@ -10649,6 +10649,13 @@ export class AgentServer {
         if (!ev || (ev.kind !== 'message' && ev.kind !== 'media-message') || !ev.role || typeof ev.text !== 'string') return null;
         return { role: ev.role, text: ev.text, deviceId: ev.origin?.deviceId ?? null, senderRole: ev.senderRole, senderPerson: ev.senderPerson };
       } : undefined,
+      newestMessages: (conversationKey) => {
+        const tg = /^telegram:(-?\d+)$/.exec(conversationKey);
+        const rows = tg
+          ? (telegram?.getTopicHistory(Number(tg[1]), 50) ?? []).filter((r) => r.fromUser).map((r) => ({ messageId: String(r.messageId), at: r.timestamp }))
+          : (appStore?.getConversation(conversationKey) ? appStore.browseMessages(conversationKey, null, 50).messages : []).filter((m) => m.role === 'operator').map((m) => ({ messageId: m.messageId, at: m.at }));
+        return rows.reverse();
+      },
       deviceRecord: (deviceId) => {
         const d = pairing.devices.get(deviceId);
         return d ? { status: String(d.status), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}), ...(d.userId ? { userId: d.userId } : {}), ...(d.role ? { role: d.role } : {}) } : null;

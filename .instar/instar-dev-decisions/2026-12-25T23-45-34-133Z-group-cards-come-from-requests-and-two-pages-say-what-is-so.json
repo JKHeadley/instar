@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-25T23:45:34.133Z",
+  "slug": "group-cards-come-from-requests-and-two-pages-say-what-is-so",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machine-care-model.js",
+      "dashboard/console/messages.js",
+      "src/core/WorkBoardRequestGate.ts",
+      "src/core/WorkBoardService.ts",
+      "src/data/awareness/agent-work-cards.md",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 69,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e48d79e6481cdfa66b09987780600770b55f513cdda80de5cc9cb5adf7d0fe63",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T23-45-12-776Z-group-cards-come-from-requests-and-two-pages-say-what-is-so-5909e0d4.json",
+      "hash": "9cd086b8129aa82678f716220486c4d8972544f5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-cards-come-from-requests-and-two-pages-say-what-is-so.md",
+      "hash": "223d7f9a11427e556a576a931721ddf14affaa97",
+      "stagedHash": "223d7f9a11427e556a576a931721ddf14affaa97"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 115
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 702
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1050
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machine-care-model.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "239a45985ee73fad699ac1f326424fb714039be6",
+        "stagedBlob": "fecce0063aac3244513bd4bc21eadb5ee081990b"
+      },
+      {
+        "path": "dashboard/console/messages.js",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "b754ece9b46745b3eeede7c3ef1cf3f8d09c153b",
+        "stagedBlob": "6a1f27916f7293f4e8eac16f4ffd7935aec0d3ad"
+      },
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 33,
+        "deleted": 1,
+        "baseBlob": "4dfefe9a2ded6b0156dedba30c7c3a7336ead9f7",
+        "stagedBlob": "52338a7311be0c0d3968894b7feee2e939a886ed"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "11e8bafb70404eb19ebb3284c775f2060cb665ba",
+        "stagedBlob": "4b348b2dc6a45e123ec252931b2f11d421d16c0b"
+      },
+      {
+        "path": "src/data/awareness/agent-work-cards.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "667cdbe25c2ccf0adf9e42a4cfaa244d9a4752b7",
+        "stagedBlob": "ad2f9710965d94fd56506dce7ecc15758b6dfdf9"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "f64c492d179bbb9600cdb026489c8628db1a10a2",
+        "stagedBlob": "474981466091ff93c251a138f3bebfdb8de69efe"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "a5b0c93da95252d2e6d92b1f870088947b327add"
+      }
+    ]
+  }
+}

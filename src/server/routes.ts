@@ -44287,7 +44287,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             // promise-review-and-priority §2.1
             priority, priorityReason,
             // agent-work-cards-default §3: the request's source and the recording session's card fields.
-            sourceConversationKey: bodySourceConversationKey, sourceMessageId: bodySourceMessageId, milestones, outward, recommendation, whyYou, cardId: bodyCardId } = req.body;
+            sourceConversationKey: bodySourceConversationKey, sourceMessageId: bodySourceMessageId, milestones, outward, recommendation, whyYou, cardId: bodyCardId, ownWork } = req.body;
 
     if (!type || !userRequest || !agentResponse) {
       res.status(400).json({ error: 'type, userRequest, and agentResponse are required' });
@@ -44301,6 +44301,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (bodySourceMessageId !== undefined && !(typeof bodySourceMessageId === 'string' && bodySourceMessageId.length > 0 && bodySourceMessageId.length <= 200)) { res.status(400).json({ error: '"sourceMessageId" must be a string of at most 200 characters' }); return; }
     if (milestones !== undefined && !(Array.isArray(milestones) && milestones.length <= 256 && milestones.every((m: unknown) => typeof m === 'string' && m.trim().length > 0 && m.length <= 8000))) { res.status(400).json({ error: '"milestones" must be a list of up to 256 non-empty strings' }); return; }
     if (outward !== undefined && typeof outward !== 'boolean') { res.status(400).json({ error: '"outward" must be boolean' }); return; }
+    if (ownWork !== undefined && typeof ownWork !== 'boolean') { res.status(400).json({ error: '"ownWork" must be boolean' }); return; }
     if (recommendation !== undefined && !(typeof recommendation === 'string' && recommendation.length <= 32_000)) { res.status(400).json({ error: '"recommendation" must be a string' }); return; }
     if (whyYou !== undefined && !(typeof whyYou === 'string' && whyYou.length <= 32_000)) { res.status(400).json({ error: '"whyYou" must be a string' }); return; }
     const scopedPlace = (res.locals.memorySession as { placeKey?: string | null } | undefined)?.placeKey ?? null;
@@ -44406,6 +44407,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const effectiveBeaconEnabled = hasOptOutReason ? false : beaconEnabled;
+    // A promise that answers a person's message must name it, or the person's request would lose its card without a word.
+    // Asked once, only where such a message exists; the server names the newest one and never assigns it by itself.
+    const noRequestMessage = !!requestGate && !!sourceConversationKey && requestGate.lacksRequestMessage({ source: source ?? 'agent', sourceConversationKey, sourceMessageId, outward });
+    if (noRequestMessage && ownWork !== true) {
+      const newestMessage = requestGate!.newestRequest(sourceConversationKey!, Date.now());
+      if (newestMessage) {
+        res.status(400).json({ error: 'request-message-needed', newestMessage,
+          message: 'Nothing was recorded. If this promise answers a message of a person, send it again with "sourceMessageId" (the newest message here is named; an earlier one may be the right one) and it gets its card. If it is your own work, send it again with "ownWork": true; it is recorded without a card.' });
+        return;
+      }
+    }
 
     // ── durable-conversation-identity §7 bind-time authority (B7/R3-M5/R4-M3) ──
     // A durable-state open on a conversation id is scoped to the session's OWN
@@ -44471,7 +44483,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ...(typeof whyYou === 'string' ? { whyYou } : {}),
       });
       // The derived card id rides in the response (derivable before the write); the gate runs after the response is sent.
-      const gateApplies = !!requestGate && !!sourceConversationKey && (commitment.source === 'agent' || commitment.source === 'manual') && requestGate.cardFor({ id: commitment.id, originMachineId: commitment.originMachineId ?? (ctx.meshSelfId ?? 'local') }) === null;
+      const gateApplies = !!requestGate && !!sourceConversationKey && !noRequestMessage && (commitment.source === 'agent' || commitment.source === 'manual') && requestGate.cardFor({ id: commitment.id, originMachineId: commitment.originMachineId ?? (ctx.meshSelfId ?? 'local') }) === null;
       const derivedCardId = gateApplies ? requestCardIdFor(commitment.originMachineId ?? (ctx.meshSelfId ?? 'local'), commitment.id) : null;
       if (gateApplies && requestGate) {
         const row = commitment;
@@ -44510,7 +44522,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       } catch { /* @silent-fallback-ok — an advisory hint must never fail the record */ }
       res.status(201).json({ ...commitment, classReviewAdmission: {
         wouldRefuse: classReviewAdmission.wouldRefuse, reason: classReviewAdmission.reason,
-      }, ...(dateMissing ? { dateMissing } : {}), ...(derivedCardId ? { cardId: derivedCardId, cardPending: true } : {}) });
+      }, ...(dateMissing ? { dateMissing } : {}), ...(derivedCardId ? { cardId: derivedCardId, cardPending: true } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
     } catch (err) {
       // C1+C2 well-formedness gate failures are client errors (400), not 500;
       // typed conversation-binder refusals are conflicts (409), not 500.

@@ -75,7 +75,7 @@ describe('buildMachineCarePage', () => {
       { machineId: 'a', machineNickname: 'Mac Studio', self: true, state: { ...base, enrolment: enrolled } },
     ], pool: { failed: [{ machineId: 'c', machineNickname: 'Laptop', reason: 'peer-unreachable' }] } } }, { now: NOW });
     expect(p.ok && p.rows.map((r) => r.name)).toEqual(['Mac Studio', 'Mac Mini']);
-    expect(p.ok && p.headline).toBe('1 machine is signed up');
+    expect(p.ok && p.headline).toBe('At least 1 machine is signed up');
     expect(p.ok && p.missing).toEqual(['Laptop: can’t tell, it did not answer.']);
   });
 
@@ -83,6 +83,50 @@ describe('buildMachineCarePage', () => {
     const p = buildMachineCarePage({ ok: true, data: { ...base, enrolment: notEnrolled } }, { now: NOW });
     expect(p.ok && p.rows[0]).toMatchObject({ self: true, name: 'This machine' });
     expect(p.ok && p.headline).toBe('No machine is signed up for restarts yet');
+  });
+});
+
+describe('the first line claims no more than the answers', () => {
+  const machine = (state: Record<string, unknown>, self = false) => ({ machineId: self ? 'a' : 'b', machineNickname: self ? 'Machine A' : 'Machine B', self, state: { ...base, ...state } });
+  const page = (machines: unknown[], failed: unknown[] = []) => {
+    const p = buildMachineCarePage({ ok: true, data: { machines, pool: { failed } } }, { now: NOW });
+    if (!p.ok) throw new Error('the page did not build');
+    return p;
+  };
+  const silent = [{ machineId: 'c', machineNickname: 'Machine C', reason: 'timeout' }];
+
+  it('none known to be signed up and one silent: it can’t tell', () => {
+    expect(page([machine({ enrolment: notEnrolled }, true)], silent).headline).toBe('I can’t tell whether any machine is signed up for restarts');
+  });
+
+  it('a card that can’t tell is a gap too, alone and beside a machine that is signed up', () => {
+    const unknown = page([machine({ enrolment: null }, true)]);
+    expect(unknown.rows[0].sentence).toMatch(/^I can’t tell whether/);
+    expect(unknown.headline).toBe('I can’t tell whether any machine is signed up for restarts');
+    expect(page([machine({ enrolment: enrolled }, true), machine({ enrolment: null })]).headline).toBe('At least 1 machine is signed up');
+  });
+
+  it('two signed up and one silent: at least two', () => {
+    expect(page([machine({ enrolment: enrolled }, true), machine({ enrolment: enrolled })], silent).headline).toBe('At least 2 machines are signed up');
+  });
+
+  it('with every answer the words are the ones of before', () => {
+    expect(page([machine({ enrolment: notEnrolled }, true)]).headline).toBe('No machine is signed up for restarts yet');
+    expect(page([machine({ enrolment: enrolled }, true)]).headline).toBe('1 machine is signed up');
+    expect(page([machine({ enrolment: enrolled }, true), machine({ enrolment: enrolled })]).headline).toBe('2 machines are signed up');
+  });
+
+  it('switched off here, or not turned on there, is an answer and no gap', () => {
+    const off = [{ machineId: 'c', machineNickname: 'Machine C', reason: 'not-enabled' }];
+    expect(page([machine({ enabled: false, enrolment: null }, true)]).headline).toBe('No machine is signed up for restarts yet');
+    expect(page([machine({ enrolment: notEnrolled }, true)], off).headline).toBe('No machine is signed up for restarts yet');
+    expect(page([machine({ enrolment: enrolled }, true)], off).headline).toBe('1 machine is signed up');
+  });
+
+  it('a silent machine changes no card and no button', () => {
+    const cards = (failed: unknown[]) => page([machine({ enrolment: enrolled }, true), machine({ enrolment: notEnrolled })], failed).rows.map((r: { sentence: string; controls: unknown }) => ({ sentence: r.sentence, controls: r.controls }));
+    expect(cards(silent)).toEqual(cards([]));
+    expect(cards(silent)[0].controls).toMatchObject({ restartNow: true, off: true });
   });
 });
 
