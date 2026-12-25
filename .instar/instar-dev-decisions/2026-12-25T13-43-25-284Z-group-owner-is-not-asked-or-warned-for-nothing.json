@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-25T13:43:25.284Z",
+  "slug": "group-owner-is-not-asked-or-warned-for-nothing",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 91,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-model.js",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/boundBoardPolicyCard.ts",
+      "src/core/trustJourney/boundBoardPolicyPort.ts",
+      "src/data/awareness/work-board-bound-approval.md",
+      "src/messaging/TelegramAdapter.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 68,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7ec6fa2b66233e491a513719c0513bd6809c95fa4c2492fb0421501ce3eec261",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Four existing checks read one more fact; no action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four existing checks read one more fact before they warn, ask, refuse or fail; no authority, timer or route is added, and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T13-43-03-626Z-group-owner-is-not-asked-or-warned-for-nothing-4214409a.json",
+      "hash": "eab80c7a77ccbbffcea159c49002f4a8b82666fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-owner-is-not-asked-or-warned-for-nothing.md",
+      "hash": "29519165103509edf3926f96cfe6fddf9a7e7757",
+      "stagedHash": "29519165103509edf3926f96cfe6fddf9a7e7757"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 120
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 397
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 329
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "46e92aec8f87740c1c066f4e2d332deeb98cd0e1",
+        "stagedBlob": "5869a72a6adc148bc008a27cc43baa7194b4e3ff"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 25,
+        "deleted": 7,
+        "baseBlob": "2d142fd8433a81183fcab8a516d2e066b98a7894",
+        "stagedBlob": "98cc05cd66680eedee076b7e3ceb72f45da46088"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "df68a0744447e6944bcef74ef0dc291b8f1a4d80",
+        "stagedBlob": "5f76518163ca5db07e3fa5bd06002acb9e89937f"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "4b874c368aca684de21a99e8b633b28538fdc43c",
+        "stagedBlob": "fc5d1b48e0040e0a0d8a0d6d66a6f60b36546213"
+      },
+      {
+        "path": "src/core/trustJourney/boundBoardPolicyCard.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "3676454d0d7db33e29cda24607de3b7e01ad6750",
+        "stagedBlob": "e58d3ac5aea28ebe77e1531a3d7c7496884c47a5"
+      },
+      {
+        "path": "src/core/trustJourney/boundBoardPolicyPort.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "f463ed5491afc7a1d82f28d5b57af31119b16092",
+        "stagedBlob": "041aec44adfd70fd01428a86c78ffa835dacc2ea"
+      },
+      {
+        "path": "src/data/awareness/work-board-bound-approval.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b2719e1fdca38c948bc53d2e0a218d48ffe0d6fa",
+        "stagedBlob": "2aa4b04ba73178f94dccd19e5391d41be9b71144"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "470c173556a9701579830f0bca680c29ab699c7d",
+        "stagedBlob": "3527effd3442776b7312d13b8c60fcb2869b9aa5"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "bbd57a5604bb21fe35725669cbe9de873e435d47",
+        "stagedBlob": "61963d047d758da567b2da65ff8cda0766583bbe"
+      }
+    ]
+  }
+}

@@ -80,6 +80,53 @@ describe('dashboard refresh preserves rejected edits', () => {
     expect(fs.readFileSync(statePath, 'utf8')).toBe(originalState);
   });
 
+  const a = 'https://a.example.test';
+  const b = 'https://b.example.test';
+  const accepted = () => new Response(JSON.stringify({ ok: true, result: { message_id: 88 } }));
+
+  it('recognizes the last accepted edit after restart but still rejects pending edits', async () => {
+    const pending = new TelegramOriginHoldError('content-reservation-pending');
+    const wire = vi.fn().mockResolvedValueOnce(accepted())
+      .mockRejectedValueOnce(new TelegramOriginHoldError('duplicate-content'))
+      .mockRejectedValueOnce(pending);
+    vi.stubGlobal('fetch', wire);
+    await adapter.broadcastDashboardUrl(a, 'quick');
+    await adapter.stop();
+    adapter = new TelegramAdapter({ token: '123456:fixture-token', chatId: '-100123456', dashboardTopicId: 5 }, dir);
+    const send = vi.spyOn(adapter, 'sendToTopic');
+    await expect(adapter.broadcastDashboardUrl(a, 'quick')).resolves.toEqual({ edited: true, messageId: 88, warnings: [] });
+    await expect(adapter.broadcastDashboardUrl(a, 'quick')).rejects.toBe(pending);
+    expect(send).not.toHaveBeenCalled();
+    expect(wire).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['accepted', 'uncertain'])('rejects a duplicate A after an %s edit to B within the dedup window', async outcome => {
+    const duplicate = new TelegramOriginHoldError('duplicate-content');
+    const unknown = new TelegramOriginHoldError('transport-acceptance-unknown', 'edit-b', 'outcome-unknown');
+    const wire = vi.fn().mockResolvedValueOnce(accepted());
+    if (outcome === 'accepted') wire.mockResolvedValueOnce(accepted());
+    else wire.mockRejectedValueOnce(unknown);
+    vi.stubGlobal('fetch', wire.mockRejectedValueOnce(duplicate));
+    const send = vi.spyOn(adapter, 'sendToTopic');
+    await adapter.broadcastDashboardUrl(a, 'quick');
+    const edit = adapter.broadcastDashboardUrl(b, 'quick');
+    if (outcome === 'accepted') await edit;
+    else await expect(edit).rejects.toBe(unknown);
+    await expect(adapter.broadcastDashboardUrl(a, 'quick')).rejects.toBe(duplicate);
+    expect(send).not.toHaveBeenCalled();
+    expect(JSON.parse(fs.readFileSync(statePath, 'utf8')).messageId).toBe(88);
+  });
+
+  it('does not attempt a different edit if the old fingerprint cannot be cleared', async () => {
+    const wire = vi.fn().mockResolvedValueOnce(accepted());
+    vi.stubGlobal('fetch', wire);
+    await adapter.broadcastDashboardUrl(a, 'quick');
+    const failure = new Error('cannot persist dashboard state');
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw failure; });
+    await expect(adapter.broadcastDashboardUrl(b, 'quick')).rejects.toBe(failure);
+    expect(wire).toHaveBeenCalledOnce();
+  });
+
   it('treats the exact authoritative unchanged response as a no-op', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(unchanged), { status: 400 }));
     vi.stubGlobal('fetch', fetch);
@@ -100,6 +147,10 @@ describe('dashboard refresh preserves rejected edits', () => {
     const send = vi.spyOn(adapter, 'sendToTopic');
     await expect(adapter.broadcastDashboardUrl('https://new.example.test', 'quick')).resolves.toMatchObject({ edited: false, messageId: 99 });
     expect(JSON.parse(fs.readFileSync(statePath, 'utf8')).messageId).toBe(99);
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TelegramOriginHoldError('duplicate-content')));
+    await expect(adapter.broadcastDashboardUrl('https://new.example.test', 'quick')).resolves.toMatchObject({ edited: true, messageId: 99 });
+    vi.stubGlobal('fetch', originalFetch);
     await expect(adapter.broadcastDashboardUrl('https://next.example.test', 'quick')).resolves.toMatchObject({ edited: true, messageId: 99 });
     expect(send).toHaveBeenCalledOnce();
     expect(requests.map(r => r.method)).toEqual(['editMessageText', 'sendMessage', 'unpinAllForumTopicMessages', 'pinChatMessage', 'editMessageText']);

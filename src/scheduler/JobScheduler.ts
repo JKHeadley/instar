@@ -4512,6 +4512,8 @@ export class JobScheduler {
       // A failure episode already has a durable alert and reminder cadence.
       // Keep silence alerts focused on jobs that stopped being attempted.
       if (this.state.get(this.failureAlertStateKey(job.slug))) continue;
+      // Switched off by configuration: triggerJob can only skip it. A safety hold is no switch and still alerts.
+      if (job.slug === 'script-job-supervisor' && this.isScriptRunnerJob(job) && !this.scriptRunnerConfiguredFor(job.slug)) continue;
       if (!this.isJobScopedToThisMachine(job)) {
         // Say why in plain words, and name both machines and the fix: the bare notice repeated
         // daily for days without anyone being able to tell where the job was pinned or what to change.

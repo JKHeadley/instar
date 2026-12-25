@@ -17,6 +17,14 @@ describe('boundBoardPolicyCardText', () => {
     expect(t).toContain('On 22 November you said "agent cards start". That now starts 448 waiting cards (it was 118)');
     expect(boundBoardPolicyCardText({ ...base, startNow: 118 })).not.toContain('(it was');
   });
+  it('with no card waiting it speaks of new cards only, with and without the quote', () => {
+    const t = boundBoardPolicyCardText({ ...base, startNow: 0, pausedOther: 0 });
+    expect(t).toContain('On 22 November you said "agent cards start". That now starts every new agent-only card by itself. None is waiting today.');
+    expect(t).toContain('Anything sent outside still asks you.');
+    expect(t).not.toMatch(/\b0 |it was/);
+    expect(words(t)).toBeLessThanOrEqual(60);
+    expect(boundBoardPolicyCardText({ ...base, ownerQuote: undefined, startNow: 0 })).toContain('This starts every new agent-only card by itself.');
+  });
   it('meets the card standard: at most 60 words (C13)', () => {
     expect(words(boundBoardPolicyCardText(base))).toBeLessThanOrEqual(60);
     expect(words(boundBoardPolicyCardText({ ...base, startNow: 100000, countWhenAsked: 99999, pausedOther: 99999 }))).toBeLessThanOrEqual(60);

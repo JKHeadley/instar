@@ -68,6 +68,33 @@ describe('job continuity alerts', () => {
     await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(1));
   });
 
+  it('stays quiet for the script supervisor only while configuration switches it off', async () => {
+    scheduler.start();
+    const script = { ...job, name: 'Script Job Supervisor', slug: 'script-job-supervisor', origin: 'instar', runner: 'script',
+      execute: { type: 'script', value: 'script-job-supervisor.mjs' } } as JobDefinition;
+    const overdue = new Date(Date.now() - 10 * 60_000).toISOString();
+    project.state.set('job-last-success-script-job-supervisor', overdue);
+    project.state.set('job-last-success-health-check', overdue);
+    const check = (current: JobDefinition) => { (scheduler as any).jobs = [current]; (scheduler as any).checkSilentJobs(); };
+
+    scheduler.setConfigReader(() => ({ jobs: { scriptRunners: { enabled: false } } }));
+    check(script);
+    await Promise.resolve();
+    expect(raise).not.toHaveBeenCalled();
+
+    // Another job with script runners off runs as a session instead, so its silence is still a fault.
+    check({ ...script, slug: 'health-check', name: 'Health Check' });
+    await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(1));
+    expect(raise.mock.calls[0][1]).toContain('Health Check');
+
+    // Configured on, but not running (a safety hold, a full machine): the alarm must come.
+    vi.spyOn(scheduler, 'scriptRunnerConfiguredFor').mockReturnValue(true);
+    expect(scheduler.scriptRunnersActiveFor('script-job-supervisor')).toBe(false);
+    check(script);
+    await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(2));
+    expect(raise.mock.calls[1][1]).toContain('Script Job Supervisor');
+  });
+
   it('retries a rejected operator send instead of marking it delivered', async () => {
     project.state.saveJobState({ slug: job.slug, firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString(), consecutiveFailures: 0 });
     raise.mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce({ messageId: 1 });

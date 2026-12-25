@@ -21,7 +21,7 @@ function fixture() {
   const stateDir = path.join(root, '.instar'); fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
   const savedPath = path.join(stateDir, 'state', 'dashboard-message.json');
   const saved = JSON.stringify({ messageId: 88, savedAt: '2026-09-10T00:00:00.000Z' }); fs.writeFileSync(savedPath, saved);
-  const telegram = new TelegramAdapter({ token: '123:dashboard-http-fixture', chatId: '-100123', dashboardTopicId: 5, dashboardPin: '123456' }, stateDir);
+  const telegram = new TelegramAdapter({ token: '123:dashboard-http-fixture', chatId: '-100123', dashboardTopicId: 5 }, stateDir);
   cleanup.push(() => telegram.stop());
   const config = { projectName: 'dashboard-http-fixture', projectDir: root, stateDir, port: 0, authToken: 'fixture-auth',
     sessions: {}, tunnel: { enabled: true, type: 'quick' } };
@@ -32,6 +32,25 @@ function fixture() {
 }
 
 describe('dashboard refresh HTTP edit rejection', () => {
+  it('returns 502 for a duplicate with only a legacy ID and 200 after a confirmed edit', async () => {
+    const f = fixture();
+    const duplicate = new TelegramOriginHoldError('duplicate-content');
+    const wire = vi.fn().mockRejectedValueOnce(duplicate)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, result: { message_id: 88 } })))
+      .mockRejectedValueOnce(new TelegramOriginHoldError('duplicate-content'));
+    vi.stubGlobal('fetch', wire);
+    const send = vi.spyOn(f.telegram, 'sendToTopic');
+    const refresh = () => request(f.app).post('/telegram/dashboard-refresh').set('Authorization', 'Bearer fixture-auth').send({});
+    expect((await refresh()).status).toBe(502);
+    expect(fs.readFileSync(f.savedPath, 'utf8')).toBe(f.saved);
+    expect((await refresh()).status).toBe(200);
+    const repeated = await refresh();
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.action).toBe('refreshed');
+    expect(send).not.toHaveBeenCalled();
+    expect(wire).toHaveBeenCalledTimes(3);
+  });
+
   it.each(['held', 'outcome-unknown'] as const)('returns the existing failure response for %s without creating another send', async outcome => {
     const f = fixture();
     const held = new TelegramOriginHoldError('credential-capacity-unavailable', 'original-operation', outcome);

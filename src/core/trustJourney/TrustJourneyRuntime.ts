@@ -435,11 +435,11 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       case 'slack-role': return slackRoleRaises(c.role);
       case 'board-policy': return d.boardPolicy && c.policy === d.boardPolicy.current() ? [] : boardPolicyRaises(c.policy);
       case 'board-policy-bound': {
-        // Row 1: a raise only while the board is running, the base is plain strict and the cohort is not empty.
-        if (!d.boardPolicyBound || c.count <= 0 || c.count !== c.cohort.length) return [];
+        // Row 1: a raise only while the board is running and the base is plain strict. An empty cohort covers new cards only.
+        if (!d.boardPolicyBound || c.count !== c.cohort.length) return [];
         if (sha256Hex(c.cardText) !== c.cardTextSha) return [];
         const k = d.boardPolicyBound.check(c);
-        return k.ok ? [`starting ${c.count} waiting agent-only cards without asking each one`] : [];
+        return k.ok ? [c.count ? `starting ${c.count} waiting agent-only cards without asking each one` : 'starting new agent-only cards without asking each one'] : [];
       }
       case 'trust-recovery': return [`recovering trust after incident ${c.incidentId}`];
       case 'one-action': return [`doing ${c.toolName} once`];

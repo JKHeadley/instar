@@ -13,7 +13,7 @@ export interface BoundCardFacts {
   ownerQuote?: { text: string; when: string };
   /** How many cards that earlier ask said would start. */
   countWhenAsked: number;
-  /** Cards that start now: the snapshot size. */
+  /** Cards that start now: the snapshot size. 0 = none waits; the approval then covers new cards only. */
   startNow: number;
   /** Cards paused for other reasons; they stay paused and still ask when unpaused (50d4ac30 point 6). */
   pausedOther: number;
@@ -37,7 +37,9 @@ function windowText(minutes: number): string {
  */
 export function boundBoardPolicyCardText(f: BoundCardFacts): string {
   const grew = f.ownerQuote && f.startNow !== f.countWhenAsked ? ` (it was ${f.countWhenAsked})` : '';
-  const starts = `${plural(f.startNow, 'waiting card', 'waiting cards')}${grew}, then new agent-only cards. Anything sent outside still asks you.`;
+  const starts = f.startNow
+    ? `${plural(f.startNow, 'waiting card', 'waiting cards')}${grew}, then new agent-only cards. Anything sent outside still asks you.`
+    : 'every new agent-only card by itself. None is waiting today. Anything sent outside still asks you.';
   // Without a recorded earlier reply (the owner pressed widen on the Work page), the card makes no quote.
   const lines = [
     'Let agent-only work cards start by themselves',

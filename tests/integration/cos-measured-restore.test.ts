@@ -169,6 +169,70 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
     expect((await t.allNeeds()).v1off).toHaveLength(1);
   });
 
+  const owner = { kind: 'person', personKey: 'owner', proof: 'pin', isOwner: true } as const;
+  it('Done removes just this confirmation on every client, including after later checks and until restored', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    const id = waitCardId(CK);
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+    w1(t);
+    expect(t.svc.tap(owner, id, { action: 'archive', closeAs: 'done', note: 'It is true.' }).ok).toBe(true);
+    const absent = async () => {
+      for (const [client, rows] of Object.entries(await t.allNeeds())) {
+        expect(rows, client + JSON.stringify(rows.map(r => [r.source, r.title]))).toEqual([]);
+      }
+    };
+    await absent();
+    w1(t); await t.loop.tick();
+    await absent();
+    for (let d = 0; d < 3; d++) await t.step();
+    await absent();
+    w1(t);
+    const names = t.svc.view(id)!.card.closeout!.tapId;
+    expect(t.svc.tap(owner, id, { action: 'unarchive', names }).ok).toBe(true);
+    for (const rows of Object.values(await t.allNeeds())) expect(rows).toHaveLength(1);
+  });
+
+  it('the daily note no longer asks for the same confirmation after Done', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    expect(JSON.stringify(t.w.notes)).toContain('cos:confirm-done:' + CK);
+    t.w.notes.length = 0;
+    w1(t);
+    expect(t.svc.tap(owner, waitCardId(CK), { action: 'archive', closeAs: 'done', note: 'Yes.' }).ok).toBe(true);
+    await t.step();
+    const after = JSON.stringify(t.w.notes);
+    expect(after, after).not.toContain('cos:confirm-done:' + CK);
+    expect(after).not.toContain(ITEM);
+  });
+
+  it('the same checklist asks again on every client and in the note after a failed check recovers', async () => {
+    const t = await rig([det, b]);
+    await t.step(); w1(t);
+    expect(t.svc.tap(owner, waitCardId(CK), { action: 'archive', closeAs: 'done', note: 'Yes.' }).ok).toBe(true);
+    for (const rows of Object.values(await t.allNeeds())) expect(rows).toEqual([]);
+    t.w.deterministic = 'fail';
+    await t.step();
+    t.w.notes.length = 0;
+    t.w.deterministic = 'pass';
+    await t.step();
+    for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toHaveLength(1);
+    expect(JSON.stringify(t.w.notes)).toContain('cos:confirm-done:' + CK);
+  });
+
+  it('a plain archive leaves the project waiting, and Done cannot answer a changed list', async () => {
+    for (const done of [false, true]) {
+      const t = await rig([det, b]);
+      await t.step(); w1(t);
+      expect(t.svc.tap(owner, waitCardId(CK), { action: 'archive', ...(done ? { closeAs: 'done', note: 'Yes.' } : {}) }).ok).toBe(true);
+      if (done) {
+        t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own] as never, linked: { repos: ['o/r'], branches: ['b'] } });
+        await t.step();
+      }
+      for (const rows of Object.values(await t.allNeeds())) expect(rows).toHaveLength(1);
+    }
+  });
+
   it('a check that fails again takes the answer off the card, and it returns when the checks pass', async () => {
     const t = await rig([det, b]);
     await t.step();

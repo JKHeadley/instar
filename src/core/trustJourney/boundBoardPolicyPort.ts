@@ -48,7 +48,6 @@ export function createBoundPolicyPort(getBoard: () => WorkBoardService | null, n
     if (!base.plainStrict) return { ok: false, reason: 'base-not-strict', message: 'The board setting is not the plain ask-every-card setting, so no card was built.' };
     const ttlMinutes = Math.min(Math.max(Math.round(facts.ttlMinutes || BOUND_TTL_DEFAULT_MINUTES), 1), BOUND_TTL_MAX_MINUTES);
     const cohort = svc.cardsReleasedUnder('outward-only');
-    if (!cohort.length) return { ok: false, reason: 'nothing-waiting', message: 'No waiting agent-only card would start, so no card was built.' };
     const pausedIds = svc.pausedCardIds();
     const cardText = boundBoardPolicyCardText({ ...facts, ttlMinutes, startNow: cohort.length, pausedOther: pausedIds.length });
     const change: BoundChange = {
@@ -86,7 +85,7 @@ export function createBoundPolicyPort(getBoard: () => WorkBoardService | null, n
       if (!w.ok && w.error === 'not-durable') return { ok: false, uncertain: true, detail: 'the approval may not be saved yet' };
       if (!w.ok) return { ok: false, detail: 'the approval could not be saved' };
       if (!w.inForce) return { ok: false, detail: 'superseded by a newer board setting' };
-      return { ok: true, detail: `${change.count} cards may start` };
+      return { ok: true, detail: change.count ? `${change.count} cards may start` : 'new agent-only cards may start' };
     },
     async voidConsumption(consumptionId) {
       const svc = getBoard();

@@ -550,7 +550,7 @@ export interface ChiefOfStaffLoopDeps {
   pauseAsk?: PauseAskDeps;
   log?: (line: string) => void;
   /** The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1), synced at the end of each tick. */
-  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet'>>;
+  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet' | 'confirmedDone'>>;
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
@@ -606,7 +606,7 @@ export interface ProjectOverviewRow {
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'conversationKey' | 'goal' | 'title' | 'lastVerdict' | 'lastCheckAt' | 'nextCheckAt' |
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
-> & ProjectProgressStatus & { nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string };
+> & ProjectProgressStatus & { nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
 
 /** The hash a failed gather records (its evidence was never read). */
 const UNREAD_EVIDENCE_HASH = 'x'.repeat(64);
@@ -1157,17 +1157,25 @@ export class ChiefOfStaffLoop {
     } catch { /* @silent-fallback-ok: the coverage view reports unavailable. */ return null; }
   }
 
+  private confirmationDone(p: BoundProject, ref: string | null): boolean {
+    const binding = p.binding.bindingHlc;
+    // An unreadable board leaves the independent reminder visible.
+    return !!ref && !!binding && this.safe(() => this.d.waitCards?.confirmedDone?.(p.conversationKey, ref, binding) === true, false);
+  }
+
   private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key)): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     // Folded once for all projects: per project it cost two whole-union passes on the server's main thread.
     const shared = projectCheckFolds(union);
     return boundProjects(union).map((p) => {
       const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding, shared);
+      const waiting = st.lastVerdict === 'waiting-on-user';
+      const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
+      const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
+      const done = waitKind === 'confirm' && this.confirmationDone(p, ref);
       return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
-        // The current wait's kind, from this record (needs-you-owner-source-adapters §6): what Needs-you may hide is read here, never from a card that may lag.
-        ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) } : {}),
-        // The current wait episode (§6 "One row per card"): the record that started it, the same ref the wait card mirrors.
-        ...(st.lastVerdict === 'waiting-on-user' ? (() => { const ref = this.safe(() => currentWaitRef(union, p.conversationKey), null); return ref ? { waitEpisode: waitEpisodeId(ref) } : {}; })() : {}) };
+        ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
+        ...(done ? { waitDone: true as const } : {}) };
     });
   }
 
@@ -2120,7 +2128,17 @@ export class ChiefOfStaffLoop {
     // a project parked THIS tick) survives — nothing is ever dropped as a class.
     const seen = new Set<string>(); const items: NoteItem[] = [];
     const late = this.pastExpectedLines(union, projects, now);
-    for (const i of [...derived, ...transient, ...late]) { const k = i.action?.id.replace(/~[0-9a-f]{6}$/, '') ?? i.text; if (seen.has(k) || seen.has(i.text)) continue; seen.add(k); seen.add(i.text); if (!this.askedEnough(union, i)) items.push(i); }
+    for (const i of [...derived, ...transient, ...late]) {
+      const k = i.action?.id.replace(/~[0-9a-f]{6}$/, '') ?? i.text;
+      if (seen.has(k) || seen.has(i.text)) continue;
+      seen.add(k); seen.add(i.text);
+      // Both a queued button and a fresh one can repeat the same confirmation.
+      if (i.confirm && i.ask) {
+        const p = projects.find((project) => project.conversationKey === i.ask!.project);
+        if (p && this.confirmationDone(p, this.safe(() => currentWaitRef(union, p.conversationKey), null))) continue;
+      }
+      if (!this.askedEnough(union, i)) items.push(i);
+    }
     if (items.length) items.push(...pausedLines);
     const expiresIn = lease.expiresAt ? Date.parse(lease.expiresAt) - now : null;
     const statusUrl = this.safe(() => this.d.statusUrl(), null);
