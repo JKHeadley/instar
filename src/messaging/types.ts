@@ -572,7 +572,7 @@ export interface IMessageStore {
   /** Query inbox messages with filters */
   queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
 
-  /** Read retry metadata without reopening unchanged envelopes when supported. */
+  /** Read retry metadata without reopening unchanged envelopes when supported. Read messages are final and left out. */
   queryRetryInbox?(agentName: string): Promise<RetryInboxEntry[]>;
 
   /** Query outbox messages with filters */
