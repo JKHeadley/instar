@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-25T10:43:41.217Z",
+  "slug": "group-push-list-dashboard",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-scope.mjs"
+    ],
+    "addedLines": 8,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd850f3a21015645a18c04aeb11535cbedad954e5ce84119f53979ca97325173",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the scan runs once per push; no timer, retry or message is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more folder in an import scan and one more form of path; the limit, the final listing and the full verification stay as they are.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T10-43-15-984Z-group-push-list-dashboard-2db9f8a1.json",
+      "hash": "9e9291fbdfd43041b24dd48575728b66a4b80291",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-push-list-dashboard.md",
+      "hash": "433a168b8223b793fc6e251c9cc562408a170640",
+      "stagedHash": "433a168b8223b793fc6e251c9cc562408a170640"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 110
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 187
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "9bcfa037bfe5378a9a2024e937c321245052fa77",
+        "stagedBlob": "c6f7d3e1b253f8d48a5f3c58e50a899971a3b1e3"
+      }
+    ]
+  }
+}

@@ -496,6 +496,11 @@ if (out) {
       'tests/unit/unrelated.test.ts': "import { x } from 'vitest';\n",
       'tests/helpers/setupUser.ts': "export { mid } from '../../src/core/mid.js';\n",
       'tests/vitest-setup.ts': "import '../src/core/usesTypes.js';\n",
+      'dashboard/console/part.js': 'export const part = 1;\n',
+      'dashboard/console/app.js': "import { part } from './part.js';\nexport const app = part;\n",
+      'tests/unit/console.test.ts': "import { app } from '../../dashboard/console/app.js';\n",
+      'dashboard/docs/page.js': "export const load = () => import('/dashboard/console/part.js');\n",
+      'tests/unit/docs-page.test.ts': "import { load } from '../../dashboard/docs/page.js';\n",
     };
     const opts = { files: Object.keys(tree).filter(f => !f.endsWith('.json')), readFile: (f: string) => tree[f] };
 
@@ -516,7 +521,11 @@ if (out) {
       expect(relatedCandidateTests(['src/core/usesTypes.ts'], opts)).toEqual([]);
     });
 
-    it('returns no candidates (whole-suite listing) for a changed source outside src, tests and scripts', () => {
+    it('reaches the tests of a changed dashboard script, also through a page that loads it by its served path', () => {
+      expect(relatedCandidateTests(['dashboard/console/part.js', 'dashboard/console/console.css'], opts).sort()).toEqual(['tests/unit/console.test.ts', 'tests/unit/docs-page.test.ts']);
+    });
+
+    it('returns no candidates (whole-suite listing) for a changed source outside the scanned folders', () => {
       expect(relatedCandidateTests(['src/core/leaf.ts', 'packages/threadline-core/src/index.ts'], opts)).toEqual([]);
     });
   });

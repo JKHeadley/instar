@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-push-list-dashboard",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T10:43:15.984Z",
+  "artifactPath": "upgrades/side-effects/group-push-list-dashboard.md",
+  "artifactSha256": "f24b241c3b4f6df4c5c7f96f9e77a7a61e8a0865ee70b8d5df9508af0d61b4ed",
+  "coveredFiles": [
+    "scripts/lib/pre-push-scope.mjs",
+    "tests/unit/scripts/pre-push-scope.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more folder in an import scan and one more form of path; the limit, the final listing and the full verification stay as they are.",
+  "eli16Path": "upgrades/side-effects/push-list-dashboard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-push-list-dashboard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd850f3a21015645a18c04aeb11535cbedad954e5ce84119f53979ca97325173",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T10:43:16.166Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the scan runs once per push; no timer, retry or message is added"
+  }
+}
