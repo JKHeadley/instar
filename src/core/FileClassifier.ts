@@ -166,6 +166,7 @@ const DEFAULT_GENERATED_PATTERNS = [
   // whole `.instar/state/` tree — only the paths whose classification names
   // `git-sync-excluded` as its file-level arm.
   '.instar/state/attention-items.json',
+  '.instar/state/attention-items-archive.json',
   '.instar/state/evolution/',
   '.instar/state/boot-session-census',
   '.instar/state/boot-session-census/',

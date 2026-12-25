@@ -587,6 +587,7 @@
       "transport": "peer-http",
       "paths": [
         "state/attention-items.json",
+        "state/attention-items-archive.json",
         "state/attention-suppressed.jsonl"
       ],
       "grandfathered": false

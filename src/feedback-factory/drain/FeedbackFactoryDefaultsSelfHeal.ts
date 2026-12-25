@@ -80,7 +80,11 @@ export async function runFeedbackFactoryDefaultsSelfHeal(options: FeedbackDefaul
   const ctx = makeContext();
   if (ctx.inspection.posture === 'fleet-dark') { store.close(); return { attempted: false, outcome: 'fleet-dark' }; }
   let restartVerificationRequired: boolean;
-  try { restartVerificationRequired = gate.needsRestartVerification(ctx); }
+  try {
+    const row = store.load('feedback-factory-generated-defaults-heal:generated-defaults');
+    if (row?.status === 'exhausted') gate.pruneTerminal();
+    restartVerificationRequired = gate.needsRestartVerification(ctx);
+  }
   catch { store.close(); return stateFailure(); }
   if (ctx.inspection.posture === 'healthy' && !restartVerificationRequired) { store.close(); return { attempted: false, outcome: 'healthy' }; }
   const result = await gate.attempt(ctx);

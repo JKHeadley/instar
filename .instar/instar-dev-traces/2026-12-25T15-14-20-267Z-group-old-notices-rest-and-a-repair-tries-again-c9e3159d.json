@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-old-notices-rest-and-a-repair-tries-again",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:14:20.267Z",
+  "artifactPath": "upgrades/side-effects/group-old-notices-rest-and-a-repair-tries-again.md",
+  "artifactSha256": "0a1189bdfa14bc9fd66595a3e7fe4ff306e1dfd18c93f5b7da225598406d4749",
+  "coveredFiles": [
+    "src/core/FileClassifier.ts",
+    "src/data/state-coherence-registry.json",
+    "src/feedback-factory/drain/FeedbackFactoryDefaultsSelfHeal.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/unit/attention-lifecycle-store.test.ts",
+    "tests/unit/feedback-factory-generated-defaults.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Old rows move into a second file at start and one existing clean-up is called; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/old-notices-rest-and-a-repair-tries-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-notices-rest-and-a-repair-tries-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "050373ccc96a5709d244a71713d7c362a11c02114897f9a4630ec7073ff27fb8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T15:14:21.087Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
