@@ -13226,6 +13226,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       }
     }
 
+    // Failed starts clear their adapter above. Readiness tracks startup, even while reconnecting.
+    if (!telegram && (whatsappAdapter || slackAdapter || imessageAdapter)) bootReadiness().mark('messaging');
+
     // Wire the topic-binding checker for the zombie-killer. Topic-bound sessions
     // (live Telegram topic, Slack channel, iMessage thread) are *waiting* for the
     // user; "idle at prompt" is healthy. Without this exemption, the killer cuts

@@ -3,6 +3,7 @@
 // the restart attribution record the next boot reads back.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -21,6 +22,31 @@ function clock(start = 1_000_000) {
   let t = start;
   return { now: () => t, advance: (ms: number) => { t += ms; } };
 }
+
+describe('messaging startup without Telegram', () => {
+  it('marks each surviving adapter ready and leaves three failed starts unmarked', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/commands/server.ts'), 'utf8');
+    const mark = source.match(/^ +if \(!telegram && .*\) bootReadiness\(\)\.mark\('messaging'\);$/m);
+    expect(mark).not.toBeNull();
+    const adapters = ['whatsappAdapter', 'slackAdapter', 'imessageAdapter'];
+    for (const adapter of adapters) {
+      const start = source.indexOf(`await ${adapter}.start();`);
+      const reset = source.indexOf(`${adapter} = undefined;`, start);
+      expect(start).toBeGreaterThan(-1);
+      expect(reset).toBeGreaterThan(start);
+      expect(reset).toBeLessThan(mark!.index!);
+    }
+    for (const started of [...adapters, undefined]) {
+      const tracker = new BootReadinessTracker();
+      runInNewContext(mark![0], {
+        bootReadiness: () => tracker, telegram: undefined,
+        ...Object.fromEntries(adapters.map(name => [name, name === started ? {} : undefined])),
+      });
+      tracker.markReady();
+      expect(tracker.snapshot().subsystems.messaging).toBe(started ? 'ready' : 'not-started');
+    }
+  });
+});
 
 describe('BootReadinessTracker', () => {
   it('starts "starting" with every subsystem pending and a retry estimate', () => {
