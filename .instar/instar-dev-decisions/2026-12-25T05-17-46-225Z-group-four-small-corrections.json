@@ -1,0 +1,154 @@
+{
+  "ts": "2026-12-25T05:17:46.225Z",
+  "slug": "group-four-small-corrections",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: scripts/test-bootstrap-relay.mjs matches relay / delivery path",
+    "safety-invariant proximity: scripts/test-multi-agent-relay.mjs matches relay / delivery path",
+    "safety-invariant proximity: scripts/test-relay-cloud.mjs matches relay / delivery path",
+    "safety-invariant proximity: scripts/test-relay-live.mjs matches relay / delivery path"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 1890,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/MemoryExporter.ts",
+      "src/monitoring/DuplicateSessionReconciler.ts",
+      "src/monitoring/compactionCanary.ts",
+      "scripts/demo-two-agents.mjs",
+      "scripts/seed-registry.mjs",
+      "scripts/test-bootstrap-relay.mjs",
+      "scripts/test-multi-agent-relay.mjs",
+      "scripts/test-relay-cloud.mjs",
+      "scripts/test-relay-live.mjs"
+    ],
+    "addedLines": 15,
+    "deletedLines": 1875
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9dff35590a00b7ea83c34bb977001d2191cefc08063d6b7cc0cf4c5be0887677",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; the notice comes at the same moment as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One filter in the export of the memory file, two sentences of one notice, one optional number in a report, and six unused files; nothing is stored and a revert undoes all four.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-17-05-391Z-group-four-small-corrections-be62efc7.json",
+      "hash": "aefa4a6b2488ad8eb66d213ada073c14ecf563b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-four-small-corrections.md",
+      "hash": "38dc5e30069324591dc1cb6282fbcb834291eb79",
+      "stagedHash": "38dc5e30069324591dc1cb6282fbcb834291eb79"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 244
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/demo-two-agents.mjs",
+        "added": 0,
+        "deleted": 187,
+        "baseBlob": "69c9110e2105e6d8aac1c0514a278c4d73794386",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/seed-registry.mjs",
+        "added": 0,
+        "deleted": 258,
+        "baseBlob": "5ceb7180151713d22d46a9b4277ff06e757f4ae7",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/test-bootstrap-relay.mjs",
+        "added": 0,
+        "deleted": 91,
+        "baseBlob": "1d262dc183ff1db37383f9079cfc9da6566dc869",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/test-multi-agent-relay.mjs",
+        "added": 0,
+        "deleted": 395,
+        "baseBlob": "7b0fd05cbf149442abe64d7e21627a2c1f51f6e7",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/test-relay-cloud.mjs",
+        "added": 0,
+        "deleted": 389,
+        "baseBlob": "c17381d7dff931d808b4a086e5e19d5b9519aa7f",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/test-relay-live.mjs",
+        "added": 0,
+        "deleted": 550,
+        "baseBlob": "63e7daa975fb7ed6ca1de598e958831b93ecab85",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/memory/MemoryExporter.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "ffecbb52101fa3c8bb4c0726abed8fc71b76a1c5",
+        "stagedBlob": "73986aea4541f143645c36ea5b6e428741b1dc06"
+      },
+      {
+        "path": "src/monitoring/DuplicateSessionReconciler.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e2d79f9604e74b95a4c8eda7979ceaf47088cb39",
+        "stagedBlob": "b26e1321b1bbb1d4bd575517349da9bf4a04dba3"
+      },
+      {
+        "path": "src/monitoring/compactionCanary.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "25dd802cb311f7c0593b96c13bef3a1041a92fdd",
+        "stagedBlob": "3b1d0210cf5587d6c24d3c54c1483f697b1997b8"
+      }
+    ]
+  }
+}

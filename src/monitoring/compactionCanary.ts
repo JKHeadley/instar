@@ -224,6 +224,8 @@ export interface CanaryGroup {
   synthesizedSignals: number;
   /** Compactions whose recovery block was cut to a preview by the hook-output limit. */
   truncated?: number;
+  /** Compactions replaced before a prompt could carry their recovery data. */
+  superseded?: number;
 }
 
 export interface CanaryReport { epochStartedAt: number; switchOn: boolean; groups: CanaryGroup[]; recent: CanaryDetection[]; ledgerResetAt: number | null; unreadableTranscripts: number }
@@ -584,7 +586,7 @@ export class CompactionCanary {
       // An engine with no positive-control path (Codex) stops at accruing: §9.1 healthy needs one.
       else if (profile.positiveControl && complete.length >= healthyMin && synthetic >= 1 && pending === 0) state = 'healthy';
       else state = 'accruing'; // every settled detection is complete, but not yet N of them or no synthetic positive
-      out.push({ machine, engine, version, state, detected: ds.length, complete: complete.length, pending, synthetic, marking, profile, synthesizedSignals: signals.get(k) ?? 0, truncated: ds.filter((d) => d.recoveryTruncated === true).length });
+      out.push({ machine, engine, version, state, detected: ds.length, complete: complete.length, pending, synthetic, marking, profile, synthesizedSignals: signals.get(k) ?? 0, ...(seedCarried ? { superseded: ds.length - judged.length } : {}), truncated: ds.filter((d) => d.recoveryTruncated === true).length });
     }
     // Claude Code always has a row (a Codex-only epoch must not hide it).
     if (!out.some((g) => g.engine === 'claude-code')) out.push({ machine: this.o.machineId, engine: 'claude-code', version: 'unknown', state: switchOn ? 'uninitialized' : 'n/a', detected: 0, complete: 0, pending: 0, synthetic: 0, marking: 'native', profile: profileOf('claude-code'), synthesizedSignals: 0 });

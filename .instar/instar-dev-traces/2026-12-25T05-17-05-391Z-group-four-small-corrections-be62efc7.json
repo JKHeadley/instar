@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-four-small-corrections",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:17:05.391Z",
+  "artifactPath": "upgrades/side-effects/group-four-small-corrections.md",
+  "artifactSha256": "d23fd0f5d69541da1fb0638c8d133bcaeb6ad98a8300168e126878ca186d5957",
+  "coveredFiles": [
+    "scripts/demo-two-agents.mjs",
+    "scripts/seed-registry.mjs",
+    "scripts/test-bootstrap-relay.mjs",
+    "scripts/test-multi-agent-relay.mjs",
+    "scripts/test-relay-cloud.mjs",
+    "scripts/test-relay-live.mjs",
+    "src/memory/MemoryExporter.ts",
+    "src/monitoring/DuplicateSessionReconciler.ts",
+    "src/monitoring/compactionCanary.ts",
+    "tests/unit/DuplicateSessionReconciler.test.ts",
+    "tests/unit/codex-seed.test.ts",
+    "tests/unit/memory-exporter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One filter in the export of the memory file, two sentences of one notice, one optional number in a report, and six unused files; nothing is stored and a revert undoes all four.",
+  "eli16Path": "upgrades/side-effects/four-small-corrections.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-small-corrections.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9dff35590a00b7ea83c34bb977001d2191cefc08063d6b7cc0cf4c5be0887677",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:17:06.033Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; the notice comes at the same moment as before."
+  }
+}
