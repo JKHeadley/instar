@@ -1,0 +1,131 @@
+{
+  "ts": "2026-12-25T03:35:23.866Z",
+  "slug": "group-dashboard-pin-sentences",
+  "headCommit": "403cda920dabbccc2f2ffd0c88c9117574320213",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/dashboardPinSentenceText.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8c05ab5262e6678ff7ec81af246f1e02b38a6f263d04b5329b5dde382e452545",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; the replacement runs once in each update and finds nothing the second time"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes sentences in instruction files only; no code path, route or stored data changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T03-34-58-355Z-group-dashboard-pin-sentences-da237572.json",
+      "hash": "495c763b1a07237a7c624b1a56517a4eb3cf0cff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-dashboard-pin-sentences.md",
+      "hash": "65999574e01300e48d584d66332122a4a6690f36",
+      "stagedHash": "65999574e01300e48d584d66332122a4a6690f36"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 249
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 204
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 66
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 144
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 21
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 270
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 102
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 35
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 120
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 90
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 57
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 353
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 10,
+        "baseBlob": "f01f86c0a5f4b6190243bc86e0b2f35f64d47b25",
+        "stagedBlob": "9444533f468801d6b212ceb2b273358a2e0487bc"
+      },
+      {
+        "path": "src/core/dashboardPinSentenceText.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7e6997eb893592b027205417bd5c7818f1bac7d3"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "887cbe4068b0522a42e577c23a3898b03b794a7c",
+        "stagedBlob": "8932b5bd8d507ab397914e6dbc6f081d4372b167"
+      }
+    ]
+  }
+}
