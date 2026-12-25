@@ -55,7 +55,7 @@ describe('dashboard edits through production origin startup', () => {
   it('holds a tokenless adapter edit at active origin egress without reaching the network', async () => {
     const f = await fixture();
     const adapter = new TelegramAdapter({ token: undefined as never, chatId: '-100123',
-      dashboardTopicId: 5, dashboardPin: '123456' }, path.dirname(path.dirname(f.savedPath)), { suppressLifelineAutoCreate: true });
+      dashboardTopicId: 5 }, path.dirname(path.dirname(f.savedPath)), { suppressLifelineAutoCreate: true });
     cleanup.push(() => adapter.stop());
     const wire = vi.fn();
     vi.stubGlobal('fetch', wire);

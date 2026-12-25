@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-dashboard-pin-private",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:22:58.500Z",
+  "artifactPath": "upgrades/side-effects/group-dashboard-pin-private.md",
+  "artifactSha256": "e3b08539628f5c38348333283719d50f0ec80f7517556e0657244e7e0193bfc9",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/telegram-dashboard-edit-rejection.test.ts",
+    "tests/unit/fix-dashboard-no-pin-in-chat.test.ts",
+    "tests/unit/telegram-dashboard-edit-rejection.test.ts",
+    "tests/unit/telegram-dashboard-pin-leak.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Removes one line from one group message and answers one existing command with an existing private send; nothing is stored; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/dashboard-pin-private.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dashboard-pin-private.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "17013403f5075bce482be1b9dbc0a410955e1414189cedc561daff1871c3bbcb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:22:58.864Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; one private message for one command"
+  }
+}
