@@ -400,15 +400,62 @@ describe('mergeCommitmentViews + resolveBareId (§3.1/§3.3)', () => {
         own: [fakeCommitment({ id: 'CMT-2056', originMachineId: 'm_b' })],
         replicas: [{ ownerMachineId: 'm_b', receivedAt: new Date().toISOString(), records: [peerCopy('CMT-2056', 'm_b')] }],
       });
-      expect(rows).toHaveLength(2); // still two rows in the merged VIEW
-      // Today's call shape (no ownMachineId) keeps its old verdict.
-      expect(resolveBareId(rows, 'CMT-2056', 'm_b')).toBe('ambiguous');
+      expect(rows).toHaveLength(1); // an exact twin is shown once: the row the origin published
       const r = resolveBareId(rows, 'CMT-2056', 'm_b', 'm_a');
       expect(r).not.toBe('ambiguous');
       expect((r as { viewSource: string }).viewSource).toBe('replica');
       expect((r as { replicaOwnerMachineId: string }).replicaOwnerMachineId).toBe('m_b');
       // Bare id (no origin) collapses too: every match names one origin.
       expect((resolveBareId(rows, 'CMT-2056', undefined, 'm_a') as { viewSource: string }).viewSource).toBe('replica');
+    });
+
+    it('a restored copy that differs in ANY stored field stays visible beside the origin\'s row, and routing still goes to the origin', () => {
+      const versions: Array<Partial<Commitment>> = [{ version: 1 }, { status: 'withdrawn' }, { userRequest: 'do the thing [redacted]' }, { aFieldAddedLater: 'x' } as Partial<Commitment>];
+      for (const over of versions) {
+        const rows = mergeCommitmentViews({
+          ownMachineId: 'm_a',
+          own: [fakeCommitment({ id: 'CMT-2056', originMachineId: 'm_b' })],
+          replicas: [{ ownerMachineId: 'm_b', receivedAt: new Date().toISOString(), records: [{ ...peerCopy('CMT-2056', 'm_b'), ...over }] }],
+        });
+        expect(rows.map((r) => r.viewSource)).toEqual(['own', 'replica']);
+        // The call shape without ownMachineId keeps its old verdict.
+        expect(resolveBareId(rows, 'CMT-2056', 'm_b')).toBe('ambiguous');
+        expect((resolveBareId(rows, 'CMT-2056', 'm_b', 'm_a') as { replicaOwnerMachineId: string }).replicaOwnerMachineId).toBe('m_b');
+      }
+    });
+
+    it('the row kept for an exact twin is the origin\'s, with its publisher, age and pending mark; the stores are not changed', () => {
+      const now = new Date('2026-12-25T12:00:00Z');
+      const own = [fakeCommitment({ id: 'CMT-2056', originMachineId: 'm_b', resolution: undefined })];
+      const records = [peerCopy('CMT-2056', 'm_b')];
+      const before = JSON.stringify({ own, records });
+      const rows = mergeCommitmentViews({
+        ownMachineId: 'm_a', own,
+        replicas: [{ ownerMachineId: 'm_b', receivedAt: '2026-12-25T11:59:00Z', records }],
+        pendingKeys: new Set([compositeKey('m_b', 'CMT-2056')]), now: () => now,
+      });
+      expect(rows).toEqual([{ ...records[0], viewSource: 'replica', stalenessMs: 60_000, replicaOwnerMachineId: 'm_b', pendingMutation: true }]);
+      expect(JSON.stringify({ own, records })).toBe(before);
+    });
+
+    it('a restored copy stays when its origin published nothing: origin absent, or the same copy held only by a third machine', () => {
+      const own = [fakeCommitment({ id: 'CMT-2056', originMachineId: 'm_b' })];
+      expect(mergeCommitmentViews({ ownMachineId: 'm_a', own, replicas: [] }).map((r) => r.viewSource)).toEqual(['own']);
+      const third = mergeCommitmentViews({
+        ownMachineId: 'm_a', own,
+        replicas: [{ ownerMachineId: 'm_c', receivedAt: new Date().toISOString(), records: [peerCopy('CMT-2056', 'm_b')] }],
+      });
+      expect(third).toHaveLength(2);
+    });
+
+    it('the phone\'s counts: an exact twin counts once, two versions count as two, the same number from two machines stays two', () => {
+      const now = Date.parse('2026-06-06T01:00:00Z');
+      const total = (own: Commitment[], record: ReplicatedCommitment) => summarizeCommitments(mergeCommitmentViews({
+        ownMachineId: 'm_a', own, replicas: [{ ownerMachineId: 'm_b', receivedAt: new Date(now).toISOString(), records: [record] }], now: () => new Date(now),
+      }), now).commitments.length;
+      expect(total([fakeCommitment({ originMachineId: 'm_b' })], peerCopy('CMT-001', 'm_b'))).toBe(1);
+      expect(total([fakeCommitment({ originMachineId: 'm_b', version: 3 })], peerCopy('CMT-001', 'm_b'))).toBe(2);
+      expect(total([fakeCommitment({ originMachineId: 'm_a' })], peerCopy('CMT-001', 'm_b'))).toBe(2);
     });
 
     it('origin is US + a peer holds a copy of our record: resolves to our OWN row', () => {

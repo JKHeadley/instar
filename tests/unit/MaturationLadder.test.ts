@@ -357,4 +357,13 @@ describe('the shipped registry (maturation review 2026-11-05)', async () => {
     const e = byId('monitoring.autonomousHeartbeat');
     expect(deriveLadderRung(e, {}, {}).rung).toBe('fleet');
   });
+  it('threadline.requiredAck reads as fleet, because the code treats a missing setting as on', async () => {
+    const { resolveRequiredAckEnabled } = await import('../../src/threadline/requiredAckService.js');
+    expect(resolveRequiredAckEnabled(undefined, {})).toBe(true);
+    const e = byId('threadline.requiredAck');
+    expect(e.shippedOn!.ref).toContain('resolveRequiredAckEnabled');
+    expect(deriveLadderRung(e, {}, {}).rung).toBe('fleet');
+    expect(deriveLadderRung(e, { developmentAgent: true }, {}).rung).toBe('fleet');
+    expect(nextRung(e, 'fleet')).toBeNull();
+  });
 });
