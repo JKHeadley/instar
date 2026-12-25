@@ -3,7 +3,7 @@
  * Every case builds a small fake install (package.json, dist/cli.js, a .bin link) under a temp
  * stateDir; nothing outside that folder is read or written. Clocks are injected values.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { HeldInServiceCopy, OWNER_MARKER, heldCopyName, heldCopyAttemptDue, held
 import { buildSync } from 'esbuild';
 import { guardedSwap, readSwapGeneration, bumpSwapGeneration, withShadowSwapLock, ShadowSwapBusyError, ShadowSwapUnsafeError, SWAP_LOCK_NAME, SWAP_GENERATION_REL, INITIAL_GENERATION } from '../../src/core/shadowSwapLock.js';
 import { spawnSync } from 'node:child_process';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const MIN = 60_000;
@@ -89,6 +90,62 @@ describe('making the copy', () => {
     expect(JSON.stringify(journal)).not.toMatch(/[0-9a-f]{64}/); // no digest in the journal
   });
 
+  it('keeps a new copy out of git add -A and repairs a pre-update copy without rebuilding it', async () => {
+    const version = '1.3.10-dev.1';
+    const held = path.join(stateDir, heldCopyName(version));
+    const ignore = path.join(held, '.gitignore');
+    const git = (...args: string[]) => SafeGitExecutor.run(args, { cwd: tmp, operation: 'held-copy-test' });
+    git('init', '-q');
+    git('config', 'core.excludesFile', '/dev/null');
+    expect((await make(() => version).pass()).outcome).toBe('made');
+    const inode = fs.statSync(held).ino;
+    git('add', '-A');
+    expect(git('ls-files')).not.toContain(heldCopyName(version));
+    expect(fs.readFileSync(ignore, 'utf8')).toBe('*\n');
+
+    // Model a copy from the previous version. Once staged, the files stay tracked even after repair.
+    SafeFsExecutor.safeUnlinkSync(ignore, { operation: 'held-copy-test:legacy' });
+    git('add', '-A');
+    expect(git('ls-files')).toContain(heldCopyName(version) + '/package.json');
+    expect((await make(() => version).pass()).outcome).toBe('held');
+    expect(fs.statSync(held).ino).toBe(inode);
+    expect(fs.readFileSync(ignore, 'utf8')).toBe('*\n');
+    expect(git('ls-files')).toContain(heldCopyName(version) + '/package.json');
+  });
+
+  it('restores from a held copy containing the ignore file', async () => {
+    const version = '1.3.10-dev.1';
+    expect((await make(() => version).pass()).outcome).toBe('made');
+    fs.renameSync(live, path.join(tmp, 'away'));
+    const helper = path.resolve(__dirname, '../../src/templates/scripts/instar-shadow-restore.mjs');
+    const restore = spawnSync(process.execPath, [helper, stateDir, '--local-only'], { encoding: 'utf8' });
+    expect(restore.status, restore.stderr).toBe(0);
+    expect(restore.stdout).toContain('from local copy ' + heldCopyName(version));
+    expect(fs.existsSync(path.join(live, '.gitignore'))).toBe(true);
+    expect(fs.readFileSync(path.join(live, '.gitignore'), 'utf8')).toBe('*\n');
+    expect(fs.readFileSync(path.join(live, 'node_modules/instar/dist/cli.js'), 'utf8')).toBe('console.log("cli")\n');
+    expect((await make(() => version).pass()).outcome).toBe('held');
+  });
+
+  it('warns once and still publishes the verified copy if the ignore write fails', async () => {
+    const write = fs.writeFileSync;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fail = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, opts) => {
+      if (String(file).endsWith('/.gitignore')) {
+        write(file, '', opts); // The open succeeded before the write failed.
+        throw new Error('disk full');
+      }
+      write(file, data, opts);
+    });
+    try {
+      expect((await make(() => '1.3.10-dev.1').pass()).outcome).toBe('made');
+      expect(warn.mock.calls.filter(([line]) => String(line).includes('.gitignore'))).toHaveLength(1);
+    } finally {
+      fail.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('a second pass finds its own verified copy held and makes nothing', async () => {
     const h = make(() => '1.3.10-dev.1');
     await h.pass();
@@ -98,9 +155,9 @@ describe('making the copy', () => {
   });
 
   it.each([
-    ['the running server names another build', () => '1.3.9', {}, 'not-in-service'],
-    ['the server has not been up for the settle window', () => '1.3.10-dev.1', { processStartedAt: Date.parse('2026-12-14T16:55:00Z') }, 'settling'],
-    ['free space is short', () => '1.3.10-dev.1', { freeBytes: async () => 1024 }, 'low-disk'],
+    ['the running server names another build', (): string => '1.3.9', {}, 'not-in-service'],
+    ['the server has not been up for the settle window', (): string => '1.3.10-dev.1', { processStartedAt: Date.parse('2026-12-14T16:55:00Z') }, 'settling'],
+    ['free space is short', (): string => '1.3.10-dev.1', { freeBytes: async () => 1024 }, 'low-disk'],
   ] as const)('skips when %s', async (_label, running, extra, reason) => {
     const r = await make(running, extra as Partial<HeldCopyDeps>).pass();
     expect(r).toMatchObject({ outcome: 'skipped', reason });

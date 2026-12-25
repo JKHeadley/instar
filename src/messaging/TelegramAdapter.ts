@@ -1,5 +1,5 @@
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
-import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, unreadableKind } from './userNotices.js';
+import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { timedSync } from '../monitoring/timedSync.js';
 import { resolveAttentionRoutingMode } from './attentionRoutingMode.js';
@@ -7993,7 +7993,7 @@ export class TelegramAdapter implements MessagingAdapter {
       }
     } catch (err) {
       console.error(`[telegram] Failed to download document: ${err}`);
-      await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, '(Document received but I couldn\'t process it. Try sending it again.)')).catch(() => {});
+      await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, oversizedDocumentNotice(doc.file_size) ?? '(Document received but I couldn\'t process it. Try sending it again.)')).catch(() => {});
     }
   }
 

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PRIOR_SHIPPED_SLACK_RELAY_SHA256 = new Set([
+  // Last shipped relay with the 35-second request limit.
+  'cbb15087ed5a10acb0e1b4aac2b93a3384a9b4851e97a9ce59fe98e6508ff29a',
   // Before a private session on Linux could reach the server through its sandbox proxy.
   'fb5e617cf5b0542727687e1e674d9e7f10c4710a78e697aa0d1d903e63b31744',
   // Version shipped through v1.3.2230, before the vault fallback for a stale or

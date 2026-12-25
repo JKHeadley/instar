@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-two-honest-answers-and-a-lean-backup",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T19:23:52.698Z",
+  "artifactPath": "upgrades/side-effects/group-two-honest-answers-and-a-lean-backup.md",
+  "artifactSha256": "b7ac0d0f4f106092cdeeea89f108cf123b2671a5b80e681070676d21fd1d461a",
+  "coveredFiles": [
+    "src/core/HeldInServiceCopy.ts",
+    "src/core/SlackReplyRelayInstaller.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/userNotices.ts",
+    "src/templates/scripts/slack-reply.sh",
+    "tests/integration/slack-reply-relay-migration.test.ts",
+    "tests/unit/held-in-service-copy.test.ts",
+    "tests/unit/lifeline/refused-forward-no-delivered.test.ts",
+    "tests/unit/slack-reply-delivery-id-script.test.ts",
+    "tests/unit/unreadable-kind-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-honest-answers-and-a-lean-backup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-honest-answers-and-a-lean-backup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "685d6d3e568ed5221a99ba54ee88eceb245f776b8c7a414c6ad872af53f23c28",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T19:23:53.322Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

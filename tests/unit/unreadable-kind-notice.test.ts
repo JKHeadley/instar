@@ -34,6 +34,14 @@ function record(target: Driven): Array<{ topic: unknown; text: unknown }> {
   return sent;
 }
 
+const limit = 20 * 1024 * 1024;
+const tooLarge = 'This file exceeds the 20 MB limit for Telegram bots, so please send a smaller file or a link.';
+const documentCases = [limit + 1, limit, limit - 1, undefined];
+const documentUpdate = (size?: number) => update('document', OWNER, {
+  document: { file_id: 'f', file_name: 'notes.pdf', file_size: size }, caption: 'Please check page three.',
+});
+const failDownload = () => vi.fn().mockRejectedValue(new Error('getFile failed: 400'));
+
 let dir: string; let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unread-')); warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
 afterEach(() => { warn.mockRestore(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/unreadable-kind-notice.test.ts' }); });
@@ -67,6 +75,29 @@ describe('through the lifeline', () => {
     return ll;
   }
 
+  it.each(documentCases)('forwards the caption and answers once after download failure, size %s', async size => {
+    const ll = await lifeline();
+    const sent = record(ll);
+    const forwardToServer = vi.fn().mockResolvedValue(true);
+    const downloadDocument = failDownload();
+    Object.assign(ll, { forwardToServer, downloadDocument });
+    await ll.processUpdate(documentUpdate(size));
+    expect(downloadDocument).toHaveBeenCalledOnce();
+    expect(forwardToServer.mock.calls[0][1]).toBe('[document:download-failed] Please check page three.');
+    expect(sent).toEqual([{ topic: 77, text: size === limit + 1 ? tooLarge : 'Received by Instar.' }]);
+  });
+
+  it('queues the caption without promising delivery of the oversized file', async () => {
+    const ll = await lifeline();
+    const sent = record(ll);
+    const enqueue = vi.fn();
+    Object.assign(ll, { forwardToServer: vi.fn().mockResolvedValue(false), downloadDocument: failDownload(),
+      queue: { enqueue }, shouldSendQueueAck: () => true });
+    await ll.processUpdate(documentUpdate(limit + 1));
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ text: '[document:download-failed] Please check page three.' }));
+    expect(sent).toEqual([{ topic: 77, text: tooLarge }]);
+  });
+
   for (const kind of Object.keys(NAMED) as Array<keyof typeof NAMED>) {
     it(`${kind}: one notice in the same topic and one log line`, async () => {
       const ll = await lifeline(); const sent = record(ll);
@@ -94,6 +125,17 @@ describe("through the server's own polling", () => {
   beforeEach(() => { adapter = new TelegramAdapter({ token: '', chatId: '-100123', authorizedUserIds: [OWNER] } as never, dir, { suppressLifelineAutoCreate: true }); });
   afterEach(async () => { await adapter.stop(); });
 
+  it.each(documentCases)('answers once after download failure, size %s', async size => {
+    const driven = adapter as unknown as Driven;
+    const sent = record(driven);
+    const downloadDocument = failDownload();
+    Object.assign(adapter, { downloadDocument });
+    await driven.processUpdate(documentUpdate(size));
+    expect(downloadDocument).toHaveBeenCalledOnce();
+    expect(sent).toEqual([{ topic: 77, text: size === limit + 1 ? tooLarge
+      : "(Document received but I couldn't process it. Try sending it again.)" }]);
+  });
+
   for (const kind of ['audio', 'video', 'video_note'] as const) {
     it(`${kind}: one notice in the same topic and one log line`, async () => {
       const driven = adapter as unknown as Driven; const sent = record(driven);
@@ -112,5 +154,6 @@ describe("through the server's own polling", () => {
 });
 
 it('the notices never count as an answer of the agent', () => {
+  expect(isSystemOrProxyMessage(tooLarge)).toBe(true);
   for (const kind of Object.keys(NAMED) as Array<keyof typeof NAMED>) expect(isSystemOrProxyMessage(noticeFor(kind))).toBe(true);
 });

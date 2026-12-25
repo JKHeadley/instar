@@ -141,6 +141,13 @@ export function isTelegramInboundStatusNotice(text: string): boolean {
   return parseTelegramInboundStatusNotice(text) !== null;
 }
 
+const DOCUMENT_TOO_LARGE = 'This file exceeds the 20 MB limit for Telegram bots, so please send a smaller file or a link.';
+
+/** Only after a failed getFile. A missing size or an HTTP 400 alone proves nothing. */
+export function oversizedDocumentNotice(fileSize?: number): string | undefined {
+  return typeof fileSize === 'number' && fileSize > 20 * 1024 * 1024 ? DOCUMENT_TOO_LARGE : undefined;
+}
+
 /** The kinds of Telegram message that arrive without text and that nobody here can open. */
 const unreadable = (what: string) =>
   `I can't open the ${what} you just sent, so I don't know what is in it. Please send it to me as text.`;
@@ -159,6 +166,7 @@ export function unreadableKind(msg: object): keyof typeof UNREADABLE_KIND_NOTICE
 }
 
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
+  DOCUMENT_TOO_LARGE,
   ...Object.values(UNREADABLE_KIND_NOTICES),
   SESSION_BACK_NOTICE,
   SESSION_LIMITED_ACCESS_NOTICE,
@@ -186,6 +194,7 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'session-back', render: () => SESSION_BACK_NOTICE },
   { id: 'session-limited-access', render: () => SESSION_LIMITED_ACCESS_NOTICE },
   { id: 'profile-reapply', render: () => PROFILE_REAPPLY_NOTICE },
+  { id: 'document-too-large', render: () => DOCUMENT_TOO_LARGE },
   ...Object.entries(UNREADABLE_KIND_NOTICES).map(([kind, text]) => ({ id: `unreadable-kind:${kind}`, render: () => text })),
   { id: 'job-failure:killed', render: () => jobFailureNotice('Health Check', 2, 'Session killed (expired)') },
   { id: 'job-failure:drain', render: () => jobFailureNotice('Health Check', 2, 'drain status unreadable') },
