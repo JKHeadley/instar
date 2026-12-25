@@ -1,4 +1,4 @@
-// This action only builds a navigation reference. The current web card stays open.
+// These actions only build a reference to the card. The current web card stays open.
 import { el } from './ui.js';
 
 export function checkedCardAppLink(data, cardId) {
@@ -28,4 +28,30 @@ export function cardAppLinkControl(cardId, send) {
   } });
   box.append(button, status);
   return box;
+}
+
+/** The web address of one exact card. The page takes the card out of its own address once it is open, so it is built here. */
+export function cardWebLink(cardId, origin) {
+  if (!/^wc_[0-9a-f]{16}$/.test(cardId) || !/^https?:\/\//.test(String(origin))) return null;
+  return `${origin}/dashboard/console/#/work/board?card=${cardId}`;
+}
+
+export function cardCopyLinkControl(cardId) {
+  const link = cardWebLink(cardId, location.origin);
+  if (!link) return null;
+  const status = el('p', { class: 'need-sub', role: 'status' });
+  // Shown only when the browser refuses to copy (it does on a plain http address), so the link can still be taken by hand.
+  const byHand = el('input', { class: 'reason-input', type: 'text', readonly: true, hidden: true, value: link, 'aria-label': 'Link to this card' });
+  const button = el('button', { type: 'button', class: 'chip', text: 'Copy link', 'data-copy-link': '1', onclick: async () => {
+    try {
+      await window.navigator.clipboard.writeText(link);
+      byHand.hidden = true;
+      status.textContent = 'Copied. The link opens this card; whoever opens it needs access to this dashboard.';
+    } catch {
+      byHand.hidden = false;
+      byHand.select();
+      status.textContent = 'Copying is blocked here. Select the link above and copy it by hand.';
+    }
+  } });
+  return el('div', { class: 'work-copy-link' }, button, byHand, status);
 }
