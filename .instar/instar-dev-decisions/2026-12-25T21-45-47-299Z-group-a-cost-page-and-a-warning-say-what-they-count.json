@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T21:45:47.299Z",
+  "slug": "group-a-cost-page-and-a-warning-say-what-they-count",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/usage-model.js",
+      "dashboard/console/usage.js",
+      "src/scheduler/JobLoader.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21ad2e4a98e7d5a0791646141ff55adbc0d33792f0bce06ee3cf8599e273e097",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T21-45-21-102Z-group-a-cost-page-and-a-warning-say-what-they-count-dca4dda3.json",
+      "hash": "ca27ba9a6f99d5d89d5981bc0d870a3dade10ba6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-cost-page-and-a-warning-say-what-they-count.md",
+      "hash": "a0c7c1a2c52482605c67617d3a0ab1d78147b4b8",
+      "stagedHash": "a0c7c1a2c52482605c67617d3a0ab1d78147b4b8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 95
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 381
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 644
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/usage-model.js",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "df120d945f61b6029c56a6533ccb08d7251ec137",
+        "stagedBlob": "f0f55991f0b0d3d555e46ef8f0b3fb2cc58a5578"
+      },
+      {
+        "path": "dashboard/console/usage.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "6fc30859e6916a31f484b63e2ef4951ac615ac4a",
+        "stagedBlob": "58594fdf99f7a8ea2fb292f6a7d73721b5408ee9"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "9c841382ffd7eeb4d082a549271ff192cf6f87b1",
+        "stagedBlob": "4bc9b94ceb2d53655ff3dd0165ca09b1075ed2d8"
+      }
+    ]
+  }
+}

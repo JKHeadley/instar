@@ -115,6 +115,8 @@ function drillBlock(d, { get, sinceMs, state, onPath }) {
       el('span', { class: 'usage-row-label', text: c.label }),
       el('span', { class: 'usage-row-bar' }, el('span', { class: 'usage-row-fill', style: `width:${model.max ? Math.max(1, (c.tokens / model.max) * 100) : 0}%` })),
       el('span', { class: 'usage-row-value', text: `${fmtTokens(c.tokens)} · ${fmtUsd(c.usd)}` }),
+      // The amount leaves these out; on a line of its own so that the name keeps its room.
+      c.unpriced > 0 ? el('span', { class: 'usage-row-value', style: 'grid-column:1/-1;order:4;white-space:normal', text: `${fmtTokens(c.unpriced)} with no published price, not in the cost` }) : null,
       )))));
   };
   const go = async (path) => {
