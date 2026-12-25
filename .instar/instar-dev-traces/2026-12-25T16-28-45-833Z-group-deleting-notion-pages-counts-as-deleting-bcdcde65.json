@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-deleting-notion-pages-counts-as-deleting",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T16:28:45.833Z",
+  "artifactPath": "upgrades/side-effects/group-deleting-notion-pages-counts-as-deleting.md",
+  "artifactSha256": "88a814b902bcc983f5c6193a80e85c105254e778bdfc6c6643c2cc1a5694dd46",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/effect-kinds.ts",
+    "tests/unit/connector-read-hook-migration.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A list of two names read at two places; it only makes these two steps stricter; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/deleting-notion-pages-counts-as-deleting.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-deleting-notion-pages-counts-as-deleting.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "710f4038803e3e7b253c3e77916018cb87f53f9207785a51f046b2f87009acd5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T16:28:46.090Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

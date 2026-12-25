@@ -3,7 +3,7 @@ import { PUBLIC_SOURCE_REFERENCE } from './attribution/marker.js';
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
-import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
+import { EXACT_READ_TOOL_NAMES, NOTION_DELETE_ACTIONS } from '../data/effect-kinds.js';
 import { DEPLOYMENT_COHERENCE_GUARD } from './deploymentCoherenceGuard.js';
 import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
 import { migratePrDescriptionGuardEnforcement } from './trustJourney/prDescriptionReadiness.js';
@@ -27396,6 +27396,7 @@ process.stdin.on('end', async () => {
     const toolTokens = toolSegments[toolSegments.length - 1].split('_').filter(Boolean);
     const readVerb = /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)$/;
     const verb = toolTokens[toolSegments.length === 1 && toolTokens[0] === 'github' ? 1 : 0] || '';
+    const isNotionDelete = ${JSON.stringify(NOTION_DELETE_ACTIONS)}.includes(action);
     const isGithubPr = service === 'codex_apps' && /^(github_(create|update|merge)_pull_request)$/.test(action);
     const mutationName = isGithubPr ? verb : '';
     const deletePrefix = /^(delete|remove|trash|purge|destroy|drop|clear)/;
@@ -27406,7 +27407,7 @@ process.stdin.on('end', async () => {
       // Generated from EXACT_READ_TOOL_NAMES (src/data/effect-kinds.ts) and checked first, in the
       // same order as deriveEffect: exact raw names only.
       mutability = 'read';
-    } else if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
+    } else if (isNotionDelete || deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
     } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
@@ -27460,7 +27461,7 @@ process.stdin.on('end', async () => {
     const partialPrefix = /^(delete|remove|trash)/;
     if ((isGithubPr && action === 'github_merge_pull_request') || irreversiblePrefix.test(action) || irreversiblePrefix.test(mutationName)) {
       reversibility = 'irreversible';
-    } else if (partialPrefix.test(action) || partialPrefix.test(mutationName)) {
+    } else if (isNotionDelete || partialPrefix.test(action) || partialPrefix.test(mutationName)) {
       reversibility = 'partially-reversible';
     }
 

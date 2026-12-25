@@ -6,6 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { deriveEffect, EXACT_READ_TOOL_NAMES } from '../../src/data/effect-kinds.js';
+import { computeRiskLevel, scopeFromCount } from '../../src/core/ExternalOperationGate.js';
+import { decideAdmission } from '../../src/core/trustJourney/admission.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'connector-hook-'));
@@ -24,7 +26,7 @@ fs.writeFileSync(path.join(allLegacyDir, '.instar', 'config.json'), JSON.stringi
 fs.writeFileSync(path.join(allLegacyDir, '.instar', 'state', 'trust-legacy-kinds.json'), JSON.stringify({ legacyKinds: ['codex_apps.write', 'codex_apps.modify', 'codex_apps.delete'], readToolNames: [] }));
 afterAll(() => SafeFsExecutor.safeRmSync(allLegacyDir, { recursive: true, force: true, operation: 'tests/unit/connector-read-hook-migration.test.ts' }));
 
-function runHook(hookPath: string, name: string, imported = true, offline = false, projectDir = dir) {
+function runHook(hookPath: string, name: string, imported = true, offline = false, projectDir = dir, toolInput: object = { repo_full_name: 'owner/repo', pr_number: 1 }) {
   const bootstrap = `globalThis.fetch = async (_url, options) => {
     if (${offline}) throw new Error("fixture offline");
     const body = JSON.parse(options.body);
@@ -32,7 +34,7 @@ function runHook(hookPath: string, name: string, imported = true, offline = fals
     return { json: async () => ({ action: body.mutability === 'read' ? 'proceed' : 'block', reason: 'fixture policy' }) };
   }; await import(${JSON.stringify(pathToFileURL(hookPath).href)});`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', bootstrap], {
-    input: JSON.stringify({ tool_name: name, tool_input: { repo_full_name: 'owner/repo', pr_number: 1 } }),
+    input: JSON.stringify({ tool_name: name, tool_input: toolInput }),
     encoding: 'utf8', timeout: 10000,
     env: { ...process.env, CLAUDE_PROJECT_DIR: imported ? projectDir : path.join(dir, 'not-imported'), INSTAR_AUTH_TOKEN: '', INSTAR_SESSION_NAME: '' },
   });
@@ -135,6 +137,34 @@ describe('generated connector hook, executed with governed-service state', () =>
 });
 
 describe('existing-agent update path', () => {
+  it.each(['mcp__workspace__notion-delete-pages', 'mcp__other__notion-delete-databases'])(
+    'classifies %s as a batch delete even with a modify grant', name => {
+      migrator.repairCompactionRecoveryHooks();
+      const hook = path.join(stateDir, 'hooks', 'instar', 'external-operation-gate.js');
+      const input = { ids: ['one', 'two', 'three'] };
+      const result = runHook(hook, name, true, false, dir, input);
+      expect(result.status, result.stderr).toBe(2);
+      const body = JSON.parse(result.stdout);
+      expect(body).toMatchObject({ mutability: 'delete', reversibility: 'partially-reversible', itemCount: 3 });
+      expect(computeRiskLevel(body.mutability, body.reversibility, scopeFromCount(body.itemCount))).toBe('high');
+      const effect = deriveEffect(name, input)!;
+      expect(effect).toMatchObject({ operation: 'delete', reversibility: 'partially-reversible', itemCount: 3, kind: body.service + '.delete' });
+      expect(decideAdmission({
+        effect, unchangedLegacy: kind => kind === body.service + '.modify',
+        provenLevel: kind => kind === body.service + '.modify' ? 'log' : null,
+        unreadableHistory: () => false, unusedApproval: () => null,
+      })).toEqual({ verdict: 'ask', why: 'no-grant' });
+    },
+  );
+
+  it.each(['notion-delete-pages-preview', 'notion-delete-databases-extra', 'notion-fetch', 'slack_send_message'])(
+    'preserves the existing classification of %s', action => {
+      const name = 'mcp__workspace__' + action;
+      expect(JSON.parse(runHook(fresh, name).stdout)).toMatchObject({ mutability: 'modify', reversibility: 'reversible' });
+      expect(deriveEffect(name, {})).toMatchObject({ kind: 'workspace.modify', reversibility: 'reversible' });
+    },
+  );
+
   it('overwrites a stale built-in hook on every migration, preserves custom hooks and remains idempotent', () => {
     const hook = path.join(stateDir, 'hooks', 'instar', 'external-operation-gate.js');
     const custom = path.join(stateDir, 'hooks', 'custom', 'owner-hook.js');
