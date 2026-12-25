@@ -216,7 +216,8 @@ export class TelegramOriginRuntime {
         accountIds: () => [options.bot, ...(options.additionalBots ?? [])].filter(bot => bot.token).map(bot => bot.accountId),
         ownsLease: options.ownsCapacityLease ?? (() => !options.noticeProcess),
         leaseFreshness: options.leaseFreshness, quietMs: options.capacityQuietMs });
-      this.capacityReadyAt = Date.now() + (options.capacityQuietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
+      // The same steady clock the capacity measures its quiet interval by.
+      this.capacityReadyAt = performance.now() + (options.capacityQuietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
     }
     this.poolAudit = new OriginPoolAudit({ shardIds: () => [options.identity.originMachineId], readShard: (_, query) => this.store.listOrigins(query),
       readShardMetrics: machineId => this.store.getFederatedMetrics(machineId) });
@@ -360,7 +361,9 @@ export class TelegramOriginRuntime {
       catch { console.warn('[telegram-origin] legacy import unavailable; legacy redrive stays disabled'); }
       // A replacement owner cannot overlap old, still-valid credits. Keep the
       // quiet interval before exposing a ready runtime; IPC fails closed meanwhile.
-      if (runtime.capacityReadyAt > Date.now()) await new Promise(resolve => setTimeout(resolve, runtime!.capacityReadyAt - Date.now()));
+      // One millisecond more: a timer may end up to 1 ms before the steady clock says so.
+      const quietLeftMs = Math.ceil(runtime.capacityReadyAt - performance.now()) + 1;
+      if (quietLeftMs > 1) await new Promise(resolve => setTimeout(resolve, quietLeftMs));
       return runtime;
     } catch (error) {
       if (runtime) await runtime.close();

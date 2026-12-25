@@ -159,11 +159,15 @@ function activityTechnical(deps) {
   // Look up an entry by its id (the legacy chain explorer).
   const input = el('input', { class: 'reason-input mono', type: 'text', placeholder: '12-character id', 'aria-label': 'Entry id', maxlength: '12', 'data-chain-input': '1' });
   const out = el('div', { class: 'inside-chain-out' });
+  // An answer stands only under the id it was asked for: typing takes it away, also one still on its way.
+  let lookup = 0;
+  input.addEventListener('input', () => { lookup += 1; setKids(out); });
   const go = el('button', { class: 'btn-quiet', type: 'button', text: 'Look up', 'data-chain-go': '1', onclick: async () => {
-    const id = input.value.trim();
+    const id = input.value.trim(), mine = ++lookup;
     if (!validEntryId(id)) { setKids(out, note('That is not an entry id: it is 12 characters, 0–9 and a–f.')); return; }
     setKids(out, el('p', { class: 'empty-line', text: 'Looking…' }));
     const c = buildChain(await deps.get(chainUrl(id)));
+    if (mine !== lookup) return;
     setKids(out, c.ok ? (c.rows.length ? [lineP(c.words), rows(c.rows, null, '')] : el('p', { class: 'empty-line', text: 'No entry with that id in the recent record.' })) : cantTell(c.reason));
   } });
   kids.push(el('h3', { class: 'eyebrow', text: 'Look up an entry by its id' }), el('div', { class: 'inside-form' }, input, go), out);
@@ -257,11 +261,18 @@ function lookupBlock(get) {
     kindField.hidden = !(inf.ambiguous && !inf.empty);
     if (inf.kind) kind.value = inf.kind; else if (inf.candidates.length) kind.value = inf.candidates[0];
   };
-  input.addEventListener('input', sync);
+  // A result belongs to one lookup: other words, another kind or another audience take it away, also one still on its way.
+  let lookup = 0;
+  const forget = () => { lookup += 1; setKids(out); };
+  input.addEventListener('input', () => { sync(); forget(); });
+  for (const choice of [kind, scope]) choice.addEventListener('change', forget);
   const run = async (id, k) => {
+    const mine = ++lookup;
+    const audience = scope.value;
     setKids(out, el('p', { class: 'empty-line', text: 'Looking…' }));
-    const res = await get(lookupUrl({ id, kind: k, scope: scope.value }));
-    const m = buildLookup(res, { kind: k, scope: scope.value });
+    const res = await get(lookupUrl({ id, kind: k, scope: audience }));
+    if (mine !== lookup) return;
+    const m = buildLookup(res, { kind: k, scope: audience });
     if (!m.ok) { setKids(out, m.off ? el('p', { class: 'empty-line', text: m.reason }) : cantTell(m.reason)); return; }
     setKids(out, el('p', { class: `inside-line${m.tone ? ' ' + m.tone : ''}`, text: m.words }),
       el('div', { class: 'rows' }, m.rows.map((r) => {

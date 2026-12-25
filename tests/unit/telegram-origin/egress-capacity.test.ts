@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OriginEgressCapacity, ORIGIN_CAPACITY_WINDOW_MS, OriginCapacityUnavailable, originLocalRefusalReason,
   type LeaseFreshness } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 
@@ -17,6 +17,14 @@ describe('the quiet interval of a new owner', () => {
     for (let i = 0; i < 10; i++) expect(await short.owner.reserve('123')).not.toBeNull();
     short.advance(ORIGIN_CAPACITY_WINDOW_MS - 1); expect(await short.owner.reserve('123')).toBeNull();
     short.advance(1); expect(await short.owner.reserve('123')).not.toBeNull();
+  });
+  it('is not lengthened by a wall clock that is set back while it runs', async () => {
+    const owner = new OriginEgressCapacity({ ownerBootId: 'boot-1', accountIds: () => ['123'], ownsLease: () => true, quietMs: 20 });
+    expect(await owner.reserveExplained('123')).toMatchObject({ grant: null, refusal: { cause: 'owner-not-ready' } });
+    const wallNow = Date.now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => wallNow() - 3_600_000);
+    try { await vi.waitFor(async () => expect(await owner.reserve('123')).not.toBeNull()); }
+    finally { clock.mockRestore(); }
   });
 });
 // lease-freshness-lapse-retry — the cause is captured in the evaluation that refused, in #live()'s own order.
