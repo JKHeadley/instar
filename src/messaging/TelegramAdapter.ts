@@ -1172,6 +1172,20 @@ export class TelegramAdapter implements MessagingAdapter {
   private neverSilentAskHandler: ((tap: { data: string; fromIsOwner: boolean }) => Promise<string>) | null = null;
   setNeverSilentAskHandler(fn: ((tap: { data: string; fromIsOwner: boolean }) => Promise<string>) | null): void { this.neverSilentAskHandler = fn; }
 
+  /** Approve and Hold under a message that links a work card (`wb:`). Wired by the routes; the handler judges owner, card and state. */
+  public onWorkCardTap: ((t: { data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: number; verified: boolean }) => Promise<{ text: string; row?: { text: string; data: string } | null }>) | null = null;
+
+  /** A work-card tap, from this adapter's own poll or from a forward the route judged (`verified`). */
+  async handleWorkCardTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: unknown; messageId: unknown; verified: boolean }): Promise<void> {
+    const answer = this.onWorkCardTap ? await this.onWorkCardTap({ ...t, topicId: inboundTopicId(t.chatId as string | number | undefined, typeof t.topicId === 'number' ? t.topicId : undefined, this.topicSpace()) }) : { text: 'The Work Board is not available here right now, so nothing changed.' };
+    await this.answerCallback(t.callbackQueryId, answer.text);
+    if (answer.row === undefined || typeof t.messageId !== 'number' || (typeof t.chatId !== 'number' && typeof t.chatId !== 'string')) return;
+    await this.apiCall('editMessageReplyMarkup', { chat_id: t.chatId, message_id: t.messageId,
+      reply_markup: { inline_keyboard: answer.row ? [[{ text: answer.row.text, callback_data: answer.row.data }]] : [] } }).catch(() => {
+      // @silent-fallback-ok — tidying only: the decision is recorded, and an old button answers with the card's state
+    });
+  }
+
   /** Remove the inline buttons from one message (a Chief of Staff ask that was replaced or answered). Best-effort. */
   async clearInlineButtons(chatId: string, messageId: number): Promise<void> {
     await this.apiCall('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } });
@@ -8096,6 +8110,13 @@ export class TelegramAdapter implements MessagingAdapter {
     if (query.data.startsWith('md:a:')) {
       await this.handleMobileApprove({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id,
         chatId: query.message?.chat?.id, messageId: query.message?.message_id, verified: true });
+      return;
+    }
+
+    // ── Work card Approve or Hold: read from getUpdates here, so authentic.
+    if (query.data.startsWith('wb:')) {
+      await this.handleWorkCardTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot,
+        chatId: query.message?.chat?.id, topicId: query.message?.message_thread_id, messageId: query.message?.message_id, verified: true });
       return;
     }
 

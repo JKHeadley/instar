@@ -113,7 +113,7 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
     }
   });
 
-  it('nothing in production writes either: the Work Board principal is still pin or presence, and no source emits endorsements', () => {
+  it('only the work card tap writes telegram, nothing writes device, and no source emits endorsements', () => {
     const svc = fs.readFileSync(path.join(ROOT, 'src/core/WorkBoardService.ts'), 'utf8');
     // The person arm is exactly PersonWriteBy: no inline person arm and no By/ByProof arm (comments ignored).
     const principal = svc.match(/export type WorkPrincipal\s*=([\s\S]*?)\n(?:\n|export )/)?.[1]
@@ -122,10 +122,10 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
     expect(principal).not.toMatch(/'person'/);
     expect(principal).not.toMatch(/\bBy(?:Proof)?\b/);
     // tsc enforces the exact proof set (catches aliases too); this keeps that compile-time guard from being removed.
-    expect(svc).toContain("export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence'> = true;");
+    expect(svc).toContain("export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence' | 'telegram'> = true;");
     const store = fs.readFileSync(path.join(ROOT, 'src/core/WorkCardStore.ts'), 'utf8');
     const writer = store.match(/export type PersonWriteBy\s*=\s*\{([^}]+)\};/)?.[1];
-    expect(writer).toMatch(/(?:^|;)\s*proof:\s*'pin'\s*\|\s*'presence'\s*;/);
+    expect(writer).toMatch(/(?:^|;)\s*proof:\s*'pin'\s*\|\s*'presence'\s*\|\s*'telegram'\s*;/);
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -135,7 +135,9 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
         const rel = path.relative(ROOT, p).split(path.sep).join('/');
         const src = fs.readFileSync(p, 'utf8');
         // A work-card or principal value stamped with a Level 1 proof (type unions like `proof: 'telegram' | 'pin'` do not match).
-        if (/proof:\s*'(device|telegram)'\s*[,}]/.test(src)) offenders.push(`${rel} (proof literal)`);
+        // The owner's tap under a Telegram message is the one writer of `telegram`; `device` has none.
+        const allowed = rel === 'src/server/workCardTelegramTap.ts' ? /proof:\s*'device'\s*[,}]/ : /proof:\s*'(device|telegram)'\s*[,}]/;
+        if (allowed.test(src)) offenders.push(`${rel} (proof literal)`);
         if (rel === 'src/core/Level1EndorsementReplicatedStore.ts' || rel === 'src/server/level1EndorsementReader.ts') continue;
         // Only the store (definition) and the reader may name the endorsement store; any other mention is a writer.
         if (/buildLevel1EndorsementRecordData|LEVEL1_ENDORSEMENT_STORE_KEY|['"`]level1Endorsement['"`]/.test(src)) offenders.push(rel);
