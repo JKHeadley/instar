@@ -17,7 +17,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
-import { PinShareProvider } from '../../src/core/PinShare.js';
+import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { PinShareProvider, registryMembership, type PinShareDeps } from '../../src/core/PinShare.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -25,7 +26,7 @@ const PORT = 4042;
 const PIN = '246813';
 const TUNNEL_HOST = 'sec170-alive.trycloudflare.test';
 
-function boot(tmpDir: string, enabled: boolean): { app: express.Express; share: PinShareProvider } {
+function boot(tmpDir: string, enabled: boolean, membership?: PinShareDeps['membership']): { app: express.Express; share: PinShareProvider } {
   const stateDir = path.join(tmpDir, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
@@ -38,7 +39,7 @@ function boot(tmpDir: string, enabled: boolean): { app: express.Express; share: 
     scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 2, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
     users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
   } as unknown as InstarConfig;
-  const share = new PinShareProvider({ stateDir, enabled: () => enabled, membership: () => ({ self: 'm_c', members: ['m_a', 'm_b', 'm_c', 'm_d', 'm_e'] }) });
+  const share = new PinShareProvider({ stateDir, enabled: () => enabled, membership: membership ?? (() => ({ self: 'm_c', members: ['m_a', 'm_b', 'm_c', 'm_d', 'm_e'] })) });
   const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null }, state: new StateManager(stateDir), tunnel: { url: `https://${TUNNEL_HOST}` }, pinShare: share } as never);
   return { app: server.getApp(), share };
 }
@@ -61,6 +62,25 @@ describe('SEC-170 — per-machine PIN share is alive on the unlock route', () =>
 
   const tunnel = (app: express.Express, ip: string) => request(app).post('/dashboard/unlock')
     .set('Host', TUNNEL_HOST).set('cf-connecting-ip', ip).set('x-forwarded-proto', 'https');
+
+  it('honors a local retirement while preserving known-browser and local access', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sec170-retired-'));
+    try {
+      const manager = new MachineIdentityManager(path.join(tmp, '.instar'));
+      const self = await manager.generateIdentity({ name: 'here' });
+      const { app, share } = boot(tmp, true, registryMembership(manager));
+      const first = await tunnel(app, '198.51.100.7').send({ pin: PIN }).expect(200);
+      const cookie = String(first.headers['set-cookie'] ?? '').split(';')[0];
+      expect(cookie).toContain('instar_pin_ok=');
+      manager.revokeMachine(self.machineId, 'm_other', 'retirement test');
+      share.invalidate();
+      await tunnel(app, '198.51.100.8').send({ pin: PIN }).expect(429);
+      await tunnel(app, '198.51.100.7').set('Cookie', cookie).send({ pin: PIN }).expect(200);
+      await request(app).post('/dashboard/unlock').set('Host', `127.0.0.1:${PORT}`).send({ pin: PIN }).expect(200);
+    } finally {
+      SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/sec170-pin-share-alive.test.ts' });
+    }
+  });
 
   it('the switch on: this machine owns 4 of the 20, and stores it', () => {
     expect(on.share.share()).toBe(4);

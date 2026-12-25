@@ -10,10 +10,10 @@
  * order), the applied share stored durably in two copies, and the rule that a machine may LOWER its
  * own share at any moment but never raises it on its own. Raises, the hand-down to a newly paired
  * machine, recovery from lost records and the owner's "gone for good" are the agreement protocol of
- * part 2 of 2; until then a retirement keeps every share where it is (the safe side).
+ * part 2 of 2; until then only the retiring machine lowers its share to zero.
  *
  * Membership is read from this machine's own registry: every entry that is not revoked (active or
- * pending), plus this machine. A pending pairing counts, which only lowers shares.
+ * pending), plus this machine unless it is explicitly retired. A pending pairing counts, which only lowers shares.
  */
 
 import fs from 'node:fs';
@@ -51,12 +51,18 @@ interface StoredShare {
   updatedAt: number;
 }
 
+interface PinMembership {
+  self: string;
+  members: string[];
+  selfRevoked?: boolean;
+}
+
 export interface PinShareDeps {
   stateDir: string;
   /** Live `security.pinBudget.poolWide` (dev-gated, file-only). */
   enabled: () => boolean;
   /** This machine's id and the ids of every registry entry that is not revoked. Null = unknown. */
-  membership: () => { self: string; members: string[] } | null;
+  membership: () => PinMembership | null;
   now?: () => number;
 }
 
@@ -64,7 +70,7 @@ export interface PinShareState {
   enabled: boolean;
   share: number;
   members: number;
-  /** 'off' | 'never-paired' | 'applied' | 'unknown-membership' | 'records-lost' */
+  /** 'off' | 'never-paired' | 'applied' | 'unknown-membership' | 'records-lost' | 'retired' */
   basis: string;
 }
 
@@ -111,11 +117,19 @@ export class PinShareProvider {
     this.ensureLoaded();
     if (this.recordsLost) return { enabled: true, share: 0, members: this.stored?.members.length ?? 0, basis: 'records-lost' };
 
-    let m: { self: string; members: string[] } | null = null;
+    let m: PinMembership | null = null;
     try { m = this.deps.membership(); } catch { m = null; } // @silent-fallback-ok — handled as unknown membership below, which never raises
     if (!m || !m.self) {
       // Unknown membership never raises: keep the stored share, or refuse if there is none.
       return { enabled: true, share: this.stored ? this.stored.applied : 0, members: this.stored?.members.length ?? 0, basis: 'unknown-membership' };
+    }
+    // A retirement lowers only this machine's allowance. No other member can reclaim it here.
+    if (m.selfRevoked) {
+      const members = m.members;
+      if (this.stored?.applied !== 0 || this.persistFailureReported) {
+        this.write({ v: 1, applied: 0, members, hash: membershipHash(members), updatedAt: this.now() });
+      }
+      return { enabled: true, share: 0, members: members.length, basis: 'retired' };
     }
     const members = [...new Set([...m.members, m.self])].sort();
     const entry = canonicalShares(members)[m.self] ?? 0;
@@ -235,14 +249,14 @@ export function pinBudgetPoolWideReader(projectDir: string, resolve: (v: boolean
 }
 
 /**
- * Membership from this machine's own registry: itself plus every entry that is not revoked. No
+ * Membership from the local registry excludes revoked entries, including a revoked self. No
  * machine identity, or no registry, means this machine has never been paired (it keeps 20).
  */
 export function registryMembership(identity: {
   hasIdentity(): boolean;
   loadIdentity(): { machineId: string };
   loadRegistry(): { machines: Record<string, { status?: string; revokedAt?: string | null }> };
-}): () => { self: string; members: string[] } | null {
+}): () => PinMembership | null {
   return () => {
     if (!identity.hasIdentity()) return { self: 'never-paired', members: [] };
     const self = identity.loadIdentity().machineId;
@@ -251,6 +265,8 @@ export function registryMembership(identity: {
     const members = Object.entries(machines)
       .filter(([, e]) => e && e.status !== 'revoked' && !e.revokedAt)
       .map(([id]) => id);
+    const local = machines[self];
+    if (local?.status === 'revoked' || local?.revokedAt) return { self, members, selfRevoked: true };
     return { self, members };
   };
 }
