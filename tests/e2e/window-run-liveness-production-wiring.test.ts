@@ -37,7 +37,7 @@ describe('window run liveness production wiring', () => {
     // ~/.claude. No transcript override here — the server must resolve the
     // real path from the session's config home or the heartbeat is missing.
     configHome = path.join(project.stateDir, 'claude-followme-pool-a');
-    transcript = path.join(configHome, 'projects', project.dir.replace(/[\/.]/g, '-'), 'provider-session-1.jsonl');
+    transcript = path.join(configHome, 'projects', project.dir.replace(/[^a-zA-Z0-9]/g, '-'), 'provider-session-1.jsonl');
     fs.mkdirSync(path.dirname(transcript), { recursive: true });
     artifact = path.join(project.dir, 'artifact.txt');
     fs.writeFileSync(transcript, '{"type":"session-event"}\n');

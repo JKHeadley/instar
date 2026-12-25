@@ -317,7 +317,7 @@ function writeFakeTranscript(
   sessionId: string,
   content: string,
 ): string {
-  const encoded = projectDir.replace(/[\/.]/g, '-');
+  const encoded = projectDir.replace(/[^a-zA-Z0-9]/g, '-');
   const dir = path.join(claudeProjectsRoot, encoded);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${sessionId}.jsonl`);

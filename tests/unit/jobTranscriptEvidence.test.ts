@@ -6,6 +6,7 @@ import {
   renderClaudeTranscript,
   findClaudeJobTranscript,
   readJobTranscriptEvidence,
+  renderJobReportForOwner,
 } from '../../src/scheduler/jobTranscriptEvidence.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -80,6 +81,15 @@ describe('findClaudeJobTranscript / readJobTranscriptEvidence', () => {
   it('finds the default-home transcript', () => {
     const p = writeAt('.claude', reply('ok'));
     expect(findClaudeJobTranscript(SID, projectDir, home)).toBe(p);
+  });
+
+  it('finds the last words of a job whose project folder has an underscore and a space', () => {
+    // Claude Code names the folder with a hyphen for every character that is not a letter or a digit.
+    const dir = path.join(home, '.claude', 'projects', '-Users-someone-my-project-two');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${SID}.jsonl`), reply('[ATTENTION] The backup did not run.'));
+    expect(renderJobReportForOwner({ claudeSessionId: SID, projectDir: '/Users/someone/my_project two', homeDir: home }))
+      .toContain('The backup did not run.');
   });
 
   it('returns null when absent or when the id is not a UUID (no path games)', () => {

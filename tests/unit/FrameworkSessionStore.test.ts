@@ -51,6 +51,16 @@ describe('FrameworkSessionStore', () => {
     expect(p).toBe('/root/-Users-justin--instar-agents-echo/abc-123.jsonl');
   });
 
+  it('claude-code: encodes every non-alphanumeric character in the cwd', () => {
+    const p = resolveFrameworkTranscriptPath({
+      framework: 'claude-code',
+      sessionId: 'abc-123',
+      projectDir: '/Users/justin/agent_one test',
+      rootOverride: '/root',
+    });
+    expect(p).toBe('/root/-Users-justin-agent-one-test/abc-123.jsonl');
+  });
+
   it('claude-code: defaults root to ~/.claude/projects', () => {
     const p = resolveFrameworkTranscriptPath({
       framework: 'claude-code',
