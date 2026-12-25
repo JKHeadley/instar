@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-sweep-look-async",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T07:01:12.073Z",
+  "artifactPath": "upgrades/side-effects/group-sweep-look-async.md",
+  "artifactSha256": "5067255ecfb2e1b427c07fcf7d83136fe2c837de5186910e2e15ec57a81d7d06",
+  "coveredFiles": [
+    "src/core/credentialSweepRunner.ts",
+    "tests/unit/sec164-sweeper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One blocking file call becomes its non-blocking form; the same files are checked in the same order; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/sweep-look-async.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-sweep-look-async.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e594370ac707f1a11badd12b7d729453d78458e8774b803554b5c2614d0f01ab",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T07:01:12.247Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the interval of the check stays as it is"
+  }
+}

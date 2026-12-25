@@ -2,7 +2,7 @@
  * SEC-164 part 1 slice 1d: the session-record and log sweeper (§3.1–§3.3, §4.1–§4.4, §5, §6).
  * Fake keys are built at run time so no key-shaped literal sits in the source.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -328,6 +328,39 @@ describe('SEC-164 1d: the runner', () => {
     expect(rows).toHaveLength(1);
     expect(fs.readFileSync(f, 'utf8')).toContain(gh); // dry run writes nothing
     expect(r.status().roots.logs!.bytesPending).toBe(0);
+    r.stop();
+  });
+
+  it('looks at a file it already checked without a blocking file call, and still finds a later key', async () => {
+    const f = path.join(stateDir, 'logs', 'server.log');
+    fs.writeFileSync(f, 'boot\n');
+    const { r } = runner();
+    await r.tick();
+    const blocking = vi.spyOn(fs, 'lstatSync');
+    try {
+      await r.tick();
+      expect(blocking.mock.calls.filter(([p]) => p === f)).toEqual([]);
+    } finally { blocking.mockRestore(); }
+    fs.appendFileSync(f, `leaked ${gh}\n`);
+    await r.tick();
+    expect(fs.readFileSync(f, 'utf8')).not.toContain(gh);
+    r.stop();
+  });
+
+  it('a file that leaves between the listing and the look is reported, and the others are still checked', async () => {
+    const gone = path.join(stateDir, 'logs', 'a-gone.log');
+    const f = path.join(stateDir, 'logs', 'server.log');
+    fs.writeFileSync(gone, 'boot\n');
+    fs.writeFileSync(f, `leaked ${gh}\n`);
+    const real = fs.promises.lstat.bind(fs.promises);
+    const look = vi.spyOn(fs.promises, 'lstat').mockImplementation(((p: string) => {
+      if (p === gone) fs.renameSync(gone, path.join(root, 'moved.log'));
+      return real(p);
+    }) as never);
+    const { r } = runner();
+    try { await r.tick(); } finally { look.mockRestore(); }
+    expect(fs.readFileSync(f, 'utf8')).not.toContain(gh);
+    expect(r.status().unmeasured.map((u) => u.reason)).toEqual(['unreadable']);
     r.stop();
   });
 
