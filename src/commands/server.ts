@@ -18046,7 +18046,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (socketCfg.enabled !== false) {
         const socketSentinel = new SocketDisconnectSentinel(
           buildSocketDisconnectDeps({
-            sessions: sessionSurface,
+            sessions: { ...sessionSurface, captureOutputAsync: (s: string, lines?: number) => sessionManager.captureOutputAsync(s, lines) },
             escalate: (name, text) => notifier.escalate('socket-disconnect', name, text),
           }),
           socketCfg,

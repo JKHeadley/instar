@@ -108,6 +108,9 @@ export function buildSocketDisconnectDeps(opts: {
   return {
     getRecentOutput: (sessionName) =>
       opts.sessions.captureOutput(sessionName, SOCKET_CAPTURE_LINES) ?? '',
+    getRecentOutputAsync: opts.sessions.captureOutputAsync
+      ? (sessionName) => opts.sessions.captureOutputAsync!(sessionName, SOCKET_CAPTURE_LINES)
+      : undefined,
     resumeFn: async (sessionName) => {
       if (!opts.sessions.isSessionAlive(sessionName)) return false;
       // A socket drop leaves Claude Code waiting at a retry state; a bare Enter

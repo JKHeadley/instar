@@ -162,7 +162,7 @@ import { parseAutoExpiryHold } from '../core/AutoExpiryLedger.js';
 import { getCodexDeviceLimitWiring } from '../core/codexDeviceLimitWiring.js';
 import type { AutoExpiryHold } from '../core/types.js';
 import { registerLocalVerifyRoutes } from '../localVerify/localVerifyRoutes.js';
-import { registerLineStewardRoutes } from '../localVerify/lineSteward/lineStewardRoutes.js';
+import { VERSION_RE, registerLineStewardRoutes, sentFromThisMachine } from '../localVerify/lineSteward/lineStewardRoutes.js';
 import { registerHelperRoutes } from '../localVerify/helper/helperRoutes.js';
 import { registerPlannedGapRoutes } from '../localVerify/plannedGapRoutes.js';
 import { PlannedGapStore, messageStoreApprovalResolver, type PlannedGapPolicy } from '../localVerify/PlannedGapStore.js';
@@ -32667,7 +32667,25 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   router.post('/updates/apply', async (req, res) => {
-    if (refuseUnsupportedFields(res, req.body, ['forceRestart'])) return;
+    if (refuseUnsupportedFields(res, req.body, ['forceRestart', 'version'])) return;
+    // One named release instead of the newest: same installer, holds and restart as any update.
+    const version: unknown = req.body?.version;
+    if (version !== undefined) {
+      if (typeof version !== 'string' || !VERSION_RE.test(version) || req.body.forceRestart !== undefined) {
+        res.status(400).json({ error: 'version must be a release number like 1.3.2133, without forceRestart' });
+      } else if (!sentFromThisMachine(req)) {
+        res.status(403).json({ error: 'a named release is installed only from the machine itself' });
+      } else if (ctx.lineSteward) {
+        // This machine may run tests for another one: its own route keeps it on the lead's version.
+        res.status(409).json({ error: 'use POST /updates/apply-exact on this machine' });
+      } else if (!ctx.autoUpdater) {
+        res.status(503).json({ error: 'Update checker not configured' });
+      } else {
+        const r = await ctx.autoUpdater.applyExactVersion(version, { reason: 'updates-apply' });
+        res.status(r.ok ? 200 : r.reason === 'applier-busy' || r.reason === 'custody-hold' ? 409 : 500).json(r);
+      }
+      return;
+    }
     const forceRestart = req.body && Object.prototype.hasOwnProperty.call(req.body, 'forceRestart')
       ? req.body.forceRestart
       : false;

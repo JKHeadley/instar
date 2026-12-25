@@ -29,7 +29,7 @@ import { compareVerifierComponents, type VerifierComponents } from './verifierCo
 
 export const ALARM_SESSION_SIG_DOMAIN = 'instar-lv-alarm-session-v1';
 const MACHINE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
-const VERSION_RE = /^\d+\.\d+\.\d+$/;
+export const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 export interface LineStewardRouteDeps {
   /** null ⇒ the feature is off: every route answers 503 and peer-status falls through to the service's own. */
@@ -110,6 +110,13 @@ export function clearsWhenHolds(clearsWhen: FenceClearsWhen, d: Pick<LineSteward
   const lead = d.leadComponents();
   if (!self || !lead) return null;
   return compareVerifierComponents(lead, self).length === 0;
+}
+
+/** A request made on this machine itself: not the same-network listener, not the tunnel, not a forwarder. */
+export function sentFromThisMachine(req: Request): boolean {
+  const remote = req.socket.remoteAddress;
+  const loopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  return mayBeLocalArrival(req) && loopback && req.headers['cf-connecting-ip'] === undefined && req.headers['x-forwarded-for'] === undefined;
 }
 
 export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDeps): void {
@@ -221,9 +228,7 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
 
   // apply-exact: loopback only (the dashboard step-up list carries it; nothing through the tunnel or a forwarder).
   router.post('/updates/apply-exact', async (req: Request, res: Response) => {
-    const remote = req.socket.remoteAddress;
-    const loopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
-    if (!mayBeLocalArrival(req) || !loopback || req.headers['cf-connecting-ip'] !== undefined || req.headers['x-forwarded-for'] !== undefined) {
+    if (!sentFromThisMachine(req)) {
       res.status(403).json({ ok: false, reason: 'loopback-only' });
       return;
     }
