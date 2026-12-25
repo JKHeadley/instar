@@ -12795,13 +12795,14 @@ export function createRoutes(ctx: RouteContext): Router {
   // Token-budgeted context assembly from all memory layers.
   // NOTE: Must come BEFORE /context/:segmentId to avoid param capture.
 
-  router.get('/context/working-memory', (req, res) => {
+  router.get('/context/working-memory', async (req, res) => {
     if (!ctx.workingMemory) {
       res.status(503).json({ error: 'Working memory assembler not enabled' });
       return;
     }
     try {
       const { prompt, jobSlug, topicId, sessionId } = req.query;
+      await ctx.workingMemory.prepare();
       const result = ctx.workingMemory.assemble({
         prompt: typeof prompt === 'string' ? prompt : undefined,
         jobSlug: typeof jobSlug === 'string' ? jobSlug : undefined,

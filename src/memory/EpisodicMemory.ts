@@ -225,7 +225,8 @@ export class EpisodicMemory {
     // unchanged, so mark this session's index entry stale rather than trust
     // mtime: the next query lists the folder and parses only the new file.
     const cached = this.digestIndex.get(digest.sessionId);
-    if (cached) cached.mtimeMs = -1;
+    // A new object, so a background look that began before this write sees that it is out of date.
+    if (cached) this.digestIndex.set(digest.sessionId, { mtimeMs: -1, entries: cached.entries });
 
     return id;
   }
@@ -345,6 +346,49 @@ export class EpisodicMemory {
       .sort((a, b) => b.endedAt.localeCompare(a.endedAt))
       .slice(0, limit)
       .map(r => parsed.get(r.filePath) ?? (JSON.parse(fs.readFileSync(r.filePath, 'utf-8')) as ActivityDigest));
+  }
+
+  private look: Promise<void> | null = null;
+
+  /**
+   * Look at every session directory without holding the main thread, right before a synchronous
+   * query. After a few minutes on a busy disk the first look at each directory waits for the disk;
+   * done by the query itself, 879 of those waits held a server for 1.0 to 5.2 s. Afterwards the
+   * query finds the directories in the system's cache and the new digests of the last `hours` in the
+   * index. It decides nothing: whatever it could not read, the query reads itself, as before.
+   * Requests that arrive together share one look.
+   */
+  lookAheadForRecent(hours: number): Promise<void> {
+    this.look ??= this.lookAtFolders(Date.now() - hours * 60 * 60 * 1000).finally(() => { this.look = null; });
+    return this.look;
+  }
+
+  private async lookAtFolders(cutoffMs: number): Promise<void> {
+    let names: string[];
+    try { names = await fs.promises.readdir(this.activitiesDir); } catch { /* @silent-fallback-ok: the query that follows reads the folder itself and reports its own error */ return; }
+    // Side by side, so a busy event loop is waited for once per group and not once per folder.
+    for (let i = 0; i < names.length; i += 32) {
+      await Promise.all(names.slice(i, i + 32).map(name => this.lookAtFolder(name, cutoffMs)));
+    }
+  }
+
+  private async lookAtFolder(name: string, cutoffMs: number): Promise<void> {
+    const folder = path.join(this.activitiesDir, name);
+    try {
+      const st = await fs.promises.stat(folder);
+      const cached = this.digestIndex.get(name);
+      if (!st.isDirectory() || st.mtimeMs < cutoffMs || cached?.mtimeMs === st.mtimeMs) return;
+      const known = new Map((cached?.entries ?? []).map(e => [e.file, e] as const));
+      const entries: DigestIndexEntry[] = [];
+      for (const file of (await fs.promises.readdir(folder)).filter(f => f.endsWith('.json'))) {
+        entries.push(known.get(file) ?? indexEntry(file, JSON.parse(await fs.promises.readFile(path.join(folder, file), 'utf-8')) as ActivityDigest));
+      }
+      // As in the boot warm-up: keep the listing only if nothing changed while it was read.
+      const after = await fs.promises.stat(folder);
+      if (after.mtimeMs === st.mtimeMs && this.digestIndex.get(name) === cached) {
+        this.digestIndex.set(name, { mtimeMs: st.mtimeMs, entries });
+      }
+    } catch { /* @silent-fallback-ok: a folder that is gone or damaged is left to the query, which behaves as before */ }
   }
 
   /**

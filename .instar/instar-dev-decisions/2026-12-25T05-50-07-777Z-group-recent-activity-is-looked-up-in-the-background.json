@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-25T05:50:07.777Z",
+  "slug": "group-recent-activity-is-looked-up-in-the-background",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/EpisodicMemory.ts",
+      "src/memory/WorkingMemoryAssembler.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8cabdb3de7731c7ccb18043e921e05ecd57eb135720f0c400596773b9a1b0c48",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read ahead of an existing read on one route, about 55 lines; the answer is the same and it is undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-49-41-026Z-group-recent-activity-is-looked-up-in-the-background-84b42909.json",
+      "hash": "c302792a327e42ef887829fd8c2d17801f359218",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-recent-activity-is-looked-up-in-the-background.md",
+      "hash": "0dd06e2001b4011c4672e759e62a13ce042f153d",
+      "stagedHash": "0dd06e2001b4011c4672e759e62a13ce042f153d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 19
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 107
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 369
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 370
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 75
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 212
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 836
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 45,
+        "deleted": 1,
+        "baseBlob": "e87aab3adecd01935123393d13430efb6e914205",
+        "stagedBlob": "37446d73202e46bd1093b87c7aa76986afc6697a"
+      },
+      {
+        "path": "src/memory/WorkingMemoryAssembler.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "1de4cab0838dad6e25701952868f4b63bd6de0ea",
+        "stagedBlob": "f8c2be91c66b7567c5d95304d763c6b8dfade025"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "28223905dc515db84e1fd28a7872ae029dab7848",
+        "stagedBlob": "025adde5881e01feba94ed8efe6f157acabc58a1"
+      }
+    ]
+  }
+}

@@ -109,6 +109,9 @@ const DEFAULT_BUDGETS: TokenBudgets = {
   total: 2000,
 };
 
+/** How far back "recent activity" goes. */
+const RECENT_HOURS = 24;
+
 // ─── Assembler ──────────────────────────────────────────────────────
 
 export class WorkingMemoryAssembler {
@@ -124,6 +127,11 @@ export class WorkingMemoryAssembler {
     this.topicIntentStore = config.topicIntentStore;
     this.stateDir = config.stateDir;
     this.budgets = mergeDefaults(DEFAULT_BUDGETS, config.tokenBudgets);
+  }
+
+  /** Let the episode folders be looked at in the background before `assemble`, which is synchronous. */
+  async prepare(): Promise<void> {
+    await this.episodicMemory?.lookAheadForRecent(RECENT_HOURS);
   }
 
   /**
@@ -255,7 +263,7 @@ export class WorkingMemoryAssembler {
     }
 
     // Get recent activity (last 24h, up to 10 digests)
-    const recent = this.episodicMemory.getRecentActivity(24, 10);
+    const recent = this.episodicMemory.getRecentActivity(RECENT_HOURS, 10);
 
     // If we have a query, also search by themes
     let themeResults: ActivityDigest[] = [];
