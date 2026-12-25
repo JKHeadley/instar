@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-blocking-calls-name-the-asker",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T12:08:14.485Z",
+  "artifactPath": "upgrades/side-effects/group-blocking-calls-name-the-asker.md",
+  "artifactSha256": "a7dd86563121270b1d86d802adcc2a352895ec339fb4e08ce96ced83f1b0d701",
+  "coveredFiles": [
+    "src/data/awareness/sync-call-recorder.md",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/unit/SyncCallRecorder.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One text of an existing log line gets a second name from a stack that was already captured; nothing else is measured, decided or stored.",
+  "eli16Path": "upgrades/side-effects/blocking-calls-name-the-asker.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-blocking-calls-name-the-asker.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87c4218c65660761061b9833b1582a1d4746563a949472e66ecb4f96f3ae05d8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T12:08:14.686Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no timer, retry or message is added; the sums are written every five minutes as before"
+  }
+}

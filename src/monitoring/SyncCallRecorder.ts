@@ -160,21 +160,40 @@ export function commandBasename(fn: SyncFnName, first: unknown): string {
  * otherwise only repeat its label), unless there is no other frame.
  */
 export function callerFrom(stack: string | undefined, label?: string): SyncCallRecord['caller'] {
-  if (!stack) return null;
   const own = label?.split('.').pop();
   let ownFrame: SyncCallRecord['caller'] = null;
-  for (const raw of stack.split('\n').slice(1)) {
+  for (const frame of appFrames(stack)) {
+    if (own && (frame.fn === own || frame.fn.endsWith(`.${own}`)) && (!ownFrame || ownFrame.file === frame.file)) { ownFrame ??= frame; continue; }
+    return frame;
+  }
+  return ownFrame;
+}
+
+type Frame = NonNullable<SyncCallRecord['caller']>;
+const frameText = (f: Frame): string => `${f.fn} ${f.file}:${f.line}`;
+
+/** The frames outside this file and Node's internals, innermost first. */
+function* appFrames(stack: string | undefined): Generator<Frame> {
+  for (const raw of stack?.split('\n').slice(1) ?? []) {
     const line = raw.trim();
     if (!line.startsWith('at ') || line.includes('node:')) continue;
     const m = line.match(/^at (?:async )?(.*?) \((.*):(\d+):\d+\)$/) ?? line.match(/^at (?:async )?()(.*):(\d+):\d+$/);
     if (!m) continue;
     const file = (m[2] ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
     if (/^(?:SyncCallRecorder|timedSync)\.(?:ts|js)$/.test(file)) continue; // this module's and timedSync's own frames
-    const frame = { fn: safeFnName(m[1] ?? ''), file: /^[A-Za-z][\w.-]{0,75}\.(?:[cm]?[jt]s|tsx)$/.test(file) && !/\d{5}/.test(file) ? file : '(other)', line: Number(m[3]) };
-    if (own && (frame.fn === own || frame.fn.endsWith(`.${own}`)) && (!ownFrame || ownFrame.file === frame.file)) { ownFrame ??= frame; continue; }
-    return frame;
+    yield { fn: safeFnName(m[1] ?? ''), file: /^[A-Za-z][\w.-]{0,75}\.(?:[cm]?[jt]s|tsx)$/.test(file) && !/\d{5}/.test(file) ? file : '(other)', line: Number(m[3]) };
   }
-  return ownFrame;
+}
+
+/**
+ * The caller as a sum names it. Dozens of places read a terminal through one helper around `withSyncOp`, so the first frame is the same for
+ * all of them (25 Dec 2026: 1,176 calls in five minutes, nobody could see whose): then the helper is named with who asked it.
+ */
+export function sumCallerFrom(stack: string | undefined): string {
+  const [first, funnel, helper, asker] = appFrames(stack);
+  if (!first) return '(unknown)';
+  if (!funnel || !/(?:^|\.)withSyncOp$/.test(funnel.fn) || !helper) return frameText(first); // also `Module.withSyncOp`, a call through a namespace
+  return asker ? `${frameText(helper)} for ${frameText(asker)}` : frameText(helper);
 }
 
 // Only literal product components are safe to reproduce. Anything caller-derived
@@ -364,8 +383,7 @@ export class SyncCallRecorder {
   private callerSum(sums: Map<string, CallerSum>, name: WrappedName): CallerSum | undefined {
     let stack: unknown;
     try { stack = new Error().stack; } catch { /* @silent-fallback-ok: a throwing stack formatter leaves the caller unknown */ }
-    const c = callerFrom(typeof stack === 'string' ? stack : undefined);
-    const at = c ? `${c.fn} ${c.file}:${c.line}` : '(unknown)';
+    const at = sumCallerFrom(typeof stack === 'string' ? stack : undefined);
     const key = `${name} ${at}`;
     let sum = sums.get(key);
     if (!sum && sums.size < SUM_MAX_CALLERS) sums.set(key, sum = { fn: name, at, calls: 0, ms: 0 });

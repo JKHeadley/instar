@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-25T12:08:34.089Z",
+  "slug": "group-blocking-calls-name-the-asker",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/sync-call-recorder.md",
+      "src/monitoring/SyncCallRecorder.ts"
+    ],
+    "addedLines": 27,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87c4218c65660761061b9833b1582a1d4746563a949472e66ecb4f96f3ae05d8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no timer, retry or message is added; the sums are written every five minutes as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One text of an existing log line gets a second name from a stack that was already captured; nothing else is measured, decided or stored.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T12-08-14-485Z-group-blocking-calls-name-the-asker-47583df8.json",
+      "hash": "e848250f5882bdd0e86ed26e5e563f58aab2d0b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-blocking-calls-name-the-asker.md",
+      "hash": "59b8466bc00dfcea83824013242bb090d25c9638",
+      "stagedHash": "59b8466bc00dfcea83824013242bb090d25c9638"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/sync-call-recorder.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fcc0868a71ed505ca1db0915f18ed836cb2cb00f",
+        "stagedBlob": "595596e695c84fd2e52da244608e4fc06f6661bb"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 26,
+        "deleted": 8,
+        "baseBlob": "26ea809c3e43cb8d0ff2a041a6edd0fec8d5564b",
+        "stagedBlob": "9d192a5c5b6dfa557586c2861aa2c2ac2f2808c6"
+      }
+    ]
+  }
+}
