@@ -30,7 +30,7 @@ import type {
   SubscriptionFramework,
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
-import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs, classifyLaunchModel } from './windowAwareChoice.js';
+import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs, classifyLaunchModel, resetGroupAnchor } from './windowAwareChoice.js';
 import {
   AGY_POOL_FRAMEWORK,
   placeAntigravityWork,
@@ -202,9 +202,10 @@ export function selectAccount(
     if (withRoom.length > 0) pool = withRoom;
   }
   const sameFramework = singleFramework(pool);
+  const anchor = sameFramework ? resetGroupAnchor(pool, nowMs) : Number.POSITIVE_INFINITY;
   return pool
     .map((a) => ({ a, s: scoreAccount(a, nowMs) }))
-    .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
+    .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs, anchor) : 0) || y.s - x.s)[0].a;
 }
 
 /** A kept preference needs a real binding reading (weekly or five-hour) under the line; no snapshot or window = unmeasurable. */

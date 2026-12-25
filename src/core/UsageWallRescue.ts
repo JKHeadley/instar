@@ -41,7 +41,7 @@ import {
   type WindowAwareDeps,
 } from './windowAwarePlacement.js';
 import { selectRoutineCodexAccount, type RoutineCodexPlacementConfig, type RoutineCodexPlacementContext, type RoutineCodexPlacement } from './routineCodexPlacement.js';
-import { FRESH_READING_MS, classifyLaunchModel, compareCodexWeeklyReset, compareWeeklyReset } from './windowAwareChoice.js';
+import { FRESH_READING_MS, classifyLaunchModel, compareCodexWeeklyReset, compareWeeklyReset, resetGroupAnchor } from './windowAwareChoice.js';
 
 /** The part of `config.subscriptionPool` this module reads (read LIVE). */
 export interface WallRescueConfigView {
@@ -771,7 +771,8 @@ export class UsageWallRescue {
     const oldPick = (preferId?: string | null) => {
       const eligible = usableAccounts(accounts, framework)
         .filter((a) => a.id !== exclude && this.hasSpawnRoom(a, nowMs, soft));
-      const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
+      const anchor = resetGroupAnchor(eligible, nowMs);
+      const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs, anchor) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
       // A resumed conversation keeps its previous account (same filters, under the line) only when the top pick is at the proactive swap's line.
       const kept = preferId && top && proactivePct !== undefined && accountAtPressure(top, proactivePct)
         ? eligible.find((a) => a.id === preferId && measuredUnderLine(a, proactivePct)) : undefined;
@@ -864,9 +865,10 @@ export class UsageWallRescue {
     const tagAll = cfg?.pinSessionsToPool !== false && wallRescueEffective(cfg, accounts, 'codex-cli');
     if (!tagAll && walled.length === 0) return null;
     const soft = this.soft(cfg);
-    const pick = usable
-      .filter((a) => this.hasSpawnRoom(a, nowMs, soft))
-      .sort((a, b) => compareCodexWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
+    const codexCandidates = usable.filter((a) => this.hasSpawnRoom(a, nowMs, soft));
+    const codexAnchor = resetGroupAnchor(codexCandidates, nowMs);
+    const pick = codexCandidates
+      .sort((a, b) => compareCodexWeeklyReset(a, b, nowMs, codexAnchor) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }
 }

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-near-resets-equal",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:42:00.003Z",
+  "artifactPath": "upgrades/side-effects/group-near-resets-equal.md",
+  "artifactSha256": "9637ec080595aff2cef231da3c771764ffb866fec0f30c06c4f496ef7f4a87f5",
+  "coveredFiles": [
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SubscriptionPool.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/core/windowAwareChoice.ts",
+    "tests/unit/codex-spawn-wall-placement.test.ts",
+    "tests/unit/internal-call-pace-codex-only.test.ts",
+    "tests/unit/internal-codex-pace-and-served.test.ts",
+    "tests/unit/window-aware-choice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One comparison in the choice among accounts that are already allowed; no new setting, no stored data, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/near-resets-equal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-near-resets-equal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa7041659e4e95c2a5f8b8cde963cf1ff211c73fb4cc42a6a0788750ce0b6547",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:42:00.450Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A bounded choice among allowed accounts changes; no loop, timer or retry is added."
+  }
+}

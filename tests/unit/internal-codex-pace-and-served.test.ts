@@ -69,12 +69,18 @@ describe('weeklyPaceWouldWall', () => {
 
 describe('pickInternalCallAccount with the pace check', () => {
   it('THE POINT: the soonest-reset account on pace to wall is passed over for one that is not', () => {
-    // As on 7 Dec: resets minutes apart, so reset order alone picks Dawn SageMind.
+    // As on 7 Dec: resets 87 minutes apart, outside the one-hour group, so reset order alone picks Dawn SageMind.
     const dawn = acct('dawn', 70, DAWN_RESET); // projected ~110%
-    const adriana = acct('adriana', 41, '2026-12-10T07:40:00Z'); // projected ~65%
+    const adriana = acct('adriana', 41, '2026-12-10T09:00:00Z'); // projected ~65%, outside the one-hour reset group
     expect(pickInternalCallAccount([dawn, adriana], 'codex-cli', NOW)?.accountId).toBe('adriana');
     // Control: the same Dawn SageMind NOT on pace keeps its reset-first turn.
     expect(pickInternalCallAccount([acct('dawn', 50, DAWN_RESET), adriana], 'codex-cli', NOW)?.accountId).toBe('dawn');
+  });
+
+  it('a later reset inside the one-hour group wins when it has more room', () => {
+    const soon = acct('soon', 40, '2026-12-10T07:33:00Z');
+    const later = acct('later', 10, '2026-12-10T08:20:00Z');
+    expect(pickInternalCallAccount([soon, later], 'codex-cli', NOW)?.accountId).toBe('later');
   });
 
   it('reset order still wins among accounts not on pace (expiring room is still spent first)', () => {

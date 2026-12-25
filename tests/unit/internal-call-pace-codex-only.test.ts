@@ -12,7 +12,7 @@ const HOUR = 3_600_000;
 // Mon 7 Dec 2026 09:53 PST, the same instant as the Codex pace incident.
 const NOW = Date.parse('2026-12-07T17:53:00Z');
 const SOON_RESET = '2026-12-10T07:33:00Z'; // ~61.7 h of 168 left
-const LATER_RESET = '2026-12-10T07:40:00Z';
+const LATER_RESET = '2026-12-10T09:00:00Z'; // more than one hour later: outside the near-reset group
 
 function acct(id: string, framework: 'claude-code' | 'codex-cli', weekPct: number, resetsAt: string): SubscriptionAccount {
   return {
