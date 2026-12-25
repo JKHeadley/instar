@@ -303,6 +303,7 @@ export class JobScheduler {
   /** Local machine identity — used for machine-scoped job filtering */
   private machineId: string | null = null;
   private machineName: string | null = null;
+  private knownMachinesProvider: (() => Array<{ machineId: string; name: string; nickname?: string | null }>) | null = null;
 
   /**
    * Callback to check if a job at the given priority may run.
@@ -494,6 +495,18 @@ export class JobScheduler {
         .filter(j => !this.isJobScopedToThisMachine(j))
         .map(j => j.slug);
       console.log(`[scheduler] ${skippedByScope} job(s) skipped (machine scope): ${skippedNames.join(', ')}`);
+      let known: Array<{ machineId: string; name: string; nickname?: string | null }> = [];
+      try { known = this.knownMachinesProvider?.() ?? []; } catch { known = []; }
+      if (known.length > 0) {
+        const names = new Set(known.flatMap((machine) => [machine.machineId, machine.name]).map((name) => name.toLowerCase()));
+        const nicknameOwners = new Map(known.filter((machine) => machine.nickname).map((machine) => [machine.nickname!.toLowerCase(), machine.name]));
+        const unknownPins = [...new Set(enabledJobs.filter((job) => !this.isJobScopedToThisMachine(job)).flatMap((job) => job.machines ?? []).filter((pin) => !names.has(pin.toLowerCase())))];
+        if (unknownPins.length > 0) {
+          const labels = unknownPins.map((pin) => nicknameOwners.has(pin.toLowerCase()) ? `${pin} (nickname for ${nicknameOwners.get(pin.toLowerCase())})` : pin);
+          const knownNames = known.map((machine) => `${machine.name} (${machine.machineId})`).join(', ');
+          console.warn(`[scheduler] ${unknownPins.length} machine pin(s) name no registered machine: ${labels.join(', ')}. Known machines: ${knownNames}.`);
+        }
+      }
     }
 
     // The first admission in a minute can reload the catalog while other
@@ -852,6 +865,11 @@ export class JobScheduler {
     this.machineId = machineId;
     this.machineName = machineName;
     this.runHistory.setMachineId(machineId);
+  }
+
+  /** Supply the current machine registry for diagnostics of unknown job pins. */
+  setKnownMachinesProvider(provider: (() => Array<{ machineId: string; name: string; nickname?: string | null }>) | null): void {
+    this.knownMachinesProvider = provider;
   }
 
   /**

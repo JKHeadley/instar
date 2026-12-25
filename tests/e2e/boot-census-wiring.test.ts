@@ -27,6 +27,17 @@ describe('boot census wiring', () => {
     expect(startup).toMatch(/setActiveBootSessionCensus\(census\)/);
   });
 
+  it('has the thread map ready when startup cleanup emits sessionReaped', () => {
+    const map = server.indexOf('const threadResumeMap = new ThreadResumeMap(');
+    const listener = server.indexOf("sessionManager.on('sessionReaped'");
+    const lookup = server.indexOf('threadResumeMap.getBySessionName(', listener);
+    const purge = server.indexOf('await sessionManager.purgeDeadSessions();');
+    expect(map).toBeGreaterThan(0);
+    expect(listener).toBeGreaterThan(map);
+    expect(lookup).toBeGreaterThan(listener);
+    expect(purge).toBeGreaterThan(lookup);
+  });
+
   it('schedules the once-per-boot open-work notice after the purge', () => {
     const purge = server.indexOf('await sessionManager.purgeDeadSessions();');
     const arm = server.indexOf('armBootSessionCensusNotice({ config, getObjects: () => ({ state, sessionManager, commitmentTracker, ownMachineId: _meshSelfId ?? undefined }) });');

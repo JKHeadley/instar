@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-job-tied-to-an-unknown-machine-is-named",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T18:08:58.664Z",
+  "artifactPath": "upgrades/side-effects/group-a-job-tied-to-an-unknown-machine-is-named.md",
+  "artifactSha256": "ca94bf3d51565176997b4f1c9017bad54a8a79f04946c7b62b1d7792b5fc6e47",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/boot-census-wiring.test.ts",
+    "tests/unit/JobScheduler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A warning beside an existing line and one moved block, no new state, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-job-tied-to-an-unknown-machine-is-named.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-job-tied-to-an-unknown-machine-is-named.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c58288a87043cfa8eea28e127250bad9b2182e4fd2bf6235b09bfd01ee947ade",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T18:08:58.949Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

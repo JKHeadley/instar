@@ -10136,6 +10136,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Wire machine identity for machine-scoped job filtering
       if (coordinator.identity) {
         scheduler.setMachineIdentity(coordinator.identity.machineId, coordinator.identity.name);
+        // The saved registry, not the live machine pool: the pool is built long after the scheduler starts.
+        scheduler.setKnownMachinesProvider(() => Object.entries(coordinator.managers.identityManager.loadRegistry().machines)
+          .filter(([, machine]) => machine.status !== 'revoked')
+          .map(([machineId, machine]) => ({ machineId, name: machine.name, nickname: machine.nickname })));
         // Resource-aware placement §5: a declared-heavy job skips a machine below the
         // heavy-work floor while another online heavy-capable machine exists.
         {
@@ -13521,6 +13525,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     const rqCfg = config.monitoring?.resumeQueue ?? {};
     let resumeQueue = null as import('../monitoring/ResumeQueue.js').ResumeQueue | null;
     let resumeDrainer = null as import('../monitoring/ResumeQueueDrainer.js').ResumeQueueDrainer | null;
+    const threadResumeMap = new ThreadResumeMap(config.stateDir, config.stateDir, undefined, undefined, {
+      // A thread bound to a claude-code session checks Claude transcripts only;
+      // an unknown session name tries every layout (the bounded lookups).
+      frameworkResolver: (sessionName) => state.findSessionByTmux(sessionName)?.framework,
+    });
     // Constructed later in boot than the resume queue. These late-bound refs let
     // the queue's callbacks recover an unbound warm Threadline worker without
     // weakening boot ordering or inventing a second recovery loop.
@@ -22993,11 +23002,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         })
         .catch((err) => console.error(`[codex-lifecycle] Replaying the earlier-session close log failed: ${err instanceof Error ? err.message : String(err)}`));
     }
-    const threadResumeMap = new ThreadResumeMap(config.stateDir, config.stateDir, undefined, undefined, {
-      // A thread bound to a claude-code session checks Claude transcripts only;
-      // an unknown session name tries every layout (the bounded lookups).
-      frameworkResolver: (sessionName) => state.findSessionByTmux(sessionName)?.framework,
-    });
     // Threadline Phase 1 keystone: the Conversation single-source-of-truth +
     // the warrants-a-reply gate. The gate runs once at the relay inbound funnel
     // (below), upstream of all three routing branches, with turn/novelty state

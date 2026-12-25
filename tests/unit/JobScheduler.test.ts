@@ -636,6 +636,63 @@ describe('JobScheduler', () => {
       expect(mockSM._spawnCount).toBe(0);
     });
 
+    it('warns when a skipped machine pin names no registered machine', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      jobsFile = createSampleJobsFile(project.stateDir, [{
+        slug: 'unknown-machine-job', name: 'Unknown Machine Job', description: 'Pinned elsewhere',
+        schedule: '0 */4 * * *', priority: 'medium', expectedDurationMinutes: 5, model: 'haiku', enabled: true,
+        execute: { type: 'skill', value: 'scan' }, machines: ['studio'],
+      }]);
+      createScheduler();
+      scheduler.setMachineIdentity('m_this_machine', 'my-laptop');
+      scheduler.setKnownMachinesProvider(() => [{ machineId: 'm_this_machine', name: 'my-laptop' }]);
+      scheduler.start();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('studio'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Known machines: my-laptop (m_this_machine)'));
+      warnSpy.mockRestore();
+    });
+
+    it('warns when a nickname pin does not match the machine ID or name', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      jobsFile = createSampleJobsFile(project.stateDir, [{
+        slug: 'nickname-machine-job', name: 'Nickname Machine Job', description: 'Pinned by nickname',
+        schedule: '0 */4 * * *', priority: 'medium', expectedDurationMinutes: 5, model: 'haiku', enabled: true,
+        execute: { type: 'skill', value: 'scan' }, machines: ['studio'],
+      }]);
+      createScheduler();
+      scheduler.setMachineIdentity('m_this_machine', 'mac-mini');
+      scheduler.setKnownMachinesProvider(() => [{ machineId: 'm_other_machine', name: 'linux-box', nickname: 'studio' }]);
+      scheduler.start();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('studio (nickname for linux-box)'));
+      warnSpy.mockRestore();
+    });
+
+    it('does not warn when every skipped machine pin is an ID or name in the registry', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      jobsFile = createSampleJobsFile(project.stateDir, [{
+        slug: 'known-machine-job', name: 'Known Machine Job', description: 'Pinned to a known machine',
+        schedule: '0 */4 * * *', priority: 'medium', expectedDurationMinutes: 5, model: 'haiku', enabled: true,
+        execute: { type: 'skill', value: 'scan' }, machines: ['m_other_machine', 'linux-box'],
+      }]);
+      createScheduler();
+      scheduler.setMachineIdentity('m_this_machine', 'mac-mini');
+      scheduler.setKnownMachinesProvider(() => [{ machineId: 'm_other_machine', name: 'linux-box', nickname: 'studio' }]);
+      scheduler.start();
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('machine pin(s) name no registered machine'));
+      warnSpy.mockRestore();
+    });
+
+    it('gets its machine list from the saved registry before the server starts it', () => {
+      const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+      const wired = server.indexOf('scheduler.setKnownMachinesProvider(');
+      const started = server.indexOf('scheduler.start();', wired);
+      expect(wired).toBeGreaterThan(0);
+      expect(started).toBeGreaterThan(wired);
+      const wiring = server.slice(wired, server.indexOf(';', wired));
+      expect(wiring).toContain('identityManager.loadRegistry().machines');
+      expect(wiring).toContain("status !== 'revoked'");
+    });
+
     it('only schedules cron tasks for machine-scoped jobs', () => {
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
       jobsFile = createSampleJobsFile(project.stateDir, [
