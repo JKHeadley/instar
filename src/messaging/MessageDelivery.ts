@@ -1,8 +1,8 @@
 /**
  * MessageDelivery — safe tmux message injection.
  *
- * Checks injection safety (process whitelist, human input detection,
- * context budget) before delivering messages to Claude sessions via
+ * Checks injection safety (process whitelist, human input detection)
+ * before delivering messages to Claude sessions via
  * tmux send-keys. Implements per-session delivery mutex for FIFO ordering.
  */
 
@@ -47,7 +47,6 @@ export interface TmuxOperations {
   consumeQueuedNotTyped?(tmuxSession: string): boolean;
   /** True when the last sendKeys for this session was refused before anything was typed. Read once (CMT-2792). */
   consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
-  getOutputLineCount(tmuxSession: string): number;
   /** True while a starting session's own first message is not in yet. */
   isFirstMessagePending?(tmuxSession: string): boolean;
   /**
@@ -56,9 +55,6 @@ export interface TmuxOperations {
    */
   onDelivered?(tmuxSession: string, messageId: string, sender: AgentMessage['from']): void;
 }
-
-/** Context budget threshold — if output exceeds this many lines, use pointer delivery */
-const CONTEXT_LINE_THRESHOLD = 10_000;
 
 export class MessageDelivery implements IMessageDelivery {
   private readonly formatter: MessageFormatter;
@@ -77,14 +73,11 @@ export class MessageDelivery implements IMessageDelivery {
     const foregroundProcess = this.tmux.getForegroundProcess(tmuxSession);
     const isSafeProcess = (ALLOWED_INJECTION_PROCESSES as readonly string[]).includes(foregroundProcess);
     const hasHumanInput = this.tmux.hasActiveHumanInput(tmuxSession);
-    const lineCount = this.tmux.getOutputLineCount(tmuxSession);
-    const contextBudgetExceeded = lineCount > CONTEXT_LINE_THRESHOLD;
 
     return {
       foregroundProcess,
       isSafeProcess,
       hasHumanInput,
-      contextBudgetExceeded,
     };
   }
 
@@ -120,17 +113,12 @@ export class MessageDelivery implements IMessageDelivery {
     }
 
     // Step 3: Format the message
-    let formatted: string;
-    if (safety.contextBudgetExceeded && envelope.message.body.length > 1024) {
-      formatted = this.formatter.formatPointer(envelope.message);
-    } else {
-      // A session in another agent's place has no Threadline tools (memory-privacy-agent-places §5).
-      formatted = typeof sessionId === "string" && sessionId.includes(PEER_PLACE_SESSION_MARKER)
-        ? this.formatter.formatInline(envelope.message, undefined, {
-          replyHint: `.instar/scripts/threadline-reply.sh --thread ${envelope.message.threadId ?? '<thread id>'} "your reply" (one argument; no heredoc).`,
-        })
-        : this.formatter.formatInline(envelope.message);
-    }
+    // A session in another agent's place has no Threadline tools (memory-privacy-agent-places §5).
+    const formatted = typeof sessionId === "string" && sessionId.includes(PEER_PLACE_SESSION_MARKER)
+      ? this.formatter.formatInline(envelope.message, undefined, {
+        replyHint: `.instar/scripts/threadline-reply.sh --thread ${envelope.message.threadId ?? '<thread id>'} "your reply" (one argument; no heredoc).`,
+      })
+      : this.formatter.formatInline(envelope.message);
 
     // Generation is checked AFTER the safety await and directly before the
     // synchronous injection. A same-name respawn during pin persistence or the

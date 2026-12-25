@@ -333,8 +333,6 @@ export interface InjectionSafety {
   isSafeProcess: boolean;
   /** Whether a human client has recent activity (within 2 seconds) */
   hasHumanInput: boolean;
-  /** Whether the session's context is near capacity */
-  contextBudgetExceeded: boolean;
 }
 
 /**

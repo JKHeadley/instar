@@ -472,13 +472,14 @@ export class StuckInputSentinel {
     }
     let pane: string | null;
     try {
-      if (!this.sessionManager.tmuxSessionExists(tmuxSession)) {
+      pane = timedSync('StuckInputSentinel.captureOutput', () => this.sessionManager.captureOutput(tmuxSession, 30));
+      // A pane that was read proves the session exists; only a missing one needs the second tmux start.
+      if (!pane && !this.sessionManager.tmuxSessionExists(tmuxSession)) {
         this.finalizePendingRecovery(tmuxSession, priorRecord, 'session-gone');
         this.records.delete(tmuxSession);
         this.sessionManager.clearStrandedDraftMarker(tmuxSession);
         return;
       }
-      pane = timedSync('StuckInputSentinel.captureOutput', () => this.sessionManager.captureOutput(tmuxSession, 30));
     } catch (err) {
       console.error(`[StuckInputSentinel] capture failed for "${tmuxSession}": ${err instanceof Error ? err.message : err}`);
       return;

@@ -37,7 +37,7 @@ describe('every typed-text path uses the cleaner (SEC-137 wiring)', () => {
     const src = fs.readFileSync(new URL('../../src/messaging/messageDeliveryTmuxOps.ts', import.meta.url), 'utf8');
     const at = src.indexOf('sendKeys(tmuxSession: string, text: string');
     expect(at).toBeGreaterThan(-1);
-    const body = src.slice(at, src.indexOf('getOutputLineCount(', at));
+    const body = src.slice(at);
     expect(body).toContain('const typed = sanitizeTypedText(text);');
     expect(body).toContain('sessionManager.sendInput(tmuxSession, typed)');
     expect(body).toContain('chunkLiteralForTmux(typed)');

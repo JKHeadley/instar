@@ -67,6 +67,14 @@ describe('server MessageDelivery → SessionManager inject wiring', () => {
     expect(exec.mock.calls.filter(([, args]) => args[0] === 'send-keys')).toEqual([]);
   });
 
+  it('a delivery asks tmux which program runs, and never reads the screen', async () => {
+    const exec = vi.fn((_f: string, args: string[]) => (args[0] === 'list-panes' ? 'bash\n' : ''));
+    const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({ sessionManager: fakeSessionManager('claude-code'), tmuxBin: '/usr/bin/tmux', exec }));
+
+    expect((await delivery.deliverToSession('claude-target', envelope('claude-target'))).success).toBe(true);
+    expect([...new Set(exec.mock.calls.map(([, args]) => args[0]))]).toEqual(['list-panes', 'send-keys']);
+  });
+
   it('a failed codex inject surfaces as an unconfirmed delivery (boolean contract kept)', async () => {
     const sm = fakeSessionManager('codex-cli');
     sm.sendInput.mockReturnValue(false);

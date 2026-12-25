@@ -188,6 +188,28 @@ describe('StuckInputSentinel — tick lifecycle', () => {
     expect(mgr.fireStuckInputRecovery).not.toHaveBeenCalled();
   });
 
+  it('starts tmux once for a session whose pane it could read', () => {
+    const mgr = buildStubManager({ 'echo-A': EMPTY_PROMPT_PANE });
+    buildSentinel(mgr).tick();
+
+    expect(mgr.captureOutput).toHaveBeenCalledTimes(1);
+    expect(mgr.tmuxSessionExists).not.toHaveBeenCalled();
+  });
+
+  it('forgets a session that is gone, and keeps one whose pane could not be read', () => {
+    for (const [there, kept] of [[false, false], [true, true]]) {
+      const mgr = buildStubManager({ 'echo-A': STUCK_PANE_IDLE });
+      const sentinel = buildSentinel(mgr);
+      sentinel.tick();
+      mgr.captureOutput.mockReturnValue(null);
+      mgr.tmuxSessionExists.mockReturnValue(there);
+      sentinel.tick();
+
+      expect(sentinel.getRecordForTest('echo-A') !== undefined).toBe(kept);
+      expect(mgr.clearStrandedDraftMarker.mock.calls.length > 0).toBe(!there);
+    }
+  });
+
   it('does NOT fire on the first observation of stuck text', () => {
     const mgr = buildStubManager({ 'echo-A': STUCK_PANE_IDLE });
     const sentinel = buildSentinel(mgr);

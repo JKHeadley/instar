@@ -7758,15 +7758,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * that the Claude process is running inside (not a zombie tmux pane).
    */
   isSessionAlive(tmuxSession: string): boolean {
-    if (!this.tmuxSessionExists(tmuxSession)) return false;
-
     // Verify Claude process is running inside the tmux session
     try {
-      const paneInfo = withSyncOp(() => execFileSync(
-        this.config.tmuxPath,
-        ['display-message', '-t', `=${tmuxSession}:`, '-p', '#{pane_current_command}||#{pane_start_command}||#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}'],
-        { encoding: 'utf-8', timeout: 5000 }
-      )).trim();
+      let paneInfo: string | null = null;
+      try {
+        paneInfo = withSyncOp(() => execFileSync(
+          this.config.tmuxPath,
+          ['display-message', '-t', `=${tmuxSession}:`, '-p', '#{pane_current_command}||#{pane_start_command}||#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}'],
+          { encoding: 'utf-8', timeout: 5000 }
+        )).trim();
+      } catch { /* @silent-fallback-ok — no pane answer: the existence question below decides */ }
+      // tmux fills pane_dead (0 or 1) only for a pane that exists; without it, ask whether the session does.
+      if (!paneInfo?.split('||')[2] && !this.tmuxSessionExists(tmuxSession)) return false;
+      if (paneInfo === null) return true; // it exists, its pane could not be read
       const fields = paneInfo.split('||');
       if (fields[2] === '1') {
         return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]) !== false;
@@ -7903,14 +7907,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── (A) tri-state path. ──
-    const has = await this.tmuxExecCoalesced('has-session', tmuxSession, [
-      'has-session',
-      '-t',
-      `=${tmuxSession}`,
-    ]);
-    if (has.state === 'definitely-absent') return false; // genuinely dead
-    if (has.state === 'indeterminate') return 'indeterminate'; // slow tmux ⇒ NEVER 'dead'
-
     // Verify Claude process is alive inside (matches sync isSessionAlive logic).
     const disp = await this.tmuxExecCoalesced('display-message', tmuxSession, [
       'display-message',
@@ -7919,8 +7915,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
       '-p',
       '#{pane_current_command}||#{pane_start_command}||#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}',
     ]);
+    const fields = disp.state === 'success' ? disp.stdout.trim().split('||') : [];
+    if (!fields[2]) { // as in isSessionAlive: only an existing pane says 0 or 1 here
+      const has = await this.tmuxExecCoalesced('has-session', tmuxSession, [
+        'has-session',
+        '-t',
+        `=${tmuxSession}`,
+      ]);
+      if (has.state === 'definitely-absent') return false; // genuinely dead
+      if (has.state === 'indeterminate') return 'indeterminate'; // slow tmux ⇒ NEVER 'dead'
+    }
     if (disp.state !== 'success') return true; // unprobeable ⇒ assume alive (preserves the legacy catch)
-    const fields = disp.stdout.trim().split('||');
     if (fields[2] === '1') {
       return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]);
     }
