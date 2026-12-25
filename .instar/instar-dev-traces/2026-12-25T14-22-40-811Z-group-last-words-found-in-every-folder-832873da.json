@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-last-words-found-in-every-folder",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T14:22:40.811Z",
+  "artifactPath": "upgrades/side-effects/group-last-words-found-in-every-folder.md",
+  "artifactSha256": "c9635a2f5180c06e1b6e93dbcdacbd979f1e0a4e6ed59bc66be0ae2e1a207cb1",
+  "coveredFiles": [
+    "src/core/FrameworkSessionStore.ts",
+    "tests/e2e/context-budget-canary-alive.test.ts",
+    "tests/e2e/window-run-liveness-production-wiring.test.ts",
+    "tests/fixtures/fake-claude-headless.mjs",
+    "tests/fixtures/feedbackExecuteHarness.ts",
+    "tests/integration/adapter-verification-suite-runner.test.ts",
+    "tests/unit/FrameworkSessionStore.test.ts",
+    "tests/unit/PreCompactionFlush.test.ts",
+    "tests/unit/jobTranscriptEvidence.test.ts",
+    "tests/unit/session-manager-transcript-config-home.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line in one runtime file: the folder name follows the rule that two other places already use; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/last-words-found-in-every-folder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-last-words-found-in-every-folder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51c76217a49331f79e20d655d66e6f6b88f8515c05b426b43c67a6479003881b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T14:22:41.353Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

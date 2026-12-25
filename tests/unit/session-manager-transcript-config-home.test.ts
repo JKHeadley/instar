@@ -67,7 +67,7 @@ describe('SessionManager transcript probes — live CLAUDE_CONFIG_DIR', () => {
     };
     manager = new SessionManager(config, new StateManager(stateDir));
     configHome = path.join(tmpDir, 'claude-followme-pool-a');
-    const transcriptDir = path.join(configHome, 'projects', tmpDir.replace(/[\/.]/g, '-'));
+    const transcriptDir = path.join(configHome, 'projects', tmpDir.replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(transcriptDir, { recursive: true });
     fs.writeFileSync(path.join(transcriptDir, 'sid-a.jsonl'), '{"type":"session-event"}\n');
     tmuxEnv.configHomeBySession.clear();
@@ -94,7 +94,7 @@ describe('SessionManager transcript probes — live CLAUDE_CONFIG_DIR', () => {
 
   it('a stale transcript under the config home still reads inactive (freshness is not bypassed)', () => {
     tmuxEnv.configHomeBySession.set('echo-observer', configHome);
-    const file = path.join(configHome, 'projects', tmpDir.replace(/[\/.]/g, '-'), 'sid-a.jsonl');
+    const file = path.join(configHome, 'projects', tmpDir.replace(/[^a-zA-Z0-9]/g, '-'), 'sid-a.jsonl');
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(file, old, old);
     expect(manager.isTranscriptRecentlyActive(session({}), 60_000)).toBe(false);

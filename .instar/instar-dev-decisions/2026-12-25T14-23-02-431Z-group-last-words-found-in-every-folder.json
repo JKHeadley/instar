@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T14:23:02.431Z",
+  "slug": "group-last-words-found-in-every-folder",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/FrameworkSessionStore.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51c76217a49331f79e20d655d66e6f6b88f8515c05b426b43c67a6479003881b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One line in one runtime file: the folder name follows the rule that two other places already use; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T14-22-40-811Z-group-last-words-found-in-every-folder-832873da.json",
+      "hash": "2b977e6371ca9fc43d8cb88bdd1e34a96b525620",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-last-words-found-in-every-folder.md",
+      "hash": "ef8e9c20f7e8a5d4bb7c0e9193b54c6303dcc0dc",
+      "stagedHash": "ef8e9c20f7e8a5d4bb7c0e9193b54c6303dcc0dc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 25
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 54
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 195
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 120
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 667
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/FrameworkSessionStore.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "8c08fe7385fd9756f4fd44434ae3f51545ccfdc5",
+        "stagedBlob": "f84b5f7e818c4849b3feb1dde545171d4497131d"
+      }
+    ]
+  }
+}

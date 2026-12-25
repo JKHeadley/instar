@@ -53,15 +53,14 @@ export interface ResolveTranscriptOptions {
 
 /**
  * Claude Code: deterministic path
- * `<home>/.claude/projects/<cwd with [/.] → ->/<sessionId>.jsonl`.
- * This mirrors the exact pre-Gap-3 logic in PreCompactionFlush so the
- * Claude path is byte-for-byte unchanged.
+ * `<home>/.claude/projects/<cwd with every non-alphanumeric character → ->/<sessionId>.jsonl`.
+ * This follows Claude Code's project-folder encoding used by the transcript consumers.
  */
 function claudeTranscriptPath(opts: ResolveTranscriptOptions): string {
   const home = opts.homeDir ?? os.homedir();
   const configHome = typeof opts.configHome === 'string' && opts.configHome.trim().length > 0 ? opts.configHome.trim() : null;
   const root = opts.rootOverride ?? (configHome ? path.join(configHome, 'projects') : path.join(home, '.claude', 'projects'));
-  const encoded = opts.projectDir.replace(/[\/.]/g, '-');
+  const encoded = opts.projectDir.replace(/[^a-zA-Z0-9]/g, '-');
   return path.join(root, encoded, `${opts.sessionId}.jsonl`);
 }
 

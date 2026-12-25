@@ -40,7 +40,7 @@ describe('compaction canary — alive on the production path', () => {
     const configHome = path.join(stateDir, 'claude-home');
     const projectDir = path.join(stateDir, 'project');
     // Where Claude Code would write this session's transcript (the production resolver's own path).
-    const transcript = path.join(configHome, 'projects', projectDir.replace(/[/.]/g, '-'), `${SID}.jsonl`);
+    const transcript = path.join(configHome, 'projects', projectDir.replace(/[^a-zA-Z0-9]/g, '-'), `${SID}.jsonl`);
     fs.mkdirSync(path.dirname(transcript), { recursive: true });
     fs.writeFileSync(transcript, '');
     const sessions = {

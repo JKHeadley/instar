@@ -17,7 +17,7 @@ const ctxFile = path.join(root, 'contexts.json');
 const contexts = fs.existsSync(ctxFile) ? JSON.parse(fs.readFileSync(ctxFile, 'utf-8')) : {};
 const cwd = process.cwd();
 const settings = JSON.parse(fs.readFileSync(path.join(cwd, '.claude', 'settings.json'), 'utf-8'));
-const tdir = path.join(root, 'projects', cwd.replace(/[/.]/g, '-'));
+const tdir = path.join(root, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
 fs.mkdirSync(tdir, { recursive: true });
 const sid = args[args.indexOf(args.includes('--resume') ? '--resume' : '--session-id') + 1];
 const prompt = args[args.length - 1];

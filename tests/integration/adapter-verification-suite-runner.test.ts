@@ -26,7 +26,7 @@ function fakeEngine(projectsRoot: string, opts: { noPostCompact?: boolean; ignor
   return (args, o) => {
     if (args[0] === '--version') return { status: 0, stdout: '2.1.322 (Claude Code)\n', stderr: '' };
     const settings = JSON.parse(fs.readFileSync(path.join(o.cwd, '.claude', 'settings.json'), 'utf-8')) as { hooks: Record<string, Array<{ matcher: string; hooks: Array<{ command: string }> }>> };
-    const tdir = path.join(projectsRoot, o.cwd.replace(/[/.]/g, '-'));
+    const tdir = path.join(projectsRoot, o.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(tdir, { recursive: true });
     const sid = args[args.indexOf(args.includes('--resume') ? '--resume' : '--session-id') + 1];
     const prompt = args[args.length - 1];

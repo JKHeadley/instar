@@ -233,7 +233,7 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
         const sessionUuid = canaryUuid(input.name);
         const lines = h.sessions.canaryTranscript.fn ? h.sessions.canaryTranscript.fn(input.prompt) : defaultCanaryTranscript(input.prompt);
         if (lines) {
-          const dir = path.join(h.sessions.claudeHome, 'projects', input.cwd.replace(/[/.]/g, '-'));
+          const dir = path.join(h.sessions.claudeHome, 'projects', input.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(path.join(dir, `${sessionUuid}.jsonl`), `${lines.join('\n')}\n`);
         }
