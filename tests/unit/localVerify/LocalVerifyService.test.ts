@@ -30,6 +30,7 @@ import type { QueueEntry } from '../../../src/localVerify/LocalVerifyService.js'
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import { PreflightReplayStore, replayKey, REPLAY_ADMISSION_MAX } from '../../../src/localVerify/preflightReplay.js';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 const REPO = 'JKHeadley/instar';
 const sha = (c: string) => c.repeat(40);
@@ -3956,7 +3957,7 @@ describe('protected main equal-tree verification credit', () => {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-squash-gh-'));
     dirs.push(bin);
     const calls = path.join(bin, 'calls');
-    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+    writeStandInScript(path.join(bin, 'gh'), `#!/bin/sh
 printf '%s\\n' "$2" >> ${JSON.stringify(calls)}
 case "$2" in
   */git/commits/${base}) echo '${JSON.stringify({ sha: base, tree: baseTree })}' ;;
@@ -3965,7 +3966,7 @@ case "$2" in
   */git/trees/${landing.tree}?recursive=1) echo '${JSON.stringify({ sha: landing.tree, truncated: false, entries })}' ;;
   *) exit 1 ;;
 esac
-`, { mode: 0o755 });
+`);
     const github = buildDefaultServiceSeams({
       repo: REPO,
       resolveGitHubEnv: () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}` }),
@@ -8914,10 +8915,10 @@ describe('a credited main head across restarts (2026-12-11: #4585 credited at 11
       const base = status === 'wrong base' ? parent : credited;
       const response = status === 'wrong base' ? 'ahead' : status;
       const calls = path.join(bin, 'calls');
-      fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+      writeStandInScript(path.join(bin, 'gh'), `#!/bin/sh
 echo "$2" >> ${JSON.stringify(calls)}
 ${status === 'unreadable' ? 'exit 1' : `echo '${base}\t${credited}\t${response}'`}
-`, { mode: 0o755 });
+`);
       const github = buildDefaultServiceSeams({ repo: REPO, resolveGitHubEnv: () => ({ PATH: bin }) });
       await creditThenStop('signed-import', 0, localRunFinishedAt, {
         afterCredit: async s => {

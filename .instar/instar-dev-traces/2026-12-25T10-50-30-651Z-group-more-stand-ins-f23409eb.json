@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-more-stand-ins",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T10:50:30.651Z",
+  "artifactPath": "upgrades/side-effects/group-more-stand-ins.md",
+  "artifactSha256": "dee328713c0e599f9c537236ba3fdaa299bf4210643b7e8376c582801ce6aa4a",
+  "coveredFiles": [
+    "tests/integration/pre-push-rule-tests-merged.test.ts",
+    "tests/integration/safe-merge-no-checks-ran.test.ts",
+    "tests/integration/safe-merge-non-main-base.test.ts",
+    "tests/integration/safe-merge-opening-read-retry.test.ts",
+    "tests/unit/antigravity-headless-args.test.ts",
+    "tests/unit/claudeReviewerLogin.test.ts",
+    "tests/unit/codexCapabilities.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/scripts/worktree-runtime-readiness.test.ts",
+    "tests/unit/wire-memory-privacy-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only; the stand-ins keep their text; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/more-stand-ins.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-more-stand-ins.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b430fa66be7d07d7ee70ced0e617ef5b87b1b001bed58ce23ef5009a7818ae5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T10:50:31.259Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only test files change; no action is added."
+  }
+}

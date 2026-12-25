@@ -133,7 +133,7 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-'));
     made.push(dir);
     const bin = path.join(dir, 'codex');
-    fs.writeFileSync(bin, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    writeStandInScript(bin, '#!/bin/sh\nsleep 30\n');
     let ticks = 0;
     const timer = setInterval(() => { ticks++; }, 50);
     const started = Date.now();
@@ -150,7 +150,7 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-'));
     made.push(dir);
     const bin = path.join(dir, 'codex');
-    fs.writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\ncat > /dev/null\nsleep 30\n", { mode: 0o755 });
+    writeStandInScript(bin, "#!/bin/sh\ntrap '' TERM\ncat > /dev/null\nsleep 30\n");
     const started = Date.now();
     expect(await codexModelForCliAsync('gpt-6.2-astra', bin, 'fallback')).toBe('gpt-6-astra');
     expect(Date.now() - started).toBeLessThan(4000);

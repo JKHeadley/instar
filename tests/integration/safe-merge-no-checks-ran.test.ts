@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { ACTIONS_FLOOR_CONTEXTS, resolveAgentHome, parseAgentServerConfig } from '../../scripts/safe-merge.mjs';
 
 const SCRIPTS = path.resolve(__dirname, '../../scripts');
@@ -47,7 +48,7 @@ case "$*" in
   *) echo '{}' ;;
 esac
 `;
-  fs.writeFileSync(path.join(dir, 'gh'), script, { mode: 0o755 });
+  writeStandInScript(path.join(dir, 'gh'), script);
 }
 
 function run() {

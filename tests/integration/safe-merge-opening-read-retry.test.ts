@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { parseResultDetail } from '../../src/monitoring/MergeRunner.js';
 
 const SAFE_MERGE = path.resolve(__dirname, '../../scripts/safe-merge.mjs');
@@ -29,8 +30,7 @@ describe('safe-merge CLI: the opening PR read is retried, bounded, before any me
     count = path.join(dir, 'pr-view-count');
     // Fake gh: records every argv; `pr view` fails with a TLS-timeout error for the first
     // $FAKE_VIEW_FAILS calls, then answers $FAKE_PR_VIEW; everything else answers an empty array.
-    const fake = `#!/usr/bin/env node
-const fs = require('fs');
+    const fake = `const fs = require('fs');
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 if (a[0] === 'pr' && a[1] === 'view') {
@@ -43,7 +43,8 @@ if (a[0] === 'api' && (a[1] || '').split('/').at(-2) === 'pulls') { process.stdo
 if (a[0] === 'api' && (a[1] || '').endsWith('/commits/main')) { process.stdout.write(JSON.stringify({ sha: 'b'.repeat(40) })); process.exit(0); }
 process.stdout.write('[]');
 `;
-    fs.writeFileSync(path.join(dir, 'gh'), fake, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'gh.cjs'), fake);
+    writeStandInScript(path.join(dir, 'gh'), `#!/bin/sh\nexec node '${dir}/gh.cjs' "$@"\n`);
   });
 
   afterEach(() => {

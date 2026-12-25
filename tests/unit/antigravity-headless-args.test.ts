@@ -28,6 +28,7 @@ import {
   writeAgyPromptFile,
 } from '../../src/providers/adapters/antigravity-cli/transport/agyHeadless.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-headless-test-'));
 afterAll(() => SafeFsExecutor.safeRmSync(tmpRoot, { recursive: true, force: true, operation: 'agy-headless-test-cleanup' }));
@@ -110,7 +111,7 @@ describe('prompt file + stdin wrapper', () => {
   it('the /bin/sh wrapper really delivers the file on stdin and passes args verbatim', () => {
     const file = writeAgyPromptFile('payload; $(touch /nonexistent) `x`', tmpRoot);
     const fake = path.join(tmpRoot, 'fake-agy.sh');
-    fs.writeFileSync(fake, '#!/bin/sh\nprintf "ARGS:"; printf "%s|" "$@"; echo; cat\n', { mode: 0o755 });
+    writeStandInScript(fake, '#!/bin/sh\nprintf "ARGS:"; printf "%s|" "$@"; echo; cat\n');
     const argv = wrapAgyStdin(fake, ['--mode', 'accept-edits', '-p=', 'a b'], file);
     expect(argv.slice(0, 3)).toEqual(['/bin/sh', '-c', 'exec "$@" < "$0"']);
     const out = execFileSync(argv[0]!, argv.slice(1), { encoding: 'utf8' });
@@ -193,7 +194,7 @@ describe('the job wrapper (real /bin/sh)', () => {
   function fakeAgy(body: string): string {
     const dir = fs.mkdtempSync(path.join(tmpRoot, 'wrap-'));
     const bin = path.join(dir, 'agy');
-    fs.writeFileSync(bin, `#!/bin/sh\ncat >/dev/null\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(bin, `#!/bin/sh\ncat >/dev/null\n${body}\n`);
     return bin;
   }
   function runWrapper(bin: string, env: NodeJS.ProcessEnv = {}): { code: number; promptFile: string } {

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 let root: string;
 let cwd: string;
@@ -15,13 +16,13 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 it('requires verification when listing a changed file is interrupted', () => {
-  fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh
+  writeStandInScript(path.join(root, 'git'), `#!/bin/sh
 case "$1" in
   diff) printf '%s\\000' 'fixture.ts' ;;
   *) echo fake-ref ;;
 esac
-`, { mode: 0o755 });
-  fs.writeFileSync(path.join(root, 'npx'), '#!/bin/sh\nkill -TERM $$\n', { mode: 0o755 });
+`);
+  writeStandInScript(path.join(root, 'npx'), '#!/bin/sh\nkill -TERM $$\n');
   const result = spawnSync(process.execPath, [path.resolve('scripts/pre-push-smoke.mjs')], {
     cwd, encoding: 'utf8', env: { ...process.env, PATH: root + path.delimiter + process.env.PATH },
   });
@@ -54,14 +55,14 @@ it('requires the direct smoke retry to report the selected failed file and its e
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, relative.startsWith('tests/unit') ? "import '../../src/localVerify/worker.js';" : '');
   }
-  fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh
+  writeStandInScript(path.join(root, 'git'), `#!/bin/sh
 case "$1" in
   diff) printf '%s\\000' 'src/localVerify/worker.ts' ;;
   status) ;;
   ls-files) printf '%s\\0' ${files.join(' ')} ;;
   *) echo fake-ref ;;
 esac
-`, { mode: 0o755 });
+`);
   fs.writeFileSync(path.join(root, 'npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');

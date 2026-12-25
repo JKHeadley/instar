@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { wireMemoryPrivacy } from '../../src/users/wireMemoryPrivacy.js';
 import { memorySandboxWorks } from '../../src/core/memorySandboxProbe.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -23,7 +24,7 @@ describe('wireMemoryPrivacy recovery', () => {
   let captured: { blocker?: () => string | null; fix?: () => string | null; sandboxReady: () => boolean };
   const binary = (name: string, version: string) => {
     const file = path.join(dir, name);
-    fs.writeFileSync(file, `#!/bin/sh\necho "${version} (Claude Code)"\n`, { mode: 0o755 });
+    writeStandInScript(file, `#!/bin/sh\necho "${version} (Claude Code)"\n`);
     return file;
   };
   const wire = (claudePath: string | undefined, candidates: string[]) => wireMemoryPrivacy({
@@ -123,7 +124,7 @@ describe('wireMemoryPrivacy recovery', () => {
     const w = wire(binary('old', '2.1.300'), [good]);
     await w.ready;
     const message = w.recovery.ownerMessage();
-    fs.writeFileSync(good, '#!/bin/sh\necho "2.1.1 (Claude Code)"\n', { mode: 0o755 });
+    writeStandInScript(good, '#!/bin/sh\necho "2.1.1 (Claude Code)"\n');
     expect(await w.recovery.redeem(tokenIn(message))).toBe('not-fixed');
     expect(config().sessions.claudePath).toBe('/old');
     expect(setClaudeBinary).not.toHaveBeenCalled();
