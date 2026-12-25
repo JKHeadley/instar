@@ -129,7 +129,21 @@ function proberVariants(codes: Array<{ code: number; expect: 'failure' | 'skippe
  * mappings mirror each script's own unit-test mapping table; a mismatch shows
  * as a failing canary, never a silent pass.
  */
-export const CANARY_SPECS: Readonly<Record<string, () => CanaryVariant[]>> = {
+export const CANARY_SPECS: Readonly<Record<string, (stateDir?: string) => CanaryVariant[]>> = {
+  'feedback-factory-process': stateDir => {
+    // Match the script's strict developmentAgent check and its missing-config default.
+    if (stateDir) {
+      try {
+        const config = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'));
+        if (config?.developmentAgent === true) return standardVariants(FAILURE_FLOOR);
+      } catch {
+        // @silent-fallback-ok: the script also treats unreadable config as a fleet agent.
+      }
+    }
+    return standardVariants().map(v => ({
+      ...v, expect: { result: 'skipped', reasonCode: 'status-unreadable-fleet' },
+    }));
+  },
   'health-check': () => [
     { name: 'server-500', fixture: SERVER_500, flags: ['--disk-free-override', '50'], expect: { result: 'failure' }, floor: FAILURE_FLOOR },
     {
@@ -168,9 +182,9 @@ export const CANARY_SPECS: Readonly<Record<string, () => CanaryVariant[]>> = {
   'routing-price-web-verify': () => proberVariants([{ code: 1, expect: 'failure' }]),
 };
 
-export function canaryVariantsFor(job: ScriptJobLike): CanaryVariant[] {
+export function canaryVariantsFor(job: ScriptJobLike, stateDir?: string): CanaryVariant[] {
   const spec = CANARY_SPECS[job.slug];
-  const variants = spec ? spec() : standardVariants();
+  const variants = spec ? spec(stateDir) : standardVariants();
   // Floor assertions apply to triage-class scripts only; a deterministic
   // script's verdict is the whole answer and is never triaged.
   if (job.scriptSupervision !== 'triage') return variants.map(({ floor: _floor, ...v }) => v);
@@ -302,7 +316,7 @@ export class ScriptCanaryRunner {
   private async runPass(jobs: ScriptJobLike[]): Promise<CanaryPassReport> {
     const outcomes: CanaryVariantOutcome[] = [];
     for (const job of jobs) {
-      for (const variant of canaryVariantsFor(job)) {
+      for (const variant of canaryVariantsFor(job, this.d.stateDir)) {
         outcomes.push(await this.runVariant(job, variant));
       }
     }

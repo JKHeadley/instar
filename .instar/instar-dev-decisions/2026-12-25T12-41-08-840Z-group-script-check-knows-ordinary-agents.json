@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T12:41:08.840Z",
+  "slug": "group-script-check-knows-ordinary-agents",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/ScriptCanaryRunner.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "937bc5b5e1b156078f2ce0d3d3e58be58b745440b4d92252e320d62387371234",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One table entry in one runtime file: the check expects what the script promises for this kind of agent; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T12-40-49-376Z-group-script-check-knows-ordinary-agents-d774a148.json",
+      "hash": "788d2c070956d8a0fc7d16e8bf1ebc6ae3eb1353",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-script-check-knows-ordinary-agents.md",
+      "hash": "14bb7c18fb56068a4ac396bf986046a5a5bdc671",
+      "stagedHash": "14bb7c18fb56068a4ac396bf986046a5a5bdc671"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 35
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 97
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 205
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 130
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 110
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 726
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/ScriptCanaryRunner.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "9a7321462a98f19358363a7aeedafd2e308a7f09",
+        "stagedBlob": "b2f3dceee8f8864ed85bc8c14166b68811e14f66"
+      }
+    ]
+  }
+}
