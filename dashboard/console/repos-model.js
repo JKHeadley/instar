@@ -41,14 +41,20 @@ export function repoNeedRows(res) {
     .map((x) => ({ key: x.key, machineName: typeof x.machineName === 'string' ? x.machineName : '', main: x.title, sub: typeof x.detail === 'string' ? x.detail : '', kind: x.kind, href: `${REPOS_PAGE}?s=${encodeURIComponent(x.key)}`, refs: Array.isArray(x.repos) ? x.repos.slice(0, 8).map(String) : [] }));
 }
 
+/**
+ * Says only what the registry checked. A remote is a configured address: it proves no copy. Unpushed work
+ * is read from what git last fetched or pushed, so its absence is "seen", never "safe".
+ */
 function repoLine(r) {
   const parts = [];
   if (r.state === 'unknown') return 'Could not read it.';
   const remotes = Array.isArray(r.remotes) ? r.remotes.filter((x) => x && x.offMachine) : [];
-  parts.push(remotes.length ? `Copied to ${remotes.map((x) => [x.host, x.ownerAccount].filter(Boolean).join('/')).join(', ')}` : 'No copy anywhere else (no remote)');
+  parts.push(remotes.length ? `Remote: ${remotes.map((x) => [x.host, x.ownerAccount].filter(Boolean).join('/')).join(', ')}` : 'No off-machine remote');
   const sc = r.singleCopy || {};
-  if (sc.branches > 0) parts.push(`${sc.approximate ? 'about ' : ''}${sc.branches} branch${sc.branches === 1 ? '' : 'es'} only here`);
-  else if (sc.commits > 0) parts.push(`${sc.approximate ? 'about ' : ''}${sc.commits} commit${sc.commits === 1 ? '' : 's'} only here`);
+  if (sc.branches > 0) parts.push(`${sc.approximate ? 'about ' : ''}${sc.branches} branch${sc.branches === 1 ? '' : 'es'} not pushed`);
+  else if (sc.commits > 0) parts.push(`${sc.approximate ? 'about ' : ''}${sc.commits} commit${sc.commits === 1 ? '' : 's'} not pushed`);
+  else if (sc.branches !== 0 || sc.commits !== 0) parts.push('unpushed work not checked');
+  else if (remotes.length) parts.push('nothing unpushed seen');
   const u = r.uncommitted;
   if (u && typeof u === 'object' && u.files > 0) parts.push(`${u.files} uncommitted file${u.files === 1 ? '' : 's'}`);
   else if (u === true) parts.push('uncommitted changes');
@@ -79,7 +85,7 @@ export function buildReposPage(res) {
         .sort((a, b) => Number(b.alone) - Number(a.alone) || a.path.localeCompare(b.path)),
     }));
   const total = machines.reduce((n, m) => n + m.repos.length, 0);
-  const headline = needs.length ? (needs.length === 1 ? needs[0].main : `${needs.length} things need copying off a machine`) : total ? 'Every repository has a copy somewhere else' : 'No repositories found yet';
+  const headline = needs.length ? (needs.length === 1 ? needs[0].main : `${needs.length} things need copying off a machine`) : total ? 'No overdue unpushed work found' : 'No repositories found yet';
   // warning-exempt: the headline restates the need cards that lead the page, and each card carries its ask link
   return { ok: true, headline, tone: needs.length ? 'attn' : 'ok', needs, machines, total, scan: d.scan || null };
 }

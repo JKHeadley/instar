@@ -327,6 +327,25 @@ function openView(box, row) {
   st.view = view;
   const input$ = inputFor(row.key, s);
   let wasSending = false;
+  // What Copy did, one line per draft: the element is kept, so a repaint of the drafts does not lose it.
+  const copyNotes = new Map();
+  const copyNote = (id) => {
+    if (!copyNotes.has(id)) copyNotes.set(id, el('p', { class: 'sess-draft-words', role: 'status', hidden: true, 'data-copy-note': id }));
+    return copyNotes.get(id);
+  };
+  const copyDraft = async (dr) => {
+    const noteLine = copyNote(dr.id);
+    try {
+      await window.navigator.clipboard.writeText(dr.text);
+      noteLine.textContent = 'Copied.';
+    } catch {
+      // Refused, or no clipboard at all (a plain http address): the text is selected, ready to copy by hand.
+      const shown = draftsBox.querySelector(`[data-draft="${dr.id}"] .sess-draft-text`);
+      if (shown) window.getSelection().selectAllChildren(shown);
+      noteLine.textContent = 'Not copied: copying is blocked here. Select the text above and copy it by hand.';
+    }
+    noteLine.hidden = false;
+  };
   // The composer follows the draft model: it clears a message only on that message's own answer.
   view.paintInput = () => {
     if (st.view !== view) return;
@@ -346,10 +365,11 @@ function openView(box, row) {
     setKids(draftsBox, m.drafts.map((dr) => el('div', { class: 'sess-draft', 'data-draft': dr.id },
       el('p', { class: 'sess-draft-text', text: dr.text }),
       el('p', { class: 'sess-draft-words', role: 'status', text: dr.words }),
+      copyNote(dr.id),
       el('div', { class: 'confirm-row' }, dr.controls.map((c) => c === 'send-again'
         ? el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Send again', 'data-send-again': dr.id, onclick: () => input$.tracker.retry(dr.id) })
         : c === 'copy'
-          ? el('button', { class: 'btn-quiet', type: 'button', text: 'Copy', 'data-copy': dr.id, onclick: () => { try { navigator.clipboard.writeText(dr.text); } catch { /* the text stays on screen */ } } })
+          ? el('button', { class: 'btn-quiet', type: 'button', text: 'Copy', 'data-copy': dr.id, onclick: () => copyDraft(dr) })
           : el('button', { class: 'btn-quiet', type: 'button', text: 'Discard', 'data-discard': dr.id, onclick: () => input$.tracker.discard(dr.id) }))))));
   };
 

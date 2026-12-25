@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-pages-say-what-happened",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:07:26.300Z",
+  "artifactPath": "upgrades/side-effects/group-two-pages-say-what-happened.md",
+  "artifactSha256": "c35ed2dc9afaf4f9faa447f8e3edf1891b4d1d96761f96ed47a4c4212c6a09a8",
+  "coveredFiles": [
+    "dashboard/console/repos-model.js",
+    "dashboard/console/sessions.js",
+    "tests/unit/console-repos-copy-status.test.ts",
+    "tests/unit/console-sessions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-pages-say-what-happened.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-pages-say-what-happened.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21eebc0d0228ae1f7cf3bd99cdf59292c3452f8dab71ce54d2772466ae5e2b73",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T20:07:26.677Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
