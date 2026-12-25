@@ -16,6 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import request from 'supertest';
+import { PinShareProvider, registryMembership } from '../../src/core/PinShare.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -50,14 +51,19 @@ const local = () => request(app).post('/dashboard/unlock').set('Host', `127.0.0.
 beforeEach(() => {
   project = createTempProject();
   mockSM = createMockSessionManager();
+  app = makeApp();
+});
+
+function makeApp(pinShare?: PinShareProvider) {
   const server = new AgentServer({
+    pinShare,
     config: makeConfig(project.stateDir),
     sessionManager: mockSM as any,
     state: project.state,
     tunnel: { url: `https://${TUNNEL_HOST}` },
   } as any);
-  app = server.getApp();
-});
+  return server.getApp();
+}
 afterEach(() => { project.cleanup(); });
 
 async function drainCap() {
@@ -66,6 +72,19 @@ async function drainCap() {
 }
 
 describe('dashboard PIN throttle (b) — integration', () => {
+  it('refuses a new browser on a retired machine even with an empty attempt store', async () => {
+    const pinShare = new PinShareProvider({
+      stateDir: project.stateDir, enabled: () => true,
+      membership: registryMembership({
+        hasIdentity: () => true,
+        loadIdentity: () => ({ machineId: 'm_a' }),
+        loadRegistry: () => ({ machines: { m_a: { status: 'revoked' } } }),
+      }),
+    });
+    await request(makeApp(pinShare)).post('/dashboard/unlock').set('Host', TUNNEL_HOST)
+      .set('cf-connecting-ip', '198.51.100.8').set('x-forwarded-proto', 'https').send({ pin: PIN }).expect(429);
+  });
+
   it('a correct PIN unlocks and sets the signed instar_pin_ok cookie', async () => {
     const res = await tunnel('198.51.100.7').send({ pin: PIN });
     expect(res.status).toBe(200);

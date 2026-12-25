@@ -87,6 +87,52 @@ describe('SEC-170 — PinShareProvider', () => {
     expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).applied).toBe(2);
   });
 
+  it.each([
+    ['no local entry', { m_b: { status: 'active' } }, 10],
+    ['empty registry', {}, 20],
+    ['pending local pairing', { m_a: { status: 'pending' }, m_b: { status: 'active' } }, 10],
+    ['retired neighbor', { m_a: { status: 'active' }, m_b: { status: 'revoked' } }, 20],
+  ] as const)('keeps the normal division with %s', (_, machines, expected) => {
+    membership = registryMembership({
+      hasIdentity: () => true,
+      loadIdentity: () => ({ machineId: 'm_a' }),
+      loadRegistry: () => ({ machines }),
+    })();
+    expect(make().share()).toBe(expected);
+  });
+
+  it('holds the saved share if the registry becomes unreadable', () => {
+    expect(make().share()).toBe(4);
+    membership = registryMembership({
+      hasIdentity: () => true,
+      loadIdentity: () => ({ machineId: 'm_a' }),
+      loadRegistry: () => { throw new Error('unreadable'); },
+    })();
+    expect(make().state()).toMatchObject({ share: 4, basis: 'unknown-membership' });
+  });
+
+  it('stores zero when this machine is retired and keeps it through a restart', () => {
+    const local = { status: 'active', revokedAt: null as string | null };
+    const read = registryMembership({
+      hasIdentity: () => true,
+      loadIdentity: () => ({ machineId: 'm_a' }),
+      loadRegistry: () => ({ machines: { m_a: local, m_b: { status: 'active' } } }),
+    });
+    membership = read();
+    const provider = make();
+    expect(provider.share()).toBe(10);
+    local.revokedAt = '2026-12-24T00:00:00Z';
+    membership = read();
+    provider.invalidate();
+    expect(provider.state()).toMatchObject({ share: 0, members: 1, basis: 'retired' });
+    for (const f of [file(), prev()]) expect(JSON.parse(fs.readFileSync(f, 'utf-8')).applied).toBe(0);
+    membership = null;
+    expect(make().share()).toBe(0);
+    local.revokedAt = null;
+    membership = read();
+    expect(make().share()).toBe(0);
+  });
+
   it('a retirement never raises the share on its own (raises need agreement: part 2)', () => {
     const p = make();
     expect(p.share()).toBe(4);
