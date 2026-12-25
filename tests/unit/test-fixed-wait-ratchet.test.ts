@@ -50,7 +50,8 @@
  * tests/helpers/fixedDeadlineCount.ts. The baseline is tests/unit/test-fixed-deadline.baseline.json, generated from
  * origin/main. A file above it is REPORTED in this test's output, never failed: use waitDeadlineMs() from
  * tests/helpers/loadScale.js, a named margin, or wait on the condition; or mark a deliberate one with
- * // fixed-deadline-ok: <reason>.
+ * // fixed-deadline-ok: <reason>. A test that writes a program and starts it at once gives it at least 20 seconds,
+ * or uses the stand-ins macOS already knows (tests/helpers/standInScript.ts): macOS checks a new program first.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -159,7 +160,7 @@ describe('fixed real-time deadlines in tests (advisory, CMT-5041)', () => {
       if (count > base) above.push(`${rel}: ${count} fixed deadlines, baseline ${base}`);
       else if (count < base) below.push(`${rel}: ${count} fixed deadlines, baseline ${base}`);
     }
-    if (above.length) console.log(`ADVISORY: new fixed real-time deadlines (a fixed limit on load-bound work fails on a loaded machine; use waitDeadlineMs(), a named margin, or wait on the condition, or mark a deliberate one with // fixed-deadline-ok: <reason>):\n${above.join('\n')}`);
+    if (above.length) console.log(`ADVISORY: new fixed real-time deadlines (a fixed limit on load-bound work fails on a loaded machine; use waitDeadlineMs(), a named margin, or wait on the condition, or mark a deliberate one with // fixed-deadline-ok: <reason>; a program the test has just written gets at least 20 seconds, or use tests/helpers/standInScript.ts):\n${above.join('\n')}`);
     if (below.length) console.log(`Fixed deadlines went down; lower these in ${path.basename(DEADLINE_BASELINE_FILE)}:\n${below.join('\n')}`);
   });
 });

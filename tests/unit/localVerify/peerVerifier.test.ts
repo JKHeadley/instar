@@ -688,6 +688,37 @@ describe('coordinator — a second lane beside the preferred peer', () => {
     } finally { c.svc.shutdown(); }
   });
 
+  it('keeps the green for the gap as well when the setting is removed while the second machine still tests', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      delete c.policy.secondLaneMachineId;
+      await c.settle();
+      await c.localDone();
+      await c.settle();
+      expect(c.landed).toEqual([]);
+      expect(c.passes(2)).toBe(false);
+      await c.peerDone(0);
+      expect(c.landed).toEqual([1, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('lets the preferred peer go on when the setting is removed while the second machine still tests', async () => {
+    const c = await lane();
+    try {
+      await c.settle();
+      expect(c.local()).toEqual([2]);
+      delete c.policy.secondLaneMachineId;
+      await c.peerDone(0);
+      expect(c.peerRuns()).toEqual([1, 3]);
+      expect(c.local()).toEqual([2]);
+      await c.localDone();
+      expect(c.landed).toEqual([1]);
+      await c.peerDone(1);
+      expect(c.landed).toEqual([1, 3, 2]);
+    } finally { c.svc.shutdown(); }
+  });
+
   it('never puts a second untested combination on main: the green is tested again instead', async () => {
     const c = await lane();
     try {

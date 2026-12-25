@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T17:04:16.938Z",
+  "slug": "group-fewer-tests-run-twice",
+  "headCommit": "61d4ce8bb795c135f41fc61581e45c6c340e48f5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 37,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "07a973abf524459acbcec4e9a451e31df959740f52989d142629f523fc32b66c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-03-55-882Z-group-fewer-tests-run-twice-0c382d53.json",
+      "hash": "a1a1a4f827f01d89d235bf75ca29bc5e2021f3d7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-tests-run-twice.md",
+      "hash": "13999a4d1f70cb9da8343e2f98033f14e83dac52",
+      "stagedHash": "13999a4d1f70cb9da8343e2f98033f14e83dac52"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "e01c69cc494033ea6af327f0651f3138d4d54b30",
+        "stagedBlob": "b5fa95c4b5d3709295fec6b3c2d5c6c25ad84d76"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "30572d4209726170fe60122f193efda6b45851d1",
+        "stagedBlob": "74ca9b12dd13f1204762192548efca86942d232f"
+      }
+    ]
+  }
+}

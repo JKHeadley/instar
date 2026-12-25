@@ -7413,13 +7413,14 @@ export class LocalVerifyService {
       return remote.length === 1 && this.isTrainPair(entry,remote[0]) && !this.starting
         && (!this.inFlight || this.inFlight.entry.kind === 'main');
     if (!policy) return true;
-    if (policy.secondLaneMachineId) {
+    if (policy.secondLaneMachineId || this.secondLaneGiven.size) {
       const machine = placement === 'local' ? this.cfg.machineId : peer;
       if (this.secondLaneTakes(entry, machine)) return true;
-      // The preferred peer never waits for the second lane.
+      // The preferred peer never waits for the second lane, nor for a run it still has after the setting is removed.
       const runs = this.ordinaryRuns(entry.pr);
-      if (!entry.stack && machine === policy.preferredPeerMachineId && this.secondLane()
-        && runs.length === 1 && runs[0].machine === policy.secondLaneMachineId) return true;
+      const second = this.secondLane();
+      if (!entry.stack && !!machine && machine === policy.preferredPeerMachineId && !this.pairs.active && runs.length === 1
+        && ((!!second && runs[0].machine === second) || this.givenToSecondLane(runs[0].entry, runs[0].machine))) return true;
     }
     if (placement === 'peer') {
       if (remote.length === 1 && this.isTrainPair(entry, remote[0]) && !this.starting && (!this.inFlight || this.inFlight.entry.kind === 'main')) return true;
@@ -7439,6 +7440,12 @@ export class LocalVerifyService {
 
   /** Finished greens of the second lane that wait for the gap between two runs of the first. In memory: requestOnce() finds them again. */
   private readonly secondLaneGreens = new Map<number, LocalVerifyRecord>();
+  /** Changes the second lane could take, by head and machine: such a run ends by the lane's rules even when the setting is removed meanwhile. */
+  private readonly secondLaneGiven = new Map<number, string>();
+
+  private givenToSecondLane(run: { pr: number; headSha: string }, machine: string | null | undefined): boolean {
+    return !!machine && this.secondLaneGiven.get(run.pr) === `${run.headSha}:${machine}`;
+  }
   /** Until when a handed-over green still counts as on its way to main: 0 once it landed (a late answer too). */
   private readonly landingUntil = new WeakMap<LocalVerifyRecord, number>();
 
@@ -7471,7 +7478,9 @@ export class LocalVerifyService {
       && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr) && !this.markHolds(e)).slice(0, 2);
     // GitHub's view lists at most 100 files: a list that long may be cut short.
     const files = (e: QueueEntry) => (e.files && e.files.length < 100 ? e.files : null);
-    return next.length === 2 && [runs[0].entry, ...next].every((e) => landingLeavesRunAlone(files(entry), files(e)));
+    const takes = next.length === 2 && [runs[0].entry, ...next].every((e) => landingLeavesRunAlone(files(entry), files(e)));
+    if (takes) this.secondLaneGiven.set(entry.pr, `${entry.headSha}:${machine}`);
+    return takes;
   }
 
   private mainIsHealthy(): boolean { return this.health.isHealthy() && this.health.snapshot().redHead === null; }
@@ -7480,8 +7489,7 @@ export class LocalVerifyService {
   private secondLaneGreen(record: LocalVerifyRecord): boolean {
     if (!this.mainIsHealthy()) return false;
     if (this.secondLaneGreens.get(record.pr) === record) return true; // it keeps waiting when the setting is removed
-    const second = this.secondLane();
-    return !!second && record.machineId === second && record.kind !== 'main' && record.outcome === 'success' && record.baseRefName === 'main';
+    return (this.givenToSecondLane(record, record.machineId) || record.machineId === this.secondLane()) && record.kind !== 'main' && record.outcome === 'success' && record.baseRefName === 'main';
   }
 
   /**

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-fewer-tests-run-twice",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:03:55.882Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-tests-run-twice.md",
+  "artifactSha256": "ffe8499a9a569898fa4312432df87ae3e4884531e0099a3990ca39f17057b6e1",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/integration/maturation-quality-glance-route.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/job-portable-bundle.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/fewer-tests-run-twice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-tests-run-twice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "07a973abf524459acbcec4e9a451e31df959740f52989d142629f523fc32b66c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T17:03:56.337Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

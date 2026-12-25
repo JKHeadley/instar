@@ -599,6 +599,8 @@ export class GreenPrAutoMerger extends EventEmitter {
    * would overwrite the owner's episode, ladder and breaker records on its own save.
    */
   private inFlightDone: Promise<void> | null = null;
+  /** The last merge this process confirmed; a new object for each one. */
+  private lastLanded: { pr: number; head: string } | null = null;
   /** The longest a hand-off waits on an attempt in flight (its deadline + kill grace + margin). */
   private handoffWaitMaxMs(): number { return this.cfg.mergeTimeoutMs + this.cfg.mergeKillGraceMs + 60_000; }
   private tickCount = 0;
@@ -853,10 +855,18 @@ export class GreenPrAutoMerger extends EventEmitter {
     // A failed rollback-latch write fences EVERY entry (interval and manual /tick) until restart.
     if (this.haltedInProcess) return { acted: false, reason: 'disabled:halt-failed' };
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
-    const result = await this.runTick(opts, (candidates, leaseCurrent) => {
+    const noted = (candidates: PrSummary[], leaseCurrent: () => boolean) => {
       discovery.candidates = candidates;
       discovery.leaseCurrent = leaseCurrent;
-    });
+    };
+    const landedBefore = this.lastLanded;
+    let result = await this.runTick(opts, noted);
+    // An attempt began after this hand-off had passed the busy check (its reads take seconds). Its caller holds the
+    // next test run back only until this answer, so go once more: that waits for the attempt and then reads afresh.
+    if (opts.handoff && result.reason === 'skipped:busy-in-act') result = await this.runTick(opts, noted);
+    // Landed by this watcher's own round during this hand-off: say so, or the caller starts the next run on the main before it.
+    const landed = this.lastLanded !== landedBefore ? this.lastLanded : null;
+    if (opts.handoff && !result.acted && landed?.pr === opts.handoff.pr && landed.head === opts.handoff.head) result = { acted: true, reason: 'merged' };
     if (discovery.candidates && discovery.leaseCurrent) {
       await this.reconcileGaveUpEpisodes(discovery.candidates, discovery.leaseCurrent);
     }
@@ -1531,6 +1541,7 @@ export class GreenPrAutoMerger extends EventEmitter {
         ...(expectedBaseSha ? { expectedBaseSha } : {}),
         ...(floor === 'local' ? { strategy: 'sync' as const } : {}),
       });
+      if (result.confirmedMerged) this.lastLanded = { pr: target.number, head: target.headRefOid };
       observation = result.confirmedMerged ? 'confirmed'
         : /^(skipped|refused):/.test(result.outcome) ? 'declined' : 'unknown';
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
