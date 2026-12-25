@@ -119,3 +119,10 @@ describe('the primitives, pinned directly', () => {
     expect(regions[0].line).toBe(2);
   });
 });
+
+describe('the reported line', () => {
+  it('is the line on which each array starts, also when arrays share a line, nest or span lines', () => {
+    const code = "['a'], ['b',\n\n  ['c']]\r\n['d']\n";
+    expect(arrayRegions(code).map((region) => [region.line, region.text.slice(0, 4)])).toEqual([[1, "['a'"], [1, "['b'"], [3, "['c'"], [4, "['d'"]]);
+  });
+});
