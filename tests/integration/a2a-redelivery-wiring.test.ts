@@ -15,7 +15,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { ListenerSessionManager } from '../../src/threadline/ListenerSessionManager.js';
 import { A2ADeliveryTracker } from '../../src/threadline/A2ADeliveryTracker.js';
-import { A2ARedeliverySentinel } from '../../src/monitoring/A2ARedeliverySentinel.js';
+import { InboundIdLedger, RESENT_COPY_NOTICE } from '../../src/threadline/InboundIdLedger.js';
+import { runRelayInboundWithLedger } from '../../src/threadline/inboundIdLedgerWiring.js';
+import { A2ARedeliverySentinel, createOutboxRedeliver } from '../../src/monitoring/A2ARedeliverySentinel.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 let stateDir: string;
@@ -63,30 +65,48 @@ describe('ListenerSessionManager.readCanonicalOutboxEntry', () => {
 });
 
 describe('A2ARedeliverySentinel redeliver wiring (real outbox + relay)', () => {
-  it('recovers the body from the canonical outbox and re-sends it', async () => {
+  it.each(['answered', 'unread', 'never arrived'])('labels the fresh copy when the original was %s', async (prior) => {
     const NOW = Date.parse('2026-06-06T12:00:00Z');
     const OLD = '2026-06-06T00:00:00Z';
     // A sent message: recorded in the tracker (overdue) AND in the canonical outbox.
     tracker.recordSent({ messageId: 'm1', peerFp: FP, threadId: 't1', sentAt: OLD });
     lsm.appendCanonicalOutboxEntry({ from: 'me', senderName: 'me', to: FP, recipientName: 'dawn', threadId: 't1', text: 'please ack', messageId: 'm1' });
 
-    // The redeliver fn wired exactly as server.ts does it (outbox lookup → relay send).
-    const sends: Array<{ to: string; text: string; thread?: string }> = [];
-    const fakeRelay = { sendAuto: (to: string, text: string, thread?: string) => { sends.push({ to, text, thread }); return 'mid'; } };
+    const sends: unknown[][] = [];
     const sentinel = new A2ARedeliverySentinel({
       tracker,
-      redeliver: (entry) => {
-        const stored = lsm.readCanonicalOutboxEntry(entry.messageId);
-        if (!stored) return false;
-        fakeRelay.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId);
-        return true;
-      },
+      redeliver: createOutboxRedeliver({
+        readOutboxEntry: id => lsm.readCanonicalOutboxEntry(id),
+        sendAuto: (...args) => { sends.push(args); return 'mid'; },
+      }),
       now: () => NOW,
     }, { enabled: true, ttlMs: 6 * 3600_000, maxAttempts: 5, backoffBaseMs: 60_000, maxRedrivesPerTick: 10, sweepIntervalMs: 60_000 });
 
     const r = await sentinel.tick();
     expect(r.redelivered).toBe(1);
-    expect(sends).toEqual([{ to: FP, text: 'please ack', thread: 't1' }]); // body recovered + re-sent
+    expect(sends).toHaveLength(1);
+    const ledger = InboundIdLedger.openMemory();
+    const notices: Array<string | null> = [];
+    const receive = (id: string, resend?: boolean) => runRelayInboundWithLedger(
+      { reason: 'verified', message: { from: FP, threadId: 't1', messageId: id, content: { content: 'please ack', resend } } },
+      { ledger: () => ledger, tracker: () => null, extractMessageId: () => id },
+      async (ticket, notice) => { notices.push(notice); ticket?.recordHandoff('live'); },
+    );
+    try {
+      if (prior !== 'never arrived') {
+        expect(await receive('m1')).toBe(true);
+        expect(notices).toEqual([null]);
+        if (prior === 'answered') {
+          lsm.appendCanonicalOutboxEntry({ from: FP, senderName: 'dawn', to: 'me', recipientName: 'me',
+            threadId: 'other-thread', text: 'answered', messageId: 'reply' });
+        }
+      }
+      expect(await receive('mid', sends[0][4] === true)).toBe(true);
+      expect(notices.at(-1)).toBe(RESENT_COPY_NOTICE);
+      expect(sends).toEqual([[FP, 'please ack', 't1', undefined, true]]);
+    } finally {
+      ledger.close();
+    }
     expect(tracker.get('m1')!.attempts).toBe(2);                            // attempt advanced
     expect(tracker.get('m1')!.state).toBe('awaiting-ack');                  // still awaiting (not acked)
   });

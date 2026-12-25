@@ -71,13 +71,14 @@ export type A2ARedeliverFn = (entry: A2ADeliveryEntry) => Promise<boolean> | boo
  */
 export function createOutboxRedeliver(deps: {
   readOutboxEntry: (messageId: string) => { text: string; threadId?: string } | null | undefined;
-  sendAuto: (peerFp: string, text: string, threadId?: string) => unknown;
+  sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean) => unknown;
 }): A2ARedeliverFn {
   return (entry) => {
     const stored = deps.readOutboxEntry(entry.messageId);
     if (!stored) return false;
     try {
-      deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId);
+      // The relay rejects recently used IDs. Mark the copy while letting the client mint a fresh ID.
+      deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
     } catch (err) {
       if (isEncryptToPinnedSendError(err)) return false;
       throw err;

@@ -25934,7 +25934,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             redeliver: (a2aDelivCfg.enabled && threadlineRelayClient && listenerManager)
               ? createOutboxRedeliver({
                   readOutboxEntry: (id) => listenerManager!.readCanonicalOutboxEntry(id),
-                  sendAuto: (fp, text, threadId) => threadlineRelayClient!.sendAuto(fp, text, threadId),
+                  sendAuto: (...args) => threadlineRelayClient!.sendAuto(...args),
                 })
               : undefined,
             // Peer-dark LIVE: no owner item (a queued peer is not an owner ask); the sender's
