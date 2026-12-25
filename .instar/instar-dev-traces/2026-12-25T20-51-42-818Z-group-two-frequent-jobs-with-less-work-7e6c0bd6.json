@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-frequent-jobs-with-less-work",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:51:42.818Z",
+  "artifactPath": "upgrades/side-effects/group-two-frequent-jobs-with-less-work.md",
+  "artifactSha256": "150bb8bfc6e28f5832a663eb398b0e1abacad3ad93baa1eb7dbdf4c0060cd069",
+  "coveredFiles": [
+    "src/core/EvolutionArchive.ts",
+    "src/core/SessionManager.ts",
+    "tests/unit/evolution-archive.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-frequent-jobs-with-less-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-frequent-jobs-with-less-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ca9cb95eae09fb1919c89218127ff7ea2461bc956ecf044903f0c102343de05",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T20:51:43.094Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

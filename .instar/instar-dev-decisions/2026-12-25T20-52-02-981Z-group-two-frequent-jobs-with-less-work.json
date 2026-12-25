@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T20:52:02.981Z",
+  "slug": "group-two-frequent-jobs-with-less-work",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 27,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/EvolutionArchive.ts",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ca9cb95eae09fb1919c89218127ff7ea2461bc956ecf044903f0c102343de05",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T20-51-42-818Z-group-two-frequent-jobs-with-less-work-7e6c0bd6.json",
+      "hash": "f1f2545790e83ad8e714cb755a483dc046a63a88",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-frequent-jobs-with-less-work.md",
+      "hash": "85480a5ab85c23bdd9eae5aefaf4ce1ec6fecac0",
+      "stagedHash": "85480a5ab85c23bdd9eae5aefaf4ce1ec6fecac0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/EvolutionArchive.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f5514e7778be002823647837ee61d7394598cd34",
+        "stagedBlob": "ab9153da9462fa726667a83b51da71fe20f90cef"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "aad64f9a38f7782681c792a001d1ddda8fd30007",
+        "stagedBlob": "25da72aa66a22921975d86606e6d885ac0e0eb3e"
+      }
+    ]
+  }
+}

@@ -65,6 +65,23 @@ describe('EvolutionArchive memory preservation',()=>{
  });
 });
 describe('EvolutionArchiveSync write churn',()=>{
+ it('saves two peer pages without rereading the full archive for each note',async()=>{
+  const source=archive('A'),sink=archive('B');source.preserve('actions',Array.from({length:100},(_,i)=>action(`ACT-${String(i+1).padStart(3,'0')}`)));
+  const reads=vi.spyOn(fs,'readFileSync');
+  const archiveReads=()=>reads.mock.calls.filter(([file])=>file===sink.filePath).length;
+  const sync=new EvolutionArchiveSync(sink,{fetchPage:async(_id,_url,offset)=>source.page({offset})});
+  await sync.onPeerRecorded('A','https://a.test');
+  expect(archiveReads()).toBe(4);
+ });
+
+ it('keeps a peer known only from the archive when another peer\'s note is saved',()=>{
+  const b=archive('B'),note=(url:string,failures=0)=>({url,offset:0,failures,nextAttemptAt:0,parked:false});
+  b.writeSyncPeer('B',note('https://b.test')); // the note file exists and does not name A
+  b.write({entries:[],syncPeers:{A:note('https://a.test')}});
+  b.writeSyncPeer('B',note('https://b.test',1));
+  expect(b.read().syncPeers).toEqual({A:note('https://a.test'),B:note('https://b.test',1)});
+ });
+
  it('an import that adds nothing does not rewrite the archive',()=>{
   const a=archive('A'),b=archive('B');a.preserve('actions',[action()]);
   expect(b.importPage(a.page())).toBe(1);

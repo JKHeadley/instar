@@ -159,7 +159,7 @@ export class EvolutionArchive {
   /** Saved before return: a request is sent only after its attempt is saved, and a restart keeps it. Not flushed: a power cut
    * may lose the last note, which costs one repeated visit (see readSyncPeers). The archive itself is always flushed. */
   writeSyncPeer(peerId: string, peer: EvolutionArchiveSyncPeer): void {
-    const syncPeers = { ...this.read().syncPeers, [peerId]: peer };
+    const syncPeers = { ...(this.readSyncPeers() ?? this.read().syncPeers), [peerId]: peer };
     assertDocument({ entries: [], syncPeers });
     timedSync('EvolutionArchive.writeSyncPeer', () => replaceFile(this.syncPeersPath, JSON.stringify({ v: 1, syncPeers }), false));
   }
