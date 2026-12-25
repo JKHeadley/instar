@@ -9,11 +9,11 @@ How the 1.x registry and the 2.0 purpose and rule book compare, rule by rule. A 
 
 | Item | Count |
 |---|---|
-| 1.x articles with a `**Rule.**` line | 112 in the registry; all 112 have a row below (92 at #2323, plus TCC from #2194, plus One Constitution, Two Books Aligned from #2708, plus The Person Decides; the Agent Does the Rest from #2734, plus Attributed Statements Trace to Their Source and No Feature May Require a Purchased Service, both from #2812, plus An Instar Agent Always Serves a Team from #3046, plus Security Fixes Keep the Experience Whole from the security program, plus Trust Is Earned by Work and Granted Only by the Person from #3219, plus At a Glance — Visuals Lead, Detail Waits for a Tap from #4573, plus The Owner Needs Only a Phone and a Face or Fingerprint from #4634, plus A Safeguard Must Leave a Benefit and Documents Stand on Their Own from #3473, plus Delight the User from #3486, plus Security Must Leave a Way Forward, The Owner Approves Security Trade-offs and The Owner Approves Metered API Spend from #4187, plus A Design Composes With Instar's Shipped and In-Progress Designs from #4148, plus Claims Carry Their Evidence and Its Limits and Deadlines Reflect the Work and the Wait from #4625, plus Every Warning Has a Path from #2826). |
+| 1.x articles with a `**Rule.**` line | 113 in the registry; all 113 have a row below (92 at #2323, plus TCC from #2194, plus One Constitution, Two Books Aligned from #2708, plus The Person Decides; the Agent Does the Rest from #2734, plus Attributed Statements Trace to Their Source and No Feature May Require a Purchased Service, both from #2812, plus An Instar Agent Always Serves a Team from #3046, plus Security Fixes Keep the Experience Whole from the security program, plus Trust Is Earned by Work and Granted Only by the Person from #3219, plus At a Glance — Visuals Lead, Detail Waits for a Tap from #4573, plus The Owner Needs Only a Phone and a Face or Fingerprint from #4634, plus A Safeguard Must Leave a Benefit and Documents Stand on Their Own from #3473, plus Delight the User from #3486, plus Security Must Leave a Way Forward, The Owner Approves Security Trade-offs and The Owner Approves Metered API Spend from #4187, plus A Design Composes With Instar's Shipped and In-Progress Designs from #4148, plus Claims Carry Their Evidence and Its Limits and Deadlines Reflect the Work and the Wait from #4625, plus Every Warning Has a Path from #2826, plus Frontier Models Design and Review; Efficient Models Build from this change). |
 | 2.0 rule rows | 123 (numbers 1 to 123, each once, with instar-2 #189, #190, #191 and #192, and #200) |
 | Purpose rules | 19, labelled Rule (Rule 5 is labelled Value, so it is not counted); 14 Values |
 
-Map result: **55 aligned, 41 differs, 16 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
+Map result: **55 aligned, 41 differs, 17 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
 
 Of the differs rows: 7 `CONFLICT`, 10 `CONFLICT?` (a conflict on one reading, unsure), 15 `1x-extra`, 3 `2.0-extra`, 2 `both-extra`, 4 `minor`.
 
@@ -58,7 +58,7 @@ Lower-confidence conflicts are marked `CONFLICT?` in the map: #22/R22, #34/R34, 
 
 Rank 5 (ownership vs grant) was closed by #3219, which brought *Sovereignty* to R18; the other ranks keep their numbers so references to them stay valid. Ranks 1 to 7 are direct text clashes. Ranks 8 to 12 depend on a reading, so treat the order there as rough.
 
-**One-sided additions** (not conflicts) are every `1x-extra`, `2.0-extra`, `both-extra` and `minor` row below, the sixteen 1.x-only articles (row 108 says where its fit with the master is unsure), and the 2.0-only tables.
+**One-sided additions** (not conflicts) are every `1x-extra`, `2.0-extra`, `both-extra` and `minor` row below, the seventeen 1.x-only articles (row 108 says where its fit with the master is unsure), and the 2.0-only tables.
 
 ## 4. Changes since 2026-10-23
 
@@ -197,6 +197,7 @@ Also #2323 itself (2026-10-23) is the header naming 2.0 as master. No purpose-do
 | 110 | Claims Carry Their Evidence and Its Limits | NONE | 1.x-only | — | Nearest 2.0 is R23's cite-the-source duty, R26 and R121. None carries the duties on a claim of absence (subject, places and period checked, sources not checked) or on a relay keeping those limits. Proposed as Rule 130 in open instar-2 #210. Not listed as a proposed amendment in the registry header. | — |
 | 111 | Deadlines Reflect the Work and the Wait | NONE | 1.x-only | — | Nearest 2.0 is R23 and R97, which is adjacent only. No 2.0 rule on how an estimate is set or on recording a deadline that was too far out. Proposed as Rule 131 in open instar-2 #210. Not listed as a proposed amendment in the registry header. | — |
 | 112 | Every Warning Has a Path | NONE | 1.x-only | — | Proposed for 2.0 in open instar-2 #193, numbered 122 there; that number is taken on main by No Feature May Require a Purchased Service. | — |
+| 113 | Frontier Models Design and Review; Efficient Models Build | 124 (proposed) | 1.x-only | — | The 2.0 counterpart is still open: the current 2.0 main book ends at Rule 123. | — |
 
 ## 6. 2.0 rule rows with no 1.x article
 
@@ -258,7 +259,7 @@ Closest neighbours are named where they exist. R102 is not listed because #22 pa
 
 - "The default on the residual is to ESCALATE to the operator, never to silently guess." (1.x residual section) against "never a stop-and-ask" (R102). Escalating need not mean stopping, so this may be compatible. Unsure.
 - Master status: the purpose still says "Status: draft, awaiting approval.", yet the registry header says its Rules govern. Its newest changelog entry (revision 15) is also marked draft, "merge pending", although the commit is merged. Possibly just a stale label. Needs an operator-side answer before the ledger treats it as settled.
-- The registry header lists seven proposed amendments: #41, #93, #101, #102, #103, #104 and #109. Nine more articles have no 2.0 counterpart and are not on that list: #70, #99, #105, #106, #107, #108, #110 and #111.
+- The registry header lists seven proposed amendments: #41, #93, #101, #102, #103, #104 and #109. Ten more articles have no 2.0 counterpart and are not on that list: #70, #99, #105, #106, #107, #108, #110, #111, #112 and #113.
 - #41 and #42 are the two articles marked pending operator ratification, so advisory in 1.x. R41 has no such status. The header names only #41.
 - instar-2 `docs/16-conversation-adapters/10-...md` line 23 says no origin implementation was found in its 1.x snapshot. `src/messaging/telegram-origin` exists at i1 HEAD, so that 2.0 note is out of date.
 - The rule book has stale text: "One open decision" (R41) and "What I want from you", although part 7 already decides R41.

@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T23:56:01.108Z",
+  "slug": "group-constitution-frontier-design-review",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/designLane.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4a57ac586e0bac2d63b01ca103ac1b62baa86a5a3b36cec2fc5e163357d63bdf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No repair of a fault: one approved article is added to the rule book."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A text change in the rule book with its generated lines, map, audits, one test count and one comment; no code path changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T23-55-41-018Z-group-constitution-frontier-design-review-4f09171b.json",
+      "hash": "57b3a87a5a2ba034a4ed81c5bb78b487598381d9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-constitution-frontier-design-review.md",
+      "hash": "df5bfaf1c1bdd25e7ee05aa6bc71d6df3b949a98",
+      "stagedHash": "df5bfaf1c1bdd25e7ee05aa6bc71d6df3b949a98"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 146
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 400
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 394
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 232
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 543
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 109
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 27
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 246
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1148
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/designLane.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "efef5bfab347d299a82b0b1f024c6f34908927a7",
+        "stagedBlob": "db0f99ee3e0b6fac82172836779b6e90d63d05fb"
+      }
+    ]
+  }
+}

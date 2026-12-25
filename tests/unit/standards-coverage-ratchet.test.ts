@@ -1335,6 +1335,7 @@ describe('standards-coverage ratchet script', () => {
     // 2026-11-18: 100 -> 102. Operator approval [source: telegram 145097/145451 2026-11-18, "Yes, to all"]: *A Safeguard Must Leave a Benefit* (Building) and *Documents Stand on Their Own* (Interaction), both judgment-bound root articles.
     // 2026-11-19: 102 -> 103. Operator approval [source: telegram 134088/145506 2026-11-19, "yes"]: *Delight the User*, a child of *Operator-Surface Quality* (CMT-1998).
     // 2026-11-05: the wording in #2826 and in instar-2 #193 (open, not merged) names *Every Warning Has a Path*. The original Telegram rows were not reproducible on 2026-12-23; the owner's approval on this change is the ratification. 2026-12-23: registry count 111 -> 112 when the article was added to main.
+    // 2026-12-25: 112 -> 113. The operator approved the frontier design and review article in the source specification; this registry entry is the 1.x counterpart of the proposed 2.0 Rule 124.
     const ratifiedAdditions = [
       'The Owner Approves Security Trade-offs', // Telegram 141385/152309, 13:31 PT: “Ratify both”
       'Security Must Leave a Way Forward', // Telegram 141385/152309, 13:31 PT: “Ratify both”
@@ -1352,7 +1353,8 @@ describe('standards-coverage ratchet script', () => {
       expect(presentTitles).toContain('Deadlines Reflect the Work and the Wait');
       // 2026-12-12: 107 -> 108. PROPOSED, pending operator ratification (not an approval): *The Owner Needs Only a Phone and a Face or Fingerprint*, a child of *Mobile-Complete Operator Actions* (Interaction). Operator directive (his own message of 2026-11-24, 11:49 PST); the article wording has not been put to him.
       expect(presentTitles.has('The Owner Needs Only a Phone and a Face or Fingerprint')).toBe(true);
-      expect(report.total).toBe(109 + presentRatifiedAdditions.length);
+      expect(presentTitles.has('Frontier Models Design and Review; Efficient Models Build')).toBe(true);
+      expect(report.total).toBe(110 + presentRatifiedAdditions.length);
     }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
