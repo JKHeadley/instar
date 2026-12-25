@@ -173,6 +173,14 @@ export function buildMachines(summaryRes, nameOf = () => 'A machine with no name
   return { ok: true, rows, max: Math.max(0, ...rows.map((r) => r.tokens)) };
 }
 
+/** The period an answer names for itself, in the person's own days; '' when it names none. */
+function periodWords(since, until) {
+  const a = new Date(since ?? NaN), b = new Date(until ?? NaN);
+  if (!(a < b)) return '';
+  const day = { month: 'short', day: 'numeric', ...(a.getFullYear() === b.getFullYear() ? {} : { year: 'numeric' }) };
+  return `${a.toLocaleDateString('en-US', day)} to ${b.toLocaleDateString('en-US', day)}`;
+}
+
 /** 6. Coverage strip: what share is attributed and priced, and what is not measured. */
 export function buildCoverage(res) {
   if (!res || !res.ok) return { ok: false, why: res ? res.reason : 'no answer' };
@@ -183,6 +191,8 @@ export function buildCoverage(res) {
     { label: 'Requests that reported every count', value: pct(1 - (c.shares.nullTokenCalls || 0)) },
   ];
   const unknowns = [];
+  const period = periodWords(c.since, c.until); // not the time chosen on the page
+  if (period) unknowns.push(`The three percentages cover ${period}.`);
   for (const n of c.notRead || []) unknowns.push(`Not measured: ${n.source} (${n.reason}).`);
   const disputed = c.pairs && c.pairs.disputedTokens;
   if (disputed) unknowns.push(`${fmtTokens(disputed)} tokens are uncertain: two records of the same work disagree.`);

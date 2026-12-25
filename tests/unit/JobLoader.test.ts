@@ -328,6 +328,33 @@ describe('JobLoader', () => {
       warnSpy.mockRestore();
     });
 
+    it('counts only the jobs that start a model session, never a direct script', () => {
+      const file = writeJobsFile([
+        { ...validJob, slug: 'a-skill' },
+        { ...validJob, slug: 'a-script', execute: { type: 'script', value: 'node made-up.mjs' } },
+        { ...validJob, slug: 'a-prompt', execute: { type: 'prompt', value: 'Look at the garden plan.' } },
+      ]);
+      const { jobs, diagnostics } = loadJobsDetailed(file, { quiet: true });
+      expect(jobs.map((job) => job.slug)).toEqual(['a-skill', 'a-script', 'a-prompt']);
+      const audits = diagnostics.filter((d) => d.message.includes('Grounding audit'));
+      expect(audits).toHaveLength(1);
+      expect(audits[0].message).toContain('Grounding audit: 2 enabled job(s) lack grounding config: a-skill, a-prompt. ');
+      expect(audits[0].message).toContain('Only jobs that start a model session are counted.');
+    });
+
+    it('says nothing when all jobs without grounding are direct scripts', () => {
+      const file = writeJobsFile([{ ...validJob, slug: 'a-script', execute: { type: 'script', value: 'node made-up.mjs' } }]);
+      const { jobs, diagnostics } = loadJobsDetailed(file, { quiet: true });
+      expect(jobs).toHaveLength(1);
+      expect(diagnostics.filter((d) => d.message.includes('Grounding audit'))).toEqual([]);
+    });
+
+    it('still refuses a script with a malformed grounding, and a job that does not say its kind', () => {
+      const script = { ...validJob, execute: { type: 'script', value: 'node made-up.mjs' } };
+      expect(() => validateJob({ ...script, grounding: { requiresIdentity: 'yes' } })).toThrow('grounding.requiresIdentity must be a boolean');
+      expect(() => validateJob({ ...validJob, execute: { value: 'scan' } })).toThrow('execute.type must be');
+    });
+
     it('does not warn about disabled jobs', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const file = writeJobsFile([{ ...validJob, enabled: false }]);

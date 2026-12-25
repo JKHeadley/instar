@@ -123,6 +123,23 @@ describe('usage model', () => {
     expect(c.unknowns.join(' ')).toMatch(/No published price yet for/);
   });
 
+  it('coverage names the period of its percentages, from the answer itself', () => {
+    const said = (over: Record<string, unknown>) => {
+      const c = buildCoverage(ok({ shares: { unattributed: 0.25, unpriced: 0.1, nullTokenCalls: 0.02 }, ...over }));
+      expect(c.items!.map((i) => i.value)).toEqual(['75%', '90%', '98%']);
+      return c.unknowns;
+    };
+    expect(said({ since: '2026-11-25T20:00:00Z', until: '2026-12-25T20:00:00Z' })).toEqual(['The three percentages cover Nov 25 to Dec 25.']);
+    expect(said({ since: '2026-12-10T20:00:00Z', until: '2027-01-09T20:00:00Z' })).toEqual(['The three percentages cover Dec 10, 2026 to Jan 9, 2027.']);
+  });
+
+  it('coverage says nothing about a period that is missing, unreadable or reversed', () => {
+    const at = '2026-12-25T20:00:00Z';
+    for (const over of [{}, { since: at }, { until: at }, { since: null, until: at }, { since: 'soon', until: at }, { since: at, until: '2026-11-25T20:00:00Z' }]) {
+      expect(buildCoverage(ok({ shares: {}, ...over })).unknowns).toEqual([]);
+    }
+  });
+
   it('the whole section is hidden when the ledger is off or the server predates it', () => {
     expect(ledgerOff({ ok: false, reason: 'switched off on this agent' })).toBe(true);
     expect(ledgerOff({ ok: false, reason: 'the server answered 404' })).toBe(true);
@@ -188,6 +205,13 @@ describe('usage section in the shipped console', () => {
     expect(got.some((u) => /^\/usage\/series\?since=\d+&grain=day&split=model$/.test(u))).toBe(true);
     // Nothing from the spend routes was replaced: the older sections still render.
     expect(doc.querySelector('.page-sections')).not.toBeNull();
+  });
+
+  it('the drawn page says which period the percentages cover', async () => {
+    const t = usageTable();
+    const { doc } = await boot({ ...t, '/usage/coverage': { ...t['/usage/coverage'], since: '2026-11-25T20:00:00Z', until: '2026-12-25T20:00:00Z' } });
+    expect([...doc.querySelectorAll('.usage-coverage li')].map((l) => l.textContent)).toEqual(['The three percentages cover Nov 25 to Dec 25.']);
+    expect([...doc.querySelectorAll('.usage-coverage .fact-value')].map((v) => v.textContent)).toEqual(['90%', '100%', '100%']);
   });
 
   it('drilling into a machine asks for the next level with the machine as parent', async () => {

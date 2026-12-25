@@ -662,12 +662,14 @@ export function validateCommonBlockers(blockers: unknown, prefix: string): void 
 /**
  * Audit loaded jobs for grounding configuration.
  * Emits warnings for jobs missing grounding — the "nudge" layer.
- * Exempt jobs (health-check, dispatch-check, etc.) are skipped silently.
+ * Exempt jobs (health-check, dispatch-check, etc.) are skipped silently, and so are
+ * `script` jobs: the scheduler runs them directly, so no model is there to be grounded.
  */
 function auditGrounding(jobs: JobDefinition[], emit: LoadEmit = LOUD_EMIT): void {
   const ungrounded: string[] = [];
 
   for (const job of jobs) {
+    if (job.execute.type === 'script') continue;
     if (!job.enabled) continue;
     if (job.origin === 'instar' || (job.origin === undefined && GROUNDING_EXEMPT_SLUGS.has(job.slug))) continue;
     if (!job.grounding) {
@@ -678,7 +680,8 @@ function auditGrounding(jobs: JobDefinition[], emit: LoadEmit = LOUD_EMIT): void
   if (ungrounded.length > 0) {
     emit.warn(
       `[JobLoader] Grounding audit: ${ungrounded.length} enabled job(s) lack grounding config: ${ungrounded.join(', ')}. ` +
-      `Add a "grounding" field to declare identity and security requirements.`
+      `Add a "grounding" field to declare identity and security requirements. ` +
+      `Only jobs that start a model session are counted.`
     );
   }
 }

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-cost-page-and-a-warning-say-what-they-count",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:45:21.102Z",
+  "artifactPath": "upgrades/side-effects/group-a-cost-page-and-a-warning-say-what-they-count.md",
+  "artifactSha256": "dadea91c29af01f1976261e509062f74541e242612424e8018e5da1bd4a79704",
+  "coveredFiles": [
+    "dashboard/console/usage-model.js",
+    "dashboard/console/usage.js",
+    "src/scheduler/JobLoader.ts",
+    "tests/unit/JobLoader.test.ts",
+    "tests/unit/console-usage-drill.test.ts",
+    "tests/unit/console-usage.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-cost-page-and-a-warning-say-what-they-count.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-cost-page-and-a-warning-say-what-they-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21ad2e4a98e7d5a0791646141ff55adbc0d33792f0bce06ee3cf8599e273e097",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T21:45:21.686Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
