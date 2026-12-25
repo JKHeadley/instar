@@ -847,6 +847,8 @@ function isStackBaseGreen(v: unknown): v is StackBaseGreen {
  * for this long before a local start or a peer send; older, they are re-read first.
  */
 const STACK_PIN_CHECK_FRESH_MS = 60_000;
+/** The next look after main moved during a base read that GitHub answered. */
+const MOVED_MAIN_RETRY_MS = 5_000;
 
 /**
  * Coordinator import of a stacked peer answer: the signed request (its digest covers `stackPin`)
@@ -10513,10 +10515,16 @@ export class LocalVerifyService {
       if (!fresh || !isValidSha(fresh) || reason) {
         // A normal tick retries the read. Both selectors respect notBefore, so a
         // failed local read cannot immediately spin or spill onto another machine.
+        // When a landing overtook a good answer, GitHub needs no minute of rest: look again soon, by a timer of its own.
+        const overtaken = reason === 'superseded' && !!fresh && isValidSha(fresh);
         entry.baseResolvedAt = 0;
-        entry.notBefore = Math.max(entry.notBefore ?? 0, this.now() + 60_000);
+        entry.notBefore = Math.max(entry.notBefore ?? 0, this.now() + (overtaken ? MOVED_MAIN_RETRY_MS : 60_000));
         this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha,
           reason: reason ?? 'unreadable', notBefore: entry.notBefore });
+        if (overtaken) {
+          const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+          setTimer(() => { if (!this.stopped) this.pump(); }, MOVED_MAIN_RETRY_MS + 50); // just after notBefore
+        }
         return false;
       }
       if (fresh !== entry.baseSha) {

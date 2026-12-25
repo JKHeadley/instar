@@ -218,6 +218,9 @@ export class StaleSessionBackstop {
       // v === 'alive' — verifiable again.
       o.indeterminateStreak = 0;
       this.deps.setLongIndeterminate?.(session.id, false);
+      // One snapshot makes several blocking tmux calls; for all sessions in a row they froze the
+      // server for over a second every two minutes. Let waiting work run before each one.
+      await new Promise<void>((resolve) => setImmediate(resolve));
       const cur = this.deps.snapshot(session);
       const prev = o.lastSnapshot;
       o.lastSnapshot = cur;
