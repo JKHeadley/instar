@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-25T12:23:08.654Z",
+  "slug": "group-waiting-jobs-are-tried-again",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2c041de576b68db63e9ccb1ae927666ce1774431c37e00d3d8986053fcafffb4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check runs every five minutes as before and tries one job; under lasting pressure it starts nothing, and the queue holds at most 50 jobs"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One call of an existing function in a check that already runs every five minutes; every limit that decides about a start stays the same.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T12-22-49-080Z-group-waiting-jobs-are-tried-again-ef36a734.json",
+      "hash": "206709f9672609d58b483dac3c2c8a53d74f0989",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waiting-jobs-are-tried-again.md",
+      "hash": "a1fc5dcda30b5e5cf071ad15f302e86c675485be",
+      "stagedHash": "a1fc5dcda30b5e5cf071ad15f302e86c675485be"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "bbd57a5604bb21fe35725669cbe9de873e435d47",
+        "stagedBlob": "fc7bfede59d1c6f2bfb597c82d71c8ff00bac6c2"
+      }
+    ]
+  }
+}

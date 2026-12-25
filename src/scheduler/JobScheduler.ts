@@ -4496,6 +4496,8 @@ export class JobScheduler {
           metadata: { queued: this.queue.length, stalledMs, longestTimeoutMs: longestTimeout },
         });
       }
+      // A job held back by memory or quota while no session is running has nothing else that tries it again.
+      this.processQueue();
     } catch (error) {
       console.error('[scheduler] Queue progress check failed:', error);
     } finally {
