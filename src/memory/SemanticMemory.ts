@@ -19,6 +19,7 @@
  */
 
 import fs from 'node:fs';
+import { createInterface } from 'node:readline';
 import { literalFtsTerms, quoteFtsTerm } from './ftsQueryTerms.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -548,7 +549,7 @@ export class SemanticMemory {
   constructor(config: SemanticMemoryConfig) {
     this.config = config;
     // JSONL append log lives alongside the database — source of truth for disaster recovery
-    this.jsonlPath = config.dbPath.replace(/\.db$/, '.jsonl');
+    this.jsonlPath = config.dbPath.replace(/(?:\.db)?$/, '.jsonl');
   }
 
   /**
@@ -754,6 +755,57 @@ export class SemanticMemory {
       // W-4 — flag the recovery so the Remediator-orchestrated path can
       // distinguish "open() completed normally" from "open() ran recovery".
       this._lastRecoveryRebuilt = true;
+    } else {
+      await this.completeLegacyImports();
+    }
+  }
+
+  /** Older bulk imports only logged counts. Check an existing graph once, using
+   * IDs rather than keeping the whole journal in memory. A failed pass retries
+   * on the next open. Never replay historical deletions against the live DB. */
+  private async completeLegacyImports(): Promise<void> {
+    const db = this.ensureOpen();
+    if (this.config.dbPath === ':memory:' || db.pragma('user_version', { simple: true }) !== 0) return;
+    if (!db.prepare('SELECT 1 FROM entities LIMIT 1').get() && !db.prepare('SELECT 1 FROM edges LIMIT 1').get()) return;
+    const entities = new Set<string>();
+    const edges = new Map<string, [string, string, number]>();
+    const forgotten = new Map<string, number>();
+    let sequence = 0;
+    try {
+      if (fs.existsSync(this.jsonlPath)) {
+        const lines = createInterface({ input: fs.createReadStream(this.jsonlPath), crlfDelay: Infinity });
+        for await (const line of lines) {
+          if (!line.trim()) continue;
+          let row;
+          try { row = JSON.parse(line); } catch { continue; } // Ignore a torn record, as incremental replay does.
+          sequence++;
+          if (row.action === 'remember' || row.action === 'rememberWithEvidence') entities.add(row.entity?.id);
+          if (row.action === 'connect' && row.edge?.id) edges.set(row.edge.id, [row.edge.fromId, row.edge.toId, sequence]);
+          if (row.action === 'forget') {
+            entities.delete(row.entityId);
+            forgotten.set(row.entityId, sequence);
+          }
+        }
+      }
+      db.transaction(() => {
+        const timestamp = new Date().toISOString();
+        const records: string[] = [];
+        const find = db.prepare('SELECT * FROM entities WHERE id=?');
+        for (const { id } of db.prepare('SELECT id FROM entities').iterate() as Iterable<{ id: string }>) {
+          if (entities.has(id)) continue;
+          const row = find.get(id) as EntityRow;
+          records.push(JSON.stringify({ action: 'remember', timestamp, entity: rowToEntity(row) }));
+        }
+        for (const edge of graphEdges(db)) {
+          const prior = edges.get(edge.id);
+          if (prior && prior[2] > Math.max(forgotten.get(prior[0]) ?? 0, forgotten.get(prior[1]) ?? 0)) continue;
+          records.push(JSON.stringify({ action: 'connect', timestamp, edge }));
+        }
+        this.appendRecords(records);
+        db.pragma('user_version = 1');
+      })();
+    } catch (error) {
+      console.warn('[SemanticMemory] Could not complete the recovery journal. Will retry on the next start.', error);
     }
   }
 
@@ -796,15 +848,8 @@ export class SemanticMemory {
     try { this.db?.close(); } catch { /* ignore */ }
     this.db = null;
 
-    try {
-      if (fs.existsSync(this.config.dbPath)) {
-        fs.renameSync(this.config.dbPath, corruptPath);
-      }
-    } catch (err) {
-      // If rename fails (cross-device, permissions), fall back to delete so the rebuild can proceed.
-      console.warn(`[SemanticMemory] Could not quarantine corrupt DB (${(err as Error).message}) — falling back to delete`);
-      try { SafeFsExecutor.safeUnlinkSync(this.config.dbPath, { operation: 'SemanticMemory.quarantineCorruptDb' }); } catch { /* already gone */ }
-    }
+    // If this fails, stop before touching the original or its side files.
+    if (fs.existsSync(this.config.dbPath)) fs.renameSync(this.config.dbPath, corruptPath);
 
     // WAL/SHM are always removed — they're tied to the now-quarantined main file
     // and keeping them around would confuse a fresh DB opened at the same path.
@@ -857,6 +902,20 @@ export class SemanticMemory {
    *
    * Actions: remember, connect, forget, verify, supersede, update, import
    */
+  private appendRecords(records: string[]): void {
+    if (!records.length || this.config.dbPath === ':memory:') return;
+    let separator = '';
+    if (fs.existsSync(this.jsonlPath)) {
+      const fd = fs.openSync(this.jsonlPath, 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        const last = Buffer.alloc(1);
+        if (size && fs.readSync(fd, last, 0, 1, size - 1) && last[0] !== 10) separator = '\n';
+      } finally { fs.closeSync(fd); }
+    }
+    fs.appendFileSync(this.jsonlPath, separator + records.join('\n') + '\n');
+  }
+
   private appendToJournal(action: string, data: Record<string, unknown>): void {
     try {
       const entry = JSON.stringify({ action, timestamp: new Date().toISOString(), ...data });
@@ -868,8 +927,7 @@ export class SemanticMemory {
 
   // ─── Schema ─────────────────────────────────────────────────────
 
-  private createSchema(): void {
-    const db = this.ensureOpen();
+  private createSchema(db = this.ensureOpen()): void {
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS entities (
@@ -1465,6 +1523,8 @@ export class SemanticMemory {
         }
         deleteEntity.run(id);
       }
+      const timestamp = new Date().toISOString();
+      this.appendRecords(ids.map(({ id }) => JSON.stringify({ action: 'forget', entityId: id, timestamp })));
     });
 
     runDeletion();
@@ -1832,6 +1892,7 @@ export class SemanticMemory {
     const delEdges = db.prepare('DELETE FROM edges WHERE from_id = ? OR to_id = ?');
 
     const runDecay = db.transaction(() => {
+      const expiredRecords: string[] = [];
       for (const row of rows) {
         const halfLife = row.type === 'lesson'
           ? this.config.lessonDecayHalfLifeDays
@@ -1848,6 +1909,7 @@ export class SemanticMemory {
             this.vectorSearch.delete(db, row.id);
           }
           del.run(row.id);
+          expiredRecords.push(JSON.stringify({ action: 'forget', entityId: row.id, timestamp: new Date(now).toISOString() }));
           expired++;
           continue;
         }
@@ -1864,6 +1926,7 @@ export class SemanticMemory {
           sumConf += row.confidence;
         }
       }
+      this.appendRecords(expiredRecords);
     });
 
     runDecay();
@@ -2047,8 +2110,13 @@ export class SemanticMemory {
    * Import entities and edges, skipping duplicates by ID.
    */
   import(data: { entities: MemoryEntity[]; edges: MemoryEdge[] }): ImportReport {
-    const db = this.ensureOpen();
+    return this.mergeGraph(data.entities, data.edges, true);
+  }
 
+  private mergeGraph(entities: Iterable<MemoryEntity>, edges: Iterable<MemoryEdge>, journal: boolean): ImportReport {
+    const db = this.ensureOpen();
+    const records: string[] = [];
+    const timestamp = new Date().toISOString();
     let entitiesImported = 0;
     let edgesImported = 0;
     let entitiesSkipped = 0;
@@ -2065,10 +2133,12 @@ export class SemanticMemory {
     `);
 
     const checkEntity = db.prepare('SELECT id FROM entities WHERE id = ?');
-    const checkEdge = db.prepare('SELECT id FROM edges WHERE id = ?');
+    const checkEdge = db.prepare(`
+      SELECT id FROM edges WHERE id = ? OR (from_id = ? AND to_id = ? AND relation = ?)
+    `);
 
     const runImport = db.transaction(() => {
-      for (const entity of data.entities) {
+      for (const entity of entities) {
         if (checkEntity.get(entity.id)) {
           entitiesSkipped++;
           continue;
@@ -2091,11 +2161,12 @@ export class SemanticMemory {
           entity.ownerId ?? null,
           entity.privacyScope ?? 'shared-project',
         );
+        if (journal) records.push(JSON.stringify({ action: 'remember', timestamp, entity }));
         entitiesImported++;
       }
 
-      for (const edge of data.edges) {
-        if (checkEdge.get(edge.id)) {
+      for (const edge of edges) {
+        if (checkEdge.get(edge.id, edge.fromId, edge.toId, edge.relation)) {
           edgesSkipped++;
           continue;
         }
@@ -2109,18 +2180,13 @@ export class SemanticMemory {
           edge.context ?? null,
           edge.createdAt,
         );
+        if (journal) records.push(JSON.stringify({ action: 'connect', timestamp, edge }));
         edgesImported++;
       }
+      // Append only after all inserts succeed. An append error rolls back the SQL import.
+      this.appendRecords(records);
     });
-
     runImport();
-
-    // Journal all successfully imported items (count-based — we know exactly how many were new)
-    if (entitiesImported > 0 || edgesImported > 0) {
-      this.appendToJournal('import', {
-        entitiesImported, edgesImported, entitiesSkipped, edgesSkipped,
-      });
-    }
 
     return { entitiesImported, edgesImported, entitiesSkipped, edgesSkipped };
   }
@@ -2137,17 +2203,62 @@ export class SemanticMemory {
    * SQLite is derived query layer that can be rebuilt at any time.
    */
   importFromJsonl(jsonlPath?: string): { entities: number; edges: number; forgotten: number } {
+    return this.restoreJournal(jsonlPath ?? this.jsonlPath, false);
+  }
+
+  /** An explicit full rebuild must account for every current fact and link. */
+  rebuild(jsonlPath?: string): { entities: number; edges: number; forgotten: number } {
+    return this.restoreJournal(jsonlPath ?? this.jsonlPath, true);
+  }
+
+  private restoreJournal(logPath: string, full: boolean) {
     const db = this.ensureOpen();
-    const logPath = jsonlPath ?? this.jsonlPath;
+    if (!fs.existsSync(logPath)) {
+      if (full) throw new Error('The memory journal is missing. Nothing was changed.');
+      return { entities: 0, edges: 0, forgotten: 0 };
+    }
+    const lines = fs.readFileSync(logPath, 'utf-8').split('\n');
+    // Corruption recovery starts with a fresh database. Replay directly there.
+    if (!full && logPath === this.jsonlPath && !db.prepare('SELECT 1 FROM entities LIMIT 1').get() && !db.prepare('SELECT 1 FROM edges LIMIT 1').get()) {
+      return this.replay(db, lines, false);
+    }
 
-    if (!fs.existsSync(logPath)) return { entities: 0, edges: 0, forgotten: 0 };
+    // Resolve historical forget and verify events away from live rows. A newer
+    // fact, its evidence and its embeddings must survive replay of an older log.
+    const Scratch = db.constructor as new (name: string) => Database;
+    const scratch = new Scratch(':memory:');
+    try {
+      scratch.pragma('foreign_keys = ON');
+      this.createSchema(scratch);
+      this.replay(scratch, lines, full);
+      return db.transaction(() => {
+        if (full) this.requireCoverage(db, scratch);
+        const result = this.mergeGraph(graphEntities(scratch), graphEdges(scratch), logPath !== this.jsonlPath);
+        if (full) db.exec("INSERT INTO entities_fts(entities_fts) VALUES ('rebuild')");
+        return { entities: result.entitiesImported, edges: result.edgesImported, forgotten: 0 };
+      })();
+    } finally {
+      scratch.close();
+    }
+  }
 
-    const content = fs.readFileSync(logPath, 'utf-8');
-    const lines = content.split('\n').filter(Boolean);
+  private requireCoverage(db: Database, scratch: Database): void {
+    const missing = 'The journal lacks current memories or relationships. Nothing was changed.';
+    const fact = scratch.prepare('SELECT 1 FROM entities WHERE id=? AND type=? AND name=? AND content=? AND owner_id IS ? AND privacy_scope IS ? AND source=? AND expires_at IS ? AND domain IS ? AND tags=?');
+    for (const row of db.prepare('SELECT * FROM entities').iterate() as Iterable<EntityRow>) {
+      if (!fact.get(row.id, row.type, row.name, row.content, row.owner_id, row.privacy_scope, row.source, row.expires_at, row.domain, row.tags)) throw new Error(missing);
+    }
+    const link = scratch.prepare('SELECT 1 FROM edges WHERE id=? AND from_id=? AND to_id=? AND relation=? AND weight=? AND context IS ?');
+    for (const row of db.prepare('SELECT * FROM edges').iterate() as Iterable<EdgeRow>) {
+      if (!link.get(row.id, row.from_id, row.to_id, row.relation, row.weight, row.context)) throw new Error(missing);
+    }
+  }
 
+  private replay(db: Database, lines: Iterable<string>, strict: boolean) {
     let entities = 0;
     let edges = 0;
     let forgotten = 0;
+    let unreadable = 0;
 
     const insertEntity = db.prepare(`
       INSERT OR IGNORE INTO entities (id, type, name, content, confidence, created_at, last_verified, last_accessed, expires_at, source, source_session, tags, domain, owner_id, privacy_scope)
@@ -2166,13 +2277,15 @@ export class SemanticMemory {
 
     const runReplay = db.transaction(() => {
       for (const line of lines) {
+        if (!line.trim()) continue;
         try {
           const entry = JSON.parse(line);
 
           switch (entry.action) {
+            case 'rememberWithEvidence':
             case 'remember': {
               const e = entry.entity;
-              if (!e?.id) break;
+              if (!e?.id) throw new Error('Missing journal entity ID');
               const result = insertEntity.run(
                 e.id, e.type, e.name, e.content, e.confidence,
                 e.createdAt, e.lastVerified, e.lastAccessed,
@@ -2186,7 +2299,7 @@ export class SemanticMemory {
 
             case 'connect': {
               const edge = entry.edge;
-              if (!edge?.id) break;
+              if (!edge?.id) throw new Error('Missing journal edge ID');
               const result = insertEdge.run(
                 edge.id, edge.fromId, edge.toId, edge.relation,
                 edge.weight ?? 1.0, edge.context ?? null, edge.createdAt,
@@ -2217,11 +2330,15 @@ export class SemanticMemory {
               break;
             }
           }
-        } catch { /* @silent-fallback-ok — skip corrupted JSONL lines */ }
+        } catch {
+          if (strict) throw new Error('The memory journal is unreadable. Nothing was changed.');
+          unreadable++; // Incremental recovery still salvages the other lines.
+        }
       }
     });
 
     runReplay();
+    if (unreadable) console.warn(`[SemanticMemory] Recovery skipped ${unreadable} unreadable journal records. Check the backup before relying on this memory.`);
 
     // Rebuild FTS5 index to match recovered data
     try {
@@ -2229,29 +2346,6 @@ export class SemanticMemory {
     } catch { /* @silent-fallback-ok — FTS rebuild non-critical */ }
 
     return { entities, edges, forgotten };
-  }
-
-  /**
-   * Full rebuild — drop all entities and edges, rebuild from JSONL.
-   * This is the nuclear option for disaster recovery.
-   *
-   * Preserves the JSONL log (source of truth) and rebuilds SQLite from it.
-   */
-  rebuild(jsonlPath?: string): { entities: number; edges: number; forgotten: number } {
-    const db = this.ensureOpen();
-
-    db.exec('DELETE FROM edges');
-    db.exec('DELETE FROM entities');
-    db.exec(`INSERT INTO entities_fts(entities_fts) VALUES ('rebuild')`);
-
-    // Delete vector embeddings if available (they'll be regenerated)
-    if (this._vectorAvailable) {
-      try {
-        db.exec('DELETE FROM entity_embeddings');
-      } catch { /* @silent-fallback-ok — vector table may not exist */ }
-    }
-
-    return this.importFromJsonl(jsonlPath);
   }
 
   /**
@@ -2588,6 +2682,14 @@ interface JoinRow {
 }
 
 // ─── Converters ─────────────────────────────────────────────────
+
+function* graphEntities(db: Database): Iterable<MemoryEntity> {
+  for (const row of db.prepare('SELECT * FROM entities').iterate() as Iterable<EntityRow>) yield rowToEntity(row);
+}
+
+function* graphEdges(db: Database): Iterable<MemoryEdge> {
+  for (const row of db.prepare('SELECT * FROM edges').iterate() as Iterable<EdgeRow>) yield rowToEdge(row);
+}
 
 function rowToEntity(row: EntityRow): MemoryEntity {
   return {

@@ -9943,7 +9943,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (!ctx.semanticMemory) { res.status(503).json({ error: 'Semantic memory not enabled' }); return; }
     try {
       const jsonlPath = req.body?.jsonlPath;
-      const full = req.body?.full !== false; // Default to full rebuild
+      const full = req.body?.full === true;
       const result = full
         ? ctx.semanticMemory.rebuild(jsonlPath)
         : ctx.semanticMemory.importFromJsonl(jsonlPath);
