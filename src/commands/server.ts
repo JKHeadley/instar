@@ -23356,7 +23356,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     retryManager.start();
     // §C: notices a restart left pending inside their 60s group are sent now.
-    void messageStore.queryInbox(config.projectName)
+    void messageStore.queryUnfinishedInbox(config.projectName)
       .then((envs) => senderNotifier.recover(envs.filter((e) => e.delivery.noticePending && !e.delivery.noticeSentAt)))
       .catch(() => { /* @silent-fallback-ok: pending notices are advisory; failures stay on their envelopes */ });
 

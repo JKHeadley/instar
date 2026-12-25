@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-start-opens-the-message-store-once",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:07:13.126Z",
+  "artifactPath": "upgrades/side-effects/group-a-start-opens-the-message-store-once.md",
+  "artifactSha256": "cb1f3b7c4c52b763b40ce7cf05288dc9a895334ae8ac38472f9554d4cb1731a9",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "tests/unit/message-store-start-pass.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 35 lines in four runtime files: the steps after a start take their messages from a pass that already exists; what they do with them is unchanged and it is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-start-opens-the-message-store-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-start-opens-the-message-store-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3c895c6400a91cd2c9ab31b5f8562ea7c4502eb4fee22445334590fdd65a3dd9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:07:13.437Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  }
+}
