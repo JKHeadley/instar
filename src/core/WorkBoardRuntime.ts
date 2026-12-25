@@ -632,16 +632,22 @@ export class WorkBoardRuntime {
     let day: string;
     try { day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); }
     catch { day = new Date(ms).toISOString().slice(0, 10); /* @silent-fallback-ok: an unknown timezone name falls back to the UTC day */ }
-    // The next day boundary: step forward in 15-minute slices until the formatted day changes (≤ 96 steps).
-    let t = ms;
-    for (let i = 0; i < 100; i++) {
-      t += 15 * 60_000;
-      let d: string;
-      try { d = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t)); } catch { d = new Date(t).toISOString().slice(0, 10); /* @silent-fallback-ok: as above */ }
-      if (d !== day) break;
-    }
-    const slice = 15 * 60_000;
-    return { day, resetsAt: new Date(Math.floor(t / slice) * slice).toISOString() };
+    return {
+      day,
+      // Worked out only when read: the board asks for hundreds of days per view and needs no end of any.
+      get resetsAt() {
+        // The next day boundary: step forward in 15-minute slices until the formatted day changes (≤ 96 steps).
+        let t = ms;
+        for (let i = 0; i < 100; i++) {
+          t += 15 * 60_000;
+          let d: string;
+          try { d = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t)); } catch { d = new Date(t).toISOString().slice(0, 10); /* @silent-fallback-ok: as above */ }
+          if (d !== day) break;
+        }
+        const slice = 15 * 60_000;
+        return new Date(Math.floor(t / slice) * slice).toISOString();
+      },
+    };
   }
 
   when(iso: string): string {
