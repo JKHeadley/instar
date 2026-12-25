@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const RUNNER = path.resolve(__dirname, '..', '..', 'scripts', 'pre-push-rule-tests.mjs');
 const dirs: string[] = [];
@@ -53,8 +54,8 @@ function setup(opts: { enrollOnMain: boolean; branchEditsReadme?: string; mainEd
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
   const log = path.join(root, 'npx.log');
-  fs.writeFileSync(path.join(bin, 'npx'), `#!/usr/bin/env node
-const fs = require('node:fs'); const path = require('node:path');
+  writeStandInScript(path.join(bin, 'npx'), `#!/bin/sh\nexec node '${bin}/npx.cjs' "$@"\n`);
+  fs.writeFileSync(path.join(bin, 'npx.cjs'), `const fs = require('node:fs'); const path = require('node:path');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), args, hasRule: fs.existsSync(${JSON.stringify(RULE)}), hasVitest: fs.existsSync('node_modules/.bin/vitest'), noBuild: process.env.INSTAR_RULE_TESTS_NO_BUILD }) + '\\n');
 const flag = args.find((a) => a.startsWith('--outputFile.json=')) || '';
@@ -63,7 +64,7 @@ const mode = process.env.FAKE_MODE;
 if (mode === 'pass') process.exit(0);
 if (mode === 'fail' && out) fs.writeFileSync(out, JSON.stringify({ testResults: [{ name: path.join(process.cwd(), ${JSON.stringify(RULE)}), status: 'failed', assertionResults: [{ status: 'failed' }] }] }));
 process.exit(1);
-`, { mode: 0o755 });
+`);
   const run = (mode: string, env: Record<string, string> = {}, input = '') => {
     const base: NodeJS.ProcessEnv = { ...process.env };
     // An outer skip switch (e.g. a push made with it set) must not decide these tests.

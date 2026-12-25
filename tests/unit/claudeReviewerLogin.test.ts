@@ -7,6 +7,7 @@ import { ClaudeCliIntelligenceProvider } from '../../src/core/ClaudeCliIntellige
 import { applyClaudeReviewerLogin, configureClaudeChildAuth, configureClaudeReviewerLogin } from '../../src/core/claudeChildAuth.js';
 import { toReviewerOutcome, reviewFindingsText } from '../../src/feedback-factory/execute/independentReview.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const KEY = `sk-ant-oat01-${'k'.repeat(40)}`;
 const HOME = '/pool/account-a';
@@ -18,14 +19,14 @@ function fakeClaude(): { bin: string; seen: string } {
   dirs.push(dir);
   const bin = path.join(dir, 'claude');
   const seen = path.join(dir, 'seen');
-  fs.writeFileSync(bin, `#!/bin/sh
+  writeStandInScript(bin, `#!/bin/sh
 cat > /dev/null
 printf '%s' "\${CLAUDE_CONFIG_DIR:-none}" > "${seen}"
 if [ -z "$CLAUDE_CONFIG_DIR" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
   echo '{"is_error":true,"api_error_status":null,"result":"Not logged in · Please run /login"}'; exit 1
 fi
 echo '{"is_error":false,"result":"Verdict: CLEAN"}'
-`, { mode: 0o755 });
+`);
   return { bin, seen };
 }
 

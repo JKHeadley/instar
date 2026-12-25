@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SAFE_MERGE = path.resolve(__dirname, '../../scripts/safe-merge.mjs');
 
@@ -23,8 +24,7 @@ describe('safe-merge CLI — stacked PR is refused before any merge call', () =>
     log = path.join(dir, 'gh-calls.log');
     // Fake gh: records every argv; answers `pr view` with $FAKE_PR_VIEW and
     // everything else with an empty JSON array.
-    const fake = `#!/usr/bin/env node
-const fs = require('fs');
+    const fake = `const fs = require('fs');
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 if (a[0] === 'pr' && a[1] === 'view') { process.stdout.write(process.env.FAKE_PR_VIEW); process.exit(0); }
@@ -34,7 +34,8 @@ if (a[0] === 'api' && (a[1] || '').split('/').at(-2) === 'pulls') { process.stdo
 if (a[0] === 'api' && (a[1] || '').endsWith('/commits/main')) { process.stdout.write(JSON.stringify({ sha: 'b'.repeat(40) })); process.exit(0); }
 process.stdout.write('[]');
 `;
-    fs.writeFileSync(path.join(dir, 'gh'), fake, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'gh.cjs'), fake);
+    writeStandInScript(path.join(dir, 'gh'), `#!/bin/sh\nexec node '${dir}/gh.cjs' "$@"\n`);
   });
 
   afterEach(() => {
