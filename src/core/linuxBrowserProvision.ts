@@ -282,10 +282,13 @@ export function deriveBrowserState(input: {
   wsl: boolean;
   record: ProvisionRecord | null;
   driverPresent: boolean;
+  missingWslTool?: string;
 }): BrowserCapability {
   const { platform, wsl, record, driverPresent } = input;
   const base = { reason: null, asOf: record?.at ?? null, machineLocal: true as const };
   if (platform === 'darwin') return { ...base, state: 'ready', driver: 'chrome-js.sh (Apple Events)', nextStep: 'Use /normal-chrome-browser.' };
+  if (wsl && input.missingWslTool) return { ...base, state: 'broken', driver: 'ndrive.sh (Windows, from WSL)',
+    reason: `${input.missingWslTool} is unavailable`, nextStep: `Make ${input.missingWslTool} available in WSL and check again.` };
   if (wsl || platform === 'win32') return { ...base, state: 'ready', driver: 'ndrive.sh (Windows, from WSL)', nextStep: 'Use /normal-chrome-browser.' };
   const driver = 'xdrive.sh (private display)';
   const status = record?.status ?? '';
@@ -307,12 +310,33 @@ function driverOnDisk(): boolean {
     && any(['/usr/libexec/at-spi-bus-launcher', '/usr/lib/at-spi2-core/at-spi-bus-launcher']);
 }
 
+function executable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    // @silent-fallback-ok — an absent or inaccessible candidate means keep searching PATH.
+    return false;
+  }
+}
+
+// Mirror ndrive.sh's prerequisites without starting a shell or Windows process.
+function missingWslTool(env: NodeJS.ProcessEnv, available: (file: string) => boolean): string | undefined {
+  const onPath = (name: string) => (env.PATH ?? '').split(':').some(dir => available(path.join(dir, name)));
+  const ps = env.ND_POWERSHELL || '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+  if (!available(ps) && !onPath('powershell.exe')) return 'powershell.exe';
+  if (!onPath('wslpath')) return 'wslpath';
+}
+
 /** For GET /browser/state and GET /capabilities: this machine's state, labelled with its time. */
-export function browserCapability(stateDir: string): BrowserCapability {
+export function browserCapability(stateDir: string, host = {
+  platform: process.platform, wsl: isWslHost(), env: process.env, executable,
+}): BrowserCapability {
   return deriveBrowserState({
-    platform: process.platform,
-    wsl: isWslHost(),
+    platform: host.platform,
+    wsl: host.wsl,
+    missingWslTool: host.wsl ? missingWslTool(host.env, host.executable) : undefined,
     record: readJson<ProvisionRecord>(path.join(stateFolder(stateDir), 'provision.json')),
-    driverPresent: process.platform === 'linux' && driverOnDisk(),
+    driverPresent: host.platform === 'linux' && !host.wsl && driverOnDisk(),
   });
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  type MachineFacts, CHROME_UPGRADE_INTERVAL_MS, decideProvision, deriveBrowserState, machineBlocker, MAX_INSTALL_ATTEMPTS, markBrowserAutoInstall,
+  browserCapability, type MachineFacts, CHROME_UPGRADE_INTERVAL_MS, decideProvision, deriveBrowserState, machineBlocker, MAX_INSTALL_ATTEMPTS, markBrowserAutoInstall,
   provisionLinuxBrowser, retryDelayMs, wantsAutoInstall,
 } from '../../src/core/linuxBrowserProvision.js';
 import { markNewAgent } from '../../src/recommended/offerPrerequisites.js';
@@ -181,6 +181,24 @@ describe('the browser state an agent reads', () => {
       expect(answer.nextStep.length).toBeGreaterThan(0);
       expect(JSON.stringify(answer).toLowerCase()).not.toMatch(/no browser|browserless/);
     }
+  });
+
+  it('checks the Windows driver prerequisites on WSL with each supported PowerShell location', () => {
+    const files = new Set(['/bin/wslpath']);
+    const check = (override?: string) => browserCapability(stateDir, {
+      platform: 'linux', wsl: true, env: { PATH: '/tools:/bin', ND_POWERSHELL: override },
+      executable: file => files.has(file),
+    });
+    expect(check()).toMatchObject({ state: 'broken', reason: 'powershell.exe is unavailable' });
+    files.add('/custom/ps');
+    expect(check('/custom/ps').state).toBe('ready');
+    files.add('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe');
+    expect(check().state).toBe('ready');
+    files.add('/tools/powershell.exe');
+    expect(check('/missing').state).toBe('ready');
+    files.delete('/bin/wslpath');
+    expect(check()).toMatchObject({ state: 'broken', reason: 'wslpath is unavailable' });
+    expect(derive({ platform: 'win32' }).state).toBe('ready');
   });
 
   it('tells not-built from broken', () => {

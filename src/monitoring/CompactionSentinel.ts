@@ -39,6 +39,8 @@ import path from 'node:path';
 import { DegradationReporter } from './DegradationReporter.js';
 import { findNewestRolloutSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { deriveContextEpoch } from './contextEpoch.js';
+import { claudeConfigHomes, isSafeSessionRef } from '../core/claudeResumeTranscript.js';
+import { encodeClaudeCwd } from '../core/MomentumClaudeTurnReceipts.js';
 import { findNewestGeminiSessionSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
 
 export type CompactionTrigger = 'PreCompact' | 'watchdog-poll' | 'recovery-hook' | string;
@@ -106,8 +108,8 @@ export interface CompactionSentinelDeps {
   geminiHome?: string;
 
   /**
-   * Override for the JSONL lookup root. Primarily for tests. Defaults to
-   * `$HOME/.claude/projects/<project-hash>`.
+   * Override for the JSONL lookup root. Primarily for tests. Without it a session
+   * with a known id is looked up by that id in every Claude login folder.
    */
   jsonlRoot?: string;
 
@@ -1062,6 +1064,12 @@ export class CompactionSentinel extends EventEmitter {
    * Claude Code session UUID when known (prevents a sibling session's
    * activity from looking like this session recovered). Falls back to the
    * most recently-modified file in the project's jsonl root.
+   *
+   * The exact file is searched in every login folder (a pooled login writes
+   * below ~/.claude-NAME). An account move leaves the older copy in place, so
+   * the copy written last is this session's. The newest-file fallback keeps its
+   * old folder name on purpose: where that name does not exist (a path with a
+   * dot) it finds nothing, and must not start taking a sibling's file.
    */
   private readJsonlBaseline(sessionName: string): { path: string; size: number; mtime: number } | null {
     // Codex parity: a codex session's transcript is the newest rollout JSONL under
@@ -1083,13 +1091,22 @@ export class CompactionSentinel extends EventEmitter {
       return findNewestGeminiSessionSync(this.deps.geminiHome);
     }
     try {
+      const uuid = this.deps.getClaudeSessionId?.(sessionName);
+      if (isSafeSessionRef(uuid) && !this.deps.jsonlRoot) {
+        const copies = claudeConfigHomes()
+          .map(home => path.join(home, 'projects', encodeClaudeCwd(this.deps.projectDir), `${uuid}.jsonl`))
+          .filter(file => fs.existsSync(file))
+          .map(file => { const st = fs.statSync(file); return { path: file, size: st.size, mtime: st.mtimeMs }; })
+          .sort((a, b) => b.mtime - a.mtime);
+        if (copies.length > 0) return copies[0];
+      }
+
       const root = this.deps.jsonlRoot
         || path.join(process.env.HOME || '/tmp', '.claude', 'projects',
                      this.deps.projectDir.replace(/\//g, '-'));
       if (!fs.existsSync(root)) return null;
 
       // Prefer the exact file by claudeSessionId when available.
-      const uuid = this.deps.getClaudeSessionId?.(sessionName);
       if (uuid) {
         const exact = path.join(root, `${uuid}.jsonl`);
         if (fs.existsSync(exact)) {
