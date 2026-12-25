@@ -197,7 +197,8 @@ export class CredentialSweepRunner {
         let prev: FileState | null = null;
         if (row) { try { prev = JSON.parse(row.state) as FileState; } catch { /* @silent-fallback-ok — unreadable saved state means the file is rescanned from the start, which only costs a read */ prev = null; } }
         let st: fs.Stats | null = null;
-        try { st = fs.lstatSync(t.path); } catch { /* @silent-fallback-ok — sweepFile then reports the file as unreadable, so it shows as unmeasured on GET /credential-scrub */ st = null; }
+        // Not the blocking call: every pass looks at every listed file, and a busy disk held the whole server each time.
+        try { st = await fs.promises.lstat(t.path); } catch { /* @silent-fallback-ok — sweepFile then reports the file as unreadable, so it shows as unmeasured on GET /credential-scrub */ st = null; }
         if (st) totalBytes += st.size;
         const unchanged = !!st && fileUnchanged(prev, st.size, st.mtimeMs)
           && prev!.revision === revision && (mode !== 'on' || prev!.mode === 'on');

@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-25T07:01:39.162Z",
+  "slug": "group-sweep-look-async",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/credentialSweepRunner.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e594370ac707f1a11badd12b7d729453d78458e8774b803554b5c2614d0f01ab",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the interval of the check stays as it is"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One blocking file call becomes its non-blocking form; the same files are checked in the same order; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T07-01-12-073Z-group-sweep-look-async-7a682a13.json",
+      "hash": "31c3c6cf7de6c1697da53ab97dc762fcaf434f6b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-sweep-look-async.md",
+      "hash": "f453bf8c347c777855757c94114dcef8264af16f",
+      "stagedHash": "f453bf8c347c777855757c94114dcef8264af16f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 18
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 251
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 42
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 86
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 347
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 59
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 40
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 23
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 57
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 416
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/credentialSweepRunner.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "2f38ca97d240f143924c75e2b2bb50d790641f3b",
+        "stagedBlob": "b1a0210cba51a059a51d63d30442eb4e12b9b208"
+      }
+    ]
+  }
+}
