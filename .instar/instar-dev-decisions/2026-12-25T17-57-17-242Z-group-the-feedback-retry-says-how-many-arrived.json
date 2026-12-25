@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-25T17:57:17.242Z",
+  "slug": "group-the-feedback-retry-says-how-many-arrived",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b3622252bd237b5f5c2ab0111360c51f1de589a1bce1c5dc42b8c855622adc63",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One shipped script and one entry in an existing list; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-56-57-669Z-group-the-feedback-retry-says-how-many-arrived-0c07c214.json",
+      "hash": "04c8dc382653c2d6ae5a48871b2400b43ada1ca6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-feedback-retry-says-how-many-arrived.md",
+      "hash": "0e2173fa5be851de53f37311caa09a2777e7f043",
+      "stagedHash": "0e2173fa5be851de53f37311caa09a2777e7f043"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 69
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 61
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 83
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 152
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 95
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 89
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 496
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f48bdefa303ef08ff8685a4d0d59b55411e348cc",
+        "stagedBlob": "582f1acdeac9d1607439bbd892638810764effd6"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "dcc4f8a42578d02351652670a9ce2f16b5bd46d2",
+        "stagedBlob": "c16d0b955cec5aa5d722290c34e3fd9f4464f0ff"
+      }
+    ]
+  }
+}
