@@ -3724,6 +3724,8 @@ export interface SessionPoolConfig {
     maxClaimsPerTick?: number;
     /** Unroutable-owner release: claims from a revoked / unregistered-silent owner land even in dryRun. Default true. */
     unroutableOwnerLive?: boolean;
+    /** Machines never emptied while silent, for one that sleeps by nature (a laptop). One removed for good is still released. Default none. */
+    leaveOutMachineIds?: string[];
     /** Bootstrap (R-r2-2): never-observed-since-boot expiry multiple. Default 3. */
     bootstrapNonObservationMultiple?: number;
     /** The owner self-fence TTL the §2.3 ordering invariant checks against. Default 60000. */

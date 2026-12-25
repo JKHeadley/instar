@@ -652,3 +652,41 @@ describe('an app conversation is never taken automatically (app-conversations-in
     expect(src.slice(at, at + 420)).toContain("!r.sessionKey.startsWith('app:')");
   });
 });
+
+describe('leaveOutMachineIds: a machine that sleeps by nature is not emptied', () => {
+  it('a silent machine on the list keeps its conversations: no claim, no episode, no notice', async () => {
+    const cleared: string[] = [];
+    const h = makeHarness({
+      cfg: { leaveOutMachineIds: [OWNER] },
+      clearAttentionConditionsForSubject: (_producer, subject) => { cleared.push(subject); },
+    });
+    await expireOwner(h);
+    h.advance(24 * 60 * 60_000);
+    await h.tickSettled();
+    expect(h.claims).toEqual([]);
+    expect(h.traces).toEqual([]);
+    expect(h.attention).toEqual([]);
+    expect(h.engine.status().openEpisodes).toEqual([]);
+    expect(cleared).toContain(OWNER);
+  });
+
+  it('the other silent machines are still emptied', async () => {
+    const h = makeHarness({
+      cfg: { leaveOutMachineIds: ['m_laptop'] },
+      machines: [
+        { machineId: SELF, online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: THIRD, online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: 'm_fourth', online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: OWNER, online: false, observerLastSeenMs: 1 },
+        { machineId: 'm_laptop', online: false, observerLastSeenMs: 1 },
+      ],
+      records: [record('700'), record('800', 'm_laptop')],
+    });
+    await expireOwner(h);
+    expect(h.claims.map((c) => c.sessionKey)).toEqual(['700']);
+  });
+
+  it('the server hands the setting to the engine', () => {
+    expect(fs.readFileSync('src/commands/server.ts', 'utf-8')).toContain('leaveOutMachineIds: c.leaveOutMachineIds ?? []');
+  });
+});

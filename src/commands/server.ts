@@ -31534,6 +31534,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 bootstrapNonObservationMultiple: c.bootstrapNonObservationMultiple ?? DEFAULT_STALE_OWNER_RELEASE_CONFIG.bootstrapNonObservationMultiple,
                 selfFenceTtlMs: c.selfFenceTtlMs ?? DEFAULT_STALE_OWNER_RELEASE_CONFIG.selfFenceTtlMs,
                 unroutableOwnerLive: c.unroutableOwnerLive !== false,
+                leaveOutMachineIds: c.leaveOutMachineIds ?? [],
               };
             };
             const sorMachines = () => {

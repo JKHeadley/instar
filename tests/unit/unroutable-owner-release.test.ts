@@ -260,6 +260,12 @@ describe('StaleOwnerReleaseEngine — unroutable owners', () => {
     expect(h.claims).toEqual([]);
   });
 
+  it.each(['revoked', 'unregistered'] as const)('a machine removed for good (%s) is released although it is in leaveOutMachineIds', (standing) => {
+    const h = engineHarness({ standing: { m_old: standing }, records: [rec('141385', 'm_old')], dryRun: false, cfg: { leaveOutMachineIds: ['m_old'] } });
+    for (let i = 0; i < 10; i++) { h.engine.tick(); h.advance(60_000); }
+    expect(h.claims[0]).toBe('141385');
+  });
+
   it('unroutableOwnerLive:false keeps unroutable claims under dryRun (would-claim only)', () => {
     const h = engineHarness({ standing: { m_old: 'revoked' }, records: [rec('141385', 'm_old')], cfg: { unroutableOwnerLive: false } });
     h.engine.tick();
