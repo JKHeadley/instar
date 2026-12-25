@@ -84,7 +84,7 @@ describe('recorded cost — basis labels and unpriced tokens', () => {
 
   it('totals: $0 with unpriced tokens is said as unpriced, never as covered; dollars name their basis and door', () => {
     const zero = buildRecordedCost(spend([spendRow({ costBasis: 'unpriced', netUsd: 0, unpricedTokensIn: 30000, unpricedTokensOut: 11000 })], { netUsd: 0, grossUsd: 0, unpricedTokensIn: 30000, unpricedTokensOut: 11000 }));
-    expect(zero.costWords).toBe('No pay-per-use cost');
+    expect(zero.costWords).toBe('No pay-per-use cost recorded');
     expect(zero.howWords).toBeNull();
     expect(zero.unpricedTokens).toBe(41000);
     expect(JSON.stringify(zero)).not.toMatch(/covered/i);
@@ -99,6 +99,15 @@ describe('recorded cost — basis labels and unpriced tokens', () => {
     const sub = buildRecordedCost(spend([spendRow({ door: 'claude-code', doorClass: 'cli', costBasis: 'subscription-zero', netUsd: 0, grossUsd: 0, tokensIn: 300000000, tokensOut: 34000000 })], { netUsd: 0, grossUsd: 0 }));
     expect(sub.subscriptionTokens).toBe(334000000);
     expect(sub.unpricedTokens).toBe(0);
+  });
+
+  it('a known zero and a priced total keep their words, also when some tokens have no price', () => {
+    const none = { netUsd: 0, grossUsd: 0 };
+    const known = buildRecordedCost(spend([spendRow({ door: 'claude-code', doorClass: 'cli', costBasis: 'subscription-zero', netUsd: 0, grossUsd: 0 })], none));
+    expect(known.costWords).toBe('No pay-per-use cost');
+    const unpriced = { unpricedTokensIn: 30000, unpricedTokensOut: 11000 };
+    const mixed = buildRecordedCost(spend([spendRow(), spendRow({ door: 'groq', costBasis: 'unpriced', netUsd: 0, grossUsd: 0, ...unpriced })], unpriced));
+    expect(mixed).toMatchObject({ costWords: 'About $4.20 of pay-per-use cost', netUsd: 4.2, unpricedTokens: 41000 });
   });
 
   it('tells switched-off from failed from a malformed answer', () => {
@@ -257,7 +266,7 @@ describe('the whole page', () => {
 
   it('unpriced tokens reach the headline and a fact; a quiet page is ok', () => {
     const p = buildCostsPage(full({ spend: spend([spendRow({ costBasis: 'unpriced', netUsd: 0, unpricedTokensIn: 30000, unpricedTokensOut: 11000 })], { netUsd: 0, unpricedTokensIn: 30000, unpricedTokensOut: 11000 }), metrics: metrics([feat({ errors: 0, llmErrors: 0 })], { errors: 0 }) }), NOW, { window: 'today' });
-    expect(p.headline).toBe('No pay-per-use cost today on this machine.');
+    expect(p.headline).toBe('No pay-per-use cost recorded today on this machine.');
     expect(p.sub).toContain('41k tokens went through with no price on file for their route, so they are counted but not priced.');
     expect(p.facts[1]).toMatchObject({ n: '41k', label: 'tokens unpriced', tone: 'unknown' });
     expect(p.tone).toBe('ok');

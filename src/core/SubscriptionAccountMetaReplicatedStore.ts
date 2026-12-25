@@ -302,6 +302,12 @@ export function projectAccountToMeta(account: {
       resetCredits: _credits,
       ...quota
     } = account.lastQuota as Record<string, unknown>;
+    // The poller writes an empty reset time for a window that is not running. The validator, also on
+    // peers with an older version, refuses the whole record for it: leave that window out (unknown).
+    for (const win of ['fiveHour', 'sevenDay', 'fable'] as const) {
+      const w = quota[win];
+      if (w && typeof w === 'object' && !isIso8601((w as Record<string, unknown>).resetsAt)) delete quota[win];
+    }
     out.quota = quota;
   }
   return out;

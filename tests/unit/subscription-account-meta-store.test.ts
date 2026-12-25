@@ -175,6 +175,39 @@ describe('projectAccountToMeta — credential boundary (R2, the load-bearing sec
     expect(validate(meta)).not.toBeNull();
   });
 
+  it.each(['fiveHour', 'sevenDay', 'fable'] as const)(
+    'a %s window with an empty reset time is left out, and the record still passes with its other windows',
+    (blank) => {
+      const windows: Record<string, { utilizationPct: number; resetsAt: string }> = {
+        fiveHour: { utilizationPct: 10, resetsAt: '2026-06-17T00:00:00Z' },
+        sevenDay: { utilizationPct: 20, resetsAt: '2026-06-20T00:00:00Z' },
+        fable: { utilizationPct: 30, resetsAt: '2026-06-21T00:00:00Z' },
+      };
+      const lastQuota = { ...windows, [blank]: { utilizationPct: 0, resetsAt: '' }, measuredAt: '2026-06-16T23:00:00Z' };
+      const account = { ...fullAccount, lastQuota };
+      const { [blank]: _left, ...others } = windows;
+
+      const out = validate(projectAccountToMeta(account));
+
+      expect(out).not.toBeNull();
+      // Absent, so a reader sees "unknown", never 0% or 100%.
+      expect(out!.quota).toEqual({ ...others, measuredAt: '2026-06-16T23:00:00Z' });
+      // The account's own reading on this machine is not touched.
+      expect(account.lastQuota[blank]).toEqual({ utilizationPct: 0, resetsAt: '' });
+    },
+  );
+
+  it('an account whose windows all have a reset time is projected unchanged', () => {
+    const lastQuota = {
+      fiveHour: { utilizationPct: 10, resetsAt: '2026-06-17T00:00:00Z' },
+      sevenDay: { utilizationPct: 20, resetsAt: '2026-06-20T00:00:00Z' },
+      fable: { utilizationPct: 100, resetsAt: '2026-06-21T00:00:00Z' },
+    };
+    const meta = projectAccountToMeta({ ...fullAccount, lastQuota });
+    expect(meta.quota).toEqual(lastQuota);
+    expect(validate(meta)!.quota).toEqual(lastQuota);
+  });
+
   it('the put/tombstone envelope builders carry the projection + envelope fields, never the login location', () => {
     const hlc = { physical: 1000, logical: 0, node: 'm_self' };
     const put = buildSubscriptionAccountMetaData({ account: fullAccount, hlc, origin: 'm_self', observed: hlc });
