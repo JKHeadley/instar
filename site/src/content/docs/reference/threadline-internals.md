@@ -499,45 +499,6 @@ but `src/commands/server.ts` passes `null` for it.
 `shouldSendDigest` checks the interval, `generateDigest` builds the text and
 `markDigestSent` resets it. It is owned by `AutonomyGate`.
 
-### SpawnLedger
-
-`src/threadline/SpawnLedger.ts` is a SQLite compare-and-swap ledger that makes spawning
-two sessions for one relay event impossible. `tryReserve` atomically claims an event id
-or reports the collision, and generates a per-spawn secret used to sign heartbeats. It
-enforces 1000 spawns per peer per 24 hours and prunes finished rows after 30 days.
-`markStatus`, `verifyHeartbeatHmac`, `sweepStaleSpawning` and `pruneTerminal` complete
-the surface.
-
-### SpawnNonce
-
-`src/threadline/SpawnNonce.ts` holds the relay-side helpers for the ledger.
-`deriveEventId` builds a deterministic event id from the message envelope.
-`prepareNonceFd`, `stdioWithNonceFd` and `withNonceFd` hand the per-spawn secret to the
-new session through file descriptor 3 rather than an environment variable, because an
-environment variable would be inherited by every helper process the session starts.
-
-### HeartbeatWriter
-
-`src/threadline/HeartbeatWriter.ts` runs inside a relay-spawned session. It reads the
-per-spawn secret once (`readSpawnNonceFromFd`), then `write` signs a liveness payload
-and writes it to `.instar/threadline/sessions/<threadId>.alive` by atomic rename, so a
-reader never sees a half-written file.
-
-### HeartbeatWatchdog
-
-`src/threadline/HeartbeatWatchdog.ts` is the single one-second poller for those files.
-Each `tick` reads every `.alive` file, verifies its signature against the `SpawnLedger`
-row, checks the process is alive, and emits a typed signal. It only produces signals;
-it never blocks, kills or retries.
-
-### RelaySpawnFailureHandler
-
-`src/threadline/RelaySpawnFailureHandler.ts` is the one place that decides what a
-heartbeat signal means. `handle` marks the ledger row verified when the heartbeat
-checks out, and on a missing, forged, dead or stale heartbeat marks it failed and saves
-the message to the receiver's inbox. It never retries automatically, because an
-automatic retry would let a sender amplify load.
-
 ### A2AGateway
 
 `src/threadline/A2AGateway.ts` translates between the open A2A JSON-RPC protocol and

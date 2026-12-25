@@ -26,7 +26,6 @@ import {
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StopGateDb } from '../../src/core/StopGateDb.js';
 import { PreferenceStore } from '../../src/providers/uxConfirm/PreferenceStore.js';
-import { SpawnLedger } from '../../src/threadline/SpawnLedger.js';
 import { witnessFixture } from './graph-witness-fixtures.js';
 import { JobSupervisionStore } from '../../src/scheduler/JobSupervisionStore.js';
 import { EmergencyStopOutcomeStore } from '../../src/messaging/EmergencyStopOutcomeStore.js';
@@ -46,7 +45,6 @@ const REGISTERED_STORES = [
   'src/core/FeatureRegistry.ts',
   'src/core/MomentumRolloutLookup.ts',
   'src/providers/uxConfirm/PreferenceStore.ts',
-  'src/threadline/SpawnLedger.ts',
   'src/threadline/relay/RegistryStore.ts',
   'src/monitoring/TokenLedger.ts',
   'src/monitoring/CorrectionLedger.ts',
@@ -235,12 +233,6 @@ describe('SqliteRegistry wiring — registration fires (functional)', () => {
   it('PreferenceStore registers on construct', () => {
     expect(sqliteRegistrySize()).toBe(0);
     new PreferenceStore({ dbPath: path.join(tmp, 'prefs.db') });
-    expect(sqliteRegistrySize()).toBe(1);
-  });
-
-  it('SpawnLedger registers on construct', () => {
-    expect(sqliteRegistrySize()).toBe(0);
-    new SpawnLedger(path.join(tmp, 'spawn.db'));
     expect(sqliteRegistrySize()).toBe(1);
   });
 

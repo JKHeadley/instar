@@ -18,7 +18,7 @@
  * Also timed (24 Dec 2026: the log explained a tenth of the Studio's frozen seconds; a native look showed file questions and
  * program starts): the `fs.*Sync` calls in WRAPPED_FS and `ChildProcess.prototype.spawn`, the start of every asynchronous child.
  * Many short calls freeze the loop as well as one long one, so every five minutes one `sum` line adds all of these calls up
- * per caller. Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
+ * per caller; of the calls under 1 ms, too many to name each, about one in 200 names its caller (`shortTop`). Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
  *
  * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the program name
  * ONLY when it is in a fixed list of programs this code starts (else 'other'; every execSync shell
@@ -57,12 +57,15 @@ type FsFnName = (typeof WRAPPED_FS)[number];
 type WrappedName = SyncFnName | 'spawn' | FsFnName;
 type AnyFn = (...a: unknown[]) => unknown;
 
-/** Calls of this and more are summed per caller; naming a caller takes some microseconds, so shorter ones are summed per function only. */
+/** Calls of this and more are summed per caller; naming a caller takes some microseconds, so of the shorter ones about every SHORT_STEP-th is named. */
 const SUM_MIN_MS = 1;
+/** The mean step between two named short calls of one function; each step is random, so a loop of fixed length cannot always meet the same caller. */
+const SHORT_STEP = 200;
 const SUM_EVERY_MS = 5 * 60_000;
-const SUM_TOP = 10;
+const SUM_TOP = 20;
 const SUM_MAX_CALLERS = 500;
 interface CallSum { calls: number; ms: number }
+type CallerSum = CallSum & { fn: string; at: string };
 
 export interface SyncCallRecord {
   /** When the line was made: the end of the call. Its start is `ms` earlier. */
@@ -80,11 +83,13 @@ export interface SyncCallRecord {
   caller: { fn: string; file: string; line: number } | null;
   /** Records dropped in this process so far: a per-minute cap, the waiting ceiling, a log that cannot be rotated or written. */
   dropped?: number;
-  /** `sum` only: the callers with the most time since the last summary; `rest`: the other callers; `short`: the calls under 1 ms, per function. */
+  /** `sum` only: the callers with the most time since the last summary; `rest`: the other callers; `short`: the calls under 1 ms, per function;
+   * `shortTop`: their callers with the most time, ESTIMATED from the named ones (each counts SHORT_STEP times). */
   sinceMs?: number;
-  top?: Array<CallSum & { fn: string; at: string }>;
+  top?: CallerSum[];
   rest?: CallSum;
   short?: Record<string, CallSum>;
+  shortTop?: CallerSum[];
   /** Recording faults in this process so far (a throwing clock or writer, a failed append). */
   faults?: number;
 }
@@ -100,6 +105,8 @@ export interface SyncCallRecorderOptions {
   now?: () => number;
   /** Monotonic clock in ms (default performance.now). */
   clock?: () => number;
+  /** 0 up to 1, for the step between two named short calls (default Math.random). */
+  random?: () => number;
   /** Line sink (tests). Default: async append to logs/sync-calls.jsonl with rotation. */
   write?: (line: string) => void;
 }
@@ -199,6 +206,7 @@ export class SyncCallRecorder {
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly clock: () => number;
+  private readonly random: () => number;
   /** Takes a line; calls `done` once, when it has been appended or given up. */
   private readonly write: (line: string, kind: 'child' | 'timed', done: () => void) => void;
   private readonly file: string;
@@ -216,8 +224,10 @@ export class SyncCallRecorder {
    */
   private inside = false;
   private sums = SyncCallRecorder.emptySums(0);
-  private static emptySums(since: number): { since: number; by: Map<string, CallSum & { fn: string; at: string }>; rest: CallSum; short: Record<string, CallSum> } {
-    return { since, by: new Map(), rest: { calls: 0, ms: 0 }, short: {} };
+  /** Per function: how many short calls until the next one is named. */
+  private readonly untilNamed: Partial<Record<WrappedName, number>> = {};
+  private static emptySums(since: number): { since: number; by: Map<string, CallerSum>; rest: CallSum; short: Record<string, CallSum>; shortBy: Map<string, CallerSum> } {
+    return { since, by: new Map(), rest: { calls: 0, ms: 0 }, short: {}, shortBy: new Map() };
   }
 
   constructor(opts: SyncCallRecorderOptions) {
@@ -227,6 +237,7 @@ export class SyncCallRecorder {
     this.maxPending = Math.max(1, opts.maxPending ?? 200);
     this.now = opts.now ?? Date.now;
     this.clock = opts.clock ?? (() => performance.now());
+    this.random = opts.random ?? Math.random;
     this.file = path.join(opts.projectDir, SYNC_CALLS_FILE);
     this.write = opts.write ? ((line, _kind, done) => { opts.write!(line); done(); }) : ((line, _kind, done) => this.appendAsync(line, done));
   }
@@ -334,25 +345,36 @@ export class SyncCallRecorder {
     const now = this.now();
     if (!this.sums.since) this.sums.since = now;
     let into: CallSum;
-    if (ms < SUM_MIN_MS) into = this.sums.short[name] ??= { calls: 0, ms: 0 };
-    else {
-      let stack: unknown;
-      try { stack = new Error().stack; } catch { /* @silent-fallback-ok: a throwing stack formatter leaves the caller unknown */ }
-      const c = callerFrom(typeof stack === 'string' ? stack : undefined);
-      const at = c ? `${c.fn} ${c.file}:${c.line}` : '(unknown)';
-      const key = `${name} ${at}`;
-      const known = this.sums.by.get(key);
-      into = known ?? this.sums.rest;
-      if (!known && this.sums.by.size < SUM_MAX_CALLERS) this.sums.by.set(key, into = { fn: name, at, calls: 0, ms: 0 } as CallSum & { fn: string; at: string });
-    }
+    if (ms < SUM_MIN_MS) {
+      into = this.sums.short[name] ??= { calls: 0, ms: 0 };
+      const left = (this.untilNamed[name] ?? this.nextStep()) - 1;
+      this.untilNamed[name] = left > 0 ? left : this.nextStep();
+      const named = left > 0 ? undefined : this.callerSum(this.sums.shortBy, name);
+      if (named) { named.calls += SHORT_STEP; named.ms += ms * SHORT_STEP; }
+    } else into = this.callerSum(this.sums.by, name) ?? this.sums.rest;
     into.calls += 1;
     into.ms += ms;
     if (now - this.sums.since >= SUM_EVERY_MS) this.writeSums(now);
   }
 
+  /** 1 up to 2 * SHORT_STEP - 1, SHORT_STEP on average. */
+  private nextStep(): number { return 1 + Math.floor(this.random() * (2 * SHORT_STEP - 1)); }
+
+  /** The sum of the caller of the call being recorded; undefined when the map is full and does not have it. */
+  private callerSum(sums: Map<string, CallerSum>, name: WrappedName): CallerSum | undefined {
+    let stack: unknown;
+    try { stack = new Error().stack; } catch { /* @silent-fallback-ok: a throwing stack formatter leaves the caller unknown */ }
+    const c = callerFrom(typeof stack === 'string' ? stack : undefined);
+    const at = c ? `${c.fn} ${c.file}:${c.line}` : '(unknown)';
+    const key = `${name} ${at}`;
+    let sum = sums.get(key);
+    if (!sum && sums.size < SUM_MAX_CALLERS) sums.set(key, sum = { fn: name, at, calls: 0, ms: 0 });
+    return sum;
+  }
+
   /** One line for the last five minutes or more, written by the first call after them. */
   private writeSums(now: number): void {
-    const { since, by, rest, short } = this.sums;
+    const { since, by, rest, short, shortBy } = this.sums;
     this.sums = SyncCallRecorder.emptySums(now);
     const all = [...by.values()].sort((a, b) => b.ms - a.ms);
     for (const c of all.splice(SUM_TOP)) { rest.calls += c.calls; rest.ms += c.ms; }
@@ -361,6 +383,7 @@ export class SyncCallRecorder {
       at: new Date(now).toISOString(), pid: process.pid, fn: 'sum', cmd: 'sum', caller: null,
       ms: Math.round([...all, rest, ...Object.values(short)].reduce((n, c) => n + c.ms, 0)), sinceMs: now - since, top: all.map(whole), rest: whole(rest),
       short: Object.fromEntries(Object.entries(short).map(([k, c]) => [k, whole(c)])),
+      shortTop: [...shortBy.values()].sort((a, b) => b.ms - a.ms).slice(0, SUM_TOP).map(whole),
     };
     this.write(JSON.stringify(rec), 'timed', () => {});
   }
