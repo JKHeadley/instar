@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-25T03:57:25.628Z",
+  "slug": "group-machine-list-origin",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 25,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/machine.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/types.ts",
+      "src/server/machineRoutes.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47ed854f83e11f99dc1711a7dc093208b37bc137e98de0058ef948a500595cc7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional field in the machine registry and a few lines in the output of one command; it removes and blocks nothing; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T03-56-59-110Z-group-machine-list-origin-ea7f10c2.json",
+      "hash": "42ab7aefec225b2a0f61d7e6574b4467b90c1724",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-machine-list-origin.md",
+      "hash": "3436852f28deeb303015a4beae12e952350614dc",
+      "stagedHash": "3436852f28deeb303015a4beae12e952350614dc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 30
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 158
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 50
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 75
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 34
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 273
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 97
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 159
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 59
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 212
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 78
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 238
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/machine.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "7f8bf002ece6d5583acbb09389042bd55ee57358",
+        "stagedBlob": "78cf955ea8bb38bdec758c2389f54f0c39128104"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "ecda02901c9e730ee5d18dc667c7b12a25d376bc",
+        "stagedBlob": "0e00c93c80ef0f2b4c20d3a80f9a5af888df410d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d227c6d4d1b106077800ac5a11a92e1903703a04",
+        "stagedBlob": "07150dcfb887b823b2dc84e89b019de270b996b8"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b024be7f05a8403d653803ad06b2af3b6e6fee53",
+        "stagedBlob": "8cd1311dd291a9e712521c4fa7dcccbe5ce7040d"
+      }
+    ]
+  }
+}

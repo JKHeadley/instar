@@ -565,7 +565,7 @@ export class MachineIdentityManager {
   /**
    * Register a machine in the registry.
    */
-  registerMachine(identity: MachineIdentity, role: MachineRole = 'standby'): void {
+  registerMachine(identity: MachineIdentity, role: MachineRole = 'standby', learnedFrom?: string): void {
     const registry = this.loadRegistry();
     const now = new Date().toISOString();
 
@@ -611,6 +611,7 @@ export class MachineIdentityManager {
       role,
       pairedAt: existing?.pairedAt ?? now,
       lastSeen: now,
+      ...(!existing && learnedFrom ? { learnedFrom } : {}),
     };
 
     this.saveRegistry(registry);
@@ -927,6 +928,11 @@ export class MachineIdentityManager {
     });
   }
 
+  /** The active machines whose registry entry names this machine as its source. */
+  machinesLearnedFrom(machineId: string): Array<{ machineId: string; entry: MachineRegistryEntry }> {
+    return this.getActiveMachines().filter(({ entry }) => entry.learnedFrom === machineId);
+  }
+
   /** The active machines this one knows, as public entries: what the lease holder passes on to the others. */
   knownMachines(): KnownMachine[] {
     return this.getActiveMachines().flatMap(({ machineId, entry }) => {
@@ -938,9 +944,10 @@ export class MachineIdentityManager {
   /**
    * Add the machines the lease holder knows and this one does not. A pairing is made with one
    * machine only, so without this the others never hear of the new one. It only adds: a machine
-   * already in the registry, active or removed, is left as it is. Returns what was added.
+   * already in the registry, active or removed, is left as it is. Each new entry keeps `from`, the
+   * machine that sent the list. Returns what was added.
    */
-  learnMachines(raw: unknown): KnownMachine[] {
+  learnMachines(raw: unknown, from: string): KnownMachine[] {
     if (!Array.isArray(raw)) return [];
     const known = this.loadRegistry().machines;
     const added: KnownMachine[] = [];
@@ -953,7 +960,7 @@ export class MachineIdentityManager {
         || added.some((machine) => machine.identity.machineId === identity.machineId)) continue;
       try {
         this.storeRemoteIdentity(identity.recoveryPublicKey ? { ...identity, recoveryAnchorProvenance: 'replicated' } : identity);
-        this.registerMachine(identity, 'standby');
+        this.registerMachine(identity, 'standby', from);
         added.push({ identity, ...(row.endpoints ? { endpoints: row.endpoints } : {}) });
       } catch (err) {
         // @silent-fallback-ok: the reason is logged once; the machine stays unknown here, as before, and the next message tries again.
