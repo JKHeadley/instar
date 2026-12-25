@@ -12,7 +12,7 @@
  * 'low'), defaults to 'medium' when omitted, and rejects invalid values
  * with 400.
  *
- * canonical-migration-validator: threadline-inbound-canonical-store@6
+ * canonical-migration-validator: threadline-inbound-canonical-store@7
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -23,6 +23,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { createRoutes } from '../../src/server/routes.js';
+import { ThreadLog } from '../../src/threadline/ThreadLog.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -38,6 +39,10 @@ let capturedEnvelopes: Array<unknown>;
 let tokenFilePath: string;
 const MODERN_THREAD = 'cfe01486-a896-4357-88a8-0251aacd2979';
 const MODERN_INBOUND = 'msg-modern-inbound';
+const WARM_THREAD = 'thread-warm-local';
+const PEER = 'aabbccddeeff00112233445566778899';
+const legacy = { threadId: WARM_THREAD, from: PEER, id: 'msg-legacy', timestamp: '2026-12-25T09:30:00.000Z' };
+const warmBinding = { sessionName: 'warm-session', remoteAgent: PEER };
 const activeReplyClaims = new Set<string>();
 const tryClaimReply = vi.fn((messageId: string) => {
   if (activeReplyClaims.has(messageId)) return false;
@@ -87,9 +92,12 @@ describe('/threadline/relay-send caller-supplied priority', () => {
           {
             name: TEST_TARGET_NAME,
             port: fakeTargetPort,
-            fingerprint: 'aabbccddeeff00112233445566778899',
+            fingerprint: PEER,
             publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
           },
+          { name: 'other-agent', fingerprint: 'bb'.repeat(16) },
+          { name: 'shared-name', fingerprint: PEER },
+          { name: 'shared-name', fingerprint: 'bb'.repeat(16) },
         ],
       }),
       'utf-8',
@@ -121,6 +129,23 @@ describe('/threadline/relay-send caller-supplied priority', () => {
     const app = express();
     app.use(express.json());
 
+    // Local relay-agent deliveries enter the thread log without advancing the relay inbox.
+    const threadLog = new ThreadLog(stateDir);
+    for (const [threadId, messageId, peerFingerprint] of [
+      [MODERN_THREAD, MODERN_INBOUND, PEER],
+      [MODERN_THREAD, 'msg-local-newer', PEER],
+      [WARM_THREAD, 'msg-older', PEER],
+      [WARM_THREAD, 'msg-current', TEST_TARGET_NAME],
+      [WARM_THREAD, 'msg-foreign', 'bb'.repeat(16)],
+      [WARM_THREAD, 'msg-other-name', 'other-agent'],
+      [WARM_THREAD, 'msg-ambiguous', 'shared-name'],
+      [WARM_THREAD, 'msg-unknown', 'unknown-agent'],
+      ['thread-other', 'msg-other-thread', PEER],
+    ]) {
+      threadLog.append({ threadId, messageId, direction: 'inbound', peerFingerprint,
+        author: { agentFingerprint: peerFingerprint }, textRef: { kind: 'inline', text: messageId },
+        contentDigest: randomBytes(32).toString('hex'), createdAt: legacy.timestamp, at: messageId === 'msg-other-name' ? '2026-12-25T09:33:00.000Z' : '2026-12-25T09:31:00.000Z' });
+    }
     const router = createRoutes({
       config,
       state,
@@ -178,18 +203,18 @@ describe('/threadline/relay-send caller-supplied priority', () => {
       handshakeManager: null,
       threadlineRelayClient: stubRelayClient as any,
       listenerManager: {
-        readCanonicalInboxEntry: vi.fn(() => null),
-        readLatestCanonicalInboxForThread: vi.fn(() => null),
+        readCanonicalInboxEntry: (id: string) => id === legacy.id ? legacy : null,
+        readLatestCanonicalInboxForThread: (id: string) => id === WARM_THREAD ? legacy : null,
         tryClaimReply,
         releaseReplyClaim,
         retainReplyClaimFailure: vi.fn(),
         appendCanonicalOutboxEntry: vi.fn(),
       },
-      threadLog: {
-        isPathConfined: vi.fn(() => true),
-        has: vi.fn((threadId: string, messageId: string, direction: string) =>
-          threadId === MODERN_THREAD && messageId === MODERN_INBOUND && direction === 'inbound'),
-        head: vi.fn(() => ({ count: 0, setAccum: '0'.repeat(64) })),
+      threadLog,
+      threadResumeMap: {
+        get: (id: string) => id === WARM_THREAD || id === MODERN_THREAD
+          ? warmBinding : null,
+        markOwnerless: vi.fn(), claimOwner: vi.fn(),
       },
       responseReviewGate: null,
       telemetryHeartbeat: null,
@@ -238,9 +263,7 @@ describe('/threadline/relay-send caller-supplied priority', () => {
     });
 
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.deliveryPath).toBe('local');
+    expect(await res.json()).toMatchObject({ success: true, deliveryPath: 'local' });
     expect(capturedEnvelopes).toHaveLength(1);
     const envelope = capturedEnvelopes[0] as { message: { priority: string } };
     expect(envelope.message.priority).toBe('critical');
@@ -316,9 +339,7 @@ describe('/threadline/relay-send caller-supplied priority', () => {
     });
 
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.success).toBe(false);
-    expect(body.error).toMatch(/Invalid priority/i);
+    expect(await res.json()).toMatchObject({ success: false, error: expect.stringMatching(/Invalid priority/i) });
     expect(capturedEnvelopes).toHaveLength(0);
   });
 
@@ -336,9 +357,59 @@ describe('/threadline/relay-send caller-supplied priority', () => {
     });
 
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toMatch(/Invalid priority/i);
+    expect(await res.json()).toMatchObject({ error: expect.stringMatching(/Invalid priority/i) });
     expect(capturedEnvelopes).toHaveLength(0);
+  });
+
+  function warmReply(inReplyTo?: string, threadId = WARM_THREAD) {
+    return fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'warm reply', threadId,
+        originSessionName: 'warm-session', inReplyTo, waitForReply: false }),
+    });
+  }
+
+  it('allows a follow-up without an ID or a reply to an earlier ID on a bound log-only thread', async () => {
+    capturedEnvelopes.length = 0;
+    expect((await warmReply(undefined, MODERN_THREAD)).status).toBe(200);
+    expect((await warmReply(MODERN_INBOUND, MODERN_THREAD)).status).toBe(200);
+    expect(capturedEnvelopes).toHaveLength(2);
+  });
+
+  it('accepts a uniquely resolved local name for a fingerprint binding and refuses the stale inbox ID', async () => {
+    capturedEnvelopes.length = 0;
+    expect((await warmReply(legacy.id)).status).toBe(400);
+    const res = await warmReply('msg-current');
+    expect(res.status).toBe(200);
+    expect(tryClaimReply).toHaveBeenCalledWith('msg-current', 'warm-session');
+    expect(capturedEnvelopes).toHaveLength(1);
+  });
+
+  it.each([legacy.id, 'msg-older', 'msg-foreign', 'msg-other-name', 'msg-ambiguous', 'msg-unknown', 'msg-other-thread', undefined])(
+    'refuses stale, foreign or missing warm reply ID %s before claiming', async id => {
+      tryClaimReply.mockClear();
+      capturedEnvelopes.length = 0;
+      const res = await warmReply(id);
+      expect(res.status).toBe(400);
+      expect(tryClaimReply).not.toHaveBeenCalled();
+      expect(capturedEnvelopes).toHaveLength(0);
+    });
+
+  it('accepts the newer inbox ID for a name-only binding and uses log order on a timestamp tie', async () => {
+    const original = legacy.timestamp;
+    warmBinding.remoteAgent = TEST_TARGET_NAME;
+    try {
+      expect((await warmReply('msg-current')).status).toBe(200);
+      legacy.timestamp = '2026-12-25T09:32:00.000Z';
+      expect((await warmReply('msg-current')).status).toBe(400);
+      expect((await warmReply(legacy.id)).status).toBe(200);
+      legacy.timestamp = '2026-12-25T09:31:00.000Z';
+      expect((await warmReply('msg-current')).status).toBe(200);
+      expect((await warmReply('msg-older')).status).toBe(400);
+    } finally {
+      warmBinding.remoteAgent = PEER;
+      legacy.timestamp = original;
+    }
   });
 
   it('accepts modern-only inbound evidence, claims it, and releases after delivery', async () => {

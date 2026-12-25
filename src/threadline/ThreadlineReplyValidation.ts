@@ -1,11 +1,53 @@
-import type { ListenerSessionManager } from './ListenerSessionManager.js';
+import type { InboxEntry, ListenerSessionManager } from './ListenerSessionManager.js';
 import type { ThreadLog } from './ThreadLog.js';
 
-// canonical-migration-consumer: threadline-inbound-canonical-store@6
+// canonical-migration-consumer: threadline-inbound-canonical-store@7
 
 export interface ThreadlineReplyValidationSources {
   listenerManager?: Pick<ListenerSessionManager, 'readCanonicalInboxEntry'> | null;
   threadLog?: Pick<ThreadLog, 'has' | 'isPathConfined'> | null;
+}
+
+/**
+ * Local relay-agent delivery writes the thread log but skips the socket inbox.
+ * Compare local receipt times, never sender clocks. The log has append order
+ * even within one millisecond, so its last matching leg wins a tie.
+ */
+export function matchesWarmReply(
+  threadId: string, boundPeer: string | undefined, inReplyTo: unknown,
+  inbox: Pick<InboxEntry, 'id' | 'from' | 'timestamp'> | null | undefined,
+  log: Pick<ThreadLog, 'isPathConfined' | 'read'> | null | undefined,
+  resolveName: (name: string) => string | null,
+): boolean {
+  // Only an inbox entry activates the warm-reply rule. A display name or
+  // abbreviated address cannot identify the peer; the verified inbox row can.
+  if (!inbox) return true;
+  const peer = boundPeer || inbox.from;
+  const receivedAt = Date.parse(inbox.timestamp);
+  let current = inbox.from === peer ? inbox.id : null;
+  if (peer && log?.isPathConfined(threadId)) {
+    // Local deliveries can be stamped with a name. Resolve each distinct
+    // name once per request, including when the name matches the binding.
+    const names = new Map<string, string | null>();
+    let afterSeq = -1;
+    for (;;) {
+      const page = log.read(threadId, { afterSeq, limit: 1000 });
+      for (const entry of page.entries) {
+        if (entry.threadId !== threadId || entry.direction !== 'inbound' || entry.backfilled) continue;
+        if (inbox.from === peer && !(Date.parse(entry.at) >= receivedAt)) continue;
+        const stamp = entry.peerFingerprint;
+        if (!stamp) continue;
+        if (stamp !== peer) {
+          if (!names.has(stamp)) names.set(stamp, resolveName(stamp));
+          if (names.get(stamp) !== peer) continue;
+        }
+        current = entry.messageId;
+      }
+      if (!page.hasMore || !page.entries.length) break;
+      afterSeq = page.entries[page.entries.length - 1].seq;
+    }
+  }
+  return current !== null && inReplyTo === current;
 }
 
 /**
