@@ -27,3 +27,5 @@ The main-line test can now go to whichever machine is free first. This is a sett
 Nothing until you turn the setting on. With it on and two test machines, the main-line test starts sooner and changes waiting to be tested get the coordinator back more often. With one machine, or with the setting off, nothing changes.
 
 A coordinator can also wait up to five minutes for a screened group that is about to be ready. It only waits when the group and the next main check have time to finish within the usual health limits. Main repair, overdue baselines and deliberate reruns still take their usual turns. The switch is off by default and can be turned off while the server is running.
+
+A second machine can also help while changes wait in line, but this is off until you name it in the settings (`secondLaneMachineId`). It takes one change that touches different files than the change being tested and the next two in line. When it is done, its change waits and goes in only between two tests of the first machine, so the first machine never loses a test because of it. If you remove the name, everything works as before.

@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-25T13:08:15.212Z",
+  "slug": "group-second-lane",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 131,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 122,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "20556bf41657557b4404828ff6f4da9376181707a6a08a9723925486293ec5fd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each waiting green is offered once per gap through the existing merge hand-off and its limits; it returns to waiting only on a request of the merge watcher, whose rounds are already bounded. No new timer or loop."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Off by default, no stored state and no new route; it uses the existing rule, hand-off and limits; undone by removing the setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T13-07-54-667Z-group-second-lane-bef1cd20.json",
+      "hash": "f35589a34d8f072e1de3283ab408425959b8768b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-second-lane.md",
+      "hash": "0bbabff2b3e55d6827f77287b913fc8375c77899",
+      "stagedHash": "0bbabff2b3e55d6827f77287b913fc8375c77899"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 324
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1211
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "dbd0472546763e876749c30feaa17f0af7a55c1a",
+        "stagedBlob": "5e242e30fdc6c3503c5846600296bf4d94f79084"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 107,
+        "deleted": 5,
+        "baseBlob": "81a3d95818ad2cd217d63b56b251a6ed17a7e6dc",
+        "stagedBlob": "e01c69cc494033ea6af327f0651f3138d4d54b30"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8f8304a11e05eb519ceb1ba0a0a1fb42ff91f59b",
+        "stagedBlob": "3f908b38673fb62a7ba7c3bd4d15b4c517ecfba4"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "426225bc85817f7ee1dcd37a4b883f07e5a0b194",
+        "stagedBlob": "93d0f7e99fac40cb6a9857ea88d0968af22000b4"
+      }
+    ]
+  }
+}

@@ -976,10 +976,11 @@ export function wireLocalVerifyOperatorNotice(
  * up, holding the front of the merge line the whole time (2026-11-02).
  */
 export function hasPassingRecord(
-  svc: { getRecord(pr: number, head: string, base: string): { outcome?: string } | null | undefined },
+  svc: { getRecord(pr: number, head: string, base: string): { outcome?: string } | null | undefined;
+    landsOnlyByHandoff?(pr: number, head: string, base: string): boolean },
   pr: number, head: string, base: string,
 ): boolean {
-  return svc.getRecord(pr, head, base)?.outcome === 'success';
+  return !svc.landsOnlyByHandoff?.(pr, head, base) && svc.getRecord(pr, head, base)?.outcome === 'success';
 }
 
 // ── Borrowed helpers, run-machine side (docs/specs/local-verify-borrowed-unit-slices.md, F) ──

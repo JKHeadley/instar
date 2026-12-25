@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-second-lane",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T13:07:54.667Z",
+  "artifactPath": "upgrades/side-effects/group-second-lane.md",
+  "artifactSha256": "101938c19acc5709eacbf44951bb4d0f44f712558f83762d1f19928863923650",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Off by default, no stored state and no new route; it uses the existing rule, hand-off and limits; undone by removing the setting.",
+  "eli16Path": "upgrades/side-effects/second-lane.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-lane.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "20556bf41657557b4404828ff6f4da9376181707a6a08a9723925486293ec5fd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T13:07:55.092Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each waiting green is offered once per gap through the existing merge hand-off and its limits; it returns to waiting only on a request of the merge watcher, whose rounds are already bounded. No new timer or loop."
+  }
+}

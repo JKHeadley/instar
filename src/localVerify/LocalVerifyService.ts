@@ -45,7 +45,7 @@
  */
 
 import { parseShortRunSetting } from './shortRun.js';
-import { localMainDue, parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
+import { localMainDue, parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS, FIRST_LANE_GREEN_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import { rollingProof, rollingWindow, rollingDecision } from './orderedRolling.js';
 import { distinctWorkers, orderedWorkerReady } from './orderedDispatch.js';
@@ -5328,7 +5328,11 @@ export class LocalVerifyService {
         // The mark is read after the asynchronous PR/base lookup: an intervening unfront
         // withdraws the request, and a front placed during a hold survives until release.
         const frontOnNewBase = opts.operator && this.queueControlsOn() && this.operator.get(pr)?.front && existing.baseSha !== baseSha;
-        if (!frontOnNewBase && !(opts.staleRepair && existing.baseSha !== baseSha)) return this.recordedAnswer(pr, existing);
+        if (!frontOnNewBase && !(opts.staleRepair && existing.baseSha !== baseSha)) {
+          // After a restart, or a hand-off that ended without a landing: back to waiting for the gap.
+          if (this.landsOnlyByHandoff(pr, headSha, baseRefName)) { this.keepSecondLaneGreen(existing); this.pump(); }
+          return this.recordedAnswer(pr, existing);
+        }
       }
       if (existing.outcome === 'failure') {
         const tried = this.failureReruns.get(key) ?? new Set<string>();
@@ -7407,6 +7411,14 @@ export class LocalVerifyService {
       return remote.length === 1 && this.isTrainPair(entry,remote[0]) && !this.starting
         && (!this.inFlight || this.inFlight.entry.kind === 'main');
     if (!policy) return true;
+    if (policy.secondLaneMachineId) {
+      const machine = placement === 'local' ? this.cfg.machineId : peer;
+      if (this.secondLaneTakes(entry, machine)) return true;
+      // The preferred peer never waits for the second lane.
+      const runs = this.ordinaryRuns(entry.pr);
+      if (!entry.stack && machine === policy.preferredPeerMachineId && this.secondLane()
+        && runs.length === 1 && runs[0].machine === policy.secondLaneMachineId) return true;
+    }
     if (placement === 'peer') {
       if (remote.length === 1 && this.isTrainPair(entry, remote[0]) && !this.starting && (!this.inFlight || this.inFlight.entry.kind === 'main')) return true;
       if (remote.length || (this.starting && this.starting.kind !== 'main')) return false;
@@ -7419,6 +7431,93 @@ export class LocalVerifyService {
     const base = remote[0];
     return remote.length === 1 && base.remote?.state === 'accepted'
       && this.parallelStackMatches(entry, base, base.remote.attemptId);
+  }
+
+  // ---- second lane (docs/specs/local-verify-main-on-peer.md "Second lane"): off unless secondLaneMachineId is set ----
+
+  /** Finished greens of the second lane that wait for the gap between two runs of the first. In memory: requestOnce() finds them again. */
+  private readonly secondLaneGreens = new Map<number, LocalVerifyRecord>();
+  /** Until when a handed-over green still counts as on its way to main: 0 once it landed (a late answer too). */
+  private readonly landingUntil = new WeakMap<LocalVerifyRecord, number>();
+
+  private secondLane(): string | null {
+    return !this.pairs.active && this.mergeLineOn() ? this.readRoutineMainDispatch()?.secondLaneMachineId ?? null : null;
+  }
+
+  /** Every ordinary change now running, starting or being handed out, except `pr`. Machine null: not decided yet. */
+  private ordinaryRuns(pr: number): Array<{ entry: QueueEntry; machine: string | null }> {
+    const runs = this.queue.filter((e) => e.remote).map((entry) => ({ entry, machine: entry.remote!.machineId as string | null }));
+    if (this.inFlight) runs.push({ entry: this.inFlight.entry, machine: this.cfg.machineId });
+    if (this.starting) runs.push({ entry: this.starting, machine: this.cfg.machineId });
+    if (this.dispatching && !this.dispatching.remote) runs.push({ entry: this.dispatching, machine: null });
+    return runs.filter((r) => r.entry.kind !== 'main' && r.entry.pr !== pr);
+  }
+
+  /**
+   * Whether `machine` may run `entry` beside the preferred peer's one change. The entry must be apart from that
+   * change and from the next two waiting ones, which the preferred peer will land during this longer run; with
+   * fewer than two waiting it stays for the preferred peer. The file lists only choose: the landing asks again.
+   */
+  private secondLaneTakes(entry: QueueEntry, machine: string | undefined): boolean {
+    const second = this.secondLane();
+    if (!second || machine !== second || !this.mainIsHealthy() || this.secondLaneGreens.size || entry.kind === 'main' || entry.stack || entry.peerAttempt
+      || entry.resumeFirst || entry.baseRefName !== 'main') return false;
+    const runs = this.ordinaryRuns(entry.pr);
+    if (runs.length !== 1 || runs[0].entry.stack || runs[0].machine !== this.readRoutineMainDispatch()?.preferredPeerMachineId) return false;
+    const now = this.now();
+    const next = this.orderQueue([...this.queue], now).filter((e) => e !== entry && e.kind !== 'main' && !e.remote && !e.stack
+      && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr) && !this.markHolds(e)).slice(0, 2);
+    // GitHub's view lists at most 100 files: a list that long may be cut short.
+    const files = (e: QueueEntry) => (e.files && e.files.length < 100 ? e.files : null);
+    return next.length === 2 && [runs[0].entry, ...next].every((e) => landingLeavesRunAlone(files(entry), files(e)));
+  }
+
+  private mainIsHealthy(): boolean { return this.health.isHealthy() && this.health.snapshot().redHead === null; }
+
+  /** While main is red nothing waits here: a repair must land as it does without a second lane. */
+  private secondLaneGreen(record: LocalVerifyRecord): boolean {
+    if (!this.mainIsHealthy()) return false;
+    if (this.secondLaneGreens.get(record.pr) === record) return true; // it keeps waiting when the setting is removed
+    const second = this.secondLane();
+    return !!second && record.machineId === second && record.kind !== 'main' && record.outcome === 'success' && record.baseRefName === 'main';
+  }
+
+  /**
+   * A landing now could cost the first lane a run: an ordinary change runs, or one of its greens has not landed.
+   * Whatever became of that green's hand-off, the merge watcher may still land it without telling us.
+   */
+  private firstLaneBusy(pr: number): boolean {
+    const second = this.secondLane();
+    return this.ordinaryRuns(pr).length > 0 || [...this.index.values()].some((r) => r.pr !== pr && r.kind !== 'main'
+      && r.outcome === 'success' && r.baseRefName === 'main' && r.machineId !== second
+      && this.now() < (this.landingUntil.get(r) ?? Date.parse(r.finishedAt) + FIRST_LANE_GREEN_MS) && !this.retainedSuperseded(r));
+  }
+
+  /** The merge watcher's own round checks no base, so a second-lane green is no passing record there outside its own hand-off. */
+  landsOnlyByHandoff(pr: number, headSha: string, baseRefName: string): boolean {
+    const record = this.getRecord(pr, headSha, baseRefName);
+    return !!record && this.secondLaneGreen(record) && !(this.mergeHold?.pr === pr && this.mergeHold.headSha === headSha);
+  }
+
+  private keepSecondLaneGreen(record: LocalVerifyRecord): void {
+    if (this.secondLaneGreens.get(record.pr) === record) return;
+    this.secondLaneGreens.set(record.pr, record);
+    this.audit({ event: 'second-lane-green-waits', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha });
+  }
+
+  /** Exactly between two runs of the first lane. The hand-off's hold then keeps the next run behind this landing. */
+  private offerSecondLaneGreen(): void {
+    if (this.secondLaneGreens.size === 0 || this.stopped || this.restoring || this.cfg.peerOnly || this.blockedBy || this.verifierHold
+      || this.mergeHold || !this.mergeHandoff || this.repairingBase.size || !this.leaseState().holds
+      || !this.mainIsHealthy()) return;
+    for (const [pr, record] of this.secondLaneGreens) {
+      if (this.retainedSuperseded(record)) { this.secondLaneGreens.delete(pr); continue; }
+      if (this.operatorHeld(pr) || this.firstLaneBusy(pr)) continue;
+      this.secondLaneGreens.delete(pr);
+      this.audit({ event: 'second-lane-green-offered', pr, headSha: record.headSha, testedBase: record.baseSha });
+      this.offerMerge(record);
+      return;
+    }
   }
 
   private parallelStackMatches(entry: QueueEntry, base: QueueEntry, attempt: string): boolean {
@@ -7595,7 +7694,7 @@ export class LocalVerifyService {
               }
             }
             const reserved = this.reservedPeer(e, hold);
-            if (reserved && reserved !== peer.machineId) { reservedElsewhere = true; return false; }
+            if (reserved && reserved !== peer.machineId && !this.secondLaneTakes(e, peer.machineId)) { reservedElsewhere = true; return false; }
             const holds = held.has(e.pr) && confirmation(e, hold) ? new Set<number>() : held;
             if (!this.dispatchable(e, holds, peer.machineId) || !this.preferredPeerAllows(e, peer.machineId)) return false;
             if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
@@ -7746,7 +7845,7 @@ export class LocalVerifyService {
           held2.delete(entry.pr);
         }
         const reserved = this.reservedPeer(entry, hold2);
-        if (reserved && reserved !== peer.machineId) continue;
+        if (reserved && reserved !== peer.machineId && !this.secondLaneTakes(entry, peer.machineId)) continue;
         if (!this.queue.includes(entry) || !this.dispatchable(entry, held2, peer.machineId) || !this.preferredPeerAllows(entry, peer.machineId)
           || !lease2.holds || lease2.epoch !== lease.epoch) continue;
         // The scheduling holds again too: a merge hand-off (or anything else that holds the queue)
@@ -9765,6 +9864,7 @@ export class LocalVerifyService {
     this.persistQueue();
     this.scheduleReplayAdmission();
     this.reofferHealthDeclinedGreen();
+    this.offerSecondLaneGreen();
     for (const flight of this.flights()) {
       if (!flight.suiteSlotAcquired && this.seams.foreignSuiteHolders().some(h => h.pid === flight.pgid)) flight.suiteSlotAcquired = true;
     }
@@ -10212,7 +10312,7 @@ export class LocalVerifyService {
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching && !this.markHolds(e)
       && (e.kind === 'main' || !!e.stack || !this.stackDependencyBlocks(e.pr, e.headSha))
       && !this.retiringStack(e) && e !== this.trainPlanning && !this.deferToTrainPeer(e, now)
-      && !this.reservedPeer(e, hold)
+      && (!this.reservedPeer(e, hold) || this.secondLaneTakes(e, this.cfg.machineId))
       && this.parallelChangeAllowed(e, 'local')
       // Even during the health write, dispatch read or retry backoff, only the
       // failed head may run. Peer routing already requires healthy main.
@@ -10577,6 +10677,7 @@ export class LocalVerifyService {
       this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: 'stack-dependency-held' });
       return;
     }
+    if (this.secondLaneGreen(record) && (this.mergeHold || this.firstLaneBusy(record.pr))) { this.keepSecondLaneGreen(record); return; }
     const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
     const needsMainBaseProof = record.baseRefName === 'main';
@@ -12362,6 +12463,7 @@ export class LocalVerifyService {
     this.audit({ event: 'merge-handoff', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, baseIsCurrentMain, currentMainHead });
     let settled = false;
     const finish = (outcome: string, acted: boolean, detail?: string) => {
+      if (acted || !settled) this.landingUntil.set(record, acted ? 0 : this.now() + FIRST_LANE_GREEN_MS);
       if (settled) {
         // The watcher answered after the hold timed out (a long in-flight wait plus its own merge).
         // The hold is gone, but a landed merge still moves main: the next start re-reads its base.
