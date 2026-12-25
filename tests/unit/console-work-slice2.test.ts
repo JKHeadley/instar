@@ -119,6 +119,55 @@ describe('the pages', () => {
     }
   });
 
+  it('an opened card copies the link to itself after the page took it out of the address, and the copied link opens it again', async () => {
+    const other = card({ id: 'wc_fedcba9876543210', title: 'Another card' });
+    const board = { lanes: [{ lane: 'waiting-on-you', cards: [other, card()] }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: 2, policy: 'every-agent-card', pickups: null, behind: null, settings: null };
+    const reads = { '/work-board': ok(board), '/work/projects': ok({ projects: [] }) };
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const { closeSheet } = await import(path.join(CONSOLE, 'ui.js'));
+    const ctx = { get: vi.fn(async (p: string) => reads[p] || { ok: false, reason: 'no' }) };
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const main = document.createElement('main'); document.body.replaceChildren(main);
+    location.hash = '#/work/board?card=wc_0123456789abcdef';
+    await renderWork(main, ctx);
+    expect(location.hash).toBe('#/work/board');
+    const button = document.querySelector('.sheet [data-copy-link]');
+    expect(button?.textContent).toBe('Copy link');
+    button.click();
+    await tick();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toBe('http://localhost/dashboard/console/#/work/board?card=wc_0123456789abcdef');
+    const box = document.querySelector('.sheet .work-copy-link');
+    expect(box.querySelector('[role="status"]').textContent).toContain('Copied.');
+    expect(box.querySelector('input').hidden).toBe(true);
+    closeSheet();
+    location.hash = new URL(copied).hash;
+    await renderWork(main, ctx);
+    expect(document.querySelector('.sheet .wc-title').textContent).toBe('Rows: your answer');
+    closeSheet();
+  });
+
+  it('where the browser refuses to copy, the card shows its link to copy by hand and never says it was copied', async () => {
+    const { cardCopyLinkControl, cardWebLink } = await import(path.join(CONSOLE, 'work-app-link.js'));
+    const denied = { writeText: async () => { throw new Error('denied'); } };
+    for (const clipboard of [denied, undefined]) {
+      Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: clipboard });
+      const box = cardCopyLinkControl('wc_0123456789abcdef');
+      document.body.replaceChildren(box);
+      box.querySelector('button').click();
+      await tick();
+      const field = box.querySelector('input');
+      expect(field.hidden).toBe(false);
+      expect(field.value).toBe('http://localhost/dashboard/console/#/work/board?card=wc_0123456789abcdef');
+      expect(field.selectionEnd - field.selectionStart).toBe(field.value.length);
+      expect(box.querySelector('[role="status"]').textContent).toBe('Copying is blocked here. Select the link above and copy it by hand.');
+    }
+    expect(cardWebLink('../x', 'http://localhost')).toBeNull();
+    expect(cardWebLink('wc_0123456789abcdef', 'null')).toBeNull();
+  });
+
   it('the Needs-you strip shows the card link beside a linked row, and nothing beside an unlinked one', async () => {
     const { mountNeedsStrip } = await import(path.join(CONSOLE, 'needs-strip.js'));
     const host = document.createElement('section'); document.body.replaceChildren(host);

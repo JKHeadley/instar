@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-25T07:20:31.145Z",
+  "slug": "group-work-card-copy-link",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 39,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/work-app-link.js",
+      "dashboard/console/work.js",
+      "src/data/awareness/agent-work-cards.md"
+    ],
+    "addedLines": 35,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "50c2d43d9eeb0ff47db477dd078d07ffca89e3f75952d36b2c7d2c9cdea54ccd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "three dashboard files, one sentence for agents and two test cases; no server code"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One button on an existing dashboard page that only copies an address; no route, setting or stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T07-20-05-490Z-group-work-card-copy-link-0e0c1883.json",
+      "hash": "a110f433ba747116dafe339c3167431e5e2ec133",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-card-copy-link.md",
+      "hash": "5ef9f71633c8fae27aa6799f94114862724b31dc",
+      "stagedHash": "5ef9f71633c8fae27aa6799f94114862724b31dc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 225
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 198
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 149
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 489
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 590
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 514
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f645fe133e930ef2a36a9bea93ccbb7fa37feddc",
+        "stagedBlob": "6984cf54f3e604f3a055e1ed8ee9d1d2cde90dce"
+      },
+      {
+        "path": "dashboard/console/work-app-link.js",
+        "added": 27,
+        "deleted": 1,
+        "baseBlob": "4f37dcdf07f7995aa312b8fbaeb6f549567df79e",
+        "stagedBlob": "e3ea29247c8cbaa3f59fed20970f49256d03221f"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "637b79fba81d41d0eba154ea5541622de1182bbc",
+        "stagedBlob": "b11dc0ad93037dc0357ddea73fab085fd2afa570"
+      },
+      {
+        "path": "src/data/awareness/agent-work-cards.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ada671314ae52b10c891d4a8f62ee234be97c151",
+        "stagedBlob": "667cdbe25c2ccf0adf9e42a4cfaa244d9a4752b7"
+      }
+    ]
+  }
+}
