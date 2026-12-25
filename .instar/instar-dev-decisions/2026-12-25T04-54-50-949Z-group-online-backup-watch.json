@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-25T04:54:50.949Z",
+  "slug": "group-online-backup-watch",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 119,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/online-backup-watch.md",
+      "src/monitoring/OnlineBackupWatch.ts"
+    ],
+    "addedLines": 119,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7031e647e2d4a7802d4648de7e21ed7bcf9b209a4c97b1c96fca6819e02d3ce0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "one hourly timer; one remembered state binds it to one message for each stopped backup, and a case checks that further looks send nothing",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/online-backup-watch.test.ts#\"tells once after two looks, stays silent, and tells once when it works again\"",
+      "howCaught": "steady-state bound: one remembered state allows one message for each stopped backup, also across a restart; five more looks at a backup that is still down send nothing"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One hourly look and at most two messages for each stopped backup; it repairs and blocks nothing; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T04-54-24-251Z-group-online-backup-watch-a2b65b16.json",
+      "hash": "bff4fa25a3a0e9ea32c860c89e8ba61d507b7ff4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-online-backup-watch.md",
+      "hash": "9f0983ff60dbab9febb993983ec82411c0fa30b7",
+      "stagedHash": "9f0983ff60dbab9febb993983ec82411c0fa30b7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 346
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 208
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 159
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 92
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 52
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 262
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 193
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 263
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 71
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 247
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 67
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 535
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "8109d42374fdec84bf5827465e885ee687714c73",
+        "stagedBlob": "968517d5a1dc6fa17f458f357c81c4178bb1930f"
+      },
+      {
+        "path": "src/data/awareness/online-backup-watch.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5715fac95bf55e532841a83cf48022aff0b4cf99"
+      },
+      {
+        "path": "src/monitoring/OnlineBackupWatch.ts",
+        "added": 101,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "207a8ee9093cfe2ec7b73c31fb36978a6f261506"
+      }
+    ]
+  }
+}
