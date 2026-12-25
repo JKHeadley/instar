@@ -1205,9 +1205,13 @@ export class DegradationReporter {
         existing.push(event);
       }
 
-      // Keep only last 100 events
-      if (existing.length > 100) {
-        existing = existing.slice(-100);
+      // Keep 100 events. The oldest row of the feature with the most rows leaves first, so one
+      // repeating fault cannot push the others out. On a tie the oldest row leaves, as before.
+      while (existing.length > 100) {
+        const counts = new Map<string, number>();
+        for (const row of existing) counts.set(row.feature, (counts.get(row.feature) ?? 0) + 1);
+        const most = Math.max(...counts.values());
+        existing.splice(existing.findIndex(row => counts.get(row.feature) === most), 1);
       }
 
       fs.writeFileSync(filePath, JSON.stringify(existing, null, 2));

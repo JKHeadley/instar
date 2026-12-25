@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -22,8 +22,11 @@ function input() { return { kind: 'infra-gap' as const, severity: 'failure-callo
     instructions: ['Agent does approved work'], decisions: ['Approval ignored'], sourceRefs: ['message:2'], missing: [] } }; }
 
 describe('failure-callout journal continuity', () => {
+  // Legacy input deliberately omits even the monitoring block required by today's config type.
+  const missingConfig = {} as Parameters<typeof resolveFailureReplicationTransport>[0];
+
   it('enables only forensic transport by default and honors every explicit transport opt-out', () => {
-    expect(resolveFailureReplicationTransport({})).toEqual({ journalEnabled: true, replicationEnabled: true, failureOnly: true, failureEvidenceEnabled: true });
+    expect(resolveFailureReplicationTransport(missingConfig)).toEqual({ journalEnabled: true, replicationEnabled: true, failureOnly: true, failureEvidenceEnabled: true });
     expect(resolveFailureReplicationTransport({ multiMachine: { coherenceJournal: { enabled: false } } } as any)).toMatchObject({ journalEnabled: false, replicationEnabled: false });
     expect(resolveFailureReplicationTransport({ multiMachine: { coherenceJournal: { replication: { enabled: false } } } } as any)).toMatchObject({ journalEnabled: true, replicationEnabled: false });
     expect(resolveFailureReplicationTransport({ monitoring: { failureCallouts: { enabled: false } } } as any)).toMatchObject({ journalEnabled: false, replicationEnabled: false });
@@ -32,7 +35,7 @@ describe('failure-callout journal continuity', () => {
   });
 
   it('uses the same forensic-only filter at inbound and outbound seams, and applies no lifecycle streams implicitly', () => {
-    const mode = resolveFailureReplicationTransport({});
+    const mode = resolveFailureReplicationTransport(missingConfig);
     expect(isFailureReplicationKindAllowed(mode, 'topic-placement')).toBe(false);
     expect(isFailureReplicationKindAllowed(mode, FAILURE_CALLOUT_RECORD_KIND)).toBe(true);
     for (const optout of [
@@ -62,6 +65,52 @@ describe('failure-callout journal continuity', () => {
     const inbound = source.slice(source.indexOf("'journal-sync': (cmd"), source.indexOf("'ownership-nudge': (cmd"));
     expect(inbound).toContain('isFailureReplicationKindAllowed(failureReplicationTransport, c.request.kind)');
     expect(inbound).toContain('filterFailureReplicationBatch(failureReplicationTransport, c.batch');
+  });
+
+  it.each([0, 1, 12])('cleans each parent once per scan and preserves all bytes with %i episodes', count => {
+    const stateDir = tmp();
+    const ledger = new CorrectionLedger({ dbPath: path.join(stateDir, 'correction-ledger.db') });
+    const original = ledger.record(input())!;
+    ledger.close();
+    const episode = { ...original.failureCase!, history: undefined,
+      context: { ...input().failureContext, instructions: ['password=syntheticEpisodeSecret'] } };
+    const records = ['first', 'second', 'invalid'].map(id => ({
+      ...original, id, learning: 'password=syntheticParentSecret', version: id === 'invalid' ? 0 : count + 1,
+      failureCase: { ...original.failureCase!, history: Array(5).fill(episode) },
+    }));
+    const episodes = Array.from({ length: count }, (_, i) => ({
+      version: count - i, archivedAt: episode.updatedAt, episode,
+    }));
+    const expected = records.flatMap(record => [
+      ...failureSnapshotChunks(record), ...episodes.flatMap(e => failureSnapshotChunks(record, e)),
+    ]);
+    expect(expected).toHaveLength(2 * (count + 1));
+    const decoded = expected.map(c => Buffer.from(c.data.chunk, 'base64').toString()).join('');
+    expect(decoded).not.toContain('syntheticParentSecret');
+    expect(decoded).not.toContain('syntheticEpisodeSecret');
+    expect(decoded).toContain('REDACTED');
+
+    // Count real parent traversals, including rejected parents. Only the database inputs are fixtures.
+    const reads = records.map(() => 0);
+    const parents = records.map((record, i) => ({
+      ...record, get failureCase() { reads[i]++; return record.failureCase; },
+    }));
+    const own = vi.spyOn(CorrectionLedger.prototype, 'ownFailureSnapshots').mockReturnValue(parents);
+    const history = vi.spyOn(CorrectionLedger.prototype, 'listFailureEpisodes').mockReturnValue(episodes);
+    try {
+      const seam = buildReconcilerSeams({ stateDir, evolution: { listActions: () => [], listLearnings: () => [] } })
+        .find(s => s.store === FAILURE_CALLOUT_STORE_KEY)!;
+      const clock = { physical: 1, logical: 0, node: 'origin' };
+      const bytes = JSON.stringify(expected.map(c => buildFailureChunkData(c, clock, 'origin')));
+      for (const pass of [1, 2]) {
+        const rows = seam.snapshot().rows;
+        expect(JSON.stringify(rows.map(r => r.build(clock, 'origin', undefined)))).toBe(bytes);
+        expect(reads).toEqual([pass, pass, pass]);
+      }
+    } finally {
+      own.mockRestore();
+      history.mockRestore();
+    }
   });
 
   it('replicates real committed ledger writes and immutable episodes through journal apply and disk reader', async () => {

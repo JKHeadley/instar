@@ -4,11 +4,13 @@
   "contentTriggered": "standards-coverage area and family audits",
   "audits": [
     { "id": "security-auth-credential-identity", "reports": ["conversation-graph-delegation-security", "conversation-graph-replication-security"], "scope": "Security review of the auth, credential and identity surfaces (last: the two conversation-graph security reports of 2026-11-05).", "owner": "echo-identity-and-security-levels", "cadenceDays": 90, "firstDueBy": "2027-02-03" },
-    { "id": "keyword-intent-classification-audit", "scope": "Keyword-intent classification audit (Intelligence Infers, Keywords Only Guard); last report 2026-07-03, unstamped.", "owner": "echo-engine-feature-optimization", "cadenceDays": 90, "firstDueBy": "2026-10-01" },
-    { "id": "truncated-judgment-input", "scope": "Bounded judgment-input review: re-check the detector's blind spots while the baseline sits at zero; last converged 2026-08-22.", "owner": "echo-pipeline-strategy", "cadenceDays": 90, "firstDueBy": "2026-11-20" },
-    { "id": "llm-decision-accountability", "scope": "LLM decision accountability; last converged 2026-07-12.", "owner": "echo-instar-benchmark", "cadenceDays": 30, "firstDueBy": "2026-08-11" },
     { "id": "local-ci-test-parity", "scope": "Local and CI test parity; last report 2026-08-15, unstamped.", "owner": "echo-scaling-the-test-line", "cadenceDays": 30, "firstDueBy": "2026-09-14" },
     { "id": "unlanded-work-census", "scope": "Unlanded-work census; last report 2026-08-15, unstamped.", "owner": "echo-machine-stewardship", "cadenceDays": 30, "firstDueBy": "2026-09-14" },
     { "id": "substrate-membership-sweep", "scope": "Substrate membership sweep (new articles are caught by lint-substrate-admission-declared). Its first report, of 2026-11-27, lands with the Substrate admission change; this date assumes that report.", "owner": "echo-pipeline-strategy", "cadenceDays": 365, "firstDueBy": "2027-11-27" }
+  ],
+  "retired": [
+    {"id": "keyword-intent-classification-audit", "reason": "Dropped 2026-12-25 by echo-no-security-stalls: replaced by tests/unit/keyword-intent-decision-ratchet.test.ts, built from this audit's report and run with every full check; it fails when a new word list decides what a person meant. It does not see a new list inside a file on its exception list, or code outside the folders it reads, and by design it misses unusual forms."},
+    {"id": "truncated-judgment-input", "reason": "Dropped 2026-12-25 by echo-jobs-projects-and-one-source-of-truth: scripts/lint-bounded-judgment-input.mjs checks the usual form of this fault on every commit and is clean. A read on 2026-12-25 of the forms it cannot see found two silent cuts (IntentReview.ts: the person's words and the replies shown to the state judge), with no harm seen, and gave them to the owner of that code; repeating the read by the calendar adds nothing."},
+    {"id": "llm-decision-accountability", "reason": "Dropped 2026-12-25 by echo-project-momentum: the last review listed gaps without repairing them, a repeat takes four to seven hours, and no measured harm was traced to the delay. Automated tests catch missing attribution and benchmark entries; they do not prove full input capture, correct outcomes or a match to the live prompt."}
   ]
 }

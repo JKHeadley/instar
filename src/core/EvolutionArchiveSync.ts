@@ -51,6 +51,10 @@ export class EvolutionArchiveSync {
   async onPeerRecorded(peerId: string, url: string): Promise<void> {
     if (this.stopped || this.active.has(peerId)) return;
     const now = this.deps.now ?? Date.now;
+    // Only a matching note can rule out a visit. Older archives may hold the only
+    // note for this peer, and a changed URL re-arms even a parked peer.
+    const note = this.archive.readSyncPeers()?.[peerId];
+    if (note?.url === url && !evolutionArchiveSyncAttemptDue(note, now())) return;
     // A corrupt ledger must refuse ALL requests; never silently reset its bound.
     let peer: EvolutionArchiveSyncPeer;
     try { peer = this.peer(peerId, url); }
