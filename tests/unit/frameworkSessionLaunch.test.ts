@@ -20,6 +20,7 @@ import {
 } from '../../src/core/frameworkSessionLaunch.js';
 import { __resetCodexCapabilityCache } from '../../src/core/codexCapabilities.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 /** Fake `codex` binary whose --help text we control, so the capability probe is deterministic. */
 const _fakeCodexDirs: string[] = [];
@@ -28,7 +29,7 @@ function fakeCodexBinary(supportsHookTrustBypass: boolean): string {
   _fakeCodexDirs.push(dir);
   const bin = path.join(dir, 'codex');
   const flagLine = supportsHookTrustBypass ? '  --dangerously-bypass-hook-trust  bypass\n' : '';
-  fs.writeFileSync(bin, `#!/bin/bash\ncat <<'HELP'\nUsage: codex\n${flagLine}  -m, --model <M>\nHELP\n`, { mode: 0o755 });
+  writeStandInScript(bin, `#!/bin/bash\ncat <<'HELP'\nUsage: codex\n${flagLine}  -m, --model <M>\nHELP\n`);
   __resetCodexCapabilityCache();
   return bin;
 }

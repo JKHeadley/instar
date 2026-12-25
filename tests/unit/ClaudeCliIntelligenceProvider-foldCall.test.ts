@@ -21,6 +21,7 @@ import {
 } from '../../src/core/internalCallLogin.js';
 import type { SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const dirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -37,11 +38,11 @@ function fakeClaude(script: string): { bin: string; argvFile: string; envFile: s
   const bin = path.join(dir, 'claude');
   const argvFile = path.join(dir, 'argv');
   const envFile = path.join(dir, 'env');
-  fs.writeFileSync(bin, `#!/bin/sh
+  writeStandInScript(bin, `#!/bin/sh
 printf '%s\\n' "$@" > "${argvFile}"
 env > "${envFile}"
 ${script}
-`, { mode: 0o755 });
+`);
   return { bin, argvFile, envFile };
 }
 

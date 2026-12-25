@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { __resetCodexCapabilityCache, refreshCodexCliVersion } from '../../src/core/codexCapabilities.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const BASE = {
   agentId: 'echo',
@@ -214,7 +215,7 @@ describe('a codex proposal names a model this machine can run', () => {
   function fakeCodex(version: string): { bin: string; dir: string } {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proposal-codex-'));
     const bin = path.join(dir, 'codex');
-    fs.writeFileSync(bin, `#!/bin/sh\necho "${version}"\n`, { mode: 0o755 });
+    writeStandInScript(bin, `#!/bin/sh\necho "${version}"\n`);
     return { bin, dir };
   }
   it.each([

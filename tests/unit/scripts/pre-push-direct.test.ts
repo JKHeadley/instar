@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { waitDeadlineMs } from '../../helpers/loadScale.js';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 const MERGE_BASE = 'a'.repeat(40);
 const DISCOVERY = /^PRE_PUSH_SMOKE_DISCOVERY mode=(\S+) outcome=(\S+) elapsed_ms=\d+ changed=(\S+) files=(\S+) cases=(\S+)$/m;
@@ -75,19 +76,20 @@ beforeEach(() => {
   cwd = path.join(root, 'checkout');
   calls = path.join(root, 'npx-calls.jsonl');
   fs.mkdirSync(cwd);
-  fs.writeFileSync(path.join(root, 'npx'), `#!${process.execPath}\n${NPX}`, { mode: 0o755 });
+  fs.writeFileSync(path.join(root, 'npx.cjs'), NPX);
+  writeStandInScript(path.join(root, 'npx'), `#!/bin/sh\nexec '${process.execPath}' '${root}/npx.cjs' "$@"\n`);
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function changed(files: string[]) {
-  fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh
+  writeStandInScript(path.join(root, 'git'), `#!/bin/sh
 case "$1" in
   diff) printf '%s\\000' ${files.map(f => `'${f}'`).join(' ')} ;;
   merge-base) echo ${MERGE_BASE} ;;
   rev-parse) echo fixture-ref ;;
   *) ;;
 esac
-`, { mode: 0o755 });
+`);
 }
 
 function present(...files: string[]) {

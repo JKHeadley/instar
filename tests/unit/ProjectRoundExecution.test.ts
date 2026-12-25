@@ -36,6 +36,7 @@ import { ProjectRoundWorktrees } from '../../src/core/ProjectRoundWorktrees.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { waitFor } from '../helpers/setup.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 /**
  * These stubs return the SAME three-state verdict the real verifier returns, so
@@ -125,7 +126,7 @@ describe('ProjectRoundExecution.runRound', () => {
   it.each([false, true])('launches the selected Codex model and records the child exit and stderr (leased=%s)', async (leased) => {
     await newProject(tracker, 'p-profile', ['i1'], targetRepo);
     const binaryPath = path.join(targetRepo, 'codex-fixture');
-    fs.writeFileSync(binaryPath, [
+    writeStandInScript(binaryPath, [
       '#!/bin/sh',
       'if [ "$1" = "--version" ]; then echo "codex-cli 0.170.0"; exit 0; fi',
       'case "$*" in *INSTAR_STOP_CONDITION*) ;; *) exit 0 ;; esac',
@@ -134,7 +135,7 @@ describe('ProjectRoundExecution.runRound', () => {
       'printf "%s" "${OPENAI_API_KEY}${OPENAI_BASE_URL}${OPENAI_ORG_ID}${OPENAI_PROJECT_ID}${INSTAR_DISABLE_RULE1_OPENAI}" > auth.log',
       'echo "subscription unavailable" >&2',
       'exit 23',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n'));
 
     const manager = new SessionManager({
       tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
@@ -189,13 +190,13 @@ describe('ProjectRoundExecution.runRound', () => {
     const binaryPath = path.join(targetRepo, 'codex-fixture');
     const launchMarker = path.join(stateDir, 'codex-round-launched');
     const shellMarker = "'" + launchMarker.replaceAll("'", "'\"'\"'") + "'";
-    fs.writeFileSync(binaryPath, [
+    writeStandInScript(binaryPath, [
       '#!/bin/sh',
       'if [ "$1" = "--version" ]; then echo "codex-cli 0.170.0"; exit 0; fi',
       'if [ "$1" != "exec" ]; then exit 64; fi',
       `printf 'actual launch' > ${shellMarker}`,
       'exit 23',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n'));
     const manager = new SessionManager({
       tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
       maxSessions: 1, protectedSessions: [], completionPatterns: [],

@@ -28,6 +28,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 // Dummy canary: distinctive, never a real value.
 const CANARY = 'canary-token-XYZ';
@@ -147,7 +148,7 @@ function run(
   // answer: "200" for the health probe, "{}" for everything else.
   // A call folder is claimed with mkdir; only a collision (the folder exists) moves on, any other
   // failure is recorded and fails the run. "done" is written LAST: a folder without it is incomplete.
-  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash
+  writeStandInScript(path.join(bin, 'curl'), `#!/bin/bash
 i=0
 while :; do
   d='${log}'/call-$i
@@ -170,17 +171,17 @@ case "$url" in
 esac
 : > "$d/done" || bad done
 exit 0
-`, { mode: 0o755 });
+`);
   // tmux stand-in, ALWAYS present: a fixed session name for display-message (or, with noTmux, no
   // session: it fails), failure for anything else. Never the machine's real tmux server
   // (TMUX_TMPDIR below points at an empty folder as well).
-  fs.writeFileSync(path.join(bin, 'tmux'), opts.noTmux ? `#!/bin/bash
+  writeStandInScript(path.join(bin, 'tmux'), opts.noTmux ? `#!/bin/bash
 exit 1
 ` : `#!/bin/bash
 case "$1" in display-message) printf 'hooks-test\\n' ;; *) exit 1 ;; esac
-`, { mode: 0o755 });
+`);
   fs.mkdirSync(path.join(dir, 'tmux'));
-  if (opts.failingEnv) fs.writeFileSync(path.join(bin, 'env'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+  if (opts.failingEnv) writeStandInScript(path.join(bin, 'env'), '#!/bin/bash\nexit 1\n');
 
   const hookPath = path.join(dir, 'hook.sh');
   fs.writeFileSync(hookPath, typeof script === 'string' ? fs.readFileSync(script, 'utf8') : script(dir), { mode: 0o755 });

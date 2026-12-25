@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-known-programs-in-tests",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:46:33.080Z",
+  "artifactPath": "upgrades/side-effects/group-known-programs-in-tests.md",
+  "artifactSha256": "2cc38a42daf26bec6b0bdb9fd6222b57878ebec0fd7e97cd7bd451a3745e823b",
+  "coveredFiles": [
+    "tests/unit/ClaudeCliIntelligenceProvider-foldCall.test.ts",
+    "tests/unit/CodexCliIntelligenceProvider.test.ts",
+    "tests/unit/ProjectRoundExecution.test.ts",
+    "tests/unit/WorktreeManager-create-off-event-loop.test.ts",
+    "tests/unit/autonomous-stop-hook-codex-gate.test.ts",
+    "tests/unit/autonomous-stop-hook-idle-backoff.test.ts",
+    "tests/unit/browser-care-scripts.test.ts",
+    "tests/unit/codex-cli-provider-execjson.test.ts",
+    "tests/unit/convergence-check-url-tool-output-credit.test.ts",
+    "tests/unit/feedback-readiness-authority-proposal.test.ts",
+    "tests/unit/frameworkSessionLaunch.test.ts",
+    "tests/unit/hooks-no-secret-argv.test.ts",
+    "tests/unit/lifeline/lifeline-lock-identity.test.ts",
+    "tests/unit/normal-chrome-linux-wrapper.test.ts",
+    "tests/unit/release-commit-before-smoke.test.ts",
+    "tests/unit/scripts/pre-push-direct.test.ts",
+    "tests/unit/scripts/pre-push-not-verified.test.ts",
+    "tests/unit/supervisor-tmux-probe-unknown.test.ts",
+    "tests/unit/telegram-reply-advisory-script.test.ts",
+    "tests/unit/telegram-reply-port-resolution.test.ts",
+    "tests/unit/telegram-reply-suppressed-duplicate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only; the stand-ins keep their text and are started through an existing helper; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/known-programs-in-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-known-programs-in-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c701e441d8da7760717c926447e71e072979b2c34b7363c11c14e6c51d50a4bf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T08:46:33.959Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only test files change; no action is added."
+  }
+}

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ServerSupervisor, tmuxReportedSessionMissing } from '../../src/lifeline/ServerSupervisor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 describe('ServerSupervisor session probe', () => {
   let dir: string;
@@ -17,7 +18,7 @@ describe('ServerSupervisor session probe', () => {
 
   const tmuxThat = (body: string): string => {
     const file = path.join(dir, 'tmux-stand-in.sh');
-    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(file, `#!/bin/sh\n${body}\n`);
     return file;
   };
 
