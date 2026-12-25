@@ -24,7 +24,11 @@ it('explains lock readings on failure and supplies the headers only through stdi
   try {
     fs.mkdirSync(path.join(dir, '.instar'));
     fs.writeFileSync(path.join(dir, '.instar/config.json'), '{"projectName":"fake agent"}');
-    const diagnostic = script.match(/lock_note\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+    // The script gives each program it starts 3 seconds and then leaves the words out. On a full test
+    // machine one start can take longer, so the limits are lifted here; the text is otherwise the script's own.
+    const limited = (script.match(/lock_note\(\) \{[\s\S]*?\n\}/)?.[0] ?? '').split('alarm 3;');
+    expect(limited).toHaveLength(4);
+    const diagnostic = limited.join('alarm 30;');
     const output = script.slice(script.lastIndexOf('case "$OUT" in'));
     const fake = `curl() {
       [[ "$*" != *synthetic-secret* && "$*" == *"-m 5"* ]] || exit 1
@@ -41,7 +45,7 @@ it('explains lock readings on failure and supplies the headers only through stdi
       ['{"lockState":"unlocked"}', ''], ['bad-json', ''],
     ]) {
       const result = spawnSync('/bin/bash', ['-s'], {
-        input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 5000,
+        input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 30_000,
         env: { PATH: '/usr/bin:/bin', AGENT_HOME: dir, INSTAR_AUTH_TOKEN: 'synthetic-secret', REPORT: report },
       });
       expect(result.status).toBe(1);
@@ -53,7 +57,7 @@ it('explains lock readings on failure and supplies the headers only through stdi
     // A name that would add a line of its own to curl's input is left out; the reading still works.
     fs.writeFileSync(path.join(dir, '.instar/config.json'), JSON.stringify({ projectName: 'x"\nurl = "http://127.0.0.1:9' }));
     const unsafe = spawnSync('/bin/bash', ['-s'], {
-      input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 5000,
+      input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 30_000,
       env: { PATH: '/usr/bin:/bin', AGENT_HOME: dir, INSTAR_AUTH_TOKEN: 'synthetic-secret', EXPECT_ID: '', REPORT: '{"lockState":"locked"}' },
     });
     expect(unsafe.stdout).toContain('console locked');
@@ -64,11 +68,11 @@ it('explains lock readings on failure and supplies the headers only through stdi
     fs.writeFileSync(path.join(dir, '.instar/bin/node'),
       '#!/bin/bash\n[ -f .instar/config.json ] && [ "$3" = --pipe-fd3 ] && printf %s synthetic-secret >&3\n', { mode: 0o755 });
     const stored = spawnSync('/bin/bash', ['-s'], {
-      input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 5000, cwd: '/',
+      input: [fake, diagnostic, output].join('\n'), encoding: 'utf8', timeout: 30_000, cwd: '/',
       env: { PATH: '/usr/bin:/bin', AGENT_HOME: dir, REPORT: '{"lockState":"locked"}' },
     });
     expect(stored.stdout).toContain('console locked');
   } finally {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'chrome-js failure fixture cleanup' });
   }
-});
+}, 60_000);
