@@ -10,6 +10,7 @@ approved: true
 approved-by: "JKHeadley"
 approved-date: "2026-04-13"
 approval-note: "Approved in PR #40 review — JKHeadley said 'Happy to land this as-is' with two non-blocking suggestions (quarantine + marker), both addressed."
+parent-principle: "Self-Heal Before Notify — The Operator Hears Only When Self-Healing Fails"
 ---
 
 # SemanticMemory Corruption Detection and Auto-Recovery
@@ -24,14 +25,14 @@ Mirror TopicMemory's resilience pattern in SemanticMemory:
 
 1. Run `PRAGMA integrity_check` after opening the DB
 2. If corruption is detected, quarantine the corrupt DB (rename to `.corrupt.<timestamp>`) and write a JSON marker file for operator visibility
-3. Open a fresh DB and auto-rebuild from the JSONL append log
-4. Size-gate the rebuild: if JSONL exceeds `autoRebuildMaxBytes` (default 50 MB), skip synchronous rebuild and log a warning — operator rebuilds manually
+3. Open a fresh database. Read the JSONL journal in batches of 256 lines within one transaction. The event loop can run other work between batches. The caller waits for `open()` to finish before using the restored memory.
+4. The default `autoRebuildMaxBytes` is 200 MiB. A healthy store logs a warning once per instance when the journal reaches 80 percent of a positive limit. Recovery includes journals exactly at the limit. Above it, the replacement database starts empty and the journal remains available for manual recovery. Zero removes the size limit and the warning.
 
 ## Decision Points
 
-- **Quarantine over delete**: corrupt bytes survive for forensic analysis (WAL tear? disk full?). Rename-with-fallback-to-delete ensures startup never blocks on corruption recovery.
+- **Preserve the original.** Renaming the damaged database keeps it available for inspection. If the rename fails, recovery stops and leaves the original file in place.
 - **Marker files over event bus**: instar has no centralized event bus. Marker files (`.corrupt-recovery.<ts>.marker.json`) are scannable by monitoring without log tailing and survive process restarts.
-- **Synchronous rebuild with size gate**: async rebuild would leave memory empty during session-start hooks. Size gate (configurable `autoRebuildMaxBytes`) protects against blocking startup on very large graphs while keeping the common case (< 50 MB) fully automatic.
+- **Batched recovery.** The 200 MiB default bounds startup work. The warning at 80 percent gives the owner time to adjust the limit. One transaction keeps partial results private while the reader yields between batches. If the process stops during replay, SQLite rolls back all batches. A pending marker survives so the next `open()` retries from the beginning. The call waits until the transaction commits before exposing recovered data.
 - **Corruption detection only at open()**: mid-session disk errors surface through SQLite's own error handling on individual queries. Full integrity scans are expensive and belong in the startup path, not the hot path.
 
 ## Files Changed

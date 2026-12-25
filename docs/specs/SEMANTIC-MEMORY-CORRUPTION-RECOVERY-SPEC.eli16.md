@@ -16,11 +16,18 @@ Every time the agent opens that memory database, it runs two quick health checks
 2. A "probe read" — it actually reads a few rows out of each table, because the
    first check can miss certain kinds of damage deep inside the file.
 
-If either check finds real damage, the agent does the safe thing: it sets the
-damaged file aside (renamed, not deleted, so we can inspect it later), drops a small
-marker file so a human can see a recovery happened, and rebuilds a fresh database
-from the agent's plain-text memory log (which is the real source of truth). The
-agent keeps running the whole time — it never crashes on a bad file.
+If either check finds damage, the agent moves the damaged file aside and marks
+the recovery for inspection. If it cannot move the file, it leaves the original
+in place and stops recovery.
+
+The agent reads the memory log in groups of 256 lines. Other work can run between
+groups. The agent waits until it can save all the recovered memories together
+before making them available. If recovery stops halfway, the next start tries
+again from the beginning.
+
+The default limit is 200 MiB. The server warns in its log at 80 percent of the
+limit. If the log grows beyond the limit and the database is damaged, the new
+database starts empty. The log stays on disk for a manual restore.
 
 ## What's new in this change
 
