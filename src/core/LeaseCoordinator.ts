@@ -1500,6 +1500,11 @@ export class LeaseCoordinator {
     return this.bootClaimSafetySettings() !== null;
   }
 
+  /** Did this machine's own record, read at start, name it as the last holder? */
+  ledLastAtBoot(): boolean {
+    return this.bootOwnRecord.heldLast;
+  }
+
   /**
    * takeover-ready-pool R1 — is the boot hold still in force? False when the switch is off or
    * the hold has ended (it latches off for the life of the process). Evaluating it may end it.

@@ -47,6 +47,8 @@ import { REQUEST_POLL_MS as RESTART_REQUEST_POLL_MS, nextRequestPollMs } from '.
 // the planned-restart-lease-continuity controller in src/testing/selfActionRegistry.ts (declared in LeaseCoordinator.ts).
 /** planned-restart-keeps-lead §2 — initializeLease waits this long for the reclaim's verdict. */
 const RECLAIM_WAIT_MS = 120_000;
+/** Longest start-up wait for the boot hold's end on a machine that led last; silent peers settle it in about 60 s. */
+const BOOT_HOLD_WAIT_MS = 90_000;
 
 /** Observability shape for /health.multiMachine.syncStatus (spec §11). */
 export interface MultiMachineSyncStatus {
@@ -1674,6 +1676,14 @@ export class MultiMachineCoordinator extends EventEmitter {
         await this.leaseCoordinator.acquireIfEligible();
       } finally {
         this.leaseTicking = false;
+      }
+      // A machine that led last usually takes its own lead back when the hold ends. Coming up as a
+      // standby first means a second start of the whole server a minute later, so wait for it here.
+      // The pull loop's nudge does the claiming, under the same rules; this only waits.
+      const lc = this.leaseCoordinator;
+      const wait = !lc.holdsLease() && !!lc.ledLastAtBoot?.() && !!this.leasePullTimer && lc.bootHoldActive();
+      for (let left = wait ? BOOT_HOLD_WAIT_MS : 0; left > 0 && !lc.holdsLease() && (this.bootHoldNudgePending || this.leaseTicking); left -= 250) {
+        await new Promise((r) => setTimeout(r, 250));
       }
       this.reconcileRoleToLease('lease-init');
     } else {

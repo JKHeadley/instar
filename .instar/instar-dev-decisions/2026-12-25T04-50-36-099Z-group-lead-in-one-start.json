@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-25T04:50:36.099Z",
+  "slug": "group-lead-in-one-start",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/LeaseCoordinator.ts",
+      "src/core/MultiMachineCoordinator.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a82d24c4d850c7ea1df3fc2d443921e1150e20050cce0815c85419efddb23f2b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/e2e/boot-claim-safety-boot-path.test.ts",
+      "howCaught": "a start that ends before the lead is settled, or waits longer than 90 seconds, makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 12 lines: a start-up wait of at most 90 seconds on a machine that led last; no rule about who may lead is changed; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T04-50-10-010Z-group-lead-in-one-start-765dbf28.json",
+      "hash": "920981b91d5c3d7eb89f0a39fe61569b5896b2d5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lead-in-one-start.md",
+      "hash": "73c6516cd133fff043d70a7be6b1236d62c56112",
+      "stagedHash": "73c6516cd133fff043d70a7be6b1236d62c56112"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 215
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1050
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "010998abd4c8052fe5fb591cc244591bf3275864",
+        "stagedBlob": "cb90670a19679b7978f7659139d5b1730ee7e0b1"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "a823a9fe5a5a129c63a2deaea62593bbc7c8e2d9",
+        "stagedBlob": "67b2d9ecc1888beb8db92886822480fb7b911ebd"
+      }
+    ]
+  }
+}
