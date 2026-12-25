@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-25T08:24:28.978Z",
+  "slug": "group-work-link-damaged",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/data/awareness/agent-links.md"
+    ],
+    "addedLines": 10,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "061c5d46820aa0b589fcd4556cb8b58b6251b68bc8352c3b8af5f1181040c49b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "two dashboard files, one sentence for agents and test cases in two files; no server code"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A dashboard page adds one line of text for a damaged link; no route, setting or stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T08-24-03-259Z-group-work-link-damaged-25f3357e.json",
+      "hash": "8d60f8b77fc6a66cd5f9f7075b2a319ff4eb8d84",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-link-damaged.md",
+      "hash": "7b22f1902662720ea567424372b39e5a462fa08c",
+      "stagedHash": "7b22f1902662720ea567424372b39e5a462fa08c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 191
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 76
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 9
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 402
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 557
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 311
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "99865764e1bf40631855b758fb7f439117e5ecf1",
+        "stagedBlob": "38d604f2fb5cb910a63379b734301d6dc38dd976"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "637b79fba81d41d0eba154ea5541622de1182bbc",
+        "stagedBlob": "667264e34000bc809206dae5de10fd4cc5c82a7f"
+      },
+      {
+        "path": "src/data/awareness/agent-links.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "06551e9410f9f57564cf488d680f669c84bf3b2e",
+        "stagedBlob": "9bc974f001197f44f25d74392555dc087b692032"
+      }
+    ]
+  }
+}
