@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   readBoard, headline, cardActions, phoneOnlyLine, pinExplain, tapBody, tapCovers, cardRow, workBoardNeedRows, settingsPatch, donePaging, donePageFrom,
-  cardSourceLink, cardFromQuery, policyPinExplain, refusalWords, isOff, POLICIES, claimEvidence, capacityWords, behindLine, needRowTitle, NEED_ROW_TITLE_MAX,
+  cardSourceLink, damagedCardLink, cardFromQuery, policyPinExplain, refusalWords, isOff, POLICIES, claimEvidence, capacityWords, behindLine, needRowTitle, NEED_ROW_TITLE_MAX,
 } from '../../dashboard/console/work-model.js';
 import { NEED_SOURCES } from '../../dashboard/console/needs-model.js';
 import { NATIVE_PAGES, CONSOLE_ONLY_TABS, GROUPS, PHONE_PAGE_ALIASES, tabHref } from '../../dashboard/console/nav-model.js';
@@ -226,6 +226,14 @@ describe('Done paging and links', () => {
     expect(donePageFrom('donePage=-1')).toBe(0);
     expect(cardFromQuery('card=wc_0123456789abcdef')).toBe('wc_0123456789abcdef');
     expect(cardFromQuery('card=../x')).toBeNull();
+  });
+});
+
+describe('a damaged card link', () => {
+  it('is one card reference that is not whole; a whole one, none, or two different ones are not', () => {
+    const one = 'wc_0123456789abcdef';
+    for (const bad of ['wc_0123456789abcd', `${one}.`, `${one})`, one.toUpperCase(), '', '../x']) expect(damagedCardLink(`card=${encodeURIComponent(bad)}`), bad).toBe(true);
+    for (const fine of ['', 'donePage=1', `card=${one}`, `card=${one}&card=${one}`, `card=${one}&card=wc_fedcba9876543210`]) expect(damagedCardLink(fine), fine).toBe(false);
   });
 });
 

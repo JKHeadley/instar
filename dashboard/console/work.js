@@ -17,7 +17,7 @@ import {
   LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
-  cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf,
+  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
@@ -163,6 +163,8 @@ export async function renderWork(main, ctx) {
     // again on a later tap; the page's own refresh still never reopens a card the person closed.
     clearCardFromHash(visit);
   }
+  // Without this the plain board opens and nobody learns that the card they were sent was not opened.
+  if (damagedCardLink(query)) main.prepend(el('div', { role: 'alert' }, note('This card link is incomplete or damaged, so no card was opened. Look for the card on the board, or ask whoever sent the link for a new one.')));
 }
 
 function laneSection(lane, cards, refresh, { lead = false, count, folded = false, open = false } = {}) {

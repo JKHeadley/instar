@@ -478,6 +478,12 @@ export function donePaging(total, page) {
   };
 }
 
+/** True when a link names one card but the reference is not a whole one (cut off, or with a character too many). */
+export function damagedCardLink(query) {
+  const named = new Set(new URLSearchParams(String(query || '').replace(/^\?/, '')).getAll('card'));
+  return named.size === 1 && !/^wc_[0-9a-f]{16}$/.test([...named][0]);
+}
+
 // ── settings ──────────────────────────────────────────────────────────────
 export const POLICIES = [
   { id: 'every-agent-card', label: 'Wait for my OK on every card', words: 'The agent waits for your OK on every card it writes.' },

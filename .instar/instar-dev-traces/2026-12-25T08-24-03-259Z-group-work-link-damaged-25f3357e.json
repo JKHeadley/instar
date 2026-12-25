@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-work-link-damaged",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:24:03.259Z",
+  "artifactPath": "upgrades/side-effects/group-work-link-damaged.md",
+  "artifactSha256": "c4e77c79b8443619397d4db261a901ff60556cf05b30d3e1ec1c88998b700d9a",
+  "coveredFiles": [
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "src/data/awareness/agent-links.md",
+    "tests/unit/console-work-model.test.ts",
+    "tests/unit/console-work-slice2.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A dashboard page adds one line of text for a damaged link; no route, setting or stored data, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/work-link-damaged.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-link-damaged.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "061c5d46820aa0b589fcd4556cb8b58b6251b68bc8352c3b8af5f1181040c49b",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T08:24:03.588Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "two dashboard files, one sentence for agents and test cases in two files; no server code"
+  }
+}

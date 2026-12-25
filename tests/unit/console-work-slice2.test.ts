@@ -68,6 +68,26 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 describe('the pages', () => {
   beforeEach(() => installDom());
 
+  it('a cut-off card link says that no card was opened, once, and a whole link then opens its card', async () => {
+    const board = { lanes: [{ lane: 'waiting-on-you', cards: [card()] }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: 1, policy: 'every-agent-card', pickups: null, behind: null, settings: null };
+    const reads = { '/work-board': ok(board), '/work/projects': ok({ projects: [] }) };
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const { closeSheet } = await import(path.join(CONSOLE, 'ui.js'));
+    const ctx = { get: vi.fn(async (p: string) => reads[p] || { ok: false, reason: 'no' }) };
+    const main = document.createElement('main'); document.body.replaceChildren(main);
+    location.hash = '#/work/board?card=wc_0123456789abcd';
+    await renderWork(main, ctx);
+    await renderWork(main, ctx); // the page's own refresh
+    expect(document.querySelector('.sheet')).toBeNull();
+    expect([...main.querySelectorAll('[role="alert"]')].map((n) => n.textContent)).toEqual(['This card link is incomplete or damaged, so no card was opened. Look for the card on the board, or ask whoever sent the link for a new one.']);
+    expect(main.querySelector('[data-card="wc_0123456789abcdef"]')).toBeTruthy();
+    location.hash = '#/work/board?card=wc_0123456789abcdef';
+    await renderWork(main, ctx);
+    expect(document.querySelector('.sheet')).toBeTruthy();
+    expect(main.querySelector('[role="alert"]')).toBeNull();
+    closeSheet();
+  });
+
   it('a Chief of Staff card: tagged on its row; opened, it says who wrote it, why you, and nothing about its own key', async () => {
     const board = { lanes: [{ lane: 'waiting-on-you', cards: [card()] }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: 1, policy: 'every-agent-card', pickups: null, behind: null, settings: null };
     const reads = { '/work-board': ok(board), '/work/projects': ok({ projects: [] }) };
