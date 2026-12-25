@@ -103,10 +103,19 @@ describe('resolveStageBProductionActivation — fleet path is version-independen
     ...over,
   });
 
-  it('activates from the shipped evidence on a LATER release (the frozen-dark bug)', () => {
-    const status = resolveStageBProductionActivation(input() as never);
-    expect(status.reason).toBe('active');
-    expect(status.active).toBe(true);
+  it('no longer switches the reader on from the September 2026 evidence, which is withdrawn', () => {
+    // That trial never saw the record kinds Codex writes today: the reader gave up on nearly every
+    // message (Studio: 16,584 of 16,667 rows, 21 Nov to 5 Dec 2026) while the sender was told it arrived.
+    expect(resolveStageBProductionActivation(input() as never)).toMatchObject({ active: false, reason: 'evidence-withdrawn' });
+  });
+  it('still switches it on from evidence that is not withdrawn, on a LATER release (the frozen-dark bug)', () => {
+    // The override seam carries the same signed artifact past the bundled-only checks.
+    expect(resolveStageBProductionActivation(input({ shippedEvidence: shipped }) as never)).toMatchObject({ active: true, reason: 'active' });
+  });
+  it('keeps an explicit off and the development trial as they were', () => {
+    expect(resolveStageBProductionActivation(input({ config: { ledgerObserverEnabled: false } }) as never).reason).toBe('explicitly-disabled');
+    expect(resolveStageBProductionActivation(input({ config: { candidateCanaryEnabled: true }, developmentAgent: true }) as never))
+      .toMatchObject({ active: true, reason: 'candidate-canary' });
   });
   it('refuses shipped evidence the manifest does not vouch for', () => {
     const tampered = { ...shipped, artifact: { ...shipped.artifact, deliveryCount: 51 } };

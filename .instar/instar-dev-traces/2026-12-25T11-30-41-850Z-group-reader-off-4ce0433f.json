@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-reader-off",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T11:30:41.850Z",
+  "artifactPath": "upgrades/side-effects/group-reader-off.md",
+  "artifactSha256": "cc6e59fe394f9f2491287c6723b4256de8f5dff27a6efda1cddf00da9fbfb8bc",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/StageBActivationGate.ts",
+    "src/messaging/earlierSessionCloseout.ts",
+    "tests/unit/codex-reader-switch-off.test.ts",
+    "tests/unit/stage-b-evidence-code-binding.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One outdated trial result stops switching a program on, and messages left in its queue are closed and reported once; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/reader-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reader-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "728cf99204dec3a83c4b0a1e31f1842a3f027302bedc3fee4e1c18549b6b8a93",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T11:30:42.119Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; each queued message is closed once at a start of the server"
+  }
+}

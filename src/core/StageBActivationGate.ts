@@ -82,9 +82,28 @@ export type StageBInactiveReason =
   | 'unconfigured-dark' | 'explicitly-disabled' | 'not-pending-restart'
   | 'artifact-missing' | 'artifact-shape-invalid' | 'artifact-binding-mismatch'
   | 'artifact-signature-invalid' | 'canary-too-short' | 'delivery-threshold-not-met'
-  | 'required-case-missing' | 'canary-failures' | 'review-not-approved'
+  | 'required-case-missing' | 'canary-failures' | 'review-not-approved' | 'evidence-withdrawn'
   | 'startup-schema-failed' | 'startup-full-failed' | 'startup-lock-failed'
   | 'startup-old-callback-live' | 'startup-attempt-owner-failed';
+
+/**
+ * Signed evidence that no longer switches the reader on. The trial of 4 September 2026 (1.3.1220)
+ * is genuine, but it never saw the record kinds Codex writes today: the reader gave up on nearly
+ * every message while the sender was told it had arrived. A fresh trial has another digest, so
+ * nothing has to be taken off this list to switch the reader on again.
+ */
+const WITHDRAWN_EVIDENCE_DIGESTS: ReadonlySet<string> = new Set([
+  'a2db23a95530681953ffa3002ab14e349ebf53d19be2a54c1f4afacc3aead997',
+]);
+
+/**
+ * The reasons that mean "off on purpose". Every other one can be a damaged or half-installed
+ * package for a single start, after which the reader would serve its queue again. That includes
+ * 'not-pending-restart': an update writes it when the package's proof does not verify.
+ */
+export const SWITCHED_OFF_REASONS: ReadonlySet<string> = new Set<StageBInactiveReason>([
+  'explicitly-disabled', 'unconfigured-dark', 'evidence-withdrawn',
+]);
 
 export interface StageBActivationStatus {
   configured: boolean | null;
@@ -202,6 +221,9 @@ export function resolveStageBProductionActivation(input: StageBProductionActivat
   if (usingBundled && status.active
     && canonicalShippedArtifactDigest(shipped.artifact) !== STAGE_B_CERTIFIED_SET.artifactDigest) {
     return { ...status, active: false, reason: 'artifact-binding-mismatch' };
+  }
+  if (usingBundled && status.active && WITHDRAWN_EVIDENCE_DIGESTS.has(canonicalShippedArtifactDigest(shipped.artifact))) {
+    return { ...status, active: false, reason: 'evidence-withdrawn' };
   }
   return status;
 }

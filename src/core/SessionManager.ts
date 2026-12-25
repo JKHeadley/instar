@@ -214,14 +214,14 @@ import {
   loadOrCreateDeliveryHmacKey,
   type EncryptedDeliveryTransfer,
 } from './InboundDeliveryStore.js';
-import type { StageBActivationStatus } from './StageBActivationGate.js';
+import { SWITCHED_OFF_REASONS, type StageBActivationStatus } from './StageBActivationGate.js';
 import { CodexDeliveryObserver, type ComposerObservation } from './CodexDeliveryObserver.js';
 import { observeCodexComposerFrame, type CodexComposerFrame } from './CodexComposerAdapter.js';
 import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
 import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
 import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
-import { agentMessageIdIn } from '../messaging/earlierSessionCloseout.js';
+import { agentMessageIdIn, closeQueuedAtSwitchOff } from '../messaging/earlierSessionCloseout.js';
 import { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, codexNeverStartedDecision } from './codexNeverStartedPolicy.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
@@ -1635,6 +1635,8 @@ export class SessionManager extends EventEmitter {
   private inboundDeliveryHmacKey: string | null = null;
   private trackedPhysicalEffects: TrackedPhysicalEffectDispatcher | null = null;
   private codexDeliveryObserver: CodexDeliveryObserver | null = null;
+  /** Queued messages that ended untyped, known while the reader is off and its ledger is closed. */
+  private endedAtSwitchOff: ReadonlySet<string> = new Set();
   private stageBActivation: StageBActivationStatus;
   private readonly localMachineId: () => string;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
@@ -1866,6 +1868,9 @@ export class SessionManager extends EventEmitter {
         const compatibilityLedger = InboundDeliveryStore.open(stateBase);
         try {
           this.pendingInjects.projectLifecycleCompatibility(compatibilityLedger.compatibilityTombstones(), { strictFloor: true });
+          if (SWITCHED_OFF_REASONS.has(this.stageBActivation.reason)) {
+            this.endedAtSwitchOff = closeQueuedAtSwitchOff(stateBase, compatibilityLedger, loadOrCreateDeliveryHmacKey(stateBase));
+          }
         } finally {
           compatibilityLedger.close();
         }
@@ -9281,7 +9286,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /** The transport state of one delivery-ledger row, or null when there is no ledger or no row (CMT-2795 close replay). */
   inboundDeliveryTransportState(conversationId: string, deliveryId: string): string | null {
-    try { return this.inboundDeliveries?.get(conversationId, deliveryId)?.transportState ?? null; }
+    if (!this.inboundDeliveries) return this.endedAtSwitchOff.has(`${conversationId}\0${deliveryId}`) ? 'dispatch-failed' : null;
+    try { return this.inboundDeliveries.get(conversationId, deliveryId)?.transportState ?? null; }
     catch { return null; /* @silent-fallback-ok: unreadable reads as unknown, and unknown replays nothing */ }
   }
 
