@@ -311,6 +311,65 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(completed).toBe(1);
   });
 
+  it('monitorTick asks tmux once for all sessions and checks singly only those not shown alive', async () => {
+    const names = ['live-a', 'live-b', 'gone', 'pane-dead', 'bare-shell', 'other-window'];
+    for (const id of names) {
+      state.saveSession({
+        id, name: id, status: 'running', tmuxSession: id,
+        startedAt: new Date(Date.now() - 600_000).toISOString(), prompt: 'p',
+      } as Session);
+    }
+    const single: string[] = [];
+    let together = 0;
+    opHandlers = {
+      'list-panes': (args) => {
+        if (!args.includes('-a')) return { ok: '' };
+        together++;
+        return { ok: [
+          'live-a||110||claude||claude --resume x',
+          'live-b||110||zsh||/usr/local/bin/codex a || b',
+          'pane-dead||111||claude||claude',
+          'bare-shell||110||zsh||zsh',
+          'other-window||010||claude||claude',
+          'not-ours||110||zsh||zsh',
+        ].join('\n') };
+      },
+      'display-message': (args) => {
+        const name = args[2].slice(1, -1);
+        single.push(name);
+        if (name === 'gone') return { reject: absentErr() };
+        if (name === 'bare-shell') return { ok: 'zsh||zsh||0' };
+        return { ok: name === 'pane-dead' ? 'claude||claude||1||0' : 'claude||claude||0' };
+      },
+      'has-session': (args) => (args.includes('=gone') ? { reject: absentErr() } : { ok: '' }),
+      'capture-pane': () => ({ ok: 'working' }),
+    };
+    await maintenanceTicks.get(manager)!();
+
+    expect(together).toBe(1);
+    expect(single.sort()).toEqual(['bare-shell', 'gone', 'other-window', 'pane-dead']);
+    expect(names.filter((id) => state.getSession(id)!.status === 'running').sort())
+      .toEqual(['live-a', 'live-b', 'other-window']);
+  });
+
+  it('monitorTick checks every session singly when the shared question gets no answer', async () => {
+    for (const id of ['one', 'two']) {
+      state.saveSession({
+        id, name: id, status: 'running', tmuxSession: id,
+        startedAt: new Date(Date.now() - 600_000).toISOString(), prompt: 'p',
+      } as Session);
+    }
+    const single: string[] = [];
+    opHandlers = {
+      'list-panes': () => ({ reject: timeoutErr() }),
+      'display-message': (args) => { single.push(args[2]); return { ok: 'claude||claude||0' }; },
+      'capture-pane': () => ({ ok: 'working' }),
+    };
+    await maintenanceTicks.get(manager)!();
+    expect(single.sort()).toEqual(['=one:', '=two:']);
+    expect(state.getSession('one')!.status).toBe('running');
+  });
+
   it('monitorTick does NOT mark completed when isSessionAliveAsync is INDETERMINATE (slow tmux ≠ dead)', async () => {
     runningSession('keep-me', 'keep-me');
     // has-session times out → indeterminate → no reap; display-message never reached

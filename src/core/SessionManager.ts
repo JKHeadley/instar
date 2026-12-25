@@ -5058,6 +5058,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           if (!liveIds.has(id)) this.ageGateConfirmedWorkPastLimit.delete(id);
         }
       }
+      const shownAlive = await this.sessionsShownAlive(running);
       for (const session of running) {
         let ageMs: number | undefined;
         if (session.startedAt) ageMs = Date.now() - new Date(session.startedAt).getTime();
@@ -5083,7 +5084,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // visible in tmux yet when the monitor runs its first check.
         if (ageMs !== undefined && ageMs < 15_000) continue;
 
-        const alive = await this.isSessionAliveAsync(session.tmuxSession);
+        const alive = shownAlive.has(session.tmuxSession) || await this.isSessionAliveAsync(session.tmuxSession);
         // (A) tri-state: ONLY a definitive `false` (dead) marks the session
         // completed. `'indeterminate'` (slow/timed-out tmux) does NOT — it falls
         // through to be re-checked next tick rather than reaping a live session.
@@ -7951,6 +7952,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]);
     }
     return this.classifyPaneCommand(tmuxSession, fields.slice(0, 2).join('||'));
+  }
+
+  /**
+   * The running sessions ONE tmux call shows alive, so the monitor does not start a tmux
+   * program per session every five seconds. It only ever
+   * proves "alive": a session that is missing, dead or unreadable here gets its own check, and
+   * every "dead" verdict still comes from that check.
+   */
+  private async sessionsShownAlive(running: ReadonlyArray<{ tmuxSession: string }>): Promise<Set<string>> {
+    const shown = new Set<string>();
+    if (!this.tmuxAsyncEnabled || running.length < 2) return shown;
+    const wanted = new Set(running.map((s) => s.tmuxSession));
+    // 64 characters of the start command decide the same as all of it: it is only compared with bash, zsh and sh.
+    const panes = await this.tmuxExecCoalesced('list-panes-all', '*', ['list-panes', '-a', '-F',
+      '#{session_name}||#{window_active}#{pane_active}#{pane_dead}||#{pane_current_command}||#{=64:pane_start_command}']);
+    if (panes.state !== 'success') return shown;
+    for (const line of panes.stdout.split('\n')) {
+      const [name, flags, command, startCommand] = line.split('||');
+      if (flags !== '110' || !command || !wanted.has(name)) continue;
+      if (this.classifyPaneCommand(name, `${command}||${startCommand ?? ''}`)) shown.add(name);
+    }
+    return shown;
   }
 
   /** Keep only failed panes long enough for the monitor to read
