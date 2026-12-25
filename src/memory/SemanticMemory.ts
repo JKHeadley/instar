@@ -1105,6 +1105,11 @@ export class SemanticMemory {
     return id;
   }
 
+  /** Is there an entity with this id? Unlike `recall`, asking does not count as a use of it. */
+  has(id: string): boolean {
+    return this.ensureOpen().prepare('SELECT 1 FROM entities WHERE id = ?').get(id) !== undefined;
+  }
+
   /**
    * Retrieve an entity by ID, including its connections.
    * Updates lastAccessed on read.

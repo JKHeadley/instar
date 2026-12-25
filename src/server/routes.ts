@@ -9569,6 +9569,7 @@ export function createRoutes(ctx: RouteContext): Router {
   router.delete('/semantic/forget/:id', (req, res) => {
     if (!ctx.semanticMemory) { res.status(503).json({ error: 'Semantic memory not enabled' }); return; }
     try {
+      if (!ctx.semanticMemory.has(req.params.id)) { res.status(404).json({ error: 'Entity not found' }); return; }
       ctx.semanticMemory.forget(req.params.id, req.body?.reason);
       res.json({ deleted: true });
     } catch (err) {
@@ -9586,6 +9587,7 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(400).json({ error: `Invalid relation type: ${relation}` }); return;
     }
     try {
+      if (!ctx.semanticMemory.has(fromId) || !ctx.semanticMemory.has(toId)) { res.status(404).json({ error: 'Entity not found' }); return; }
       const edgeId = ctx.semanticMemory.connect(fromId, toId, relation, context, weight);
       res.json({ edgeId });
     } catch (err) {
@@ -9652,6 +9654,7 @@ export function createRoutes(ctx: RouteContext): Router {
   router.post('/semantic/verify/:id', (req, res) => {
     if (!ctx.semanticMemory) { res.status(503).json({ error: 'Semantic memory not enabled' }); return; }
     try {
+      if (!ctx.semanticMemory.has(req.params.id)) { res.status(404).json({ error: 'Entity not found' }); return; }
       ctx.semanticMemory.verify(req.params.id, req.body?.confidence);
       res.json({ verified: true });
     } catch (err) {
@@ -9666,6 +9669,7 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(400).json({ error: 'Missing required fields: oldId, newId' }); return;
     }
     try {
+      if (!ctx.semanticMemory.has(oldId) || !ctx.semanticMemory.has(newId)) { res.status(404).json({ error: 'Entity not found' }); return; }
       ctx.semanticMemory.supersede(oldId, newId, reason);
       res.json({ superseded: true });
     } catch (err) {

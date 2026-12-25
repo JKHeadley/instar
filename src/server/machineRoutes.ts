@@ -144,6 +144,8 @@ export interface MachineRouteContext {
    * lifecycle) ⇒ no ack is signed (the caller falls back to a 2xx, back-compat).
    */
   onLeaseReceived?: (lease: unknown, fromMachineId: string) => number | void;
+  /** The holder this machine recognizes itself, from verified leases; absent or null: none. */
+  currentLeaseHolder?: () => string | null;
   /**
    * Callback to serve this machine's current effective-view lease for an active
    * PULL (`POST /api/lease/pull`, Cross-Machine Coherence). Returns the signed
@@ -508,7 +510,9 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     ctx.peerEndpointRecorder?.record(auth.machineId, (req.body as { endpoints?: unknown }).endpoints);
     const observedEpoch = ctx.onLeaseReceived?.(lease, auth.machineId);
     // A pairing is made with one machine; the holder of the current lease passes it on to the others.
-    if (observedEpoch !== undefined && observedEpoch === (lease as { epoch?: unknown }).epoch) {
+    // The message alone is only a claim: the sender must be the holder this machine recognizes itself.
+    if (observedEpoch !== undefined && observedEpoch === (lease as { epoch?: unknown }).epoch
+      && ctx.currentLeaseHolder?.() === auth.machineId) {
       for (const { identity, endpoints } of ctx.identityManager.learnMachines((req.body as { machines?: unknown }).machines)) {
         ctx.peerEndpointRecorder?.record(identity.machineId, endpoints);
         ctx.securityLog.append({ event: 'machine_learned', machineId: identity.machineId, detail: `Learned from ${auth.machineId}` });
