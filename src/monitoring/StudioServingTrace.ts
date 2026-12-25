@@ -15,7 +15,6 @@ const directoryClass = {
   'tmux-foreground': 'none',
   'tmux-session-alive': 'none',
   'tmux-session-id': 'none',
-  'tmux-output-lines': 'none',
   'tmux-paste-open': 'none',
   'tmux-literal': 'none',
   'tmux-paste-close': 'none',

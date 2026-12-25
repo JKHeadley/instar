@@ -62,7 +62,6 @@ interface MockTmuxOps {
   isSessionAlive: ReturnType<typeof vi.fn>;
   hasActiveHumanInput: ReturnType<typeof vi.fn>;
   sendKeys: ReturnType<typeof vi.fn>;
-  getOutputLineCount: ReturnType<typeof vi.fn>;
 }
 
 function createMockTmuxOps(): MockTmuxOps {
@@ -71,7 +70,6 @@ function createMockTmuxOps(): MockTmuxOps {
     isSessionAlive: vi.fn().mockReturnValue(true),
     hasActiveHumanInput: vi.fn().mockReturnValue(false),
     sendKeys: vi.fn().mockReturnValue(true),
-    getOutputLineCount: vi.fn().mockReturnValue(100),
   };
 }
 
@@ -95,12 +93,10 @@ describe('MessageDelivery', () => {
     it('reports safe when shell is running and no human input', async () => {
       mockTmux.getForegroundProcess.mockReturnValue('bash');
       mockTmux.hasActiveHumanInput.mockReturnValue(false);
-      mockTmux.getOutputLineCount.mockReturnValue(100);
 
       const safety = await delivery.checkInjectionSafety('test-session');
       expect(safety.isSafeProcess).toBe(true);
       expect(safety.hasHumanInput).toBe(false);
-      expect(safety.contextBudgetExceeded).toBe(false);
     });
 
     it('flags unsafe when editor is running', async () => {

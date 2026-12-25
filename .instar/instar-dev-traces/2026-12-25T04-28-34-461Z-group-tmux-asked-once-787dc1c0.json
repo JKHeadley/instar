@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-tmux-asked-once",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:28:34.461Z",
+  "artifactPath": "upgrades/side-effects/group-tmux-asked-once.md",
+  "artifactSha256": "5378888e4829fb16333b96aff0e01fd50d57a2cebb9d456ce343891ec68f5453",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/StuckInputSentinel.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/messaging/types.ts",
+    "src/monitoring/StudioServingTrace.ts",
+    "tests/unit/StuckInputSentinel.test.ts",
+    "tests/unit/message-delivery-tmux-ops-wiring.test.ts",
+    "tests/unit/message-delivery.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts",
+    "tests/unit/terminal-control-bytes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two pairs of questions change places and one step without effect is removed; nothing is stored and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/tmux-asked-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-tmux-asked-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "429d515943bb87fb7abd08122487e3239790ac23c7fce62337a8eb95aa14c773",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:28:35.011Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; each existing round starts fewer programs."
+  }
+}

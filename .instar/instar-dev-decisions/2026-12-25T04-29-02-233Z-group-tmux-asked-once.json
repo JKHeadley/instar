@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-25T04:29:02.233Z",
+  "slug": "group-tmux-asked-once",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/StuckInputSentinel.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/messaging/types.ts",
+      "src/monitoring/StudioServingTrace.ts"
+    ],
+    "addedLines": 32,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "429d515943bb87fb7abd08122487e3239790ac23c7fce62337a8eb95aa14c773",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; each existing round starts fewer programs."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two pairs of questions change places and one step without effect is removed; nothing is stored and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T04-28-34-461Z-group-tmux-asked-once-787dc1c0.json",
+      "hash": "1006c579af26aec3fe8c31c697a2243c76584d4e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-tmux-asked-once.md",
+      "hash": "81a502d0d704df89e888cf5ded59eec687286c00",
+      "stagedHash": "81a502d0d704df89e888cf5ded59eec687286c00"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 34
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 129
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 21,
+        "deleted": 16,
+        "baseBlob": "dc8c719e15a05ccd69ff69c32070a55ad38f7afc",
+        "stagedBlob": "b3c720262401adfaf69374d7cc8035ceb3f1ac4e"
+      },
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "396ae66424433a4374fd88e8408babe81949d58b",
+        "stagedBlob": "89e23ea64a7e1b750023020928320eb2cbe3e45e"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 8,
+        "deleted": 20,
+        "baseBlob": "8061380088f4dc645f93aa18c2935e3f2dc0d004",
+        "stagedBlob": "f976e1c089c8bec52e06c79baa4ba58801002607"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 0,
+        "deleted": 8,
+        "baseBlob": "8e99b70bbb35459045edd48f30031c1350de5484",
+        "stagedBlob": "bbf559618f6594c79836340302e2af2efa891c69"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "5a7d66583387e299cb8e019f9c66019af1cbefc9",
+        "stagedBlob": "4f89db5dadc995bac211984d0c2d8c37b8af191a"
+      },
+      {
+        "path": "src/monitoring/StudioServingTrace.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "3f9c95bcf081c39a4764a6d6c5f643660b482c42",
+        "stagedBlob": "7b768d59850ce0e27d6d40cef8a20de1bc6607e9"
+      }
+    ]
+  }
+}

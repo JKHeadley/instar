@@ -132,13 +132,5 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
         ? sessionManager.runPaneWrite(tmuxSession, 'peer message', write)
         : write();
     },
-    getOutputLineCount(tmuxSession: string): number {
-      try {
-        const output = traceStudioSync('tmux-output-lines', () => exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
-          encoding: 'utf-8', timeout: 5000,
-        }));
-        return output.split('\n').length;
-      } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
-    },
   };
 }

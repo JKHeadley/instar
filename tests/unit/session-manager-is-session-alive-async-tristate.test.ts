@@ -189,6 +189,23 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(await probe(manager).isSessionAliveAsync('live')).toBe(true);
   });
 
+  it('asks tmux once when the pane answers, and a second time only when it does not', async () => {
+    let asked = 0;
+    let pane = 'claude||claude||0||||';
+    opHandlers = {
+      'has-session': () => { asked += 1; return { reject: absentErr() }; },
+      'display-message': () => ({ ok: pane }),
+    };
+    expect(manager.isSessionAlive('live')).toBe(true);
+    expect(await probe(manager).isSessionAliveAsync('live')).toBe(true);
+    expect(asked).toBe(0);
+
+    pane = '||||||||'; // what tmux 3.8 prints, with exit code 0, for a session that is gone
+    expect(manager.isSessionAlive('gone')).toBe(false);
+    expect(await probe(manager).isSessionAliveAsync('gone')).toBe(false);
+    expect(asked).toBe(2);
+  });
+
   it('returns true when the pane is a node process', async () => {
     opHandlers = {
       'has-session': () => ({ ok: '' }),
@@ -473,7 +490,7 @@ describe('monitorTick — a session that ended on its own leaves a reason and an
       'has-session': (args) => args.includes('=finished-worker')
         ? { reject: absentErr() }
         : { ok: '' },
-      'display-message': () => ({ ok: 'codex||codex||1||-1' }),
+      'display-message': (args) => ({ ok: args.includes('=finished-worker:') ? '||||||||' : 'codex||codex||1||-1' }),
       'capture-pane': () => ({ ok: '' }),
     };
     await maintenanceTicks.get(manager)!();
