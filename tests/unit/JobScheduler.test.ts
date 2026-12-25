@@ -942,6 +942,33 @@ describe('JobScheduler', () => {
       expect(project.state.getJobState('script-job')?.lastResult).toBe('success');
     });
 
+    it.each([
+      ['the port in the config', { port: 4777 }, '4777'],
+      ['the default port of the server when the config names none', {}, '4040'],
+    ])('gives a shell job %s', async (_name, agentConfig, expected) => {
+      const capturePath = path.join(project.stateDir, 'script-port.txt');
+      fs.writeFileSync(path.join(project.stateDir, 'config.json'), JSON.stringify(agentConfig));
+      jobsFile = scriptJobsFile(`printf '%s' "$INSTAR_PORT" > ${capturePath}`);
+      createScheduler();
+      scheduler.start();
+
+      await scheduler.triggerJob('script-job', 'test');
+      await waitFor(() => project.state.getJobState('script-job')?.lastResult === 'success');
+
+      expect(fs.readFileSync(capturePath, 'utf8')).toBe(expected);
+    });
+
+    it('gives a shipped script the default port only when the config was read', () => {
+      createScheduler();
+      const job = { slug: 'health-check' } as JobDefinition;
+      const configFile = path.join(project.stateDir, 'config.json');
+
+      fs.writeFileSync(configFile, '{}');
+      expect(scheduler.buildScriptEnv(job).INSTAR_PORT).toBe('4040');
+      fs.writeFileSync(configFile, 'not json');
+      expect(scheduler.buildScriptEnv(job).INSTAR_PORT).toBeUndefined();
+    });
+
     it('saves the job state before recording completion on script-job FAILURE', async () => {
       jobsFile = scriptJobsFile('exit 7');
       createScheduler();

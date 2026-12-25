@@ -277,6 +277,39 @@ describe('SessionActivitySentinel', () => {
   // ─── Digest Creation ──────────────────────────────────────────
 
   describe('digestActivity', () => {
+    it.each(['', ' Feedback ───'])('keeps submitted text and drops an open suggestion with title %s', async (title) => {
+      const session = makeSession();
+      const intelligence = createMockIntelligence();
+      const rule = '─'.repeat(40);
+      const pane = [
+        LONG_SESSION_OUTPUT, '❯ Show the pending request', '⏺ Listed one request.',
+        rule + title, '❯ Approve the sample request', '  and notify the team', rule, '  ? for shortcuts',
+      ].join('\n');
+      const sentinel = new SessionActivitySentinel({
+        stateDir: setup.stateDir, intelligence,
+        getActiveSessions: () => [session],
+        captureSessionOutput: () => pane,
+      });
+      await sentinel.digestActivity(session);
+      const input = intelligence._calls.map(call => call.prompt).join('\n');
+      expect(input).toContain('Show the pending request');
+      expect(input).toContain('Listed one request.');
+      expect(input).not.toContain('Approve the sample request');
+      expect(input).not.toContain('and notify the team');
+    });
+
+    it('keeps an echoed submission followed by an answer with no open input box', async () => {
+      const session = makeSession();
+      const intelligence = createMockIntelligence();
+      const sentinel = new SessionActivitySentinel({
+        stateDir: setup.stateDir, intelligence,
+        getActiveSessions: () => [session],
+        captureSessionOutput: () => LONG_SESSION_OUTPUT + '\n❯ Submit the sample form\n⏺ Submitted.',
+      });
+      await sentinel.digestActivity(session);
+      expect(intelligence._calls[0]?.prompt).toContain('Submit the sample form');
+    });
+
     it('uses LLM with fast model and low temperature', async () => {
       const session = makeSession();
       const intelligence = createMockIntelligence();

@@ -687,3 +687,22 @@ describe('SessionReaper — Build-Session Yield Safety (ACT-839): pre-kill dirty
     expect(h.terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: false, workEvidence: [] });
   });
 });
+
+describe('SessionReaper — the pass lets other work run', () => {
+  it('lets waiting work run between two sessions instead of reading all of them in one go', async () => {
+    const order: string[] = [];
+    const sessions = ['s1', 's2', 's3'].map((id) => mkSession({ id, tmuxSession: id }));
+    const h = harness({
+      sessions,
+      deps: {
+        captureOutput: (tmuxSession) => {
+          order.push(tmuxSession);
+          setImmediate(() => order.push(`work after ${tmuxSession}`));
+          return IDLE_FRAME;
+        },
+      },
+    });
+    await h.reaper.tick();
+    expect(order.slice(0, 5)).toEqual(['s1', 'work after s1', 's2', 'work after s2', 's3']);
+  });
+});
