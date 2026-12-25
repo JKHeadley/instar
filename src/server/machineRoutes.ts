@@ -513,7 +513,7 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     // The message alone is only a claim: the sender must be the holder this machine recognizes itself.
     if (observedEpoch !== undefined && observedEpoch === (lease as { epoch?: unknown }).epoch
       && ctx.currentLeaseHolder?.() === auth.machineId) {
-      for (const { identity, endpoints } of ctx.identityManager.learnMachines((req.body as { machines?: unknown }).machines)) {
+      for (const { identity, endpoints } of ctx.identityManager.learnMachines((req.body as { machines?: unknown }).machines, auth.machineId)) {
         ctx.peerEndpointRecorder?.record(identity.machineId, endpoints);
         ctx.securityLog.append({ event: 'machine_learned', machineId: identity.machineId, detail: `Learned from ${auth.machineId}` });
       }

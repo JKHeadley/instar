@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-machine-list-origin",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T03:56:59.110Z",
+  "artifactPath": "upgrades/side-effects/group-machine-list-origin.md",
+  "artifactSha256": "b5cc47b0fb7785a60e1f317970eb39f3f0b561335c381fb5fb59a85340627e7c",
+  "coveredFiles": [
+    "src/commands/machine.ts",
+    "src/core/MachineIdentity.ts",
+    "src/core/types.ts",
+    "src/server/machineRoutes.ts",
+    "tests/integration/mesh-endpoint-propagation.test.ts",
+    "tests/unit/machine-remove-names-learned.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional field in the machine registry and a few lines in the output of one command; it removes and blocks nothing; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/machine-list-origin.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-machine-list-origin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47ed854f83e11f99dc1711a7dc093208b37bc137e98de0058ef948a500595cc7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T03:56:59.456Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

@@ -2554,6 +2554,8 @@ export interface MachineRegistryEntry {
    * createForumTopic, so last-writer-wins can never merge two creations).
    */
   routingSpendAlertTopicId?: number;
+  /** The machine whose list this entry came from; absent when paired directly or added before this was kept. */
+  learnedFrom?: string;
   /** ISO timestamp of revocation (if revoked) */
   revokedAt?: string;
   /** Machine ID that revoked this one */

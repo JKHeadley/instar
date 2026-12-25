@@ -289,6 +289,12 @@ export async function removeMachine(nameOrId: string, options: RemoveMachineOpti
   console.log(pc.dim('Secrets should be rotated. The revoked machine can no longer authenticate to the mesh with its machine key.'));
   // a2a-single-agent-identity §1.4: true of the MACHINE key, false of the AGENT key — say so.
   console.log(pc.yellow(`${entry.name} is revoked for the mesh but still holds a copy of the agent identity and can sign as ${config.projectName} until the identity is rotated fleet-wide.`));
+  const learned = mgr.machinesLearnedFrom(machineId);
+  if (learned.length > 0) {
+    console.log(pc.yellow(`These machines are still active here. The registry lists "${entry.name}" as their source:`));
+    for (const machine of learned) console.log(`  ${machine.entry.name} (${machine.machineId}), since ${machine.entry.pairedAt}`);
+    console.log('Nothing was changed about them. Remove the ones you do not recognize with `instar machines remove <id>`.');
+  }
 }
 
 // ── instar whoami ────────────────────────────────────────────────

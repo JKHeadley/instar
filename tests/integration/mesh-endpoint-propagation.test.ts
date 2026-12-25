@@ -240,7 +240,7 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
       const third = entry('third', { recoveryPublicKey: 'cmVjb3Zlcnk=', recoveryEpoch: 1, recoveryAnchorProvenance: 'first-hand' });
       await send([{ identity: third, endpoints: [PEER_TS] }]);
       expect(identityManager.isMachineActive(third.machineId)).toBe(true);
-      expect(identityManager.loadRegistry().machines[third.machineId].role).toBe('standby');
+      expect(identityManager.loadRegistry().machines[third.machineId]).toMatchObject({ role: 'standby', learnedFrom: callerId });
       expect(identityManager.loadRemoteIdentity(third.machineId)).toMatchObject({
         signingPublicKey: third.signingPublicKey, encryptionPublicKey: 'enc-third', recoveryAnchorProvenance: 'replicated',
       });
