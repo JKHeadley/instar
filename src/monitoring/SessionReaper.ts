@@ -1861,6 +1861,10 @@ export class SessionReaper extends EventEmitter {
           reapedThisTick = outcome.reapedThisTick;
           if (outcome.terminated) continue; // session is gone — skip the idle pipeline
         }
+        // Reading one session makes several blocking tmux calls; for all sessions in a row they
+        // froze the server for over a second every two minutes. Let waiting work run before each
+        // one, never between a decision and its reap.
+        await new Promise<void>((resolve) => setImmediate(resolve));
         // CPU-progress probe for the active-process keep-tightening. Sampled here
         // (once per session per tick) so the cross-tick delta lives in one place;
         // undefined off-pressure / when the feature is off ⇒ evaluate() unchanged.

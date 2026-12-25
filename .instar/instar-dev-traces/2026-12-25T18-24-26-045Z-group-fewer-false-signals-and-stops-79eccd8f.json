@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-fewer-false-signals-and-stops",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T18:24:26.045Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-false-signals-and-stops.md",
+  "artifactSha256": "3d56500bfa224798d20a39ca059b82cfc8ab203dc66262e03f5eb9183039a39a",
+  "coveredFiles": [
+    "src/monitoring/SessionActivitySentinel.ts",
+    "src/monitoring/SessionReaper.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/tunnel/TunnelManager.ts",
+    "tests/unit/JobScheduler.test.ts",
+    "tests/unit/session-activity-sentinel.test.ts",
+    "tests/unit/session-reaper.test.ts",
+    "tests/unit/tunnel-manager-rewrite.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/fewer-false-signals-and-stops.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-false-signals-and-stops.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79a8d99ba29b17b7b5d7447d033d458f25ad4e7d13ee6d5abc2c4a753e111d7d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T18:24:26.517Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

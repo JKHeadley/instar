@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-25T18:24:45.966Z",
+  "slug": "group-fewer-false-signals-and-stops",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionActivitySentinel.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/tunnel/TunnelManager.ts"
+    ],
+    "addedLines": 33,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79a8d99ba29b17b7b5d7447d033d458f25ad4e7d13ee6d5abc2c4a753e111d7d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T18-24-26-045Z-group-fewer-false-signals-and-stops-79eccd8f.json",
+      "hash": "3c3cb58e7dc932a6947c4fc7f5970ec23a427675",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-false-signals-and-stops.md",
+      "hash": "6aa92164a307eca25e9ca376fba7238dde2a4811",
+      "stagedHash": "6aa92164a307eca25e9ca376fba7238dde2a4811"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 173
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionActivitySentinel.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "6758b17b8a74c626cb499626db0b22c97b4d5a9d",
+        "stagedBlob": "9257322fb743216a114fcaa037da960bafe0a508"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "53b61ba40b50e7b1e6777994950f16093ae53ea0",
+        "stagedBlob": "6666146d1f169233beb27a53054c65a1d0491153"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "fc7bfede59d1c6f2bfb597c82d71c8ff00bac6c2",
+        "stagedBlob": "b8334c05fec2d705ce55fe391714119cd7ca84b8"
+      },
+      {
+        "path": "src/tunnel/TunnelManager.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "dee9b1bb77aac10867ba3dd173c3d2a1f729a50d",
+        "stagedBlob": "0d1cd019bf8e5b6cd2fb0fa2fe125958eb71889c"
+      }
+    ]
+  }
+}

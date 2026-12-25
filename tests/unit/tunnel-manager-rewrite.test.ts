@@ -538,6 +538,34 @@ describe('TunnelManager (rewrite) — the owned connector exits on its own', () 
     }
   });
 
+  it('waits another 15 minutes after a failed slow probe, then recovers', async () => {
+    vi.useFakeTimers();
+    const quick = mockProvider({ name: 'cloudflare-quick', startResult: { error: 'rate-limited: 429' } });
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir, relaysEnabled: false },
+      { providers: [quick], fetch: vi.fn(async () => okResponse()), reachabilityRetryDelaysMs: [] },
+    );
+    mgr.on('error', () => {});
+    try {
+      await expect(mgr.start()).rejects.toThrow('rate-limited');
+      for (let n = 0; n < 10; n++) {
+        await vi.advanceTimersByTimeAsync(Math.min(5000 * 2 ** n, 300_000));
+      }
+      expect(quick.start).toHaveBeenCalledTimes(11);
+      await vi.advanceTimersByTimeAsync(900_000);
+      expect(quick.start).toHaveBeenCalledTimes(12);
+      vi.mocked(quick.start).mockResolvedValueOnce({ url: 'https://back.example', stop: async () => {} });
+      await vi.advanceTimersByTimeAsync(899_999);
+      expect(quick.start).toHaveBeenCalledTimes(12);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(quick.start).toHaveBeenCalledTimes(13);
+      expect(mgr.isRunning).toBe(true);
+    } finally {
+      await mgr.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps retrying on the slow cadence once a connector dying young has used up the backoff ladder', async () => {
     vi.useFakeTimers();
     try {

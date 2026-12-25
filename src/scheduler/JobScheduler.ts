@@ -2098,10 +2098,12 @@ export class JobScheduler {
     });
 
     const timeout = Math.max(1, job.expectedDurationMinutes ?? DEFAULT_EXPECTED_MINUTES) * 2 * 60_000;
+    const port = this.resolveAgentPort();
     const env = {
       ...process.env,
       ...(this.config.authToken ? { INSTAR_AUTH_TOKEN: this.config.authToken } : {}),
       ...(this.config.projectName ? { INSTAR_AGENT_ID: this.config.projectName } : {}),
+      ...(port === undefined ? {} : { INSTAR_PORT: String(port) }),
       // Structural message-kind stamping (outbound-jargon-filepath-gap §2.1):
       // script-mode jobs are 'automated' senders, but SENDER_CLASS=script —
       // a script cannot read or react to an advisory, so the preflight must
@@ -2660,7 +2662,9 @@ export class JobScheduler {
   private resolveAgentPort(): number | undefined {
     if (typeof this.config.port === 'number') return this.config.port;
     const cfg = this.readAgentConfig();
-    return typeof cfg?.port === 'number' ? cfg.port : undefined;
+    if (!cfg) return undefined;
+    // A config without a port means the server's own default (Config.loadConfig).
+    return typeof cfg.port === 'number' ? cfg.port : 4040;
   }
 
   /** The reduced environment allowlist (§5.1). Nothing else is inherited. */

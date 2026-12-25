@@ -131,6 +131,27 @@ export function resolveSentinelScanIntervalMs(
   return minutes * 60_000;
 }
 
+/** Plain tmux output loses dim styling. Neither a suggestion nor a draft
+ * in Claude's open input box is evidence of something the user submitted.
+ * Only remove the final framed prompt. Earlier turns also start with ❯. */
+function withoutOpenInput(output: string): string {
+  if (!output.includes('❯')) return output;
+  const lines = output.split('\n');
+  let lower = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^⏺/.test(lines[i])) break;
+    if (!/^─{3,}/.test(lines[i])) continue;
+    if (lower < 0) {
+      if (/^─{3,}\s*$/.test(lines[i])) lower = i;
+      continue;
+    }
+    if (!/^❯(?:\s|$)/.test(lines[i + 1])) break;
+    lines.splice(i, lower - i + 1);
+    return lines.join('\n');
+  }
+  return output;
+}
+
 /**
  * Fingerprint of a pane capture, used only to tell "the screen changed" from
  * "the screen is the same". Digit runs are masked so a ticking timer or
@@ -382,7 +403,7 @@ export class SessionActivitySentinel {
     // to answer a message starts just after that message.
     const startMs = Date.parse(session.startedAt);
     const units = this.partitioner.partition({
-      sessionOutput,
+      sessionOutput: withoutOpenInput(sessionOutput),
       telegramMessages,
       lastDigestedAt,
       messagesAfter: messageCursor,

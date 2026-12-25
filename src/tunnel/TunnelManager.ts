@@ -1077,7 +1077,8 @@ export class TunnelManager extends EventEmitter {
         // State moved beyond our reach; let the active path handle it.
         return;
       }
-      this._backoffAttempt = 0;
+      // Keep the slow cadence until a provider actually recovers. Resetting
+      // here would restart the rapid retries after every failed probe.
       this.driveTier1().then(
         () => { /* success — 'url' event already fired */ },
         () => { /* fail — driveTier1 already re-scheduled via this same path */ },
