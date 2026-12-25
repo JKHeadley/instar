@@ -83,10 +83,6 @@ The coverage inventory calls PascalCase source files "classes." Some entries bel
 
 ## Outbound messages
 
-### SendGateway
-
-[SendGateway](https://github.com/JKHeadley/instar/blob/main/src/core/SendGateway.ts) is the central review point for outbound messages. A message passes four stages: credential and personal-data detection (fail-closed), heuristic quality checks, grounding of URLs and names against the canonical registry, and optional LLM reviewers. Every outbound channel calls it before sending.
-
 ### OutboundDedupGate
 
 [OutboundDedupGate](https://github.com/JKHeadley/instar/blob/main/src/core/OutboundDedupGate.ts) catches an agent message that nearly repeats a recent message in the same conversation. This happens, for example, when a respawned session races a reply already in flight. It catches the repeat whatever caused it.

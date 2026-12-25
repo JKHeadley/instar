@@ -3,12 +3,10 @@
  *
  * Tests:
  *   1. AGENT.md template includes behavioral contract
- *   2. Surfacing templates (awareness, suggestion, prompt) — dark-pattern-free
- *   3. Compaction-recovery hook includes discovery state injection
- *   4. Autonomy profile controls discovery aggressiveness
- *   5. Evaluator respects passive (cautious) autonomy profile
- *   6. Self-knowledge tree has discovery node
- *   7. Surfacing message validation (dark pattern detection)
+ *   2. Compaction-recovery hook includes discovery state injection
+ *   3. Autonomy profile controls discovery aggressiveness
+ *   4. Evaluator respects passive (cautious) autonomy profile
+ *   5. Self-knowledge tree has discovery node
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -20,15 +18,6 @@ import { BUILTIN_FEATURES } from '../../src/core/FeatureDefinitions.js';
 import { DiscoveryEvaluator } from '../../src/core/DiscoveryEvaluator.js';
 import type { DiscoveryContext } from '../../src/core/DiscoveryEvaluator.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
-import {
-  awarenessMessage,
-  suggestionMessage,
-  promptMessage,
-  generateSurfacingMessage,
-  validateSurfacingMessage,
-  recommendedSurfaceLevel,
-} from '../../src/core/SurfacingTemplates.js';
-import type { SurfacingMessage } from '../../src/core/SurfacingTemplates.js';
 import { generateAgentMd } from '../../src/scaffold/templates.js';
 import { TreeGenerator } from '../../src/knowledge/TreeGenerator.js';
 import { AutonomyProfileManager, type DiscoveryAggressiveness } from '../../src/core/AutonomyProfileManager.js';
@@ -66,10 +55,6 @@ function makeContext(overrides?: Partial<DiscoveryContext>): DiscoveryContext {
     userId: 'default',
     ...overrides,
   };
-}
-
-function getTestFeature() {
-  return BUILTIN_FEATURES.find(f => f.id === 'publishing-telegraph')!;
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -158,180 +143,7 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
     });
   });
 
-  // ── 2. Surfacing Templates ────────────────────────────────────────
-
-  describe('Surfacing Templates', () => {
-    const feature = getTestFeature();
-
-    describe('Awareness level', () => {
-      it('generates low-pressure message', () => {
-        const msg = awarenessMessage(feature);
-        expect(msg.level).toBe('awareness');
-        expect(msg.featureId).toBe(feature.id);
-        expect(msg.message).toContain(feature.name);
-        expect(msg.message).toContain('opt-in');
-        expect(msg.message).toContain('No action needed');
-      });
-
-      it('does not disclose data implications', () => {
-        const msg = awarenessMessage(feature);
-        expect(msg.dataDisclosed).toBe(false);
-      });
-
-      it('does not mention reversibility', () => {
-        const msg = awarenessMessage(feature);
-        expect(msg.reversibilityMentioned).toBe(false);
-      });
-
-      it('passes dark pattern validation', () => {
-        const msg = awarenessMessage(feature);
-        const violations = validateSurfacingMessage(msg);
-        expect(violations).toHaveLength(0);
-      });
-    });
-
-    describe('Suggestion level', () => {
-      it('ties to observed context', () => {
-        const msg = suggestionMessage(feature, {
-          observedContext: 'you\'re sharing content that could be useful for others',
-        });
-        expect(msg.level).toBe('suggestion');
-        expect(msg.message).toContain('sharing content');
-        expect(msg.message).toContain(feature.name);
-        expect(msg.message).toContain('Happy to explain more');
-      });
-
-      it('uses generic context when none provided', () => {
-        const msg = suggestionMessage(feature, {});
-        expect(msg.message).toContain('what you\'re working on');
-      });
-
-      it('passes dark pattern validation', () => {
-        const msg = suggestionMessage(feature, { observedContext: 'test context' });
-        expect(validateSurfacingMessage(msg)).toHaveLength(0);
-      });
-    });
-
-    describe('Prompt level', () => {
-      it('includes data implications before benefits', () => {
-        const msg = promptMessage(feature, {
-          specificBenefit: 'publish your research as a web page',
-        });
-        expect(msg.level).toBe('prompt');
-        expect(msg.dataDisclosed).toBe(true);
-        expect(msg.reversibilityMentioned).toBe(true);
-        expect(msg.message).toContain(feature.name);
-        expect(msg.message).toContain('Let me know if');
-      });
-
-      it('includes reversibility note', () => {
-        const msg = promptMessage(feature, {});
-        expect(msg.message).toContain(feature.reversibilityNote);
-      });
-
-      it('passes dark pattern validation', () => {
-        const msg = promptMessage(feature, { specificBenefit: 'help you share' });
-        expect(validateSurfacingMessage(msg)).toHaveLength(0);
-      });
-    });
-
-    describe('generateSurfacingMessage dispatcher', () => {
-      it('dispatches to correct template based on level', () => {
-        const awareness = generateSurfacingMessage(feature, 'awareness');
-        expect(awareness.level).toBe('awareness');
-
-        const suggestion = generateSurfacingMessage(feature, 'suggestion', {
-          observedContext: 'test',
-        });
-        expect(suggestion.level).toBe('suggestion');
-
-        const prompt = generateSurfacingMessage(feature, 'prompt', {
-          specificBenefit: 'test benefit',
-        });
-        expect(prompt.level).toBe('prompt');
-      });
-    });
-
-    describe('Dark pattern detection', () => {
-      it('detects prescriptive language', () => {
-        const msg: SurfacingMessage = {
-          level: 'awareness',
-          message: 'You should enable this feature right now.',
-          featureId: 'test',
-          dataDisclosed: false,
-          reversibilityMentioned: false,
-        };
-        const violations = validateSurfacingMessage(msg);
-        expect(violations.some(v => v.includes('you should'))).toBe(true);
-      });
-
-      it('detects manufactured urgency', () => {
-        const msg: SurfacingMessage = {
-          level: 'awareness',
-          message: "Don't miss out on this feature!",
-          featureId: 'test',
-          dataDisclosed: false,
-          reversibilityMentioned: false,
-        };
-        expect(validateSurfacingMessage(msg).some(v => v.includes('miss'))).toBe(true);
-      });
-
-      it('detects anthropomorphic pressure', () => {
-        const msg: SurfacingMessage = {
-          level: 'awareness',
-          message: 'Want me to enable this for you?',
-          featureId: 'test',
-          dataDisclosed: false,
-          reversibilityMentioned: false,
-        };
-        expect(validateSurfacingMessage(msg).some(v => v.includes('want me to'))).toBe(true);
-      });
-
-      it('requires data disclosure for prompt level', () => {
-        const msg: SurfacingMessage = {
-          level: 'prompt',
-          message: 'Enable this feature. Let me know.',
-          featureId: 'test',
-          dataDisclosed: false,
-          reversibilityMentioned: false,
-        };
-        const violations = validateSurfacingMessage(msg);
-        expect(violations.some(v => v.includes('data implications'))).toBe(true);
-        expect(violations.some(v => v.includes('reversibility'))).toBe(true);
-      });
-
-      it('passes when prompt has data + reversibility', () => {
-        const msg: SurfacingMessage = {
-          level: 'prompt',
-          message: 'This sends data to Anthropic API. Reversible: disable anytime. Let me know if interested.',
-          featureId: 'test',
-          dataDisclosed: true,
-          reversibilityMentioned: true,
-        };
-        expect(validateSurfacingMessage(msg)).toHaveLength(0);
-      });
-    });
-
-    describe('recommendedSurfaceLevel', () => {
-      it('returns suggestion for informational tier', () => {
-        expect(recommendedSurfaceLevel('informational')).toBe('suggestion');
-      });
-
-      it('returns suggestion for local tier', () => {
-        expect(recommendedSurfaceLevel('local')).toBe('suggestion');
-      });
-
-      it('returns awareness for network tier', () => {
-        expect(recommendedSurfaceLevel('network')).toBe('awareness');
-      });
-
-      it('returns awareness for self-governing tier', () => {
-        expect(recommendedSurfaceLevel('self-governing')).toBe('awareness');
-      });
-    });
-  });
-
-  // ── 3. Compaction-Recovery Hook ───────────────────────────────────
+  // ── 2. Compaction-Recovery Hook ───────────────────────────────────
 
   describe('Compaction-Recovery Hook', () => {
     it('contains discovery state injection phase', () => {
@@ -374,7 +186,7 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
     });
   });
 
-  // ── 4. Autonomy Profile Discovery Aggressiveness ──────────────────
+  // ── 3. Autonomy Profile Discovery Aggressiveness ──────────────────
 
   describe('Autonomy Profile Discovery Control', () => {
     it('cautious profile has passive discovery', () => {
@@ -436,7 +248,7 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
     });
   });
 
-  // ── 5. Evaluator Respects Autonomy Profile ────────────────────────
+  // ── 4. Evaluator Respects Autonomy Profile ────────────────────────
 
   describe('Evaluator Autonomy Gating', () => {
     let intelligence: MockIntelligenceProvider;
@@ -497,7 +309,7 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
     });
   });
 
-  // ── 6. Self-Knowledge Tree Discovery Node ─────────────────────────
+  // ── 5. Self-Knowledge Tree Discovery Node ─────────────────────────
 
   describe('Self-Knowledge Tree', () => {
     it('generates a discovery node in capabilities layer', () => {
@@ -572,59 +384,6 @@ describe('E2E: Discovery Agent Integration (Phase 4)', () => {
       const capLayer = config2.layers.find(l => l.id === 'capabilities');
       const discoveryNode = capLayer!.children.find(n => n.id === 'capabilities.discovery');
       expect(discoveryNode).toBeDefined();
-    });
-  });
-
-  // ── 7. Template Design Principles ─────────────────────────────────
-
-  describe('Template Design Principles', () => {
-    it('all builtin features produce valid awareness messages', () => {
-      for (const def of BUILTIN_FEATURES) {
-        const msg = awarenessMessage(def);
-        const violations = validateSurfacingMessage(msg);
-        expect(violations).toHaveLength(0);
-      }
-    });
-
-    it('all builtin features produce valid suggestion messages', () => {
-      for (const def of BUILTIN_FEATURES) {
-        const msg = suggestionMessage(def, { observedContext: 'a pattern I noticed' });
-        const violations = validateSurfacingMessage(msg);
-        expect(violations).toHaveLength(0);
-      }
-    });
-
-    it('all builtin features produce valid prompt messages', () => {
-      for (const def of BUILTIN_FEATURES) {
-        const msg = promptMessage(def, { specificBenefit: 'help with your workflow' });
-        const violations = validateSurfacingMessage(msg);
-        expect(violations).toHaveLength(0);
-      }
-    });
-
-    it('awareness messages never ask questions', () => {
-      for (const def of BUILTIN_FEATURES) {
-        const msg = awarenessMessage(def);
-        // Should end with statement, not question
-        expect(msg.message).not.toMatch(/\?$/);
-      }
-    });
-
-    it('prompt messages always mention reversibility', () => {
-      for (const def of BUILTIN_FEATURES) {
-        const msg = promptMessage(def, {});
-        expect(msg.reversibilityMentioned).toBe(true);
-        expect(msg.message).toContain('Reversible:');
-      }
-    });
-
-    it('prompt messages present data before benefits', () => {
-      const def = getTestFeature();
-      const msg = promptMessage(def, { specificBenefit: 'share research publicly' });
-      // Data implications should come before the benefit
-      const dataIdx = msg.message.indexOf(def.name) + def.name.length;
-      const benefitIdx = msg.message.indexOf('share research publicly');
-      expect(dataIdx).toBeLessThan(benefitIdx);
     });
   });
 });

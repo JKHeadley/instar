@@ -215,6 +215,13 @@ describe('StandardsConformanceReviewer', () => {
     expect(findings![0].standard).toBe('Signal vs. Authority');
   });
 
+  it('calls a list with no readable entry unread, and an empty list clean', () => {
+    const read = (raw: string) => parseConformanceResponse(raw, FIXTURE_ARTICLES);
+    expect(read('[{"standard":"Made Up Standard","reason":"x"}]')).toBeNull();
+    expect(read('[{"rule":"Signal vs. Authority","why":"y"}]')).toBeNull();
+    expect(read('[]')).toEqual([]);
+  });
+
   it('requires independent contest of behavioral limits before the untrusted spec', () => {
     const prompt = buildConformancePrompt('libraryMax=40 — invariant (deterministic counts)', FIXTURE_ARTICLES);
     const instructions = prompt.slice(0, prompt.indexOf('The draft spec to review:'));

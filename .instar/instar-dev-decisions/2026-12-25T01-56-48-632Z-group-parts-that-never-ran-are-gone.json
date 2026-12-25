@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-25T01:56:48.632Z",
+  "slug": "group-parts-that-never-ran-are-gone",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/MigrationProvenance.ts touches migration"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 938,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/core/reviewers/standards-conformance.ts",
+      "src/core/ConvergenceChecker.ts",
+      "src/core/MigrationProvenance.ts",
+      "src/core/SendGateway.ts",
+      "src/core/SurfacingTemplates.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 934
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98ac0e7b016a866dd8c3d69fed11ec0232ddc0c67aaeffc890ba9edd812b09b4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "code that never ran is removed; no loop, timer or retry is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Files without a caller are removed and one line returns a result that already exists; no running path of the program changes, no new route or setting, and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-56-22-023Z-group-parts-that-never-ran-are-gone-c36fb426.json",
+      "hash": "53eb13f1ac6791050664b492a604e95af690ba0c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-parts-that-never-ran-are-gone.md",
+      "hash": "d7b305484de9edae79f88bfff44d6c3f4c7be42a",
+      "stagedHash": "d7b305484de9edae79f88bfff44d6c3f4c7be42a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 52
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1efc1536d869ee0b3d8d4905ea5b448b3bb8424d",
+        "stagedBlob": "d8149c09ea12af6c6491db741e9339320f0387a2"
+      },
+      {
+        "path": "src/core/ConvergenceChecker.ts",
+        "added": 0,
+        "deleted": 141,
+        "baseBlob": "b330d4d2d77743c4d60de393cd5605e731a61b8e",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/MigrationProvenance.ts",
+        "added": 0,
+        "deleted": 235,
+        "baseBlob": "f14bfea7e4b8f64efe827958fe6f1ec398ee30f3",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/SendGateway.ts",
+        "added": 0,
+        "deleted": 368,
+        "baseBlob": "153982b632a98a26b8cbac48f834cb602c06f582",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/SurfacingTemplates.ts",
+        "added": 0,
+        "deleted": 188,
+        "baseBlob": "b1d35fa1437838336af6a7660b390f353a410424",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/reviewers/standards-conformance.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "9251dd011a44ecf120e430302cbabe2eb7ec6772",
+        "stagedBlob": "41abae50c41210a3eae47fc162e6b2ea340ddfca"
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-parts-that-never-ran-are-gone",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:56:22.023Z",
+  "artifactPath": "upgrades/side-effects/group-parts-that-never-ran-are-gone.md",
+  "artifactSha256": "bebb4fe920c645efdd0a2361def88bbf237c29f769ea8249d4bd90a79137fc16",
+  "coveredFiles": [
+    "scripts/lint-standard-code-backreference.mjs",
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "site/src/content/docs/reference/session-monitoring-secrets-components.md",
+    "src/core/ConvergenceChecker.ts",
+    "src/core/MigrationProvenance.ts",
+    "src/core/SendGateway.ts",
+    "src/core/SurfacingTemplates.ts",
+    "src/core/reviewers/standards-conformance.ts",
+    "tests/e2e/discovery-agent-integration.test.ts",
+    "tests/e2e/phase4-dispatch-scope-provenance.test.ts",
+    "tests/integration/migration-provenance.test.ts",
+    "tests/unit/MigrationProvenance.test.ts",
+    "tests/unit/convergence-check-settling-word-boundary.test.ts",
+    "tests/unit/convergence-checker-commitment-boundary.test.ts",
+    "tests/unit/standards-conformance-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Files without a caller are removed and one line returns a result that already exists; no running path of the program changes, no new route or setting, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/parts-that-never-ran-are-gone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-parts-that-never-ran-are-gone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98ac0e7b016a866dd8c3d69fed11ec0232ddc0c67aaeffc890ba9edd812b09b4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:56:22.694Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "code that never ran is removed; no loop, timer or retry is added"
+  }
+}
