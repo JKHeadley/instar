@@ -9,6 +9,7 @@ import { DirectDesktopAccess } from '../../src/core/DirectDesktopAccess.js';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
 import { WindowsDesktopHost } from '../../src/core/WindowsDesktopHost.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { warmFixtureProgram } from '../helpers/warmFixtureProgram.js';
 
 const A = { id: '1', name: 'Built-in Retina Display', width: 3024, height: 1964, main: true };
@@ -40,7 +41,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost screens', () => {
     const cleanupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-desktop-displays-cleanup-'));
     try {
       for (const filename of made.splice(0)) {
-        for (const entry of [filename, filename + '.logs']) {
+        for (const entry of [filename, filename + '.body', filename + '.mjs', filename + '.logs']) {
           if (fs.existsSync(entry)) fs.renameSync(entry, path.join(cleanupDir, path.basename(entry)));
         }
       }
@@ -53,7 +54,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost screens', () => {
     fs.mkdirSync(`${filename}.logs`, { recursive: true });
     fs.mkdirSync(path.dirname(filename), { recursive: true });
     const logs = JSON.stringify(`${filename}.logs`);
-    const script = `#!${process.execPath}
+    const script = `
 import fs from 'node:fs';
 const logs=${logs},[cmd,arg]=process.argv.slice(2);
 if(cmd==='fixture-warm')process.exit(0);
@@ -73,7 +74,8 @@ if(cmd==='displays'){
 }else if(cmd==='cursor'){process.stdout.write('{"x":0.5,"y":0.5}')}
 else process.exit(64);
 `;
-    fs.writeFileSync(filename, script, { mode: 0o700 });
+    fs.writeFileSync(`${filename}.mjs`, script);
+    writeStandInScript(filename, `#!/bin/sh\nexec '${process.execPath}' '${filename}.mjs' "$@"\n`);
     made.push(filename);
     // Its first launch happens here, outside the timed calls; on 'fixture-warm' the stand-in exits before it logs.
     warmFixtureProgram(filename);

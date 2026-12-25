@@ -21,6 +21,7 @@ import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import {
   createWorktree,
   DEFAULT_INSTAR_REPO_URL_ALLOWLIST,
@@ -69,9 +70,8 @@ function makeFixture(): Fixture {
   fs.mkdirSync(path.join(bareRepo, '.husky'), { recursive: true });
   fs.writeFileSync(path.join(bareRepo, '.husky', 'pre-commit'), 'npm run lint\nnode scripts/instar-dev-precommit.js\n');
   fs.mkdirSync(path.join(bareRepo, '.husky', '_'), { recursive: true });
-  fs.writeFileSync(path.join(bareRepo, '.husky', '_', 'pre-commit'), '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n');
+  writeStandInScript(path.join(bareRepo, '.husky', '_', 'pre-commit'), '#!/bin/sh\n. "$(dirname "$0")/h"\n');
   fs.writeFileSync(path.join(bareRepo, '.husky', '_', 'h'), '#!/usr/bin/env sh\nexit 0\n');
-  fs.chmodSync(path.join(bareRepo, '.husky', '_', 'pre-commit'), 0o755);
   fs.chmodSync(path.join(bareRepo, '.husky', '_', 'h'), 0o755);
   execFileSync('git', ['-C', bareRepo, 'config', 'core.hooksPath', '.husky/_'], { stdio: 'pipe' });
   fs.mkdirSync(path.join(bareRepo, 'scripts'), { recursive: true });

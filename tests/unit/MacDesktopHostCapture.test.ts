@@ -1,4 +1,5 @@
 import { waitFor } from '../helpers/setup.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +22,7 @@ function cleanupScope(filename: string): { localVerifyScopeOk?: { verifyRoot: st
 function helper(reply: string): MacDesktopHost {
   const filename = path.resolve('dist/native', `instar-desktop-capture-test-${process.pid}-${helperSerial++}`);
   fs.mkdirSync(path.dirname(filename), { recursive: true });
-  const script = `#!${process.execPath}\nimport fs from 'node:fs';const reply = ${JSON.stringify(reply)};let count=0;if(process.argv[2]==='release'){let body='';process.stdin.on('data',chunk=>body+=chunk);process.stdin.on('end',()=>{if(reply==='release-fails')process.exit(69);const finish=()=>{if(reply.includes('record-release'))fs.writeFileSync(${JSON.stringify(filename + '.release')},body);if(reply!=='release-no-ack')process.stdout.write('{"ok":true}\\n');process.exit(0)};if(reply==='record-release-delayed')setTimeout(finish,150);else finish()});}else{\n` +
+  const script = `import fs from 'node:fs';const reply = ${JSON.stringify(reply)};let count=0;if(process.argv[2]==='release'){let body='';process.stdin.on('data',chunk=>body+=chunk);process.stdin.on('end',()=>{if(reply==='release-fails')process.exit(69);const finish=()=>{if(reply.includes('record-release'))fs.writeFileSync(${JSON.stringify(filename + '.release')},body);if(reply!=='release-no-ack')process.stdout.write('{"ok":true}\\n');process.exit(0)};if(reply==='record-release-delayed')setTimeout(finish,150);else finish()});}else{\n` +
     `process.stdin.on('data', command => { count++;\n` +
     `  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);\n` +
     `  if (reply === 'h264' && process.argv[2] === 'capture-stream-h264') {\n` +
@@ -45,7 +46,8 @@ function helper(reply: string): MacDesktopHost {
     `  if (reply === 'malformed-ack-late' && !fs.existsSync(${JSON.stringify(filename + '.fault')})) { fs.writeFileSync(${JSON.stringify(filename + '.fault')},'1'); setTimeout(()=>process.stdout.write('{"ok":false}\\n'),80); }\n` +
     `  else if (reply.startsWith('record-release') || reply === 'release-fails' || reply === 'release-no-ack' || reply === 'malformed-ack-late') process.stdout.write('{"ok":true}\\n');\n` +
     `});}\n`;
-  fs.writeFileSync(filename, script, { mode: 0o700 });
+  fs.writeFileSync(`${filename}.mjs`, script);
+  writeStandInScript(filename, `#!/bin/sh\nexec '${process.execPath}' '${filename}.mjs' "$@"\n`);
   helpers.push(filename);
   return new MacDesktopHost(filename);
 }
@@ -54,7 +56,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost persistent pipes'
   afterEach(() => {
     for (const filename of helpers.splice(0)) {
       const scope = cleanupScope(filename);
-      SafeFsExecutor.safeUnlinkSync(filename, { operation: 'tests/unit/MacDesktopHostCapture.test.ts:cleanup', ...scope });
+      for (const own of [filename, `${filename}.body`, `${filename}.mjs`]) SafeFsExecutor.safeUnlinkSync(own, { operation: 'tests/unit/MacDesktopHostCapture.test.ts:cleanup', ...scope });
       if (fs.existsSync(filename + '.release')) SafeFsExecutor.safeUnlinkSync(filename + '.release', {
         operation: 'tests/unit/MacDesktopHostCapture.test.ts:cleanup-release', ...scope,
       });

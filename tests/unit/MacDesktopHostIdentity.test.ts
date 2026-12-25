@@ -5,6 +5,7 @@ import path from 'node:path';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
 import type { DesktopHelperRetention } from '../../src/core/DesktopHelperRetention.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { warmFixtureProgram } from '../helpers/warmFixtureProgram.js';
 
 // Helpers sit beside the real binary so the production path and trust check run.
@@ -15,7 +16,7 @@ function helper(inherited: Grants, own: Grants | 'fails'): { host: MacDesktopHos
   const filename = path.resolve('dist/native', `instar-desktop-identity-test-${process.pid}-${serial++}`);
   const log = `${filename}.log`;
   fs.mkdirSync(path.dirname(filename), { recursive: true });
-  const script = `#!${process.execPath}
+  const script = `
 import fs from 'node:fs';
 const own = process.env.INSTAR_DESKTOP_OWN_IDENTITY === '1';
 const verb = process.argv[2];
@@ -38,8 +39,9 @@ if (verb === 'probe') {
   });
 }
 `;
-  fs.writeFileSync(filename, script, { mode: 0o700 });
-  files.push(filename, log);
+  fs.writeFileSync(`${filename}.mjs`, script);
+  writeStandInScript(filename, `#!/bin/sh\nexec '${process.execPath}' '${filename}.mjs' "$@"\n`);
+  files.push(filename, `${filename}.body`, `${filename}.mjs`, log);
   // Its first launch happens here, outside the timed calls; on 'fixture-warm' the stand-in exits before it logs.
   warmFixtureProgram(filename);
   return {
