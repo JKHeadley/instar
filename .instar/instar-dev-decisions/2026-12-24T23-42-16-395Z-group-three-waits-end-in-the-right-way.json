@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-24T23:42:16.395Z",
+  "slug": "group-three-waits-end-in-the-right-way",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeFsExecutor.ts matches SafeFsExecutor (destructive-fs funnel)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 54,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/EvolutionArchive.ts",
+      "src/core/EvolutionArchiveSync.ts",
+      "src/core/PhysicalEffectLock.ts",
+      "src/core/SafeFsExecutor.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f95b84e56c091188cfa50c8db9782eae5a0382bc672b79774d71dcc217df7d9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "the repeats stay inside one call and keep the limit of ten; one bounded wait of two seconds for a process that was just killed; no new controller, timer or job",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/SafeFsExecutor.test.ts",
+      "howCaught": "the test makes every removal fail and expects exactly ten calls and then the error; EACCES is reported after one call"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small waits in shared functions end correctly; no new route, setting or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-41-50-329Z-group-three-waits-end-in-the-right-way-78737f17.json",
+      "hash": "cf5cbf64943d7bd15e5add32dc80c1354f754c7e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-waits-end-in-the-right-way.md",
+      "hash": "ec4e5fde2a9c4e2ce2e8db7b75c369ef5202a9aa",
+      "stagedHash": "ec4e5fde2a9c4e2ce2e8db7b75c369ef5202a9aa"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 35
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 56
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/EvolutionArchive.ts",
+        "added": 12,
+        "deleted": 8,
+        "baseBlob": "354e6ac077a11c3c15dc660cccaf60e0e43f5709",
+        "stagedBlob": "f5514e7778be002823647837ee61d7394598cd34"
+      },
+      {
+        "path": "src/core/EvolutionArchiveSync.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d2d327c77adb48d662d1e8fb125df55062b35877",
+        "stagedBlob": "090016ab71b57113c2e6a4ca21c6929df34043b7"
+      },
+      {
+        "path": "src/core/PhysicalEffectLock.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "eb81e410eacecc0564f79f33ca05890d93d93199",
+        "stagedBlob": "4c65237b47d8f5c484f417008270df7be7285cd0"
+      },
+      {
+        "path": "src/core/SafeFsExecutor.ts",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "4fb1d858f00f84e7839b6ef8b2d241f4cb09aa11",
+        "stagedBlob": "521ae0e1337e69efa724ddefd8e893c3aa44c969"
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-three-waits-end-in-the-right-way",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:41:50.329Z",
+  "artifactPath": "upgrades/side-effects/group-three-waits-end-in-the-right-way.md",
+  "artifactSha256": "c3e63865f2cc1031efd75550680767bc882a748ed51924a181895fa0fc2bf17b",
+  "coveredFiles": [
+    "src/core/EvolutionArchive.ts",
+    "src/core/EvolutionArchiveSync.ts",
+    "src/core/PhysicalEffectLock.ts",
+    "src/core/SafeFsExecutor.ts",
+    "tests/unit/PhysicalEffectLock.test.ts",
+    "tests/unit/SafeFsExecutor.test.ts",
+    "tests/unit/evolution-archive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small waits in shared functions end correctly; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/three-waits-end-in-the-right-way.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-waits-end-in-the-right-way.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f95b84e56c091188cfa50c8db9782eae5a0382bc672b79774d71dcc217df7d9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:41:50.721Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "the repeats stay inside one call and keep the limit of ten; one bounded wait of two seconds for a process that was just killed; no new controller, timer or job",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/SafeFsExecutor.test.ts",
+      "howCaught": "the test makes every removal fail and expects exactly ten calls and then the error; EACCES is reported after one call"
+    }
+  }
+}

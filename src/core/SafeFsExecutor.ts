@@ -424,6 +424,26 @@ export class SafeFsExecutor {
     return rmOpts;
   }
 
+  /**
+   * On Node 22 fs.rmSync lists a folder once and then repeats only the last rmdir. A file added after
+   * that listing makes every repeat fail (ENOTEMPTY after 5.5 s; 13 test runs, 6 to 24 Dec 2026).
+   * So each repeat is a new fs.rmSync, which lists again. Number of repeats and waits are those of
+   * withRmRetryDefaults. fs.promises.rm and Node 24 list again by themselves.
+   */
+  private static rmSyncListingAgain(target: string, rmOpts: fs.RmOptions): void {
+    const opts = SafeFsExecutor.withRmRetryDefaults(rmOpts);
+    if (opts === rmOpts) return fs.rmSync(target, opts); // the caller's own choice, or no recursive force delete
+    const { maxRetries = 0, retryDelay = 0 } = opts;
+    for (let pass = 1; ; pass++) {
+      try {
+        return fs.rmSync(target, { ...opts, maxRetries: 1, retryDelay: retryDelay * pass });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code ?? '';
+        if (pass >= maxRetries || !['ENOTEMPTY', 'EBUSY', 'EPERM', 'EMFILE', 'ENFILE'].includes(code)) throw err;
+      }
+    }
+  }
+
   /** Async fs.promises.rm wrapper. */
   static async safeRm(target: string, opts: SafeRmOptions): Promise<void> {
     const { operation, localVerifyScopeOk, nukeAgentHomeScope, worktreeTrashScope, ...rmOpts } = opts;
@@ -596,7 +616,7 @@ export class SafeFsExecutor {
       localVerifyScopeOk, nukeAgentHomeScope, worktreeTrash: trashOf(worktreeTrashScope), recursive: rmOpts.recursive, force: rmOpts.force,
     });
     try {
-      fs.rmSync(target, SafeFsExecutor.withRmRetryDefaults(rmOpts));
+      SafeFsExecutor.rmSyncListingAgain(target, rmOpts);
       audit('safeRmSync', operation, canonical, 'allowed');
     } catch (err) {
       audit('safeRmSync', operation, canonical, 'denied', `rm-error: ${(err as Error).message}`);

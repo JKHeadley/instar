@@ -195,6 +195,17 @@ describe('EvolutionArchiveSync bounded custody',()=>{
    a.preserve('learnings',[learning()]);await visit(b,a,6*EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS);
    expect(b.page().total).toBe(2);expect(new EvolutionArchive(path.resolve(b.filePath,'../../..'),'B').page().total).toBe(2);
   });
+  it('noting a visit does not wait for the disk; saving memory still does',async()=>{
+   const {a,b}=installed({}),flush=vi.spyOn(fs,'fsyncSync');
+   await visit(b,a,1_000);
+   expect(flush).not.toHaveBeenCalled();
+   // The note is on disk all the same: a fresh start reads it and does not ask again.
+   expect(await visit(new EvolutionArchive(path.resolve(b.filePath,'../../..'),'B'),a,1_001)).not.toHaveBeenCalled();
+   a.preserve('learnings',[learning()]);flush.mockClear();
+   await visit(b,a,1_000+EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS);
+   expect(flush).toHaveBeenCalledTimes(2); // the archive file and its folder
+   expect(b.page().total).toBe(2);
+  });
   it.each([['missing',null],['cut off','{"v":1,"syncPeers":{"A":{"url":'],['of the wrong shape','{"v":1,"syncPeers":{"A":{"failures":"x"}}}'],['empty','{}']])('a %s file costs one repeated visit and no memory',async(_name,content)=>{
    const {a,b}=installed({}),records=b.page();await visit(b,a,1_000);
    expect(await visit(b,a,1_001)).not.toHaveBeenCalled();

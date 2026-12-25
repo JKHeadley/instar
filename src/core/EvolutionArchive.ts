@@ -100,17 +100,20 @@ function assertDocument(raw: unknown): asserts raw is EvolutionArchiveDocument {
   }
 }
 
-/** Replace a file so that a crash leaves the old or the new content, never a part of one. */
-function replaceDurably(filePath: string, serialized: string): void {
+/** Replace a file so that a crash leaves the old or the new content, never a part of one. `flush` also waits for the disk,
+ * so that the new content survives a power cut: seconds on a busy disk, and nothing else runs in that time. */
+function replaceFile(filePath: string, serialized: string, flush: boolean): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const fd = fs.openSync(temp, 'wx', 0o600);
-    try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.writeFileSync(fd, serialized); if (flush) fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(temp, filePath);
-    const directoryFd = fs.openSync(dir, 'r');
-    try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    if (flush) {
+      const directoryFd = fs.openSync(dir, 'r');
+      try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    }
     if (fs.readFileSync(filePath, 'utf8') !== serialized) throw new Error('evolution archive readback mismatch');
   } catch (err) {
     try { SafeFsExecutor.safeUnlinkSync(temp, { operation: 'EvolutionArchive:failed-write-temp' }); } catch { /* original error preserved */ }
@@ -153,11 +156,12 @@ export class EvolutionArchive {
     } catch { /* @silent-fallback-ok: costs at most one repeated visit, and the next note replaces the file */ return undefined; }
   }
 
-  /** Durable before return, like the archive itself: a request is sent only after its attempt is saved. */
+  /** Saved before return: a request is sent only after its attempt is saved, and a restart keeps it. Not flushed: a power cut
+   * may lose the last note, which costs one repeated visit (see readSyncPeers). The archive itself is always flushed. */
   writeSyncPeer(peerId: string, peer: EvolutionArchiveSyncPeer): void {
     const syncPeers = { ...this.read().syncPeers, [peerId]: peer };
     assertDocument({ entries: [], syncPeers });
-    timedSync('EvolutionArchive.writeSyncPeer', () => replaceDurably(this.syncPeersPath, JSON.stringify({ v: 1, syncPeers })));
+    timedSync('EvolutionArchive.writeSyncPeer', () => replaceFile(this.syncPeersPath, JSON.stringify({ v: 1, syncPeers }), false));
   }
 
   private readArchive(): EvolutionArchiveDocument {
@@ -214,7 +218,7 @@ export class EvolutionArchive {
     const stored = { ...doc, localOrigin: doc.localOrigin ?? this.origin, archiveId: doc.archiveId ?? randomUUID(), exportOrder: order };
     const serialized = JSON.stringify(stored, null, 2);
     if (Buffer.byteLength(serialized) > EVOLUTION_ARCHIVE_MAX_BYTES) throw new Error('evolution archive write exceeds 64 MiB ceiling');
-    replaceDurably(this.filePath, serialized);
+    replaceFile(this.filePath, serialized, true);
   }
 
   preserve(kind: EvolutionArchiveKind, records: readonly EvolutionArchiveRecord[]): void {
