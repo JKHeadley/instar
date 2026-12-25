@@ -286,21 +286,43 @@ export class GitSyncManager {
       } catch {
         // Detached HEAD — try to get back on main/master
         console.log('[GitSync] Pre-flight: detached HEAD detected — attempting to checkout main branch');
-        try {
-          // Try 'main' first, then 'master'
+        const refusals: string[] = [];
+        const reasons: string[] = [];
+        const advice = new Set<string>();
+        for (const branch of ['main', 'master']) {
           try {
-            this.gitExec(['checkout', 'main']);
-          } catch {
-            this.gitExec(['checkout', 'master']);
+            // Only these diagnostics need a stable language for classification.
+            SafeGitExecutor.run(['checkout', branch], {
+              env: { LC_ALL: 'C' }, cwd: this.projectDir, encoding: 'utf-8', timeout: 30_000,
+              stdio: ['pipe', 'pipe', 'pipe'], operation: 'src/core/GitSync.ts:recoverBranch',
+            });
+            console.log(`[GitSync] Pre-flight: back on ${branch} branch`);
+            break;
+          } catch (error) {
+            const diagnostic = String(error);
+            refusals.push(diagnostic);
+            if (/^error: .*would be overwritten by checkout/m.test(diagnostic)) {
+              reasons.push(`${branch}: local changes would be overwritten.`);
+              advice.add('Save your local changes before switching branches.');
+            } else if (/^error: pathspec .* did not match any file\(s\) known to git/m.test(diagnostic)) {
+              reasons.push(`${branch}: the branch does not exist here.`);
+              advice.add('Check which branch this repository uses.');
+            } else if (/^fatal: .*already (checked out|used by worktree)/m.test(diagnostic)) {
+              reasons.push(`${branch}: the branch is checked out in another work folder.`);
+              advice.add('Check the other work folder before switching branches.');
+            } else {
+              reasons.push(`${branch}: other reason.`);
+              advice.add('See the server log for both Git errors.');
+            }
           }
-          console.log('[GitSync] Pre-flight: back on main branch');
-        } catch (checkoutErr) {
-          console.error(`[GitSync] Pre-flight: could not recover from detached HEAD: ${checkoutErr}`);
+        }
+        if (refusals.length === 2) {
+          console.error(`[GitSync] Pre-flight: main: ${refusals[0]}\nmaster: ${refusals[1]}`);
           DegradationReporter.getInstance().report({
             feature: 'GitSync.pull',
             primary: 'Clean git pull',
             fallback: 'Skipping pull (detached HEAD)',
-            reason: 'Git is in detached HEAD state and auto-recovery failed. Run: git checkout main',
+            reason: `Git is in detached HEAD state. ${reasons.join(' ')} ${[...advice].join(' ')}`,
             impact: 'Git sync disabled until HEAD is reattached to a branch.',
           });
           return result;
