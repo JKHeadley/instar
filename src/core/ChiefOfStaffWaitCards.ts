@@ -20,7 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
-import { compareHlc, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
+import { compareHlc, COS_NOT_YET, isCosNotYetQuestion, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
 import { foldBindingState, hlcKey, type BindingState, type ProjectCheckState, type UnionEntry, type CosVerdict } from './ChiefOfStaffStore.js';
 import { deriveOwnerNeedsAskIdentity } from './OwnerNeedsWithdrawal.js';
 import type { WorkBoardService, WorkPrincipal } from './WorkBoardService.js';
@@ -351,6 +351,9 @@ export function waitAsk(kind: WaitKind, note: string | null): string {
   return 'Answer what the project needs next.';
 }
 
+/** How long an owner's "Not yet" keeps the question away while the project's done list stays the same. */
+export const NOT_YET_DAYS = 14;
+
 /** Rule 1's ask: the first item to decide, and how many more there are. */
 export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
   const more = own.length > 1 ? ` (and ${own.length - 1} more)` : '';
@@ -479,12 +482,40 @@ export class ChiefOfStaffWaitCards {
     const byKey = new Map(input.projects.map((p) => [p.conversationKey, p]));
     for (const [ck, bs] of bindings) {
       if (!bs.confirmed || !bs.binding) continue;
-      try { this.syncOne(svc, ck, bs, byKey.get(ck) ?? null, sources.get(ck) ?? [], input, out); }
+      try { this.syncOne(svc, ck, bs, byKey.get(ck) ?? null, sources.get(ck) ?? [], input, out); this.offerNotYet(svc, ck, waitKindOf(byKey.get(ck)?.doneDefinition ?? [], input.states.get(ck)?.lastDoneItems ?? null, byKey.get(ck)?.measured) === 'confirm'); }
       catch (err) { /* @silent-fallback-ok: one project's failure is logged and retried next tick; it never stops the others or the tick */
         this.once(`${ck}:threw`, 'cos-wait-card-failed', { conversationKey: ck, error: (err as Error)?.message });
       }
     }
     return out;
+  }
+
+  /** A card on which only the owner's own judgment is open carries one answer, "Not yet" (a person's word on the card wins). */
+  private offerNotYet(svc: WorkBoardService, ck: string, checksPass: boolean): void {
+    const cardId = waitCardId(ck);
+    const card = svc.view(cardId)?.card;
+    const m = card?.mirror;
+    if (!card?.created || !m || m.cleared || card.done || card.currentClaim || card.redacted || card.archives.length || card.holds.length) return;
+    const open = card.openQuestion;
+    if (open && !isCosNotYetQuestion(open)) return; // the project's own question
+    if (!checksPass) { // a check fails again, or the card asks for a decision beside measured items (a holder behind the card leaves it)
+      if (open && m.waitKind === 'answer') svc.setWaitingOn(SERVER, cardId, { principal: 'agent', supersedes: open.id, reason: 'The open point changed.' });
+      return;
+    }
+    const last = this.notYet(ck);
+    if (last && compareHlc(last.hlc, m.hlc) > 0) return; // answered: the next check reads it
+    const text = `${card.brief?.ask ?? card.title} If it is not done, tap "${COS_NOT_YET}": this leaves your list and is asked again in ${NOT_YET_DAYS} days.`;
+    if (open?.text === text) return;
+    const r = svc.setWaitingOn(SERVER, cardId, { principal: 'owner', question: { text, options: [COS_NOT_YET] }, ...(open ? { supersedes: open.id, reason: 'The open point changed.' } : {}) });
+    if (!r.ok) this.once(`${ck}:not-yet:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'not-yet', reason: r.error });
+  }
+
+  /** The owner's newest "Not yet" on this project's card (a person's tap only), or null. */
+  notYet(ck: string): { at: number; hlc: HlcTimestamp } | null {
+    const card = this.d.enabled() ? this.d.board()?.view(waitCardId(ck))?.card : null;
+    const tap = (card?.taps ?? []).filter((t) => t.action === 'answer' && t.by.kind === 'person' && t.answer === COS_NOT_YET && card!.questions.some((q) => q.id === t.questionId && isCosNotYetQuestion(q)))
+      .sort((a, b) => compareHlc(a.hlc, b.hlc)).pop();
+    return tap && Number.isFinite(Date.parse(tap.at)) ? { at: Date.parse(tap.at), hlc: tap.hlc } : null;
   }
 
   private syncOne(svc: WorkBoardService, ck: string, bs: BindingState, project: WaitCardProject | null, sources: SourceRec[], input: WaitCardsSyncInput, out: WaitCardsSyncResult): void {
@@ -690,7 +721,7 @@ export class ChiefOfStaffWaitCards {
       const open = card.openQuestion;
       if ((open?.id ?? null) !== expectedQuestionId) return 'question-changed';
       // Only the project's own question is replaced (a server-owned card takes no other writer's question).
-      if (open && !(open.writer?.via === 'project-session' && open.writer.conversationKey === ck)) return 'question-not-replaceable';
+      if (open && !isCosNotYetQuestion(open) && !(open.writer?.via === 'project-session' && open.writer.conversationKey === ck)) return 'question-not-replaceable';
       // The lease LAST, after every read (the complete read above can take time): a lease that ended meanwhile refuses.
       if (!ctx.holds() || ctx.epoch() !== epoch) return 'not the holder';
       return null;

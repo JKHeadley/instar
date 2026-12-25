@@ -56,7 +56,7 @@ afterAll(() => {
 type Row = { id: string; source: string; title: string };
 async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = false, sessionManager: unknown = { listRunningSessions: () => [], killSession: () => true }, telegram: unknown = null) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-measured-')); dirs.push(stateDir);
-  const w = { now: T0, holds: true, deterministic: 'pass' as 'pass' | 'fail', log: [] as Array<Record<string, unknown>>, notes: [] as unknown[][] };
+  const w = { now: T0, holds: true, deterministic: 'pass' as 'pass' | 'fail', verdict: 'moving' as 'moving' | 'waiting-on-user', log: [] as Array<Record<string, unknown>>, notes: [] as unknown[][] };
   const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION); reg.register(WORK_CARD_KIND_REGISTRATION as never);
   const journal = new CoherenceJournal({ stateDir, machineId: 'm1', flushIntervalMs: 1_000_000 }); journal.open(); journal.setReplicatedKindRegistry(reg); journals.push(journal);
   let tick = 0;
@@ -76,7 +76,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionComplete: loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: async () => ({ complete: loadUnion(), recent: loadUnion() }), awaitDurable: async () => {} } as ChiefOfStaffLoopDeps['journal'],
     verifyRenewal: () => true,
     gather: async (): Promise<EvidenceBundle> => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: w.deterministic }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
-    judge: async () => ({ verdict: 'moving', citedIds: ['run'], reason: 'r' }),
+    judge: async () => ({ verdict: w.verdict, citedIds: ['run'], reason: 'r' }),
     protocol: { claim: async () => ({ outcome: 'started', runId: 'r' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true } as never,
     mirrorInitiativeStatus: () => {}, sendNote: async (...a: unknown[]) => { w.notes.push(a); }, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 8,
     rootConversationKey: () => `telegram:${ROOT_TOPIC}`, restoreSecret: () => AUTH, restoreLink: (ck, item, token) => `https://echo.example.dev${restorePath(ck, item, token)}`,
@@ -132,11 +132,71 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     return { link, path: link.replace('https://echo.example.dev', '') };
   };
   const decisions = () => loadUnion().filter((e) => e.data.event === 'item-owner-decision').length;
-  return { ctx: () => lastCtx, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
+  return { ctx: () => lastCtx, svc, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
 }
 const det = { id: 'pr', kind: 'deterministic', text: 'PR merged' };
 const b = { id: 'b', kind: 'judgment', text: ITEM };
 const own = { id: 'c', kind: 'judgment', text: OWN };
+
+describe('the owner answers "Not yet" on a project whose checks all pass', () => {
+  const DAY = 24 * 3_600_000;
+  const tapNotYet = (t: Awaited<ReturnType<typeof rig>>) => {
+    const q = t.svc.view(waitCardId(CK))!.card.openQuestion!;
+    expect(q.options).toEqual(['Not yet']); expect(q.text).toContain('14 days');
+    w1(t); // the tap is later than the check it answers
+    return t.svc.tap({ kind: 'person', personKey: 'owner', proof: 'pin', isOwner: true } as never, waitCardId(CK), { action: 'answer', questionId: q.id, answer: 'Not yet' } as never);
+  };
+  const w1 = (t: Awaited<ReturnType<typeof rig>>) => { t.w.now += 60 * 60_000; };
+
+  it('the next tick takes the row away; it stays away 14 days, then the same question comes back with a new answer', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toHaveLength(1); expect((await t.allNeeds()).v2on).toHaveLength(1);
+    expect(tapNotYet(t).ok).toBe(true);
+    // No session is handed this answer: the checks read it.
+    expect(t.svc.view(waitCardId(CK))!.pickups.filter((p) => p.cause.kind === 'answer')).toEqual([]);
+
+    w1(t); await t.loop.tick(); // well before the 24-hour cadence
+    expect(t.savedCard()).toMatchObject({ open: false });
+    const gone = await t.allNeeds();
+    for (const [client, rows] of Object.entries(gone)) expect(rows, client).toEqual([]);
+    for (let d = 0; d < 13; d++) await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+
+    t.w.now += 2 * DAY; await t.loop.tick();
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+  });
+
+  it('a check that fails again takes the answer off the card, and it returns when the checks pass', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+    t.w.deterministic = 'fail'; t.w.verdict = 'waiting-on-user';
+    await t.step();
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'answer' });
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion).toBeNull();
+    t.w.deterministic = 'pass';
+    await t.step();
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect(t.svc.view(waitCardId(CK))!.card.openQuestion?.options).toEqual(['Not yet']);
+  });
+
+  it('a changed done list asks at once, and an unanswered card asks its question only once', async () => {
+    const t = await rig([det, b]);
+    await t.step(); await t.step();
+    expect(t.svc.view(waitCardId(CK))!.card.questions).toHaveLength(1);
+    expect(tapNotYet(t).ok).toBe(true);
+    w1(t); await t.loop.tick();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+
+    t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own] as never, linked: { repos: ['o/r'], branches: ['b'] } });
+    w1(t); await t.loop.tick();
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+  });
+});
 
 describe('moved and restored through the server', () => {
   it('the saved card and both /needs answers follow the item out and back; opening the link writes nothing, one POST restores', async () => {

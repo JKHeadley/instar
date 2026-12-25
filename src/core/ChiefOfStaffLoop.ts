@@ -22,7 +22,7 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
  */
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
-import { resolveOwnerNeedsWaitIdentity, waitKindOf, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
+import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
@@ -548,7 +548,7 @@ export interface ChiefOfStaffLoopDeps {
   pauseAsk?: PauseAskDeps;
   log?: (line: string) => void;
   /** The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1), synced at the end of each tick. */
-  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState'>>;
+  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState' | 'notYet'>>;
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
@@ -1757,6 +1757,8 @@ export class ChiefOfStaffLoop {
       // Settle open intents first (step 4) — a stuck intent blocks everything for its conversation.
       await this.settleOpen(union);
       // One tick less a minute: a tick that fires a little early still honours a request queued one tick ago.
+      // An owner's "Not yet" newer than the last check is honoured at this tick, not at the next cadence.
+      for (const p of projects) { const ny = this.notYetAt(p); if (ny !== null && ny > Date.parse(states.get(p.conversationKey)?.lastCheckAt ?? '')) this.dirty.add(p.conversationKey); }
       const due = planDue(projects, states, this.dirty, now, cfg.dirtyGapMinutes, this.requestGapMs() / 60_000);
       // One restart budget per tick interval, shared with "Ask for an update" (work-door-project-rows §3.2).
       let restartsThisTick = this.recentRestarts(now);
@@ -1809,6 +1811,12 @@ export class ChiefOfStaffLoop {
     }
   }
 
+  /** When the owner answered "Not yet" for the CURRENT done list (ms), or null; an unreadable board asks as before. */
+  private notYetAt(p: BoundProject): number | null {
+    const t = this.safe(() => this.d.waitCards?.notYet?.(p.conversationKey) ?? null, null);
+    return t && p.binding.bindingHlc && compareHlc(t.hlc, p.binding.bindingHlc) > 0 ? t.at : null;
+  }
+
   private async checkProject(p: BoundProject, prev: ProjectCheckState | null, leaseLive: boolean, cfg: ChiefOfStaffLoopConfig, restartsThisTick: number, now: number, facet: MomentumFacetInput | null = null): Promise<{ restarted: boolean }> {
     const enrollment = this.momentumEnrollment(p.conversationKey);
     if (enrollment === 'unknown' || (enrollment && !this.linkedProgressAttempt(p.conversationKey))) {
@@ -1833,6 +1841,8 @@ export class ChiefOfStaffLoop {
       ? crypto.createHash('sha256').update(`${evidenceHash(bundle)}|measured:${measured.fingerprint}`).digest('hex') : evidenceHash(bundle);
     const allDeterministicPass = deterministic.length > 0 && deterministic.every((i) => bundle.doneItems[i.id] === 'pass');
     const judgmentItems = p.doneDefinition.filter((i) => i.kind === 'judgment');
+    // The owner's "Not yet", its end and a changed done list are not in the evidence hash, so no verdict is carried across them.
+    const notYetAt = allDeterministicPass && judgmentItems.length > 0 ? this.notYetAt(p) : null;
     // §2.5: skip the judge when nothing changed, or when the checklist is fully passing.
     let floored: FlooredVerdict; let decisionRef: string | undefined;
     let ownerMapped = false;
@@ -1841,7 +1851,7 @@ export class ChiefOfStaffLoop {
     const waitFacet: CosWaitFacet | undefined = facet?.facet && FACETS_BEFORE_JUDGE.has(facet.facet) && !allDeterministicPass ? facet.facet : undefined;
     if (waitFacet) {
       floored = { verdict: 'moving', reason: WAIT_FACET_NOTE[waitFacet], floored: 'momentum-facet' };
-    } else if (prev && prev.lastEvidenceHash === hash && prev.lastVerdict && !prev.lastWaitFacet) {
+    } else if (prev && prev.lastEvidenceHash === hash && prev.lastVerdict && !prev.lastWaitFacet && notYetAt === null && !(allDeterministicPass && prev.lastVerdict === 'moving')) {
       // A facet's `moving` is never carried forward: once the facet ends the judge looks again, even on the same evidence.
       floored = { verdict: prev.lastVerdict, reason: 'no new evidence', floored: 'carry-forward' };
     } else if (allDeterministicPass) {
@@ -1880,6 +1890,9 @@ export class ChiefOfStaffLoop {
         const own = new Set(measured.items.filter((i) => i.state === 'owner-decision').map((i) => i.itemId));
         pendingJudgment = judgmentItems.filter((i) => own.has(i.id));
       }
+    }
+    if (notYetAt !== null && now - notYetAt < NOT_YET_DAYS * 86_400_000 && doneCandidate && pendingJudgment.length > 0) {
+      verdict = 'moving'; floored = { verdict: 'moving', reason: 'the owner answered: not yet', floored: 'owner-not-yet' }; doneCandidate = false; pendingJudgment = [];
     }
     if (doneCandidate) { if (pendingJudgment.length === 0) { if (leaseLive) verdict = 'done-verified'; } else verdict = 'waiting-on-user'; }
     if (verdict === 'unknown') this.bumpUnknown(p, cfg, floored.reason); else this.unknownStreak.set(p.conversationKey, 0);
