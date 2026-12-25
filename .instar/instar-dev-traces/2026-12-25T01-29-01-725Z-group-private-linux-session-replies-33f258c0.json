@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-private-linux-session-replies",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:29:01.725Z",
+  "artifactPath": "upgrades/side-effects/group-private-linux-session-replies.md",
+  "artifactSha256": "7e24bb6066771b4464cfe6ff72f389021a4f2943d50b4cb1011ded73423baa1c",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/AppReplyRelayInstaller.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SlackReplyRelayInstaller.ts",
+    "src/core/ThreadlineReplyRelayInstaller.ts",
+    "src/core/memorySessionPolicy.ts",
+    "src/templates/scripts/app-reply.sh",
+    "src/templates/scripts/slack-reply.sh",
+    "src/templates/scripts/telegram-reply.sh",
+    "src/templates/scripts/threadline-reply.sh",
+    "tests/unit/reply-scripts-private-linux-session.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One curl option in four reply scripts under two conditions; no new record, setting or decision; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/private-linux-session-replies.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-private-linux-session-replies.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f49a8558af753536a949d7bb13d57042dda6909c2614b0fc71c8b220c6281bcf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:29:02.210Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "ts": "2026-12-25T01:29:28.020Z",
+  "slug": "group-private-linux-session-replies",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/AppReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/core/SlackReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/core/ThreadlineReplyRelayInstaller.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 46,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/AppReplyRelayInstaller.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SlackReplyRelayInstaller.ts",
+      "src/core/ThreadlineReplyRelayInstaller.ts",
+      "src/core/memorySessionPolicy.ts",
+      "src/templates/scripts/app-reply.sh",
+      "src/templates/scripts/slack-reply.sh",
+      "src/templates/scripts/telegram-reply.sh",
+      "src/templates/scripts/threadline-reply.sh"
+    ],
+    "addedLines": 34,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f49a8558af753536a949d7bb13d57042dda6909c2614b0fc71c8b220c6281bcf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One curl option in four reply scripts under two conditions; no new record, setting or decision; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-29-01-725Z-group-private-linux-session-replies-33f258c0.json",
+      "hash": "0846ff794a066f31410cfbc71f578cf85ceaf865",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-private-linux-session-replies.md",
+      "hash": "a38275ea61aa88c36692c46e6883c37ae2459d6e",
+      "stagedHash": "a38275ea61aa88c36692c46e6883c37ae2459d6e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 100
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 118
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 154
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 101
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 35
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 161
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 133
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 182
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 121
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 84
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 162
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "4dcf3e10c038a62db2628c5b696c07100d5c103a",
+        "stagedBlob": "930e0a05bd6ea8582035d21b8d59a416e38c7983"
+      },
+      {
+        "path": "src/core/AppReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "1e79581c83e76de93d22ae8c77243654dda7e17b",
+        "stagedBlob": "a9a5db9b90962a91a946246b8c7e03aa7bf3cb1a"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "6858f283ae5639a7eb947eaac5226744982c7630"
+      },
+      {
+        "path": "src/core/SlackReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "726b289f88f04d87211ca26fa70e1f2f1e3deb3f",
+        "stagedBlob": "1a01621fdc91102b9688b5398c336c135bc8d37a"
+      },
+      {
+        "path": "src/core/ThreadlineReplyRelayInstaller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5be4c2cae6397dad91f236fca19ad080d4d1f7e7",
+        "stagedBlob": "0bcf39c99515ed63f976a15b32969b0573cd149c"
+      },
+      {
+        "path": "src/core/memorySessionPolicy.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "7b76b63291b5caa3f159490842e4662954d8835b",
+        "stagedBlob": "8857c739d9015dfb070f41966c2a483daa6e9091"
+      },
+      {
+        "path": "src/templates/scripts/app-reply.sh",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "6d9b872f1005841041d170e1ebbc33ad1d6a5a12",
+        "stagedBlob": "779402aaf39be347035b7789d13832f0434357bd"
+      },
+      {
+        "path": "src/templates/scripts/slack-reply.sh",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "91b00ac3c71bcbb019ac5934b8cef6c9c8a3f458",
+        "stagedBlob": "a2cfc50c6baf7bcb9fb82a479fb5ec0e42084deb"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "3c767857c88fd513c01991be31bf22e0368e8f70",
+        "stagedBlob": "ac9ca09a8b683624df0e463ba7a8b98531966223"
+      },
+      {
+        "path": "src/templates/scripts/threadline-reply.sh",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "320a1c7ece1dbd7ea4c087555e814dbe8a68d90d",
+        "stagedBlob": "043a43c16224e12f2f2bd8e984a6737e3bd409fe"
+      }
+    ]
+  }
+}

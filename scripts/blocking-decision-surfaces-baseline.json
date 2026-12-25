@@ -96,7 +96,7 @@
     },
     {
       "path": "src/templates/scripts/app-reply.sh",
-      "sha256": "94c8d20344c464ebce608dc60a8f742730ba1e43c0dce48131839ef0ef14f651",
+      "sha256": "4123113244f20052bfbaaa78b01d03393511ed1abdff11b086c51e5edb630bf9",
       "reason": "Declared 2026-11-01 (mobile-native-conversations inc 1): a thin relay. Every send decision (bind token, ownership, tone gate, duplicate suppression) is made by POST /app/session-reply in TypeScript; the script only reads stdin, JSON-escapes, posts, and reports the server answer. It refuses nothing on its own (a missing binding or malformed delivery id is passed through for the server to refuse or replace). Re-declared 2026-11-01 (mobile-native-chat-media inc 1): --file only turns paths into absolute paths for the JSON body; which files may be sent (confinement, key material, hard links, the credential wall) is decided by the server route. The only local exits are usage errors (--file with no path, no text and no file). Re-declared 2026-11-03 (message-origin-all-platforms): the script now also forwards the session's origin credential header (read from its own tmux environment when present, dropped unless it carries the ior1_ prefix); it refuses nothing on that basis, and the server records unknown evidence when the header is absent. Re-declared 2026-11-16 (org-never-actions): a 422 `org-policy` answer is printed as the organization rule, who to ask and the allow-once id; the refusal is the server's, the script only reports it. Re-declared 2026-12-18 (reply-vault-fallback): a missing token, or the auth middleware's exact pre-handler refusal of a stale one, is answered by reading the agent's own token from the vault in process and sending once more with the same delivery id; the server still makes every send decision. The auth, bind and origin credentials now go to curl on stdin, and a credential value carrying a line break is refused before any request (exit 1, nothing sent): a header-injection floor on the transport, not a decision about whether, where or what a message sends."
     },
     {
@@ -216,7 +216,7 @@
     },
     {
       "path": "src/templates/scripts/threadline-reply.sh",
-      "sha256": "a8c74d8ab7d47ec5a6f809cbeb931dbf62674d9ba54e1bd73cc47de3b231a4ca",
+      "sha256": "60e20f20d94c4d0406ab99674628c283ac3ead029335ae7443618990347d99cc",
       "reason": "memory-privacy-agent-places: a reply relay; it validates required input and single-line header values, and every send decision (recipient, thread, ownership) is the server route's, in TypeScript"
     },
     {

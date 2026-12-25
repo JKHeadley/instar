@@ -84,8 +84,11 @@ reply_headers() {
 }
 
 # As in the Telegram relay, keep the headers and JSON on separate pipes.
+# A private session on Linux reaches the server only through its sandbox proxy, and `-q` skips the
+# curl config that says so. `--noproxy ,` names no host and overrules the sandbox's NO_PROXY.
+# (An empty value would be dropped by bash 3.2 here, and curl would take the next option for it.)
 set +e
-RESPONSE=$(reply_headers | curl -q -sS --connect-timeout 3 --max-time 75 -w "\n%{http_code}" -X POST \
+RESPONSE=$(reply_headers | curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} -sS --connect-timeout 3 --max-time 75 -w "\n%{http_code}" -X POST \
   "http://localhost:${PORT}/threadline/session-reply" \
   -H "Content-Type: application/json" \
   --header @- --data-binary @<(printf '%s' "$BODY_JSON"))

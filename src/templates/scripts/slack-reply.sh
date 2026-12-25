@@ -283,10 +283,13 @@ secret_headers_stdin() {
   [ -z "${INSTAR_ORIGIN_TOKEN:-}" ] || printf 'X-Instar-Origin-Session: %s\n' "$INSTAR_ORIGIN_TOKEN"
   return 0
 }
+# A private session on Linux reaches the server only through its sandbox proxy, and `-q` skips the
+# curl config that says so. `--noproxy ,` names no host and overrules the sandbox's NO_PROXY.
+# (An empty value would be dropped by bash 3.2 here, and curl would take the next option for it.)
 send_slack_once() {
 set +e
 RESPONSE=$(secret_headers_stdin | \
-  curl -q -sS --connect-timeout 3 --max-time 35 -w "\n%{http_code}" -X POST \
+  curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} -sS --connect-timeout 3 --max-time 35 -w "\n%{http_code}" -X POST \
   "$REPLY_URL" \
   -H "Content-Type: application/json" \
   --header @- \

@@ -398,7 +398,11 @@ fi
 #     own exit codes; the value is never
 #     printed), because a line break would split one header into two;
 #   - the exported secrets are unset in curl's own environment;
-#   - `-q` comes first, so no .curlrc can add options.
+#   - `-q` comes first, so no .curlrc can add options;
+#   - a private session on Linux reaches the server only through its sandbox
+#     proxy, so there `--noproxy ,` (no host) overrules the sandbox's NO_PROXY.
+#     An empty value would be dropped by bash 3.2, and curl would take the
+#     next option for it.
 # Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...
 #   BODY is the request body, or "" for a call with no body.
 # Exit status: curl's own, or 120 when a header value carries CR or LF.
@@ -421,9 +425,9 @@ ir_curl() (
   [ "${1:-}" = "--" ] && shift
   unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
   if [ -n "$_ir_body" ]; then
-    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+    printf '%s' "$_ir_headers" | curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
   else
-    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+    printf '%s' "$_ir_headers" | curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} --header @- "$@"
   fi
 )
 
