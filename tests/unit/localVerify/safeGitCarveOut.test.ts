@@ -139,6 +139,20 @@ describe('localVerifyCloneOk', () => {
     expect(rawGit(home, ['rev-parse', 'main']).trim()).toBe(base);
   });
 
+  it('`worktree remove` of a checkout that is already gone drops its entry (the end of a run deletes the folder first)', () => {
+    const { home, base, verify, bare } = agentHome();
+    initBare(verify, bare, home);
+    const o = bareOpts(verify, bare);
+    SafeGitExecutor.run(['fetch', '--no-tags', 'origin', base], o);
+    const run = path.join(verify, 'runs', 'gone');
+    SafeGitExecutor.execSync(['worktree', 'add', '--detach', run, base], o);
+    expect(fs.readdirSync(path.join(bare, 'worktrees'))).toEqual(['gone']);
+    SafeFsExecutor.safeRmSync(run, { recursive: true, force: true, operation: 'safeGitCarveOut.test.ts', localVerifyScopeOk: { verifyRoot: verify } });
+    SafeGitExecutor.run(['worktree', 'remove', run], o);
+    expect(SafeGitExecutor.run(['worktree', 'list', '--porcelain'], o)).not.toContain(run);
+    expect(fs.existsSync(path.join(bare, 'worktrees', 'gone'))).toBe(false);
+  });
+
   it("the reviewer's repro: a damaged repo.git (only HEAD) is refused and git never reaches the home", () => {
     const { home, base, head, verify, bare } = agentHome();
     fs.mkdirSync(bare);

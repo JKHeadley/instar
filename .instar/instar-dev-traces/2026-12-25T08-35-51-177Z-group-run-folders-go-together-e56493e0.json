@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-run-folders-go-together",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:35:51.177Z",
+  "artifactPath": "upgrades/side-effects/group-run-folders-go-together.md",
+  "artifactSha256": "8f3d8b8f92d9886e43b9e57462773c0764ec528df05c578b62bbdb6c28bb6ecb",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/safeGitCarveOut.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function of the test runner removes the same folders at the same time, with the present way as fallback; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/run-folders-go-together.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-run-folders-go-together.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e9f578263166b48f77866c530390157f7b71997d6b038d32599903e280b80883",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T08:35:51.396Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A finished run removes the same folders at the same time; no new action is added and nothing repeats."
+  }
+}

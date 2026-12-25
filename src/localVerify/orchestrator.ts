@@ -2693,6 +2693,11 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     // kept or removed under it, and its path is never reported as kept.
     // The checkout itself is checked too: a runs/<sha> replaced by a link elsewhere is never kept.
     const rootStillOurs = !attempt || (mayRemove(attempt.root) && mayRemove(p.runDir));
+    // The folders of a run do not depend on each other: they go at the same time. The checkout is
+    // deleted directly first, because `git worktree remove` reads the whole tree before it deletes
+    // and blocks this process meanwhile; it then only drops its own entry, or removes what is left.
+    const removals: Promise<void>[] = [];
+    const cleanupFailed = (e: unknown) => seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     try {
       if (worktreeCreated && rootStillOurs) {
         if (failed) {
@@ -2717,19 +2722,18 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           }
           if (mayRemove(p.keptListFile)) await keepFailed(seams, p);
         } else if (mayRemove(p.runDir)) {
-          await removeWorktree(seams, p, p.runDir);
+          removals.push(seams.fs.removeTree(p.runDir).catch(cleanupFailed)
+            .then(() => removeWorktree(seams, p, p.runDir)).catch(cleanupFailed));
         }
       }
     } catch (e) {
-      seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
+      cleanupFailed(e);
     }
-    if (measurementWorktree) await cleanMeasurementWorktree();
-    for (const dir of tempDirs) {
-      await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
+    if (measurementWorktree) removals.push(cleanMeasurementWorktree());
+    for (const dir of mayRemove(p.reportsDir) ? [...tempDirs, p.reportsDir] : tempDirs) {
+      removals.push(seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ }));
     }
-    if (mayRemove(p.reportsDir)) {
-      await seams.fs.removeTree(p.reportsDir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
-    }
+    await Promise.all(removals);
     // A finished attempt that kept nothing gives back its whole root (its own clone included).
     // The used-id marker beside it stays, so the id can never be claimed again. A failed attempt
     // keeps its root: the checkout, its failure evidence and raw reports stay for diagnosis.
