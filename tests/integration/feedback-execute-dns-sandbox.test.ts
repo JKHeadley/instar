@@ -50,7 +50,8 @@ describe('feedback executor macOS sandbox', () => {
   // PATH lookup inside the sandbox ("node: command not found"), although running it by full path
   // worked. A temporary home holds a .nvm-style bin/node link to this Node; PATH names only it.
   it.skipIf(process.platform !== 'darwin')('finds a Node installed under home on PATH only when its install is re-allowed', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-node-home-'));
+    // The real path: the sandbox denies `/tmp` itself, so a PATH that goes through that link finds nothing.
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-node-home-')));
     try {
       const bin = path.join(home, '.nvm', 'versions', 'node', 'v0', 'bin');
       fs.mkdirSync(bin, { recursive: true });
