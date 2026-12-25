@@ -1384,6 +1384,10 @@ export function laneFor(status: CardStatus, viewerIsOwner: boolean, f: CardFold,
 const TERMINAL_OUTCOMES: ReadonlySet<string> = new Set(['injected', 'spawned', 'void', 'stopped', 'not-delivered']);
 
 export type CauseKind = 'work' | 'answer' | 'retry' | 'stop';
+/** The owner's one answer on a Chief of Staff card whose project may be done. The checks read it; no session is told. */
+export const COS_NOT_YET = 'Not yet';
+export const isCosNotYetQuestion = (q: Pick<QuestionState, 'options' | 'writer'>): boolean => q.writer?.via === 'bearer' && q.options?.length === 1 && q.options[0] === COS_NOT_YET;
+
 /**
  * `repickup`: a `work` cause minted by the holder's `quiet-repickup` record (agent-work-cards-default §3): the one
  * automatic re-pickup of a quiet card, counted inside the churn budget as its own kind, so the first one runs and
@@ -1434,7 +1438,7 @@ export function derivePickupCauses(cardId: string, records: FoldRecord[], polici
     } else if (!f.workable && prevWorkable && !(f.done && !prevDone)) {
       causes.push({ id: rec.id, cardId, kind: 'stop', agentCaused: by.kind !== 'person', at, hlc: rec.hlc, by, ...(f.redacted ? { redact: true } : {}) });
     }
-    if (type === 'tap' && rec.d.action === 'answer') {
+    if (type === 'tap' && rec.d.action === 'answer' && !(f.covers.some((k) => k.startsWith('cos:')) && f.questions.some((q) => q.id === rec.d.questionId && isCosNotYetQuestion(q)))) {
       causes.push({ id: rec.id, cardId, kind: 'answer', agentCaused: false, at, hlc: rec.hlc, by, answerOnly: !f.workable });
     }
     // A retry is its own cause only on a QUIET card (it names the card's newest record); a retry

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-project-card-answer-not-yet",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:47:30.021Z",
+  "artifactPath": "upgrades/side-effects/group-project-card-answer-not-yet.md",
+  "artifactSha256": "d0c3c8cbc8f5a817e082a18a5c6f182a55d2bf98533356d4548c16ca2b6e8fc2",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/core/WorkCardStore.ts",
+    "tests/integration/cos-measured-restore.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One answer on an existing card, using the existing question and closing path; no new record kind or setting; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/project-card-answer-not-yet.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-card-answer-not-yet.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01803a42f6e73a2e39e07760fb23a9317c07d0fd2c41cf3f101f5353eac3336c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T00:47:30.298Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
