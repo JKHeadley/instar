@@ -1,39 +1,25 @@
 ---
 title: Privacy Routing
-description: Sensitive responses route to DM instead of public topics.
+description: Planned, not active yet. A reply goes where the question was asked.
 ---
 
-When your agent is operating in a multi-user Telegram group with public topics, some replies shouldn't be visible to everyone. A user asking the agent about their personal finances in a public topic creates an obvious privacy mismatch — the question was scoped to a public space, but the answer belongs in a private one.
+**This protection is not active yet.** The part that decides where a sensitive reply should go, `OutputPrivacyRouter`, is written and tested, but no running part of Instar uses it. A reply always goes to the place where the question was asked.
 
-`OutputPrivacyRouter` is the component that decides whether a given outbound message should go to the public topic where the question originated or get rerouted to a DM with the originating user. It's the implementation of Gap 10 from the User-Agent Topology Spec.
+## What this means for you
 
-## How it works
+In a group topic or a shared channel, everyone there can read the agent's answer, also when it is about something private. Ask about personal matters in a direct conversation with the agent.
 
-For every outbound message, the privacy router runs a fast classification pass over the content. If the content is judged sensitive — based on configurable patterns plus a lightweight LLM check for borderline cases — the response is suppressed in the public topic and delivered as a DM to the user who triggered it. A short placeholder in the public topic says "responded privately" so the conversation flow stays coherent for other observers.
+What the agent remembers about a person is a separate matter: see [Memory Privacy](/features/memory-privacy/).
 
-The default sensitivity heuristics cover:
+## What it is meant to do
 
-- Financial figures, account numbers, payment details
-- Health and medical information
-- Credentials, tokens, secrets that leaked into a response anyway
-- Anything the user explicitly tagged as private in earlier conversation context
+When it is connected, it looks at a reply before it goes to a shared topic. If the reply looks sensitive, it goes to the person who asked as a direct message instead. One sign is enough.
 
-Operators can extend the patterns via config under `privacy.routePatterns` in `.instar/config.json`. The router fails closed: if classification is ambiguous, the message routes to DM rather than risking public exposure.
+It recognises sensitive content by fixed patterns and words, without asking a language model:
 
-## When privacy routing engages
+- keys, passwords, tokens and connection strings
+- email addresses, phone numbers, social security and card numbers
+- bank account numbers and PIN codes
+- phrases such as "keep this private"
 
-The router only runs when:
-
-- The originating channel is a multi-user public surface (Telegram group topic, Slack channel)
-- The configured autonomy profile allows automated DM sends (set in `AutonomyProfileManager`)
-- The recipient user has DM capability with the bot
-
-In private 1:1 contexts, the router is a no-op — there's no public/private mismatch to resolve.
-
-## Interaction with the Coherence Gate
-
-`OutputPrivacyRouter` runs after the Coherence Gate completes its review. The gate decides whether the response is safe to send at all; the privacy router decides where to send it. Two independent concerns, two separate components.
-
-## Why this isn't optional
-
-Without the router, every reply lands wherever the question was asked. In single-user setups this is fine; in shared groups it leaks information across users. Privacy routing is what makes a multi-user agent actually safe to deploy in shared Telegram groups or Slack workspaces.
+It also chooses the direct message when the reply was made from private memory or was marked as sensitive. There is no setting for it today.
