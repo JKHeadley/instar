@@ -3244,6 +3244,7 @@ export class AgentServer {
         onLeaseReceived: options.leaseTransport
           ? (lease: unknown) => options.leaseTransport!.recordObserved(lease as any)
           : undefined, // returns the resulting observed epoch → accept-ack (Decision 9)
+        currentLeaseHolder: () => (options.coordinator?.enabled ? options.coordinator.getSyncStatus().leaseHolder ?? null : null),
         onLeasePullRequest: () => {
           options.coordinator?.noteLeasePeerPull();
           return options.onLeasePullRequest?.() ?? null;

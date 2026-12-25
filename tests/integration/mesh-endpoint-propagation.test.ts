@@ -15,6 +15,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { MachineIdentityManager, generateSigningKeyPair, generateMachineId, pemToBase64, type MachineIdentity } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { NonceStore } from '../../src/core/NonceStore.js';
@@ -24,7 +25,11 @@ import { createMachineRoutes } from '../../src/server/machineRoutes.js';
 import { PeerEndpointRecorder } from '../../src/core/PeerEndpointRecorder.js';
 import { signRequest, newReqNonce } from '../../src/server/machineAuth.js';
 import type { MachineAuthDeps } from '../../src/server/machineAuth.js';
-import type { MeshEndpoint } from '../../src/core/types.js';
+import { FencedLease } from '../../src/core/FencedLease.js';
+import { HttpLeaseTransport } from '../../src/core/HttpLeaseTransport.js';
+import { LeaseCoordinator } from '../../src/core/LeaseCoordinator.js';
+import { LocalLeaseStore } from '../../src/core/LocalLeaseStore.js';
+import type { LeaseRecord, MeshEndpoint } from '../../src/core/types.js';
 
 const PEER_TS: MeshEndpoint = { kind: 'tailscale', url: 'http://100.64.0.9:4042' };
 const PEER_LAN: MeshEndpoint = { kind: 'lan', url: 'http://192.168.87.61:4042' };
@@ -38,10 +43,12 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
   let callerId: string;
   let callerSigning: { publicKey: string; privateKey: string };
   let meshOn: boolean;
+  /** The holder this machine recognizes itself (the verified lease). */
+  let recognizedHolder: string | null;
   /** Invariant 2b evidence the app-under-test reads — `${machineId}:${kind}` ⇒ alive? */
   let aliveEvidence: Record<string, boolean>;
 
-  function buildApp(): express.Express {
+  function buildApp(lease: { onLeaseReceived?: (lease: unknown) => number | undefined; currentLeaseHolder?: () => string | null } = {}): express.Express {
     const aSigning = generateSigningKeyPair();
     const nonceStore = new NonceStore(path.join(tmpDir, 'nonces'));
     const securityLog = new SecurityLog(tmpDir);
@@ -64,6 +71,8 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
       localMachineId: receiverId,
       localSigningKeyPem: aSigning.privateKey,
       onLeaseReceived: () => 11,
+      currentLeaseHolder: () => recognizedHolder,
+      ...lease,
       onLeasePullRequest: () => ({ holder: receiverId, epoch: 11, acquiredAt: 'x', expiresAt: 'y', nonce: 3 }),
       peerEndpointRecorder: recorder,
       getSelfMeshEndpoints: () => identityManager.getMachineEndpoints(receiverId),
@@ -94,6 +103,7 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
 
     callerSigning = generateSigningKeyPair();
     callerId = generateMachineId();
+    recognizedHolder = callerId;
     const bIdentity: MachineIdentity = {
       machineId: callerId,
       signingPublicKey: pemToBase64(callerSigning.publicKey),
@@ -257,6 +267,56 @@ describe('mesh-endpoint-http-propagation receiver (integration)', () => {
       const third = entry('third');
       expect((await send([{ identity: third }], 10)).status).toBe(200);
       expect(identityManager.loadRegistry().machines[third.machineId]).toBeUndefined();
+    });
+
+    it('adds nothing from a machine that names itself the holder but is not the one this machine recognizes', async () => {
+      const third = entry('third');
+      for (const holder of [receiverId, 'm_other', null]) {
+        recognizedHolder = holder;
+        expect((await send([{ identity: third }])).status).toBe(200);
+        expect(identityManager.loadRegistry().machines[third.machineId]).toBeUndefined();
+      }
+    });
+
+    it('with the real lease check: a claim without a signature adds nothing, the holder adds, also after a change of holder', async () => {
+      const holderKeys = generateSigningKeyPair(), holderId = generateMachineId();
+      const holder = { ...entry('holder'), machineId: holderId, signingPublicKey: pemToBase64(holderKeys.publicKey) };
+      identityManager.storeRemoteIdentity(holder);
+      identityManager.registerMachine(holder, 'awake');
+      const keys: Record<string, { publicKey: string; privateKey: string }> = { [holderId]: holderKeys, [callerId]: callerSigning };
+      const lease = new FencedLease({
+        selfMachineId: receiverId,
+        sign: () => { throw new Error('the receiver issues no lease here'); },
+        verify: (text, signature, id) => !!keys[id] && crypto.verify(null, Buffer.from(text), keys[id].publicKey, Buffer.from(signature ?? '', 'base64')),
+      }, { leaseTtlMs: 60_000, failoverThresholdMs: 900_000 });
+      const transport = new HttpLeaseTransport({
+        selfMachineId: receiverId, signingKeyPem: callerSigning.privateKey, peers: () => [], nextSequence: () => 1, reachabilityWindowMs: 60_000,
+      });
+      const coordinator = new LeaseCoordinator({
+        lease, store: new LocalLeaseStore({ filePath: path.join(tmpDir, 'lease.json') }), tunnel: transport, presumedDeadHolders: () => new Set(),
+      });
+      const app = buildApp({
+        onLeaseReceived: (record) => transport.recordObserved(record as LeaseRecord),
+        currentLeaseHolder: () => coordinator.currentHolder(),
+      });
+      let sequence = 0;
+      const sendAs = async (id: string, epoch: number, signed: boolean, name: string) => {
+        const record = {
+          holder: id, epoch, nonce: epoch, signature: '',
+          acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        };
+        if (signed) record.signature = crypto.sign(null, Buffer.from(FencedLease.canonicalize(record)), keys[id].privateKey).toString('base64');
+        const machine = entry(name);
+        const body = { lease: record, machines: [{ identity: machine }] };
+        const res = await request(app).post('/api/lease').set(signRequest(id, keys[id].privateKey, body, sequence++)).send(body);
+        expect(res.status).toBe(200);
+        return machine.machineId in identityManager.loadRegistry().machines;
+      };
+      expect(await sendAs(holderId, 11, true, 'from-the-holder')).toBe(true);
+      expect(await sendAs(callerId, 11, false, 'claim-same-epoch')).toBe(false);
+      expect(await sendAs(callerId, 12, false, 'claim-higher-epoch')).toBe(false);
+      expect(await sendAs(callerId, 13, true, 'from-the-new-holder')).toBe(true);
+      expect(await sendAs(holderId, 11, true, 'from-the-former-holder')).toBe(false);
     });
 
     it('skips unusable entries and a second entry for one machine, and still adds the good one', async () => {

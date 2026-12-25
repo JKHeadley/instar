@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-two-answers-that-are-checked-first",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:27:32.159Z",
+  "artifactPath": "upgrades/side-effects/group-two-answers-that-are-checked-first.md",
+  "artifactSha256": "0554d3b7500c4d45cac6415376561a89e5f2c8ed9e602f9a92ad8d3076bc6339",
+  "coveredFiles": [
+    "src/memory/SemanticMemory.ts",
+    "src/server/AgentServer.ts",
+    "src/server/machineRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/mesh-endpoint-propagation.test.ts",
+    "tests/integration/semantic-memory.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two comparisons before an answer: who is in charge, and whether the memory exists; no new route, setting or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/two-answers-that-are-checked-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-answers-that-are-checked-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0d5b9705575e76961ca1d1891c12f2a24bf365572f072077eeb48201545e24c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T00:27:32.507Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; two comparisons before an answer"
+  }
+}

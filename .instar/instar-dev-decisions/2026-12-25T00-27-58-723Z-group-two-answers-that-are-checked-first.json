@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-25T00:27:58.723Z",
+  "slug": "group-two-answers-that-are-checked-first",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/SemanticMemory.ts",
+      "src/server/AgentServer.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0d5b9705575e76961ca1d1891c12f2a24bf365572f072077eeb48201545e24c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; two comparisons before an answer"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two comparisons before an answer: who is in charge, and whether the memory exists; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T00-27-32-159Z-group-two-answers-that-are-checked-first-535b21f9.json",
+      "hash": "6e72bb0fec3222c5385265f752779a12151945e3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-answers-that-are-checked-first.md",
+      "hash": "09660b77ea7e5de6331c199c117446a8e826db8c",
+      "stagedHash": "09660b77ea7e5de6331c199c117446a8e826db8c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 35
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 95
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 241
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/SemanticMemory.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a9b42fff893c108722edcb94cb79893575ed0732",
+        "stagedBlob": "d113bdf54e2c589a5dfb0c7e688fae47d8e78b34"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5e48508142ed45a103f4e048c0ab1b54b4c50fc6",
+        "stagedBlob": "a00ab7bb2cac1f9507c32256a28921619d327a8d"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "928a441bb8d5b2302f4436a4e0551adc9dbb6973",
+        "stagedBlob": "b024be7f05a8403d653803ad06b2af3b6e6fee53"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "28223905dc515db84e1fd28a7872ae029dab7848",
+        "stagedBlob": "fcc1a971387cc4a621c9a1b99cd3a6b627ec18c6"
+      }
+    ]
+  }
+}

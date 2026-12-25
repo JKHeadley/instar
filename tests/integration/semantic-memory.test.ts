@@ -332,6 +332,35 @@ describe('SemanticMemory API (integration)', () => {
     });
   });
 
+  // ─── An id that does not exist ─────────────────────────────────
+
+  it('answers 404 when the entity to forget, verify, replace or connect does not exist, and changes nothing', async () => {
+    const kept = await request(app).post('/semantic/remember').set(auth()).send({
+      type: 'fact', name: 'Fact that stays', content: 'Still here', confidence: 0.8, source: 'test', tags: [],
+    });
+    const id = kept.body.id as string;
+    const missing = 'no-such-entity';
+    const before = memory.export();
+
+    const replies = [
+      await request(app).delete(`/semantic/forget/${missing}`).set(auth()),
+      await request(app).post(`/semantic/verify/${missing}`).set(auth()).send({ confidence: 0.9 }),
+      await request(app).post('/semantic/supersede').set(auth()).send({ oldId: missing, newId: id }),
+      await request(app).post('/semantic/supersede').set(auth()).send({ oldId: id, newId: missing }),
+      await request(app).post('/semantic/connect').set(auth()).send({ fromId: id, toId: missing, relation: 'related_to' }),
+    ];
+
+    expect(replies.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
+    expect(replies.map((r) => r.body)).toEqual(replies.map(() => ({ error: 'Entity not found' })));
+    const after = memory.export();
+    expect(after.entities).toEqual(before.entities);
+    expect(after.edges).toEqual(before.edges);
+
+    const second = await request(app).delete(`/semantic/forget/${id}`).set(auth());
+    expect(second.body).toEqual({ deleted: true });
+    expect((await request(app).delete(`/semantic/forget/${id}`).set(auth())).status).toBe(404);
+  });
+
   // ─── Explore (GET /semantic/explore/:id) ───────────────────────
 
   describe('GET /semantic/explore/:id', () => {
