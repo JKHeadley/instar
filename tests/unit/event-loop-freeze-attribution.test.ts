@@ -7,6 +7,7 @@
  * Both sides of the boundary: a 1.2 s block inside a named tick is named; a
  * fast tick logs nothing.
  */
+import { execFileSync } from 'node:child_process';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -14,7 +15,9 @@ import express from 'express';
 import request from 'supertest';
 import { WriteAdmission } from '../../src/core/WriteAdmission.js';
 import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
-import { FreezeLog, noteSpan, spanMiddleware, takeLongestSpan, timedTick, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
+import { configureBlockingIntervalLog } from '../../src/core/BlockingIntervalLog.js';
+import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
+import { FreezeLog, noteSpan, spanMiddleware, takeFreezeDetail, takeLongestSpan, timedTick, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
 
 const SELF = 'm_self';
 
@@ -43,7 +46,9 @@ const freezeLines = (spy: ReturnType<typeof vi.spyOn>) =>
 describe('event-loop freeze attribution', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    configureBlockingIntervalLog({ enabled: false });
     takeLongestSpan();
+    takeFreezeDetail();
   });
 
   it('a 1.2 s block inside a named tick is logged once and kept in recentFreezes', async () => {
@@ -60,7 +65,7 @@ describe('event-loop freeze attribution', () => {
 
       const lines = freezeLines(warn);
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(/^\[event-loop\] freeze \d+ ms; longest span test:slow-tick \d+ ms$/);
+      expect(lines[0]).toMatch(/^\[event-loop\] freeze \d+ ms; longest span test:slow-tick \d+ ms; whole stretch \d+ ms: .*largest sums .*test:slow-tick 1x \d+ ms/);
 
       const recent = wa.recentFreezes();
       expect(recent).toHaveLength(1);
@@ -73,6 +78,42 @@ describe('event-loop freeze attribution', () => {
 
       // The next window starts clean: the old span is not carried over.
       expect(takeLongestSpan()).toBeNull();
+    } finally {
+      wa.stop();
+    }
+  }, 15_000);
+
+  it('a freeze made of several short steps and a started program says so, with the processor time used', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    configureBlockingIntervalLog({ enabled: true, log: () => {} });
+    const wa = makeGaugedWA();
+    try {
+      await yieldLoop(250); // past the first beat
+      takeLongestSpan();
+      takeFreezeDetail();
+      await new Promise<void>((resolve) => {
+        setTimeout(() => {
+          const step = timedTick('test:short-step', () => block(300));
+          step(); step(); step();
+          withSyncOp(() => execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 700)']));
+          resolve();
+        }, 0);
+      });
+      await yieldLoop(250);
+      sample(wa);
+
+      const line = freezeLines(warn)[0];
+      const m = /longest span .* \d+ ms; whole stretch (\d+) ms: main thread computed (\d+) ms; largest sums (.*)$/.exec(line);
+      expect(m, line).not.toBeNull();
+      expect(Number(m![1])).toBeGreaterThanOrEqual(1500);
+      // Waiting for the started program is not computing.
+      expect(Number(m![1]) - Number(m![2])).toBeGreaterThanOrEqual(500);
+      expect(m![3]).toMatch(/test:short-step 3x (9\d\d|\d{4,}) ms/);
+      expect(m![3]).toMatch(/program other:withSyncOp 1x \d+ ms/);
+      expect(wa.recentFreezes()[0].detail).toContain('test:short-step 3x');
+
+      // The next window starts clean.
+      expect(takeFreezeDetail()).toBeNull();
     } finally {
       wa.stop();
     }

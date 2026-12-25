@@ -24,7 +24,7 @@
 
 import path from 'node:path';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
-import { FreezeLog, takeLongestSpan, watchGarbageCollection, type FreezeRecord } from './eventLoopSpans.js';
+import { FreezeLog, takeFreezeDetail, takeLongestSpan, watchFreezes, watchGarbageCollection, type FreezeRecord } from './eventLoopSpans.js';
 import { JsonlStore } from './storage/JsonlStore.js';
 import type { SessionOwnershipRecord, SessionOwnershipStatus } from './SessionOwnership.js';
 import {
@@ -226,6 +226,7 @@ export class WriteAdmission {
   /** Freeze attribution: which wrapped span ran longest in each window that froze (observation only). */
   private readonly freezeLog = new FreezeLog();
   private stopGcWatch: (() => void) | null = null;
+  private stopFreezeWatch: (() => void) | null = null;
 
   constructor(deps: WriteAdmissionDeps, ownershipStore?: AdmissionOwnershipStore | null) {
     this.d = deps;
@@ -264,6 +265,7 @@ export class WriteAdmission {
       this.histogram = monitorEventLoopDelay({ resolution: 20 });
       this.histogram.enable();
       this.stopGcWatch = watchGarbageCollection();
+      this.stopFreezeWatch = watchFreezes();
       this.gaugeTimer = setInterval(() => this.sampleGauge(), 5000);
       this.gaugeTimer.unref?.();
       this.flushTimer = setInterval(() => this.flushLog(), 2000);
@@ -593,7 +595,7 @@ export class WriteAdmission {
     }
     // Name what ran: the longest wrapped synchronous span of this window is taken every
     // window (so the next one starts clean) and logged only when the window froze.
-    this.freezeLog.sample(this.lastGauge.max, STARVED_WINDOW_THRESHOLD_MS, this.d.now?.() ?? Date.now(), takeLongestSpan());
+    this.freezeLog.sample(this.lastGauge.max, STARVED_WINDOW_THRESHOLD_MS, this.d.now?.() ?? Date.now(), takeLongestSpan(), takeFreezeDetail());
     // lease-lapse-deferred-role-restart §2.3 — bounded per-window history, filled before the reset,
     // so a lapse record written minutes later can still read the window that held a stall.
     this.gaugeRing.push({ atMs: this.d.now?.() ?? Date.now(), maxMs: this.lastGauge.max, p99Ms: this.lastGauge.p99 });
@@ -671,6 +673,8 @@ export class WriteAdmission {
     this.histogram?.disable();
     this.stopGcWatch?.();
     this.stopGcWatch = null;
+    this.stopFreezeWatch?.();
+    this.stopFreezeWatch = null;
     this.histogram = null;
   }
 }

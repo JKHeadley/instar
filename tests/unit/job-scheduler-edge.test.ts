@@ -306,6 +306,26 @@ describe('JobScheduler edge cases', () => {
         expect(mockSM._lastSpawnArgs?.name).toContain('ran-before');
       });
 
+      it('runs a daily job at once when a restart took its scheduled time, not a day later', async () => {
+        // Ran yesterday at 09:30; the server was restarting at 09:30 today and is back at 09:50.
+        await startAt(new Date(2026, 11, 23, 9, 50), new Date(2026, 11, 22, 9, 30, 5), '30 9 * * *');
+        await vi.waitFor(() => expect(mockSM._spawnCount).toBe(1), { timeout: 3000 });
+      });
+
+      it('does NOT run a daily job twice when it did run at its scheduled time', async () => {
+        await startAt(new Date(2026, 11, 23, 9, 50), new Date(2026, 11, 23, 9, 30, 5), '30 9 * * *');
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no second spawn on the same day
+
+        expect(mockSM._spawnCount).toBe(0);
+      });
+
+      it('leaves a frequent job to its next time, so a restart does not start them all together', async () => {
+        await startAt(new Date(2026, 11, 23, 9, 32), new Date(2026, 11, 23, 9, 0, 5), '0,30 * * * *');
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn for a half-hourly job
+
+        expect(mockSM._spawnCount).toBe(0);
+      });
+
       it('does NOT run a one-day job again after its day is over', async () => {
         await startAt(new Date(2026, 11, 14, 22, 2), new Date(2026, 11, 5, 12, 15), '10,15 10,12 5 12 *');
         await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn for a finished one-day job

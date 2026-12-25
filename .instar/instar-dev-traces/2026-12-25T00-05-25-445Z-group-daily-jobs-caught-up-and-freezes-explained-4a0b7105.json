@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-daily-jobs-caught-up-and-freezes-explained",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:05:25.445Z",
+  "artifactPath": "upgrades/side-effects/group-daily-jobs-caught-up-and-freezes-explained.md",
+  "artifactSha256": "80d86c86dc1fb706628ecc5401f09de5869475bf6fc6d6c821c0dd2668788419",
+  "coveredFiles": [
+    "src/core/BlockingIntervalLog.ts",
+    "src/core/WriteAdmission.ts",
+    "src/core/eventLoopSpans.ts",
+    "src/data/awareness/event-loop-freeze-attribution.md",
+    "src/data/stageBCertifiedSet.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/job-scheduler-edge.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more condition in one existing check after a start, and more words at the end of one log line; nothing is stored, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/daily-jobs-caught-up-and-freezes-explained.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-daily-jobs-caught-up-and-freezes-explained.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "985a5490232c2d36c31c8fbde5bcfd81b5db31360ead9a5a66cef742c12f693e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T00:05:25.872Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most one run for each job at a start, only for a scheduled time that passed; the freeze member only adds up times that are measured already"
+  }
+}

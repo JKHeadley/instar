@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-25T00:05:57.231Z",
+  "slug": "group-daily-jobs-caught-up-and-freezes-explained",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 121,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BlockingIntervalLog.ts",
+      "src/core/WriteAdmission.ts",
+      "src/core/eventLoopSpans.ts",
+      "src/data/awareness/event-loop-freeze-attribution.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 90,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "985a5490232c2d36c31c8fbde5bcfd81b5db31360ead9a5a66cef742c12f693e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most one run for each job at a start, only for a scheduled time that passed; the freeze member only adds up times that are measured already"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more condition in one existing check after a start, and more words at the end of one log line; nothing is stored, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T00-05-25-445Z-group-daily-jobs-caught-up-and-freezes-explained-4a0b7105.json",
+      "hash": "23bde90c3343c39f2b95649b4b43ff9ebbbcf0a4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-daily-jobs-caught-up-and-freezes-explained.md",
+      "hash": "e0139bbd7cd97a4cba9e123927a2bbcd11bffe97",
+      "stagedHash": "e0139bbd7cd97a4cba9e123927a2bbcd11bffe97"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BlockingIntervalLog.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "061be15c692254da2e7f6599927fccbca513e34f",
+        "stagedBlob": "722d8ebc43c3fa00ba1b64078a27cb32e10f7242"
+      },
+      {
+        "path": "src/core/WriteAdmission.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "09d95fe4af5cc111ad46439b5922752a8899fff9",
+        "stagedBlob": "784c003eee8328468de6603d38691d2b116e1e61"
+      },
+      {
+        "path": "src/core/eventLoopSpans.ts",
+        "added": 72,
+        "deleted": 26,
+        "baseBlob": "f3196e2c89aa99536d292474171c27ca3569630c",
+        "stagedBlob": "5094474057132d681b3d6531f9965937c28c0232"
+      },
+      {
+        "path": "src/data/awareness/event-loop-freeze-attribution.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fca8fdb014d1b7d8b85cdb337e69193a1e3cffc6",
+        "stagedBlob": "3d464be89a21d00c13c8824e509bc0544529469a"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "9cd6ec09ad5fa4bdc72e5a5886350e392c47cbf9",
+        "stagedBlob": "f90bef1fdceacb7b4c9099f416462a7bd16e6b29"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "b715b4bfa116b50e2dd3b1f615f733b88f8079c0",
+        "stagedBlob": "78b30adb19d49137f5eeb7447374eb576d3c8954"
+      }
+    ]
+  }
+}

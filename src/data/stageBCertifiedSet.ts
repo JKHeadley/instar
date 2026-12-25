@@ -260,6 +260,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Signal-only freeze diagnosis (lease-git-off-event-loop) reached through InFlightSyncOpMarker and SafeGitExecutor; records timings and log lines only, no delivery or lifecycle logic, dev-gated, certified by tests/unit/blocking-interval-log.test.ts — binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/core/eventLoopSpans.ts",
+      "reason": "Signal-only freeze timing reached through BlockingIntervalLog; adds up the durations of named steps for one log line, no delivery or lifecycle logic, covered by tests/unit/event-loop-freeze-attribution.test.ts."
+    },
+    {
       "file": "src/core/InFlightSyncOpMarker.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
