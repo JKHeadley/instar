@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-desktop-stand-ins",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T09:22:08.669Z",
+  "artifactPath": "upgrades/side-effects/group-desktop-stand-ins.md",
+  "artifactSha256": "ab4f3d1e770465b3191165009410b743bc361143eff5fb40f2ee7b1687d44fc5",
+  "coveredFiles": [
+    "tests/helpers/standInScript.ts",
+    "tests/integration/instar-worktree-create.test.ts",
+    "tests/unit/MacDesktopHostCapture.test.ts",
+    "tests/unit/MacDesktopHostIdentity.test.ts",
+    "tests/unit/desktop-displays.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files and one line of a test helper; the stand-ins keep their text; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/desktop-stand-ins.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-desktop-stand-ins.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "93310b30e07b2ada39b0f2cf572f048fa8af05c0c83d82bf52df71f06d483f55",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T09:22:08.956Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only test files change; no action is added."
+  }
+}

@@ -22,7 +22,7 @@ export function writeStandInScript(file: string, text: string): string {
   const shell = text.split('\n', 1)[0];
   if (!SHELL_LINE.test(shell)) throw new Error(`stand-in needs a plain sh or bash first line, got: ${shell}`);
   fs.writeFileSync(`${file}.body`, text);
-  remove(file);
+  if (fs.existsSync(file)) remove(file); // a new one may lie in dist/native, where the funnel deletes nothing
   fs.linkSync(commonScript(shell), file);
   return file;
 }
