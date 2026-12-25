@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-dashboard-pin-sentences",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T03:34:58.355Z",
+  "artifactPath": "upgrades/side-effects/group-dashboard-pin-sentences.md",
+  "artifactSha256": "69f55b01e997f1bc1a25f982e3930b106418ccf1911eabf1a5c6368bdcd77509",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/dashboardPinSentenceText.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/dashboard-pin-sentences.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Changes sentences in instruction files only; no code path, route or stored data changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/dashboard-pin-sentences.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dashboard-pin-sentences.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8c05ab5262e6678ff7ec81af246f1e02b38a6f263d04b5329b5dde382e452545",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T03:34:58.591Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry; the replacement runs once in each update and finds nothing the second time"
+  }
+}
