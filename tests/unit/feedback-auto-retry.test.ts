@@ -59,6 +59,27 @@ describe('feedback auto-retry on every machine', () => {
     expect(results).toHaveLength(2);
   });
 
+  it('files the same automatic fault report once a day, also after a restart; other reports are always filed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = vi.fn().mockResolvedValue(ok());
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { id: _id, submittedAt: _at, forwarded: _f, ...rest } = item('x', false);
+    // A new manager on the same file is what a restarted server has.
+    const file1 = (title: string) => mgr().submit({ ...rest, title });
+
+    const first = await file1('[DEGRADATION] Custody: peer unavailable');
+    expect((await file1('[DEGRADATION] Custody: peer unavailable')).id).toBe(first.id);
+    await file1('[DEGRADATION] Custody: another reason');
+    await file1('The list is empty');
+    await file1('The list is empty');
+    expect(read()).toHaveLength(4);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 1);
+    expect((await file1('[DEGRADATION] Custody: peer unavailable')).id).not.toBe(first.id);
+    expect(read()).toHaveLength(5);
+  });
+
   it('runs one retry pass at a time: concurrent callers share it', async () => {
     fs.writeFileSync(file, JSON.stringify([item('fb-a', false)]));
     let release!: () => void;

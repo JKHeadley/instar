@@ -24,6 +24,8 @@ import { decideFeedbackRetry, parseRetryAfterSeconds } from './feedbackBackoff.j
 
 /** Maximum number of feedback items stored locally. */
 const MAX_FEEDBACK_ITEMS = 1000;
+/** An automatic fault report with the same title is filed once in this time. */
+const FAULT_REPORT_REPEAT_MS = 24 * 60 * 60 * 1000;
 
 /**
  * How often every machine retries its own un-forwarded feedback in-process. A standby machine
@@ -180,6 +182,13 @@ export class FeedbackManager {
    * Submit feedback — stores locally and forwards to webhook.
    */
   async submit(item: Omit<FeedbackItem, 'id' | 'submittedAt' | 'forwarded' | 'agentPseudonym'>): Promise<FeedbackItem> {
+    // DegradationReporter remembers what it filed only until the server restarts; this list outlives that.
+    if (item.title.startsWith('[DEGRADATION] ')) {
+      const onFile = this.loadFeedback().find((f) =>
+        f.title === item.title && Date.now() - Date.parse(f.submittedAt) < FAULT_REPORT_REPEAT_MS);
+      if (onFile) return onFile;
+    }
+
     const agentPseudonym = this.generatePseudonym(item.agentName);
 
     const feedback: FeedbackItem = {
