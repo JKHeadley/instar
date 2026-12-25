@@ -88,6 +88,32 @@ describe('MissingLoginSessionDetector', () => {
     expect(raised).toHaveLength(0);
   });
 
+  it('asks for the sessions only while a login is missing', () => {
+    let asked = 0;
+    let missing: MissingLoginAccount[] = [];
+    const audits: Array<Record<string, unknown>> = [];
+    const detector = new MissingLoginSessionDetector({
+      enabled: () => true,
+      dryRun: () => false,
+      getMissingLoginAccounts: () => missing,
+      getLiveSessions: () => { asked += 1; return [{ sessionName: 'echo-run', configHome: '/h/x' }]; },
+      raiseAttention: () => {},
+      audit: (_event, detail) => audits.push(detail),
+    });
+    expect(detector.tick()).toMatchObject({ ran: true, gapDetected: false });
+    expect(asked).toBe(0);
+    expect(audits).toEqual([{ missingLoginAccounts: 0, liveSessions: null }]); // not asked is not "none"
+
+    missing = [{ accountId: 'acct-a', configHome: '/h/x' }];
+    expect(detector.tick().gapDetected).toBe(true);
+    expect(asked).toBe(1);
+
+    missing = []; // signed in again: the gap closes without asking
+    expect(detector.tick().gapDetected).toBe(false);
+    expect(detector.status().stranded).toEqual([]);
+    expect(asked).toBe(1);
+  });
+
   it('dry-run computes the gap + counts a would-raise but does NOT raise', () => {
     const { detector, raised, audits } = makeDetector({
       dryRun: true,

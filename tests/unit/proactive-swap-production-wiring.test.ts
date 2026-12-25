@@ -22,6 +22,8 @@ describe('proactive swap production transport wiring', () => {
     expect(server).toContain('dryRun: proactiveCfg.loginLoss?.dryRun !== false');
     expect(server).toContain('sessionManager.configHomeForSession(s.tmuxSession)');
     expect(server).toContain('requiresOwnerRelogin(a)');
+    // tmux is asked only when an account has lost its login
+    expect(server).toContain('signedOut.length > 0 ? sessionManager.configHomeForSession(s.tmuxSession) : undefined');
     expect(server).toContain("if (sourceTrigger === 'login-loss')");
   });
 });

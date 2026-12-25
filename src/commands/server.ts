@@ -27500,17 +27500,17 @@ export async function startServer(options: StartOptions): Promise<void> {
         _proactiveSwapMonitor = new ProactiveSwapMonitor({
           listAccounts: () => subscriptionPool.list(),
           placementExcluded,
-          listRunningSessions: () =>
-            state
+          listRunningSessions: () => {
+            // Asking a session for its login home starts tmux: only when some account has lost its login.
+            const signedOut = subscriptionPool.list().filter((a) => requiresOwnerRelogin(a));
+            return state
               .listSessions({ status: 'running' })
               // Only claude-code sessions ride the claude-account pool (legacy
               // records with no framework default to claude-code).
               .filter((s) => s.framework === undefined || s.framework === 'claude-code')
               .map((s) => {
-                const realHome = sessionManager.configHomeForSession(s.tmuxSession);
-                const loginLossAccountId = realHome
-                  ? subscriptionPool.list().find((a) => a.configHome === realHome && requiresOwnerRelogin(a))?.id ?? null
-                  : null;
+                const realHome = signedOut.length > 0 ? sessionManager.configHomeForSession(s.tmuxSession) : undefined;
+                const loginLossAccountId = realHome ? signedOut.find((a) => a.configHome === realHome)?.id ?? null : null;
                 return {
                   sessionName: s.tmuxSession,
                   accountId: s.subscriptionAccountId ?? null,
@@ -27518,7 +27518,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   startedAt: s.startedAt,
                   refreshable: _sessionRefresh?.canRefreshSession(s.tmuxSession) ?? false,
                 };
-              }),
+              });
+          },
           resolveDefaultAccountId: async () =>
             (await inUseAccountResolver.resolve(subscriptionPool.list())).activeAccountId,
           swap: (a) =>
