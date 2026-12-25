@@ -2934,6 +2934,8 @@ export interface BetterSqlite3Copy {
 export function tmuxReportedSessionMissing(err: unknown): boolean {
   const { status, stderr } = (err ?? {}) as { status?: unknown; stderr?: unknown };
   if (typeof status !== 'number') return false; // never ran to an answer
+  // With exit-empty off, tmux stays up after its last session ends.
+  if (String(stderr ?? '').trim() === 'no current target') return true;
   return /can't find session|no server running|error connecting to .*\(No such file or directory\)/.test(String(stderr ?? ''));
 }
 

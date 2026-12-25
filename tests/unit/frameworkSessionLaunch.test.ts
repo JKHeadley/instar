@@ -406,6 +406,15 @@ describe('frameworkSessionLaunch.buildHeadlessLaunch', () => {
       expect(spec.argv).not.toContain('danger-full-access');
     });
 
+    it('keeps a sandboxed job from having its own escalations approved (Codex 0.180.0 default)', () => {
+      const { argv } = buildHeadlessLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex', prompt: 'job' });
+      const policy = argv.indexOf('approval_policy="never"');
+      expect(argv[policy - 1]).toBe('-c');
+      expect(policy).toBeLessThan(argv.indexOf('job'));
+      // `codex exec` rejects this flag, so the policy must travel as config.
+      expect(argv).not.toContain('--ask-for-approval');
+    });
+
     it('appends --dangerously-bypass-hook-trust before the prompt when the codex binary supports it', () => {
       const bin = fakeCodexBinary(true);
       const spec = buildHeadlessLaunch('codex-cli', { binaryPath: bin, prompt: 'do the thing' });

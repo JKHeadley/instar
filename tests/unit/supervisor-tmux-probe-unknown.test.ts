@@ -41,6 +41,7 @@ describe('ServerSupervisor session probe', () => {
 
   it.each([
     ["can't find session: test-agent-server"],
+    ['no current target'],
     ['no server running on /private/tmp/tmux-501/default'],
     ['error connecting to /private/tmp/tmux-501/default (No such file or directory)'],
   ])('reads tmux saying "%s" as gone, so a real death still respawns', (message) => {
@@ -75,8 +76,8 @@ describe('ServerSupervisor session probe', () => {
     expect(handleUnhealthy).not.toHaveBeenCalled();
   });
 
-  it('a health tick with a real missing session still restarts it', async () => {
-    sup.tmuxPath = tmuxThat(`echo "can't find session: x" >&2; exit 1`);
+  it.each(["can't find session: x", 'no current target'])('a health tick restarts a missing session on "%s"', async (message) => {
+    sup.tmuxPath = tmuxThat(`echo "${message}" >&2; exit 1`);
     sup.isRunning = true;
     sup.spawnedAt = Date.now();
     const handleUnhealthy = vi.spyOn(sup, 'handleUnhealthy').mockImplementation(() => {});
@@ -89,6 +90,8 @@ describe('tmuxReportedSessionMissing', () => {
   it('needs both an exit status and the message', () => {
     expect(tmuxReportedSessionMissing({ status: 1, stderr: Buffer.from("can't find session: x") })).toBe(true);
     expect(tmuxReportedSessionMissing({ status: null, stderr: "can't find session: x" })).toBe(false);
+    expect(tmuxReportedSessionMissing({ status: null, stderr: 'no current target' })).toBe(false);
+    expect(tmuxReportedSessionMissing({ status: 1, stderr: 'warning: no current target' })).toBe(false);
     expect(tmuxReportedSessionMissing({ status: 1, stderr: 'server exited unexpectedly' })).toBe(false);
     expect(tmuxReportedSessionMissing(new Error('spawnSync /opt/homebrew/bin/tmux EAGAIN'))).toBe(false);
     expect(tmuxReportedSessionMissing(null)).toBe(false);

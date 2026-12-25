@@ -17,7 +17,7 @@ import {
   LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
-  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf,
+  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
@@ -233,6 +233,7 @@ function cardRowNode(card, refresh, lead, { tagNotStarted = false } = {}) {
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     el('div', { class: 'wc-tile-foot' },
       since ? el('span', { class: 'wc-since', text: since }) : el('span', { class: 'wc-since' }),
+      neutralProjectAnswer(card) ? el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Open card', onclick: () => openCard(card, refresh) }) :
       ranked.primary ? actionsNode(card, [ranked.primary], status, refresh, { primaryFilled: true }) : null),
     status);
 }
@@ -256,8 +257,11 @@ function answerControl(card, status, refresh) {
   const q = card.question;
   if (!q) return null;
   if (Array.isArray(q.options) && q.options.length) {
+    const neutral = neutralProjectAnswer(card);
+    const days = neutral && /asked again in (\d+) days\.$/.exec(q.text)?.[1];
     return el('div', { class: 'confirm-row work-answer', role: 'group', 'aria-label': `Answer: ${q.text}` }, q.options.map((opt) => {
-      const b = el('button', { class: 'btn-primary btn-inline', type: 'button', text: String(opt) });
+      const b = el('button', { class: neutral ? 'btn-quiet btn-inline' : 'btn-primary btn-inline', type: 'button', text: String(opt) });
+      if (days) b.append(el('span', { class: 'wc-return', text: `Asks again in ${days} days` }));
       b.addEventListener('click', () => confirmTap(card, 'answer', { answer: String(opt) }, status, refresh));
       return b;
     }));
@@ -362,9 +366,10 @@ function openCard(card, refresh) {
 
   // ── the recommendation, with the main button right under it ──
   const ranked = rankActions(cardActions(card, { inSheet: true }));
-  const decide = el('section', { class: `wc-decide${card.recommendation ? ' wc-callout' : ''}` },
-    card.recommendation ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
-    card.recommendation ? el('p', { class: 'wc-reco', text: String(card.recommendation) }) : null,
+  const neutral = neutralProjectAnswer(card);
+  const decide = el('section', { class: `wc-decide${neutral ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
+    card.recommendation && !neutral ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
+    card.recommendation ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     ranked.primary || ranked.secondary.length ? actionsNode(card, [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean), status, refresh) : null,
     ranked.quiet.length ? actionsNode(card, ranked.quiet, status, refresh, { quiet: true }) : null,

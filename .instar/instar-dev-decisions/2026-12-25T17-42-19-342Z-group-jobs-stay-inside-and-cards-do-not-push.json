@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-25T17:42:19.342Z",
+  "slug": "group-jobs-stay-inside-and-cards-do-not-push",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 86,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/core/QuotaPoller.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/frameworkSessionLaunch.ts",
+      "src/lifeline/ServerSupervisor.ts"
+    ],
+    "addedLines": 75,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97d606ebe94e18196a33a9f379e4f27881433424bf291929e4c805b321c29261",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or timer is added. An expired login is renewed at most once per expiry; the mark is saved before the attempt."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-41-54-335Z-group-jobs-stay-inside-and-cards-do-not-push-b0ab2fb9.json",
+      "hash": "6a0b0664332698e7ba6fc3d0365c43ca998ece4b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-jobs-stay-inside-and-cards-do-not-push.md",
+      "hash": "92d528fcb143acd3d9ebd5677d34ad3075707b43",
+      "stagedHash": "92d528fcb143acd3d9ebd5677d34ad3075707b43"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 160
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 493
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 414
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "48c041972a600301c6991c92662bf86ca545e7af",
+        "stagedBlob": "a10089f717ddb08fc0a8753134f38ff8a762fb64"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "d794ef65133d52bc02304829279d81df56513c93",
+        "stagedBlob": "f9b687951e465f571161a8fead30d893700cae9f"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "5bde842d511236ed348151229f31c0c792583093",
+        "stagedBlob": "098bbb63952a02c61f5793a6b914cf396acca44b"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 31,
+        "deleted": 5,
+        "baseBlob": "c49f03ea6026569bcf868f8ba13581625d7abbfe",
+        "stagedBlob": "66a4267769804efb48b48dd0544ca1bf60810fc0"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "c287207b0048bfdf324c2f24a665dd41e08c68aa",
+        "stagedBlob": "0975140c6c3dbd5b19b0721a3faedb4282e77bf5"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "53aad1e139b5d2c4a6e0eeb41a3ea2b1558cc4ca",
+        "stagedBlob": "ee2f661d98434017dd92aed4f7fd0a5f670e1df8"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "6d5297e6f4a776529854e8536575d7e44926135f",
+        "stagedBlob": "bc0b0d2ccca2fc458906dcbb187423ca413db8d8"
+      }
+    ]
+  }
+}

@@ -231,6 +231,16 @@ export function coversWords(card) {
 export function chiefOfStaffCard(card) { return !!card && card.serverOwned === true; }
 export const CHIEF_OF_STAFF_WORDS = 'From the Chief of Staff';
 
+// The project writer puts directions in the recommendation field. Only its stock directions are neutral.
+export function neutralProjectAnswer(card) {
+  const options = card?.question?.options;
+  if (!chiefOfStaffCard(card) || card.waitKind !== 'confirm' || card.status !== 'waiting-on-person'
+      || !Array.isArray(options) || options.length !== 1 || options[0] !== 'Not yet') return false;
+  return !card.recommendation
+    || card.recommendation === "Decide the items marked as needing your judgment: check them on the project's page, or reply in its conversation."
+    || card.recommendation === "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
+}
+
 /** Whose turn it is, for the card's colour: you (light red), agent or others (light blue), nobody. */
 export function turnOf(card) { return card && ['you', 'agent', 'others', 'nobody'].includes(card.turn) ? card.turn : null; }
 
@@ -386,7 +396,10 @@ export function tapCovers(card, action, extra = {}) {
   };
   switch (action) {
     case 'approve': full(); lines.push({ label: 'Your approval', text: 'Lets the agent start on exactly this card. Any later change to it needs your approval again.' }); break;
-    case 'answer': lines.push({ label: 'Question', text: String((card.question && card.question.text) || '') }); if (card.recommendation) lines.push({ label: 'The agent recommends', text: String(card.recommendation) }); lines.push({ label: 'Your answer', text: String(extra.answer || '') }); break;
+    case 'answer':
+      lines.push({ label: 'Question', text: String((card.question && card.question.text) || '') });
+      if (card.recommendation) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
+      lines.push({ label: 'Your answer', text: String(extra.answer || '') }); break;
     case 'confirm-done':
       lines.push({ label: 'Each done item and its evidence', items: claimEvidence(card).map((it) => `${it.text}: ${it.evidence.length ? it.evidence.join(' / ') : 'no evidence listed'}`) });
       lines.push({ label: 'Your confirmation', text: 'Finishes the card on this evidence.' });

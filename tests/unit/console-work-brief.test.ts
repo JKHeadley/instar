@@ -5,11 +5,12 @@
  * conversation as a chat, and tiles with one main button.
  */
 // @ts-nocheck — the console modules are browser-native ESM (.js), no types.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
-  parseNeed, cardBrief, unescapeMd, dropWaitId, checkStatusOf, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf, firstSentence,
+  tapCovers, tapBody, parseNeed, cardBrief, unescapeMd, dropWaitId, checkStatusOf, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf, firstSentence,
 } from '../../dashboard/console/work-model.js';
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
@@ -174,6 +175,77 @@ async function render(c, messages) {
 
 describe('the page', () => {
   beforeEach(() => installDom());
+
+  const confirmation = (over = {}) => card({
+    status: 'waiting-on-person', waitKind: 'confirm', need: CONFIRM_NEED,
+    recommendation: "Decide the items marked as needing your judgment: check them on the project's page, or reply in its conversation.",
+    question: { id: 'q1', text: 'Do you find the report useful? If not, tap "Not yet": this leaves your list and is asked again in 14 days.', options: ['Not yet'] },
+    ...over,
+  });
+
+  it('a project tile opens the choices instead of offering Not yet alone', async () => {
+    const { main } = await render(confirmation());
+    const open = main.querySelector('.wc-tile-foot button');
+    expect(open.textContent).toBe('Open card');
+    open.click();
+    expect(document.querySelector('.wc-decide')).toBeTruthy();
+  });
+
+  it('project directions give all three answers equal weight and keep the delay beside Not yet', async () => {
+    const c = confirmation();
+    const { main } = await render(c);
+    main.querySelector('.work-open').click();
+    const decide = document.querySelector('.wc-decide');
+    expect(decide.textContent).not.toContain('Recommended');
+    expect(decide.textContent).toContain(c.recommendation);
+    const answers = [...decide.querySelectorAll('.work-actions:not(.wc-quiet-actions) button')];
+    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Not yet', 'Done', 'Not important']);
+    expect(answers.every(b => b.className === 'btn-quiet btn-inline')).toBe(true);
+    expect(answers[0].querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
+    answers[0].click();
+    expect(document.querySelector('.story').textContent).not.toContain('The agent recommends');
+    expect(document.querySelector('.story').textContent).toContain('Your answerNot yet');
+    expect(tapBody(c, 'answer', { answer: 'Not yet' }).body.answer).toBe('Not yet');
+  });
+
+  it('checks both server messages and shows the Confirm done directions without recommending an answer', async () => {
+    const source = readFileSync(path.resolve(__dirname, '../../src/core/ChiefOfStaffWaitCards.ts'), 'utf8');
+    const second = "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
+    for (const text of [confirmation().recommendation, second]) {
+      expect(source).toContain(`'${text.replaceAll("'", "\\'")}'`);
+    }
+    const { main } = await render(confirmation({ recommendation: second }));
+    main.querySelector('.work-open').click();
+    const decide = document.querySelector('.wc-decide');
+    expect(decide.textContent).toContain(second);
+    expect(decide.textContent).not.toContain('Recommended');
+    expect(decide.querySelector('.btn-primary')).toBeNull();
+    expect(decide.querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
+  });
+
+  it('a project with no recommendation still explains the wait and has no filled answer', async () => {
+    const { main } = await render(confirmation({ recommendation: null }));
+    main.querySelector('.work-open').click();
+    expect(document.querySelector('.wc-decide .btn-primary')).toBeNull();
+    expect(document.querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
+  });
+
+  it('a real recommendation keeps its heading, main button and confirmation text', async () => {
+    const c = confirmation({ recommendation: 'Wait for the next report before deciding.' });
+    const { main } = await render(c);
+    main.querySelector('.work-open').click();
+    expect(document.querySelector('.wc-callout .wc-label').textContent).toBe('Recommended');
+    expect(document.querySelector('.wc-reco').textContent).toBe(c.recommendation);
+    expect(document.querySelector('.wc-decide .btn-primary').textContent).toBe('Not yet');
+    expect(tapCovers(c, 'answer', { answer: 'Not yet' })).toContainEqual({ label: 'The agent recommends', text: c.recommendation });
+  });
+
+  it('a matching option on an ordinary card does not promise a reminder', async () => {
+    const { main } = await render(confirmation({ serverOwned: false }));
+    main.querySelector('.work-open').click();
+    expect(document.querySelector('.wc-return')).toBeNull();
+    expect(document.querySelector('.wc-decide .btn-primary').textContent).toBe('Not yet');
+  });
 
   it('a tile: status chip, title, the ask, since when, and exactly one main button', async () => {
     const { main } = await render(card());

@@ -82,6 +82,7 @@ export type TokenResolution =
 
 export type TokenResolver = (
   account: SubscriptionAccount,
+  onExpiry?: (expiresAt: number) => void,
 ) => TokenResolution | Promise<TokenResolution>;
 
 /**
@@ -268,12 +269,12 @@ export const QUOTA_SNAPSHOT_STALE_AFTER_MS = 30 * 60 * 1000;
  * persisted, never logged. Reads via the shared OAuthRefresher
  * locator (macOS keychain `Claude Code-credentials-<sha256(configHome)[0:8]>`,
  * else `<configHome>/.credentials.json`) so the resolver and the refresher always
- * agree on WHERE a config home's credentials live. NOTE: an EXPIRED access token
- * is still returned here (it's a valid string) — expiry is detected by the usage
- * read's 401 and recovered by the refresher, not by this resolver.
+ * agree on WHERE a config home's credentials live. Return even an expired token.
+ * The usage poller uses the expiry from this same read only after a 429.
  */
 export async function defaultTokenResolver(
   account: SubscriptionAccount,
+  onExpiry?: (expiresAt: number) => void,
 ): Promise<TokenResolution> {
   if (account.provider !== 'anthropic' || account.framework !== 'claude-code') {
     return null;
@@ -292,6 +293,7 @@ export async function defaultTokenResolver(
         : 'credential-absent-or-unreadable',
     };
   }
+  if (typeof read.oauth.expiresAt === 'number') onExpiry?.(read.oauth.expiresAt);
   const tok = read.oauth.accessToken;
   return typeof tok === 'string' && tok.startsWith('sk-ant-oat')
     ? tok
@@ -790,6 +792,7 @@ export class QuotaPoller {
 
   /**
    * Poll one account: resolve token transiently, read usage, map to snapshot.
+   * A 429 with a proven past expiry joins the 401/403 path once per expiry.
    * On a usage-read auth failure (401/403) the access token may simply have
    * EXPIRED while the refresh token is still valid — so the poller attempts a
    * refresh-token exchange and ONE retry BEFORE declaring needs-reauth. Only a
@@ -849,6 +852,21 @@ export class QuotaPoller {
     if (read === null) return 'network';
     if (read.authFailed) return null;
     return { token: stored, body: read.body };
+  }
+
+  // Claim this expiry synchronously before the exchange. Overlapping reads can have
+  // stale account snapshots, so check the live machine-local pool, not the caller's copy.
+  private claimExpired429(accountId: string, expiry: number): boolean {
+    if (!Number.isFinite(expiry) || expiry <= 0 || expiry >= this.now()) return false;
+    try {
+      const current = this.pool.get(accountId);
+      // A delayed response for an older login must not move the mark backwards.
+      if (!current || (current.last429RefreshExpiry ?? 0) >= expiry) return false;
+      return this.pool.update(accountId, { last429RefreshExpiry: expiry })?.last429RefreshExpiry === expiry;
+    } catch {
+      // @silent-fallback-ok: without a durable claim keep the ordinary 429 outcome.
+      return false;
+    }
   }
 
   /** The read itself, returning a typed result (see {@link PollAccountResult}). */
@@ -967,7 +985,8 @@ export class QuotaPoller {
       return { kind: 'snapshot', snap, attributedId };
     }
 
-    const tokenResolution = await this.tokenResolver(slotAccount);
+    let expiry = NaN;
+    const tokenResolution = await this.tokenResolver(slotAccount, value => { expiry = value; });
     if (typeof tokenResolution !== 'string') {
       if (tokenResolution && 'reauthNeeded' in tokenResolution && tokenResolution.reauthNeeded) {
         this.markNeedsReauth(slotAccount, tokenResolution.reason);
@@ -1025,7 +1044,7 @@ export class QuotaPoller {
     let body: Record<string, unknown> | null;
     // The token whose answer became `body` (the renewed one when Claude Code renewed the login).
     let bodyToken = token;
-    if (read.authFailed) {
+    if (read.authFailed || (read.status === 429 && this.claimExpired429(slotAccount.id, expiry))) {
       const refreshed = await this.refresher(slotAccount);
       if (!refreshed.ok) {
         if (refreshed.reason === 'write-skipped') {
@@ -1050,6 +1069,13 @@ export class QuotaPoller {
         if (renewed === 'network') {
           this.loginChecks.set(slotAccount.id, 'unavailable');
           return { kind: 'failed', attributedId: slotAccount.id, reason: 'network' };
+        }
+        // After a 429 only a real refusal proves the login gone. A throttled or unreachable renewal does not.
+        const refused = refreshed.reason === 'no-refresh-token'
+          || (refreshed.reason === 'exchange-failed' && (refreshed.status === 400 || refreshed.status === 401));
+        if (!renewed && !read.authFailed && !refused) {
+          this.loginChecks.set(slotAccount.id, 'unavailable');
+          return { kind: 'failed', attributedId: slotAccount.id, reason: 'http-error' };
         }
         if (!renewed) {
           // No refresh token, or the exchange was rejected — genuine re-auth.
