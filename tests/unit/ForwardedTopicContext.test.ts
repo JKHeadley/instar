@@ -53,16 +53,18 @@ describe('cross-machine reply evidence', () => {
       { messageId: 136473, fromUser: true, timestamp: '2026-11-03T05:19:55Z', text: 'Please look into this' },
       { messageId: 136475, fromUser: false, timestamp: '2026-11-03T05:20:18Z', text: 'Got it' },
     ];
-    expect(replyEvidenceForInbound(messages, 136473, true)).toBe('answered');
-    expect(replyEvidenceForInbound(messages, 999, false)).toBe('unknown');
-    expect(replyEvidenceForInbound(messages.slice(0, 1), 136473, true)).toBe('unknown');
-    expect(replyEvidenceForInbound(messages.slice(0, 1), 136473, false)).toBe('unanswered');
+    const received = '2026-11-03T05:19:57Z';
+    expect(replyEvidenceForInbound(messages, received, true)).toBe('answered');
+    expect(replyEvidenceForInbound(messages.slice(0, 1), '2026-11-03T05:19:00Z', false)).toBe('unknown'); // the read starts after it
+    expect(replyEvidenceForInbound(messages.slice(0, 1), received, true)).toBe('unknown');
+    expect(replyEvidenceForInbound(messages.slice(0, 1), received, false)).toBe('unanswered');
+    expect(replyEvidenceForInbound([messages[0]!, { ...messages[1]!, provenance: 'automation' }], received, false)).toBe('unanswered');
   });
 });
 
 it('permits a genuinely unanswered local topic after a complete self-only placement read', async () => {
   const { crossMachineReplyEvidence } = await import('../../src/core/ForwardedTopicContext.js');
   const messages = [{ messageId: 100, fromUser: true, timestamp: '2026-11-04T18:00:00Z' }];
-  expect(crossMachineReplyEvidence(messages, 100, [], [], [], true)).toBe('unanswered');
-  expect(crossMachineReplyEvidence(messages, 100, [], [], [], false)).toBe('unknown');
+  expect(crossMachineReplyEvidence(messages, '2026-11-04T18:00:01Z', [], [], [], true)).toBe('unanswered');
+  expect(crossMachineReplyEvidence(messages, '2026-11-04T18:00:01Z', [], [], [], false)).toBe('unknown');
 });

@@ -20,6 +20,7 @@
 
 import type { MessageProcessingLedger, SenderEnvelope } from './MessageProcessingLedger.js';
 import { computeReplyIdempotencyKey } from './MessageProcessingLedger.js';
+import { formatLocalTimestamp } from '../utils/localTime.js';
 
 export interface StuckRecoveryDeps {
   ledger: MessageProcessingLedger;
@@ -69,9 +70,24 @@ export interface StuckRecoveryResult {
    * Entries whose re-run budget was exhausted this pass: terminally marked
    * 'abandoned' (so they stop re-looping every cycle) and surfaced here so the
    * caller emits a "I didn't get to this — resend" loss notice. The abandonment
-   * is never silent. Each: the topic it arrived on + its dedupeKey.
+   * is never silent. Each: the topic it arrived on + its dedupeKey. `tooOld`
+   * carries the message when it waited over a day; the notice names it.
    */
-  abandoned: Array<{ topic: string; dedupeKey: string }>;
+  abandoned: Array<{ topic: string; dedupeKey: string; tooOld?: { receivedAt: string; text: string } }>;
+}
+
+/** After this time a stuck message is closed or handed back to its sender. Before, one whose answer
+ * could not be confirmed was held on every pass for ever, and nobody was told. */
+export const MAX_STUCK_AGE_MS = 24 * 60 * 60_000;
+
+/** One notice for all messages of a conversation that waited over a day: it names the first three. */
+export function tooOldNotice(messages: ReadonlyArray<{ receivedAt: string; text: string }>): string {
+  const named = messages.slice(0, 3).map(({ receivedAt, text }) => {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    return `${formatLocalTimestamp(receivedAt)}: "${flat.length > 80 ? `${flat.slice(0, 80)}…` : flat}"`;
+  });
+  const more = messages.length - named.length;
+  return `I can't confirm that I answered ${messages.length === 1 ? 'this message' : 'these messages'} of yours:\n${named.join('\n')}${more > 0 ? `\nand ${more} more` : ''}\nPlease send again what you still need.`;
 }
 
 /**
@@ -90,7 +106,7 @@ export function recoverStuckMessages(deps: StuckRecoveryDeps): StuckRecoveryResu
   let recovered = 0;
   let skipped = 0;
   let alreadyHandled = 0;
-  const abandoned: Array<{ topic: string; dedupeKey: string }> = [];
+  const abandoned: StuckRecoveryResult['abandoned'] = [];
   for (const entry of stuck) {
     if (!entry.inputSnapshot || !entry.topic) {
       skipped++;
@@ -108,6 +124,20 @@ export function recoverStuckMessages(deps: StuckRecoveryDeps): StuckRecoveryResu
       deps.ledger.advanceCursor(entry.dedupeKey);
       deps.logger?.(`stuck-recovery: ${entry.dedupeKey} already answered on its topic since receipt — committing, not re-running`);
       alreadyHandled++;
+      continue;
+    }
+    if ((deps.now?.() ?? Date.now()) - Date.parse(entry.receivedAt) >= MAX_STUCK_AGE_MS) {
+      // Too old to act on: close it when an answer followed, otherwise ask the sender. Never a re-run.
+      if (remoteReply === 'answered') {
+        deps.ledger.commitReply(entry.dedupeKey, computeReplyIdempotencyKey(entry.dedupeKey, 0), deps.epoch);
+        deps.ledger.advanceCursor(entry.dedupeKey);
+        alreadyHandled++;
+      } else {
+        deps.ledger.markAbandoned(entry.dedupeKey, deps.epoch);
+        abandoned.push({ topic: entry.topic, dedupeKey: entry.dedupeKey, tooOld: { receivedAt: entry.receivedAt, text: entry.inputSnapshot } });
+        skipped++;
+      }
+      deps.logger?.(`stuck-recovery: ${entry.dedupeKey} is over a day old — ${remoteReply === 'answered' ? 'answered on its topic, closing' : 'asking the sender'}`);
       continue;
     }
     if (remoteReply === 'answered' || remoteReply === 'unknown') {

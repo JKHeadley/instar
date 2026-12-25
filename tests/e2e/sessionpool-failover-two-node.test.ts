@@ -110,7 +110,7 @@ describe('sessionPool failover — two-node (owner offline → standby takes ove
     const placements = h.b.reader.query({ topic: TOPIC, kind: 'topic-placement', limit: 100 });
     const priorOwners = placements.entries.map(e => (e.data as { owner?: string }).owner)
       .filter((owner): owner is string => !!owner && owner !== h.b.machineId);
-    const evidence = crossMachineReplyEvidence(pool.messages, 5000, priorOwners,
+    const evidence = crossMachineReplyEvidence(pool.messages, '2026-11-04T18:00:00Z', priorOwners,
       pool.pool.queried, pool.pool.failed.map(f => f.machineId), !placements.truncated);
     expect(evidence).toBe('unknown');
     const duplicateAnswers: string[] = [];

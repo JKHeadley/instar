@@ -27,6 +27,8 @@ export interface ForwardedHistoryMessage {
   authorship?: string;
   authorshipAgentId?: string | null;
   messageId?: number;
+  /** Who wrote an outbound row: 'automation' is a notice, not an answer. */
+  provenance?: string;
 }
 
 /**
@@ -59,18 +61,18 @@ export function formatForwardedTopicContext(
   return lines.join('\n');
 }
 
-/** Evidence about a specific inbound from a merged pool history read. */
+/** Evidence about an inbound from a merged pool history read, by the time the ledger received it.
+ * Its key cannot be looked up: it holds Telegram's update number, a history row the message number. */
 export function replyEvidenceForInbound(
   messages: ForwardedHistoryMessage[],
-  inboundMessageId: number,
+  receivedAt: string,
   failedPeerRead: boolean,
 ): 'answered' | 'unanswered' | 'unknown' {
-  const target = messages.find(m => m.fromUser && m.messageId === inboundMessageId);
-  if (!target) return 'unknown';
-  const received = Date.parse(String(target.timestamp));
-  if (!Number.isFinite(received)) return 'unknown';
-  if (messages.some(m => !m.fromUser && Number.isFinite(Date.parse(String(m.timestamp))) && Date.parse(String(m.timestamp)) >= received)) return 'answered';
-  return failedPeerRead ? 'unknown' : 'unanswered';
+  const received = Date.parse(receivedAt);
+  const at = (m: ForwardedHistoryMessage) => Date.parse(String(m.timestamp));
+  if (messages.some(m => !m.fromUser && m.provenance !== 'automation' && at(m) >= received)) return 'answered';
+  // "Unanswered" needs a read that reaches back to the message.
+  return !failedPeerRead && messages.some(m => at(m) <= received) ? 'unanswered' : 'unknown';
 }
 
 export const INCOMPLETE_TOPIC_HISTORY_WARNING =
@@ -79,12 +81,12 @@ export const INCOMPLETE_TOPIC_HISTORY_WARNING =
 /** Positive owner-read proof for replay. A reply is only a hold signal. */
 export function crossMachineReplyEvidence(
   messages: ForwardedHistoryMessage[],
-  inboundMessageId: number,
+  receivedAt: string,
   priorOwners: string[],
   queriedOwners: string[],
   failedOwners: string[],
   completeResponse: boolean,
 ): 'answered' | 'unanswered' | 'unknown' {
   const complete = completeResponse && priorOwners.every(owner => queriedOwners.includes(owner) && !failedOwners.includes(owner));
-  return replyEvidenceForInbound(messages, inboundMessageId, !complete);
+  return replyEvidenceForInbound(messages, receivedAt, !complete);
 }

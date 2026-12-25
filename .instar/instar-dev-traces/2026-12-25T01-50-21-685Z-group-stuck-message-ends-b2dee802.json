@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-stuck-message-ends",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:50:21.685Z",
+  "artifactPath": "upgrades/side-effects/group-stuck-message-ends.md",
+  "artifactSha256": "31e1009541ff5361a48a4c6eef1cbb52574ea2cf38dbe5049b1625c46c2519a4",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ForwardedTopicContext.ts",
+    "src/messaging/stuckMessageRecovery.ts",
+    "tests/e2e/sessionpool-failover-two-node.test.ts",
+    "tests/unit/ForwardedTopicContext.test.ts",
+    "tests/unit/stuck-message-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One comparison goes by time instead of a number that never matched, and one wait gets an end; no stored format changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/stuck-message-ends.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stuck-message-ends.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bc050d51f3e3a2cac668033c97975838cedc1a5d9a675e4edc3783579822117c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:50:22.009Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one notice for each conversation with old messages; an entry leaves the state the loop reads in the same step, so it cannot repeat"
+  }
+}

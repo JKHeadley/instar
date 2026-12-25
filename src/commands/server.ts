@@ -368,7 +368,7 @@ import { createHandoffSentinelBootWiring } from '../core/handoffSentinelBootWiri
 import type { HandoffOutcome } from '../core/HandoffSentinel.js';
 import { MessageProcessingLedger } from '../messaging/MessageProcessingLedger.js';
 import { dedupeKeyFor } from '../messaging/ingressDedup.js';
-import { recoverStuckMessages } from '../messaging/stuckMessageRecovery.js';
+import { recoverStuckMessages, tooOldNotice } from '../messaging/stuckMessageRecovery.js';
 import { SenderRejectionNoticer, SENDER_DEAUTHORIZED_CAUSE } from '../core/senderRejectionNotice.js';
 import { appendMeshRejection } from '../core/meshRejectionLog.js';
 import { ReplyMarkerTransport } from '../core/ReplyMarkerTransport.js';
@@ -40754,9 +40754,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   .filter((owner): owner is string => typeof owner === 'string' && owner !== _meshSelfId);
               } catch { failed = true; }
               for (const entry of entries.filter(e => e.topic === topic)) {
-                const id = Number(entry.dedupeKey.split(':').at(-1));
                 remoteEvidence.set(entry.dedupeKey,
-                  Number.isSafeInteger(id) ? crossMachineReplyEvidence(history, id, priorOwners, queriedIds, failedIds, !failed) : 'unknown');
+                  crossMachineReplyEvidence(history, entry.receivedAt, priorOwners, queriedIds, failedIds, !failed));
               }
             }));
           }
@@ -40802,7 +40801,15 @@ export async function startServer(options: StartOptions): Promise<void> {
           // 'processing', so the next cycle won't re-select it).
           if (res.abandoned.length > 0) {
             const byTopic = new Map<string, number>();
-            for (const a of res.abandoned) byTopic.set(a.topic, (byTopic.get(a.topic) ?? 0) + 1);
+            const tooOld = new Map<string, Array<{ receivedAt: string; text: string }>>();
+            for (const a of res.abandoned) {
+              if (a.tooOld) tooOld.set(a.topic, [...(tooOld.get(a.topic) ?? []), a.tooOld]);
+              else byTopic.set(a.topic, (byTopic.get(a.topic) ?? 0) + 1);
+            }
+            for (const [topic, messages] of tooOld) {
+              const tid = Number(topic);
+              notify('SUMMARY', 'stuck-recovery', tooOldNotice(messages), Number.isFinite(tid) ? tid : undefined);
+            }
             for (const [topic, count] of byTopic) {
               const tid = Number(topic);
               notify('SUMMARY', 'stuck-recovery',
