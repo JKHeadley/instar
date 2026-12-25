@@ -577,6 +577,9 @@ export interface IMessageStore {
   /** Read retry metadata without reopening unchanged envelopes when supported. */
   queryRetryInbox?(agentName: string): Promise<RetryInboxEntry[]>;
 
+  /** Envelopes with a relay, delivery or notice that a start of the server has to finish. */
+  queryUnfinishedInbox?(agentName: string): Promise<MessageEnvelope[]>;
+
   /** Query outbox messages with filters */
   queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
 

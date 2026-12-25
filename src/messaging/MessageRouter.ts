@@ -247,12 +247,16 @@ export class MessageRouter implements IMessageRouter {
   /** §D.5: the per-machine relay queue (null without cross-machine deps). */
   private relayQueue: CrossMachineRelayQueue | null = null;
 
+  private unfinishedInbox(): Promise<MessageEnvelope[]> {
+    return this.store.queryUnfinishedInbox?.(this.config.localAgent) ?? this.store.queryInbox(this.config.localAgent);
+  }
+
   /** Start the relay queue and give every envelope still `relaying` its one pass. */
   async startRelayQueue(): Promise<void> {
     if (!this.relayQueue) return;
     this.relayQueue.start();
     try {
-      const all = await this.store.queryInbox(this.config.localAgent);
+      const all = await this.unfinishedInbox();
       for (const env of all) {
         if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine) this.relayQueue.enqueue(env);
       }
@@ -397,7 +401,7 @@ export class MessageRouter implements IMessageRouter {
   /** Recover persisted unfinished attempts; the exclusive wrapper rereads state. */
   async recoverPendingRelayed(): Promise<void> {
     let all: MessageEnvelope[] = [];
-    try { all = await this.store.queryInbox(this.config.localAgent); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
+    try { all = await this.unfinishedInbox(); } catch { return; } // @silent-fallback-ok: unreadable persisted state grants no delivery authority
     for (const env of all) {
       if (!env.delivery.deliveryPending) continue;
       if (['delivered', 'read', 'failed', 'expired', 'dead-lettered'].includes(env.delivery.phase)) continue;

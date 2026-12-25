@@ -56,12 +56,17 @@ interface CachedRetryEntry {
   revision: string;
   recipient: string;
   entry: RetryInboxEntry;
+  /** A start of the server has to finish something here: a relay, a delivery or a notice. */
+  unfinished: boolean;
 }
 
 export class MessageStore implements IMessageStore {
   private readonly basePath: string;
   private lastInboxSkipCount = 0;
   private retryInboxCache = new Map<string, CachedRetryEntry>();
+
+  /** The pass over the store that runs now; callers that arrive meanwhile share it. */
+  private retryScan: { agentName: string; pass: Promise<RetryInboxEntry[]> } | null = null;
 
   constructor(basePath: string) {
     this.basePath = basePath;
@@ -336,6 +341,28 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
+    if (this.retryScan?.agentName === agentName) return this.retryScan.pass;
+    const pass = this.scanRetryInbox(agentName).finally(() => {
+      if (this.retryScan?.pass === pass) this.retryScan = null;
+    });
+    this.retryScan = { agentName, pass };
+    return pass;
+  }
+
+  /**
+   * The envelopes a start of the server has to finish. Uses the retry pass, so three
+   * callers and the first retry round open the store once and not four times, and only
+   * these envelopes are held in memory. A read message has nothing left to finish.
+   */
+  async queryUnfinishedInbox(agentName: string): Promise<MessageEnvelope[]> {
+    const entries = await this.queryRetryInbox(agentName);
+    const unfinished = entries.filter(({ message, delivery }) =>
+      delivery.phase !== 'read' && this.retryInboxCache.get(`${message.id}.json`)?.unfinished);
+    const envelopes = await Promise.all(unfinished.map(({ message }) => this.get(message.id)));
+    return envelopes.filter((envelope): envelope is MessageEnvelope => envelope !== null);
+  }
+
+  private async scanRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
     const storeDir = path.join(this.basePath, 'store');
     let files: string[];
     try {
@@ -375,6 +402,7 @@ export class MessageStore implements IMessageStore {
       return {
         revision,
         recipient: message.to.agent,
+        unfinished: delivery.phase === 'relaying' || !!delivery.deliveryPending || (!!delivery.noticePending && !delivery.noticeSentAt),
         entry: {
           message: { id: message.id, createdAt: message.createdAt, ttlMinutes: message.ttlMinutes, type: message.type },
           delivery: {
