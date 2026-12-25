@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-requests-show-at-once-and-one-false-report-less",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:34:49.581Z",
+  "artifactPath": "upgrades/side-effects/group-requests-show-at-once-and-one-false-report-less.md",
+  "artifactSha256": "0951ea8864e98cd63c80a999adb39779dc66f88ccf46df78af39fd7d8efc0065",
+  "coveredFiles": [
+    "dashboard/console/needs-strip.js",
+    "src/core/AgentWorktreeDetector.ts",
+    "tests/unit/AgentWorktreeDetector.test.ts",
+    "tests/unit/console-needs-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of one condition each, in one dashboard file and one source file; no authority, route or setting is added.",
+  "eli16Path": "upgrades/side-effects/requests-show-at-once-and-one-false-report-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-requests-show-at-once-and-one-false-report-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "280107473cf4a3e520cd69e91f1fcd8d9fcd847c77f38981ad9c0c59c7807473",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T15:34:50.011Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One repeating entry ends; no loop, timer or retry is added."
+  }
+}

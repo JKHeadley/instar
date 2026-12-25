@@ -263,8 +263,9 @@ and refuses if `st_uid != geteuid()` or `st_mode & 0o077 != 0`.
 
 **Ledger is signal, never authority.** The Layer 4 detector
 **must not** use the ledger as an allowlist. The detector's only
-decision rule is path-based: `worktree_path` starts with
-`realpath(<agent_home>/.worktrees)` for *some* registered agent.
+decision rule is path-based: `worktree_path` lies inside
+`realpath(<agent_home>)` for *some* agent home on this machine.
+New worktrees are still created only in `<agent_home>/.worktrees/`.
 This invariant is restated in §Side-effects (under "Signal vs
 authority") so future maintainers don't drift.
 
@@ -362,9 +363,9 @@ Per agent home (so it sees its own worktrees by default).
    canonical repo's own working tree (or marked `bare`). The detector
    compares each path against `realpath(<instar_repo>)` and skips
    it; bare entries are skipped outright.
-4. For each remaining entry whose path is not under
-   `<this-agent-home>/.worktrees/` (and that exists on disk — stale
-   entries are silently ignored), emit an attention-queue item with
+4. For each remaining entry whose path is not inside an agent home
+   (and that exists on disk — stale entries are silently ignored),
+   emit an attention-queue item with
    `category: 'worktree-misplaced'` and a deterministic dedupe key
    `worktree-misplaced:sha256(worktree_path)`. Items with the same
    key within 24h are not re-emitted.

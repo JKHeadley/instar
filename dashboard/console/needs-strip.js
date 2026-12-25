@@ -259,8 +259,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     }
     const focused = document.activeElement;
     const focusInStrip = host.contains(focused);
-    // Keep a live action stable during ordinary polling. A heading is only a reading position.
-    if (background && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
+    // Protect an existing action during polling. Focus on Hide while loading must not discard the first answer.
+    if (background && answer?.ok && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
     failure = res?.ok || denied ? null : res?.status === 409 ? 'stale' : 'retry';
     retryTarget = denied ? { cursor: null, start: 0 } : target;
     cursor = denied ? null : target.cursor;

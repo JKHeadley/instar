@@ -67,7 +67,8 @@ operator to do.
 
 **4. A detector watches for mistakes.** When an agent starts up, a
 lightweight check looks at the shared instar repo's worktree list and
-flags anything that isn't inside an agent's safe area. It doesn't
+flags anything that isn't inside an agent's safe area. The safe area is
+the agent's whole home folder, not only its `.worktrees/` folder. It doesn't
 delete or move anything — it just surfaces the problem so it gets
 fixed.
 
@@ -112,8 +113,8 @@ Grok externally) found real things in the first draft. Big ones:
   branch, and asserts the final path is inside the agent home with
   a `realpath` check.
 
-- **Audit trail and detector promoted to v1.** Originally R-4 deferred
-  detection to a follow-up. Reviewers pointed out the convention has
+- **Audit trail and detector promoted to v1.** The first draft (R-4)
+  left detection out of v1. Reviewers pointed out the convention has
   zero observability without it. New spec ships the detector + an
   audit ledger in the same PR.
 
@@ -174,8 +175,8 @@ without material new findings, I'll publish the convergence report and
 ask for your approval. Otherwise I'll iterate again.
 
 Full spec at `docs/specs/AGENT-WORKTREE-CONVENTION-SPEC.md` covers the
-side-effects review framework, tests, sequencing, and five deferred
-residuals (operational follow-ups, not spec gaps).
+side-effects review framework, tests, sequencing, and what v1 leaves open
+(its list Residuals, R-1 to R-11).
 
 ## Amendment (2026-05-29): make the pre-commit gate real in every worktree
 

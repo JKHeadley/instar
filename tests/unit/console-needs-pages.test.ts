@@ -247,6 +247,31 @@ describe('paging the Needs-you strip', () => {
     expect(get).toHaveBeenLastCalledWith('/needs');
     expect(host.textContent).toContain('Showing 1–100');
   });
+  it('shows the first response even when opening the list put focus on Hide during loading', async () => {
+    stop = mountNeedsStrip(host, { get: async () => page(), hrefFor: (a: { href: string }) => a.href, open: false });
+    host.querySelector<HTMLButtonElement>('.needs-compact')!.click();
+    expect(document.activeElement).toBe(host.querySelector('.needs-close'));
+    expect(host.textContent).toContain('Checking what needs you');
+    await Promise.resolve();
+    expect(host.querySelector('a.needs-row')?.getAttribute('href')).toBe(cardHref(1));
+    expect(document.activeElement).toBe(host.querySelector('.needs-heading'));
+    expect(host.textContent).not.toContain('Checking what needs you');
+  });
+
+  it('reports a failed first read after opening early and retries without another tap', async () => {
+    const get = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(page());
+    stop = mountNeedsStrip(host, { get, hrefFor: (a: { href: string }) => a.href, open: false });
+    host.querySelector<HTMLButtonElement>('.needs-compact')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain('Could not check what needs you');
+    expect(host.textContent).toContain('Try again');
+    expect(host.textContent).not.toContain('Checking what needs you');
+    await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('a.needs-row')?.getAttribute('href')).toBe(cardHref(1));
+    expect(host.textContent).not.toContain('Try again');
+  });
+
   it('keeps an active action during refresh and clears the list on a denied read', async () => {
     const get = vi.fn().mockResolvedValueOnce(page()).mockResolvedValueOnce(page(100))
       .mockResolvedValueOnce(page(100)).mockResolvedValueOnce({ ok: false, status: 403 });

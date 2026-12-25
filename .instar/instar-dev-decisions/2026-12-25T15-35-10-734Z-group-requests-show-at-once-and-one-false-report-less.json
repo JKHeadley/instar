@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T15:35:10.734Z",
+  "slug": "group-requests-show-at-once-and-one-false-report-less",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-strip.js",
+      "src/core/AgentWorktreeDetector.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "280107473cf4a3e520cd69e91f1fcd8d9fcd847c77f38981ad9c0c59c7807473",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One repeating entry ends; no loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of one condition each, in one dashboard file and one source file; no authority, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T15-34-49-581Z-group-requests-show-at-once-and-one-false-report-less-4cbb8fbf.json",
+      "hash": "2b85f067c905de765d40deeb33a3bbf8b843deb7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-requests-show-at-once-and-one-false-report-less.md",
+      "hash": "ee05e45cd42c60718d3f7514eba01e2d8ec222bb",
+      "stagedHash": "ee05e45cd42c60718d3f7514eba01e2d8ec222bb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 84
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 271
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 406
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "b2c2d58995636fb4da44748fac7173e12c26f5d6",
+        "stagedBlob": "0eeaa4e985488b9c7581184d12189ca2d5de7d0a"
+      },
+      {
+        "path": "src/core/AgentWorktreeDetector.ts",
+        "added": 10,
+        "deleted": 12,
+        "baseBlob": "c519647d8d232f033cf509e22e03ba696e63566e",
+        "stagedBlob": "828d87fc7111c63ee01052db6d93b1428670bc9b"
+      }
+    ]
+  }
+}
