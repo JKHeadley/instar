@@ -74,7 +74,7 @@ describe('SessionManager origin lifecycle production callback wiring', () => {
     registry = new OriginSessionRegistry({ stateDir: path.join(dir, 'state'), agentId: 'agent', machineId: 'host',
       isSessionLive: b => state.listSessions().some(s => s.id === b.sessionId && s.status === 'running') });
     await registry.initialize(); bindNative = vi.fn();
-    manager.setOriginLifecycle({ issue: launch => registry.issue(launch), bindNative,
+    manager.setOriginLifecycle({ issue: (launch, held) => registry.issue(launch, held), bindNative,
       revoke: sessionId => registry.revoke(sessionId) });
     vi.spyOn(manager as any, 'waitForClaudeReadyWithRetry').mockResolvedValue(true);
     vi.spyOn(manager as any, 'injectAfterReady').mockResolvedValue(undefined);
@@ -150,19 +150,31 @@ describe('SessionManager origin lifecycle production callback wiring', () => {
     const restarted = new OriginSessionRegistry({ stateDir: path.join(dir, 'state'), agentId: 'agent', machineId: 'host',
       isSessionLive: b => state.getSession(b.sessionId)?.status === 'running' });
     await restarted.initialize();
-    manager.setOriginLifecycle({ issue: async launch => {
-      const token = await restarted.issue(launch); observer.track(restarted.getBinding(launch.sessionId)!); return token;
+    manager.setOriginLifecycle({ issue: async (launch, held) => {
+      const token = await restarted.issue(launch, held); observer.track(restarted.getBinding(launch.sessionId)!); return token;
     }, bindNative, revoke: id => restarted.revoke(id) });
     try {
       expect(await manager.enrollExistingOriginSessions()).toEqual({ enrolled: 1, unavailable: [] });
       expect(restarted.getBinding(session.id)?.configHome).toBe(accountHome);
-      expect(restarted.verify(oldToken).ok).toBe(false);
-      const publish = tmux.calls.find(args => args[0] === 'set-environment' && args[3] === 'INSTAR_ORIGIN_TOKEN');
-      expect(publish).toBeDefined();
-      expect(restarted.verify(publish![4]).ok).toBe(true);
+      // The credential it was started with goes on working: a sandboxed session cannot fetch another one.
+      expect(restarted.verify(oldToken).ok).toBe(true);
+      expect(tmux.calls.some(args => args[0] === 'set-environment')).toBe(false);
       await observer.refresh(session.id);
       expect(observer.get(session.id)?.model).toMatchObject({ status: 'observed', value: 'claude-native-second' });
     } finally { observer.stop(); await restarted.revoke(session.id); }
+  });
+  it('publishes a new credential where the session does not hold the current one', async () => {
+    const session = await manager.spawnSession({ name: 'lost', prompt: 'fixture' });
+    const first = launchedToken();
+    for (const present of [null, `ior1_${'x'.repeat(43)}`]) {
+      const env = tmux.sessionEnv.get(session.tmuxSession)!;
+      if (present) env.set('INSTAR_ORIGIN_TOKEN', present); else env.delete('INSTAR_ORIGIN_TOKEN');
+      tmux.calls = [];
+      expect(await manager.enrollExistingOriginSessions()).toEqual({ enrolled: 1, unavailable: [] });
+      const publish = tmux.calls.find(args => args[0] === 'set-environment' && args[3] === 'INSTAR_ORIGIN_TOKEN')!;
+      expect(registry.verify(publish[4]).ok).toBe(true);
+      for (const old of [first, present]) if (old) expect(registry.verify(old).ok).toBe(false);
+    }
   });
   it.each([['codex-cli', 'CODEX_HOME'], ['gemini-cli', 'GEMINI_CLI_HOME'], ['grok-build', 'GROK_HOME'], ['antigravity-cli', 'HOME']] as const)(
     're-enrollment preserves the running %s home', async (framework, key) => {

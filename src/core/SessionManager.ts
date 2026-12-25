@@ -1187,8 +1187,9 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  /** Existing processes survive a server update. Publish their new preparation
-   * credential into their own tmux environment, which the refreshed relay reads.
+  /** Existing processes survive a server update. A session whose tmux environment still holds its
+   * current preparation credential keeps it: a sandboxed session cannot read a new one from tmux.
+   * Otherwise publish a new one into that environment, which the refreshed relay reads.
    * Do not infer a legacy record's harness from the current topic defaults.
    */
   async enrollExistingOriginSessions(): Promise<{ enrolled: number; unavailable: string[] }> {
@@ -1201,11 +1202,12 @@ export class SessionManager extends EventEmitter {
         // SEC-107: a session launched without credentials (omitAuthEnv) stays without an origin
         // credential across a server restart. Never re-arm it.
         if (await this.originOmitted(session.tmuxSession)) { this.revokeOriginSession(session.id); continue; }
+        const held = (await this.tmuxEnvLine(session.tmuxSession, 'INSTAR_ORIGIN_TOKEN'))?.replace(/^INSTAR_ORIGIN_TOKEN=/, '');
         const token = await this.originLifecycle.issue({ sessionId: session.id, harnessId: session.framework,
           projectDir: session.cwd ?? this.config.projectDir, configuredModel: session.model,
           nativeSessionId: session.claudeSessionId,
-          configHome: await this.existingOriginConfigHome(session.tmuxSession, session.framework) });
-        await promisify(execFile)(this.config.tmuxPath,
+          configHome: await this.existingOriginConfigHome(session.tmuxSession, session.framework) }, held);
+        if (token !== held) await promisify(execFile)(this.config.tmuxPath,
           ['set-environment', '-t', `=${session.tmuxSession}`, 'INSTAR_ORIGIN_TOKEN', token], { timeout: 5000 });
         enrolled++;
       } catch {

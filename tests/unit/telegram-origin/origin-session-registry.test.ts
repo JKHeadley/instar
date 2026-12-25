@@ -35,6 +35,22 @@ describe('OriginSessionRegistry scoped persistent verifiers', () => {
     const restarted = create(directory); await restarted.initialize();
     expect(restarted.verify(current).ok).toBe(false);
   });
+  it('keeps the credential a session still holds, never one of another session or an earlier one', async () => {
+    const registry = create(directory); await registry.initialize();
+    const first = await registry.issue(launch);
+    const before = registry.getBinding('session')!;
+    expect(await registry.issue({ ...launch, configuredModel: 'later' }, first)).toBe(first);
+    const kept = registry.verify(first);
+    expect(kept).toMatchObject({ ok: true, binding: { configuredModel: 'later' } });
+    expect(registry.getBinding('session')!.sessionIncarnation).not.toBe(before.sessionIncarnation);
+    expect(await registry.issue({ ...launch, sessionId: 'other' }, first)).not.toBe(first);
+    const second = await registry.issue(launch);
+    expect(await registry.issue(launch, first)).not.toBe(first);
+    expect(registry.verify(first).ok).toBe(false);
+    expect(registry.verify(second).ok).toBe(false);
+    await registry.revoke('session');
+    expect(await registry.issue(launch, second)).not.toBe(second);
+  });
   it('attributes a pre-restart credential digest to its live session for labelling only, never for authority', async () => {
     let live = true;
     const registry = create(directory, 'host', () => live); await registry.initialize();
