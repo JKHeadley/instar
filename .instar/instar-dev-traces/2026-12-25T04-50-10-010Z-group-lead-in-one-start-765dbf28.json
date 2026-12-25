@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-lead-in-one-start",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:50:10.010Z",
+  "artifactPath": "upgrades/side-effects/group-lead-in-one-start.md",
+  "artifactSha256": "509a4882bc4d129caca3557626f5081ece24b15dc524fe1bbed734840f6c535e",
+  "coveredFiles": [
+    "src/core/LeaseCoordinator.ts",
+    "src/core/MultiMachineCoordinator.ts",
+    "tests/e2e/boot-claim-safety-boot-path.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 12 lines: a start-up wait of at most 90 seconds on a machine that led last; no rule about who may lead is changed; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/lead-in-one-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lead-in-one-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a82d24c4d850c7ea1df3fc2d443921e1150e20050cce0815c85419efddb23f2b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:50:10.214Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/e2e/boot-claim-safety-boot-path.test.ts",
+      "howCaught": "a start that ends before the lead is settled, or waits longer than 90 seconds, makes a test fail"
+    }
+  }
+}

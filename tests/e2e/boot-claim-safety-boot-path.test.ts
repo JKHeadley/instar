@@ -8,6 +8,8 @@
  *    restarted machine (own lease-local.json: held epoch 41, lapsed) does not claim while the
  *    preferred machine is silent, the pull loop's probes accrue, and when the hold ends the
  *    nudge runs the one lease actor and it takes epoch 42 — no claim before 45 s.
+ *  - ONE START: a machine that led last waits for that inside initializeLease, so it comes up as
+ *    the leader and needs no second start; at most 90 s, and a machine that did not lead last never.
  *  - DARK (fleet): byte-for-byte today: the boot claim runs at once from the stale record.
  *  - server.ts hands the coordinator the live switch; AgentServer and the boot beacon carry
  *    the marker.
@@ -53,7 +55,7 @@ class DeadPreferredTransport implements LeaseTransport {
   knownPeerIds = () => ['m_pref'];
 }
 
-async function boot(developmentAgent: boolean) {
+async function boot(developmentAgent: boolean, ledLast = true) {
   const machineId = `m_${crypto.randomBytes(6).toString('hex')}`;
   const identity = { machineId, signingPublicKey: 'k1', encryptionPublicKey: 'k2', name: 'laptop', platform: 'test', createdAt: new Date().toISOString(), capabilities: ['sessions'] };
   fs.mkdirSync(path.join(dir, 'machine'), { recursive: true });
@@ -67,7 +69,7 @@ async function boot(developmentAgent: boolean) {
   const fl = new FencedLease(crypt, { leaseTtlMs: TTL, failoverThresholdMs: 15 * 60_000 });
   const leaseFile = path.join(dir, 'lease-local.json');
   const now = Date.now();
-  fs.writeFileSync(leaseFile, JSON.stringify({ lease: fl.signLease(41, new Date(now - 10 * TTL).toISOString(), new Date(now - TTL).toISOString(), 3) }));
+  fs.writeFileSync(leaseFile, JSON.stringify(!ledLast ? {} : { lease: fl.signLease(41, new Date(now - 10 * TTL).toISOString(), new Date(now - TTL).toISOString(), 3) }));
   const config = { developmentAgent, multiMachine: { leasePullIntervalMs: 5_000, leaseSelfHeal: { preferredAwakeMachineId: 'm_pref' } } };
   const tunnel = new DeadPreferredTransport();
   const logs: string[] = [];
@@ -93,7 +95,9 @@ describe('boot claim safety — the real boot path (feature is alive)', () => {
     vi.useFakeTimers();
     const { coord, lc, tunnel, logs } = await boot(true);
     const t0 = Date.now();
-    await coord.initializeLease();
+    let up = false;
+    const init = coord.initializeLease().then(() => { up = true; });
+    await vi.advanceTimersByTimeAsync(0);
     expect(lc.bootClaimSafetyEnabled()).toBe(true);
     expect(lc.holdsLease()).toBe(false); // the 2026-11-20 bug was a claim right here
     expect(tunnel.pullTimes.length).toBeGreaterThanOrEqual(1); // rule 1: asked first
@@ -101,6 +105,7 @@ describe('boot claim safety — the real boot path (feature is alive)', () => {
 
     await vi.advanceTimersByTimeAsync(40_000);
     expect(lc.holdsLease()).toBe(false);
+    expect(up).toBe(false); // it led last, so the start waits instead of coming up as a standby
     expect(tunnel.pullTimes.length).toBeGreaterThanOrEqual(4); // the pull loop kept probing
 
     let claimedAt: number | null = null;
@@ -113,13 +118,40 @@ describe('boot claim safety — the real boot path (feature is alive)', () => {
     expect(lc.currentEpoch()).toBe(42);
     expect(coord.isAwake).toBe(true); // the nudge reconciled the role without waiting a heartbeat
     expect(logs.some((l) => l.includes('boot-hold: rule-4 end'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(250);
+    await init; // the start ends with the lead already held: no second start for the role
+    expect(coord.isAwake).toBe(true);
+    coord.stop();
+  });
+
+  it('ONE START: a machine that did not lead last comes up at once, as today', async () => {
+    vi.useFakeTimers();
+    const { coord, lc } = await boot(true, false);
+    await coord.initializeLease();
+    expect(lc.ledLastAtBoot()).toBe(false);
+    expect(coord.isAwake).toBe(false);
+    coord.stop();
+  });
+
+  it('ONE START: when the hold does not end, the start goes on after 90 s as a standby', async () => {
+    vi.useFakeTimers();
+    const { coord, lc, tunnel } = await boot(true);
+    tunnel.pullAllPeers = async () => {}; // nobody was reached and nothing is known
+    let up = false;
+    const init = coord.initializeLease().then(() => { up = true; });
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(up).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await init;
+    expect(lc.holdsLease()).toBe(false);
+    expect(coord.isAwake).toBe(false);
     coord.stop();
   });
 
   it('LIVE: a nudge that lands while another lease tick is in flight is kept for the next pull tick', async () => {
     vi.useFakeTimers();
     const { coord, lc } = await boot(true);
-    await coord.initializeLease();
+    const init = coord.initializeLease();
     await vi.advanceTimersByTimeAsync(40_000);
     const busy = coord as unknown as { leaseTicking: boolean };
     busy.leaseTicking = true; // a heartbeat tick is in flight when the hold ends
@@ -129,6 +161,7 @@ describe('boot claim safety — the real boot path (feature is alive)', () => {
     busy.leaseTicking = false;
     await vi.advanceTimersByTimeAsync(7_000); // one pull tick (5 s ± 20%), far short of a heartbeat
     expect(lc.holdsLease()).toBe(true);
+    await init;
     coord.stop();
   });
 
