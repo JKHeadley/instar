@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-claim-check-keeps-readable-answers",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:57:20.115Z",
+  "artifactPath": "upgrades/side-effects/group-claim-check-keeps-readable-answers.md",
+  "artifactSha256": "0ff7a95eba13ed3c261fc9bd2ab1b1e5099df52cb4380bd0345383e6c7c86291",
+  "coveredFiles": [
+    "src/coordination/AccountFollowMeOperatorOutbox.ts",
+    "src/coordination/AccountFollowMeSingleFlight.ts",
+    "src/coordination/driveFollowMeEnrollment.ts",
+    "src/coordination/enrollPointOfUseCheck.ts",
+    "src/coordination/followMeConsumerSweep.ts",
+    "src/core/ProjectRoundCompleteMessage.ts",
+    "src/feedback-factory/processor/paritySubmit.ts",
+    "src/feedback-factory/processor/paritySubmitClient.ts",
+    "src/monitoring/ClaimClauseArbiter.ts",
+    "tests/unit/ProjectRoundCompleteMessage.test.ts",
+    "tests/unit/account-follow-me-operator-outbox.test.ts",
+    "tests/unit/account-follow-me-single-flight.test.ts",
+    "tests/unit/completion-claim-failure-ledger.test.ts",
+    "tests/unit/drive-follow-me-enrollment.test.ts",
+    "tests/unit/enroll-point-of-use-check.test.ts",
+    "tests/unit/feedback-factory/parity-submit-client.test.ts",
+    "tests/unit/feedback-factory/parity-submit.test.ts",
+    "tests/unit/follow-me-consumer-sweep.test.ts",
+    "tests/unit/turn-evidence-completion-verifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reader sets an odd field aside instead of the whole answer, and files without a caller are removed; no new route or setting, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/claim-check-keeps-readable-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-claim-check-keeps-readable-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97e17c882da7c0aef89a1a01dbbf226e0f35c40995ebcd942bbe788ae78d30b5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:57:20.827Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one reader of an answer changes and unused code is removed; no loop, timer or retry is added"
+  }
+}

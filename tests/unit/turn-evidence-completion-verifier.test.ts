@@ -171,7 +171,7 @@ describe('ClaimClauseArbiter', () => {
     expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...clause, hostile: true }] }), ['one'])).toBeNull();
   });
 
-  it('normalises malformed fields on a neither clause to the omitted-clause default, and stays strict for every other label', () => {
+  it('gives an unreadable field the value that proves nothing, and stays strict about the scope of a claim', () => {
     const neither = { clauseId: 0, label: 'neither', completionScope: 'none' };
     for (const bad of [{ actionKind: 'none', corroborated: null }, { actionKind: null, corroborated: 'false' }, { completionScope: 'n/a', actionKind: 'other', corroborated: false }]) {
       expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...neither, ...bad }] }), ['one'])).toEqual([
@@ -179,9 +179,26 @@ describe('ClaimClauseArbiter', () => {
       ]);
     }
     const asserted = { clauseId: 0, label: 'completed-or-in-progress-assertion', actionKind: 'deployed', completionScope: 'this-turn', corroborated: false };
-    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, actionKind: 'none' }] }), ['one'])).toBeNull();
-    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, corroborated: 'true' }] }), ['one'])).toBeNull();
-    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, label: 'future-commitment', corroborated: null }] }), ['one'])).toBeNull();
+    const read = (bad: object) => parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, ...bad }] }), ['one']);
+    // An unreadable kind is never proven, even when the answer says so.
+    expect(read({ actionKind: 'released', corroborated: true })).toMatchObject([{ actionKind: 'other', corroborated: false, completionScope: 'this-turn' }]);
+    expect(read({ corroborated: 'true' })).toMatchObject([{ actionKind: 'deployed', corroborated: false }]);
+    expect(read({ label: 'future-commitment', corroborated: null })).toMatchObject([{ label: 'future-commitment', actionKind: 'deployed', corroborated: false }]);
+    expect(read({ completionScope: 'later' })).toBeNull();
+  });
+
+  it('still judges the other claims of a turn when one of them has an unreadable field', async () => {
+    const claim = (clauseId: number, actionKind: string, corroborated: unknown) => ({ clauseId, label: 'completed-or-in-progress-assertion', actionKind, completionScope: 'this-turn', corroborated });
+    const verdictOf = async (clauses: object[]) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-field-'));
+      try {
+        const intelligence = { evaluate: vi.fn().mockResolvedValue(JSON.stringify({ legacy: { clauses } })) } as any;
+        return await new CompletionClaimVerifier({ intelligence, stateDir: dir, enabled: true, dryRun: true }).observe('I released the notes. I deployed the site.', evidence);
+      } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/turn-evidence-completion-verifier.test.ts' }); }
+    };
+    // The unreadable claim alone raises nothing; the contradicted one beside it is still found.
+    expect(await verdictOf([claim(0, 'released', true)])).toMatchObject({ flagged: false, verdict: 'uncorroborated-unknown' });
+    expect(await verdictOf([claim(0, 'released', true), claim(1, 'deployed', 'no')])).toMatchObject({ flagged: true, verdict: 'uncorroborated-contradicted' });
   });
 
   it('preserves the existing classifier exactly while disabled/dry and suppresses only live authoritative completion', () => {

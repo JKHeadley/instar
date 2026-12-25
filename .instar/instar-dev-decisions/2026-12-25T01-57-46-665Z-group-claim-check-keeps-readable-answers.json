@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-25T01:57:46.665Z",
+  "slug": "group-claim-check-keeps-readable-answers",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 1242,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/ClaimClauseArbiter.ts",
+      "src/coordination/AccountFollowMeOperatorOutbox.ts",
+      "src/coordination/AccountFollowMeSingleFlight.ts",
+      "src/coordination/driveFollowMeEnrollment.ts",
+      "src/coordination/enrollPointOfUseCheck.ts",
+      "src/coordination/followMeConsumerSweep.ts",
+      "src/core/ProjectRoundCompleteMessage.ts",
+      "src/feedback-factory/processor/paritySubmit.ts",
+      "src/feedback-factory/processor/paritySubmitClient.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 1233
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97e17c882da7c0aef89a1a01dbbf226e0f35c40995ebcd942bbe788ae78d30b5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one reader of an answer changes and unused code is removed; no loop, timer or retry is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reader sets an odd field aside instead of the whole answer, and files without a caller are removed; no new route or setting, and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-57-20-115Z-group-claim-check-keeps-readable-answers-dbe4c582.json",
+      "hash": "46a84e3b8ba8a3f77f9540422464405dd6ff2240",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-claim-check-keeps-readable-answers.md",
+      "hash": "868b653e21a3d5aad9d8259db2cb43e1742f772f",
+      "stagedHash": "868b653e21a3d5aad9d8259db2cb43e1742f772f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 52
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/coordination/AccountFollowMeOperatorOutbox.ts",
+        "added": 0,
+        "deleted": 105,
+        "baseBlob": "ce7637741afc2f8e350f94e278892b74a5109b4c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/coordination/AccountFollowMeSingleFlight.ts",
+        "added": 0,
+        "deleted": 184,
+        "baseBlob": "cfd342666bec881e0e0b9d6638a73260bad7181d",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/coordination/driveFollowMeEnrollment.ts",
+        "added": 0,
+        "deleted": 137,
+        "baseBlob": "98c6cb38b2c381ddc9b6bfde9f8fb8488a08457f",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/coordination/enrollPointOfUseCheck.ts",
+        "added": 0,
+        "deleted": 78,
+        "baseBlob": "ac93e211f43b2af5085c9e75e3186acad340c730",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/coordination/followMeConsumerSweep.ts",
+        "added": 0,
+        "deleted": 85,
+        "baseBlob": "30000ff4384036d19aaacabb953c50ce430a833c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/ProjectRoundCompleteMessage.ts",
+        "added": 0,
+        "deleted": 341,
+        "baseBlob": "ee038327ef69e2b1d8263848595ac4accf1ecacc",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/feedback-factory/processor/paritySubmit.ts",
+        "added": 0,
+        "deleted": 95,
+        "baseBlob": "27fb62bd82a78ccb59ace5208f267e654cbf707f",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/feedback-factory/processor/paritySubmitClient.ts",
+        "added": 0,
+        "deleted": 196,
+        "baseBlob": "1ab5038d7efcc3d58a30ac2b79d0c31c7517bf33",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/ClaimClauseArbiter.ts",
+        "added": 9,
+        "deleted": 12,
+        "baseBlob": "a708dba382dd2ef0fba0a83149c89f24d88c6f51",
+        "stagedBlob": "3c8b9264c19e7d11e4779f9c0da1b5de10530a71"
+      }
+    ]
+  }
+}
