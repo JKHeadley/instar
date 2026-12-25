@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-sessions-are-checked-with-less-work-and-two-forms-lose-nothing-silently",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T22:21:25.832Z",
+  "artifactPath": "upgrades/side-effects/group-sessions-are-checked-with-less-work-and-two-forms-lose-nothing-silently.md",
+  "artifactSha256": "7169d3cf97cc044d792b6735e7e227f330611f8f17bcabf0fc961a8fb1f81a00",
+  "coveredFiles": [
+    "dashboard/console/agents.js",
+    "dashboard/console/make-card.js",
+    "src/core/SessionManager.ts",
+    "tests/unit/console-invite-draft.test.ts",
+    "tests/unit/console-make-card.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/sessions-are-checked-with-less-work-and-two-forms-lose-nothing-silently.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-sessions-are-checked-with-less-work-and-two-forms-lose-nothing-silently.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9048348fd4bc7fb9a37a342de52bf8bc5c4032e37c2388f52ec3c5b0060c8b1e",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-25T22:21:26.464Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -14,7 +14,7 @@
 import {
   buildAgentsPage, threadModel, inviteResultWords, pinResultWords, bearerResultWords, enableWords, bindRequest, bindResultWords, localTime,
 } from './agents-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, askPin, firstPaint, markNeed, askLink } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, details, note, cantTell, askPin, firstPaint, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
@@ -227,7 +227,16 @@ function openConnect(deps, opts = {}) {
     if (!t.includes('tlinv1:')) { checkStatus.textContent = 'Paste the whole invite you were sent.'; return; }
     check.disabled = true; checkStatus.textContent = 'Checking…';
     const r = await send('/threadline/pairing/invites/inspect', { invite: t });
-    if (r.status === 200) { paste.value = ''; checkStatus.textContent = 'Got it. Approve or decline it at the top of this page.'; setTimeout(() => { closeSheet(); deps.refresh(); }, 900); }
+    if (r.status === 200) {
+      const keepNewer = () => { checkStatus.textContent = 'The invite before this one was checked. This one is not checked yet.'; check.disabled = false; };
+      // Only the invite that was checked is cleared; one pasted meanwhile stays, and so does its form.
+      if (paste.isConnected && paste.value && paste.value !== t) { keepNewer(); return; }
+      paste.value = ''; checkStatus.textContent = 'Got it. Approve or decline it at the top of this page.';
+      setTimeout(() => {
+        if (paste.isConnected ? paste.value : sheetIsOpen()) { keepNewer(); return; }
+        closeSheet(); deps.refresh();
+      }, 900);
+    }
     else { checkStatus.textContent = `I can’t use that invite: ${(r.data && r.data.error) || `the server answered ${r.status}`}.`; check.disabled = false; }
   });
   sheet({ title: 'Connect another agent' },
