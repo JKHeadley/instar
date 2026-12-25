@@ -30,6 +30,7 @@
 import fs from 'node:fs';
 import { validatePeerBlock, withoutCommitmentDeadlines } from '../orders/orderModel.js';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { redactForLiveTail } from './liveTailRedaction.js';
 import type { Commitment } from '../monitoring/CommitmentTracker.js';
@@ -461,17 +462,36 @@ export function compositeKey(originMachineId: string, id: string): string {
   return `${originMachineId}::${id}`;
 }
 
+/** Every field either record carries is equal; a field set to undefined counts as absent, as it is on disk. */
+function sameStoredFields(a: Commitment, b: Commitment): boolean {
+  const x = a as unknown as Record<string, unknown>;
+  const y = b as unknown as Record<string, unknown>;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => isDeepStrictEqual(x[k], y[k]));
+}
+
 /**
  * Own + replicas on the composite key. Own records are authoritative for
  * own truth (replica copies of OUR records never appear — only rows whose
- * origin is the replica's owner survive the first-hop filter, so the only
- * possible overlap is none by construction).
+ * origin is the replica's owner survive the first-hop filter).
+ *
+ * The one overlap: a machine restored from a peer holds that peer's records in
+ * its own store. Such a copy is left out of the view when the origin's own
+ * published row is here too and EVERY stored field is equal, so a person sees
+ * the promise once and an action still goes to the origin. Any difference, a
+ * field added later included, keeps both rows visible. Nothing is written.
  */
 export function mergeCommitmentViews(deps: MergeDeps): MergedCommitmentRow[] {
   const nowMs = (deps.now?.() ?? new Date()).getTime();
   const rows: MergedCommitmentRow[] = [];
+  const published = new Map<string, ReplicatedCommitment>();
+  for (const rep of deps.replicas) {
+    if (rep.ownerMachineId === deps.ownMachineId) continue;
+    for (const c of rep.records) if (c.originMachineId === rep.ownerMachineId) published.set(compositeKey(c.originMachineId, c.id), c);
+  }
   for (const c of deps.own) {
     const origin = c.originMachineId ?? deps.ownMachineId;
+    const original = origin === deps.ownMachineId ? undefined : published.get(compositeKey(origin, c.id));
+    if (original && sameStoredFields(c, original)) continue;
     rows.push({
       ...c,
       viewSource: 'own',

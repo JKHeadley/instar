@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-lists-show-what-is-there",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:41:48.094Z",
+  "artifactPath": "upgrades/side-effects/group-two-lists-show-what-is-there.md",
+  "artifactSha256": "596bd4f21cb435a0233952176ef2cc281f5a63c183ebef1f7448c336b31eb268",
+  "coveredFiles": [
+    "src/core/CommitmentsSync.ts",
+    "src/data/feature-ladders.json",
+    "tests/unit/CommitmentsSync.test.ts",
+    "tests/unit/MaturationLadder.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-lists-show-what-is-there.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-lists-show-what-is-there.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fc25162f384e40747ca6b21753c4fbbcd538312bf275cf1ac78972ab06badc1b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T20:41:48.355Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
