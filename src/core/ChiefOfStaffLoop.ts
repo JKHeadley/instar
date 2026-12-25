@@ -1,4 +1,5 @@
 import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
+import { activeAgentWait, agentWaitCovers, agentWaitTurnedSince, reasonKey, AGENT_WAIT_EVENT, AGENT_WAIT_MAX_DAYS, AGENT_WAIT_MAX_MS, AGENT_WAIT_REASON_MAX, type AgentWait } from './ChiefOfStaffAgentWait.js';
 import { foldMeasuredProject, MEASURE_TEXT_MAX, PROJECT_SESSION_WRITER, REVIEW_WRITER, CHIEF_SESSION_WRITER, CHIEF_LOOP_WRITER, DEFAULT_FIRST_REPORT_MS, DEFAULT_EXPECTED_MS,
   conditionHash, classificationOf, reviewMatches, receiptMatches, restoreToken, hlcId, remeasureStep, REMEASURE_TAKEOVER_WAIT_MS, type RemeasureSender, type RemeasureState, type ItemState, type MeasuredProject, type MeasureRecordEvent, type MoveVerifier, type NoticeReceipt } from './ChiefOfStaffMeasuredItems.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
@@ -601,6 +602,8 @@ export interface ProjectOverviewRow {
   cadenceHours: number;
   /** s12 §1: the wait facet the newest check recorded (rendered as "all steps waiting", never as progress). */
   lastWaitFacet?: CosWaitFacet | null;
+  /** The agents must finish something first (ChiefOfStaffAgentWait); absent when no entry counts now. */
+  agentWait?: AgentWait;
 }
 
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
@@ -1221,6 +1224,7 @@ export class ChiefOfStaffLoop {
         lastReport: notes.get(p.conversationKey) ?? null,
         lastProgressAt: st.lastProgressAt, lastEvidenceChangeAt: ev.lastChangeAt, lastCheckUnreadable: ev.newestUnreadable, cadenceHours,
         lastWaitFacet: st.lastWaitFacet,
+        ...(activeAgentWait(p.binding, now.getTime()) ? { agentWait: p.binding.agentWait! } : {}),
       };
     });
   }
@@ -1328,7 +1332,7 @@ export class ChiefOfStaffLoop {
     return run;
   }
 
-  private async writeMeasure(ck: string, event: MeasureRecordEvent, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Promise<string | null> {
+  private async writeMeasure(ck: string, event: MeasureRecordEvent | typeof AGENT_WAIT_EVENT, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Promise<string | null> {
     const requestId = crypto.randomUUID();
     const r = this.d.journal.emit(`lifecycle:${ck}:${this.d.now()}`, buildMeasureEvent(ck, event, bindingHlc, { ...fields, requestId }));
     if (!(await this.durable(r))) return null;
@@ -1469,6 +1473,48 @@ export class ChiefOfStaffLoop {
       if (!id) return { ok: false as const, status: 503, error: 'write-failed' };
       this.dirty.add(p.conversationKey);
       return { ok: true as const, assignmentId: id, retry: false };
+    });
+  }
+
+  /**
+   * "Waiting on us until": the Chief's session (the route has checked its binding names the root) records that the agents
+   * must finish something before the owner can judge this item, or ends such an entry early (`until: null`). Refused when
+   * the owner has anything to decide today: a check that does not pass, another open item, or an item already checked.
+   */
+  async setAgentWait(input: { conversationKey: string; itemId: string; until: unknown; reason: unknown; session: string }): Promise<{ ok: true; until: string | null; retry: boolean } | { ok: false; status: number; error: string }> {
+    const reason = typeof input.reason === 'string' ? input.reason.replace(/\s+/g, ' ').trim() : '';
+    if (!reason || reason.length > AGENT_WAIT_REASON_MAX) return { ok: false, status: 400, error: `reason is required (1-${AGENT_WAIT_REASON_MAX} characters)` };
+    const untilMs = typeof input.until === 'string' ? Date.parse(input.until) : NaN;
+    if (input.until !== null && !Number.isFinite(untilMs)) return { ok: false, status: 400, error: 'until must be an ISO time, or null to end the entry' };
+    return this.withMeasureLock(input.conversationKey, async () => {
+      const t = this.measureTarget(input.conversationKey, input.itemId);
+      if (!t.ok) return t;
+      const { p, item, checkRef } = t;
+      const now = this.d.now();
+      const current = activeAgentWait(p.binding, now);
+      const until = input.until === null ? null : new Date(untilMs).toISOString();
+      if (until === null) {
+        if (current?.itemId !== item.id) return { ok: false, status: 409, error: 'no-wait' };
+      } else {
+        if (current && current.itemId === item.id && current.until === until && current.reason === reason) return { ok: true, until, retry: true };
+        if (untilMs <= now || untilMs - now > AGENT_WAIT_MAX_MS) return { ok: false, status: 400, error: `until must be in the next ${AGENT_WAIT_MAX_DAYS} days` };
+        if (p.binding.pausedBy) return { ok: false, status: 409, error: 'paused' };
+        if (item.kind !== 'judgment') return { ok: false, status: 409, error: 'not-a-judged-item' };
+        if (p.binding.ownerChecks?.[item.id]) return { ok: false, status: 409, error: 'owner-checked' };
+        const union = this.unionMemo();
+        const cfg = this.d.config();
+        const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding);
+        const open = p.doneDefinition.filter((i) => i.kind === 'judgment');
+        if (waitKindOf(p.doneDefinition, st.lastDoneItems, this.waitMeasured(p)) !== 'confirm' || !agentWaitCovers({ itemId: item.id, until, reason, at: '' }, open, p.binding.ownerChecks)) return { ok: false, status: 409, error: 'owner-can-decide' };
+        // Each entry needs its own reason, so one excuse cannot keep a question away for good.
+        if (union.some((e) => e.data.event === AGENT_WAIT_EVENT && e.data.conversationKey === p.conversationKey && typeof e.data.until === 'string' && reasonKey(String(e.data.reason ?? '')) === reasonKey(reason))) return { ok: false, status: 409, error: 'reason-used' };
+      }
+      const id = await this.writeMeasure(p.conversationKey, AGENT_WAIT_EVENT, p.binding.bindingHlc!, {
+        by: CHIEF_SESSION_WRITER, at: new Date(now).toISOString(), itemId: item.id, checkRef, until, reason, session: input.session,
+      });
+      if (!id) return { ok: false, status: 503, error: 'write-failed' };
+      this.dirty.add(p.conversationKey);
+      return { ok: true, until, retry: false };
     });
   }
 
@@ -1769,6 +1815,8 @@ export class ChiefOfStaffLoop {
       // One tick less a minute: a tick that fires a little early still honours a request queued one tick ago.
       // An owner's "Not yet" newer than the last check is honoured at this tick, not at the next cadence.
       for (const p of projects) { const ny = this.notYetAt(p); if (ny !== null && ny > Date.parse(states.get(p.conversationKey)?.lastCheckAt ?? '')) this.dirty.add(p.conversationKey); }
+      // The same for a "waiting on us" entry that began or ran out since the last check.
+      for (const p of projects) if (agentWaitTurnedSince(p.binding, Date.parse(states.get(p.conversationKey)?.lastCheckAt ?? ''), now)) this.dirty.add(p.conversationKey);
       const due = planDue(projects, states, this.dirty, now, cfg.dirtyGapMinutes, this.requestGapMs() / 60_000);
       // One restart budget per tick interval, shared with "Ask for an update" (work-door-project-rows §3.2).
       let restartsThisTick = this.recentRestarts(now);
@@ -1853,6 +1901,7 @@ export class ChiefOfStaffLoop {
     const judgmentItems = p.doneDefinition.filter((i) => i.kind === 'judgment');
     // The owner's "Not yet", its end and a changed done list are not in the evidence hash, so no verdict is carried across them.
     const notYetAt = allDeterministicPass && judgmentItems.length > 0 ? this.notYetAt(p) : null;
+    const agentWait = allDeterministicPass ? activeAgentWait(p.binding, now) : null;
     // §2.5: skip the judge when nothing changed, or when the checklist is fully passing.
     let floored: FlooredVerdict; let decisionRef: string | undefined;
     let ownerMapped = false;
@@ -1861,7 +1910,7 @@ export class ChiefOfStaffLoop {
     const waitFacet: CosWaitFacet | undefined = facet?.facet && FACETS_BEFORE_JUDGE.has(facet.facet) && !allDeterministicPass ? facet.facet : undefined;
     if (waitFacet) {
       floored = { verdict: 'moving', reason: WAIT_FACET_NOTE[waitFacet], floored: 'momentum-facet' };
-    } else if (prev && prev.lastEvidenceHash === hash && prev.lastVerdict && !prev.lastWaitFacet && notYetAt === null && !(allDeterministicPass && prev.lastVerdict === 'moving')) {
+    } else if (prev && prev.lastEvidenceHash === hash && prev.lastVerdict && !prev.lastWaitFacet && notYetAt === null && agentWait === null && !(allDeterministicPass && prev.lastVerdict === 'moving')) {
       // A facet's `moving` is never carried forward: once the facet ends the judge looks again, even on the same evidence.
       floored = { verdict: prev.lastVerdict, reason: 'no new evidence', floored: 'carry-forward' };
     } else if (allDeterministicPass) {
@@ -1903,6 +1952,10 @@ export class ChiefOfStaffLoop {
     }
     if (notYetAt !== null && now - notYetAt < NOT_YET_DAYS * 86_400_000 && doneCandidate && pendingJudgment.length > 0) {
       verdict = 'moving'; floored = { verdict: 'moving', reason: 'the owner answered: not yet', floored: 'owner-not-yet' }; doneCandidate = false; pendingJudgment = [];
+    }
+    // The agents must finish something first: nothing to ask the owner until the entry's date.
+    if (agentWait && doneCandidate && agentWaitCovers(agentWait, pendingJudgment, p.binding.ownerChecks)) {
+      verdict = 'moving'; floored = { verdict: 'moving', reason: 'the agents must finish their part first', floored: 'agent-wait' }; doneCandidate = false; pendingJudgment = [];
     }
     if (doneCandidate) { if (pendingJudgment.length === 0) { if (leaseLive) verdict = 'done-verified'; } else verdict = 'waiting-on-user'; }
     if (verdict === 'unknown') this.bumpUnknown(p, cfg, floored.reason); else this.unknownStreak.set(p.conversationKey, 0);

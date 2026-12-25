@@ -33,6 +33,7 @@ import { compareHlc } from './TopicPinReplicatedStore.js';
 import { decodeOwnerNeedsAskIdentity, decodeOwnerNeedsWithdrawal, ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { canonicalHash } from './GraphWitnessTypes.js';
 import { MEASURE_RECORD_EVENTS, validateMeasureEvent, type MeasureRecordEvent } from './ChiefOfStaffMeasuredItems.js';
+import { AGENT_WAIT_EVENT, validateAgentWait, type AgentWait } from './ChiefOfStaffAgentWait.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
 export { compareHlc };
@@ -112,7 +113,9 @@ export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-paus
   // cos-measured-done-items (docs/specs/cos-measured-done-items.md §2.2): the Chief's designations, the move notices,
   // reports, the owner's restore and remeasure requests. An older build stores and ignores them (forward-compatible
   // reader), so on such a machine the owner is asked as before (it fails toward visible).
-  'agent-item-report', 'item-classification', 'measure-review', 'item-measured', 'move-notice', 'item-owner-decision', 'measure-requested'] as const;
+  'agent-item-report', 'item-classification', 'measure-review', 'item-measured', 'move-notice', 'item-owner-decision', 'measure-requested',
+  // "Waiting on us until" (ChiefOfStaffAgentWait): an older build stores and ignores it, so there the owner is asked as before.
+  'agent-wait'] as const;
 /** s10 §7.2: which rule admitted an attempt (the fold's `allowedBy`, persisted on the claim as `admittedBy`). */
 export const COS_ADMITTED_BY = ['none', 'chain', 'floor', 'backoff'] as const;
 export type CosAdmittedBy = typeof COS_ADMITTED_BY[number];
@@ -412,6 +415,13 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           const v = validateMeasureEvent(raw);
           return v ? { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, at: raw.at, ...v } : null;
         }
+        if (raw.event === AGENT_WAIT_EVENT) {
+          const base = { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
+          // A copy that kept only the base fields (stored by an older build) is kept and ignored by the fold, never refused.
+          if (raw.itemId === undefined && raw.checkRef === undefined && isShortText(raw.by, 64)) return base;
+          const v = validateAgentWait(raw);
+          return v ? { ...base, ...v } : null;
+        }
         if (raw.by !== 'owner-tap' && raw.by !== 'chief-of-staff') return null;
         return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
       }
@@ -593,7 +603,7 @@ export function buildOwnerItemCheckEvent(conversationKey: string, bindingHlc: Hl
 
 /** One measured-item lifecycle event (cos-measured-done-items §2.2). The route stamps `by` from the caller's place
  *  binding or the owner's tap; the fields are validated again by the store validator on every read. */
-export function buildMeasureEvent(conversationKey: string, event: MeasureRecordEvent, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Build {
+export function buildMeasureEvent(conversationKey: string, event: MeasureRecordEvent | typeof AGENT_WAIT_EVENT, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
     return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, ...fields });
@@ -970,6 +980,8 @@ export interface BindingState {
   /** cos-measured-done-items: this project's measured-item lifecycle events (and owner reopens), sorted by record HLC,
    *  for `foldMeasuredProject` (the loop applies the clock). */
   measureEvents: Array<{ data: Record<string, unknown>; hlc: HlcTimestamp }>;
+  /** The newest "waiting on us until" entry on the current binding and item text; absent when none, ended, or the owner acted. */
+  agentWait?: AgentWait;
   /** The newest "Ask for an update" queued for this project (work-door-project-rows §3.2); null when none. */
   lastCheckRequestAt: string | null;
   /** That request's record HLC: compared with the last check-event's HLC, never two machines' wall clocks. */
@@ -1049,6 +1061,15 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
     for (const [itemId, d] of newestItem) {
       if (!d.itemChecked || refs.get(itemId) !== d.checkRef || !isIso(d.at)) continue;
       st.ownerChecks[itemId] = { at: d.at as string, who: typeof d.who === 'string' ? d.who : 'owner' };
+    }
+    // "Waiting on us until": the newest entry wins. It counts only on this binding and item text, after the newest owner
+    // reopen, never on an item the owner has checked, and any tap of the owner's on the item since ends it for good: a check
+    // taken back must ask again, not revive the old entry.
+    const wait = events.filter((ev) => ev.data.event === AGENT_WAIT_EVENT && typeof ev.data.itemId === 'string').pop();
+    const tappedSince = !!wait && events.some((ev) => ev.data.event === 'owner-item-check' && ev.data.by === 'owner-tap' && ev.data.itemId === wait.data.itemId && compareHlc(ev.hlc, wait.hlc) > 0);
+    if (wait && !tappedSince && typeof wait.data.until === 'string' && isHlc(wait.data.bindingHlc) && compareHlc(wait.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0
+      && refs.get(wait.data.itemId as string) === wait.data.checkRef && !st.ownerChecks[wait.data.itemId as string] && !(reopenedHlc && compareHlc(wait.hlc, reopenedHlc) < 0)) {
+      st.agentWait = { itemId: wait.data.itemId as string, until: wait.data.until, reason: String(wait.data.reason), at: String(wait.data.at) };
     }
     // cos-measured-done-items: hand the measured events (and owner reopens, for the generation) to the pure fold.
     for (const ev of events) {

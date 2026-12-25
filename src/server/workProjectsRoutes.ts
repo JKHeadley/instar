@@ -69,6 +69,8 @@ export interface CosProjectRow {
   lastProgressAt?: string | null; lastEvidenceChangeAt?: string | null; lastCheckUnreadable?: boolean; cadenceHours?: number;
   /** s12 §1 (optional: an older loop leaves it out): the Momentum wait facet the newest check recorded. */
   lastWaitFacet?: string | null;
+  /** The agents must finish something before the owner can judge this item (absent: no such entry counts now). */
+  agentWait?: { itemId: string; until: string; reason: string };
 }
 
 /** One done item as the row shows it (§3.1.3). */
@@ -148,6 +150,7 @@ const REPORT_CODE_WORDS: Record<string, string> = {
   'owner-confirmed': 'You confirmed it is done.',
   'every deterministic done item passes': 'Every automatic check passes.',
   'every deterministic done item passes; judgment items pending': 'Every automatic check passes; the items only you can judge are waiting for you.',
+  'the agents must finish their part first': 'We must finish our part first; then I ask you.',
 };
 
 /** A check note as the owner reads it: codes in words, whitespace collapsed, never cut (§3.1.1). */
@@ -190,6 +193,7 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
  */
 export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null } {
   const since = [r.lastEvidenceChangeAt, r.lastProgressAt].filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
+  if (base === 'moving' && r.agentWait) return { state: base, stateWords: agentWaitWords(r.agentWait, ctx), stateSince: null };
   // s12 §1: a `moving` check that recorded a wait facet is rendered as the facet, never as progress.
   if (base === 'moving' && isWaitFacet(r.lastWaitFacet)) return { state: base, stateWords: WAIT_FACET_WORDS[r.lastWaitFacet], stateSince: null };
   // cos-measured-done-items §2.5 rule 4: every judged item met by measurement, every automatic check passing.
@@ -211,6 +215,9 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   return { state: 'quiet', stateWords: `Quiet since ${when}`, stateSince: since };
 }
 
+/** "Waiting on us until Jan 5: the laptop has not been read yet", in the owner's zone. */
+const agentWaitWords = (w: { until: string; reason: string }, ctx: ProjectsContext): string => `Waiting on us until ${dayWords(w.until, ctx.now, ctx.timeZone)}: ${w.reason}`;
+
 const APP_REF = 'instar-app:';
 
 const measuredMet = (i: ProjectDoneItem): boolean => !!i.measured?.moved && i.measured.report?.met === true;
@@ -231,7 +238,7 @@ function doneItemsOf(r: CosProjectRow, open: boolean): ProjectDoneItem[] {
     const c = r.ownerChecks?.[d.id];
     const dup = (ids.get(d.id) ?? 0) > 1;
     const mv = r.measured?.find((x) => x.id === d.id);
-    const stateWords = c ? 'Checked by you' : mv?.moved ? MEASURED_WORDS[mv.state] ?? 'Agents are measuring it' : kind === 'owner-judged' ? 'Waiting for you to check' : 'You let me certify this; until I can, it waits for you';
+    const stateWords = c ? 'Checked by you' : r.agentWait?.itemId === d.id ? 'We must finish our part first' : mv?.moved ? MEASURED_WORDS[mv.state] ?? 'Agents are measuring it' : kind === 'owner-judged' ? 'Waiting for you to check' : 'You let me certify this; until I can, it waits for you';
     return {
       id: d.id, text: d.text, state, kind, stateWords, checkedByYou: c ? { at: c.at } : null,
       ...(mv ? { measured: (({ id: _id, state: _state, ...rest }) => rest)(mv) } : {}),

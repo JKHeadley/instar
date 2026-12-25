@@ -15,6 +15,7 @@ export interface AgentItemReportLoop {
   classifyItem(input: { conversationKey: string; itemId: string; checkRef?: unknown; classification: unknown; reason: unknown; reviewerConversation: string; session: string }): Promise<R>;
   measureReview(input: { conversationKey: string; itemId: string; checkRef?: unknown; verdict: unknown; condition: unknown; restoreKey: unknown; note?: unknown; reviewerConversation: string; session: string }): Promise<R>;
   designate(input: { conversationKey: string; itemId: string; condition: unknown; why: unknown; firstReportBy?: unknown; expectedBy?: unknown; reviewKey: unknown; restoreKey: unknown; session: string }): Promise<R>;
+  setAgentWait(input: { conversationKey: string; itemId: string; until: unknown; reason: unknown; session: string }): Promise<R>;
   recordMoveNotice(input: { conversationKey: string; itemId: string; assignmentId: unknown; messageRef: unknown }): Promise<R>;
   restoreItem(input: { conversationKey: string; itemId: string; token?: string }): Promise<R>;
   restoreCheckFor(conversationKey: string, itemId: string, token: string): boolean;
@@ -74,6 +75,16 @@ export async function designateRoute(loop: AgentItemReportLoop | null | undefine
   if (!session || !root || !bindingNamesConversation(session.placeKey, root)) return { status: 403, body: { error: 'chief-session-required', message: 'Only the Chief of Staff session can move a done item to agents.' } };
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const r = await loop.designate({ conversationKey: key, itemId, condition: b.condition, why: b.why, firstReportBy: b.firstReportBy, expectedBy: b.expectedBy, reviewKey: b.reviewKey, restoreKey: b.restoreKey, session: sessionName(session, 'chief-of-staff-session') });
+  return out(r, r.ok && (r as { retry?: boolean }).retry ? 200 : 201);
+}
+
+/** POST …/items/:itemId/agent-wait: only the Chief of Staff's own session says that the agents must finish something first. */
+export async function agentWaitRoute(loop: AgentItemReportLoop | null | undefined, session: Session, key: string, itemId: string, body: unknown) {
+  if (!loop) return { status: 503, body: { error: 'chief-of-staff not enabled on this agent' } };
+  const root = loop.rootKey();
+  if (!session || !root || !bindingNamesConversation(session.placeKey, root)) return { status: 403, body: { error: 'chief-session-required' } };
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const r = await loop.setAgentWait({ conversationKey: key, itemId, until: b.until, reason: b.reason, session: sessionName(session, 'chief-of-staff-session') });
   return out(r, r.ok && (r as { retry?: boolean }).retry ? 200 : 201);
 }
 

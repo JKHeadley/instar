@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-waiting-on-us",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T22:02:30.912Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-on-us.md",
+  "artifactSha256": "c4ac84831d40011ddf0d0f9c06ec95db0705ab811decb1fa975afd0ce6e70fe5",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffAgentWait.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/data/awareness/chief-of-staff-measured-done-items.md",
+    "src/server/chiefOfStaffAgentItemRoute.ts",
+    "src/server/memorySessionGuard.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/unit/ChiefOfStaffStore.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One dated record and one step in the existing project check. Only the Chief of Staff session can write it, it answers nothing for the owner, it runs out after 14 days at the latest, and a revert brings every question back.",
+  "eli16Path": "upgrades/side-effects/waiting-on-us.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-on-us.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "62844a2ca4737b6107dbfc76c2af7990ea650ad4560a6a290085e47c59d96696",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T22:02:31.514Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or message is added; one call writes one record, and it runs out by itself."
+  }
+}

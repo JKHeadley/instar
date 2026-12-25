@@ -1,0 +1,168 @@
+{
+  "ts": "2026-12-25T22:02:52.137Z",
+  "slug": "group-waiting-on-us",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 168,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffAgentWait.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/data/awareness/chief-of-staff-measured-done-items.md",
+      "src/server/chiefOfStaffAgentItemRoute.ts",
+      "src/server/memorySessionGuard.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 159,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "62844a2ca4737b6107dbfc76c2af7990ea650ad4560a6a290085e47c59d96696",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or message is added; one call writes one record, and it runs out by itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One dated record and one step in the existing project check. Only the Chief of Staff session can write it, it answers nothing for the owner, it runs out after 14 days at the latest, and a revert brings every question back.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T22-02-30-912Z-group-waiting-on-us-d0b4525e.json",
+      "hash": "6040f9d343d62eed917a318c99c8b89476f53571",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waiting-on-us.md",
+      "hash": "d4e75303ef39916e22ea2041385562db3757808c",
+      "stagedHash": "d4e75303ef39916e22ea2041385562db3757808c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 165
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 280
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 118
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 238
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 410
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 312
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 105
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 200
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 89
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 352
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 395
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffAgentWait.ts",
+        "added": 56,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8db06b0bc6dd420ccf522634bd1fc38c0ea0a029"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 55,
+        "deleted": 2,
+        "baseBlob": "98cc05cd66680eedee076b7e3ceb72f45da46088",
+        "stagedBlob": "3c85c73abc147804f87da6aabac16a5c136dcfaf"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 23,
+        "deleted": 2,
+        "baseBlob": "078bf056eebb6da533468d2215d5151bb5e4fde6",
+        "stagedBlob": "28d5827c21a7dfab104fa2ec540163c0429c8312"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-measured-done-items.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f3c0a1dbeb5842d4501f95b8de76c9fcde138475",
+        "stagedBlob": "ada93522e4ce0aed7d6d6b7e1b9c6779b5add3b6"
+      },
+      {
+        "path": "src/server/chiefOfStaffAgentItemRoute.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "fbc918980f960dccd308f41b503a14be8bba316a",
+        "stagedBlob": "b50b1abbf42090baf8505d62208ea801183cc152"
+      },
+      {
+        "path": "src/server/memorySessionGuard.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9b0226539c5c6918693202ca10deeb09448aded6",
+        "stagedBlob": "a0dd607e2c3e873a3535b9fa6a419d1184950811"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "0e12e350e848e63278b95e51075460a3d157830a",
+        "stagedBlob": "f062d7624d451316487275f00e1ab5d66c75dc2c"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "e5e4c11f7d2361fb9f4d2ddcb0ee08c4121a8bef",
+        "stagedBlob": "af0bf19f710b59bc925e3b8cf5d64c556aa2a248"
+      }
+    ]
+  }
+}

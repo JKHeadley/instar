@@ -77,6 +77,15 @@ describe('ChiefOfStaffStore — schema (both sides of each boundary)', () => {
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'last-tick', machine: '../x', tickAt: iso(T0) }, ctx())).toBeNull();
     expect(buildTreePut('not-a-key', null)(hlc(1), 'm_a')).toBeNull();
   });
+  it('a "waiting on us until" entry: at most 14 days, a reason and the Chief session as writer; an older build\'s bare copy is kept', () => {
+    const base = { recordType: 'binding-lifecycle', conversationKey: CK, event: 'agent-wait', bindingHlc: hlc(2), at: iso(T0), by: 'chief-of-staff-session' };
+    const full = { ...base, itemId: 'ok', checkRef: SHA, until: iso(T0 + 14 * 86_400_000), reason: 'Our part first', session: 's', requestId: 'r1' };
+    const v = (over: Record<string, unknown>) => chiefOfStaffRecordStoreSchema.validate({ ...full, ...over }, ctx());
+    expect(v({})).toEqual(full);
+    expect(v({ until: null })).toMatchObject({ until: null });
+    for (const bad of [{ until: iso(T0 + 14 * 86_400_000 + 1000) }, { until: iso(T0) }, { until: 'soon' }, { until: undefined }, { reason: ' ' }, { reason: 'x'.repeat(201) }, { by: 'project-session' }, { checkRef: 'x' }]) expect(v(bad), JSON.stringify(bad)).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(base, ctx())).toEqual(base);
+  });
   it('rejects a binding without a done definition, with a cadence under 1h, or a non-owner confirmedBy', () => {
     const base = buildBindingPut(bindingInput)(hlc(1), 'm_a')!;
     expect(chiefOfStaffRecordStoreSchema.validate({ ...base, doneDefinition: [] }, ctx())).toBeNull();

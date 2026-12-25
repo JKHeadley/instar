@@ -94,6 +94,7 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       // cos-measured-done-items: mounted, and honest without the loop.
       const rep = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-report`).set(auth()).send({ state: 'not-met', evidence: 'x' });
       expect(rep.status).toBe(503);
+      expect((await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-wait`).set(auth()).send({ until: null, reason: 'x' })).status).toBe(503);
       expect((await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore?t=x`)).status).toBe(503);
       expect((await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore`).send({ t: 'x' })).status).toBe(503);
     } finally { await server.stop(); }
@@ -174,6 +175,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       const rep = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-report`).set(auth()).send({ state: 'not-met', evidence: 'streak 0 of 7' });
       expect(rep.status).toBe(403); expect(rep.body.error).toBe('project-session-required');
       expect(loadUnion().filter((e) => e.data.event === 'agent-item-report')).toHaveLength(0);
+      // "Waiting on us until": alive, and only the Chief of Staff's own session may write it.
+      const wait = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-wait`).set(auth()).send({ until: new Date(Date.now() + 86_400_000).toISOString(), reason: 'Our part first' });
+      expect(wait.status).toBe(403); expect(wait.body.error).toBe('chief-session-required');
+      expect(loadUnion().filter((e) => e.data.event === 'agent-wait')).toHaveLength(0);
       expect((await request(server.getApp()).post('/chief-of-staff/projects/absent/items/d1/restore')
         .send({ t: '0'.repeat(32) })).status).toBe(403);
       // The owner's restore needs no sign-in, only the item's own token; a wrong one is refused and writes nothing.

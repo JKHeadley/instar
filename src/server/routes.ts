@@ -104,7 +104,7 @@ import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { captureRetryId, normalizeConversationKey, projectCommitmentDeadlines } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
-import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
+import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
@@ -11359,7 +11359,7 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // cos-measured-done-items §2.1: review (a distinct place-bound conversation), designate and move-notice (the Chief's
   // own session), and the owner's restore from the notice's stable token (GET = check-only, POST = write).
-  for (const [path, fn] of [['review', measureReviewRoute], ['classify', classifyRoute], ['designate', designateRoute], ['move-notice', moveNoticeRoute]] as const) {
+  for (const [path, fn] of [['review', measureReviewRoute], ['classify', classifyRoute], ['designate', designateRoute], ['move-notice', moveNoticeRoute], ['agent-wait', agentWaitRoute]] as const) {
     router.post(`/chief-of-staff/projects/:key/items/:itemId/${path}`, async (req, res) => {
       const session = await callerSession(req, res);
       const r = await fn(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
