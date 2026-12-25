@@ -156,8 +156,12 @@ export function actionIdentityOf(toolName: string, toolInput: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify({ toolName, input: canonical(toolInput ?? {}) })).digest('hex');
 }
 
+// The action identifies Notion even when the owner renames the connector.
+export const NOTION_DELETE_ACTIONS: readonly string[] = Object.freeze(['notion-delete-pages', 'notion-delete-databases']);
+
 /** The hook's verb rules, now held by the server (the hook keeps a copy only for its read fast path). */
 export function verbRules(action: string, classifyNamespacedMutations = true): { operation: EffectOperation; reversibility: Reversibility } {
+  if (NOTION_DELETE_ACTIONS.includes(action)) return { operation: 'delete', reversibility: 'partially-reversible' };
   const tokens = action.split('_').filter(Boolean);
   // Connector namespaces can precede the actual verb (github__fetch_pr or github_fetch_pr).
   // Match whole tokens, never a service/engine allowlist or a substring such as "fetcher".
