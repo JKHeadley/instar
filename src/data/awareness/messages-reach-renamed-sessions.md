@@ -5,4 +5,6 @@ A message to one of my own sessions (`POST /messages/send` with `to.session`) re
 
 The recorded delivery outcome is durable. Proactive failure notices remain best-effort until the separately tracked notice-durability repair (fb-292ec9c9-9d3); a crash or network outage can prevent their display. Check `GET /messages/:id` when a notice is missing. A client sending a fresh POST after losing its response can create a distinct message; stable client submission ids are separately tracked as fb-cf81617c-e91.
 
+A local HTTP 201 with `phase: received` and a pending delivery `notice` means the server saved the message for retry, so read `notice` and check `GET /messages/:id` before sending it again.
+
 If a local send returns HTTP 502 with `delivered: false` and `no-session-holds-this-role` or `ambiguous`, check the full session and machine before sending again. A short role may produce suggested full names in `notice`. Confirm the intended recipient even if there is only one suggestion. A pending holder still has its own retry path, so do not manually resend a pending message.

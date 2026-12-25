@@ -102,6 +102,34 @@ describe('SessionWatchdog active-tree selection', () => {
     expect(wd.judgeCommand).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { scenario: 'working child protects both ancestors', gain: 2000, age: 198_000, sibling: false, judged: [] },
+    { scenario: 'idle child', gain: 0, age: 198_000, sibling: false, judged: ['bash release.sh'] },
+    { scenario: 'past six hours', gain: 2000, age: ACTIVE_TREE_MAX_MS + 1, sibling: false, judged: ['bash release.sh'] },
+    { scenario: 'idle sibling', gain: 2000, age: 198_000, sibling: true, judged: ['python3 idle.py'] },
+  ])('when a busy worker exits between polls: $scenario', async ({ gain, age, sibling, judged }) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      let elapsedMs = age - 30_000;
+      const wd = watchdog(() => [
+        { pid: 20, parentPid: 10, command: 'bash release.sh', elapsedMs, cpuMs: 50 },
+        { pid: 21, parentPid: 20, command: 'bash lane.sh', elapsedMs, cpuMs: 50 },
+        // The departing worker takes its CPU total out of both ancestors' sums.
+        ...(elapsedMs < age ? [{ pid: 22, parentPid: 21, command: 'python3 done.py', elapsedMs, cpuMs: 20_000 }] : []),
+        { pid: 23, parentPid: 21, command: 'python3 worker.py', elapsedMs, cpuMs: 1000 + (elapsedMs === age ? gain : 0) },
+        ...(sibling ? [{ pid: 24, parentPid: 21, command: 'python3 idle.py', elapsedMs, cpuMs: 100 }] : []),
+      ]);
+      await wd.checkSession('s');
+      wd.temporaryExclusions.clear();
+      wd.judgeCommand.mockClear();
+      elapsedMs = age;
+      clock.mockReturnValue(now + 30_000);
+      await wd.checkSession('s');
+      expect(wd.judgeCommand.mock.calls.map(([command]: string[]) => command)).toEqual(judged);
+    } finally { clock.mockRestore(); }
+  });
+
   it('past the 6 h bound an active tree is judged as before', async () => {
     expect(ACTIVE_TREE_MAX_MS).toBe(6 * 60 * MIN);
     let ssh = 30;

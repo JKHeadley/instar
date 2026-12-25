@@ -894,10 +894,10 @@ describe('JobScheduler', () => {
       await scheduler.triggerJob('script-job', 'test');
       await waitForTerminal(sequence);
 
-      // Full lifecycle: the trigger-time pending save, then the terminal save,
-      // then the terminal record. Also proves no extra terminal write sneaks in.
-      expect(sequence).toEqual(['save:pending', 'save:failure', 'record:failure']);
-      expect(project.state.getJobState('script-job')?.lastResult).toBe('failure');
+      // Full lifecycle: the trigger-time pending save, then the terminal save, then the
+      // terminal record, then the planned retry, stored so that a restart does not lose it.
+      expect(sequence).toEqual(['save:pending', 'save:failure', 'record:failure', 'save:failure']);
+      expect(project.state.getJobState('script-job')).toMatchObject({ lastResult: 'failure', pendingRetry: { attempt: 1, reason: 'error' } });
     });
 
     // The timeout verdict is produced by the SAME catch block as failure — only the
@@ -912,10 +912,10 @@ describe('JobScheduler', () => {
       await scheduler.triggerJob('script-job', 'test');
       await waitForTerminal(sequence);
 
-      // Full lifecycle: the trigger-time pending save, then the terminal save,
-      // then the terminal record. Also proves no extra terminal write sneaks in.
-      expect(sequence).toEqual(['save:pending', 'save:timeout', 'record:timeout']);
-      expect(project.state.getJobState('script-job')?.lastResult).toBe('timeout');
+      // Full lifecycle: the trigger-time pending save, then the terminal save, then the
+      // terminal record, then the planned retry, stored so that a restart does not lose it.
+      expect(sequence).toEqual(['save:pending', 'save:timeout', 'record:timeout', 'save:timeout']);
+      expect(project.state.getJobState('script-job')).toMatchObject({ lastResult: 'timeout', pendingRetry: { attempt: 1, reason: 'error' } });
     });
 
     it('records success in job state and saved history for a completed session', async () => {

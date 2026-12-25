@@ -58,6 +58,13 @@ describe('the agent-message route and the wake admission', () => {
     expect(r).toMatchObject({ delivered: true });
     expect(sends[0]).toMatchObject({ type: 'request', to: { agent: 'echo', session: 'echo-cos-renamed', machine: 'm-mini' } });
   });
+  it('accepts a local request once when the router saves it with a pending notice', async () => {
+    const routerSend = vi.fn(async () => ({ phase: 'received', messageId: 'm1', notice: 'No session holds this conversation right now.' }));
+    const { deps } = handles({ routerSend });
+    const result = await deps.sendRequest({ conversationKey: 'telegram:2', machineId: 'm-studio', session: 'echo-lifeline' }, { subject: 's', body: 'b' });
+    expect(result).toEqual({ delivered: true, messageId: 'm1' });
+    expect(routerSend).toHaveBeenCalledTimes(1);
+  });
   it('a failed delivery reads as not delivered', async () => {
     const { deps } = handles({ routerSend: async () => ({ delivered: false, phase: 'failed', failureReason: 'peer-down' }) });
     expect(await deps.sendRequest({ conversationKey: 'telegram:2', machineId: 'm-studio', session: 'echo-lifeline' }, { subject: 's', body: 'b' })).toEqual({ delivered: false, reason: 'peer-down' });

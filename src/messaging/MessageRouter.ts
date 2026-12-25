@@ -664,6 +664,9 @@ export class MessageRouter implements IMessageRouter {
       result.delivered = false;
       result.failureReason = delivery.failureReason;
       result.notice = unknownAgentNotice(to.agent, this.config.localAgent);
+    } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
+      result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
+        + 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.';
     } else if (isLocalAgent && delivery?.phase === 'failed'
       && addressFailure(delivery.failureReason)) {
       // A concurrent delivery attempt may already have recorded the refusal.
