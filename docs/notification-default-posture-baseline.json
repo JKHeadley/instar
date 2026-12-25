@@ -46,7 +46,7 @@
     "producer:never-silent": "The notice that a person's message is still waiting (never-silent floor).",
     "producer:memory-limited-start": "The startup path emits this privacy notice when the recheck restricts the session's access.",
     "src/commands/server.ts": "Server composition: lost-message and standby notices answering a person's own message (4 literals).",
-    "src/lifeline/TelegramLifeline.ts": "The lifeline telling a person their message could not be delivered (1 literal).",
+    "src/lifeline/TelegramLifeline.ts": "The lifeline telling a person their message could not be delivered (1 literal), and a watching machine telling them that the leading one is gone, at most two messages for one outage and off unless set (2 literals).",
     "src/messaging/NotificationSelectivityGate.ts": "The gate itself: store-failure data-loss attention item, its significant classes, and command responses (6 literals).",
     "src/messaging/TelegramAdapter.ts": "sendOfferList owner-decision envelope and command responses to the person's own command (2 literals).",
     "src/messaging/telegram-origin/TelegramOriginService.ts": "The promoted release announcement through the origin service (2 literals).",
@@ -55,7 +55,7 @@
   },
   "literalSites": {
     "src/server/routes.ts": 7,
-    "src/lifeline/TelegramLifeline.ts": 1,
+    "src/lifeline/TelegramLifeline.ts": 3,
     "src/commands/server.ts": 4,
     "src/monitoring/SessionMonitor.ts": 1,
     "src/messaging/NotificationSelectivityGate.ts": 6,

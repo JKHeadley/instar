@@ -7,6 +7,7 @@ import { QuietRecordedError, notificationContext, isVerifiedReplyEnvelope } from
 import { LiveConfig } from '../config/LiveConfig.js';
 import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
+import { SurvivorReport, survivorReportEnabled, type SurvivorPoolView } from './survivorReport.js';
 const stampNotification = notificationStamper('src/lifeline/TelegramLifeline.ts');
 const stampResponse = responseNotificationStamper('src/lifeline/TelegramLifeline.ts');
 import { withDeterministicOrigin } from '../messaging/telegram-origin/OriginDeterministicSend.js';
@@ -636,6 +637,7 @@ export class TelegramLifeline {
       // pollFollowsLease is on; DRY-RUN by default — see reconcilePolling).
       this.reconcilePolling();
       this.publishPollSample();
+      if (!this.polling || this.survivorReport.reporting) void this.survivorReport.round();
     }, 15_000);
     // B1 — one immediate reconcile so the poll-active truth file + the would-action
     // log appear at boot, not only after the first 15s tick.
@@ -1354,6 +1356,23 @@ export class TelegramLifeline {
   }
 
   private bootPollWaitReported = false;
+
+  /** Tells the person when the leading machine is gone (survivorReport.ts). Off unless set. */
+  private readonly survivorReport = new SurvivorReport({
+    enabled: () => survivorReportEnabled(this.projectConfig),
+    pool: async () => {
+      const response = await fetch(`http://127.0.0.1:${this.projectConfig.port}/pool`, {
+        headers: { Authorization: `Bearer ${this.projectConfig.authToken}` }, signal: AbortSignal.timeout(5_000),
+      });
+      return response.ok ? await response.json() as SurvivorPoolView : null;
+    },
+    telegramAnswers: () => this.apiCall('getMe', {}).then(() => true, () => false),
+    // The agent cannot answer anybody: the one class of automatic notice that is not held back as quiet.
+    send: (text, episode) => withNotificationEnvelope(
+      { origin: 'automated', category: 'attention-item', significantClass: 'agent-cannot-operate', sourceContext: `survivor-report:${episode}` },
+      async () => this.sendToTopic(this.lifelineTopicId ?? 1, text)),
+    log: (line) => console.warn(`[Lifeline] ${line}`),
+  });
 
   private leasePollIntentSupported(): boolean {
     return supportsLeasePollIntent(new MachineIdentityManager(this.projectConfig.stateDir).hasIdentity(), this.projectConfig.multiMachine?.coordinationMode);

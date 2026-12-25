@@ -3319,6 +3319,12 @@ export interface MultiMachineConfig {
       silentSpanMs?: number;
     };
     /**
+     * survivor-report: a machine that does not read Telegram tells the person once when the leading
+     * machine has been silent for five minutes, and once when somebody leads again. Off: only an
+     * explicit `enabled: true` turns it on.
+     */
+    survivorReport?: { enabled?: boolean };
+    /**
      * planned-restart-keeps-lead (fb-135e3043-add): while a restart of this server is pending, a
      * holder's renewals carry a bounded window as their expiry and are persisted, so the lead
      * survives its own boot; at boot a window lease is held only after a peer confirms. Rides the

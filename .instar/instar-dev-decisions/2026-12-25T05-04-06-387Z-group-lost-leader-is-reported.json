@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-25T05:04:06.387Z",
+  "slug": "group-lost-leader-is-reported",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 134,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GraphLocalFiles.ts",
+      "src/core/types.ts",
+      "src/data/awareness/survivor-report.md",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/survivorReport.ts"
+    ],
+    "addedLines": 131,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63d78eab8983ac274156e6b5a8318a4fd9c120420de619de2d470b8b51dc6c77",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One message for a loss and one for its end, on a round that already runs."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One message that is off until it is switched on, and one function that uses a memory which exists beside it; no stored format changes and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-03-37-209Z-group-lost-leader-is-reported-1caeaa74.json",
+      "hash": "cd4903bd2182ba95cce2b0ffb2cd15834431b962",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lost-leader-is-reported.md",
+      "hash": "232ceb770ed65836f36e00ec44cc01653a223386",
+      "stagedHash": "232ceb770ed65836f36e00ec44cc01653a223386"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 129
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 266
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GraphLocalFiles.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "3956706edf224681a16f7105a6826241d4be00df",
+        "stagedBlob": "221105d54e8fba6e2f8a4c68bc5955fe022ffa88"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "d227c6d4d1b106077800ac5a11a92e1903703a04",
+        "stagedBlob": "0ef22c0471549fe473766c78a8bb3b6ac6299659"
+      },
+      {
+        "path": "src/data/awareness/survivor-report.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e87f8ba123e17bfef15e6c59db4d2742f2a7bdca"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "49c3b006abff2e09a877aeed3a5bb1413fbde32e",
+        "stagedBlob": "e73b25f2794acee030ad337757f09f73433820d5"
+      },
+      {
+        "path": "src/lifeline/survivorReport.ts",
+        "added": 97,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6c0c991db780dc78b26b61006220771d59a62258"
+      }
+    ]
+  }
+}
