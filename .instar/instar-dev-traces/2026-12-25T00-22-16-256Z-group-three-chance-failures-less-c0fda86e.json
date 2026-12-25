@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-three-chance-failures-less",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:22:16.256Z",
+  "artifactPath": "upgrades/side-effects/group-three-chance-failures-less.md",
+  "artifactSha256": "9f5d3b229aef31bc44e151aa8d90977d00ed1e862727a2f0221608a525be62d6",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/ux-impact-pr-gate.yml",
+    "tests/e2e/windows-desktop-local-transport-smoke.mjs",
+    "tests/setup/real-embedding-cache.mjs",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/real-embedding-test-cache.test.ts",
+    "tests/unit/windows-desktop-smoke-probe.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs of test jobs: a repeated download with a fixed limit, a port named by the system, and one switch on one step; no installed file changes, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/three-chance-failures-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-chance-failures-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5844da3d51c679c3d05af2babb2fe49e1082047fbe67a166f3fcfee330a6f016",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T00:22:16.669Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "three repeats at most, inside the time budget that existed before"
+  }
+}

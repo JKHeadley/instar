@@ -113,9 +113,15 @@ jobs:
           $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
           try { $rng.GetBytes($key) } finally { $rng.Dispose() }
           [System.IO.File]::WriteAllBytes($secret, $key)
-          $port = Get-Random -Minimum 45000 -Maximum 55000
+          # Windows names a free port itself: a guessed one can be in use or in a
+          # range Windows keeps reserved, and then the companion cannot listen.
+          $free = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+          $free.Start()
+          $port = $free.LocalEndpoint.Port
+          $free.Stop()
           $companion = Start-Process -FilePath "$env:RUNNER_TEMP\InstarDesktopCompanion.exe" `
             -ArgumentList @('127.0.0.1', [string]$port, ('"' + $secret + '"')) -PassThru
+          $null = $companion.Handle # without this read, ExitCode can stay empty after the end
           try {
             Start-Sleep -Seconds 1
             # Exercise the packaged WSL-to-Windows local hop against a real
@@ -123,7 +129,10 @@ jobs:
             $env:INSTAR_DESKTOP_TEST_PORT = [string]$port
             $env:INSTAR_DESKTOP_TEST_SECRET = $secret
             node tests/e2e/windows-desktop-local-transport-smoke.mjs
-            if ($LASTEXITCODE -ne 0) { throw 'Windows-local desktop transport probe failed' }
+            if ($LASTEXITCODE -ne 0) {
+              $state = if ($companion.HasExited) { "companion ended, exit code $($companion.ExitCode)" } else { 'companion still runs' }
+              throw "Windows-local desktop transport probe failed ($state)"
+            }
             $common = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
               'scripts/install-windows-desktop-companion.ps1', '-Source',
               'dist/native/windows/InstarDesktopCompanion.cs', '-BindAddress', '127.0.0.1',

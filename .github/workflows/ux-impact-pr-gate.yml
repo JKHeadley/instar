@@ -103,5 +103,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --config.blockExoticSubdeps=false
+        env:
+          # onnxruntime-node otherwise downloads graphics-card files from nuget.org; no test uses them.
+          ONNXRUNTIME_NODE_INSTALL: skip
       - name: Run deterministic UX assertions in a real E2E scenario
         run: pnpm exec vitest run --config vitest.e2e.config.ts tests/e2e/messaging-multi-agent.test.ts

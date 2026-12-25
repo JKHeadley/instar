@@ -87,3 +87,13 @@ describe('stacked PRs are never shown CLEAN (ACT-053)', () => {
     expect(run).not.toContain('head_ref');
   });
 });
+
+describe('ux-impact-pr-gate.yml: installing packages needs no graphics-card files', () => {
+  it('every step that runs install scripts skips the CUDA download of onnxruntime-node', () => {
+    const installs = Object.values(load('ux-impact-pr-gate.yml').jobs ?? {})
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => /\bpnpm install\b/.test(step.run ?? '') && !step.run?.includes('--ignore-scripts'));
+    expect(installs.length).toBeGreaterThan(0);
+    expect(installs.filter((step) => step.env?.ONNXRUNTIME_NODE_INSTALL !== 'skip')).toEqual([]);
+  });
+});

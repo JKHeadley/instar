@@ -30,8 +30,22 @@ export function requireEmbeddingCache(root = embeddingCacheRoot()) {
   return root;
 }
 
+/** Asks the model host for one file. An answer that passes by itself (too many requests, server error) is marked `passing`. */
+export async function fetchAsset(name, remainingMs, fetchFn = fetch) {
+  const response = await fetchFn(`https://huggingface.co/${MODEL}/resolve/main/${name}`, { signal: AbortSignal.timeout(Math.min(120_000, remainingMs)) });
+  if (!response.ok) {
+    throw Object.assign(new Error(`Real embedding model download failed: ${name} HTTP ${response.status}`),
+      { passing: response.status === 429 || response.status >= 500 });
+  }
+  const length = Number(response.headers.get('content-length'));
+  if (length > 100_000_000) throw new Error(`Real embedding model download exceeds asset bound: ${name}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > 100_000_000) throw new Error(`Real embedding model download exceeds asset bound: ${name}`);
+  return bytes;
+}
+
 /** All downloads finish and validate before any worker loads ONNX. No native session here. */
-export async function prepareEmbeddingCache({ root = embeddingCacheRoot(), sourceRoot, assets = MODEL_ASSETS, download, budgetMs = 550_000 } = {}) {
+export async function prepareEmbeddingCache({ root = embeddingCacheRoot(), sourceRoot, assets = MODEL_ASSETS, download, budgetMs = 550_000, waitsMs = [5_000, 15_000, 45_000] } = {}) {
   if (cacheComplete(root, assets)) return;
   const deadline = Date.now() + budgetMs;
   if (budgetMs <= 0) throw new Error('Real embedding preparation budget exhausted before acquisition');
@@ -55,7 +69,17 @@ export async function prepareEmbeddingCache({ root = embeddingCacheRoot(), sourc
         try { bytes = fs.readFileSync(path.join(sourceRoot, MODEL, name)); }
         catch (err) { if (err.code !== 'ENOENT') throw err; }
       }
-      if (!bytes || digest(bytes) !== sha) bytes = await download(name, Math.max(1, deadline - Date.now()));
+      if (!bytes || digest(bytes) !== sha) {
+        for (let attempt = 0; ; attempt++) {
+          try { bytes = await download(name, Math.max(1, deadline - Date.now())); break; }
+          catch (err) {
+            const wait = waitsMs[attempt];
+            if (!err.passing || wait === undefined || Date.now() + wait >= deadline) throw err;
+            console.error(`[embedding-test-model] ${err.message}; asking again in ${wait / 1000} s`);
+            await new Promise((resolve) => setTimeout(resolve, wait));
+          }
+        }
+      }
       if (digest(bytes) !== sha) throw new Error(`Real embedding model checksum mismatch: ${name}`);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, bytes);
@@ -68,17 +92,6 @@ export async function prepareEmbeddingCache({ root = embeddingCacheRoot(), sourc
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === '--prepare') {
   const { env } = await import('@huggingface/transformers');
-  await prepareEmbeddingCache({
-    sourceRoot: env.cacheDir,
-    download: async (name, remainingMs) => {
-      const response = await fetch(`https://huggingface.co/${MODEL}/resolve/main/${name}`, { signal: AbortSignal.timeout(Math.min(120_000, remainingMs)) });
-      if (!response.ok) throw new Error(`Real embedding model download failed: ${name} HTTP ${response.status}`);
-      const length = Number(response.headers.get('content-length'));
-      if (length > 100_000_000) throw new Error(`Real embedding model download exceeds asset bound: ${name}`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > 100_000_000) throw new Error(`Real embedding model download exceeds asset bound: ${name}`);
-      return bytes;
-    },
-  });
+  await prepareEmbeddingCache({ sourceRoot: env.cacheDir, download: fetchAsset });
   console.log('[embedding-test-model] complete pinned model available; suite loads are local only');
 }

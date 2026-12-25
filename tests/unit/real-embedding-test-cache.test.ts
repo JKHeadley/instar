@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { MODEL, MODEL_ASSETS, embeddingCacheRoot, cacheComplete, requireEmbeddingCache, prepareEmbeddingCache } from '../setup/real-embedding-cache.mjs';
+import { MODEL, MODEL_ASSETS, embeddingCacheRoot, cacheComplete, requireEmbeddingCache, prepareEmbeddingCache, fetchAsset } from '../setup/real-embedding-cache.mjs';
 import { needsEmbeddingModel } from '../setup/real-embedding-model.globalSetup.js';
 
 const roots: string[] = [];
@@ -61,6 +61,36 @@ describe('real embedding model test preparation', () => {
   it('does not leave a lock after a failed acquisition', async () => {
     const root = temp();
     await expect(prepareEmbeddingCache({ root, assets, download: async () => { throw new Error('hub unavailable'); } })).rejects.toThrow('hub unavailable');
+    expect(fs.existsSync(path.join(root, '.prepare.lock'))).toBe(false);
+  });
+
+  // Each number is one answer of the model host: a status, 200 with the right bytes.
+  const host = (...answers: number[]) => {
+    const asked: string[] = [];
+    const fetchFn = (async (url: string) => {
+      asked.push(url);
+      const status = answers[asked.length - 1];
+      return new Response(status === 200 ? bytes : 'busy', { status });
+    }) as unknown as typeof fetch;
+    return { asked, download: (name: string, ms: number) => fetchAsset(name, ms, fetchFn) };
+  };
+
+  it('asks again when the model host is busy, and stores the file it then gets', async () => {
+    const root = temp(); const { asked, download } = host(429, 504, 200);
+    await prepareEmbeddingCache({ root, assets, download, waitsMs: [1, 1, 1] });
+    expect(cacheComplete(root, assets)).toBe(true);
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked).size).toBe(1);
+  });
+
+  it.each([
+    ['stops after its last wait', [429, 503, 504, 502, 200], [1, 1, 1], 'HTTP 502', 4],
+    ['does not wait past its budget', [429, 200], [600_000], 'HTTP 429', 1],
+    ['does not repeat an answer that stays', [404, 200], [1, 1, 1], 'HTTP 404', 1],
+  ])('%s, and releases its lock', async (_what, answers, waitsMs, message, asks) => {
+    const root = temp(); const { asked, download } = host(...answers);
+    await expect(prepareEmbeddingCache({ root, assets, download, waitsMs })).rejects.toThrow(message);
+    expect(asked).toHaveLength(asks);
     expect(fs.existsSync(path.join(root, '.prepare.lock'))).toBe(false);
   });
 

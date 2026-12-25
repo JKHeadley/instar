@@ -30,8 +30,9 @@ function probeOnce() {
 let reply;
 for (let attempt = 0; attempt < 5; attempt++) {
   reply = probeOnce();
-  if (reply.status !== 503 || reply.error !== 'request' || attempt === 4) break;
-  // The CI host can take longer than the workflow's one-second sleep to listen.
+  if (reply.status !== 503 || !['request', 'response'].includes(reply.error) || attempt === 4) break;
+  // The CI host can take longer than the workflow's one-second sleep to listen, and its
+  // first answer can take longer than one request waits. A probe changes nothing.
   await new Promise(resolve => setTimeout(resolve, 250));
 }
 if (reply.status !== 200 || reply.type !== 'application/json') {
