@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-25T12:54:03.687Z",
+  "slug": "group-project-card-asks-question",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffWaitCards.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "177d84f5311766a86c4da9793b87ad7e02f90a2e64ee1539e448655d9a423425",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the wording is a pure function of the item and the name; no timer, retry or message is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing sentence on an existing card is worded as a question; who may answer and what an answer does stay the same, and an item not about the owner is quoted unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T12-53-44-138Z-group-project-card-asks-question-2af7865d.json",
+      "hash": "1ecd06deed45addf94e9f018ac89d4752bd1ed41",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-card-asks-question.md",
+      "hash": "86ed9f71028b814e9eb9fbabdd13201e02eb636b",
+      "stagedHash": "86ed9f71028b814e9eb9fbabdd13201e02eb636b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 286
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 139
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 204
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 71
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 352
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 451
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 331
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ee3c42e852c9229ba2b1da95c4ac6616e2c13631",
+        "stagedBlob": "ecf33395fbff4af39676d67950b28f4cceac5a90"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 33,
+        "deleted": 7,
+        "baseBlob": "df68a0744447e6944bcef74ef0dc291b8f1a4d80",
+        "stagedBlob": "76194c27f87660712af6f9bb0cd7d5f0d6251168"
+      }
+    ]
+  }
+}

@@ -81,7 +81,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     mirrorInitiativeStatus: () => {}, sendNote: async (...a: unknown[]) => { w.notes.push(a); }, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 8,
     rootConversationKey: () => `telegram:${ROOT_TOPIC}`, restoreSecret: () => AUTH, restoreLink: (ck, item, token) => `https://echo.example.dev${restorePath(ck, item, token)}`,
     noticeReceipt: (ref) => telegramNoticeReceipt(w.log.filter((r) => r.messageId === Number(ref)) as never, ROOT_TOPIC, ref),
-    waitCards: new ChiefOfStaffWaitCards({ enabled: () => true, board: () => svc, ensureConversation: () => {}, ...(momentum ? { momentumOwnerWait: () => true } : {}) }),
+    waitCards: new ChiefOfStaffWaitCards({ enabled: () => true, board: () => svc, ensureConversation: () => {}, ownerName: () => 'Justin', ...(momentum ? { momentumOwnerWait: () => true } : {}) }),
     ...(momentum ? { momentumFacet: () => ({ facet: null, coveredNodes: ['n1'], uncoveredNodes: ['n2'], ownerWait: true }) } : {}),
   };
   const loop = new ChiefOfStaffLoop(deps);
@@ -142,7 +142,7 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
   const DAY = 24 * 3_600_000;
   const tapNotYet = (t: Awaited<ReturnType<typeof rig>>) => {
     const q = t.svc.view(waitCardId(CK))!.card.openQuestion!;
-    expect(q.options).toEqual(['Not yet']); expect(q.text).toContain('14 days');
+    expect(q.options).toEqual(['Not yet']); expect(q.text).toMatch(/^Is this true\? “.+” If not, tap "Not yet": .+14 days\.$/);
     w1(t); // the tap is later than the check it answers
     return t.svc.tap({ kind: 'person', personKey: 'owner', proof: 'pin', isOwner: true } as never, waitCardId(CK), { action: 'answer', questionId: q.id, answer: 'Not yet' } as never);
   };
@@ -307,7 +307,7 @@ describe('moved and restored through the server', () => {
     const card = t.savedCard()!;
     expect(card).toMatchObject({ open: true, waitKind: 'answer', title: 'Agent Management needs your decision' });
     // The ask names the personal item only; the moved one is listed as the agents' work.
-    expect(card.brief!.ask).toContain('Decide: Justin likes the new layout');
+    expect(card.brief!.ask).toContain('Do you like the new layout');
     expect(card.brief!.ask).not.toContain(ITEM);
     expect(card.need).toContain(`${ITEM} (being measured by agents)`);
     // The question must not be filtered away as "looks done", and never shows twice.
