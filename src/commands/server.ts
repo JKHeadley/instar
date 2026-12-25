@@ -40854,6 +40854,20 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log('[Housekeeping] Periodic cleanup completed');
     }), HOUSEKEEPING_INTERVAL_MS);
 
+    // One plain message to the owner when the online backup stopped arriving, one when it works again.
+    const { OnlineBackupWatch, onlineBackupEnvelope, ONLINE_BACKUP_CHECK_MS } = await import('../monitoring/OnlineBackupWatch.js');
+    const onlineBackupWatch = new OnlineBackupWatch({
+      projectDir: config.projectDir, stateDir: config.stateDir, gitBackup: config.gitBackup,
+      speaks: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
+      send: async (text, episode) => {
+        const topic = _cosTopicId() ?? telegram?.getLifelineTopicId();
+        if (!telegram || !topic) throw new Error('no conversation to report to');
+        await withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text));
+      },
+      log: (line) => console.warn(line),
+    });
+    setInterval(timedTick('server:onlineBackupWatch', () => { void onlineBackupWatch.tick(); }), ONLINE_BACKUP_CHECK_MS).unref();
+
     // Start tunnel AFTER server is listening.
     //
     // The TunnelManager is now the single owner of the detect → attempt →

@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-online-backup-watch",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T04:54:24.251Z",
+  "artifactPath": "upgrades/side-effects/group-online-backup-watch.md",
+  "artifactSha256": "2243ca612afa8956f840539ca39caafe3e0d762b6eddad203e70aff1b76af93b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/online-backup-watch.md",
+    "src/monitoring/OnlineBackupWatch.ts",
+    "tests/unit/online-backup-watch.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One hourly look and at most two messages for each stopped backup; it repairs and blocks nothing; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/online-backup-watch.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-online-backup-watch.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7031e647e2d4a7802d4648de7e21ed7bcf9b209a4c97b1c96fca6819e02d3ce0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T04:54:24.516Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "one hourly timer; one remembered state binds it to one message for each stopped backup, and a case checks that further looks send nothing",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/online-backup-watch.test.ts#\"tells once after two looks, stays silent, and tells once when it works again\"",
+      "howCaught": "steady-state bound: one remembered state allows one message for each stopped backup, also across a restart; five more looks at a backup that is still down send nothing"
+    }
+  }
+}

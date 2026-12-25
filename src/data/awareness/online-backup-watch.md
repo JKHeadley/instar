@@ -1,0 +1,4 @@
+---
+title: A stopped online backup is reported once
+---
+Every hour the server checks whether the agent's online backup still arrives. When the last arrived copy is older than 24 hours, one message goes to the owner's main conversation, and one more when it works again; nothing in between. It reads `.instar/state/online-backup.json` (`{"lastArrivedAt": "<ISO time>", "destination": "<name>"}`) if a backup of your own keeps that file after the other side confirmed the copy. Without the file it asks git whether a commit of the agent's state is older than a day and on no remote yet; that part runs only when `gitBackup.enabled` is written as true and a remote exists. When that message is in the conversation, find out why the copy does not arrive (`GET /git/status` shows the remote) and repair it without being asked. `.instar/state/online-backup-notice.json` exists while the owner has been told and it does not work yet.
