@@ -216,6 +216,48 @@ describe('peer polling and promotion attention', () => {
     } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
   });
 
+  it.each([
+    ['attention-hub-filter-held', 24],
+    ['transport: attention-hub-filter-held', 1],
+  ] as const)('retries %s after %i hours for the same coverage gap', async (message, hours) => {
+    const dir = temp();
+    const jobsFile = path.join(dir, 'jobs.json');
+    fs.writeFileSync(jobsFile, '[]');
+    const { JobCoverageMonitor } = await import('../../src/core/JobCoverageMonitor.js');
+    const start = Date.parse('2026-12-25T00:00:00Z');
+    let now = start;
+    let attempts = 0;
+    let gap = 'missing daily job';
+    const monitor = new JobCoverageMonitor({ stateDir: dir, jobsFile, projectDir: dir, port: 4040,
+      authToken: 'test', isAwake: () => true, peerUrls: () => [], now: () => now,
+      identityManager: { loadIdentity: () => ({ machineId: machineB, name: 'studio' }),
+        loadRegistry: () => ({ machines: {} }) } as any,
+      reconcileDefaults: () => [], portableGaps: () => [gap],
+      alert: async () => { attempts++; throw new Error(message); } });
+    try {
+      await monitor.checkPromotionCoverage();
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'job-coverage-alert.json'), 'utf8'));
+      if (hours === 24) {
+        expect(saved.recordedAt).toBe(start);
+        expect(saved.deliveredAt).toBeUndefined();
+        const audit = fs.readFileSync(path.join(dir, 'state', 'job-coverage-audit.jsonl'), 'utf8');
+        expect(audit).toContain('coverage-alert-recorded');
+        expect(audit).not.toContain('coverage-alert-delivered');
+      } else {
+        expect(saved.recordedAt).toBeUndefined();
+      }
+      now += hours * 3_600_000 - 1;
+      await monitor.checkPromotionCoverage();
+      expect(attempts).toBe(1);
+      now++;
+      await monitor.checkPromotionCoverage();
+      expect(attempts).toBe(2);
+      gap = 'another missing job';
+      await monitor.checkPromotionCoverage();
+      expect(attempts).toBe(3);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
+  });
+
   it('retries a failed alert after an hour, reminds daily, and closes on repair', async () => {
     const dir = temp();
     const jobsFile = path.join(dir, 'jobs.json');

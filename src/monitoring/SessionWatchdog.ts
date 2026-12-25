@@ -18,6 +18,7 @@ import { promisify } from 'node:util';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import crypto from 'node:crypto';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { withSyncOp } from '../core/InFlightSyncOpMarker.js';
@@ -712,6 +713,45 @@ export interface WatchdogStats {
   llmGateOverrides: number; // times LLM said "legitimate"
 }
 
+// Claude starts these services directly. A shell or a command mentioning a helper
+// as ordinary argument data still needs the stuck-command check.
+function isClaudeHelper(command: string): boolean {
+  const [program, ...args] = command.trim().split(/\s+/);
+  const executable = path.basename(program);
+  if (/-(?:lsp|language-server|langserver)$/.test(executable)) return true;
+  const script = /[_-]mcp\.(?:py|m?js)$/;
+  if (script.test(executable)) return true;
+  if (/^python(?:\d+(?:\.\d+)?)?$/i.test(executable) || executable === 'node') {
+    // Skip only switches that take no value. In particular, -c and -e introduce code.
+    const entry = args.find(arg => !/^(?:-[IBuEsS]+|--no-warnings|--)$/.test(arg));
+    return !!entry && !entry.startsWith('-') && script.test(entry);
+  }
+  return isMcpLauncher(command);
+}
+
+function isMcpLauncher(command: string): boolean {
+  const [program, ...args] = command.trim().split(/\s+/);
+  const executable = path.basename(program);
+  if (executable === 'npm' && args[0] === 'exec') args.shift();
+  else if (executable !== 'npx') return false;
+  const pkg = args.find(arg => !['-y', '--yes', '--'].includes(arg));
+  return !!pkg && /^@modelcontextprotocol\/server-[\w.-]+(?:@[\w.-]+)?$/.test(pkg);
+}
+
+// npm can start a shell and then Node. Follow only the named server entry
+// points back to a launcher directly owned by Claude, never its whole subtree.
+function isMcpServerChild(child: ChildProcessInfo, rows: readonly ChildProcessInfo[], rootPid: number): boolean {
+  const server = /^(?:(?:\S*\/)?(?:sh\s+-c|node)\s+)?(?:\S*\/)?mcp-server-[\w.-]+(?:\s|$)/;
+  let current = child;
+  for (let depth = 0; depth < 2 && server.test(current.command); depth++) {
+    const parent = rows.find(row => row.pid === current.parentPid);
+    if (!parent) return false;
+    if (parent.parentPid === rootPid) return isMcpLauncher(parent.command);
+    current = parent;
+  }
+  return false;
+}
+
 // Processes that are long-running by design.
 // Entries can be strings (substring match via `includes`) or regex (token match).
 // MCP regex token boundaries (lookahead): $ \s / . @ — end, whitespace, path,
@@ -1132,6 +1172,9 @@ export class SessionWatchdog extends EventEmitter {
         });
         continue;
       }
+      // Skip the helper alone. Its children remain independent candidates.
+      if (framework === CLAUDE_CODE_FRAMEWORK && (c.parentPid === claudePid
+        ? isClaudeHelper(c.command) : isMcpServerChild(c, children, claudePid))) continue;
       if (this.isExcluded(c.command)) continue;
       if (this.temporaryExclusions.has(c.pid)) continue;
       if (this.undecidedPids.has(c.pid) && !this.hardCeilingExceeded(c.elapsedMs)) continue;

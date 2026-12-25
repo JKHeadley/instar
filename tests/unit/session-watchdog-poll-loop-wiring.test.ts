@@ -130,6 +130,50 @@ describe('SessionWatchdog poll-loop wiring', () => {
     wd.stop?.();
   });
 
+  it('protects Claude helpers but still interrupts stuck shells and descendants', async () => {
+    const child = (command: string, pid = 5001, parentPid = 12345) => ({ command, pid, parentPid, elapsedMs: 900_000 });
+    const interrupted = async (children: object[], framework = 'claude-code') => {
+      const manager = sessionManager();
+      manager.listRunningSessions.mockReturnValue([{ tmuxSession: 's', framework }]);
+      const wd = new SessionWatchdog(config(), manager, {} as any) as any;
+      wd.getClaudePid = vi.fn().mockReturnValue(12345);
+      wd.getChildProcesses = vi.fn().mockResolvedValue(children);
+      wd.judgeCommand = vi.fn().mockResolvedValue({ verdict: 'stuck', by: 'judge' });
+      wd.signalIfIdentityMatches = vi.fn().mockResolvedValue(true);
+      wd.recordIntervention = vi.fn();
+      try {
+        await wd.checkSession('s');
+        return wd.signalIfIdentityMatches.mock.calls.map((call: any[]) => call[0].pid);
+      } finally { wd.stop(); }
+    };
+    const mail = '/usr/bin/python3 -I /home/user/.local/lib/aria-outlook/info_mcp.py';
+    const swift = '/Library/Developer/CommandLineTools/usr/bin/sourcekit-lsp';
+    const helpers = [mail, swift, 'npm exec @modelcontextprotocol/server-pdf --stdio',
+      'node /opt/calendar-mcp.js', 'node /opt/notes_mcp.mjs', 'npx -y @modelcontextprotocol/server-filesystem',
+      'custom-lsp', 'typescript-language-server --stdio', '/opt/example-langserver'];
+    expect(await interrupted(helpers.map((command, i) => child(command, 5100 + i)))).toEqual([]);
+    const pdf = [child('npm exec @modelcontextprotocol/server-pdf --stdio'),
+      child('sh -c mcp-server-pdf --stdio', 5002, 5001),
+      child('node /opt/.bin/mcp-server-pdf --stdio', 5003, 5002)];
+    expect(await interrupted(pdf)).toEqual([]);
+    expect(await interrupted([...pdf, child('make all', 5004, 5003)])).toEqual([5004]);
+    expect(await interrupted([child('npm exec @playwright/mcp'),
+      child('sh -c playwright-mcp', 5002, 5001), child('node /opt/.bin/playwright-mcp', 5003, 5002)])).toEqual([]);
+    expect(await interrupted([child(mail), pdf[1]])).toEqual([5002]);
+    expect(await interrupted([pdf[0], child('node worker.js mcp-server-pdf', 5002, 5001)])).toEqual([5002]);
+    for (const command of ['/bin/bash -c python3 /tmp/mail_mcp.py',
+      '/bin/zsh -c npm exec @modelcontextprotocol/server-pdf --stdio', 'python3 run_mcp_tests.py',
+      'node worker.js /tmp/mail_mcp.js', 'python3 -c info_mcp.py', 'make all']) {
+      expect(await interrupted([child(command)]), command).toEqual([5001]);
+    }
+    for (const command of [mail, 'node /opt/calendar_mcp.js', 'sh -c mcp-server-pdf --stdio']) {
+      const shell = { ...child('/bin/sh -c wait'), elapsedMs: 1 };
+      expect(await interrupted([shell, child(command, 5002, shell.pid)])).toEqual([5002]);
+    }
+    expect(await interrupted([child(mail), child('make all', 5002, 5001)])).toEqual([5002]);
+    expect(await interrupted([child(mail)], 'codex-cli')).toEqual([5001]);
+  });
+
   it('a Python wait is left alone for two hours and does not hide a stuck sibling', async () => {
     // 19 to 23 Dec 2026: at least 11 waiting Python scripts were interrupted as stuck.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-py-'));
