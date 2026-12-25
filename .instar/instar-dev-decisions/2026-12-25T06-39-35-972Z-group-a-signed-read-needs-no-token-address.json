@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-25T06:39:35.972Z",
+  "slug": "group-a-signed-read-needs-no-token-address",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 65,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/diskSteward/wiring.ts",
+      "src/server/diskStewardRoutes.ts",
+      "src/server/maturationBoardRoutes.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/notificationPoolRead.ts",
+      "src/server/ownedRepoRoutes.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7dc2103446c178bf34f81c615c985e172abaf92ad7e77a9705c47251635966fe",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 40 lines in eight runtime files: one shared check replaces an address check that ran for reads that send no token; the rule for the token is unchanged and it is undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T06-39-10-292Z-group-a-signed-read-needs-no-token-address-4d7dc515.json",
+      "hash": "8f0c0a9648fffe94e8cf28b57b73aa6bc46e10f2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-signed-read-needs-no-token-address.md",
+      "hash": "3d89a4746dedbaec538fba8b444ff6131eb7cd9f",
+      "stagedHash": "3d89a4746dedbaec538fba8b444ff6131eb7cd9f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 80
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 171
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 233
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 115
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 271
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1076
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/diskSteward/wiring.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "4ab959f93193249bcfeb0a2769b04fd57973835d",
+        "stagedBlob": "c7ef29302bc998db1b83e264416d77534d657b76"
+      },
+      {
+        "path": "src/server/diskStewardRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ef2d26e9bd7a07440a85e3ee01f9a8a10d741788",
+        "stagedBlob": "a85e0c5f22c3ccc6c01acff256140c9bcf0c71e3"
+      },
+      {
+        "path": "src/server/maturationBoardRoutes.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "7b139373ce3ad6c52f8db8b2ecc0fc970f7d7d80",
+        "stagedBlob": "48f29600bf459eb1c943882f30ed6c6cb8d8ba49"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "42c49f2c82bab2d31e2f854550753fe971927c74",
+        "stagedBlob": "60c77530855cbf470388e5c5e7ce66c4b57cc660"
+      },
+      {
+        "path": "src/server/notificationPoolRead.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6c63d998aeeb4df77a935de169a8ede9c6c2eb06",
+        "stagedBlob": "0fd0e998d79c29dfc84a016157faf684df7f27c4"
+      },
+      {
+        "path": "src/server/ownedRepoRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8ea4816d8da5092c7d42c16bc83eec1ef707a7d6",
+        "stagedBlob": "340faac2b63da028afd6ff88792216204c42691c"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "7e1ad8bfeddff7d382051cebb3d270477fe5078b",
+        "stagedBlob": "9ef7dd65004866fbc961cca6c62a682d2c9e7e55"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 10,
+        "baseBlob": "7dc09faf68e10744810507ee217d9a5fbb64251e",
+        "stagedBlob": "5b9cc1ae0d57786e961df77ced7d38860fb77bcb"
+      }
+    ]
+  }
+}

@@ -24,8 +24,7 @@ import { Router, type Request, type Response } from 'express';
 
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
-import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { buildGuardInventory } from '../monitoring/guardPostureView.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { readGuardPostureBootSnapshot, resolveGuardConfigSnapshot } from '../monitoring/guardPosture.js';
@@ -534,8 +533,9 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
       const peer = (ctx.resolvePeerUrls?.() ?? []).find(p => p.machineId === machine);
       if (!peer) { res.status(503).json({error:'measurement-origin-unavailable'}); return; }
       try {
-        if (!isPeerUrlAllowedForCredentials({url:peer.url,kind:peer.kind},(ctx.config.multiMachine as {peerUrlAllowlist?:string[]}|undefined)?.peerUrlAllowlist).ok) throw Error('peer-refused');
-        const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined,peer,`/maturation/board?part=measurement&subject=${subject}&windowDays=${windowDays}`,{
+        const path = `/maturation/board?part=measurement&subject=${subject}&windowDays=${windowDays}`;
+        if (!peerReadAllowed(peer,path,(ctx.config.multiMachine as {peerUrlAllowlist?:string[]}|undefined)?.peerUrlAllowlist)) throw Error('peer-refused');
+        const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined,peer,path,{
           headers:{Authorization:`Bearer ${ctx.config.authToken}`},redirect:'manual',signal:AbortSignal.timeout(REVIEW_TIMEOUT_MS),
         });
         if (!response.ok) throw Error('peer-unavailable');
@@ -564,7 +564,7 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
       const peers = [...new Map(allPeers.map(p => [p.machineId, p])).values()].slice(0, 16);
       await Promise.all(peers.map(async peer => {
         try {
-          if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist).ok) throw Error('peer-refused');
+          if (!peerReadAllowed(peer, '/maturation/board?part=coverage', (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist)) throw Error('peer-refused');
           const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/maturation/board?part=coverage', {
             headers: { Authorization: `Bearer ${ctx.config.authToken}` }, redirect: 'manual', signal: AbortSignal.timeout(REVIEW_TIMEOUT_MS),
           });
@@ -656,7 +656,7 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
             if (reason !== 'board-off' && reason !== 'unsupported') missing.push(p.machineId);
           };
           if (Date.now() - started > FAN_OUT_DEADLINE_MS) return fail('deadline');
-          if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) return fail('omitted-cap');
+          if (!peerReadAllowed(p, '/maturation/board?scope=local&part=owners', allow)) return fail('omitted-cap');
           try {
             const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/maturation/board?scope=local&part=owners', {
               headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),

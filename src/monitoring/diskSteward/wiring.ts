@@ -14,7 +14,7 @@ import { makeDiskStewardSender } from '../DiskStewardPoster.js';
 import { DEFAULT_THRESHOLDS, type DiskStewardThresholdConfig } from './levels.js';
 import { DegradationReporter } from '../DegradationReporter.js';
 import { featureEvidence } from '../FeatureEvidenceLog.js';
-import type { RopeResultRecorder } from '../../server/poolPeerFetch.js';
+import { poolRouteGoesSigned, type RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import { readPeerDiskStatus, type DiskStewardPeer } from './peerRead.js';
 import { readFreeSpace } from './freeSpace.js';
 
@@ -95,7 +95,7 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
     : async () => 'posted'; // no Telegram: the route and the degradation report are the surfaces (§3.5)
 
   const headers = (): Record<string, string> => ({ 'Content-Type': 'application/json', ...(input.authToken ? { Authorization: `Bearer ${input.authToken}` } : {}) });
-  const peers = async (): Promise<PeerHandle[]> => input.peers().filter((p) => p.url && p.allowed).map((p) => {
+  const peers = async (): Promise<PeerHandle[]> => input.peers().filter((p) => p.url && (p.allowed || poolRouteGoesSigned('/disk-steward'))).map((p) => {
     let ackUrl = p.url!;
     return {
       machineId: p.machineId,
@@ -113,6 +113,7 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
           // Machine tokens are not shared, so a signed mesh carries the acknowledgement, and only it (as the read).
           const signed = input.signedAck?.(p.machineId, postId, outcome);
           if (signed) { const a = await signed; return a.ok && (a.result as { ok?: unknown } | null | undefined)?.ok === true; }
+          if (!p.allowed) return false; // this address may not receive the token the unsigned way sends
           const res = await fetch(`${ackUrl.replace(/\/+$/, '')}/disk-steward/posted`, { method: 'POST', redirect: 'manual', headers: headers(), body: JSON.stringify({ postId, outcome }), signal: AbortSignal.timeout(5_000) });
           return res.ok;
         } catch { return false; } // @silent-fallback-ok — the peer keeps its due post and the holder retries next tick

@@ -10,7 +10,7 @@
 import type { Router } from 'express';
 import type { DiskSteward, SendOutcome } from '../monitoring/DiskSteward.js';
 import { operatorError } from '../core/storageMachineName.js';
-import type { RopeResultRecorder } from './poolPeerFetch.js';
+import { poolRouteGoesSigned, type RopeResultRecorder } from './poolPeerFetch.js';
 import { readPeerDiskStatus, type DiskStewardPeer } from '../monitoring/diskSteward/peerRead.js';
 import type { PruneRunner } from '../monitoring/diskSteward/pruneRunner.js';
 
@@ -48,7 +48,7 @@ export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRou
     if (req.query.scope === 'pool') {
       const peers = await Promise.all(d.peers().map(async (p) => {
         if (!p.url) return { machineId: p.machineId, error: 'no-known-url' };
-        if (!p.allowed) return { machineId: p.machineId, error: 'url-rejected', refusals: p.refusals ?? [] };
+        if (!p.allowed && !poolRouteGoesSigned('/disk-steward')) return { machineId: p.machineId, error: 'url-rejected', refusals: p.refusals ?? [] };
         try {
           const { response: r } = await readPeerDiskStatus(d.recordRopeResult ?? undefined, { ...p, url: p.url }, d.authToken);
           if (!r.ok) return { machineId: p.machineId, error: `HTTP ${r.status}` };

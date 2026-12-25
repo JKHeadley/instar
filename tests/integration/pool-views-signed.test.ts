@@ -174,6 +174,15 @@ describe('pool views between machines with different tokens', () => {
     expect(JSON.stringify(body)).not.toContain('seen-on-peer');
   });
 
+  it.each(VIEWS)('$ask lists a machine whose address may not receive a token, and sends it none', async (v) => {
+    const peer = await peerMachine();
+    const refused = 'http://not-allowed.example:4042';
+    const body = await askingMachine(peer.url, true, refused)(v.ask);
+    expect(body.pool.failed).toEqual([]);
+    expect(body[v.rows]).toEqual([expect.objectContaining({ ...v.row, machineId: PEER })]);
+    expect(peer.hits).toEqual([`own ${v.sent}`]);
+  });
+
   it.each(SHOW_ONLY)('$ask reads a machine whose address may not receive a token, and sends it none', async (v) => {
     const peer = await peerMachine();
     const refused = 'http://not-allowed.example:4042';

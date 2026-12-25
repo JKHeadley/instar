@@ -197,6 +197,14 @@ export function poolRouteGoesSigned(path: string): boolean {
   return poolRouteSignedRead !== null && classifyPoolRouteGet(path) !== 'unmanaged';
 }
 
+/**
+ * Whether this machine may ask `peer` for `path` at all. Only a read that sends this machine's token needs an
+ * address approved for tokens; a signed read sends none, and poolPeerFetch never falls back from it to the token.
+ */
+export function peerReadAllowed(peer: { url: string; kind?: PeerEndpointSelection['kind'] | null }, path: string, extraHostSuffixes?: readonly string[]): boolean {
+  return poolRouteGoesSigned(path) || isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind ?? 'last-known-url' }, extraHostSuffixes).ok;
+}
+
 /** Whether a signed read failed because the other machine does not take it yet: an older version without the signed read, or without this path. */
 export function signedReadUnauthorized(err: unknown): boolean {
   return err instanceof Error && /^signed pool read refused: (?:claim-unauthorized|path-not-allowed)$/.test(err.message);
