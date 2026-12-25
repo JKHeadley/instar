@@ -304,7 +304,9 @@ export class SelfHealGate<Ctx> {
       if (!verified) { let severity: SelfHealSeverity; try { severity = this.spec.severity(ctx); } catch { severity = 'unknown'; }
         if (severity === 'unknown') return this.noticeAndReturn(row, 'unknown-severity', 'invalid-severity');
         return { outcome: 'attempted', reason: 'restart-verification-not-healthy' }; }
-      const closed = this.cas(row, (r) => ({ ...r, status: 'recovered', restart: null, recoveries: [...r.recoveries, this.now()].slice(-64) }));
+      // An exhausted episode stays exhausted (the store forbids leaving it), but its open restart is settled here:
+      // otherwise every later boot tried the forbidden step again and told the owner the store had failed.
+      const closed = this.cas(row, (r) => ({ ...r, status: r.status === 'exhausted' ? r.status : 'recovered', restart: null, recoveries: [...r.recoveries, this.now()].slice(-64) }));
       return closed ? { outcome: 'healed', reason: 'restart-verified' } : { outcome: 'busy', reason: 'revision-conflict' };
     }
     let severity: SelfHealSeverity; try { severity = this.spec.severity(ctx); } catch { severity = 'unknown'; }

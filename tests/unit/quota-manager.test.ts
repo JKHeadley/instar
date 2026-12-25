@@ -7,7 +7,12 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { QuotaManager } from '../../src/monitoring/QuotaManager.js';
+import { QuotaNotifier } from '../../src/monitoring/QuotaNotifier.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { QuotaState } from '../../src/core/types.js';
 
 // ── Mock factories ─────────────────────────────────────────────────
@@ -312,8 +317,46 @@ describe('QuotaManager', () => {
     manager.start();
     await vi.advanceTimersByTimeAsync(0);
 
+    // Estimated readings must not notify: they can move backward and reset a real warning level.
+    expect(notifier.checkAndNotify).not.toHaveBeenCalled();
     // Migration should NOT be checked for estimated data
     expect(migrator.checkAndMigrate).not.toHaveBeenCalled();
+  });
+
+  it('real notifier warns once across an estimate dip, then warns again after a real recovery dip', async () => {
+    manager.stop();
+    const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'quota-notifier-manager-')));
+    const send = vi.fn(async () => {});
+    const realNotifier = new QuotaNotifier(stateDir);
+    realNotifier.configure(send, 123);
+    manager = new QuotaManager(
+      { stateDir },
+      { tracker: tracker as any, collector: collector as any, migrator: migrator as any, notifier: realNotifier as any },
+    );
+    const reading = (percent: number, confidence: 'authoritative' | 'estimated') => ({
+      success: true as const,
+      dataSource: (confidence === 'estimated' ? 'jsonl-fallback' : 'oauth') as 'jsonl-fallback' | 'oauth',
+      dataConfidence: confidence,
+      state: { usagePercent: percent, lastUpdated: new Date().toISOString() } as QuotaState,
+      durationMs: 1,
+      errors: [],
+    });
+    const collect = collector.collect as any;
+    collect
+      .mockResolvedValueOnce(reading(93, 'authoritative'))
+      .mockResolvedValueOnce(reading(5, 'estimated'))
+      .mockResolvedValueOnce(reading(93, 'authoritative'))
+      .mockResolvedValueOnce(reading(5, 'authoritative'))
+      .mockResolvedValueOnce(reading(93, 'authoritative'));
+    try {
+      for (let i = 0; i < 3; i++) await (manager as any).runCollectionCycle();
+      expect(send).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 2; i++) await (manager as any).runCollectionCycle();
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      manager.stop();
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/quota-manager.test.ts:real-notifier' });
+    }
   });
 
   it('allows JSONL migration when configured', async () => {

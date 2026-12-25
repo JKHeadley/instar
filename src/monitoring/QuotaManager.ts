@@ -566,18 +566,22 @@ export class QuotaManager extends EventEmitter {
     dataSource: string,
     dataConfidence: string,
   ): Promise<void> {
-    // 1. Notify on threshold crossings
-    try {
-      await this.notifier.checkAndNotify(state);
-    } catch (err) {
-      DegradationReporter.getInstance().report({
-        feature: 'QuotaManager.postCollectionChecks.notify',
-        primary: 'Check quota thresholds and send notifications',
-        fallback: 'Notifications skipped for this collection cycle',
-        reason: `Notification check failed: ${err instanceof Error ? err.message : String(err)}`,
-        impact: 'User may not receive quota threshold alerts',
-      });
-      console.error('[QuotaManager] Notification check failed:', err);
+    // 1. Notify on threshold crossings from authoritative readings only.
+    // JSONL estimates can fall below a threshold between real readings, which
+    // would clear the notifier's remembered level and cause duplicate alerts.
+    if (dataConfidence !== 'estimated') {
+      try {
+        await this.notifier.checkAndNotify(state);
+      } catch (err) {
+        DegradationReporter.getInstance().report({
+          feature: 'QuotaManager.postCollectionChecks.notify',
+          primary: 'Check quota thresholds and send notifications',
+          fallback: 'Notifications skipped for this collection cycle',
+          reason: `Notification check failed: ${err instanceof Error ? err.message : String(err)}`,
+          impact: 'User may not receive quota threshold alerts',
+        });
+        console.error('[QuotaManager] Notification check failed:', err);
+      }
     }
 
     // 2. Emit threshold events for subscribers

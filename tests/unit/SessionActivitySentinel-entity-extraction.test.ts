@@ -34,7 +34,9 @@ async function createTestSetup(): Promise<TestSetup> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-entity-test-'));
   const stateDir = path.join(dir, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
-  const sm = new SemanticMemory({ dbPath: path.join(stateDir, 'semantic.db'), stateDir });
+  const sm = new SemanticMemory({
+    dbPath: path.join(stateDir, 'semantic.db'), decayHalfLifeDays: 30, lessonDecayHalfLifeDays: 90, staleThreshold: 0.2,
+  });
   await sm.open();
   return {
     dir,
@@ -71,8 +73,9 @@ function makeTelegramLog(): TelegramLogEntry[] {
   for (let i = 0; i < 10; i++) {
     entries.push({
       topicId: 1,
-      type: 'text',
-      from_user: i % 2 === 0 ? 0 : 1,
+      messageId: i + 1,
+      sessionName: null,
+      fromUser: i % 2 !== 0,
       text: i === 0
         ? 'Justin asked about Egnyte OAuth strategy for GCI Phase 1.'
         : `Follow-up message ${i}`,
@@ -97,6 +100,66 @@ describe('SessionActivitySentinel — activity-digest entity extraction', () => 
     setup = await createTestSetup();
   });
   afterEach(() => setup.cleanup());
+
+  it('saves a failed window and its entities exactly once when a later scan succeeds after restart', async () => {
+    const session = makeSession();
+    const prompts: string[] = [];
+    const config = {
+      stateDir: setup.stateDir, semanticMemory: setup.semanticMemory,
+      getActiveSessions: () => [], getTopicForSession: () => 42,
+      captureSessionOutput: () => 'Implemented the activity viewer. '.repeat(30),
+      intelligence: { async evaluate(prompt: string) {
+        prompts.push(prompt);
+        if (prompts.length === 1) throw new Error('temporary model failure');
+        return JSON.stringify({ summary: 'Built the viewer.', actions: ['implemented viewer'],
+          learnings: ['Group by session'], significance: 6, themes: ['activity'],
+          entities: [{ name: 'Activity Viewer', type: 'project', content: 'Displays session activity.' }] });
+      } },
+    };
+    const first = new SessionActivitySentinel(config);
+    expect(await first.digestActivity(session)).toEqual([]);
+    const pending = first.getEpisodicMemory().getPending(session.id);
+    expect(pending).toHaveLength(1);
+
+    const restarted = new SessionActivitySentinel({ ...config, getTopicForSession: () => null });
+    const report = await restarted.scan();
+    const memory = restarted.getEpisodicMemory();
+    const digests = memory.getSessionActivities(session.id);
+    expect(digests).toHaveLength(1);
+    expect(report.digestsCreated).toBe(1);
+    expect(prompts[1]).toBe(prompts[0]);
+    expect(prompts[0]).toContain(`Activity period: ${digests[0].startedAt} to ${digests[0].endedAt}`);
+    const entity = setup.semanticMemory.findByName('Activity Viewer', 'project');
+    expect(entity?.sourceSession).toBe(session.id);
+    expect(digests[0]).toMatchObject({
+      sessionId: session.id, sessionName: session.name, telegramTopicId: 42, boundarySignal: 'session_end',
+      summary: 'Built the viewer.', actions: ['implemented viewer'], learnings: ['Group by session'],
+      significance: 6, themes: ['activity'], entities: [entity?.id],
+    });
+    expect(memory.getPending(session.id)).toEqual([]);
+
+    // Simulate a crash between saving the digest and removing the waiting item.
+    const file = path.join(setup.stateDir, 'episodes', 'pending', session.id, pending[0].id + '.json');
+    fs.writeFileSync(file, JSON.stringify(pending[0]));
+    expect((await restarted.scan()).digestsCreated).toBe(0);
+    expect(memory.getPending(session.id)).toEqual([]);
+    expect(memory.getSessionActivities(session.id)).toHaveLength(1);
+    expect(prompts).toHaveLength(2);
+  });
+
+  it('keeps legacy prompt-only items without paying for a retry or inventing a window', async () => {
+    let calls = 0;
+    const sentinel = new SessionActivitySentinel({
+      stateDir: setup.stateDir, getActiveSessions: () => [], captureSessionOutput: () => null,
+      intelligence: { async evaluate() { calls++; return '{"summary":"unexpected"}'; } },
+    });
+    const memory = sentinel.getEpisodicMemory();
+    const id = memory.savePending('old-session', 'old prompt');
+    await sentinel.scan();
+    expect(calls).toBe(0);
+    expect(memory.getPending('old-session')).toMatchObject([{ id, content: 'old prompt', retryCount: 0 }]);
+    expect(memory.getSessionActivities('old-session')).toEqual([]);
+  });
 
   it('buildDigestPrompt asks the LLM for entities in the JSON shape', async () => {
     const sentinel = new SessionActivitySentinel({

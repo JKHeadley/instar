@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Session } from '../core/types.js';
 import type { IntelligenceProvider } from '../core/types.js';
-import { EpisodicMemory, type ActivityDigest, type SessionSynthesis, type SentinelState } from '../memory/EpisodicMemory.js';
+import { EpisodicMemory, type ActivityDigest, type DigestWindow, type SessionSynthesis, type SentinelState } from '../memory/EpisodicMemory.js';
 import { ActivityPartitioner, type TelegramLogEntry, type ActivityUnit } from '../memory/ActivityPartitioner.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import type { SemanticMemory } from '../memory/SemanticMemory.js';
@@ -211,7 +211,7 @@ export class SessionActivitySentinel {
     const sessions = this.config.getActiveSessions();
 
     // Process any pending retries first
-    await this.retryPending(this.episodicMemory.getSentinelState());
+    report.digestsCreated += await this.retryPending();
 
     for (const session of sessions) {
       report.sessionsScanned++;
@@ -398,23 +398,21 @@ export class SessionActivitySentinel {
       // A window already digested is never sent to the model again. saveDigest
       // de-duplicates on the same key, but only AFTER the model call.
       const existing = this.episodicMemory.findDigestForWindow(session.id, unit.startedAt, unit.endedAt);
-      let ok = !!existing;
       if (!existing) {
+        const window: DigestWindow = {
+          sessionName: session.name, startedAt: unit.startedAt, endedAt: unit.endedAt,
+          telegramTopicId: topicId, boundarySignal: unit.boundarySignal,
+        };
+        const prompt = this.buildDigestPrompt(session, unit);
+        let digest: ActivityDigest | null = null;
         try {
-          const digest = await this.digestUnit(session, unit, topicId);
-          if (digest) {
-            digests.push(digest);
-            ok = true;
-          }
+          digest = await this.digestUnit(session.id, window, prompt);
         } catch {
           // @silent-fallback-ok — a failed window is retried next scan (bounded) or queued below
-          ok = false;
         }
-      }
-      if (!ok) {
-        if (!giveUp) { failed = true; break; }
-        // Last try: keep the raw window in the pending queue and move on.
-        this.episodicMemory.savePending(session.id, this.formatUnitForPending(session, unit));
+        if (digest) digests.push(digest);
+        else if (!giveUp) { failed = true; break; }
+        else this.episodicMemory.savePending(session.id, prompt, window);
       }
       if (!coveredUntil || unit.endedAt > coveredUntil) coveredUntil = unit.endedAt;
     }
@@ -480,13 +478,7 @@ export class SessionActivitySentinel {
 
   // ─── LLM Digestion ─────────────────────────────────────────────
 
-  private async digestUnit(
-    session: Session,
-    unit: ActivityUnit,
-    telegramTopicId?: number,
-  ): Promise<ActivityDigest | null> {
-    const prompt = this.buildDigestPrompt(session, unit);
-
+  private async digestUnit(sessionId: string, window: DigestWindow, prompt: string): Promise<ActivityDigest | null> {
     const response = await this.config.intelligence.evaluate(prompt, {
       model: 'fast',      // Haiku tier for cost efficiency
       maxTokens: 1500,
@@ -506,13 +498,13 @@ export class SessionActivitySentinel {
     let entityIds: string[] = [];
     if (this.config.semanticMemory && parsed.entities.length > 0) {
       try {
-        entityIds = this.materializeEntities(session.id, parsed.entities);
+        entityIds = this.materializeEntities(sessionId, parsed.entities);
       } catch (err) {
         // @silent-fallback-ok — entity extraction is best-effort; the
         // digest is the canonical record. Log and continue so future scans
         // get another chance to extract entities from related content.
         console.warn(
-          `[ActivitySentinel] entity materialization failed for session ${session.id}: ${
+          `[ActivitySentinel] entity materialization failed for session ${sessionId}: ${
             err instanceof Error ? err.message : String(err)
           }`
         );
@@ -520,21 +512,17 @@ export class SessionActivitySentinel {
     }
 
     const digestId = this.episodicMemory.saveDigest({
-      sessionId: session.id,
-      sessionName: session.name,
-      startedAt: unit.startedAt,
-      endedAt: unit.endedAt,
-      telegramTopicId,
+      ...window,
+      sessionId,
       summary: parsed.summary,
       actions: parsed.actions,
       entities: entityIds,
       learnings: parsed.learnings,
       significance: parsed.significance,
       themes: parsed.themes,
-      boundarySignal: unit.boundarySignal,
     });
 
-    return this.episodicMemory.getDigest(session.id, digestId)!;
+    return this.episodicMemory.getDigest(sessionId, digestId)!;
   }
 
   /**
@@ -836,14 +824,17 @@ export class SessionActivitySentinel {
 
   // ─── Pending Retry ──────────────────────────────────────────────
 
-  private async retryPending(state: SentinelState): Promise<void> {
+  private async retryPending(): Promise<number> {
     // Check all sessions for pending items
     const pendingDir = path.join(this.config.stateDir, 'episodes', 'pending');
-    if (!fs.existsSync(pendingDir)) return;
+    let created = 0;
+    if (!fs.existsSync(pendingDir)) return created;
 
     for (const sessionId of fs.readdirSync(pendingDir)) {
       const items = this.episodicMemory.getPending(sessionId);
       for (const item of items) {
+        // Keep legacy prompt-only records intact. Queue time is not activity time.
+        if (!item.window) continue;
         if (item.retryCount >= this.maxRetries) {
           // Archive and remove — exceeded max retries
           this.episodicMemory.removePending(sessionId, item.id);
@@ -855,18 +846,12 @@ export class SessionActivitySentinel {
         const lastAttempt = new Date(item.createdAt).getTime() + (backoffMs * item.retryCount);
         if (Date.now() < lastAttempt) continue;
 
-        // Retry the digestion
         try {
-          const response = await this.config.intelligence.evaluate(item.content, {
-            model: 'fast',
-            maxTokens: 1500,
-            temperature: 0.3,
-            timeoutMs: DIGEST_LLM_TIMEOUT_MS,
-            attribution: { component: 'SessionActivitySentinel' }, // attribution for /metrics/features
-          });
-
-          const parsed = this.parseDigestResponse(response);
-          if (parsed) {
+          const { startedAt, endedAt } = item.window;
+          const existing = this.episodicMemory.findDigestForWindow(sessionId, startedAt, endedAt);
+          const digest = existing ?? await this.digestUnit(sessionId, item.window, item.content);
+          if (digest) {
+            if (!existing) created++;
             this.episodicMemory.removePending(sessionId, item.id);
           } else {
             this.episodicMemory.incrementPendingRetry(sessionId, item.id);
@@ -876,13 +861,10 @@ export class SessionActivitySentinel {
         }
       }
     }
+    return created;
   }
 
   // ─── Helpers ────────────────────────────────────────────────────
-
-  private formatUnitForPending(session: Session, unit: ActivityUnit): string {
-    return this.buildDigestPrompt(session, unit);
-  }
 
   private truncate(text: string, maxChars: number): string {
     if (text.length <= maxChars) return text;

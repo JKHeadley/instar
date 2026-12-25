@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-25T14:41:47.864Z",
+  "slug": "group-the-agent-remembers-what-it-has-said-and-done",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 116,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SelfHealGate.ts",
+      "src/memory/EpisodicMemory.ts",
+      "src/monitoring/QuotaManager.ts",
+      "src/monitoring/SessionActivitySentinel.ts"
+    ],
+    "addedLines": 54,
+    "deletedLines": 62
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba49f83fdebb68aa8dd1c2c0bd6eee5193ca6dc10cf2a07ed2beab7a45f88408",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three existing parts keep or settle one mark correctly; no authority, timer or route is added, and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T14-41-25-497Z-group-the-agent-remembers-what-it-has-said-and-done-24f3919d.json",
+      "hash": "6d6c48f42e57eb3dd72e03cfa3fa747c058c9163",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-agent-remembers-what-it-has-said-and-done.md",
+      "hash": "d12cafd8c2f6bb14e23f035b17601dc9feb3768f",
+      "stagedHash": "d12cafd8c2f6bb14e23f035b17601dc9feb3768f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 51
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 148
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SelfHealGate.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2afd10454a9d9506ca4987ce35a21a799fa30a0d",
+        "stagedBlob": "cd70a3309926300e908cb55c27cd322d9a9cb28a"
+      },
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2e8010d2bd73d9c5ce00fe6b70b7f5c75ba585ca",
+        "stagedBlob": "9cce4a2621bf348603021b6238bac09668552673"
+      },
+      {
+        "path": "src/monitoring/QuotaManager.ts",
+        "added": 16,
+        "deleted": 12,
+        "baseBlob": "265a664a7f652f4b3be75ac422394454febef2cd",
+        "stagedBlob": "3422fe8a6752971d650e4a73c8f74433a3d3b95c"
+      },
+      {
+        "path": "src/monitoring/SessionActivitySentinel.ts",
+        "added": 29,
+        "deleted": 47,
+        "baseBlob": "6758b17b8a74c626cb499626db0b22c97b4d5a9d",
+        "stagedBlob": "fac87661baaf4f148c74b38b8646f3b659a2502f"
+      }
+    ]
+  }
+}
