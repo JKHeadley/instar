@@ -454,6 +454,12 @@ export class LeaseCoordinator {
   /** Evidence only: the last stale-holder takeover, to notice that holder renewing soon after. */
   private staleTakeoverEvidence: { holder: string; epoch: number; atMono: number } | null = null;
 
+  /**
+   * Whether this machine may extend its lead over a restart. The MultiMachineCoordinator sets it: a
+   * machine just made observe-only must not reserve a lead it will not take again.
+   */
+  mayExtend: () => boolean = () => true;
+
   /** takeover-ready-pool R1 — the boot hold, latched off once it ends (process-local). */
   private bootHoldEnded = false;
   private bootHoldLastLogged: string | null = null;
@@ -2554,8 +2560,20 @@ export class LeaseCoordinator {
     return { holder: file.lease.holder, epoch: file.lease.epoch, nonce: file.lease.nonce, expiresAt: file.lease.expiresAt };
   }
 
-  /** §1 step 5 — the shutdown handler's one synchronous action. */
+  /**
+   * §1 step 5 — the shutdown handler's one synchronous action. A stop nobody announced (a signal,
+   * launchctl) is treated as a planned restart here: the window renewal is on disk before this
+   * returns, so the next boot needs one answering peer, not the silence span of a sleeping one.
+   */
   stampContinuityExit(): boolean {
+    if (!this.episode && this.mayExtend() && this.holdsLease()) {
+      try {
+        void this.beginPendingRestart({ requestedBy: 'process-stop', reason: 'the server was told to stop', requestedAt: new Date(this.now()).toISOString() });
+      } catch (err) {
+        // @silent-fallback-ok: logged; the next boot asks its peers as it did before
+        this.log(`lease-continuity: the lead could not be extended at exit (${err instanceof Error ? err.message : String(err)}).`);
+      }
+    }
     return this.d.continuity?.stampExit(this.lastConfirmedNonce) ?? false;
   }
 

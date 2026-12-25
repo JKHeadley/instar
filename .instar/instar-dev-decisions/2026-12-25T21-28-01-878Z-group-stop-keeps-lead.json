@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-25T21:28:01.878Z",
+  "slug": "group-stop-keeps-lead",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/LeaseCoordinator.ts",
+      "src/core/MultiMachineCoordinator.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4224ad9a74097e61b550eaf3b33afbf14ed202e387903d3f5a87e01f2f9170ec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one call at the stop of the server; no loop, timer or retry is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The first step of the shutdown handler calls the extension that announced restarts already use. No new state, message, timer or setting; a newer epoch still wins.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T21-27-42-247Z-group-stop-keeps-lead-2ca17c4c.json",
+      "hash": "a100a791bc3802286220c0f5e6586cd8fe82350a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stop-keeps-lead.md",
+      "hash": "5c833ba1a312afb79e224dbf0024ae040d230730",
+      "stagedHash": "5c833ba1a312afb79e224dbf0024ae040d230730"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "050b955b4c7aec7341b686afe0240dfc336648b6",
+        "stagedBlob": "795b962db610ef2aa211fca1e4b6a0bd44278713"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "67b2d9ecc1888beb8db92886822480fb7b911ebd",
+        "stagedBlob": "6cfcfd96f87b37e0e08349a331a196f05f91e72e"
+      }
+    ]
+  }
+}

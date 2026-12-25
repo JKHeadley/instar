@@ -246,6 +246,22 @@ describe('planned restart keeps the lead — the real boot path (feature is aliv
     coord.stop();
   });
 
+  it('a stop nobody announced extends the lead, but not on a machine just made observe-only', async () => {
+    vi.useFakeTimers();
+    const m = machine(true);
+    const { coord, lc } = m.build(new PeerTransport());
+    await coord.initializeLease();
+    expect(lc.holdsLease()).toBe(true);
+    const lease = (m.config.multiMachine as { leaseSelfHeal: Record<string, unknown> }).leaseSelfHeal;
+    lease.leaseRole = 'observe-only';
+    expect(lc.stampContinuityExit()).toBe(false);
+    expect(fs.existsSync(m.continuity.filePath)).toBe(false);
+    lease.leaseRole = 'active';
+    lc.stampContinuityExit();
+    expect(m.continuity.read().file?.meta).toMatchObject({ requestedBy: 'process-stop', windowMs: WINDOW });
+    coord.stop();
+  });
+
   it('DARK: with the switch off nothing is extended and today\'s renewal is byte-for-byte', async () => {
     vi.useFakeTimers();
     const m = machine(false);

@@ -763,9 +763,10 @@ export class MultiMachineCoordinator extends EventEmitter {
     // planned-restart-keeps-lead §1 steps 1–2: every in-process restart writer announces before it
     // publishes; the holder answers with its window renewal. The subscription is process-wide (one
     // coordinator per server), error-isolated by the signal module, and detached in stop().
+    lc.mayExtend = () => !this.leaseRenewStopped && !this.isLeaseObserveOnly;
     for (const d of this.restartSignalDetach.splice(0)) { try { d(); } catch { /* @silent-fallback-ok */ } }
     this.restartSignalDetach.push(onRestartRequested(
-      (announce) => (this.leaseRenewStopped || this.isLeaseObserveOnly) ? null : lc.beginPendingRestart(announce),
+      (announce) => lc.mayExtend() ? lc.beginPendingRestart(announce) : null,
       { onError: (err) => console.warn(`[MultiMachine] lease-continuity: the restart announce could not be handled: ${err instanceof Error ? err.message : String(err)}`) },
     ));
     this.restartSignalDetach.push(onRestartWithdrawn(() => lc.noteRestartWithdrawn()));
