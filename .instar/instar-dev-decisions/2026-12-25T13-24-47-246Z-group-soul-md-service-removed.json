@@ -1,0 +1,179 @@
+{
+  "ts": "2026-12-25T13:24:47.246Z",
+  "slug": "group-soul-md-service-removed",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 1082,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/identity-review.md",
+      "src/server/AgentServer.ts",
+      "src/server/memorySessionGuard.ts",
+      "src/server/routes.ts",
+      "src/core/SoulManager.ts"
+    ],
+    "addedLines": 61,
+    "deletedLines": 1021
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7edf26c232adb82d249400ff16d988a1064953074b0e5b61f4d6e61876b9068b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removal of a part that never ran, and one update step on fixed shipped text; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T13-24-24-728Z-group-soul-md-service-removed-dcf9bb48.json",
+      "hash": "7f3cd3c64f3671ef0055080038c8d1ca19de4f49",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-soul-md-service-removed.md",
+      "hash": "1552f2e57a85a443f88d5eca3406ef73caa86254",
+      "stagedHash": "1552f2e57a85a443f88d5eca3406ef73caa86254"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 181
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 65
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 99
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 122
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 57
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 256
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 277
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 81
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 57
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 7,
+        "deleted": 32,
+        "baseBlob": "adfdadcf86652b623bf6490614ec7c25ee1220ea",
+        "stagedBlob": "eca05bf881d33de6909aa890d05eb5d794922c2b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 44,
+        "deleted": 24,
+        "baseBlob": "bc2ea117fff37b85a8c0723c147af8dda176ba38",
+        "stagedBlob": "0fd42690bfc24d7340761882a629f7ca0897050d"
+      },
+      {
+        "path": "src/core/SoulManager.ts",
+        "added": 0,
+        "deleted": 701,
+        "baseBlob": "1d08c7124d5d8bdc2ea32242f19ac7fa072a2493",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 91,
+        "baseBlob": "93690933ffbd5d10d966a5e9ca909b9b9b6c65b1",
+        "stagedBlob": "5981e86a6b69daf1ddc96ab2e7a66cb9f5f4b33e"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8932b5bd8d507ab397914e6dbc6f081d4372b167",
+        "stagedBlob": "7224057d9e84ffaba748b104003823184cea4d11"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/identity-review.md",
+        "added": 4,
+        "deleted": 15,
+        "baseBlob": "faabd1dda5e2c6733fc6e0d11560a22c99fe4595",
+        "stagedBlob": "f7c39f5004597d0a323048b51fe50a79cabe6c37"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "a00ab7bb2cac1f9507c32256a28921619d327a8d",
+        "stagedBlob": "430109b064bd41b493e64a6e67973e18417b075c"
+      },
+      {
+        "path": "src/server/memorySessionGuard.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "7e6747b6017710d659c9e7c1de1f77714f205877",
+        "stagedBlob": "9b0226539c5c6918693202ca10deeb09448aded6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 153,
+        "baseBlob": "5906c620940afff83715dbfce9938b588f61da65",
+        "stagedBlob": "6bfd195bc572b394d3463f8be498a86fee467283"
+      }
+    ]
+  }
+}

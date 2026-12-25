@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-soul-md-service-removed",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T13:24:24.728Z",
+  "artifactPath": "upgrades/side-effects/group-soul-md-service-removed.md",
+  "artifactSha256": "36a5d37f66c7e53cf4643d5e48e72c10a20d3118cb90430081a5165968628e9a",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SoulManager.ts",
+    "src/core/types.ts",
+    "src/scaffold/templates.ts",
+    "src/scaffold/templates/jobs/instar/identity-review.md",
+    "src/server/AgentServer.ts",
+    "src/server/memorySessionGuard.ts",
+    "src/server/routes.ts",
+    "tests/e2e/discovery-evaluator.test.ts",
+    "tests/e2e/feature-discovery-state-machine.test.ts",
+    "tests/e2e/feature-registry-lifecycle.test.ts",
+    "tests/fixtures/write-surface-inventory.json",
+    "tests/integration/coherence-gate-org-intent.test.ts",
+    "tests/integration/feature-transition-applies-action.test.ts",
+    "tests/integration/soul-identity-api.test.ts",
+    "tests/integration/threadline-relay-send-nickname.test.ts",
+    "tests/integration/threadline-relay-send-priority.test.ts",
+    "tests/integration/threadline/relay-send-canonical-remoteagent.test.ts",
+    "tests/integration/threadline/relay-send-new-thread.test.ts",
+    "tests/unit/memory-session-guard.test.ts",
+    "tests/unit/soul-manager.test.ts",
+    "tests/unit/soul-service-removed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Removal of a part that never ran, and one update step on fixed shipped text; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/soul-md-service-removed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-soul-md-service-removed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7edf26c232adb82d249400ff16d988a1064953074b0e5b61f4d6e61876b9068b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T13:24:25.740Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

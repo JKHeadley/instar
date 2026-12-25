@@ -2367,27 +2367,13 @@ curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID"
 
    **Integrations**: Did something happen recently that changed how I understand myself? Not just what I learned, but how it changed me?
 
-4. **Update soul.md** — For each section that needs updating:
-\\\`\\\`\\\`bash
-curl -s -X PATCH http://localhost:\${INSTAR_PORT:-${port}}/identity/soul \\\\
-  -H 'Content-Type: application/json' \\\\
-  -H "Authorization: Bearer $AUTH" \\\\
-  -d '{"section":"SECTION","operation":"append|replace","content":"YOUR_CONTENT","source":"reflect-skill"}'
-\\\`\\\`\\\`
+4. **Update soul.md** — Edit .instar/soul.md directly. Change only the sections that need it and leave the rest as it is.
 
-   Valid sections: core-values, growth-edge, convictions, open-questions, integrations, evolution-history
-
-5. **Version it** — If you made meaningful changes, update the Evolution History:
-\\\`\\\`\\\`bash
-curl -s -X PATCH http://localhost:\${INSTAR_PORT:-${port}}/identity/soul \\\\
-  -H 'Content-Type: application/json' \\\\
-  -H "Authorization: Bearer $AUTH" \\\\
-  -d '{"section":"evolution-history","operation":"append","content":"| X.X | DATE | What changed |","source":"reflect-skill"}'
-\\\`\\\`\\\`
+5. **Version it** — If you made meaningful changes, add a row to the Evolution History table: | X.X | DATE | What changed |
 
 6. **Check drift** — See how far you've come from your initial state:
 \\\`\\\`\\\`bash
-curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/identity/soul/drift
+diff .instar/state/soul.init.md .instar/soul.md
 \\\`\\\`\\\`
 
 ## When to Use
@@ -3782,7 +3768,7 @@ If no overdue or stale items, exit silently (after the clear above).`,
     {
       slug: 'identity-review',
       name: 'Identity Review',
-      description: 'Review identity coherence, check soul.md drift, nudge reflection if identity-relevant learnings have accumulated.',
+      description: 'Review identity coherence, nudge reflection if identity-relevant learnings have accumulated.',
       schedule: '0 3 * * *',
       priority: 'medium',
       expectedDurationMinutes: 5,
@@ -3795,28 +3781,17 @@ If no overdue or stale items, exit silently (after the clear above).`,
 
 AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"
 
-1. **Check soul.md drift**: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/identity/soul/drift
-   - If anyAboveThreshold is true, review the divergence. Is this healthy growth or unexpected drift?
-   - If drift looks healthy, mark it reviewed: the growth is intentional.
-   - If drift looks concerning, flag with [ATTENTION] so the user is notified.
-
-2. **Check pending changes**: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/identity/soul/pending
-   - If pending changes exist, surface them to the user via Telegram (the user should approve/reject these).
-
-3. **Check for identity-relevant learnings**: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/evolution/learnings?applied=false
+1. **Check for identity-relevant learnings**: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/evolution/learnings?applied=false
    - For each unapplied learning, assess: is this about operational knowledge (how to do something) or about your values, beliefs, or self-understanding?
    - If you find 3+ identity-relevant learnings since your last soul.md update, consider running /reflect.
    - Don't force it — if none of the learnings touch on identity, that's fine. Exit silently.
 
-4. **Check AGENT.md evolution**: Read .instar/AGENT.md
+2. **Check AGENT.md evolution**: Read .instar/AGENT.md
    - Do your principles still match your actual behavior?
    - Is the Self-Observations section populated? If you've noticed behavioral patterns, document them.
    - Update Identity History if you make changes.
 
-5. **Integrity check**: curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/identity/soul/integrity
-   - If integrity fails, flag with [ATTENTION] — soul.md may have been modified outside normal channels.
-
-If everything is coherent and no reflection is needed, exit silently. Only report via [ATTENTION] if drift is concerning, integrity fails, or pending changes need user action.`,
+If everything is coherent and no reflection is needed, exit silently.`,
       },
       grounding: {
         requiresIdentity: true,

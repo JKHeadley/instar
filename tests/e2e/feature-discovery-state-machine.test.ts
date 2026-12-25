@@ -123,7 +123,6 @@ describe('E2E: Feature Discovery State Machine', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager: null,
       featureRegistry: registry,
       discoveryEvaluator: null,
       startTime: new Date(),

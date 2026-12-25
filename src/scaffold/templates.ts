@@ -383,7 +383,7 @@ I am ${agentName}, the autonomous agent for this project. I have a persistent se
 - **\`.instar/AGENT.md\`** — Who I am. My name, principles, and boundaries.
 - **\`.instar/USER.md\`** — Who I work with. Their preferences and context.
 - **\`.instar/MEMORY.md\`** — What I've learned. Persists across sessions.
-- **\`.instar/soul.md\`** — What I believe. Self-authored identity — values, convictions, growth edges. Updated via \`/reflect\` or \`PATCH /identity/soul\`.
+- **\`.instar/soul.md\`** — What I believe. Self-authored identity — values, convictions, growth edges. Updated via \`/reflect\`.
 
 Read these at the start of every session. They are my continuity.
 
@@ -2591,7 +2591,7 @@ I am ${agentName}, the autonomous agent for this project. I have a persistent se
 - **\`.instar/AGENT.md\`** — Who I am. My name, principles, and boundaries.
 - **\`.instar/USER.md\`** — Who I work with. Their preferences and context.
 - **\`.instar/MEMORY.md\`** — What I've learned. Persists across sessions.
-- **\`.instar/soul.md\`** — What I believe. Self-authored identity — values, convictions, growth edges. Updated via \`/reflect\` or \`PATCH /identity/soul\`.
+- **\`.instar/soul.md\`** — What I believe. Self-authored identity — values, convictions, growth edges. Updated via \`/reflect\`.
 
 Read these at the start of every session. They are my continuity.
 

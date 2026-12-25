@@ -86,7 +86,7 @@ describe('/threadline/relay-send stores resolved fingerprint as remoteAgent (can
       whatsapp: null, messageBridge: null, hookEventReceiver: null, worktreeMonitor: null,
       subagentTracker: null, instructionsVerifier: null, threadlineRouter: null, handshakeManager: null,
       threadlineRelayClient: stubRelayClient as any, listenerManager: null, responseReviewGate: null,
-      telemetryHeartbeat: null, pasteManager: null, wsManager: null, soulManager: null,
+      telemetryHeartbeat: null, pasteManager: null, wsManager: null,
       discoveryEvaluator: null, topicLinkageHandler: stubTopicLinkageHandler as any,
       startTime: new Date(),
     } as any);

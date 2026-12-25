@@ -89,7 +89,7 @@ describe('/threadline/relay-send newThread / fork', () => {
       subagentTracker: null, instructionsVerifier: null, threadlineRouter: null, handshakeManager: null,
       threadlineRelayClient: stubRelayClient as any, listenerManager: null, responseReviewGate: null,
       a2aDeliveryTracker: { recordSent, peerHealth: () => ({ dark: false }) } as any,
-      telemetryHeartbeat: null, pasteManager: null, wsManager: null, soulManager: null,
+      telemetryHeartbeat: null, pasteManager: null, wsManager: null,
       discoveryEvaluator: null, startTime: new Date(),
     } as any));
     await new Promise<void>((resolve) => {

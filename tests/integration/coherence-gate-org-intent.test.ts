@@ -211,7 +211,6 @@ describe('Coherence Gate × ORG-INTENT.md HTTP integration', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager: null,
       discoveryEvaluator: null,
       startTime: new Date(),
     } as any);

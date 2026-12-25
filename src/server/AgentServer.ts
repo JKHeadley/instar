@@ -1962,7 +1962,6 @@ export class AgentServer {
     outboundDedupGate?: import('../core/OutboundDedupGate.js').OutboundDedupGate;
     telemetryHeartbeat?: import('../monitoring/TelemetryHeartbeat.js').TelemetryHeartbeat;
     pasteManager?: import('../paste/PasteManager.js').PasteManager;
-    soulManager?: import('../core/SoulManager.js').SoulManager;
     featureRegistry?: import('../core/FeatureRegistry.js').FeatureRegistry;
     discoveryEvaluator?: import('../core/DiscoveryEvaluator.js').DiscoveryEvaluator;
     completionEvaluator?: import('../core/CompletionEvaluator.js').CompletionEvaluator;
@@ -7382,7 +7381,6 @@ export class AgentServer {
       telemetryHeartbeat: options.telemetryHeartbeat ?? null,
       pasteManager: options.pasteManager ?? null,
       wsManager: null, // Set after WebSocket manager is initialized
-      soulManager: options.soulManager ?? null,
       featureRegistry: options.featureRegistry ?? null,
       discoveryEvaluator: options.discoveryEvaluator ?? null,
       completionEvaluator: options.completionEvaluator ?? null,

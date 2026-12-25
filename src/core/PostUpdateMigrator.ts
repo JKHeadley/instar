@@ -2979,6 +2979,27 @@ export function stampSkillRendering(raw: string, hash: string): string | null {
   return `${m[1]}\n${SKILL_STAMP_KEY}: ${hash}${m[2]}${m[3]}`;
 }
 
+/**
+ * Replaces only the shipped calls of the soul.md service. Port, the shipped headers and the escaping of
+ * the fences differed between versions; anything else that differs is a local change and stays.
+ */
+export function withoutSoulServiceCalls(text: string): string {
+  const fence = '(?:\\\\?`){3}';
+  const header = '-H (?:\'Content-Type: application/json\'|"Authorization: Bearer \\$AUTH"|"X-Instar-AgentId: \\$INSTAR_AGENT_ID")';
+  const url = 'http://localhost:\\S+/identity/soul';
+  const patch = (data: string): string => `\\n${fence}bash\\ncurl -s -X PATCH ${url} \\\\+\\n(?:  ${header} \\\\+\\n)+  -d '`
+    + `${data.replace(/[{}|.]/g, '\\$&')}'\\n${fence}\\n`;
+  return text
+    .replace(new RegExp(`— For each section that needs updating:${patch('{"section":"SECTION","operation":"append|replace","content":"YOUR_CONTENT","source":"reflect-skill"}')}`
+      + '\\n   Valid sections: core-values, growth-edge, convictions, open-questions, integrations, evolution-history\\n'),
+      '— Edit .instar/soul.md directly. Change only the sections that need it and leave the rest as it is.\n')
+    .replace(new RegExp(`update the Evolution History:${patch('{"section":"evolution-history","operation":"append","content":"| X.X | DATE | What changed |","source":"reflect-skill"}')}`),
+      'add a row to the Evolution History table: | X.X | DATE | What changed |\n')
+    .replace(new RegExp(`(from your initial state:\\n${fence}bash\\n)curl -s (?:${header} )*${url}/drift\\n`),
+      (_match, before: string) => `${before}diff .instar/state/soul.init.md .instar/soul.md\n`)
+    .replace('Updated via `/reflect` or `PATCH /identity/soul`.', 'Updated via `/reflect`.');
+}
+
 function readUtf8OrNull(p: string): string | null {
   try {
     return fs.readFileSync(p, 'utf-8');
@@ -3606,7 +3627,7 @@ export class PostUpdateMigrator {
     this.migrateAutonomousStopHookTopicKeyed(result);
     this.migrateSkillStopHookRegistrationQuoting(result);
     this.migrateSelfKnowledgeTree(result);
-    this.migrateSoulMd(result);
+    this.migrateSoulServiceRemoved(result);
     this.migrateAgentMdSections(result);
     this.migrateContextDeathAntiPattern(result);
     this.migrateProviderPortability(result);
@@ -22009,31 +22030,30 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
   }
 
   /**
-   * Opt-in soul.md migration for existing agents.
-   * Does NOT auto-create soul.md — adds config flag and queues notification.
+   * The soul.md service was shipped but never started, so its addresses only answered 404. Takes
+   * instar's own instructions to call it out of the /reflect skill (all three copies) and the
+   * instruction files. soul.md, its snapshot and any text that was changed locally stay as they are.
    */
-  private migrateSoulMd(result: MigrationResult): void {
-    const soulPath = path.join(this.config.stateDir, 'soul.md');
-    const configPath = path.join(this.config.stateDir, 'config.json');
-
-    // Skip if soul.md already exists
-    if (fs.existsSync(soulPath)) {
-      return;
-    }
-
-    // Add identity.soulEnabled flag to config if not present
-    try {
-      if (fs.existsSync(configPath)) {
-        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-        if (config.identity?.soulEnabled === undefined) {
-          config.identity = config.identity || {};
-          config.identity.soulEnabled = false;
-          fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-          result.upgraded.push('config: added identity.soulEnabled flag (opt-in, default false)');
-        }
+  private migrateSoulServiceRemoved(result: MigrationResult): void {
+    const files = [
+      ...['.instar', '.claude', '.agents'].map(root => path.join(root, 'skills', 'reflect', 'SKILL.md')),
+      'CLAUDE.md', 'AGENTS.md', 'GEMINI.md',
+    ];
+    for (const file of files) {
+      const target = path.join(this.config.projectDir, file);
+      try {
+        if (!fs.existsSync(target)) continue;
+        const current = fs.readFileSync(target, 'utf8');
+        let next = withoutSoulServiceCalls(current);
+        if (next === current) continue;
+        // An untouched rendered copy carries the hash of its body: keep it true, and never hide a local edit.
+        const oldHash = skillBodyHash(current);
+        if (oldHash && SKILL_STAMP_LINE_RE.exec(current)?.[1] === oldHash) next = next.replace(oldHash, skillBodyHash(next) ?? oldHash);
+        SafeFsExecutor.atomicWriteFileSync(target, next, { operation: 'PostUpdateMigrator.migrateSoulServiceRemoved' });
+        result.upgraded.push(`${file}: soul.md is edited directly (the service behind the old instruction never ran)`);
+      } catch (err) {
+        result.errors.push(`${file} soul.md instruction: ${err instanceof Error ? err.message : String(err)}`);
       }
-    } catch (err) {
-      result.errors.push(`soul.md config migration: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

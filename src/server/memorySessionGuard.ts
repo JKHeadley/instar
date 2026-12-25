@@ -86,7 +86,6 @@ export const MEMORY_SESSION_ROUTES: readonly Rule[] = [
   // lookups a `retrievable` grade counts), and nothing else. Only a fold-probe place reaches these.
   { method: 'GET', pattern: /^\/topic\/([^/]+)\/chunks$/, limit: 'own-place', place: foldProbe, requirePlacePrefix: FOLD_PROBE_PLACE_PREFIX, foldProbe: true },
   { method: 'GET', pattern: /^\/topic\/([^/]+)\/chunks\/[^/]+$/, limit: 'own-place', place: foldProbe, requirePlacePrefix: FOLD_PROBE_PLACE_PREFIX, foldProbe: true },
-  { method: 'GET', pattern: /^\/identity\/soul\/integrity$/, limit: 'any' },
   // A peer place must not write to the maintainers as this agent.
   { method: 'POST', pattern: /^\/feedback$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   // Asking the owner for something: the requester comes from the session, and it gives nothing by itself.

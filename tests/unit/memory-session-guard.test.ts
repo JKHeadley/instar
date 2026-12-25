@@ -60,7 +60,7 @@ describe('the fold-probe place (context budget §10 shadow answerer)', () => {
   it.each([
     ['POST', '/telegram/reply/141133'], ['POST', '/slack/session-reply'], ['POST', '/app/session-reply'],
     ['POST', '/messaging/preflight'], ['POST', '/feedback'], ['POST', '/team/proposals'], ['GET', '/docs'],
-    ['GET', '/work-board/cards/wc_0123456789abcdef'], ['GET', '/identity/soul/integrity'], ['GET', '/topic/141133/user-corpus'],
+    ['GET', '/work-board/cards/wc_0123456789abcdef'], ['GET', '/topic/141133/user-corpus'],
     ['POST', '/topic/141133/chunks'], ['GET', '/topic/search'],
   ])('refuses %s %s, including routes open to any other session', (method, route) => {
     expect(memorySessionAllows(method, route, probe)).toBe(false);

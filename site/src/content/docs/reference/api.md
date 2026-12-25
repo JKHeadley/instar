@@ -672,13 +672,6 @@ The framework-issue ledger from framework onboarding (observability only, never 
 
 ## /identity
 - `GET /identity`
-- `GET /identity/soul`
-- `GET /identity/soul/drift`
-- `GET /identity/soul/integrity`
-- `GET /identity/soul/pending`
-- `PATCH /identity/soul`
-- `POST /identity/soul/pending/:id/approve`
-- `POST /identity/soul/pending/:id/reject`
 
 ## /imessage
 - `GET /imessage/chats`

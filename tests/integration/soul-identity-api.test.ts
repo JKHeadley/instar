@@ -1,8 +1,6 @@
 /**
- * Integration tests for the /identity API routes.
- *
- * Tests the full HTTP contract: request validation, trust enforcement,
- * pending queue, drift analysis, and integrity checks.
+ * GET /identity over HTTP. The service behind /identity/soul never ran and is removed;
+ * the file soul.md stays, and the overview keeps its form.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -11,7 +9,6 @@ import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import type { Server } from 'node:http';
-import { SoulManager } from '../../src/core/SoulManager.js';
 import { AutonomyProfileManager } from '../../src/core/AutonomyProfileManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { generateSoulMd } from '../../src/scaffold/templates.js';
@@ -23,10 +20,9 @@ let projectDir: string;
 let stateDir: string;
 let server: Server;
 let baseUrl: string;
-let soulManager: SoulManager;
 let autonomyManager: AutonomyProfileManager;
 
-describe('Identity / Soul API Routes', () => {
+describe('Identity API route', () => {
   beforeAll(async () => {
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-soul-api-'));
     stateDir = path.join(projectDir, '.instar');
@@ -43,10 +39,7 @@ describe('Identity / Soul API Routes', () => {
     // Write AGENT.md
     fs.writeFileSync(path.join(stateDir, 'AGENT.md'), '# TestAgent\n\n## Who I Am\n\nTest agent.');
 
-    // Initialize soul.md
-    soulManager = new SoulManager({ stateDir });
-    const soulContent = generateSoulMd('TestAgent', 'Thorough and direct.', '2026-03-14');
-    soulManager.initialize(soulContent);
+    fs.writeFileSync(path.join(stateDir, 'soul.md'), generateSoulMd('TestAgent', 'Thorough and direct.', '2026-03-14'));
 
     const config: InstarConfig = {
       projectDir,
@@ -123,7 +116,6 @@ describe('Identity / Soul API Routes', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager,
       discoveryEvaluator: null,
       startTime: new Date(),
     });
@@ -143,167 +135,24 @@ describe('Identity / Soul API Routes', () => {
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-    SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/integration/soul-identity-api.test.ts:146' });
+    SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/integration/soul-identity-api.test.ts:cleanup' });
   });
 
-  describe('GET /identity', () => {
-    it('returns combined identity overview', async () => {
-      const res = await fetch(`${baseUrl}/identity`);
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      expect(body.agentName).toBe('soul-test');
-      expect(body.soulEnabled).toBe(true);
-      expect(body.soul).toContain('Personality Seed');
-      expect(body.soul).toContain('Core Values');
-      // Should NOT include sensitive sections
-      expect(body.soul).not.toContain('Convictions');
-      expect(body.soul).not.toContain('Open Questions');
-    });
+  it('GET /identity answers in the same form as before, also beside a soul.md', async () => {
+    const res = await fetch(`${baseUrl}/identity`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ agentName: 'soul-test', agentMd: '# TestAgent\n\n## Who I Am\n\nTest agent.', soul: null, soulEnabled: false });
   });
 
-  describe('GET /identity/soul', () => {
-    it('returns full soul.md content', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`);
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      expect(body.enabled).toBe(true);
-      expect(body.content).toContain('# Soul');
-      expect(body.content).toContain('Thorough and direct.');
-      expect(body.content).toContain('Convictions');
+  it('the addresses of the removed service stay unanswered and touch nothing', async () => {
+    const before = fs.readFileSync(path.join(stateDir, 'soul.md'), 'utf8');
+    const patch = await fetch(`${baseUrl}/identity/soul`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 'core-values', operation: 'append', content: 'x', source: 'inline' }),
     });
-  });
-
-  describe('PATCH /identity/soul', () => {
-    it('applies valid write at collaborative trust', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'integrations',
-          operation: 'append',
-          content: '### 2026-03-14: API Test\nThis came from an API test.',
-          source: 'inline',
-        }),
-      });
-
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.status).toBe('applied');
-      expect(body.section).toBe('integrations');
-    });
-
-    it('rejects invalid section', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'invalid-section',
-          operation: 'append',
-          content: 'test',
-          source: 'inline',
-        }),
-      });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects empty content', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'core-values',
-          operation: 'replace',
-          content: '',
-          source: 'inline',
-        }),
-      });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects oversized content', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'core-values',
-          operation: 'replace',
-          content: 'x'.repeat(10001),
-          source: 'inline',
-        }),
-      });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects invalid operation', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'core-values',
-          operation: 'destroy',
-          content: 'test',
-          source: 'inline',
-        }),
-      });
-
-      expect(res.status).toBe(400);
-    });
-  });
-
-  describe('GET /identity/soul/drift', () => {
-    it('returns drift analysis', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul/drift`);
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      expect(body.initSnapshotExists).toBe(true);
-      expect(body.sections).toBeInstanceOf(Array);
-      expect(body.sections.length).toBeGreaterThan(0);
-    });
-  });
-
-  describe('GET /identity/soul/integrity', () => {
-    it('returns integrity check result', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul/integrity`);
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      expect(body.valid).toBe(true);
-    });
-  });
-
-  describe('pending queue API', () => {
-    it('lists pending changes', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul/pending`);
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      expect(body).toHaveProperty('pending');
-      expect(body).toHaveProperty('count');
-    });
-
-    it('returns 404 for non-existent pending ID', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul/pending/PND-999/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      expect(res.status).toBe(404);
-    });
-
-    it('returns 404 for non-existent rejection ID', async () => {
-      const res = await fetch(`${baseUrl}/identity/soul/pending/PND-999/reject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'test' }),
-      });
-
-      expect(res.status).toBe(404);
-    });
+    expect(patch.status).toBe(404);
+    for (const route of ['', '/drift', '/pending', '/integrity']) expect((await fetch(`${baseUrl}/identity/soul${route}`)).status).toBe(404);
+    expect(fs.readFileSync(path.join(stateDir, 'soul.md'), 'utf8')).toBe(before);
   });
 });
