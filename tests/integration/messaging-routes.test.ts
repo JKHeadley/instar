@@ -31,6 +31,7 @@ import { deleteAgentToken } from '../../src/messaging/AgentTokenManager.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('Inter-Agent Messaging API routes', () => {
   let project: TempProject;
@@ -884,6 +885,65 @@ describe('Inter-Agent Messaging API routes', () => {
       await request(app)
         .get('/messages/inbox')
         .expect(401);
+    });
+  });
+
+  // ── A question without a limit gets a page ──────────────────────
+
+  describe('inbox and outbox pages', () => {
+    const ids = Array.from({ length: 201 }, (_, i) => `page-${i}`);
+    const file = (id: string) => path.join(project.stateDir, 'messages', 'store', `${id}.json`);
+    const get = async (url: string) => (await request(app).get(url).set('Authorization', `Bearer ${AUTH_TOKEN}`).expect(200)).body;
+    const idsOf = (body: any) => body.messages.map((m: any) => m.message.id);
+
+    beforeAll(() => {
+      // Newer than every message the other cases send; the highest number is the newest.
+      const base = Date.now() + 60 * 60_000;
+      const at = { agent: 'test-messaging-project', session: 's', machine: 'm' };
+      ids.forEach((id, i) => {
+        const createdAt = new Date(base + i * 1000);
+        fs.writeFileSync(file(id), JSON.stringify({
+          schemaVersion: 1,
+          message: { id, from: at, to: at, type: 'info', priority: 'low', subject: id, body: id, threadId: 'page-thread', createdAt: createdAt.toISOString(), ttlMinutes: 30 },
+          transport: { relayChain: [], originServer: 'http://localhost:0', nonce: id, timestamp: createdAt.toISOString() },
+          delivery: { phase: 'read', transitions: [], attempts: 1 },
+        }));
+        fs.utimesSync(file(id), createdAt, createdAt);
+      });
+    });
+
+    afterAll(() => {
+      for (const id of ids) SafeFsExecutor.safeRmSync(file(id), { force: true, operation: 'tests/integration/messaging-routes.test.ts:pages' });
+    });
+
+    it('inbox without a limit: the newest 200, and it says that there is more', async () => {
+      const body = await get('/messages/inbox?threadId=page-thread');
+      expect([body.count, body.messages.length, body.truncated]).toEqual([200, 200, true]);
+      expect(idsOf(body)[0]).toBe('page-200');
+      expect(idsOf(body)).not.toContain('page-0');
+    });
+
+    it('inbox: the offset reaches the rest, and it says that this is all', async () => {
+      const rest = await get('/messages/inbox?threadId=page-thread&offset=200');
+      expect([idsOf(rest), rest.truncated]).toEqual([['page-0'], false]);
+      const exactly200 = await get('/messages/inbox?threadId=page-thread&offset=1');
+      expect([exactly200.count, exactly200.truncated]).toEqual([200, false]);
+    });
+
+    it('a limit that is no positive number counts as none', async () => {
+      const body = await get('/messages/inbox?threadId=page-thread&limit=-3');
+      expect([body.count, body.truncated]).toEqual([200, true]);
+    });
+
+    it('outbox without a limit: the newest 200, and it says that there is more', async () => {
+      const body = await get('/messages/outbox');
+      expect([body.count, body.messages.length, body.truncated]).toEqual([200, 200, true]);
+      expect(idsOf(body)[0]).toBe('page-200');
+    });
+
+    it('outbox with a limit: the newest ones, and the next page follows', async () => {
+      expect(idsOf(await get('/messages/outbox?limit=2'))).toEqual(['page-200', 'page-199']);
+      expect(idsOf(await get('/messages/outbox?limit=2&offset=2'))).toEqual(['page-198', 'page-197']);
     });
   });
 

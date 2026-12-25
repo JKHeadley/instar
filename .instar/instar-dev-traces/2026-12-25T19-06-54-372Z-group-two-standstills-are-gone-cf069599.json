@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-two-standstills-are-gone",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T19:06:54.372Z",
+  "artifactPath": "upgrades/side-effects/group-two-standstills-are-gone.md",
+  "artifactSha256": "2b7be6b64ccc7dc3c93cd2101103da86edabfe60bfec6eed4af9221c6f2c667f",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/messaging/MessageStore.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/server/routes.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/SessionWatchdog-rate-limit-settle.test.ts",
+    "tests/unit/message-store-bounded-inbox.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-standstills-are-gone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-standstills-are-gone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e7f068eb690adf3eefd60b166ac5030d27119541ecabf31518079c2b1c25ff30",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T19:06:54.783Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

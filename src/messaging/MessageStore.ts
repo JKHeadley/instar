@@ -432,11 +432,15 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    // Async batched read: a synchronous read of every store file held the server's main thread.
+    const limit = filter?.limit, offset = filter?.offset ?? 0;
+    const wanted = Number.isInteger(limit) && (limit as number) > 0 && Number.isInteger(offset) && offset >= 0
+      ? offset + (limit as number) : 0;
     const span = studioTraceBegin('message-outbox');
     let envelopes: MessageEnvelope[];
     try {
-      envelopes = await this.readInboxEnvelopes();
+      envelopes = wanted > 0
+        ? await this.readNewestInboxEnvelopes(e => this.matchesOutbox(e, agentName, filter), wanted)
+        : await this.readInboxEnvelopes();
       studioTraceEnd(span, 'ok');
     } catch (error) {
       studioTraceEnd(span, 'error');
@@ -451,6 +455,10 @@ export class MessageStore implements IMessageStore {
     if (filter?.priority) {
       results = results.filter(e => e.message.priority === filter.priority);
     }
+    results.sort((a, b) =>
+      createdAtMs(b) - createdAtMs(a) || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0),
+    );
+    if (filter?.offset) results = results.slice(filter.offset);
     if (filter?.limit) {
       results = results.slice(0, filter.limit);
     }
@@ -808,6 +816,14 @@ export class MessageStore implements IMessageStore {
     if (filter?.unread && e.delivery?.phase === 'read') return false;
     if (filter?.fromAgent && e.message.from?.agent !== filter.fromAgent) return false;
     if (filter?.threadId && e.message.threadId !== filter.threadId) return false;
+    return true;
+  }
+
+  /** The same three questions queryOutbox asks without a limit, so both give the same messages. */
+  private matchesOutbox(e: MessageEnvelope, agentName: string, filter?: MessageFilter): boolean {
+    if (e.message?.from?.agent !== agentName) return false;
+    if (filter?.type && e.message.type !== filter.type) return false;
+    if (filter?.priority && e.message.priority !== filter.priority) return false;
     return true;
   }
 

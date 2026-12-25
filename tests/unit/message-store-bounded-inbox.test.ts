@@ -163,4 +163,31 @@ describe('MessageStore bounded inbox read', () => {
     SafeFsExecutor.safeRmSync(path.join(tmpDir, 'store'), { recursive: true, force: true, operation: 'tests/unit/message-store-bounded-inbox.test.ts' });
     expect(await store.queryInbox('my-agent', { limit: 10 })).toEqual([]);
   });
+
+  it('uses newest-first bounded reads for outbox pages and honors offset', async () => {
+    for (let i = 0; i < 5; i++) {
+      const t = BASE + i * MIN;
+      put(makeEnvelope(`out-${i}`, 'receiver', t, { fromAgent: 'my-agent' }), t + 500);
+    }
+    // Folder order is deliberately unrelated to message age.
+    const newest = (await store.queryOutbox('my-agent', { limit: 2 })).map(e => e.message.id);
+    expect(newest).toEqual(['out-4', 'out-3']);
+    expect((await store.queryOutbox('my-agent', { limit: 2, offset: 2 })).map(e => e.message.id))
+      .toEqual(['out-2', 'out-1']);
+  });
+
+  it('finds an old unread message behind newer read messages', async () => {
+    for (let i = 0; i < 205; i++) {
+      const t = BASE + i * MIN;
+      put(makeEnvelope(`read-${i}`, 'my-agent', t, { read: true }), t + 500);
+    }
+    put(makeEnvelope('old-unread', 'my-agent', BASE - MIN, { read: false }), BASE - MIN + 500);
+    const page = await store.queryInbox('my-agent', { limit: 1, unread: true });
+    expect(page.map(e => e.message.id)).toEqual(['old-unread']);
+  });
+
+  it('keeps unlimited inner inbox queries complete', async () => {
+    fillStore();
+    expect((await store.queryInbox('my-agent')).length).toBe(300);
+  });
 });

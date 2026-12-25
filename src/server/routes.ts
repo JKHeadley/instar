@@ -50075,10 +50075,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (req.query.unread === 'true') filter.unread = true;
       if (req.query.fromAgent) filter.fromAgent = req.query.fromAgent as string;
       if (req.query.threadId) filter.threadId = req.query.threadId as string;
-      if (req.query.limit) filter.limit = Math.min(parseInt(req.query.limit as string, 10) || 50, 200);
+      const requestedLimit = req.query.limit == null ? 200 : Number.parseInt(req.query.limit as string, 10);
+      const pageLimit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 200;
+      filter.limit = pageLimit + 1;
       if (req.query.offset) filter.offset = parseInt(req.query.offset as string, 10) || 0;
       const messages = await ctx.messageRouter.getInbox(ctx.config.projectName, filter);
-      res.json({ messages, count: messages.length });
+      res.json({ messages: messages.slice(0, pageLimit), count: Math.min(messages.length, pageLimit), truncated: messages.length > pageLimit });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Inbox query failed' });
     }
@@ -50093,10 +50095,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const filter: MessageFilter = {};
       if (req.query.type) filter.type = req.query.type as MessageType;
       if (req.query.priority) filter.priority = req.query.priority as MessagePriority;
-      if (req.query.limit) filter.limit = Math.min(parseInt(req.query.limit as string, 10) || 50, 200);
+      const requestedLimit = req.query.limit == null ? 200 : Number.parseInt(req.query.limit as string, 10);
+      const pageLimit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 200;
+      filter.limit = pageLimit + 1;
       if (req.query.offset) filter.offset = parseInt(req.query.offset as string, 10) || 0;
       const messages = await ctx.messageRouter.getOutbox(ctx.config.projectName, filter);
-      res.json({ messages, count: messages.length });
+      res.json({ messages: messages.slice(0, pageLimit), count: Math.min(messages.length, pageLimit), truncated: messages.length > pageLimit });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Outbox query failed' });
     }
