@@ -499,7 +499,30 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['an indirect gh call through xargs beside a substitution', 'echo "$(date)"; xargs -a next-action gh pr', G, 2],
     ['a substituted argument of a read', 'gh pr view "$(cat number)" -R o/r', G, 2],
     ['a path ending in gh inside a script text beside a substitution', "T=$(date); python3 - <<'E'\nprint('see /x/y/gh')\nE", G, 2],
-    ['a note naming a path that ends in gh beside a clock', 'T=$(date +%H); echo "- program /x/y/gh copied" >> notes.md', G, 2],
+    // A clock with a plain format prints a time and never a command (25 Dec 2026).
+    ['a note naming a path that ends in gh beside a clock', 'T=$(date +%H); echo "- program /x/y/gh copied" >> notes.md', G, 0],
+    ['a note naming gh beside a time stamp in UTC', 'echo "- $(date -u +%Y-%m-%dT%H:%M:%SZ) read it with gh pr view" >> notes.md', G, 0],
+    ['a search for gh beside a clock with a quoted format', 'echo "$(date \'+%H:%M\')"; grep -l "gh pr" a.sh b.sh', G, 0],
+    ['a search for gh beside a clock with a double-quoted format', 'X=$(date "+%Y-%m-%d %H:%M"); grep -c \'gh api\' a.sh', G, 0],
+    ['a message in a heredoc naming gh beside a clock', "T=$(date +%H%M); cat > m.txt <<'E'\nplease read it with gh\nE", G, 0],
+    ['a clock whose format spells a merge', 'gh pr $(date +merge) 12 -R o/r --admin', G, 2],
+    ['a clock whose quoted format spells a merge command', '$(date "+gh pr merge 12 --admin")', G, 2],
+    ['a clock with a space in an unquoted format', 'X=$(date +%H %M); echo "see gh" >> notes.md', G, 2],
+    ['a line break from a clock glued to an admin merge', '$(date +%n)gh pr merge 12 -R o/r --admin', G, 2],
+    ['a line break from a clock behind the name gh', 'gh$(date +%n) pr merge 12 -R o/r --admin', G, 2],
+    ['a line break from a clock inside the word merge', 'gh pr mer$(date +%n)ge 12 -R o/r --admin', G, 2],
+    ['a tab from a clock glued to an admin merge', '$(date +%t)gh pr merge 12 -R o/r --admin', G, 2],
+    ['a clock that prints one space glued to an admin merge', '$(date \'+ \')gh pr merge 12 -R o/r --admin', G, 2],
+    ['a clock that ends in a space glued to an admin merge', 'nice -n $(date \'+%H \')gh pr merge 12 -R o/r --admin', G, 2],
+    ['a clock that ends in a space, then empty quotes', 'nice -n $(date \'+%H \')""gh pr merge 12 -R o/r --admin', G, 2],
+    ['a clock that starts with a space, behind empty quotes', 'gh""$(date \'+ %H\') pr merge 12 -R o/r --admin', G, 2],
+    ['a clock whose format holds a variable', 'gh pr $(date +$A) 12 -R o/r', G, 2],
+    ['a clock with an option that names a file', 'gh pr $(date -r next-action +%H) 12 -R o/r', G, 2],
+    ['a clock with one more command inside', 'gh pr $(date +%H; cat next-action) 12 -R o/r', G, 2],
+    ['a clock beside another substitution', 'T=$(date +%H); gh pr $(cat next-action) 12 -R o/r', G, 2],
+    ['a clock beside found text that is run', 'T=$(date +%H); gh pr $(grep -o x next-action) 12', G, 2],
+    ['a clock before an admin merge', 'echo "$(date +%H)"; gh pr merge 12 -R o/r --admin', G, 2],
+    ['a clock as an argument of an admin merge', 'gh pr $(date +%H) 12 -R o/r --admin merge', G, 2],
     ['a single-quoted $( ) in a gh call that is not a read',"gh pr comment 5 -R o/r --body 'run $(date) later'", G, 2],
     ['a substitution after a descriptor duplication', 'gh pr merge 12 -R o/r --squash 2>&1 $(echo --admin)', G, 2],
     ['a substitution after combined output', 'gh pr merge 12 -R o/r --squash &>/dev/null $(echo --admin)', G, 2],
@@ -518,6 +541,19 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
   }
   // The shortest engine hook timeout (Codex) kills the hook at 5 s, and a killed hook lets the command run.
   const ENGINE_LIMIT_MS = 5_000;
+  it.each([
+    ['a pull request close', 'gh pr close 12 -R o/r; echo "STAMP"', GREEN, 0],
+    ['a pull request comment', 'gh pr comment 12 -R o/r --body \'x\'; echo "STAMP"', GREEN, 0],
+    ['a green merge', 'gh pr merge 12 -R o/r --squash && echo "STAMP"', GREEN, undefined],
+    ['a merge with red checks', 'gh pr merge 12 -R o/r --squash && echo "STAMP"', RED, 2],
+    ['an admin merge', 'gh pr merge 12 -R o/r --admin && echo "STAMP"', GREEN, 2],
+  ])('%s is judged beside a clock as beside a written time', (_name, command, checks, expected) => {
+    const env = { GH_CHECKS: checks };
+    const written = run(g, { arg: command.replace('STAMP', '09:50'), env }).rc;
+    expect(run(g, { arg: command.replace('STAMP', '$(date +%H:%M)'), env }).rc).toBe(written);
+    if (expected !== undefined) expect(written).toBe(expected);
+  });
+
   it('the shared lookup deadline sits below the engine limit and bounds every remaining lookup', () => {
     // Deterministic: the wall-clock case below carries a scheduling margin, so it alone cannot catch an
     // internal deadline drifting to or past the engine limit. Read the rendered copy itself.
