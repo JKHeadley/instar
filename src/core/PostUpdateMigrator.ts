@@ -23801,9 +23801,23 @@ def excise_heredocs(text):
 # command whose whole raw text (heredoc bodies included) has the word gh anywhere and a $( ), <( ), >( ) or backquote
 # anywhere is refused here, before heredoc handling and before any early exit; a single-quoted $( ) counts too.
 # 22 Dec 2026: one exception goes on to the checks below. The text has no merge, xargs, parallel or eval, and every gh
-# in it is followed by a literal pr list, pr view or pr checks with plain unquoted arguments up to the end of that
-# command. Anything else is refused: an action or argument filled in at run time could turn out to be a merge.
-GH_READ = re.compile(r'[ \\t]+pr[ \\t]+(?:list|view|checks)(?=[ \\t;|&)\\n]|\\Z)[A-Za-z0-9_./,:= \\t-]*(?=[;|&)\\n]|\\Z)')
+# in it is followed by a literal read up to the end of that command. Anything else is refused: an action or argument
+# filled in at run time could turn out to be a merge.
+# 24 Dec 2026: the literal reads are pr list, pr view, pr checks, run list, run view, and api with an address that starts
+# with repos/ and no option but jq, paginate and slurp, so it can only be a GET. Arguments may be quoted. A plain variable
+# may stand inside double quotes only, where it stays one word. It could name an option, but
+# none of these reads has one that writes. A name is matched whole, or a long read would take minutes to refuse.
+# Output may go to /dev/null.
+GH_END = r'(?=[ \\t]*(?:[;|&\\x29\\n]|\\Z))'
+GH_SQ = r'\\x27[^\\x27$\\x60\\n]*\\x27'
+GH_DQ = r'(?:[^\\x22$\\x60\\\\\\n]|[$][A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|[$][{][A-Za-z_][A-Za-z0-9_]*[}])*\\x22'
+GH_OUT = r'>(?:&1|[ \\t]*/dev/null)(?=[ \\t;|&\\x29\\n]|\\Z)'
+GH_WORD = r'(?:[A-Za-z0-9_.,:/=-]+|' + GH_SQ + r'|\\x22' + GH_DQ + ')'
+GH_READ = re.compile(
+    r'[ \\t]+(?:(?:pr[ \\t]+(?:list|view|checks)|run[ \\t]+(?:list|view))(?=[ \\t;|&\\x29\\n]|\\Z)'
+    + r'(?:[A-Za-z0-9_./,:= \\t-]|' + GH_SQ + r'|\\x22' + GH_DQ + '|' + GH_OUT + ')*'
+    + r'|api[ \\t]+(?:/?repos/[A-Za-z0-9_.,:/=-]+|\\x27/?repos/[^\\x27$\\x60\\n]*\\x27|\\x22/?repos/' + GH_DQ + ')'
+    + r'(?:[ \\t]+(?:(?:--jq|-q)[ \\t=]' + GH_WORD + '|--paginate|--slurp|[12]?' + GH_OUT + '))*)' + GH_END)
 # 24 Dec 2026: the key read that CLAUDE.md gives every session prints one key and never a command. This exact text, and no
 # other substitution, is read as a plain word, so a note naming gh in the same command is not refused for it.
 sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)', 'KEY')
