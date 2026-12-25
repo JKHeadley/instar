@@ -25,7 +25,7 @@
  *      rule id + pointer; the server builds reminder prose from a
  *      fixed template. No free-text leak path to the agent.
  *   5. ONE time budget, derived from `monitoring.unjustifiedStopGate.timeBudgetMs`
- *      (default 8000ms, see deriveStopGateTimeBudget): the client-side
+ *      (default 14000ms, see deriveStopGateTimeBudget): the client-side
  *      AbortController fires at the budget; the LLM share is the budget minus
  *      400ms reserved for post-verification; the Stop hook waits the budget
  *      plus 500ms of transport margin (it reads that number from the hot-path
@@ -372,7 +372,7 @@ export function buildSystemPromptTemplate(selfDeferralGuardEnabled: boolean): st
 export interface UnjustifiedStopGateConfig {
   intelligence: IntelligenceProvider;
   /** Client-side hard AbortController budget. Default: the derived time budget
-   *  (8000ms); server.ts passes resolveStopGateTimeBudget(config).clientTimeoutMs. */
+   *  (14000ms); server.ts passes resolveStopGateTimeBudget(config).clientTimeoutMs. */
   clientTimeoutMs?: number;
   /** Server-side LLM share of the budget (budget minus the post-verification
    *  margin). Default 7600ms. Recorded and exposed; the client abort governs. */

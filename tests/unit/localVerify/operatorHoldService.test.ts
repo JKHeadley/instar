@@ -365,10 +365,11 @@ describe('hold: alarms, the reminder and the record bound', () => {
     expect(h.starved.map((s) => s.pr)).toEqual([2]);
   });
 
-  it('one reminder per hold, at `until` or at 24 hours, holds due at the same check in one item, never repeated; a closed one is dropped', async () => {
+  it('one reminder per hold: at 24 hours with no date, at `until` when it also blocks merging; holds due at the same check in one item, never repeated; a closed one is dropped', async () => {
     const h = harness({});
     await hold(h, 1);
     await hold(h, 2, { until: T0 + 2 * HOUR });
+    expect(h.svc.operatorNoteMergeMarker(2, '[HOLD: waiting] ')).toBe(true); // only a release removes the marker, so the date does not end this hold
     await hold(h, 3);
     await hold(h, 4);
     await h.svc.tick();
@@ -393,6 +394,54 @@ describe('hold: alarms, the reminder and the record bound', () => {
     expect(dueSignals(h)).toHaveLength(2);
     expect(h.auditsOf('operator-hold-due').map((a) => a.pr)).toEqual([2, 1, 3]);
     expect(h.svc.snapshot().operator?.held.map((x) => [x.pr, x.reminded])).toEqual([[1, true], [2, true], [3, true]]);
+  });
+
+  it('a hold past its date ends by itself: the change is queued again and the session that set it gets one message', async () => {
+    const h = harness({ prs: [1, 2] });
+    const sent: Array<{ subject: string; body: string; to?: string }> = [];
+    h.svc.setOperatorNotifier(async (m) => { sent.push(m); return { sent: true, phase: 'delivered' }; });
+    h.setHolders([9001]);
+    await h.svc.request(1);
+    await hold(h, 1, { reason: 'waiting on PR 120', until: T0 + 3 * HOUR });
+    await hold(h, 2, { until: T0 + 3 * HOUR }); // never requested: its hold ends and nothing is queued
+    h.advance(2 * HOUR);
+    await h.svc.tick();
+    expect(await h.svc.request(1, { explicit: true })).toEqual({ ok: false, code: 'held' }); // before the date it holds
+    expect(sent).toEqual([]);
+    h.advance(HOUR + MIN);
+    await h.svc.tick();
+    await h.settle();
+    expect(h.svc.snapshot().operator?.held).toEqual([]);
+    expect(h.queued()).toEqual([1]);
+    expect(sent.map((m) => m.to)).toEqual([BY, BY]);
+    expect(sent[0].body).toContain('PR #1');
+    expect(sent[0].body).toContain('waiting on PR 120');
+    expect(dueSignals(h)).toEqual([]);
+    for (let i = 0; i < 2; i++) { h.advance(2 * HOUR); await h.svc.tick(); }
+    await h.settle();
+    expect(sent).toHaveLength(2); // once per hold
+  });
+
+  it('two reminded holds past their dates end in the same round; when the session that set them cannot be reached or no longer exists, each becomes one attention item', async () => {
+    const past = { by: BY, reason: 'waiting', at: T0 - 50 * HOUR, until: T0 - 40 * HOUR, reminded: true };
+    const senders: Array<[string, () => Promise<{ sent: boolean; phase?: string | null }>]> = [
+      ['queued', async () => ({ sent: false, phase: 'queued' })],
+      ['session not found', async () => { throw new Error('session not found'); }],
+    ];
+    for (const [why, send] of senders) {
+      const h = harness({ prs: [1, 2] });
+      fs.writeFileSync(h.operatorPath, JSON.stringify({ v: 1, savedAt: T0, nextOrder: 1, overCap: [], records: [{ pr: 1, hold: past }, { pr: 2, hold: past }] }));
+      h.svc.setOperatorNotifier(send);
+      await h.svc.tick();
+      await h.settle();
+      expect(h.svc.snapshot().operator?.held, why).toEqual([]);
+      expect(dueSignals(h).map((s) => (s.detail.holds as Array<{ pr: number }>)[0].pr), why).toEqual([1, 2]);
+      expect(new Set(dueSignals(h).map((s) => s.key)).size, why).toBe(2); // two items, neither hides the other
+      expect(String(dueSignals(h)[0].detail.note)).toContain('The hold on PR #1 ended on its date');
+      expect(h.auditsOf('operator-hold-ended')).toEqual([
+        expect.objectContaining({ pr: 1, by: BY, sent: false, why }), expect.objectContaining({ pr: 2, by: BY, sent: false, why }),
+      ]);
+    }
   });
 
   it('the 201st record: refused while 200 live records remain, admitted once a closed one can be dropped', async () => {
@@ -615,7 +664,7 @@ describe('the lease-loss notice goes to the session that operates the line', () 
     const values: Record<string, unknown> = {};
     const calls: Array<{ session: string; subject: string; body: string }> = [];
     let phase: string | null = 'delivered';
-    let notifier: ((m: { subject: string; body: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null = null;
+    let notifier: ((m: { subject: string; body: string; to?: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null = null;
     wireLocalVerifyOperatorNotice({ setOperatorNotifier: (fn) => { notifier = fn; } }, {
       liveConfig: { get: <T,>(k: string, fb: T): T => (k in values ? (values[k] as T) : fb) },
       send: async (session, subject, body) => { calls.push({ session, subject, body }); return phase === null ? null : { phase }; },
@@ -630,6 +679,9 @@ describe('the lease-loss notice goes to the session that operates the line', () 
     values['monitoring.localVerify.operatorSession'] = ' echo-increasing-throughput ';
     expect(await say()).toEqual({ sent: true, phase: 'delivered' });
     expect(calls).toEqual([{ session: 'echo-increasing-throughput', subject: 's', body: 'b' }]);
+    // A notice for the session that set a hold goes there, not to the operating session.
+    expect(await notifier!({ subject: 's', body: 'b', to: 'echo-chief' })).toEqual({ sent: true, phase: 'delivered' });
+    expect(calls.pop()?.session).toBe('echo-chief');
     // Every phase short of a completed delivery is not sent, and the phase is reported for the audit row.
     for (const notYet of ['queued', 'sent', 'received', 'created', 'undelivered', 'failed', 'dead-lettered', 'expired']) {
       phase = notYet;

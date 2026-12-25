@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-stop-ruling-in-time",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T03:55:55.187Z",
+  "artifactPath": "upgrades/side-effects/group-stop-ruling-in-time.md",
+  "artifactSha256": "4fb9a7a701586ca2057f28467e72604060af196ca47a12ff28d91624c936aee2",
+  "coveredFiles": [
+    "README.md",
+    "site/src/content/docs/architecture/multi-machine-session-pool.md",
+    "site/src/content/docs/features/account-follow-me.md",
+    "site/src/content/docs/features/lifeline.md",
+    "site/src/content/docs/features/multi-machine.md",
+    "site/src/content/docs/features/portability.md",
+    "site/src/content/docs/features/remediator.md",
+    "site/src/content/docs/reference/agent-identity-continuity.md",
+    "site/src/pages/exo3.astro",
+    "src/core/UnjustifiedStopGate.ts",
+    "src/core/stopGateTimeBudget.ts",
+    "src/core/types.ts",
+    "src/data/awareness/local-verify-queue-controls.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/operatorQueue.ts",
+    "tests/e2e/local-verify-queue-controls-lifecycle.test.ts",
+    "tests/e2e/stop-gate-time-budget-lifecycle.test.ts",
+    "tests/integration/local-verify-queue-controls.test.ts",
+    "tests/integration/stop-gate-time-budget-route.test.ts",
+    "tests/unit/localVerify/operatorHoldService.test.ts",
+    "tests/unit/stop-gate-router-hook.test.ts",
+    "tests/unit/stop-gate-time-budget.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One default value, one existing check that lets a date take effect, two phrases on one public page, and remarks on documentation pages; no migration, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/stop-ruling-in-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-ruling-in-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3ab94411e3ec49fc66402e0c480f1ca9beea2b0e48ed76d5989028b61c288ee1",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T03:55:56.491Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A hold is released once at a check that already runs; nothing new starts or repeats."
+  }
+}

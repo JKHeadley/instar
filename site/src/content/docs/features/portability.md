@@ -53,7 +53,7 @@ A handful of subsystems need to know which framework is active so they can read 
 
 - **FrameworkSessionStore** — transcript paths differ between Claude Code's `~/.claude/projects/<slug>/<session-id>.jsonl` and Codex's `~/.codex/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl`
 - **Framework-aware telegram-reply.sh** — the script picks the right helper for whichever framework is running this session
-- **FrameworkParitySentinel** — watches both framework configurations and surfaces drift if one ships an update the other hasn't received yet
+- **FrameworkParitySentinel** — **written, not connected yet:** meant to watch both framework configurations and surface drift if one ships an update the other hasn't received yet
 - **Shadow capability mirror** — keeps a framework-neutral capability view so the agent's self-description is consistent regardless of which runtime serves a given turn
 
 ## The `enabledFrameworks` config field

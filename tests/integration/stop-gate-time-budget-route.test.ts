@@ -130,9 +130,9 @@ describe('stop-gate time budget — the hot-path read exposes the budget', () =>
     expect(hot.timeBudget).toEqual({ timeBudgetMs: 9_000, clientTimeoutMs: 9_000, llmTimeoutMs: 8_600, hookTimeoutMs: 9_500 });
   });
 
-  it('defaults to 8000 / 8500 with no config', async () => {
+  it('defaults to 14000 / 14500 with no config', async () => {
     const url = await boot(undefined);
     const hot = await (await fetch(`${url}/internal/stop-gate/hot-path?session=s3`, { headers: AUTH })).json() as { timeBudget: Record<string, number> };
-    expect(hot.timeBudget).toMatchObject({ timeBudgetMs: 8_000, hookTimeoutMs: 8_500 });
+    expect(hot.timeBudget).toMatchObject({ timeBudgetMs: 14_000, hookTimeoutMs: 14_500 });
   });
 });

@@ -79,7 +79,7 @@ export interface OperatorHold {
   by: string;
   reason: string;
   at: number;
-  /** The date the operator expects to release by (ms); absent = none. */
+  /** The date the hold ends (ms); absent = it lasts until released. */
   until?: number;
   /** When the saved entry or waiter left the queue or the waiting list (held time is not ageing time). */
   takenAt?: number;
@@ -181,6 +181,11 @@ export function isMergeMarker(v: unknown): v is string {
 /** When a hold's one reminder is due: at `until`, or 24 hours after it was set when there is none. */
 export function holdDueAt(h: Pick<OperatorHold, 'at' | 'until'>, limits: { reminderAfterMs: number } = OPERATOR_QUEUE_LIMITS): number {
   return h.until !== undefined ? h.until : h.at + limits.reminderAfterMs;
+}
+
+/** A hold past its own date. One that also blocks merging is only reminded: its marker on GitHub is removed by a release. */
+export function holdHasEnded(h: Pick<OperatorHold, 'until' | 'mergeMarker'>, now: number): boolean {
+  return h.until !== undefined && now >= h.until && h.mergeMarker === undefined;
 }
 
 /** A hold that has passed its due time and was not reminded yet. */

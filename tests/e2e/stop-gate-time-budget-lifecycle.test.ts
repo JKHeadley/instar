@@ -97,10 +97,10 @@ describe('Stop-gate time budget lifecycle E2E', () => {
     expect(log.events[0]).toMatchObject({ decision: 'allow', rule: 'U_LEGIT_COMPLETION', failOpen: null });
   });
 
-  it('an unconfigured agent runs on the 8000 ms default', async () => {
+  it('an unconfigured agent runs on the 14000 ms default', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-gate-budget-e2e-default-'));
     const gate = bootLikeServer({}, { evaluate: async () => ALLOW });
-    expect(gate.timeBudget()).toMatchObject({ clientTimeoutMs: 8_000, hookTimeoutMs: 8_500 });
+    expect(gate.timeBudget()).toMatchObject({ clientTimeoutMs: 14_000, hookTimeoutMs: 14_500 });
     expect(gate.timeBudget().clientTimeoutMs).not.toBe(2_000);
   });
 

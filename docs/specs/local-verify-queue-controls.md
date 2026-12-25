@@ -81,7 +81,7 @@ The operator's choices are kept per change number, not per queue entry, in one s
 - **A new push** to a held change changes nothing; when released it is tested at its newest commit, as any entry is today.
 - **Hold and merging.** A hold stops testing, not merging: if the change already has a passing result it could still merge. With `blockMerge: true` the same request also applies the existing merge-side hold (the `[HOLD]` marker, through the same function `POST /green-pr-automerge/hold` uses, with the reason cleaned the way that route cleans it), so one request carries the whole intent. If GitHub refuses, the queue hold still applies and the answer says the merge-side hold failed. The answer states which of the two were applied. If another machine already has the change reserved and running, the marker is still set (a hold that blocks merging means the change must not merge) and the answer adds `peerRunning: true`, so the holder knows that run's result will not merge. The hold records the exact prefix its `blockMerge` added (`mergeMarker`); a release removes exactly that prefix and nothing else (a title that no longer starts with it is left alone), and the answer says `removed`, `already-gone`, `none-added`, `failed` or `unavailable`.
 - **Seeing holds.** `GET /local-verify` lists held changes with reason, time and `until`.
-- **A forgotten hold.** A hold lasts until released. `until` is an optional date the operator expects to release by. The coordinator checks hourly. When a hold has passed its `until`, or 24 hours with none, it raises attention **once** for that hold; holds found due at the same check are reported in one item (the item's id carries the check time). A held change that has closed is dropped, not reminded. After that one reminder an overdue hold is not raised again; it stays listed in the queue view with its age, and the 7-day review lists every hold older than 3 days.
+- **A forgotten hold.** `until` is an optional date on which the hold ends. The coordinator checks hourly. A hold past its `until` is released as by the operator (`by: date-passed`), and the session named in `by` gets one message; if that message is not delivered, one attention item is raised. A hold with no date lasts until released, and so does one with a merge marker, because only the release route can remove the marker from the title. For such a hold, or one whose release is refused, the coordinator raises attention **once**, at `until` or after 24 hours; holds found due at the same check are reported in one item (the item's id carries the check time). A held change that has closed is dropped, not reminded. After that one reminder an overdue hold is not raised again; it stays listed in the queue view with its age, and the 7-day review lists every hold older than 3 days.
 - `by` (the name of the session or person asking) is required on all four routes, and `reason` on hold and on front, so every hold and every front has an audit row saying who and why; `reason` up to 500 characters, shown in full in the queue view. `by` is written to the audit row. It is a label for the record, not a proof of identity: the routes trust whoever holds the server's credential, as the existing routes do.
 
 ### B. Front: `POST /local-verify/queue/front { pr, by, reason }` and `POST /local-verify/queue/unfront { pr, by }`
@@ -128,7 +128,8 @@ The operator's choices are kept per change number, not per queue entry, in one s
 |---|---|---|
 | Changes remembered in the operator file | 200, closed changes dropped first, then refused | Holds can be set before queueing, so the queue's size does not bound them; 200 is far above any use seen and keeps the file small |
 | Reason length | 500 characters, shown in full | Room for the dependency and the release condition |
-| Hold reminder | once, at `until` or at 24 hours, checked hourly | A hold is deliberate; one reminder covers a forgotten one without repeating. The operator sets `until` when a different date is right |
+| End of a hold | at `until`, checked hourly | The operator chose the date; a hold that outlives it keeps a change untested for no stated reason |
+| Hold reminder | once, at 24 hours with no date (or at `until` when the hold cannot end by itself), checked hourly | A hold is deliberate; one reminder covers a forgotten one without repeating |
 | Changes fronted at once | 3 | The operator fronted at most two at once on 18 November |
 | Operator overflow (front and release together) | 5 places over the cap | Equal to the existing labelled overflow; counted while the entries are queued; boot restores that many more |
 
@@ -159,7 +160,8 @@ The operator's choices are kept per change number, not per queue entry, in one s
 
 ## Risks
 
-- **A forgotten hold** keeps a change untested. It is listed in the queue view and reminded once.
+- **A forgotten hold** keeps a change untested. With a date it ends by itself; without one it is listed in the queue view and reminded once.
+- **A date that comes too early** lets a change be tested before its reason is gone. Its setter is told at that moment, and every other gate still applies: GitHub and the landing step both ask for the code owner's approval of a change to the constitution, hold or no hold.
 - **Fronting used often** makes the queue less fair to changes that have waited. Every use is audited, and the 7-day review counts them.
 - **Held changes outside the cap** could accumulate; the 200-record limit bounds them and the queue view lists them.
 - **Lease change** loses holds (see posture).
@@ -175,7 +177,7 @@ The operator's choices are kept per change number, not per queue entry, in one s
 6. The routes use the existing Local Verify route checks and are off unless `monitoring.localVerify.queueControls` is true.
 7. An unreadable operator file falls back to the previous good copy; only if that fails too are holds and front marks lost, reported at once by an audit row and one attention item.
 9. A phone or dashboard surface for these controls is a later change; this one ships the routes and the agent's awareness of them.
-8. Reminders: once per hold, aggregated, at `until` or 24 hours.
+8. A hold past its `until` ends by itself and its setter is told once. Reminders: once per hold, aggregated, at 24 hours with no date.
 
 ## Open questions
 

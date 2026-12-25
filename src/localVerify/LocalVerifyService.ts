@@ -76,7 +76,7 @@ import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, comp
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
-import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isMergeMarker, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
+import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdHasEnded, holdReminderDue, isMergeMarker, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
 import { readLastRestartRequest } from '../core/restartRequestAttribution.js';
 import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchText, repairVerdict, type MainFailureDetail, type MainRedHoldDecision, type RepairCandidate } from './mainRedHold.js';
 import type { RestartHold } from '../core/UpdateGate.js';
@@ -14466,8 +14466,8 @@ export class LocalVerifyService {
    * message router reports the message delivered; anything else (no session set, queued for a
    * session that is not running, a failure, a throw) falls back to an attention item.
    */
-  setOperatorNotifier(fn: ((m: { subject: string; body: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null): void { this.operatorNotifier = fn; }
-  private operatorNotifier: ((m: { subject: string; body: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null = null;
+  setOperatorNotifier(fn: ((m: { subject: string; body: string; to?: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null): void { this.operatorNotifier = fn; }
+  private operatorNotifier: ((m: { subject: string; body: string; to?: string }) => Promise<{ sent: boolean; phase?: string | null }>) | null = null;
 
   /** Held by the operator right now: the switch is on and the change has a hold that is not being released. */
   private operatorHeld(pr: number): boolean {
@@ -15226,7 +15226,8 @@ export class LocalVerifyService {
 
   /**
    * Hourly, on the coordinator: a held or fronted change that has closed is dropped; a hold
-   * past its `until`, or 24 hours old with none, is reminded ONCE. Holds found due at the same
+   * past its `until` is released and the session that set it is told; one 24 hours old with no
+   * date, or one a release could not end, is reminded ONCE. Holds found due at the same
    * check share one attention item, whose id carries the check time.
    */
   private async checkOperatorHolds(): Promise<void> {
@@ -15234,7 +15235,7 @@ export class LocalVerifyService {
     this.operatorCheckAt = now;
     const due: OperatorRecord[] = [];
     const rest: OperatorRecord[] = [];
-    for (const r of this.operator.records()) (r.hold && !r.hold.releasing && holdReminderDue(r.hold, now) ? due : rest).push(r);
+    for (const r of this.operator.records()) (r.hold && !r.hold.releasing && (holdHasEnded(r.hold, now) || holdReminderDue(r.hold, now)) ? due : rest).push(r);
     // Closed changes: every due hold is checked (a closed one is dropped, not reminded), plus a bounded, rotating part of the rest.
     const n = Math.min(OPERATOR_QUEUE_LIMITS.closedChecksPerPass, rest.length);
     const start = rest.length ? this.operatorClosedCursor % rest.length : 0;
@@ -15245,7 +15246,7 @@ export class LocalVerifyService {
       if (this.stopped) return;
       const open = await this.seams.isPrOpen(r.pr).catch(() => null);
       if (open === false) this.operatorOnClosed(r.pr);
-      else if (due.includes(r) && this.operator.get(r.pr)?.hold) stillDue.push(r);
+      else if (due.includes(r) && !(await this.endHoldPastDate(r.pr, now)) && this.operator.get(r.pr)?.hold) stillDue.push(r);
     }
     if (stillDue.length === 0) return;
     const items = stillDue.flatMap((r) => {
@@ -15262,6 +15263,25 @@ export class LocalVerifyService {
       note: `${items.length === 1 ? 'A change is' : `${items.length} changes are`} still held back from testing past ${items.length === 1 ? 'its' : 'their'} expected release: ${items.map(line).join('; ')}. A held change is not tested and cannot merge on a new result. Release it when it should be tested again; this reminder is sent once per hold.`,
       holds: items,
     });
+  }
+
+  /** Release a hold whose date has passed and tell the session that set it. False when it stays held. */
+  private async endHoldPastDate(pr: number, now: number): Promise<boolean> {
+    const h = this.operator.get(pr)?.hold;
+    if (!h || h.releasing || !holdHasEnded(h, now)) return false;
+    const { by, reason } = h;
+    const until = safeIso(h.until);
+    if (!(await this.operatorRelease({ pr, by: 'date-passed' })).ok) return false;
+    const note = `The hold on PR #${pr} ended on its date (${until}; set by ${by}: ${reason}). The change can be tested and can land again. If it must still wait, set a new hold with a new date.`;
+    const row = (sent: boolean, why: string | null) => {
+      this.audit({ event: 'operator-hold-ended', pr, by, until, sent, why });
+      if (!sent) this.signal(`local-verify:operator-hold-due:${new Date(now).toISOString()}:${pr}`, { note, holds: [{ pr, by, reason, until }] });
+    };
+    const send = this.operatorNotifier;
+    if (!send) row(false, 'no-sender');
+    else void send({ to: by, subject: `Local Verify: the hold on PR #${pr} has ended`, body: note })
+      .then((r) => row(r.sent, r.phase ?? null), (e) => row(false, (e instanceof Error ? e.message : String(e)).slice(0, 120)));
+    return true;
   }
 
   // ---- durable files ----

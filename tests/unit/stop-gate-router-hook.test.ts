@@ -179,13 +179,13 @@ describe('stop-gate-router hook — one time budget (CMT-2817)', () => {
     }
   });
 
-  it('falls back to the new default wait (8500 ms), never the old 2500 ms, and caps a reported wait', () => {
+  it('falls back to the default wait (14500 ms), never the old 2500 ms, and caps a reported wait', () => {
     const migrator = new PostUpdateMigrator({
       projectDir: os.tmpdir(), stateDir: os.tmpdir(), port: 4042, hasTelegram: false, projectName: 'hook-test',
     });
     const hook = migrator.getHookContent('stop-gate-router');
     expect(hook).toContain('hot.timeBudget.hookTimeoutMs');
-    expect(hook).toMatch(/: 8500;/);
+    expect(hook).toMatch(/: 14500;/);
     expect(hook).toContain('Math.min(hot.timeBudget.hookTimeoutMs, 20500)');
     expect(hook).not.toMatch(/\}, 2500\);/);
     expect(hook).toContain('}, budgetWaitMs);');
