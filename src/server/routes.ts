@@ -514,7 +514,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized, peerReadAllowed } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
 import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWork, chooseLaneAccount, placementExclusions, designStandardEnabled, type DesignRoutingOutcome } from '../core/designRouting.js';
@@ -24222,8 +24222,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     await Promise.all(peers.map(async p => {
       try {
         const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-        const verdict = isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist);
-        if (!verdict.ok) { failed.push({ machineId: p.machineId, error: 'peer URL refused' }); return; }
+        if (!peerReadAllowed(p, '/telegram/topics', allowlist)) { failed.push({ machineId: p.machineId, error: 'peer URL refused' }); return; }
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
         });
@@ -29433,12 +29432,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const remote: Array<Record<string, unknown>> = [];
       await Promise.all(
         peers.map(async (p) => {
-          if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, jpExtraAllowlist).ok) {
+          const path = `/judgment-provenance?limit=${limit}${sinceHours ? `&sinceHours=${sinceHours}` : ''}`;
+          if (!peerReadAllowed(p, path, jpExtraAllowlist)) {
             failed.push({ machineId: p.machineId, error: 'url-rejected' });
             return;
           }
           try {
-            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/judgment-provenance?limit=${limit}${sinceHours ? `&sinceHours=${sinceHours}` : ''}`, {
+            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, path, {
               headers: { Authorization: `Bearer ${ctx.config.authToken}` },
               signal: AbortSignal.timeout(5000),
             });
@@ -29710,12 +29710,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const directJobSupervisionMissing: string[] = [];
       await Promise.all(
         peers.map(async (p) => {
-          if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, dqExtraAllowlist).ok) {
+          const path = `/decision-quality${sinceHours ? `?sinceHours=${sinceHours}` : ''}`;
+          if (!peerReadAllowed(p, path, dqExtraAllowlist)) {
             failed.push({ machineId: p.machineId, error: 'url-rejected' });
             return;
           }
           try {
-            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/decision-quality${sinceHours ? `?sinceHours=${sinceHours}` : ''}`, {
+            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, path, {
               headers: { Authorization: `Bearer ${ctx.config.authToken}` },
               signal: AbortSignal.timeout(5000),
             });
@@ -34629,7 +34630,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch { /* @silent-fallback-ok: registry is optional on a standby; peers remain authoritative */ }
     const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
     const peerNames = await Promise.all((ctx.resolvePeerUrls?.() ?? []).map(async peer => {
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allowlist).ok) return null;
+      if (!peerReadAllowed(peer, '/telegram/topics', allowlist)) return null;
       try {
         const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/telegram/topics', {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(1500), redirect: 'manual',
@@ -39774,11 +39775,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const failed: Array<{ machineId: string; error: string }> = [];
     let remainingBytes = 256 * 1024;
     await Promise.all(peers.map(async (peer) => {
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, extraAllowlist).ok) {
+      const path = `/completion-claim/audit?limit=${limit}&projection=pool`;
+      if (!peerReadAllowed(peer, path, extraAllowlist)) {
         failed.push({ machineId: peer.machineId, error: 'url-rejected' }); return;
       }
       try {
-        const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/completion-claim/audit?limit=${limit}&projection=pool`, {
+        const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, path, {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(4_000),
         });
         if (!response.ok) { failed.push({ machineId: peer.machineId, error: `HTTP ${response.status}` }); return; }

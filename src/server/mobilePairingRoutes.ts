@@ -64,7 +64,7 @@ import {
   type BrowserNoticeRaiser,
 } from './mobileBrowserDevices.js';
 import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { ownMachineId } from '../core/localOwnerTicket.js';
 import type { RouteContext } from './routes.js';
@@ -221,7 +221,7 @@ async function fetchPoolDevices(ctx: PoolCtx): Promise<{ rows: Array<Record<stri
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
-    if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push({ machineId: p.machineId, reason: 'omitted-cap' }); return; }
+    if (!peerReadAllowed(p, '/mobile/devices', allow)) { failed.push({ machineId: p.machineId, reason: 'omitted-cap' }); return; }
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/mobile/devices', {
         headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
@@ -266,7 +266,7 @@ export async function ownerPhonesOnOtherMachines(ctx: PoolCtx | null, stateDir: 
   const allow = (ctx?.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(active.slice(0, 16).map(async (machineId) => {
     const p = peers.find((x) => x.machineId === machineId);
-    if (!ctx || !p || !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { unchecked.push(machineId); return; }
+    if (!ctx || !p || !peerReadAllowed(p, '/mobile/devices', allow)) { unchecked.push(machineId); return; }
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/mobile/devices', {
         headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),

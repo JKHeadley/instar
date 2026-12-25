@@ -9,7 +9,7 @@
  *
  * Read-only: it lists and reports; it changes nothing.
  */
-import { signedPoolRouteGet } from './poolPeerFetch.js';
+import { poolRouteGoesSigned, signedPoolRouteGet } from './poolPeerFetch.js';
 import type { Router } from 'express';
 import type { OwnedRepoRegistry, RepoDefect } from '../monitoring/ownedRepos/OwnedRepoRegistry.js';
 import { defectsFor } from '../monitoring/ownedRepos/OwnedRepoRegistry.js';
@@ -70,7 +70,7 @@ export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDe
         return reps.length ? { ...replicaAnswer(p.machineId, p.name, reps, now), error } : { machineId: p.machineId, machineName: p.name, source: 'unknown', error, repos: [], defects: [] };
       };
       if (!p.url) return fallback('no-known-url');
-      if (!p.allowed) return fallback('url-rejected');
+      if (!p.allowed && !poolRouteGoesSigned('/repos')) return fallback('url-rejected');
       try {
         // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
         const r = (await signedPoolRouteGet(p.machineId, '/repos', AbortSignal.timeout(PEER_WAIT_MS))) ?? await doFetch(`${p.url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });

@@ -1,5 +1,5 @@
 import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import type { RouteContext } from './routes.js';
 import type { QuietNotification } from '../messaging/QuietNotificationStore.js';
 export type NotificationPoolContext = Pick<RouteContext, 'config' | 'resolvePeerUrls' | 'recordRopeResult'>;
@@ -39,7 +39,7 @@ export async function readPeerJobs(ctx: NotificationPoolContext): Promise<{ jobs
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
   await Promise.all(peers.map(async peer => {
-    if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allow).ok) { unavailable.push(peer.machineId); return; }
+    if (!peerReadAllowed(peer, '/jobs', allow)) { unavailable.push(peer.machineId); return; }
     try {
       const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/jobs', { headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000) });
       if (!response.ok) throw new Error('Peer unavailable');

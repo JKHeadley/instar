@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-signed-read-needs-no-token-address",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:39:10.292Z",
+  "artifactPath": "upgrades/side-effects/group-a-signed-read-needs-no-token-address.md",
+  "artifactSha256": "ee3e49eefe2ce79ed75042827d1623cb7b9cc7bcde783ea790a59822552f0043",
+  "coveredFiles": [
+    "src/monitoring/diskSteward/wiring.ts",
+    "src/server/diskStewardRoutes.ts",
+    "src/server/maturationBoardRoutes.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/notificationPoolRead.ts",
+    "src/server/ownedRepoRoutes.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/peer-read-address.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 40 lines in eight runtime files: one shared check replaces an address check that ran for reads that send no token; the rule for the token is unchanged and it is undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-signed-read-needs-no-token-address.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-signed-read-needs-no-token-address.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7dc2103446c178bf34f81c615c985e172abaf92ad7e77a9705c47251635966fe",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:39:10.791Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  }
+}
