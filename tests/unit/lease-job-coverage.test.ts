@@ -217,6 +217,28 @@ describe('peer polling and promotion attention', () => {
   });
 
   it.each([
+    { slugs: ['nightly'], detail: '. Check nightly.json.' },
+    { slugs: ['zulu', 'alpha', 'echo', 'delta', 'beta'], detail: '. Check alpha.json, beta.json, delta.json and 2 more.' },
+    { slugs: [], detail: '' },
+  ])('names up to three manifests missing priority in the local alert ($slugs)', async ({ slugs, detail }) => {
+    const { buildSyntheticAgent, mkManifest } = await import('./scheduler/agentmd-helpers.js');
+    const { JobCoverageMonitor } = await import('../../src/core/JobCoverageMonitor.js');
+    const { stateDir, jobsFile, cleanup } = buildSyntheticAgent(slugs.length ? {
+      manifests: Object.fromEntries(slugs.map(slug => [slug, mkManifest({ slug, priority: undefined })])),
+    } : {});
+    try {
+      const alerts: string[] = [];
+      const monitor = new JobCoverageMonitor({ stateDir, jobsFile, projectDir: stateDir, port: 4040,
+        authToken: 'test', isAwake: () => true, peerUrls: () => [], reconcileDefaults: () => [],
+        identityManager: { loadIdentity: () => ({ machineId: machineB, name: 'studio' }),
+          loadRegistry: () => ({ machines: {} }) } as any,
+        alert: async (_, __, summary) => { alerts.push(summary); } });
+      await monitor.checkPromotionCoverage();
+      expect(alerts).toEqual(['Local job catalog is incomplete; coverage cannot be proven' + detail]);
+    } finally { cleanup(); }
+  });
+
+  it.each([
     ['attention-hub-filter-held', 24],
     ['transport: attention-hub-filter-held', 1],
   ] as const)('retries %s after %i hours for the same coverage gap', async (message, hours) => {

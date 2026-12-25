@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T18:17:27.639Z",
+  "slug": "group-three-answers-are-right-again",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JobCoverageMonitor.ts",
+      "src/core/linuxBrowserProvision.ts",
+      "src/monitoring/CompactionSentinel.ts"
+    ],
+    "addedLines": 54,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d6e77b7f2cf544e6e2ccf63c0ebb1932b9b5e4a8576b2748ab3b19c38855c208",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T18-17-06-384Z-group-three-answers-are-right-again-54e5d659.json",
+      "hash": "9ed964322b2464cb7eaec21b2c53de20c3131424",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-answers-are-right-again.md",
+      "hash": "875fd41afda3e8a95dd093750923f42abe5827bb",
+      "stagedHash": "875fd41afda3e8a95dd093750923f42abe5827bb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 114
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JobCoverageMonitor.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "be31ee951bea24c87d48431d3bab13ea6670067d",
+        "stagedBlob": "a213d49666c0ad608d6b4eb62062dd6f9692903d"
+      },
+      {
+        "path": "src/core/linuxBrowserProvision.ts",
+        "added": 28,
+        "deleted": 4,
+        "baseBlob": "d8f9559e19787a3c88c23f5ba2d90171bf26083a",
+        "stagedBlob": "9d5bb62f8ed64096c26b57f7d4ab70b711495d20"
+      },
+      {
+        "path": "src/monitoring/CompactionSentinel.ts",
+        "added": 20,
+        "deleted": 3,
+        "baseBlob": "72a86a421d73d236846744673959f4d4fb997a04",
+        "stagedBlob": "a37cfb43abadebf81f17a1e92eafa2fe34e68713"
+      }
+    ]
+  }
+}

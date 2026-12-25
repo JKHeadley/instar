@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-three-answers-are-right-again",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T18:17:06.384Z",
+  "artifactPath": "upgrades/side-effects/group-three-answers-are-right-again.md",
+  "artifactSha256": "8529a6ca908de7adf74c2956d987c7c36dd18d05f808a21cd8882cc22dcb75d5",
+  "coveredFiles": [
+    "src/core/JobCoverageMonitor.ts",
+    "src/core/linuxBrowserProvision.ts",
+    "src/monitoring/CompactionSentinel.ts",
+    "tests/unit/CompactionSentinel-transcript-location.test.ts",
+    "tests/unit/lease-job-coverage.test.ts",
+    "tests/unit/linux-browser-provision.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/three-answers-are-right-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-answers-are-right-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d6e77b7f2cf544e6e2ccf63c0ebb1932b9b5e4a8576b2748ab3b19c38855c208",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T18:17:06.800Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

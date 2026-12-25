@@ -34,13 +34,15 @@ export interface JobCoverageMonitorOptions {
 }
 
 /** Reads only the installed catalog. Scheduler-less standby still has a catalog. */
-export function readJobCoverageCatalog(jobsFile: string): { jobs: JobDefinition[]; complete: boolean } {
+export function readJobCoverageCatalog(jobsFile: string): { jobs: JobDefinition[]; complete: boolean; problemFiles?: string } {
   try {
     if (!fs.existsSync(jobsFile) && !fs.existsSync(path.join(path.dirname(jobsFile), 'jobs', 'schedule'))) {
       return { jobs: [], complete: false };
     }
     const loaded = loadJobsDetailed(jobsFile, { quiet: true });
-    return { jobs: loaded.jobs, complete: loaded.problems.length === 0 && loaded.bodyFailures.length === 0
+    const names = [...new Set(loaded.problems.flatMap(p => p.path ? [path.basename(p.path)] : []))].sort();
+    const problemFiles = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    return { jobs: loaded.jobs, problemFiles, complete: loaded.problems.length === 0 && loaded.bodyFailures.length === 0
       && !loaded.diagnostics.some(d => d.level === 'error') };
   } catch {
     return { jobs: [], complete: false };
@@ -231,7 +233,8 @@ export class JobCoverageMonitor {
       return;
     }
     const summary = [
-      ...(!local.complete ? ['Local job catalog is incomplete; coverage cannot be proven'] : []),
+      ...(!local.complete ? ['Local job catalog is incomplete; coverage cannot be proven'
+        + (local.problemFiles ? `. Check ${local.problemFiles}.` : '')] : []),
       ...differences.slice(0, 20).map(d => `${d.slug}: ${d.reason} (seen on ${d.sourceMachineId}${d.stale ? ', stale' : ''})`),
       ...portableGaps.slice(0, 20),
       ...(unknown.length ? [`Coverage uncertain for ${unknown.length} peer(s): ${unknown.slice(0, 5).join(', ')}`] : []),
