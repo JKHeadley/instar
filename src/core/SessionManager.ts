@@ -7807,6 +7807,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (!paneInfo?.split('||')[2] && !this.tmuxSessionExists(tmuxSession)) return false;
       if (paneInfo === null) return true; // it exists, its pane could not be read
       const fields = paneInfo.split('||');
+      if (this.paneAnswerCutShort(fields)) return true;
       if (fields[2] === '1') {
         return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]) !== false;
       }
@@ -7847,6 +7848,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     }
     return signal?.trim() ? false : 'indeterminate';
+  }
+
+  /**
+   * Since 3.8 tmux stops filling in an answer after 100 ms and leaves the rest empty, with exit 0. On a busy
+   * machine a live script session then shows no start command, like a bare shell. A whole answer always
+   * fills in the later `pane_dead`; without both, nothing says the session ended.
+   */
+  private paneAnswerCutShort(fields: readonly string[]): boolean {
+    return !fields[1] && !fields[2];
   }
 
   /**
@@ -7932,7 +7942,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (fields[2] === '1') {
           return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]);
         }
-        return this.classifyPaneCommand(tmuxSession, fields.slice(0, 2).join('||'));
+        return this.paneAnswerCutShort(fields) || this.classifyPaneCommand(tmuxSession, fields.slice(0, 2).join('||'));
       } catch {
         // @silent-fallback-ok: legacy off-path body, byte-for-byte. An unprobeable
         // display-message (the session exists but the pane read failed/timed out) ⇒ assume
@@ -7964,7 +7974,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (fields[2] === '1') {
       return this.terminalPaneLiveness(tmuxSession, fields[3], fields[4]);
     }
-    return this.classifyPaneCommand(tmuxSession, fields.slice(0, 2).join('||'));
+    return this.paneAnswerCutShort(fields) || this.classifyPaneCommand(tmuxSession, fields.slice(0, 2).join('||'));
   }
 
   /**

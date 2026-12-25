@@ -239,6 +239,25 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(await probe(manager).isSessionAliveAsync('cmd-shell')).toBe(true);
   });
 
+  // tmux 3.8 and later stops filling in an answer after 100 ms, leaves the rest empty and exits 0.
+  it('keeps a live script session whose answer tmux cut short, and still ends a real bare shell', async () => {
+    const legacy = makeManager(tmpDir, state, /* asyncEnabled */ false);
+    try {
+      const all = async () => [
+        manager.isSessionAlive('s'),
+        await probe(manager).isSessionAliveAsync('s'),
+        await probe(legacy).isSessionAliveAsync('s'),
+      ];
+      const answer = (pane: string) => { opHandlers = { 'has-session': () => ({ ok: '' }), 'display-message': () => ({ ok: pane }) }; };
+      answer('bash||\n'); // cut before the start command
+      expect(await all()).toEqual([true, true, true]);
+      answer('bash||||0||||\n'); // whole: a shell without a start command
+      expect(await all()).toEqual([false, false, false]);
+    } finally {
+      legacy.stopMonitoring();
+    }
+  });
+
   it('names an unknown pane command once per session and command, and still answers alive every time', async () => {
     let pane = 'codex||codex resume';
     opHandlers = { 'has-session': () => ({ ok: '' }), 'display-message': () => ({ ok: pane }) };
