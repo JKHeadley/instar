@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-upkeep-gives-up-asks-and-interrupts-less",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T14:11:39.701Z",
+  "artifactPath": "upgrades/side-effects/group-upkeep-gives-up-asks-and-interrupts-less.md",
+  "artifactSha256": "4f365c206aa62f14aef953c8b8f66ee9618e4fdc453c531640c4bae774f296d6",
+  "coveredFiles": [
+    "site/src/content/docs/features/disk-steward.md",
+    "src/core/UpdateChecker.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/server/middleware.ts",
+    "tests/unit/SessionWatchdog-mcp-exclusion.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/update-checker-apply.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time limit, one condition and two list entries in existing checks; no authority, timer or route is added, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/upkeep-gives-up-asks-and-interrupts-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-upkeep-gives-up-asks-and-interrupts-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa61aa8537aac492c90bd3e1ab99b1fb316a88fadd4925d2681f5656e93c819f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T14:11:40.219Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One time limit, one condition and two list entries; no action is added."
+  }
+}

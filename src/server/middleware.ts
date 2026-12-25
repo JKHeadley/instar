@@ -936,9 +936,10 @@ export const MOBILE_MEDIA_TIMEOUT_MS = 330_000;
 const EXACT_APP_ATTACHMENT_CONTENT = new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/attachments/[0-9a-f]{64}/content/?$`, 'i');
 
 /**
- * POST /updates/apply awaits the whole install: up to three npm install (120 s) +
- * native rebuild (60 s) attempts with 5 s and 15 s pauses, candidate validation,
- * and the post-update migration. Under the 30 s default the middleware answered
+ * POST /updates/apply awaits the whole install: one npm install (10 minutes),
+ * native rebuild (60 s), candidate validation, and the post-update migration.
+ * The install can retry internally, while this route budget lets one slow attempt
+ * complete. Under the 30 s default the middleware answered
  * 408 while the handler kept going, and the handler's real answer was then a
  * "Suppressed duplicate response send" (Echo Studio, 2026-11-21).
  */

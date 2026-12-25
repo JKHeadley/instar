@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-25T14:12:00.115Z",
+  "slug": "group-upkeep-gives-up-asks-and-interrupts-less",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UpdateChecker.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/server/middleware.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa61aa8537aac492c90bd3e1ab99b1fb316a88fadd4925d2681f5656e93c819f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One time limit, one condition and two list entries; no action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One time limit, one condition and two list entries in existing checks; no authority, timer or route is added, and a revert undoes all.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T14-11-39-701Z-group-upkeep-gives-up-asks-and-interrupts-less-7c0c463b.json",
+      "hash": "bf0da5dabf0688b2524f3a4f2e203663fe76a3fe",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-upkeep-gives-up-asks-and-interrupts-less.md",
+      "hash": "19b28cb3b8e2adb707f045a58be42e53fd2e054f",
+      "stagedHash": "19b28cb3b8e2adb707f045a58be42e53fd2e054f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 96
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 169
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "5ce43699bcc69bdfc6b1d7ed31023eb7c32ff257",
+        "stagedBlob": "865053b6b2fca8dee6fa5930a186abbfb0dc6eb0"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "8992b4b2f07906567f0cc1abbfd6e68dda1d9f3a",
+        "stagedBlob": "d4f476e3ae2ab7143f71e1ae89bc09fcabf0684b"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ea0bedf3a3d191a1a3d299e68016ceff3177d44a",
+        "stagedBlob": "9c1a228f509e5143c933eb1cc13537f702521ed0"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "2fe1409add45496baace0ed39600298585e7e562",
+        "stagedBlob": "4d3f1dec59530f2fc3ed60c84d43e2cf08118c25"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "2a83dd1f8a1a5ac9cdf71a8e0bdfaaa5705314d8",
+        "stagedBlob": "6fdb525b309708050825aca55c2ab92dc6f7286a"
+      }
+    ]
+  }
+}

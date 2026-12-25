@@ -728,6 +728,10 @@ const EXCLUDED_PATTERNS: Array<string | RegExp> = [
   // `.` (so `-mcp-server.js` style entry points match), or `@` (so
   // version-pinned invocations like `foo-mcp@1.2.3` match).
   /(?:^|[\s/@])[\w.@-]+-mcp(?:-server)?(?=$|[\s/.@])/,
+  // Standalone MCP entry points use the generic mcp-server filename.
+  /(?:^|[\s/])mcp-server\.(?:js|mjs|cjs|ts)(?=$|[\s])/,
+  // SourceKit's language server is long-running by design.
+  'sourcekit-lsp',
   // Package-style "@scope/mcp" where the last token is bare "mcp"
   // (e.g. @playwright/mcp, @modelcontextprotocol/mcp). Lookahead allows `@`
   // so `@playwright/mcp@latest` and other version pins match.

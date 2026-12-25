@@ -90,6 +90,17 @@ describe('SessionWatchdog MCP exclusion', () => {
     it('excludes exa-mcp-server in npx-style invocation', () => {
       expect(isExcluded('/opt/bin/node /path/exa-mcp-server/dist/cli.js')).toBe(true);
     });
+
+    it('excludes standalone mcp-server entry points but not similarly named tests', () => {
+      for (const ext of ['js', 'mjs', 'cjs', 'ts']) {
+        expect(isExcluded(`node /path/kittenkong/dist/mcp-server.${ext}`)).toBe(true);
+      }
+      expect(isExcluded('node /path/mcp-server.test.ts')).toBe(false);
+    });
+
+    it('excludes the sourcekit language server', () => {
+      expect(isExcluded('/usr/bin/sourcekit-lsp')).toBe(true);
+    });
   });
 
   describe('pre-existing MCP exclusions still work', () => {
@@ -113,6 +124,10 @@ describe('SessionWatchdog MCP exclusion', () => {
   describe('does not over-match', () => {
     it('does NOT exclude plain python', () => {
       expect(isExcluded('python3 /path/to/script.py')).toBe(false);
+    });
+
+    it('does NOT exclude an ordinary hung command', () => {
+      expect(isExcluded('node /path/to/ordinary-script.js')).toBe(false);
     });
 
     it('does NOT exclude vitest', () => {

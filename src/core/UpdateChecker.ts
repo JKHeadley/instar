@@ -125,6 +125,8 @@ export interface UpdateCheckerConfig {
 
 /** Generous bound for one recursive xattr pass: it no longer holds the server, and the old call had none. */
 const XATTR_STRIP_TIMEOUT_MS = 600_000;
+/** Maximum time allowed for a registry install on a slow connection. */
+const NPM_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 export class UpdateChecker {
   private stateDir: string;
@@ -531,7 +533,7 @@ export class UpdateChecker {
           'install', localTarball ?? `instar@${targetVersion}`,
           '--ignore-scripts',
           '--prefix', candidateDir,
-        ], 120000);
+        ], NPM_INSTALL_TIMEOUT_MS);
 
         // Rebuild native modules after --ignore-scripts installation.
         // --ignore-scripts skips better-sqlite3's build step, leaving no .node binaries.
@@ -989,7 +991,7 @@ export class UpdateChecker {
           'install', `instar@${rollbackInfo.previousVersion}`,
           '--ignore-scripts',
           '--prefix', candidateDir,
-        ], 120000);
+        ], NPM_INSTALL_TIMEOUT_MS);
         await this.npmExec(['rebuild', 'better-sqlite3', '--prefix', candidateDir], 60000);
         if (os.platform() === 'darwin') {
           await this.stripCandidateXattrs(candidateDir);

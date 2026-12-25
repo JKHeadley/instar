@@ -16,18 +16,22 @@ const base: DuePost = {
 };
 
 describe('renderPost', () => {
-  it('names the machine, the numbers, what was cleared, and a next step on every line', () => {
+  it('reports automatic cleanup without asking the owner to repeat it', () => {
     const text = renderPost(base, NOW);
     expect(text).toContain('Mac Studio: 82 GiB free of 926 GiB (9%), down 14 GiB in the last day.');
     expect(text).toContain('reaches the danger line (5%) in about 3 days');
     expect(text).toContain('I cleared 9.0 GiB just now: npm cache 9.0 GiB.');
-    expect(text).toContain('reply "clear disk on Mac Studio"');
+    expect(text).not.toContain('clear disk on');
     expect(text).toContain('switched off on Mac Studio, and I can turn it on if you ask');
     expect(text).toContain('`.instar/lanes` 151 GiB');
     expect(text).toContain('sized 2 h ago');
   });
-  it('offers the manual clear only when there is something to clear', () => {
-    expect(renderPost({ ...base, cacheReclaimableBytes: 0 }, NOW)).not.toContain('clear disk on');
+  it('offers manual cleanup from half a GiB when automatic cleanup is off or in preview', () => {
+    const post = { ...base, pruneEnabled: false, cleared: [], cacheReclaimableBytes: 0.5 * GiB };
+    expect(renderPost(post, NOW)).toContain('reply "clear disk on Mac Studio"');
+    const below = renderPost({ ...post, cacheReclaimableBytes: 0.5 * GiB - 1 }, NOW);
+    expect(below).not.toContain('clear disk on');
+    expect(below).toContain('Nothing here is safe for me to clear automatically; the folders above are where the space is.');
   });
   it('says that cleaning is not enough, never that it is paused', () => {
     const text = renderPost({ ...base, cleanupNotHelping: true }, NOW);

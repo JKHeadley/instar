@@ -17,7 +17,7 @@ every machine that runs an agent server, standby machines included, looks after 
   so it can never freeze the agent, and it skips while an npm install or an Xcode build is running.
 - **Then warns.** If space is still low after cleanup, it posts in the "Disk space (all machines)"
   topic: which machine, how much is free, how fast it is shrinking, what was cleared, what is being
-  kept and why, and what to say to get more cleared. Under 10% (or 60 GiB), or when the disk is on
+  kept and why. Under 10% (or 60 GiB), or when the disk is on
   track to fill within 3 days, it repeats more often. At the floor itself the warning always gets
   through.
 - **One voice.** Only the machine holding the Telegram lease sends. It reads each machine's due
@@ -32,15 +32,18 @@ every machine that runs an agent server, standby machines included, looks after 
 | How full is every machine? | `GET /disk-steward?scope=pool` — each machine read live; an unreachable one is listed with its error |
 | Clear a machine's caches now | `POST /disk-steward/prune` with `{ "machineId": "<id>" }` → 202 and a run id; `GET /disk-steward/prune/<runId>` for the result |
 
-Someone replying "clear disk on \<machine\>" in the Disk space topic is the intended way to ask
-for a manual clear. Disk posts follow the "Disk space" notification choice (quiet by default); floor
+You can request a cleanup by writing "clear disk on \<machine\>" in the Disk space topic, even
+when automatic cleanup is on. The notice suggests this only when automatic cleanup is off or
+in preview mode and at least 0.5 GiB could be cleared.
+
+Disk posts follow the "Disk space" notification choice (quiet by default); floor
 posts always come through. Every sample, post and cleanup is recorded in `logs/disk-steward.jsonl`.
 
 ## Components
 
 - `DiskSteward` (`src/monitoring/DiskSteward.ts`) — the per-machine monitor: sampling, the growth
   fits and forecast, the warn / escalate / critical levels with hysteresis, the post cadence and
-  retry backoff, and the cleanup breaker (cleanup stops after three runs that each free under 1%).
+  retry backoff, and a warning when three runs each free under 1%. Automatic cleanup continues.
 - `DiskStewardPoster` (`src/monitoring/DiskStewardPoster.ts`) — renders a due post from a machine's
   numbers in plain words, naming the machine and carrying a next step on every line.
 - `diskStewardMain` — the deadline-supervised cleanup child, bound to the two cache roots.
