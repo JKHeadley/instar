@@ -65,7 +65,7 @@ export interface DetectorOptions {
 }
 
 export interface AttentionItemInput {
-  /** Stable id used for AttentionQueue dedupe — `worktree-misplaced-summary:<set-hash>`. */
+  /** Stable condition id used for AttentionQueue dedupe — `worktree-misplaced-summary`. */
   id: string;
   title: string;
   summary: string;
@@ -286,8 +286,8 @@ export async function runDetection(opts: DetectorOptions): Promise<DetectorResul
   // Surface".
   if (misplaced.length > 0) {
     const sorted = [...misplaced].sort();
-    // The id hashes the SET of misplaced paths: the same set never re-notifies
-    // (AttentionQueue id-collision dedupe); a changed set is one new item.
+    // The fallback dedupe key hashes the SET of misplaced paths, so an unchanged
+    // set is quiet while a changed set records its newest list.
     const setHash = crypto.createHash('sha256').update(sorted.join('\n')).digest('hex').slice(0, 16);
     const sample = sorted.slice(0, 3).join(', ');
     const listed = sorted.slice(0, 20).map((p) => `• ${p}`).join('\n');
@@ -296,7 +296,9 @@ export async function runDetection(opts: DetectorOptions): Promise<DetectorResul
       : '';
     await emitOrFallback(
       {
-        id: `worktree-misplaced-summary:${setHash}`,
+        // The condition has one durable Attention row. The changing set hash
+        // belongs only to the no-Telegram fallback's 24-hour audit dedupe.
+        id: 'worktree-misplaced-summary',
         title: `${misplaced.length} worktree(s) placed outside agent homes`,
         summary: `${sample}${misplaced.length > 3 ? ` … and ${misplaced.length - 3} more` : ''} — sandbox-revoke risk.${emptyRootsCaveat}`,
         description:
@@ -315,6 +317,7 @@ export async function runDetection(opts: DetectorOptions): Promise<DetectorResul
       opts,
       result,
       false,
+      `worktree-misplaced-summary:${setHash}`,
     );
   }
 
@@ -326,6 +329,7 @@ async function emitOrFallback(
   opts: DetectorOptions,
   result: DetectorResult,
   skipDedupe: boolean,
+  fallbackDedupeKey = item.id,
 ): Promise<void> {
   if (opts.emitAttention) {
     // AttentionQueue owns dedupe via item.id collision.
@@ -336,14 +340,14 @@ async function emitOrFallback(
   const fallbackPath = opts.fallbackPath ?? path.join(opts.stateDir, AUDIT_DIR_NAME, FALLBACK_BASENAME);
   if (!skipDedupe) {
     const recent = readRecentDedupeKeys(fallbackPath);
-    if (recent.has(item.id)) {
+    if (recent.has(fallbackDedupeKey)) {
       result.deduped++;
       return;
     }
   }
   appendFallback(fallbackPath, {
     ts: new Date().toISOString(),
-    dedupeKey: item.id,
+    dedupeKey: fallbackDedupeKey,
     category: item.category,
     priority: item.priority,
     title: item.title,

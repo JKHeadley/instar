@@ -101,6 +101,15 @@ describe('convergence-check URL_PROVENANCE is network-free', () => {
     expect(calls(s.log)).toEqual([]);
   });
 
+  it('allows telegra.ph pages but not a lookalike subdomain', () => {
+    const s = stubClients();
+    expect(run('Read https://telegra.ph/our-page', s)).not.toContain('URL_PROVENANCE');
+    expect(run('Read https://telegra.ph.example.com/our-page', s)).toContain('URL_PROVENANCE');
+    expect(run('Read https://foreign.example.com/telegra.ph/our-page', s)).toContain('URL_PROVENANCE');
+    expect(run('Read https://eviltelegra.ph/our-page', s)).toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
+  });
+
   it("the agent's own tunnel host and its sibling nodes still pass, with no network call", () => {
     const s = stubClients();
     const out = run('View https://echo.dawn-tunnel.dev/view/abc and https://echo-mini.dawn-tunnel.dev/view/def', s, { tunnelHost: 'echo.dawn-tunnel.dev' });
