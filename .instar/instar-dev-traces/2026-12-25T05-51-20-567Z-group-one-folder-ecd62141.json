@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-one-folder",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:51:20.567Z",
+  "artifactPath": "upgrades/side-effects/group-one-folder.md",
+  "artifactSha256": "216f7da997d73e5c2515b41f8939f3001211db987086165c0f9d411d1b04b1e9",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/local-verify-attempt-isolation.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/trainWorker.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One file of the test runner sets up its folder once instead of twice, with the present way as fallback; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/one-folder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-folder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5815fdacc5e5b00791bccd520b80a7afbc91087c93cfe736cd998461c2b75dbf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:51:20.809Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A run sets up one folder instead of two; no new action is added and nothing repeats."
+  }
+}

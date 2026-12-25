@@ -74,7 +74,7 @@ describe('predicted child worker', () => {
     expect(args.filter(a => a[0] === 'merge-tree').map(a => a.slice(-2)))
       .toEqual([[f.ids.M0, f.ids.P], [train.prefix[0].commit, input.headSha]]);
     expect(args.filter(a => a[0] === 'worktree' && a[1] === 'add').map(a => a.at(-1)))
-      .toEqual([f.ids.M0, train.prefix[1].commit]);
+      .toEqual([f.ids.M0, f.ids.M0, train.prefix[1].commit]); // main in the run's folder; the install fails, so main in its own
     if (result.kind !== 'record' || !result.keptWorktree) throw new Error('expected diagnostic checkout');
     expect(fs.readFileSync(path.join(result.keptWorktree, 'a.txt'), 'utf8')).toBe('y\n');
     expect(fs.readFileSync(path.join(result.keptWorktree, 'b.txt'), 'utf8')).toBe('child\n');
