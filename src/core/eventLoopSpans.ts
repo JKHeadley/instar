@@ -8,11 +8,11 @@
  * callback via `timedTick`, an HTTP handler via `spanMiddleware`). The gauge
  * takes it once a window; when the window froze, the freeze line names it.
  *
- * Cost per wrapped call: two `performance.now()` reads and one number compare.
- * No stack capture, no allocation; a name string is only kept (by reference)
- * when the span is the longest of its window. Observation only: a wrapped
- * callback runs exactly as before, with the same return value and the same
- * thrown error.
+ * Cost per wrapped call: two `performance.now()` reads and one table entry.
+ * No stack capture. Spans are also added up per name until the next beat
+ * (100 ms), so a freeze made of many short steps is explained too. Observation
+ * only: a wrapped callback runs exactly as before, with the same return value
+ * and the same thrown error.
  *
  * An async callback is measured up to its first `await` (the part that holds
  * the loop inside this call). Work it does after an await is not attributed.
@@ -23,13 +23,17 @@ import type { Request, Response, NextFunction } from 'express';
 
 let longestMs = 0;
 let longestName: string | null = null;
+/** Every span since the last beat of watchFreezes, added up per name. */
+const sums = new Map<string, { count: number; ms: number }>();
 
-/** Record a finished synchronous span. Kept only if it is the longest of the current window. */
+/** Record a finished synchronous span: the longest of the current window, and the sum of its name. */
 export function noteSpan(name: string, ms: number): void {
   if (ms > longestMs) {
     longestMs = ms;
     longestName = name;
   }
+  const sum = sums.get(name);
+  if (sum) { sum.count++; sum.ms += ms; } else sums.set(name, { count: 1, ms });
 }
 
 /**
@@ -43,11 +47,7 @@ export function timedTick<A extends unknown[], R>(name: string, fn: (...args: A)
     try {
       return fn.apply(this, args);
     } finally {
-      const ms = performance.now() - t0;
-      if (ms > longestMs) {
-        longestMs = ms;
-        longestName = name;
-      }
+      noteSpan(name, performance.now() - t0);
     }
   };
 }
@@ -58,8 +58,7 @@ export function timedTick<A extends unknown[], R>(name: string, fn: (...args: A)
  * `METHOD route-pattern`. Mount it after the body parsers and auth, directly
  * before the routes. The name uses the route PATTERN (`/jobs/:slug/history`),
  * never the request URL, so no id, query string or token reaches the log; a
- * request no route matched is named `METHOD (no route)`. The name is built
- * only when the span is the longest of its window.
+ * request no route matched is named `METHOD (no route)`.
  */
 export function spanMiddleware(): (req: Request, res: Response, next: NextFunction) => void {
   return (req, _res, next) => {
@@ -68,22 +67,19 @@ export function spanMiddleware(): (req: Request, res: Response, next: NextFuncti
       next();
     } finally {
       const ms = performance.now() - t0;
-      if (ms > longestMs) {
-        longestMs = ms;
-        const routePath: unknown = (req as { route?: { path?: unknown } }).route?.path;
-        // The route pattern only: req.baseUrl is the concrete matched mount path, so a
-        // parameterised router mount would put real ids into the log and /health.
-        const mounted = typeof req.baseUrl === 'string' && req.baseUrl.length > 0 ? ' (mounted router)' : '';
-        longestName = `${req.method} ${typeof routePath === 'string' ? `${routePath}${mounted}` : '(no route)'}`;
-      }
+      const routePath: unknown = (req as { route?: { path?: unknown } }).route?.path;
+      // The route pattern only: req.baseUrl is the concrete matched mount path, so a
+      // parameterised router mount would put real ids into the log and /health.
+      const mounted = typeof req.baseUrl === 'string' && req.baseUrl.length > 0 ? ' (mounted router)' : '';
+      noteSpan(`${req.method} ${typeof routePath === 'string' ? `${routePath}${mounted}` : '(no route)'}`, ms);
     }
   };
 }
 
 /**
  * Counts each garbage-collection pause as a span, so a freeze it caused is named
- * like any other step. One pause counts by itself: many short ones in a window
- * are not added up. Returns the function that stops it.
+ * like any other step. Node reports a pause after the step it interrupted, so it
+ * may be missing from the sums of watchFreezes. Returns the function that stops it.
  */
 export function watchGarbageCollection(): () => void {
   const observer = new PerformanceObserver((list) => {
@@ -105,6 +101,54 @@ export function takeLongestSpan(): { name: string; ms: number } | null {
   return out;
 }
 
+const BEAT_MS = 100;
+const FREEZE_FROM_MS = 1000;
+let worstFreeze: { ms: number; detail: string } | null = null;
+
+/** Processor time of the calling thread, ms; null where Node does not offer it. */
+function threadCpuMs(): number | null {
+  const read = (process as unknown as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage;
+  if (!read) return null;
+  const cpu = read.call(process);
+  return (cpu.user + cpu.system) / 1000;
+}
+
+/**
+ * Says what a whole freeze was made of. The longest span alone explains a freeze
+ * only when one step filled it; many short steps, or waiting, stay invisible.
+ * A beat every 100 ms notices that the thread stood still for 1 s or more and keeps,
+ * for the stretch since the beat before (the freeze and up to 100 ms ahead of it), the processor time used and the names with the largest
+ * sums. Sums can overlap (a program started inside a request counts for both).
+ * Returns the function that stops it.
+ */
+export function watchFreezes(): () => void {
+  let lastAt = performance.now();
+  let lastCpu = threadCpuMs();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const cpu = threadCpuMs();
+    const ms = Math.round(now - lastAt);
+    if (ms >= FREEZE_FROM_MS + BEAT_MS && ms > (worstFreeze?.ms ?? 0)) {
+      const computed = cpu !== null && lastCpu !== null ? `main thread computed ${Math.round(cpu - lastCpu)} ms; ` : '';
+      const top = [...sums].sort((a, b) => b[1].ms - a[1].ms).slice(0, 3)
+        .map(([name, sum]) => `${name} ${sum.count}x ${Math.round(sum.ms)} ms`).join(', ');
+      worstFreeze = { ms, detail: `whole stretch ${ms} ms: ${computed}largest sums ${top || 'none'}` };
+    }
+    sums.clear();
+    lastAt = now;
+    lastCpu = cpu;
+  }, BEAT_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+/** What the longest freeze since the last call was made of, then start a new window. */
+export function takeFreezeDetail(): string | null {
+  const detail = worstFreeze?.detail ?? null;
+  worstFreeze = null;
+  return detail;
+}
+
 export interface FreezeRecord {
   /** End of the gauge window that held the freeze (ISO). */
   at: string;
@@ -113,6 +157,8 @@ export interface FreezeRecord {
   /** Longest wrapped synchronous span in the window; null = nothing wrapped ran over 0 ms. */
   spanName: string | null;
   spanMs: number;
+  /** What the whole freeze was made of; null = not seen by the beat. */
+  detail: string | null;
 }
 
 const RECENT_FREEZES_KEPT = 50;
@@ -140,7 +186,7 @@ export class FreezeLog {
   }
 
   /** Call once per gauge window, freeze or not, so the hour summary is written on time. */
-  sample(windowMaxMs: number, thresholdMs: number, nowMs: number, span: { name: string; ms: number } | null): void {
+  sample(windowMaxMs: number, thresholdMs: number, nowMs: number, span: { name: string; ms: number } | null, detail: string | null = null): void {
     if (nowMs - this.hourStartMs >= HOUR_MS) {
       if (this.suppressedThisHour > 0) {
         this.log(`[event-loop] ${this.suppressedThisHour} more freezes in the last hour were not logged (cap ${FREEZE_LINES_PER_HOUR} lines an hour); ${this.hourTotals()}; the last ${RECENT_FREEZES_KEPT} are on /health eventLoop.recentFreezes`);
@@ -152,7 +198,7 @@ export class FreezeLog {
       this.stepsThisHour.clear();
     }
     if (windowMaxMs < thresholdMs) return;
-    this.recent.push({ at: new Date(nowMs).toISOString(), maxMs: windowMaxMs, spanName: span?.name ?? null, spanMs: span?.ms ?? 0 });
+    this.recent.push({ at: new Date(nowMs).toISOString(), maxMs: windowMaxMs, spanName: span?.name ?? null, spanMs: span?.ms ?? 0, detail });
     if (this.recent.length > RECENT_FREEZES_KEPT) this.recent.shift();
     this.freezeMsThisHour += windowMaxMs;
     if (span) {
@@ -167,7 +213,7 @@ export class FreezeLog {
       return;
     }
     this.linesThisHour++;
-    this.log(`[event-loop] freeze ${windowMaxMs} ms; longest span ${span?.name ?? 'none'} ${span?.ms ?? 0} ms`);
+    this.log(`[event-loop] freeze ${windowMaxMs} ms; longest span ${span?.name ?? 'none'} ${span?.ms ?? 0} ms${detail ? `; ${detail}` : ''}`);
   }
 
   /** The whole hour, logged or not. Only the longest named step of each freeze is counted, with its own seconds. */

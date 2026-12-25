@@ -14,6 +14,7 @@
  */
 
 import { performance } from 'node:perf_hooks';
+import { noteSpan } from './eventLoopSpans.js';
 
 export type BlockingKind = 'git-network' | 'git-local' | 'tmux' | 'other';
 
@@ -124,6 +125,7 @@ export function blockingEnd(token: ReturnType<typeof blockingStart>, outcome: 'o
 function recordEnd(token: NonNullable<ReturnType<typeof blockingStart>>, outcome: 'ok' | 'error'): void {
   const endMono = monoNow();
   const ms = endMono - token.startMono;
+  noteSpan(`program ${token.kind}:${token.label}`, ms);
   const key = `${token.kind}\u0000${token.label}`;
   const t = totals.get(key);
   if (t) { t.ms += ms; t.count += 1; } else totals.set(key, { kind: token.kind, label: token.label, ms, count: 1 });

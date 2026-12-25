@@ -923,7 +923,8 @@ export class JobScheduler {
     const enabledJobs = this.jobs.filter(j => j.enabled);
     const skippedByScope = enabledJobs.length - scopedJobs.length;
 
-    // Check for missed jobs — any enabled job overdue by >1.5x its interval.
+    // Check for missed jobs — any enabled job overdue by >1.5x its interval, or
+    // whose scheduled time passed and whose next one is more than an hour away.
     // Delay the first evaluation by startupGraceMs (default 5s) so the HTTP
     // server is ready before health-check gates run.  Without this, gate
     // checks fail on startup and jobs wait for the next cron window.
@@ -4710,7 +4711,9 @@ export class JobScheduler {
       // If overdue by more than 1.5x the interval, mark as missed. The interval is
       // only the gap between the next two runs, so an uneven schedule (09:30 and
       // 17:30) also needs a scheduled time that really passed since the last run.
-      if (timeSinceLastRun > intervalMs * 1.5) {
+      // A job whose next time is more than an hour away is caught up at once: a restart at its
+      // scheduled minute would otherwise cost a daily job the whole day, a weekly one the week.
+      if (timeSinceLastRun > intervalMs * 1.5 || nextRun.getTime() - now > 60 * 60_000) {
         const firstDue = task.nextRun(new Date(lastRun));
         if (firstDue && firstDue.getTime() <= now) {
           missedJobs.push({ job, overdueRatio: timeSinceLastRun / intervalMs });
