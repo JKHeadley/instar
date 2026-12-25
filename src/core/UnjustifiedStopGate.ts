@@ -1095,6 +1095,7 @@ export class UnjustifiedStopGate {
         maxTokens: this.config.maxTokens,
         temperature: 0,
         rateLimitWaitMs: RATE_LIMIT_WAIT_MS,
+        callerDeadlineSignal: controller.signal,
         attribution: { component: 'UnjustifiedStopGate' }, // attribution for /metrics/features
         // LLM-Decision Quality Meter §5.1.4/§5.6 enrollment. Observability
         // ONLY: the settlement seam consumes this block and records the row on

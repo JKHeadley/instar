@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-waiting-is-no-longer-read-as-failure",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T16:12:33.036Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-is-no-longer-read-as-failure.md",
+  "artifactSha256": "83551c1df5059e176a2749880ac3d13904602e01cf968c7374eac75c129d7a2d",
+  "coveredFiles": [
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "src/core/JobCoverageMonitor.ts",
+    "src/core/UnjustifiedStopGate.ts",
+    "src/core/types.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/UnjustifiedStopGate-call-budget.test.ts",
+    "tests/unit/lease-job-coverage.test.ts",
+    "tests/unit/promotion-catch-up.test.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three corrections of how a state is read, in six source files; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/waiting-is-no-longer-read-as-failure.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-is-no-longer-read-as-failure.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66bca551c85d326df2db75f3b0087dd68655b993909ba4cb051d5020414c221f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T16:12:33.557Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One hourly retry without end becomes one look a day; no new loop, timer or retry is added."
+  }
+}

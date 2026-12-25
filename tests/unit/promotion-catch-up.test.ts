@@ -66,6 +66,37 @@ describe('promotion catch-up policy', () => {
     expect(trigger).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['attention-hub-filter-held', 24],
+    ['transport: attention-hub-filter-held', 1],
+  ] as const)('retries %s after %i hours without claiming delivery', async (message, hours) => {
+    const jobsFile = createSampleJobsFile(project.stateDir, [job('needs-review')]);
+    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
+      quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
+      mockSM as any, project.state, project.stateDir);
+    scheduler.refreshJobs();
+    const send = vi.fn().mockRejectedValue(new Error(message));
+    scheduler.setTelegram({ createAttentionItemConfirmed: send } as any);
+    (scheduler as any).promotionCatchUpStore.record('promotion', 'needs-review', 'ask');
+    const start = Date.now();
+    const tick = async (elapsed: number) => {
+      vi.setSystemTime(start + elapsed);
+      (scheduler as any).noticeMissedPromotionJob('needs-review', 'promotion');
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await tick(0);
+      const state = project.state.get<{ deliveredAt?: number; recordedAt?: number }>('promotion-catch-up-alert-needs-review');
+      expect(state?.deliveredAt).toBeUndefined();
+      expect(state?.recordedAt).toBe(hours === 24 ? start : undefined);
+      await tick(hours * 3_600_000 - 1);
+      expect(send).toHaveBeenCalledTimes(1);
+      await tick(hours * 3_600_000);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('retries an undelivered ask and keeps it from auto-running on a later normal boot', async () => {
     const jobs = [job('needs-review')];
     const jobsFile = createSampleJobsFile(project.stateDir, jobs);

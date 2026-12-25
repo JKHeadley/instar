@@ -211,7 +211,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       verdictId?: string;
       errorClass?: string;
     },
-    job?: { jobSlug?: string; machineId?: string; runId?: string },
+    options?: IntelligenceOptions,
   ): void {
     // Runtime backstop: an unlabeled llm row is a real escape past the
     // zero-baseline attribution ratchet. Signal-only, once per process.
@@ -219,6 +219,12 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     const rec = _featureMetricsRecorder;
     if (!rec) return;
     try {
+      const job = options?.attribution;
+      // Keep the one settlement row and its actual cost even if the caller already timed out.
+      if (outcome !== 'shed' && options?.callerDeadlineSignal?.aborted) {
+        outcome = 'error';
+        extra = { ...extra, errorClass: 'timeout' };
+      }
       rec.record({
         feature, kind: 'llm', outcome, latencyMs,
         waited, waitMs: waited ? waitMs : undefined,
@@ -288,7 +294,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         // was engaged.
         this.recordMetric(feature, 'shed', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           verdictId: correlationId,
-        }, options?.attribution);
+        }, options);
         throw new LlmCircuitOpenError(gate.retryAfterMs);
       }
     }
@@ -309,7 +315,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         this.breaker.release();
         this.recordMetric(feature, 'shed', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           verdictId: correlationId,
-        }, options?.attribution);
+        }, options);
         throw new LlmCircuitOpenError(loginGate.retryAfterMs);
       }
     }
@@ -383,7 +389,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
           accountId: resolved?.accountId,
           verdictId: correlationId,
         },
-        options?.attribution,
+        options,
       );
       emitUsageInvocation({
         feature, framework: resolved?.framework ?? this.inner.frameworkId ?? null, model: resolved?.model ?? null,
@@ -404,7 +410,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
           tokensIn: usage?.inputTokens, tokensOut: usage?.outputTokens, tokensCached: usage?.cachedTokens,
           model: resolved?.model, framework: resolved?.framework, accountId: resolved?.accountId, verdictId: correlationId,
           errorClass: classifyLlmError(err),
-        }, options?.attribution);
+        }, options);
         this.breaker.release();
         namedLoginBreaker?.release();
         throw err;
@@ -429,7 +435,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         // message classifier read as 'parse' (the word JSON). Label only; the thrown
         // error and every decision are unchanged.
         errorClass: options?.signal?.aborted === true ? 'timeout' : classifyLlmError(err),
-      }, options?.attribution);
+      }, options);
       emitUsageInvocation({
         feature, framework: resolved?.framework ?? this.inner.frameworkId ?? null, model: resolved?.model ?? null,
         startedAt, endedAt: Date.now(), outcome: 'error',

@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { UnjustifiedStopGate, MAX_CALL_TIMEOUT_MS, type EvaluateInput } from '../../src/core/UnjustifiedStopGate.js';
+import { CircuitBreakingIntelligenceProvider, getFeatureMetricsRecorder, setFeatureMetricsRecorder } from '../../src/core/CircuitBreakingIntelligenceProvider.js';
+import { LlmCircuitBreaker } from '../../src/core/LlmCircuitBreaker.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
 const INPUT: EvaluateInput = {
@@ -83,5 +85,53 @@ describe('UnjustifiedStopGate — per-call timeout option', () => {
     let n = 0;
     await gate.evaluate(INPUT, { onProviderSettled: () => { n += 1; } });
     expect(n).toBe(1);
+  });
+});
+
+describe('stop check feature metrics', () => {
+  it.each(['late success', 'late failure', 'on time'])('records one row for %s', async scenario => {
+    vi.useFakeTimers();
+    const record = vi.fn();
+    const previous = getFeatureMetricsRecorder();
+    setFeatureMetricsRecorder({ record });
+    try {
+      const breaker = new LlmCircuitBreaker();
+      const settled = vi.fn();
+      const late = scenario !== 'on time';
+      let cancellation: AbortSignal | undefined;
+      const intelligence = new CircuitBreakingIntelligenceProvider({
+        async evaluate(_prompt, options) {
+          cancellation = options?.signal;
+          await new Promise(resolve => setTimeout(resolve, late ? 100 : 10));
+          options?.onUsage?.({ inputTokens: 17, outputTokens: 3 });
+          if (scenario === 'late failure') throw new Error('unavailable');
+          return ALLOW;
+        },
+      }, breaker);
+      const gate = new UnjustifiedStopGate({ intelligence, clientTimeoutMs: 40, breakerThreshold: 2 });
+      const pending = gate.evaluate(INPUT, { onProviderSettled: settled });
+      await vi.advanceTimersByTimeAsync(40);
+      const answer = await pending;
+      if (late) {
+        expect(!answer.ok && answer.failure.kind).toBe('timeout');
+        expect(record).not.toHaveBeenCalled();
+        expect(settled).not.toHaveBeenCalled();
+        expect(cancellation?.aborted).not.toBe(true);
+      } else {
+        expect(answer.ok).toBe(true);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      expect(settled).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        feature: 'UnjustifiedStopGate', tokensIn: 17, tokensOut: 3,
+        ...(late ? { outcome: 'error', errorClass: 'timeout' } : { outcome: 'unclassified' }),
+      });
+      expect(breaker.status().state).toBe('closed');
+      expect(gate.breakerState().consecutiveFailures).toBe(late ? 1 : 0);
+    } finally {
+      setFeatureMetricsRecorder(previous);
+      vi.useRealTimers();
+    }
   });
 });

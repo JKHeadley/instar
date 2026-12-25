@@ -1325,6 +1325,8 @@ export interface IntelligenceUsageDetail {
 export interface IntelligenceOptions {
   /** Optional shared-queue cancellation signal for preemptible background work. */
   signal?: AbortSignal;
+  /** Metrics only. The caller stopped waiting at its deadline. Never cancel provider work with this signal. */
+  callerDeadlineSignal?: AbortSignal;
   /** Model tier preference (implementations may override based on availability) */
   model?: 'fast' | 'balanced' | 'capable';
   /**

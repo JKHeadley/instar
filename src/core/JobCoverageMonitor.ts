@@ -241,7 +241,7 @@ export class JobCoverageMonitor {
     const fingerprint = createHash('sha256').update(summary).digest('hex');
     const prior = this.readAlertState();
     if (prior?.fingerprint === fingerprint) {
-      const floor = prior.deliveredAt ? 24 * 60 * 60_000 : 60 * 60_000;
+      const floor = prior.deliveredAt != null || prior.recordedAt != null ? 24 * 60 * 60_000 : 60 * 60_000;
       if (now - prior.at < floor) return;
     }
     this.writeAlertState({ fingerprint, at: now, deliveredAt: null });
@@ -249,7 +249,15 @@ export class JobCoverageMonitor {
       await this.options.alert(conditionKey, 'Scheduled jobs need review after lease handoff', summary);
       this.writeAlertState({ fingerprint, at: now, deliveredAt: now });
       this.audit('coverage-alert-delivered', identity.machineId);
-    } catch (error) { console.warn('[job-coverage] alert delivery failed:', error); }
+    } catch (error) {
+      // @silent-fallback-ok — a deliberate hold is recorded separately from a delivered notice.
+      if (error instanceof Error && error.message === 'attention-hub-filter-held') {
+        this.writeAlertState({ fingerprint, at: now, recordedAt: now });
+        this.audit('coverage-alert-recorded', identity.machineId);
+      } else {
+        console.warn('[job-coverage] alert delivery failed:', error);
+      }
+    }
   }
   private markPeerFailure(machineId: string, reason: string, now: number): void {
     const count = (this.failures.get(machineId)?.count ?? 0) + 1;
@@ -287,18 +295,19 @@ export class JobCoverageMonitor {
         event, machineId, ...(reason ? { reason: reason.slice(0, 100) } : {}) }) + '\n', { mode: 0o600 });
     } catch (error) { /* @silent-fallback-ok — audit loss is logged; coverage state remains authoritative */ console.warn('[job-coverage] audit write failed:', error); }
   }
-  private readAlertState(): { fingerprint: string; at: number; deliveredAt: number | null } | null {
+  private readAlertState(): { fingerprint: string; at: number; deliveredAt?: number | null; recordedAt?: number } | null {
     try {
       const raw = JSON.parse(fs.readFileSync(this.alertFile, 'utf8')) as
-        { fingerprint?: unknown; at?: unknown; deliveredAt?: unknown };
+        { fingerprint?: unknown; at?: unknown; deliveredAt?: unknown; recordedAt?: unknown };
       if (typeof raw.fingerprint === 'string' && typeof raw.at === 'number') {
         return { fingerprint: raw.fingerprint, at: raw.at,
+          recordedAt: typeof raw.recordedAt === 'number' ? raw.recordedAt : undefined,
           deliveredAt: typeof raw.deliveredAt === 'number' ? raw.deliveredAt : null };
       }
     } catch { /* @silent-fallback-ok — no prior episode is normal */ }
     return null;
   }
-  private writeAlertState(state: { fingerprint: string; at: number; deliveredAt: number | null }): void {
+  private writeAlertState(state: { fingerprint: string; at: number; deliveredAt?: number | null; recordedAt?: number }): void {
     fs.mkdirSync(path.dirname(this.alertFile), { recursive: true });
     const tmp = `${this.alertFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });

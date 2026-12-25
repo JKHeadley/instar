@@ -4639,7 +4639,11 @@ export class JobScheduler {
     const send = this.telegram
       ? () => this.telegram!.createAttentionItemConfirmed({ id: `promotion-catch-up-${promotionId}-${slug}`,
           conditionKey: `promotion-catch-up-${promotionId}-${slug}`, title: `Review missed job: ${slug}`,
-          summary, description: summary, category: 'job', priority: 'HIGH', sourceContext: 'promotion-catch-up' })
+          summary, description: summary, category: 'job', priority: 'HIGH', sourceContext: 'promotion-catch-up' }).catch(error => {
+            // @silent-fallback-ok — the filter kept the row and intentionally withheld only the hub post.
+            if (error instanceof Error && error.message === 'attention-hub-filter-held') return { hubHeld: true };
+            throw error;
+          })
       : !this.telegram && this.messenger
         ? () => this.messenger!.send({ userId: 'system', content: summary })
         : null;
