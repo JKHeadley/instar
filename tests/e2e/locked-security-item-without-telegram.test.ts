@@ -52,4 +52,19 @@ describe('locked-screen security item without Telegram (production boot path)', 
       expect(fs.existsSync(path.join(stateDir, 'state', 'local-attention-items.json'))).toBe(true);
     } finally { await server.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test cleanup' }); }
   });
+
+  it('an item a job raises with POST /attention is kept and can be closed', async () => {
+    const { server, dir } = await boot();
+    try {
+      const made = await request(server.getApp()).post('/attention').set(auth)
+        .send({ id: 'evolution-overdue', title: 'Three proposals are overdue', summary: 'Look at them this week.', priority: 'medium', source: 'evolution-overdue-check' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body).toMatchObject({ id: 'evolution-overdue', status: 'OPEN', surface: 'local' });
+
+      const list = await request(server.getApp()).get('/attention').set(auth);
+      expect(list.body.items.map((i: { id: string }) => i.id)).toEqual(['evolution-overdue']);
+      const closed = await request(server.getApp()).patch('/attention/evolution-overdue').set(auth).send({ status: 'resolved' });
+      expect(closed.body.status).toBe('DONE');
+    } finally { await server.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test cleanup' }); }
+  });
 });

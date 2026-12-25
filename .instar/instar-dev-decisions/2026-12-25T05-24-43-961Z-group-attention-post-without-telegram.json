@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T05:24:43.961Z",
+  "slug": "group-attention-post-without-telegram",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77b70e6bca96f879e61e46e0ae793b85b0be99526fdbff462fb11d57ca0a3206",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One route uses a list that three neighbouring routes already use. No new route, file, setting, model call, timer or migration, and one revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-24-14-206Z-group-attention-post-without-telegram-4243e7e5.json",
+      "hash": "f4b461ed955dbedeb37d6dd682a53098e154ff3d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-attention-post-without-telegram.md",
+      "hash": "667a889699645708a6b1b4dfaa7aefd8d4cab2b3",
+      "stagedHash": "667a889699645708a6b1b4dfaa7aefd8d4cab2b3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 166
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 438
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 78
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 93
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 515
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 202
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 92
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 336
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "28223905dc515db84e1fd28a7872ae029dab7848",
+        "stagedBlob": "d68edcbb865c61881df4f614bb8f9714f8dbf0b0"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-attention-post-without-telegram",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:24:14.206Z",
+  "artifactPath": "upgrades/side-effects/group-attention-post-without-telegram.md",
+  "artifactSha256": "b79471d08dd84599617d74d4242fa01ac98c2f7c2d8adeffab39b7ce20249344",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "tests/e2e/locked-security-item-without-telegram.test.ts",
+    "tests/integration/attention-local-without-telegram.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One route uses a list that three neighbouring routes already use. No new route, file, setting, model call, timer or migration, and one revert restores the old behaviour.",
+  "eli16Path": "upgrades/side-effects/attention-post-without-telegram.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-attention-post-without-telegram.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77b70e6bca96f879e61e46e0ae793b85b0be99526fdbff462fb11d57ca0a3206",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:24:14.431Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  }
+}
