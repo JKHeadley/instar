@@ -185,6 +185,29 @@ describe('Feedback Routes', () => {
     });
   });
 
+  describe('GET /feedback/:id', () => {
+    it('answers with one receipt that keeps storage, delivery and fix apart', async () => {
+      const item = feedback.list().find((i) => i.title === 'Need something new in the system')!;
+      const res = await request(app).get(`/feedback/${item.id}`);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ id: item.id, title: item.title, instarVersion: '0.1.9', storage: { state: 'stored-here' }, delivery: { state: 'waiting' }, fix: { state: 'not-confirmed' } });
+      expect(res.body.description).toBeUndefined();
+    });
+
+    it('says a number was not found here instead of guessing', async () => {
+      const res = await request(app).get('/feedback/fb-00000000-000');
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe('report-not-found');
+      expect(res.body.message).toContain('another machine');
+    });
+
+    it('refuses what cannot be a report number', async () => {
+      const res = await request(app).get('/feedback/not%20a%20number');
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('report-number-invalid');
+    });
+  });
+
   describe('POST /feedback/retry', () => {
     it('retries queued feedback through the webhook and persists successful delivery', async () => {
       const webhook = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('fixture offline'));

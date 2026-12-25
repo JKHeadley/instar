@@ -12,7 +12,7 @@
 import {
   buildShipping, buildPace, buildFeedback, developmentHeadline, stoppedLead, foldFromHash, maintainerMode, authorityCard, consumerPromotionSummary, holdWords, verifyWords, rollbackWords,
   readinessAuthorityRequest, triageAuthorityRequest, commitRequest, authorityResultWords, commitResultWords, newDecisionRef, PACE_METRICS, DEV_TOOLS_KEY,
-  borrowedSummary,
+  borrowedSummary, receiptView,
 } from './development-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, askPin, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
@@ -537,8 +537,29 @@ async function enableAutoMerge(s, deps) {
 }
 
 // ── Feedback ─────────────────────────────────────────────────────────────────
+/** Look up one report by its number. In a sheet, so the page's refresh never wipes a half-typed number. */
+function openReceiptLookup() {
+  const input = el('input', { class: 'reason-input', type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: '64', placeholder: 'fb-135e3043-add', 'aria-label': 'Report number' });
+  const go = el('button', { class: 'btn-primary', type: 'submit', text: 'Look up' });
+  const out = el('div', { class: 'receipt-result', role: 'status' });
+  const form = el('form', { class: 'pin-form' }, el('p', { class: 'confirm-text', text: 'Type the number from the receipt.' }), input, go);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const number = input.value.trim();
+    if (go.disabled) return;
+    if (!number) { setKids(out, note('Type a report number first.')); return; }
+    go.disabled = true; setKids(out, note('Looking…'));
+    const v = receiptView(await read(`/feedback/${encodeURIComponent(number)}`));
+    go.disabled = false;
+    setKids(out, v.found ? story(v.lines) : note(v.text));
+  });
+  sheet({ title: 'Look up a report' }, form, out);
+  setTimeout(() => { if (input.isConnected) input.focus(); }, 50);
+}
+
 function feedbackBody(f, deps) {
-  if (f.state === 'off') return [note(f.headline), f.sub ? el('p', { class: 'card-line', text: f.sub }) : null];
+  const lookup = el('div', { class: 'sheet-actions' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Look up a report', 'data-focus-key': 'receipt-lookup', onclick: openReceiptLookup }));
+  if (f.state === 'off') return [note(f.headline), f.sub ? el('p', { class: 'card-line', text: f.sub }) : null, lookup];
   const queue = section({ id: 'queue', title: 'Work queue', rows: f.queueRows, empty: f.states.queue === 'ok' ? 'No feedback items are queued to work on yet.' : f.states.queue === 'off' ? 'Triage is off on this agent.' : `Can’t tell: ${f.failed.includes('queue') ? 'the work queue didn’t answer' : 'no queue'}.`,
     onRow: (r) => sheet({ title: r.main }, story([{ label: 'Rank', text: String(r.record.rank) }, { label: 'Severity', text: String(r.record.severity || 'unrated') }, r.record.summary ? { label: 'Summary', text: String(r.record.summary) } : null, { label: 'State', text: r.sub }].filter(Boolean)),
       r.href ? el('div', { class: 'sheet-actions' }, el('a', { class: 'btn-primary btn-inline', href: r.href, target: '_blank', rel: 'noopener', text: 'Open the fix ↗' })) : null,
@@ -548,6 +569,7 @@ function feedbackBody(f, deps) {
     tiles(f.tiles),
     toneLine(f.progress),
     f.notes.map((n) => note(n)),
+    lookup,
     queue,
     settingsFold(f, deps),
     technicalFold(f),

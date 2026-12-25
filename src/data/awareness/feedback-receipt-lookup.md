@@ -1,0 +1,4 @@
+---
+title: Look up a feedback receipt by its number
+---
+To answer "what happened to report fb-…?", read that one receipt with `curl -H "Authorization: Bearer $AUTH" http://localhost:{{port}}/feedback/fb-135e3043-add` instead of scanning the whole list. The answer keeps three things apart, each with a `state` and a plain `text`: `storage` (in this machine's own list or not), `delivery` (`received`, `sent`, `waiting`, or `off`) and `fix`. `fix` always says `not-confirmed`: received or being worked on is not fixed, so I never tell the person a report is fixed from this answer. A 404 means the number was not found on this machine; the report may have been filed on another machine or be older than the list goes back. The person can look it up too: dashboard, Work, Development, Feedback, "Look up a report".

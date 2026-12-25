@@ -821,6 +821,7 @@ import { PromiseReview, PromiseReviewError, resolvePromiseReviewConfig, type Pro
 import type { SemanticMemory } from '../memory/SemanticMemory.js';
 import type { SessionActivitySentinel } from '../monitoring/SessionActivitySentinel.js';
 import { ProcessIntegrity } from '../core/ProcessIntegrity.js';
+import { buildFeedbackReceipt, normalizeReportNumber, type IntakeReport } from '../core/feedbackReceipt.js';
 import { isPositiveTopicId, markerFor, MAX_RELEASE_NOTE_CHARS, parseAgentStopClaim, type AgentStopOrigin, type ReleaseConditionVerdict } from '../monitoring/agentStopRelease.js';
 import type { StopClassRead } from '../monitoring/GuardLatchStore.js';
 import type { MessageRouter } from '../messaging/MessageRouter.js';
@@ -32577,6 +32578,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     res.json({ feedback: ctx.feedback.list() });
+  });
+
+  // One receipt by its number. Read-only. Local storage, delivery and a fix are answered separately,
+  // and a report that is only in the maintainers' intake on this machine is found there.
+  router.get('/feedback/:id', (req, res) => {
+    const id = normalizeReportNumber(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'report-number-invalid', message: 'That is not a report number. It looks like fb-135e3043-add.' });
+      return;
+    }
+    if (!ctx.feedback && !ctx.feedbackProcessing) {
+      res.status(503).json({ error: 'Feedback not configured' });
+      return;
+    }
+    const local = ctx.feedback?.get(id) ?? null;
+    let intake: IntakeReport | null = null;
+    let intakeRead = true;
+    try {
+      intake = (ctx.feedbackProcessing?.findReport(id) as IntakeReport | null | undefined) ?? null;
+    } catch (err) {
+      intakeRead = false; // @silent-fallback-ok — answered below: "not found" is never claimed over an unread intake
+      console.warn(`[feedback] intake could not be read for a receipt: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: !!(ctx.config.feedback?.enabled && ctx.config.feedback.webhookUrl) });
+    if (receipt) { res.json(receipt); return; }
+    if (!intakeRead) {
+      res.status(503).json({ error: 'intake-unreadable', message: 'It is not in this machine’s list, and the received reports could not be read. Try again in a moment.' });
+      return;
+    }
+    res.status(404).json({ error: 'report-not-found', message: 'No report with this number was found on this machine. It may have been filed on another machine, or be older than the list goes back.' });
   });
 
   router.post('/feedback/retry', async (_req, res) => {

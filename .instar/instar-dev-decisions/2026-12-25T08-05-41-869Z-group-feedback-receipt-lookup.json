@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-25T08:05:41.869Z",
+  "slug": "group-feedback-receipt-lookup",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 158,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/console/development.js",
+      "src/core/feedbackReceipt.ts",
+      "src/data/awareness/feedback-receipt-lookup.md",
+      "src/feedback-factory/processing/FeedbackProcessingService.ts",
+      "src/feedback-factory/store/JsonlFeedbackStore.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 156,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "82b54b09f0c8a564724caaaff8eda3613827b702382a476a45b75bca6bb069c8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one route, one small module, one read of the received reports, two dashboard files, one awareness entry and four test files"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read-only route and one button over reports the same person can already read; no stored format, timer or message, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T08-05-16-144Z-group-feedback-receipt-lookup-2e9eec3b.json",
+      "hash": "284ce260209dfe7f13b60808023357a82cc60ffa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-feedback-receipt-lookup.md",
+      "hash": "1a97a9c70a5dfe7a5eb3ce6559e22189339afffe",
+      "stagedHash": "1a97a9c70a5dfe7a5eb3ce6559e22189339afffe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 209
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1594
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1257
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "ff39c3ae880766a4801fb354e4d41b740cd96024",
+        "stagedBlob": "b45d148144e644822d2ef6770e2c9b839fa9de4c"
+      },
+      {
+        "path": "dashboard/console/development.js",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "01e460c16e78276a30033de60c3f70dbfdf04f72",
+        "stagedBlob": "b349a7e7ebb10d77a24b9e08bf1b01fa51a92633"
+      },
+      {
+        "path": "src/core/feedbackReceipt.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d671bb7cce4d699271befd52f6ed717f0740bd46"
+      },
+      {
+        "path": "src/data/awareness/feedback-receipt-lookup.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f07b2b523327f7bbb1e8c9c200bffc1a1b9c8c59"
+      },
+      {
+        "path": "src/feedback-factory/processing/FeedbackProcessingService.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "48cfb644f0d456a9b9564c73156ffe6b4876f939",
+        "stagedBlob": "2e64cc924d115acd589e830cbf1cdb7038ab2609"
+      },
+      {
+        "path": "src/feedback-factory/store/JsonlFeedbackStore.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "d0f7217ba4ea3c25faeeaee240069d908c4cd58a",
+        "stagedBlob": "97ebad792e7f492b21655a8995c803eccb02eb8f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "7dc09faf68e10744810507ee217d9a5fbb64251e",
+        "stagedBlob": "0029143bda1e413bf20300e5ce2d158453d93fb5"
+      }
+    ]
+  }
+}
