@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-25T11:19:55.791Z",
+  "slug": "group-feedback-fixed-in-version",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 107,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/feedbackReceipt.ts",
+      "src/core/reportFixes.ts",
+      "src/data/awareness/feedback-receipt-lookup.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 97,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67f85cdffbf1fee8695ec5a4c1940ac0843ba420a84db17fb88a2f714cb1871b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one read of the release notes inside the installed package per lookup; no timer, retry or message is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One small read-only module and one more value in an existing answer; no stored format, timer or message, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T11-19-33-349Z-group-feedback-fixed-in-version-7a88e2ca.json",
+      "hash": "ce2adab62ef106b54431ed1afdb01072c8310c36",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-feedback-fixed-in-version.md",
+      "hash": "e093f935669245560e45a5f151b828cf1beeec30",
+      "stagedHash": "e093f935669245560e45a5f151b828cf1beeec30"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1309
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1269
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/feedbackReceipt.ts",
+        "added": 19,
+        "deleted": 7,
+        "baseBlob": "d671bb7cce4d699271befd52f6ed717f0740bd46",
+        "stagedBlob": "2483f9bd89bc79573927271337654b90459fce5a"
+      },
+      {
+        "path": "src/core/reportFixes.ts",
+        "added": 64,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d8f7143d9577b5d0b4ef0b72f3d5e7e763f6045b"
+      },
+      {
+        "path": "src/data/awareness/feedback-receipt-lookup.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f07b2b523327f7bbb1e8c9c200bffc1a1b9c8c59",
+        "stagedBlob": "47e2419b53844461792a2e716f3517c8ac301ca3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "5906c620940afff83715dbfce9938b588f61da65",
+        "stagedBlob": "587ce8c5e8e99f4e10427a9ee777d09b381a0e6a"
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-feedback-fixed-in-version",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T11:19:33.349Z",
+  "artifactPath": "upgrades/side-effects/group-feedback-fixed-in-version.md",
+  "artifactSha256": "4b822b57ad1417b4706b164d2cc1f5dbefb5e65cbe6b36a25135a0a900a8afe7",
+  "coveredFiles": [
+    "src/core/feedbackReceipt.ts",
+    "src/core/reportFixes.ts",
+    "src/data/awareness/feedback-receipt-lookup.md",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-receipt-lookup-alive.test.ts",
+    "tests/unit/feedback-receipt.test.ts",
+    "tests/unit/report-fixes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small read-only module and one more value in an existing answer; no stored format, timer or message, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/feedback-fixed-in-version.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-feedback-fixed-in-version.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67f85cdffbf1fee8695ec5a4c1940ac0843ba420a84db17fb88a2f714cb1871b",
+    "excludedPaths": [],
+    "withheldPathCount": 4,
+    "checkedAt": "2026-12-25T11:19:33.835Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one read of the release notes inside the installed package per lookup; no timer, retry or message is added"
+  }
+}
