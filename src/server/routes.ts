@@ -596,6 +596,7 @@ import { randomUUID as cryptoRandomUUID } from 'node:crypto';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
+import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { TopicCreationProvenanceStore, checkCitation, parseOnBehalfOf, crossTopicEligible, safeConversationName, CROSS_TOPIC_FIELDS, type CitationDeps } from '../core/topicCreationProvenance.js';
@@ -9363,9 +9364,35 @@ export function createRoutes(ctx: RouteContext): Router {
   router.get('/git/status', async (_req, res) => {
     try {
       const { GitStateManager } = await import('../core/GitStateManager.js');
-      const gitConfig = (ctx.config as any).git || {};
+      const gitConfig = (ctx.config as any).git || (ctx.config as any).gitBackup || {};
       const manager = new GitStateManager(ctx.config.stateDir, gitConfig);
-      res.json(manager.status());
+      const status = manager.status();
+      const backup = (ctx.config as any).gitBackup;
+      const projectRepo = fs.existsSync(path.join(ctx.config.projectDir, '.git'));
+      if (backup?.enabled) {
+        const repositoryDir = status.initialized
+          ? ctx.config.stateDir
+          : projectRepo ? ctx.config.projectDir : null;
+        if (!repositoryDir) {
+          status.backupWarning = 'switched on, but no copy goes out: git tracking is not initialized';
+        } else if (!status.initialized && isInstarSourceTree(repositoryDir)) {
+          status.backupWarning = "the built-in backup does not run here: this agent's folder is a source checkout";
+        } else if (!status.initialized || status.remote === undefined) {
+          try {
+            const remotes = SafeGitExecutor.readSync(['remote'], {
+              cwd: repositoryDir,
+              operation: 'src/server/routes.ts:git-backup-remote-status',
+              timeout: 4000,
+            }).trim();
+            if (!remotes) {
+              status.backupWarning = 'switched on, but no copy goes out: no remote repository is connected';
+            }
+          } catch {
+            // @silent-fallback-ok: a failed local git read says nothing about backup connectivity.
+          }
+        }
+      }
+      res.json(status);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Failed to get git status' });
     }

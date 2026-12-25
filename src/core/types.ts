@@ -9191,6 +9191,8 @@ export interface GitStatus {
   behind: number;
   /** Remote URL if configured */
   remote?: string;
+  /** Warning when backup is enabled but no repository exists anywhere. */
+  backupWarning?: string;
 }
 
 // ── Memory Search ──────────────────────────────────────────────

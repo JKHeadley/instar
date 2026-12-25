@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-backup-status-says-what-is-missing",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T02:01:09.487Z",
+  "artifactPath": "upgrades/side-effects/group-backup-status-says-what-is-missing.md",
+  "artifactSha256": "a2e2761bbebfd9307b47b5d57d659f44f466c0719ea8080635a38ec0f739bf51",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/server/routes.ts",
+    "tests/integration/git-status-route.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional sentence in an existing status answer, from one short local read; nothing is pushed or stored, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/backup-status-says-what-is-missing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-backup-status-says-what-is-missing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f4a9625c5bab4eebfeed229c156f77a6734d92144e10581ddfd7c9eb4adaa4c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T02:01:09.706Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A status answer gets one more field; no loop, timer or retry is added."
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T02:01:39.859Z",
+  "slug": "group-backup-status-says-what-is-missing",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f4a9625c5bab4eebfeed229c156f77a6734d92144e10581ddfd7c9eb4adaa4c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A status answer gets one more field; no loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional sentence in an existing status answer, from one short local read; nothing is pushed or stored, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T02-01-09-487Z-group-backup-status-says-what-is-missing-2ce1e73d.json",
+      "hash": "e517b8884d2a3887b7aa8f44adc9cabdb2635c3e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-backup-status-says-what-is-missing.md",
+      "hash": "8825abba151c28b8ff090ae75dc1f76cea26084e",
+      "stagedHash": "8825abba151c28b8ff090ae75dc1f76cea26084e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 117
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 320
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "52d1de0115807d7e51a7bf1944715125e02e42b3",
+        "stagedBlob": "bfe4ed53b149020ac59bc63a4397b8aa57b882ba"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "28223905dc515db84e1fd28a7872ae029dab7848",
+        "stagedBlob": "beb79cf33b7b2f8f2e8bbc11df57ac49dc9f427c"
+      }
+    ]
+  }
+}
