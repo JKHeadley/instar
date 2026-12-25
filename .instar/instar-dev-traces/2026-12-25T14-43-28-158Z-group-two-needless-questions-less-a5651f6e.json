@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-two-needless-questions-less",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T14:43:28.158Z",
+  "artifactPath": "upgrades/side-effects/group-two-needless-questions-less.md",
+  "artifactSha256": "9854b6cc021ca9ecfd7c13ab228ca21259522bbbd825c1ebe249add2ab1cd951",
+  "coveredFiles": [
+    "src/core/AgentWorktreeDetector.ts",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/AgentWorktreeDetector-attention-wireup.test.ts",
+    "tests/unit/AgentWorktreeDetector.test.ts",
+    "tests/unit/convergence-check-url-resolves.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two existing checks use the right name; no authority, timer or route is added, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/two-needless-questions-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-needless-questions-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d428861f38666921132a45bc0fd9342eb6679cebfd6aab7c4d0030404a8fab48",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T14:43:28.470Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

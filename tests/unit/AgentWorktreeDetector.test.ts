@@ -111,7 +111,7 @@ describe('runDetection', () => {
     expect(result.emitted).toBe(1);
     expect(result.misplacedCount).toBe(1);
     expect(emitted).toHaveLength(1);
-    expect(emitted[0].id).toMatch(/^worktree-misplaced-summary:[a-f0-9]{16}$/);
+    expect(emitted[0].id).toBe('worktree-misplaced-summary');
     expect(emitted[0].category).toBe('worktree-misplaced');
     // Stable feature-scoped source key — NOT the worktree's own path (a
     // per-item unique source dodges the flood guard's per-source budget).
@@ -170,7 +170,7 @@ describe('runDetection', () => {
     expect(emitted[0].description).toContain('… and 5 more');
   });
 
-  it('same misplaced SET produces the same item id across runs (dedupe); a changed set produces a new id', async () => {
+  it('same misplaced set keeps the same item id and text; a changed set refreshes that item', async () => {
     const wt1 = path.join(fix.tmpRoot, 'set-wt-1');
     git(['worktree', 'add', '-b', 'set-1', wt1], fix.bareRepo);
 
@@ -182,16 +182,22 @@ describe('runDetection', () => {
         safeRoots: [],
         emitAttention: (item) => { emitted.push(item); },
       });
-      return emitted[0]?.id;
+      return emitted[0];
     };
 
-    const idA = await run();
-    const idB = await run();
-    expect(idA).toBe(idB); // AttentionQueue id-collision dedupe holds across boots
+    const itemA = await run();
+    const itemB = await run();
+    expect(itemB?.id).toBe(itemA?.id);
+    expect(itemB?.title).toBe(itemA?.title);
+    expect(itemB?.description).toBe(itemA?.description);
 
     git(['worktree', 'add', '-b', 'set-2', path.join(fix.tmpRoot, 'set-wt-2')], fix.bareRepo);
-    const idC = await run();
-    expect(idC).not.toBe(idA); // a different set is a different (single) item
+    const itemC = await run();
+    expect(itemC?.id).toBe(itemA?.id);
+    expect(itemC?.title).not.toBe(itemA?.title);
+    expect(itemC?.description).not.toBe(itemA?.description);
+    expect(itemC?.title).toContain('2 worktree(s)');
+    expect(itemC?.description).toContain('set-wt-2');
   });
 
   it('does NOT emit when the worktree is under a safe root', async () => {
@@ -246,6 +252,20 @@ describe('runDetection', () => {
     // File should have exactly one line.
     const lines = fs.readFileSync(fix.fallbackPath, 'utf-8').split('\n').filter(Boolean);
     expect(lines.length).toBe(1);
+  });
+
+  it('JSONL fallback writes a changed misplaced set within the 24h window', async () => {
+    const first = path.join(fix.tmpRoot, 'changed-set-1');
+    git(['worktree', 'add', '-b', 'changed-set-1', first], fix.bareRepo);
+    const opts: DetectorOptions = { instarRepo: fix.bareRepo, stateDir: fix.stateDir, safeRoots: [], fallbackPath: fix.fallbackPath };
+    await runDetection(opts);
+    const second = path.join(fix.tmpRoot, 'changed-set-2');
+    git(['worktree', 'add', '-b', 'changed-set-2', second], fix.bareRepo);
+    const result = await runDetection(opts);
+    expect(result.emitted).toBe(1);
+    const lines = fs.readFileSync(fix.fallbackPath, 'utf-8').split('\n').filter(Boolean);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[1]).description).toContain(fs.realpathSync(second));
   });
 
   it('refuses to write to a fallback file that is a pre-planted symlink', async () => {
