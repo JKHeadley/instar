@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-25T06:31:16.165Z",
+  "slug": "group-login-asked-only-when-missing",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/MissingLoginSessionDetector.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "aee3fadc0df7292579af84411dcdba437a9b4c059f662733a6613417e3c9636c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; two existing rounds leave out questions whose answers nobody uses"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two existing watchers look at the list of accounts before they ask the sessions; with a missing login both work as before, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T06-30-47-827Z-group-login-asked-only-when-missing-ab82f5b1.json",
+      "hash": "82bfd4d949ec868b117881dc0764ff1778961ea6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-login-asked-only-when-missing.md",
+      "hash": "50ba2c5df9e2f2ab51f080173afffb6b4a4a1b96",
+      "stagedHash": "50ba2c5df9e2f2ab51f080173afffb6b4a4a1b96"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 7,
+        "baseBlob": "a1cfbf9ce4b2f06bcd9a664deea1205e106e1822",
+        "stagedBlob": "a63f0e6921a5948d98e67b7e5dc95816f644248e"
+      },
+      {
+        "path": "src/monitoring/MissingLoginSessionDetector.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "bfcf48063cb0baced14ab719b12213ad46d35ccf",
+        "stagedBlob": "8beab2cf3d1a95b56fe0cb17a77454f9d0684907"
+      }
+    ]
+  }
+}

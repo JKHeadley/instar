@@ -180,7 +180,9 @@ export class MissingLoginSessionDetector {
 
     try {
       const missing = this.deps.getMissingLoginAccounts();
-      const sessions = this.deps.getLiveSessions();
+      // The reader asks tmux once per session: without a missing login the answers cannot matter.
+      const asked = missing.length > 0;
+      const sessions = asked ? this.deps.getLiveSessions() : [];
 
       const stranded = computeStranded(missing, sessions);
       this.lastStranded = stranded;
@@ -195,14 +197,14 @@ export class MissingLoginSessionDetector {
         featureEvidence.record('monitoring.missingLoginSession', {
           kind: stranded.length > 0 ? 'fired' : 'held',
           reason: stranded.length > 0 ? (dryRun ? 'would-raise' : 'raised') : missing.length > 0 ? 'missing-login-no-live-session' : 'no-missing-login',
-          context: { missingAccounts: missing.length, liveSessions: sessions.length, strandedAccounts: stranded.length, strandedSessions, dryRun },
+          context: { missingAccounts: missing.length, liveSessions: asked ? sessions.length : null, strandedAccounts: stranded.length, strandedSessions, dryRun },
         });
       }
 
       if (stranded.length === 0) {
         this.audit('no-gap', {
           missingLoginAccounts: missing.length,
-          liveSessions: sessions.length,
+          liveSessions: asked ? sessions.length : null,
         });
         return { ran: true, gapDetected: false, stranded: [], raised: false };
       }

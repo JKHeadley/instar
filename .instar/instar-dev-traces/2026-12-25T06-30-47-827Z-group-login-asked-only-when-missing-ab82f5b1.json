@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-login-asked-only-when-missing",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:30:47.827Z",
+  "artifactPath": "upgrades/side-effects/group-login-asked-only-when-missing.md",
+  "artifactSha256": "a8d33123f0b20f411ddbe74c1fd6f43963e275c035aeb2e603a254266dab0229",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/MissingLoginSessionDetector.ts",
+    "tests/unit/MissingLoginSessionDetector.test.ts",
+    "tests/unit/proactive-swap-production-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two existing watchers look at the list of accounts before they ask the sessions; with a missing login both work as before, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/login-asked-only-when-missing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-login-asked-only-when-missing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "aee3fadc0df7292579af84411dcdba437a9b4c059f662733a6613417e3c9636c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:30:48.123Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; two existing rounds leave out questions whose answers nobody uses"
+  }
+}
