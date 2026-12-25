@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-opening-read-boundary-on-a-made-clock",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:48:29.206Z",
+  "artifactPath": "upgrades/side-effects/group-opening-read-boundary-on-a-made-clock.md",
+  "artifactSha256": "b60dfc87c049ef03574f40cb26bedf014d60607e54395ae1865097a998aa9818",
+  "coveredFiles": [
+    "tests/integration/safe-merge-opening-read-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One case in one test file; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/opening-read-boundary-on-a-made-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-opening-read-boundary-on-a-made-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8cb404c4493fe818ca8301c5e6913125a26ef58e109b9ee66058afbbac1c5ba0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:48:29.308Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
