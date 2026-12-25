@@ -8,6 +8,7 @@ import fs, { lstatSync as esmLstatSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import cpModule from 'node:child_process';
+import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SyncCallRecorder, commandBasename, callerFrom, installSyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
 
@@ -201,6 +202,28 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     expect(sum.top).toHaveLength(2);
     expect(sum.top![0]).toMatchObject({ fn: 'lstatSync', calls: 3, ms: 60 });
     expect(sum.top![0].at).toMatch(/^manyQuestions SyncCallRecorder\.test\.ts:\d+$/);
+    rec.uninstall();
+  });
+
+  it('names who asked, when many places call through one helper around withSyncOp', () => {
+    const out: string[] = [];
+    let now = 1000;
+    const cp = { execFileSync: () => 'screen' } as Record<string, () => string>;
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', now: () => now, clock: clockSteps([5, 5, 5, 5]), write: (l) => out.push(l) }).install(cp, {});
+    function readScreen() { return withSyncOp(() => cp.execFileSync()); }
+    function busyWatcher() { readScreen(); }
+    function quietWatcher() { readScreen(); }
+    for (let i = 0; i < 2; i++) busyWatcher();
+    quietWatcher();
+    now += 5 * 60_000;
+    cp.execFileSync();
+    const top = (JSON.parse(out[0]) as SyncCallRecord).top!;
+    const line = (fn: string) => `${fn} SyncCallRecorder.test.ts:N`;
+    expect(top.map((c) => `${c.calls} ${c.at.replace(/:\d+/g, ':N')}`).slice(0, 2)).toEqual([
+      `2 ${line('readScreen')} for ${line('busyWatcher')}`,
+      `1 ${line('readScreen')} for ${line('quietWatcher')}`,
+    ]);
+    expect(top).toHaveLength(3);
     rec.uninstall();
   });
 
