@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-automatic-fault-report-once-a-day-across-restarts",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:22:58.782Z",
+  "artifactPath": "upgrades/side-effects/group-automatic-fault-report-once-a-day-across-restarts.md",
+  "artifactSha256": "1f35646a25cab9d738834bab767acdec1d13e9648755ba0e61337fc41fbc587a",
+  "coveredFiles": [
+    "src/core/FeedbackManager.ts",
+    "tests/unit/feedback-auto-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One file, one look into a list that is already there; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/automatic-fault-report-once-a-day-across-restarts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-automatic-fault-report-once-a-day-across-restarts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "753aa8edb869c5bf941553fb11e2906133a58e02b255209baca47f8e9e87768c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:22:58.993Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
