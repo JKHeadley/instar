@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-feedback-receipt-lookup",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:05:16.144Z",
+  "artifactPath": "upgrades/side-effects/group-feedback-receipt-lookup.md",
+  "artifactSha256": "7d3a47c1927b5dfa5f2bc278222bfa171aa568e70159ae71b6e4737cabdd7100",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "dashboard/console/development.js",
+    "src/core/feedbackReceipt.ts",
+    "src/data/awareness/feedback-receipt-lookup.md",
+    "src/feedback-factory/processing/FeedbackProcessingService.ts",
+    "src/feedback-factory/store/JsonlFeedbackStore.ts",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-receipt-lookup-alive.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/feedback-receipt.test.ts",
+    "tests/unit/feedback-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read-only route and one button over reports the same person can already read; no stored format, timer or message, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/feedback-receipt-lookup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-feedback-receipt-lookup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "82b54b09f0c8a564724caaaff8eda3613827b702382a476a45b75bca6bb069c8",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T08:05:16.756Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one route, one small module, one read of the received reports, two dashboard files, one awareness entry and four test files"
+  }
+}

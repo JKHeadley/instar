@@ -11,7 +11,7 @@ import {
   maintainerMode, sourceState, buildShipping, watcherLine, releaseLine, holdWords, verifyWords, rollbackWords,
   buildPace, paceFailure, pacificDay, buildFeedback, operatorTodos, fixesWithoutLink, authorityCard, authorityStatusLine, progressLine, queueRow,
   readinessAuthorityRequest, triageAuthorityRequest, commitRequest, authorityResultWords, commitResultWords, developmentHeadline, stoppedLead, foldFromHash,
-  WATCHER_CADENCE_MS, STALL_TICKS, DEV_TOOLS_KEY, borrowedSummary, borrowedLaneWords,
+  WATCHER_CADENCE_MS, STALL_TICKS, DEV_TOOLS_KEY, borrowedSummary, borrowedLaneWords, receiptView,
 } from '../../dashboard/console/development-model.js';
 import { NATIVE_PAGES, tabHref, GROUPS, MERGED } from '../../dashboard/console/nav-model.js';
 
@@ -553,6 +553,48 @@ describe('development page in a DOM', () => {
   const settle = async () => { await vi.advanceTimersByTimeAsync(500); };
   const expanded = (doc: Document, id: string) => doc.querySelector(`#sec-${id} .list-head`)!.getAttribute('aria-expanded');
   const stoppedGate = { gate: { rollback: ['L1', 'L2'], emergencyPause: [], poolArmed: true, mergeAllowed: false } };
+
+  const receipt = {
+    id: 'fb-135e3043-add', title: 'The lead does not stay', instarVersion: '1.3.1944', submittedAt: '2026-11-21T18:00:00Z',
+    storage: { state: 'not-in-list', text: 'Not in this machine’s list.' }, delivery: { state: 'received', text: 'Received by the maintainers.' },
+    fix: { state: 'not-confirmed', text: 'No fix is confirmed for this report.' },
+  };
+  const lookUp = async (doc: Document, number: string) => {
+    [...doc.querySelectorAll('button')].find((b) => b.textContent === 'Look up a report')!.click();
+    (doc.querySelector('.sheet input') as HTMLInputElement).value = number;
+    doc.querySelector('.sheet form')!.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    return doc.querySelector('.receipt-result')!;
+  };
+
+  it('looks up one report by its number and keeps storage, delivery and fix apart', async () => {
+    const { doc, posted } = await bootPage('#/work/development?s=feedback', { '/feedback/fb-135e3043-add': { body: receipt } });
+    const out = await lookUp(doc, ' fb-135e3043-add ');
+    const pairs = [...out.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+    expect(pairs[0]).toEqual(['About', 'The lead does not stay']);
+    expect(pairs).toContainEqual(['Report', 'fb-135e3043-add']);
+    expect(pairs).toContainEqual(['Version', 'Instar 1.3.1944']);
+    expect(pairs).toContainEqual(['On this machine', 'Not in this machine’s list.']);
+    expect(pairs).toContainEqual(['Delivery', 'Received by the maintainers.']);
+    expect(pairs).toContainEqual(['Fix', 'No fix is confirmed for this report.']);
+    expect(posted).toHaveLength(0);
+  });
+
+  it('says why there is no receipt, and offers the lookup where the feedback factory is off', async () => {
+    const off = { status: 503, body: { error: 'off' } };
+    const { doc } = await bootPage('#/work/development?s=feedback', {
+      '/feedback-factory/readiness-authorities/proposal': off, '/feedback-factory/triage/summary': off, '/feedback-factory/triage/authority/proposal': off,
+      '/feedback-factory/execute/status': off, '/feedback-factory/triage/queue': off, '/feedback-factory/drain/status': off, '/feedback-factory/consumer/promotion/proposal': off,
+      '/feedback/fb-00000000-000': { status: 404, body: { error: 'report-not-found', message: 'No report with this number was found on this machine.' } },
+    });
+    const out = await lookUp(doc, 'fb-00000000-000');
+    expect(out.textContent).toBe('No report with this number was found on this machine.');
+  });
+
+  it('never turns an unreadable answer into a receipt', () => {
+    expect(receiptView({ ok: true, status: 200, data: { id: 'fb-1' } })).toEqual({ found: false, text: 'Can’t tell: the answer was not readable.' });
+    expect(receiptView({ ok: false, status: 0, data: null, reason: 'the server could not be reached' }).text).toBe('Can’t tell: the server could not be reached.');
+  });
 
   it.each(['lead', 'more'])('reviews every item and sends one PIN-bound exact promotion from %s', async (placement) => {
     const isLead = placement === 'lead';

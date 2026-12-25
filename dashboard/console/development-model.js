@@ -505,6 +505,27 @@ export function operatorTodos({ readiness, triageProposal, execute, queue, consu
   return todos;
 }
 
+/**
+ * One looked-up report (GET /feedback/:id) as the lines of its receipt, or the sentence that says why
+ * there is none. Storage, delivery and a fix stay three separate lines; the words are the server's.
+ */
+export function receiptView(res) {
+  const d = res && res.data;
+  if (!res || !res.ok || !d || !d.id || !d.storage || !d.delivery || !d.fix) {
+    return { found: false, text: d && typeof d.message === 'string' ? d.message : `Can’t tell: ${res && res.reason ? res.reason : 'the answer was not readable'}.` };
+  }
+  const at = d.submittedAt ? new Date(d.submittedAt) : null;
+  return { found: true, lines: [
+    { label: 'About', text: String(d.title) },
+    { label: 'Report', text: String(d.id) },
+    { label: 'Version', text: d.instarVersion ? `Instar ${d.instarVersion}` : 'Not known' },
+    at && !Number.isNaN(at.getTime()) ? { label: 'Filed', text: at.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) } : null,
+    { label: 'On this machine', text: String(d.storage.text) },
+    { label: 'Delivery', text: String(d.delivery.text) },
+    { label: 'Fix', text: String(d.fix.text) },
+  ].filter(Boolean) };
+}
+
 /** The sorting progress line from /feedback-factory/drain/status (stall is a separate state from paused). */
 export function progressLine(drain, readiness, now = Date.now()) {
   const ds = sourceState(drain);

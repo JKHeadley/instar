@@ -271,6 +271,12 @@ export class JsonlFeedbackStore implements FeedbackStore {
     this.counts.captured++;
   }
 
+  /** Read-only: one report by its number, as a copy. */
+  findFeedback(feedbackId: string): FeedbackItem | null {
+    const f = this.feedback.get(feedbackId);
+    return f ? { ...f } : null;
+  }
+
   /** Read-only: every clustered report grouped by its cluster id (oldest first). */
   feedbackByCluster(): Map<string, FeedbackItem[]> {
     const grouped = new Map<string, FeedbackItem[]>();

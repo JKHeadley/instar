@@ -74,6 +74,17 @@ export class FeedbackProcessingService {
     return this.store.feedbackByCluster();
   }
 
+  /**
+   * Read-only: one received report by its number, for its receipt. One read takes at most 500 new
+   * rows; while rows are left, a missing number is unknown, not absent, so this throws.
+   */
+  findReport(feedbackId: string): FeedbackItem | null {
+    const { lagBytes } = this.store.syncExternalAppends(500);
+    const found = this.store.findFeedback(feedbackId);
+    if (!found && lagBytes > 0) throw new Error('received reports are not read to the end yet');
+    return found;
+  }
+
   hasActiveCluster(clusterId: string): boolean {
     this.store.syncExternalAppends(500);
     const cluster = this.store.getCluster(clusterId);
