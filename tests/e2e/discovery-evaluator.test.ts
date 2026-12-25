@@ -781,7 +781,6 @@ describe('E2E: Discovery Evaluator', () => {
         telemetryHeartbeat: null,
         pasteManager: null,
         wsManager: null,
-        soulManager: null,
         featureRegistry: registry,
         discoveryEvaluator: apiEvaluator,
         startTime: new Date(),

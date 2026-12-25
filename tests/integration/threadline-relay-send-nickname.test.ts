@@ -154,7 +154,6 @@ describe('/threadline/relay-send nickname authority (regression)', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager: null,
       discoveryEvaluator: null,
       startTime: new Date(),
     } as any);

@@ -139,7 +139,6 @@ describe('E2E: Feature Registry Lifecycle', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager: null,
       featureRegistry: registry,
       discoveryEvaluator: null,
       startTime: new Date(),

@@ -77,7 +77,7 @@ describe('Integration: feature switch applies its setting', () => {
       autonomousEvolution: null, whatsapp: null, messageBridge: null, hookEventReceiver: null, worktreeMonitor: null,
       subagentTracker: null, instructionsVerifier: null, threadlineRouter: null, handshakeManager: null,
       threadlineRelayClient: null, listenerManager: null, responseReviewGate: null, telemetryHeartbeat: null, pasteManager: null,
-      wsManager: null, soulManager: null, featureRegistry: registry, discoveryEvaluator: null, startTime: new Date(),
+      wsManager: null, featureRegistry: registry, discoveryEvaluator: null, startTime: new Date(),
       verifyDashboardOperatorSession: (t) => t === GOOD_PROOF,
     } as any);
     app.use(router);

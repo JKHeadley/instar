@@ -195,7 +195,6 @@ describe('/threadline/relay-send caller-supplied priority', () => {
       telemetryHeartbeat: null,
       pasteManager: null,
       wsManager: null,
-      soulManager: null,
       discoveryEvaluator: null,
       startTime: new Date(),
     } as any);
