@@ -114,7 +114,7 @@ export interface EncryptedSecretPayload {
 // ── Master Key Management ────────────────────────────────────────────
 
 /**
- * On macOS a keychain read launches a child process and blocks the thread for
+ * On macOS and Linux a keychain read launches a child process and blocks the thread for
  * tens of milliseconds, and every secret read asks for two accounts. A long
  * operation reading secrets in a loop can block the agent for a minute. A found key
  * and a genuine "not found" are remembered briefly in this process. A failure is
@@ -134,7 +134,7 @@ export function readKeychainMemoized(service: string, account: string, read: () 
   if (value || keychainReadSaidNotFound) keychainReads.set(key, { value: value ? Buffer.from(value) : null, at: now });
   return value;
 }
-/** Test seam: what the macOS read does when `security` says the item is absent. */
+/** Test seam: what a read does when the keychain program says the item is absent. */
 export function noteKeychainNotFound(): void { keychainReadSaidNotFound = true; }
 /** Before anything that may write a key, and after any keychain write. */
 export function forgetKeychainReads(): void { for (const entry of keychainReads.values()) entry.value?.fill(0); keychainReads.clear(); }
@@ -290,8 +290,11 @@ export class MasterKeyManager {
           'account', account,
         ], { encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
         return Buffer.from(result, 'base64');
-      } catch {
+      } catch (error) {
         // @silent-fallback-ok — linux keychain read
+        // `secret-tool lookup` ends with 1 for a missing item and for a failure; only a failure says why on stderr.
+        const { status, stderr } = error as { status?: unknown; stderr?: unknown };
+        if (status === 1 && stderr === '') noteKeychainNotFound();
         return null;
       }
     }
