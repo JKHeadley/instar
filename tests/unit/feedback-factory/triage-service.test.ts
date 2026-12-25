@@ -34,11 +34,11 @@ describe('verified primary account admission', () => {
         expect(mode).toBe('on');
         return { state: 'eligible', account: { ...selected, usedPercent: chosen } };
       }, revalidate: () => true } });
-    h.quota.value = 93;
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 1, pauseThreshold: 75 });
+    h.quota.value = 97;
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 1, pauseThreshold: 95 });
     h.quota.value = 10;
     chosen = 70;
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 70, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 70, pauseThreshold: 95 });
   });
 
   it('a restart that moved the live owner epoch past the saved one does not stop sorting', async () => {
@@ -89,9 +89,9 @@ describe('verified primary account admission', () => {
     h = await createHarness({ config: { accountSelectionMode: 'on' },
       primaryAccountAdmission: { select: async () => ({ state: 'eligible', account: selected }),
         revalidate: () => valid } });
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: null, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: null, pauseThreshold: 95 });
     valid = true;
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 10, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 10, pauseThreshold: 95 });
   });
 
   it('rechecks the pace margin inside the accepted tick before spending a model call', async () => {
@@ -100,7 +100,7 @@ describe('verified primary account admission', () => {
       primaryAccountAdmission: { select: async () => ({ state: 'eligible', account: { ...selected, usedPercent: chosen } }),
         revalidate: () => true } });
     await h.addItem('pace-margin');
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 20, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 20, pauseThreshold: 95 });
     chosen = 70;
     expect(await h.service.tick(65)).toMatchObject({ reason: 'quota-margin-lost', calls: 0, decided: 0 });
     expect(h.calls).toHaveLength(0);
@@ -441,10 +441,10 @@ describe('operator changes win', () => {
 });
 
 describe('spend and pauses', () => {
-  it('pauses while the serving account is at ≥75% or unreadable', async () => {
+  it('pauses while the serving account is at ≥95% or unreadable', async () => {
     h = await createHarness();
     await h.addItem('a');
-    h.quota.value = 80;
+    h.quota.value = 95;
     expect((await h.service.tick()).reason).toBe('quota-pause');
     h.quota.value = null;
     h.now.value += 31_000;
@@ -470,15 +470,15 @@ describe('spend and pauses', () => {
     // The pause ends, then a new one starts: a new episode gets its own id.
     h.quota.value = 10; h.now.value += 31_000; await h.service.tick();
     await h.addItem('b');
-    h.quota.value = 90; h.now.value += 31_000; await h.service.tick();
+    h.quota.value = 96; h.now.value += 31_000; await h.service.tick();
     h.now.value += 7 * 3_600_000; await h.service.tick();
     const ids = new Set(h.attention.filter((a) => a.sourceContext === 'feedback-triage:quota-paused').map((a) => a.id));
     expect(ids.size).toBe(2);
-    expect(h.attention.at(-1)!.summary).toContain('90%');
+    expect(h.attention.at(-1)!.summary).toContain('96%');
   });
   it('a long quota pause with nothing waiting raises nothing', async () => {
     h = await createHarness();
-    h.quota.value = 90;
+    h.quota.value = 96;
     await h.service.tick();
     h.now.value += 7 * 3_600_000;
     await h.service.tick();
@@ -788,7 +788,7 @@ describe('review fixes: deadlines, generations, quota order, sampling, action-li
     for (let i = 0; i < 3; i++) { await h.service.tick(); h.now.value += 31_000; }
     expect(h.service.summary().authority).toBe('self-healing');
     const calls = h.calls.length;
-    h.quota.value = 80;
+    h.quota.value = 95;
     h.now.value += SELF_HEAL_LADDER_MS[0];
     const result = await h.service.tick();
     expect(result.reason).toBe('quota-pause');

@@ -2,7 +2,7 @@
  * Which subscription account serves a feedback readiness call.
  *
  * Readiness reuses the triage account selector and its fresh, local verification (an active
- * codex-cli pool account, subscription-only credentials, a live quota read below 75%, the same
+ * codex-cli pool account, subscription-only credentials, a live quota read below 95%, the same
  * credential identity before and after the read). It never widens the readiness authority: the
  * operator-rooted record, provider, model family, batch and spend bounds stay exactly as they are.
  *

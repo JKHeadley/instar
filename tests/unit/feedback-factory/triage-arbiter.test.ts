@@ -216,12 +216,14 @@ describe('transactional triage call reservations', () => {
 
   it('refuses a stale or exhausted account reading before it debits a call', () => {
     const { approved, accountEvidence } = setup();
-    for (const unsafe of [{ ...accountEvidence, usedPercent: 75 },
+    for (const unsafe of [{ ...accountEvidence, usedPercent: 95 },
       { ...accountEvidence, acquiredAt: accountEvidence.acquiredAt - 60_001 }]) {
       expect(drain.reserveTriageCall({ authority: approved, ownerHost: 'm1', ownerEpoch: 1,
         ...unsafe, maxCallsPerDay: 1 })).toBeNull();
     }
     expect(drain.authorityCallsToday(approved)).toBe(0);
+    expect(drain.reserveTriageCall({ authority: approved, ownerHost: 'm1', ownerEpoch: 1,
+      ...accountEvidence, usedPercent: 94, maxCallsPerDay: 1 })).toBeTruthy();
   });
 });
 

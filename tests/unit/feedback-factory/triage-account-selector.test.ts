@@ -53,7 +53,7 @@ describe('feedback triage account quota selection', () => {
     expect(verifyTriageExecutionIdentity(roster, selected.account)).toBe(false);
   });
 
-  it('requires live fresh codex-family usage and both reported windows below 75', () => {
+  it('requires live fresh codex-family usage and reports the higher of both windows', () => {
     expect(liveTriageUsedPercent(snapshot(74, { secondary: 75 }), NOW)).toBe(75);
     expect(liveTriageUsedPercent(snapshot(10, { secondary: 100 }), NOW)).toBe(100);
     expect(liveTriageUsedPercent(snapshot(10, { source: 'codex-rollout' }), NOW)).toBeNull();
@@ -67,7 +67,7 @@ describe('feedback triage account quota selection', () => {
     const accounts = ['a', 'b', 'c', 'd'].map((id) => account(id));
     const selector = new FeedbackTriageAccountSelector(pool(accounts), async ({ codexHome }) => {
       const id = accounts.find((a) => a.configHome === codexHome)!.id;
-      return id === 'a' ? snapshot(88) : id === 'b' ? null : id === 'c' ? snapshot(20) : snapshot(3);
+      return id === 'a' ? snapshot(96) : id === 'b' ? null : id === 'c' ? snapshot(20) : snapshot(3);
     }, () => NOW);
     const result = await selector.select(NOW + 30_000);
     expect(result).toMatchObject({ state: 'eligible', account: { accountId: 'd', usedPercent: 3, limitFamily: 'codex' } });
@@ -114,9 +114,17 @@ describe('feedback triage account quota selection', () => {
     expect(await selector.select(NOW + 30_000)).toEqual({ state: 'unreadable' });
   });
 
-  it('reports a verified 75-percent boundary as saturated, without selecting it', async () => {
-    const selector = new FeedbackTriageAccountSelector(pool([account('a')]), async () => snapshot(75), () => NOW);
+  it('reports a verified 95-percent boundary as saturated, without selecting it', async () => {
+    const selector = new FeedbackTriageAccountSelector(pool([account('a')]), async () => snapshot(95), () => NOW);
     expect(await selector.select(NOW + 30_000)).toEqual({ state: 'saturated' });
+    expect(await selector.selectPinned('a', NOW + 30_000)).toEqual({ state: 'saturated' });
+  });
+
+  it('an account between 75 and 95 percent still serves, chosen or pinned', async () => {
+    const accounts = [account('a'), account('b')];
+    const selector = new FeedbackTriageAccountSelector(pool(accounts), async ({ codexHome }) => snapshot(codexHome === accounts[0].configHome ? 94 : 77), () => NOW);
+    expect(await selector.select(NOW + 30_000)).toMatchObject({ state: 'eligible', account: { accountId: 'b', usedPercent: 77 } });
+    expect(await selector.selectPinned('a', NOW + 30_000)).toMatchObject({ state: 'eligible', account: { accountId: 'a', usedPercent: 94 } });
   });
 
   it('rejects a local API-key credential or custom provider config before a quota probe', async () => {

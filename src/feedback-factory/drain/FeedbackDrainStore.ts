@@ -7,6 +7,7 @@ import { registerSqliteHandle } from '../../core/SqliteRegistry.js';
 import type { CanonicalPipelineStageMetadata } from '../../core/canonicalPipelineRegistry.js';
 import { NativeModuleHealer } from '../../memory/NativeModuleHealer.js';
 import type { ReadinessCallDiagnosis } from './FeedbackReadinessArbiter.js';
+import { QUOTA_PAUSE_PERCENT } from '../triage/FeedbackTriageAccountSelector.js';
 
 export const FEEDBACK_DRAIN_STORE_STAGE = {
   canonicalPipelineId: 'feedback-factory',
@@ -1378,7 +1379,7 @@ export class FeedbackDrainStore {
     if (!Number.isSafeInteger(maxCallsPerDay) || maxCallsPerDay < 1 ||
       !Number.isSafeInteger(ownerEpoch) || ownerEpoch < 1 ||
       !input.accountId || input.accountId.length > 200 || input.limitFamily !== 'codex' ||
-      !Number.isFinite(input.usedPercent) || input.usedPercent < 0 || input.usedPercent >= 75 ||
+      !Number.isFinite(input.usedPercent) || input.usedPercent < 0 || input.usedPercent >= QUOTA_PAUSE_PERCENT ||
       !Number.isFinite(input.acquiredAt) || now - input.acquiredAt > 60_000 || input.acquiredAt - now > 60_000 ||
       (subcap && (!Number.isSafeInteger(subcap.maxCallsPerDay) || subcap.maxCallsPerDay < 1))) return null;
     const day = new Date(now).toISOString().slice(0, 10);

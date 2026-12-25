@@ -66,7 +66,7 @@ describe('readiness account admission', () => {
     expect(h.reads).toEqual([]);
   });
 
-  it('on uses the least-used verified account below 75%', async () => {
+  it('on uses the least-used verified account below 95%', async () => {
     const h = harness([account('dawn'), account('gmail')], { dawn: 95, gmail: 13 }, { mode: 'on', pinnedAccountId: null });
     const result = await h.admission.admit('codex-cli', NOW + 30_000);
     expect(result).toMatchObject({ kind: 'account', pinned: false, account: { accountId: 'gmail', usedPercent: 13 } });
@@ -101,7 +101,7 @@ describe('readiness account admission', () => {
 
   it.each([
     ['missing pinned account', [] as string[], {}, 'pinned-account-missing'],
-    ['saturated pinned account', ['gmail'], { gmail: 80 }, 'pinned-account-saturated'],
+    ['saturated pinned account', ['gmail'], { gmail: 95 }, 'pinned-account-saturated'],
     ['unreadable pinned quota', ['gmail'], { gmail: null }, 'pinned-account-quota-unreadable'],
   ] as const)('a pin refuses with a named reason: %s', async (_label, ids, used, reason) => {
     const h = harness(ids.map((id) => account(id)), used as Record<string, number | null>, { mode: 'on', pinnedAccountId: 'gmail' });

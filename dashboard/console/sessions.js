@@ -301,6 +301,7 @@ function openView(box, row) {
   // Unresolved messages sit above the composer, which stays free for a new one.
   const draftsBox = el('div', { class: 'sess-drafts', hidden: true, 'aria-live': 'polite' });
   const files = [];
+  let attaching = false; // Send is still uploading its files: the text box waits, as it does while a message is sent
   const paintChips = () => {
     chips.hidden = !files.length;
     setKids(chips, files.map((f, i) => el('span', { class: 'chip sess-file' }, el('span', { text: f.name }),
@@ -354,9 +355,9 @@ function openView(box, row) {
     else if (m.returned) { input.value = m.returned.text; input.rows = composerRows(m.returned.text); }
     else if (wasSending) { input.value = ''; input.rows = 1; }
     wasSending = Boolean(m.sending);
-    input.readOnly = m.composer.readOnly;
+    input.readOnly = m.composer.readOnly || attaching;
     input.classList.toggle('sending', Boolean(m.sending));
-    sendBtn.disabled = m.composer.disabled;
+    sendBtn.disabled = m.composer.disabled || attaching;
     input.placeholder = m.composer.words || 'Message…';
     const n = input$.tracker.takeNotice();
     if (n) setStatus(n);
@@ -386,28 +387,47 @@ function openView(box, row) {
   tray.append(keyRow, stopBox);
   keysBtn.addEventListener('click', () => { tray.hidden = !tray.hidden; keysBtn.setAttribute('aria-expanded', tray.hidden ? 'false' : 'true'); });
 
+  const hold = (on) => { attaching = on; sendBtn.disabled = on; input.readOnly = on; };
+  /** Upload this message's files: their paths, or null after saying why, with every file back in the tray. */
+  const attach = async (batch) => {
+    let name = '', why = '';
+    hold(true); setStatus(`Attaching ${batch.length === 1 ? batch[0].name : `${batch.length} files`}…`);
+    try {
+      const paths = [];
+      for (const f of batch) {
+        name = f.name; why = 'the file could not be read';
+        const dataBase64 = await toBase64(f.file);
+        const r = await send('POST', `/sessions/${encodeURIComponent(view.s.tmuxSession)}/attachments`, { filename: f.name, dataBase64 });
+        why = r.data?.error || `status ${r.status}`;
+        if (!r.ok || !r.data?.path) throw new Error(why);
+        paths.push(r.data.path);
+      }
+      setStatus('');
+      return paths;
+    } catch {
+      files.unshift(...batch); paintChips();
+      setStatus(`Not sent: ${name} could not be attached (${why}). Your message is still here.`);
+      return null;
+    } finally { hold(false); }
+  };
   const sendText = async () => {
+    if (input.readOnly) return; // still attaching or sending, or typing is off there: the line above says which
     let text = input.value;
     if (!text.trim() && !files.length) return;
     if (!st.wsUp) { setStatus('Not sent: live updates are paused. Your text is still here.'); return; }
     if (files.length) {
-      sendBtn.disabled = true; setStatus(`Attaching ${files.length === 1 ? files[0].name : `${files.length} files`}…`);
-      const paths = [];
-      for (const f of files) {
-        const r = await send('POST', `/sessions/${encodeURIComponent(view.s.tmuxSession)}/attachments`, { filename: f.name, dataBase64: await toBase64(f.file) });
-        if (!r.ok || !r.data.path) { sendBtn.disabled = false; setStatus(`Not sent: ${f.name} could not be attached (${r.data.error || `status ${r.status}`}). Your message is still here.`); return; }
-        paths.push(r.data.path);
-      }
-      sendBtn.disabled = false; setStatus('');
+      // This message's own files leave the tray; one added from here on waits for the next message.
+      const batch = files.splice(0); paintChips();
+      const paths = await attach(batch);
+      if (!paths) return;
       text = attachmentMessage(text, paths);
     }
     const r = input$.tracker.sendText(text);
     if (!r.ok) {
-      // Nothing was sent. Uploaded attachments are already named in the text, so they leave the tray.
-      if (files.length) { input.value = text; input.rows = composerRows(text); files.length = 0; paintChips(); }
+      // Nothing was sent. Uploaded attachments are named in the text, which stays in the box.
+      input.value = text; input.rows = composerRows(text);
       setStatus(r.words); return;
     }
-    files.length = 0; paintChips();
     // The text stays in the box, marked as sending, until its own answer arrives.
     if (r.unresolved) { input.value = ''; input.rows = 1; }
     view.paintInput();

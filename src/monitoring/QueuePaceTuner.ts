@@ -25,7 +25,7 @@ import { WORKER_COUNT_RULE, isQueuePaceEnabled, queuePaceConfig, writeAtomic as 
 
 export const TUNER_DEFAULTS = { minGapMinutes: 10, maxExtraRunsPerDay: 12 } as const;
 export const COOLDOWN_MS = 6 * HOUR_MS;
-/** Account quota must be this many points below the triage pause threshold (75 → below 65%). */
+/** Account quota must be this many points below the triage pause threshold (95 → below 85%). */
 export const QUOTA_MARGIN_POINTS = 10;
 /** No extra tick within this distance of a scheduled tick (a service tick is capped at 110 s). */
 export const SCHEDULE_EXCLUSION_MS = 2 * 60_000;
