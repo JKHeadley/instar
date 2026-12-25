@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
-import { slackReplyRelayReadiness } from '../../src/core/SlackReplyRelayInstaller.js';
+import { PRIOR_SHIPPED_SLACK_RELAY_SHA256, slackReplyRelayReadiness } from '../../src/core/SlackReplyRelayInstaller.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -37,11 +37,21 @@ function fixture(script = prior) {
 function migrateScripts(projectDir: string, stateDir: string) {
   const migrator = new PostUpdateMigrator({ projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'indra-test' });
   const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
-  (migrator as unknown as { migrateScripts(result: typeof result): void }).migrateScripts(result);
+  (migrator as unknown as { migrateScripts(report: typeof result): void }).migrateScripts(result);
   return result;
 }
 
 describe('Slack reply relay update migration', () => {
+  it('recognizes the shipped 35-second relay and upgrades older copies to the longer wait', () => {
+    expect(PRIOR_SHIPPED_SLACK_RELAY_SHA256.has('cbb15087ed5a10acb0e1b4aac2b93a3384a9b4851e97a9ce59fe98e6508ff29a')).toBe(true);
+    const f = fixture();
+    const customized = prior + '\n# local change\n';
+    fs.writeFileSync(f.compatibility, customized);
+    migrateScripts(f.projectDir, f.stateDir);
+    expect(fs.readFileSync(f.canonical, 'utf8')).toContain('--max-time 125');
+    expect(fs.readFileSync(f.compatibility, 'utf8')).toBe(customized);
+  });
+
   it('upgrades the exact shipped here-string relay for existing opted-in agents', () => {
     const old = fs.readFileSync(path.join(root, 'tests/fixtures/slack-reply-2026-11-05.sh'), 'utf8');
     const f = fixture(old);

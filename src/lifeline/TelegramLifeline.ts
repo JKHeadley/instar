@@ -95,7 +95,7 @@ import { writeWakeRequestIfSlept } from './agentSleepWake.js';
 import { detectLaunchdSupervised } from './detectLaunchdSupervised.js';
 import { LifelineDriftPromoter, DRIFT_RESTART_PENDING_NOTICE_FILE } from './LifelineDriftPromoter.js';
 import { buildQueuedNotice } from './queuedNotice.js';
-import { INBOUND_RECEIVED_NOTICE, UNREADABLE_KIND_NOTICES, unreadableKind } from '../messaging/userNotices.js';
+import { INBOUND_RECEIVED_NOTICE, UNREADABLE_KIND_NOTICES, oversizedDocumentNotice, unreadableKind } from '../messaging/userNotices.js';
 import { buildQueueAcknowledgement, buildQueueDeliveryNotices } from './queueDeliveryNotice.js';
 import {
   LifelineHealthWatchdog,
@@ -1833,6 +1833,7 @@ export class TelegramLifeline {
     const caption = msg.caption ?? '';
 
     let content: string;
+    let sizeNotice: string | undefined;
     let documentPath: string | undefined;
     const safeCaption = escapeTypedPathTags(caption);
     let media: LifelineForwardMedia[] | undefined;
@@ -1842,6 +1843,7 @@ export class TelegramLifeline {
       content = safeCaption ? `[document:${documentPath}] ${safeCaption}` : `[document:${documentPath}]`;
       media = [{ kind: 'document', platformMessageId: String(msg.message_id), filename: doc.file_name || path.basename(documentPath), localPath: documentPath }];
     } catch (err) {
+      sizeNotice = oversizedDocumentNotice(doc.file_size);
       content = safeCaption ? `[document:download-failed] ${safeCaption}` : '[document:download-failed]';
       console.error(`[lifeline] Failed to download document: ${err}`);
       recordDownloadFailure(this.projectConfig.stateDir, { kind: 'document', messageId: msg.message_id, topicId, fileId: doc.file_id, ...(doc.file_name ? { fileName: doc.file_name } : {}), error: String(err) });
@@ -1852,7 +1854,7 @@ export class TelegramLifeline {
       const fwd: ForwardAck = {};
       const forwarded = await this.forwardToServer(topicId, content, msg, fwd, media);
       if (forwarded) {
-        if (!fwd.refused) await this.sendFixedNotice(topicId, INBOUND_RECEIVED_NOTICE);
+        if (!fwd.refused) await this.sendFixedNotice(topicId, sizeNotice ?? INBOUND_RECEIVED_NOTICE);
         return;
       }
     }
@@ -1871,7 +1873,9 @@ export class TelegramLifeline {
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
     });
 
-    if (this.shouldSendQueueAck(topicId)) {
+    if (sizeNotice) {
+      await this.sendFixedNotice(topicId, sizeNotice);
+    } else if (this.shouldSendQueueAck(topicId)) {
       const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
       const delayedNotice = buildQueueAcknowledgement(reason, 'file');
       await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('file', this.queue.length, false));

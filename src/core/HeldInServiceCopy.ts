@@ -200,6 +200,19 @@ async function readVersion(dir: string): Promise<string | null> {
   } catch { return null; } // @silent-fallback-ok: an unreadable version is "no version", which every caller refuses on
 }
 
+// The hourly sync can run git add -A. Keep its rule with the copy, never in the owner's repository settings.
+const IGNORE_ALL = '*\n';
+function keepCopyLocal(dir: string): void {
+  const file = path.join(dir, '.gitignore');
+  try {
+    fs.writeFileSync(file, IGNORE_ALL, { flag: 'wx' });
+  } catch (err) {
+    // @silent-fallback-ok — never overwrite an existing rule or stop a verified backup for a Git warning.
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST' && readSmallTextSync(file, 2) === IGNORE_ALL) return;
+    console.warn(`[HeldInServiceCopy] Could not create ${file}. Git may stage this copy. ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
  * Every entry below `root` (root itself excluded): relative path, type, size, mode and link
  * target, hashed in sorted order. Throws when a link resolves outside `root` or to nothing
@@ -232,6 +245,12 @@ async function manifestOf(root: string, checkLinks: boolean): Promise<Manifest> 
         rows.push(`d ${mode} ${r}`);
         await walk(r);
       } else if (st.isFile()) {
+        // A restore copies this metadata into the live folder too. A failed write can
+        // leave an empty file or just '*'. Neither must invalidate a verified install.
+        if (!rel && name === '.gitignore' && st.size <= IGNORE_ALL.length) {
+          const rule = readSmallTextSync(p, IGNORE_ALL.length);
+          if (rule !== null && IGNORE_ALL.startsWith(rule)) continue;
+        }
         rows.push(`f ${mode} ${st.size} ${r}`);
         bytes += st.size;
       } else {
@@ -549,6 +568,11 @@ export class HeldInServiceCopy {
       if (!st) continue; // gone: no longer held, a fresh copy will be made
       if (!st.isDirectory() || String(st.dev) !== e.dev || String(st.ino) !== e.ino
         || readMarkerSync(path.join(this.stateDir, name))?.nonce !== e.nonce) { preserved.push(name); continue; }
+      const dir = path.join(this.stateDir, name);
+      if (!fs.existsSync(path.join(dir, '.gitignore')) && !this.ownedSync(e, dir)) {
+        this.assertStillOurs();
+        keepCopyLocal(dir);
+      }
       keep.push(e);
     }
     rec.copies = keep;
@@ -696,6 +720,7 @@ export class HeldInServiceCopy {
         let occupied = true;
         try { fs.lstatSync(final); } catch { occupied = false; }
         if (occupied) throw new PassStop('conflict', 'final-name-appeared');
+        keepCopyLocal(staging);
         fs.chmodSync(staging, 0o755);
         fs.renameSync(staging, final);
       }, { waitMs: this.deps.swapWaitMs });

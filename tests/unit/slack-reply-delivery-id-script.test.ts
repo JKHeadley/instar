@@ -71,6 +71,14 @@ beforeEach(() => {
 });
 
 describe('slack-reply.sh — delivery-id + 409', () => {
+  it('allows five seconds beyond the server’s 120-second reply budget', async () => {
+    await run('200', '{"ok":true}');
+    const args = sendCall()!;
+    const i = args.indexOf('--max-time');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(args[i + 1]).toBe('125');
+  });
+
   it('sends X-Instar-DeliveryId on the POST', async () => {
     await run('200', '{"ok":true,"ts":"1.1"}');
     const header = sendCall()!.find((a) => a.startsWith('X-Instar-DeliveryId: '));

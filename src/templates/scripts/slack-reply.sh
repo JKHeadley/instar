@@ -289,7 +289,7 @@ secret_headers_stdin() {
 send_slack_once() {
 set +e
 RESPONSE=$(secret_headers_stdin | \
-  curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} -sS --connect-timeout 3 --max-time 35 -w "\n%{http_code}" -X POST \
+  curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} -sS --connect-timeout 3 --max-time 125 -w "\n%{http_code}" -X POST \
   "$REPLY_URL" \
   -H "Content-Type: application/json" \
   --header @- \
