@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-work-board-read-holds-nothing",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:39:39.140Z",
+  "artifactPath": "upgrades/side-effects/group-work-board-read-holds-nothing.md",
+  "artifactSha256": "57fd82ac52793091cdb8f14efa95d66bf8d61e4585dedcb3a1485d3727ac11cc",
+  "coveredFiles": [
+    "src/core/WorkBoardRuntime.ts",
+    "tests/unit/work-board-day-end.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A value that nearly nobody reads is worked out on demand; the answers are the same, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/work-board-read-holds-nothing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-board-read-holds-nothing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba8a209cd878ae20bb86975bd52713177f6077bb3cca67f2cceb3ec37e01d402",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T23:39:39.344Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
