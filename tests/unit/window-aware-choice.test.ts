@@ -258,6 +258,35 @@ describe('weekly reset first for Claude accounts', () => {
     expect(rankAccounts([late, mid, soon], { nowMs: NOW }).ranked.map((x) => x.account.id)).toEqual(['soon', 'mid', 'late']);
   });
 
+  it('treats reset dates only minutes apart as equal and then prefers more room', () => {
+    const high = acct('high', { sevenDay: win(89, 4), windowsListed: ['sevenDay'] }, 'codex-cli');
+    const room = acct('room', { sevenDay: win(50, 4 + 4 / 60), windowsListed: ['sevenDay'] }, 'codex-cli');
+    expect(rankAccounts([high, room], { nowMs: NOW, framework: 'codex-cli' }).ranked[0]?.account.id).toBe('room');
+  });
+
+  it('groups the real near-reset case around the earliest reset regardless of input order', () => {
+    const adriana = acct('codex-adriana', { sevenDay: win(91, 4 + 2 / 60), windowsListed: ['sevenDay'] }, 'codex-cli');
+    const sagemindai = acct('codex-sagemindai', { sevenDay: win(50, 4 + 6 / 60), windowsListed: ['sevenDay'] }, 'codex-cli');
+    const gmail = acct('codex-justin-gmail', { sevenDay: win(49, 4 + 8.58 / 60), windowsListed: ['sevenDay'] }, 'codex-cli');
+    for (const accounts of [
+      [adriana, sagemindai, gmail],
+      [gmail, adriana, sagemindai],
+      [sagemindai, gmail, adriana],
+    ]) {
+      expect(rankAccounts(accounts, { nowMs: NOW, framework: 'codex-cli', softThresholdPct: 95 }).ranked.map((x) => x.account.id))
+        .toEqual(['codex-justin-gmail', 'codex-sagemindai', 'codex-adriana']);
+      expect(selectAccount(accounts, { nowMs: NOW, framework: 'codex-cli' })?.id).toBe('codex-justin-gmail');
+    }
+  });
+
+  it('keeps seven starts on the account with more room until a new reading arrives', () => {
+    const high = acct('high', { sevenDay: win(89, 4), windowsListed: ['sevenDay'] }, 'codex-cli');
+    const room = acct('room', { sevenDay: win(50, 4 + 4 / 60), windowsListed: ['sevenDay'] }, 'codex-cli');
+    for (let i = 0; i < 7; i++) {
+      expect(rankAccounts([high, room], { nowMs: NOW, framework: 'codex-cli' }).ranked[0]?.account.id).toBe('room');
+    }
+  });
+
   it('eligibility still decides first: an account over the soft threshold or at its 5-hour limit is skipped', () => {
     const hot = acct('hot', { sevenDay: win(92, 20), windowsListed: ['sevenDay'] });
     const walled = acct('walled', { fiveHour: win(100, 2), sevenDay: win(30, 30), windowsListed: ['fiveHour', 'sevenDay'] });

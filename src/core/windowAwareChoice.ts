@@ -48,6 +48,8 @@ export const ROLLED_FIVE_HOUR_GRACE_INTERVALS = 2;
 const NO_DEADLINE_URGENCY = 0.0001;
 const MIN_HOURS_TO_RESET = 0.25;
 const DEFAULT_SOFT_THRESHOLD = 90;
+/** Reset dates within this window share one earliest-reset group for placement. */
+export const RESET_GROUP_TOLERANCE_MS = 60 * 60_000;
 
 export type WindowState =
   | 'measured'
@@ -287,16 +289,28 @@ export interface RankResult {
   fableNoRoom: boolean;
 }
 
+/** Return the earliest reset used to define the shared near-reset group. */
+export function resetGroupAnchor(accounts: readonly SubscriptionAccount[], nowMs: number): number {
+  return accounts.length ? Math.min(...accounts.map((a) => useByMs(a, nowMs))) : Number.POSITIVE_INFINITY;
+}
+
 /** Weekly allowance expires independently of the short window, and unused weekly room is lost
  * at the reset. So among accounts of ONE framework, the one whose weekly window resets soonest
  * ranks first: accounts run out in reset order and no expiring room is left unused (Codex since
  * dcc90cfbb4; Claude too since the operator asked for it, topic 144201, 2026-11-29). Accounts of
  * different frameworks never compare. Unknown or rolled dates never become an urgent deadline.
  * Eligibility (soft threshold, 5-hour window, Fable room, freshness) stays with callers: this only
- * orders accounts that are already usable. */
-export function compareWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
+ * orders accounts that are already usable. Dates within an hour of the soonest count as equal,
+ * then room decides. */
+export function compareWeeklyReset(
+  a: SubscriptionAccount,
+  b: SubscriptionAccount,
+  nowMs: number,
+  groupAnchorMs?: number,
+): number {
   if (a.framework !== b.framework) return 0;
   const first = useByMs(a, nowMs), second = useByMs(b, nowMs);
+  if (groupAnchorMs !== undefined && Math.max(first, second) - groupAnchorMs <= RESET_GROUP_TOLERANCE_MS) return 0;
   return first === second ? 0 : first < second ? -1 : 1;
 }
 
@@ -316,9 +330,9 @@ export function useByMs(account: SubscriptionAccount, nowMs: number): number {
 }
 
 /** Codex-only form, kept for the Codex wall-rescue path: 0 unless both accounts are Codex. */
-export function compareCodexWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
+export function compareCodexWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number, groupAnchorMs?: number): number {
   if (a.framework !== CODEX_CLI_FRAMEWORK || b.framework !== CODEX_CLI_FRAMEWORK) return 0;
-  return compareWeeklyReset(a, b, nowMs);
+  return compareWeeklyReset(a, b, nowMs, groupAnchorMs);
 }
 
 /** True when every account shares one framework, so weekly-reset order is meaningful. */
@@ -326,7 +340,13 @@ export function singleFramework(accounts: readonly SubscriptionAccount[]): boole
   return accounts.every((a) => a.framework === accounts[0]?.framework);
 }
 
-function compareAssessments(modelClass: LaunchModelClass, fableFallback: boolean, nowMs: number, sameFramework: boolean) {
+function compareAssessments(
+  modelClass: LaunchModelClass,
+  fableFallback: boolean,
+  nowMs: number,
+  sameFramework: boolean,
+  resetGroupAnchorMs: number,
+) {
   return (x: AccountAssessment, y: AccountAssessment): number => {
     if (x.tier !== y.tier) return x.tier === 'measured' ? -1 : 1;
     // A Fable launch that found no account with Fable room is placed by Fable room first: that
@@ -339,7 +359,10 @@ function compareAssessments(modelClass: LaunchModelClass, fableFallback: boolean
     // A known Fable launch binds on its Fable window, whose reset the weekly order does not see,
     // so it keeps ranking by score (which already weighs Fable room); every other launch goes in
     // weekly reset order.
-    const resetOrder = sameFramework && modelClass !== 'fable' ? compareWeeklyReset(x.account, y.account, nowMs) : 0;
+    let resetOrder = 0;
+    if (sameFramework && modelClass !== 'fable') {
+      resetOrder = compareWeeklyReset(x.account, y.account, nowMs, resetGroupAnchorMs);
+    }
     if (resetOrder !== 0) return resetOrder;
     if (x.score !== y.score) return y.score - x.score;
     if (modelClass === 'unknown') {
@@ -398,7 +421,14 @@ export function rankAccounts(accounts: SubscriptionAccount[], opts: RankOptions)
       }
     }
   }
-  eligible.sort(compareAssessments(modelClass, fableNoRoom, opts.nowMs, singleFramework(eligible.map((x) => x.account))));
+  const resetGroupAnchorMs = resetGroupAnchor(eligible.map((x) => x.account), opts.nowMs);
+  eligible.sort(compareAssessments(
+    modelClass,
+    fableNoRoom,
+    opts.nowMs,
+    singleFramework(eligible.map((x) => x.account)),
+    resetGroupAnchorMs,
+  ));
   return { ranked: eligible, modelClass, fableNoRoom };
 }
 

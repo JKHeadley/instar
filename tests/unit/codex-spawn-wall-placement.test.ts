@@ -82,6 +82,16 @@ describe('UsageWallRescue.codexSpawnAccount', () => {
     }
   });
 
+  it('uses the anchored near-reset group for the real three-account start case', () => {
+    const accounts = [
+      codex('adriana', 91, { resetsAt: new Date(NOW + 4 * 3_600_000 + 2 * 60_000).toISOString() }),
+      codex('sagemindai', 50, { resetsAt: new Date(NOW + 4 * 3_600_000 + 6 * 60_000).toISOString() }),
+      codex('justin-gmail', 49, { resetsAt: new Date(NOW + 4 * 3_600_000 + 8.58 * 60_000).toISOString() }),
+    ];
+    expect(rescueWith(accounts, { pinSessionsToPool: true }).codexSpawnAccount()?.accountId).toBe('justin-gmail');
+    expect(selectAccount(accounts, { framework: 'codex-cli', nowMs: NOW })?.id).toBe('justin-gmail');
+  });
+
   it('keeps short-window room as a floor, not a competing weekly spending deadline', () => {
     const soon = codex('soon-week', 80, { fiveHour: 0, resetsAt: new Date(NOW + 24 * 3_600_000).toISOString() });
     const reserve = codex('later-week', 0, { fiveHour: 0, resetsAt: new Date(NOW + 48 * 3_600_000).toISOString() });

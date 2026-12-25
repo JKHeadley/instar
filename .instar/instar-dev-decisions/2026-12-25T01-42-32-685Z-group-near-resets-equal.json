@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-25T01:42:32.685Z",
+  "slug": "group-near-resets-equal",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 66,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/windowAwareChoice.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa7041659e4e95c2a5f8b8cde963cf1ff211c73fb4cc42a6a0788750ce0b6547",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A bounded choice among allowed accounts changes; no loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One comparison in the choice among accounts that are already allowed; no new setting, no stored data, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T01-42-00-003Z-group-near-resets-equal-a1cf376f.json",
+      "hash": "6acb99137000de960478997db463150dfd3e2100",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-near-resets-equal.md",
+      "hash": "54f8ec90f035e98d995e03e05d40006ded1ac732",
+      "stagedHash": "54f8ec90f035e98d995e03e05d40006ded1ac732"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 189
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 204
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 195
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 142
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 143
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1244
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8b1289accb268208e881a4973ab4cf22b667ecbb",
+        "stagedBlob": "12b904f355117f505bc5e3e254602bc59fc2ce9d"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "a780d50e68d4cfa33cafc60e5405b0cee8a43e31",
+        "stagedBlob": "c287207b0048bfdf324c2f24a665dd41e08c68aa"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "2e51f531295cd14cf31fa877e59b861b914d762b",
+        "stagedBlob": "18f512b2f1ff9ff844ead772c5d5f8ec5017963a"
+      },
+      {
+        "path": "src/core/windowAwareChoice.ts",
+        "added": 37,
+        "deleted": 7,
+        "baseBlob": "638862130cdf43cdeb476066ae0b150f01bfc4ed",
+        "stagedBlob": "1c8e332a6b3c15362cd319e3ae8c09b177bc9831"
+      }
+    ]
+  }
+}

@@ -50,7 +50,7 @@ import type { ComponentHealth } from './types.js';
 import type { SubscriptionAccountMetaReplicationEmitter } from './SubscriptionAccountMetaReplicatedStore.js';
 import type { IdentityOracle } from './CredentialLocationLedger.js';
 import { CODEX_CLI_FRAMEWORK, frameworkHasNoUsageSurface } from './frameworkFacts.js';
-import { compareWeeklyReset, WEEKLY_WINDOW_MS } from './windowAwareChoice.js';
+import { compareWeeklyReset, resetGroupAnchor, WEEKLY_WINDOW_MS } from './windowAwareChoice.js';
 import {
   SubscriptionPoolAuthorityReadError,
   SubscriptionPoolAuthorityStore,
@@ -435,7 +435,8 @@ export function pickInternalCallAccount(
   });
   // Apply deadline preference only after eligibility; it cannot revive a full account.
   const ordered = orderByRoom(candidates, nowMs);
-  ordered.sort((a, b) => compareWeeklyReset(a, b, nowMs));
+  const anchor = resetGroupAnchor(ordered, nowMs);
+  ordered.sort((a, b) => compareWeeklyReset(a, b, nowMs, anchor));
   // Reset order spends room that would otherwise expire. It must not drive an account
   // into its wall BEFORE that reset: then the room was never going to expire, and the
   // sessions living on that account lose it. Internal calls skip such an account while
