@@ -110,9 +110,11 @@ export function smokeListBase(baseRef, opts = {}) {
 // when it is far above the cap (STATIC_BREADTH_MARGIN x maxTestFiles). Anything
 // nearer the cap still gets the exact vitest listing.
 export const STATIC_BREADTH_MARGIN = 3;
-const STATIC_SCAN_DIRS = ['src', 'tests', 'scripts'];
+// dashboard/ holds browser modules that tests import directly. Without it a changed console script
+// listed the whole suite: 169 s in one push for 28 test files (25 Dec 2026).
+const STATIC_SCAN_DIRS = ['src', 'tests', 'scripts', 'dashboard'];
 const STATIC_SOURCE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
-const STATIC_IMPORT = /(?:^|[;\n}])\s*(?:import|export)\s+(?!type[\s{])(?:[^'";]*?\sfrom\s*)?['"](\.{1,2}\/[^'"\n]+)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)/g;
+const STATIC_IMPORT = /(?:^|[;\n}])\s*(?:import|export)\s+(?!type[\s{])(?:[^'";]*?\sfrom\s*)?['"]((?:\.{1,2}|\/dashboard)\/[^'"\n]+)['"]|\bimport\(\s*['"]((?:\.{1,2}|\/dashboard)\/[^'"\n]+)['"]\s*\)/g;
 
 // vi.mock / vi.doMock / vi.importActual / vi.importMock with a relative path: Vitest's module graph
 // records these as dependencies of the test, so the candidate collection below follows them too.
@@ -155,7 +157,8 @@ function listStaticSources(root) {
 }
 
 function resolveStaticImport(from, spec, known) {
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+  // A page may load a module by its served path (/dashboard/...); Vite resolves that from the repository root.
+  const base = spec.startsWith('/') ? path.posix.normalize(spec.slice(1)) : path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
   const candidates = [base, base.replace(/\.([mc]?)js$/, '.$1ts'), base.replace(/\.js$/, '.tsx'), `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.js`];
   for (const c of candidates) if (known.has(c)) return c;
   return null;
@@ -217,11 +220,11 @@ export function estimateRelatedTestFiles(changedFiles, opts = {}) {
  * The hook hands these to `vitest list --changed` as file filters, so Vitest walks the import
  * graphs of these candidates instead of the whole suite; the selection is still Vitest's own
  * answer within the candidate set. An empty array means the scan found nothing or cannot vouch
- * for its candidates (a source outside src/tests/scripts, or a setup file reached), and the caller
+ * for its candidates (a source outside STATIC_SCAN_DIRS, or a setup file reached), and the caller
  * falls back to the whole-suite listing.
  */
 export function relatedCandidateTests(changedFiles, opts = {}) {
-  // A changed source outside the scanned dirs (packages/ reached through a resolve alias, console/, ...)
+  // A changed source outside the scanned dirs (packages/ reached through a resolve alias, site/, ...)
   // has edges this scan cannot see: list the whole suite.
   if (changedFiles.some(f => STATIC_SOURCE.test(f) && !STATIC_SCAN_DIRS.some(d => f.startsWith(`${d}/`)))) return [];
   const walked = estimateRelatedTestFiles(changedFiles, { ...opts, collect: true, stopAbove: Infinity, reachedAll: true });
