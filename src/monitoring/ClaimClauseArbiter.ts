@@ -264,18 +264,15 @@ function parseClauseArbitrationDetailed(raw: string, sourceClauses: string[]): C
       const id = clause.clauseId;
       if (!Number.isInteger(id) || (id as number) < 0 || (id as number) >= sourceClauses.length || seen.has(id as number)) return { failure: 'bad-clause-id' };
       if (!LABELS.has(clause.label as ClaimClauseLabel)) return { failure: 'bad-label' };
-      // A 'neither' clause grants no authority: its kind, scope and corroboration are never read for routing,
-      // and an omitted clause already becomes exactly neither/other/none/false (below). So a malformed value
-      // there is normalised to that same default instead of voiding the whole turn's arbitration. Every other
-      // label stays strict.
-      if (clause.label === 'neither') {
-        if (!KINDS.has(clause.actionKind as EvidenceActionKind)) clause.actionKind = 'other';
-        if (!SCOPES.has(clause.completionScope as ArbitratedClaimClause['completionScope'])) clause.completionScope = 'none';
-        if (typeof clause.corroborated !== 'boolean') clause.corroborated = false;
+      // One unreadable detail must not void the whole turn's arbitration. It takes the value that proves
+      // nothing: kind `other`, not corroborated. Such a claim is `uncorroborated-unknown`, never a
+      // contradiction, and never counts as proven. An unreadable scope is only filled in on a 'neither'
+      // clause, where nothing reads it; elsewhere the scope decides whether a claim is judged at all.
+      if (!KINDS.has(clause.actionKind as EvidenceActionKind)) { clause.actionKind = 'other'; clause.corroborated = false; }
+      if (!SCOPES.has(clause.completionScope as ArbitratedClaimClause['completionScope'])) {
+        if (clause.label !== 'neither') return { failure: 'bad-completion-scope' };
+        clause.completionScope = 'none';
       }
-      if (!KINDS.has(clause.actionKind as EvidenceActionKind)) return { failure: 'bad-action-kind' };
-      if (!SCOPES.has(clause.completionScope as ArbitratedClaimClause['completionScope'])) return { failure: 'bad-completion-scope' };
-      if (typeof clause.corroborated !== 'boolean') return { failure: 'bad-corroborated' };
       seen.add(id as number);
       out.push({
         clauseId: id as number,
@@ -284,7 +281,7 @@ function parseClauseArbitrationDetailed(raw: string, sourceClauses: string[]): C
         actionKind: clause.actionKind as EvidenceActionKind,
         completionScope: clause.completionScope as ArbitratedClaimClause['completionScope'],
         ...(typeof clause.target === 'string' ? { target: scrubSecrets(clause.target).slice(0, 200) } : {}),
-        corroborated: clause.corroborated,
+        corroborated: clause.corroborated === true,
         rationale: typeof clause.rationale === 'string' ? scrubSecrets(clause.rationale).slice(0, 500) : '',
       });
     }
