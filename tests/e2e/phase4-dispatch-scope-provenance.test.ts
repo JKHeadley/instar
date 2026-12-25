@@ -3,7 +3,6 @@ import { createTempProject } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
 import { DispatchScopeEnforcer } from '../../src/core/DispatchScopeEnforcer.js';
 import { DispatchExecutor } from '../../src/core/DispatchExecutor.js';
-import { MigrationProvenance } from '../../src/core/MigrationProvenance.js';
 import { TrustRecovery } from '../../src/core/TrustRecovery.js';
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { AutonomyProfileManager } from '../../src/core/AutonomyProfileManager.js';
@@ -26,7 +25,7 @@ function makeDispatch(type: Dispatch['type'], content: string = '{}'): Dispatch 
   };
 }
 
-describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
+describe('Phase 4 E2E: Dispatch Scope + Trust Recovery', () => {
   let project: TempProject;
 
   beforeEach(() => {
@@ -47,7 +46,6 @@ describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
     const recovery = new TrustRecovery({ stateDir: project.stateDir, recoveryThreshold: 5 });
     const enforcer = new DispatchScopeEnforcer();
     const executor = new DispatchExecutor(project.dir);
-    const provenance = new MigrationProvenance(project.stateDir);
 
     // Phase 1: Start at collaborative
     provedProfile(profileManager).setProfile('collaborative', 'User trusts routine operations');
@@ -82,17 +80,7 @@ describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
     expect(result.success).toBe(true);
     expect(fs.existsSync(path.join(project.dir, 'src/utils.ts'))).toBe(true);
 
-    // Phase 5: Record post-update migration with provenance
-    provenance.logMigration('0.13.0', '0.14.0', {
-      upgraded: ['hooks/instar/session-start.sh'],
-      skipped: [],
-      errors: [],
-    });
-
-    // At autonomous, no notification needed
-    expect(provenance.shouldNotify(profileManager.getProfile())).toBe(false);
-
-    // Phase 6: Incident occurs — trust drops
+    // Phase 5: Incident occurs — trust drops
     const trustEvent = trust.recordIncident('github', 'write', 'Pushed to wrong branch');
     expect(trustEvent).not.toBeNull();
 
@@ -104,7 +92,7 @@ describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
 
     expect(recovery.getActiveIncidents().length).toBe(1);
 
-    // Phase 7: Recovery through successful operations
+    // Phase 6: Recovery through successful operations
     let suggestion = null;
     for (let i = 0; i < 5; i++) {
       trust.recordSuccess('github', 'write');
@@ -114,7 +102,7 @@ describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
     expect(suggestion).not.toBeNull();
     expect(suggestion!.message).toContain('Trust Recovery');
 
-    // Phase 8: Accept recovery
+    // Phase 7: Accept recovery
     const incident = recovery.getActiveIncidents()[0];
     provedRecovery(recovery).acceptRecovery(incident.id);
     proved(trust).grantTrust('github', 'write', incident.previousLevel, 'Trust recovered');
@@ -137,31 +125,6 @@ describe('Phase 4 E2E: Dispatch Scope + Provenance + Trust Recovery', () => {
       expect(check.allowed).toBe(false);
       expect(check.requiresApproval).toBe(true);
     }
-  });
-
-  it('provenance notification respects profile level', () => {
-    const provenance = new MigrationProvenance(project.stateDir);
-    const config: InstarConfig = { name: 'test' } as InstarConfig;
-    const profileManager = new AutonomyProfileManager({
-      stateDir: project.stateDir,
-      config,
-    });
-
-    // Cautious: notify
-    provedProfile(profileManager).setProfile('cautious', 'test');
-    expect(provenance.shouldNotify(profileManager.getProfile())).toBe(true);
-
-    // Supervised: notify
-    provedProfile(profileManager).setProfile('supervised', 'test');
-    expect(provenance.shouldNotify(profileManager.getProfile())).toBe(true);
-
-    // Collaborative: log only
-    provedProfile(profileManager).setProfile('collaborative', 'test');
-    expect(provenance.shouldNotify(profileManager.getProfile())).toBe(false);
-
-    // Autonomous: log only
-    provedProfile(profileManager).setProfile('autonomous', 'test');
-    expect(provenance.shouldNotify(profileManager.getProfile())).toBe(false);
   });
 
   it('scope validation catches escalation attempts', () => {

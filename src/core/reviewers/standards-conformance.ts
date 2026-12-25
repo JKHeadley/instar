@@ -247,6 +247,8 @@ export function parseConformanceResponse(raw: string, articles: StandardArticle[
       });
     }
   }
+  // The model named something, but no entry could be read: that is an unread answer, not a clean one.
+  if (parsed.length > 0 && findings.length === 0) return null;
   return findings;
 }
 

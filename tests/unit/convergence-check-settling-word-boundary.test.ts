@@ -13,7 +13,8 @@
  * in PostUpdateMigrator used when the template cannot be loaded. Fixing only the
  * template would have left the port broken and shipped the bug to any agent whose
  * template load failed. The drift guard at the bottom is the structural half of
- * this fix; without it the three copies silently diverge again.
+ * this fix; without it the copies silently diverge again. (The TypeScript port was
+ * never called and was removed in December 2026; two copies remain.)
  *
  * TRUE POSITIVE PRESERVED BY A DIFFERENT BRANCH: "there is nothing to report" must
  * still block. It does — via the separate `nothing (to report|...)` alternative,
@@ -29,7 +30,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkConvergence } from '../../src/core/ConvergenceChecker.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -47,10 +47,6 @@ function shellBlocks(message: string): boolean {
   } catch {
     return true;
   }
-}
-
-function tsSettles(message: string): boolean {
-  return checkConvergence(message).issues.some((i) => i.category === 'settling');
 }
 
 /** Sentences that are ordinary English, NOT a report of an empty search. */
@@ -87,26 +83,11 @@ describe('SETTLING rule — word boundary after "no" (shell template)', () => {
   });
 });
 
-describe('SETTLING rule — word boundary after "no" (TypeScript port)', () => {
-  it.each(FALSE_POSITIVES)('allows %j (DISCRIMINATES)', (msg) => {
-    expect(tsSettles(msg)).toBe(false);
-  });
-
-  it.each(TRUE_POSITIVES)('still flags %j (CONTROL)', (msg) => {
-    expect(tsSettles(msg)).toBe(true);
-  });
-
-  it('still flags "there is nothing to report" via the OTHER alternative (CONTROL)', () => {
-    expect(tsSettles('There is nothing to report.')).toBe(true);
-  });
-});
-
-describe('SETTLING rule — drift guard across all three copies', () => {
-  // One truth, three files. This guard is the reason the bug cannot come back in
-  // only two of them.
+describe('SETTLING rule — drift guard across both copies', () => {
+  // One truth, two files. This guard is the reason the bug cannot come back in
+  // only one of them.
   const COPIES = [
     'src/templates/scripts/convergence-check.sh',
-    'src/core/ConvergenceChecker.ts',
     'src/core/PostUpdateMigrator.ts',
   ];
   const ANCHORED = 'there (is|are) no([^a-zA-Z]|$)';
@@ -122,13 +103,13 @@ describe('SETTLING rule — drift guard across all three copies', () => {
     expect(src).not.toContain(UNANCHORED);
   });
 
-  it('the copies are not silently reduced to fewer than three (guard integrity)', () => {
+  it('the copies are not silently reduced to fewer than two (guard integrity)', () => {
     // Positive control for the guard itself: if someone deletes a copy, the
     // per-file assertions above would vacuously stop covering it. This asserts
     // the inventory is still what the fix reasoned about.
     for (const rel of COPIES) {
       expect(fs.existsSync(path.join(REPO_ROOT, rel))).toBe(true);
     }
-    expect(COPIES).toHaveLength(3);
+    expect(COPIES).toHaveLength(2);
   });
 });

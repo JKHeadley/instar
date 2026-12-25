@@ -94,7 +94,6 @@
     "src/core/ResearchRateLimiter.ts",
     "src/core/ScopeVerifier.ts",
     "src/core/SelfHealGate.ts",
-    "src/core/SendGateway.ts",
     "src/core/SessionServerGuard.ts",
     "src/core/SigninProfileGuard.ts",
     "src/core/SleepWakeDetector.ts",
