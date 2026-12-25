@@ -188,11 +188,21 @@ function* appFrames(stack: string | undefined): Generator<Frame> {
 /**
  * The caller as a sum names it. Dozens of places read a terminal through one helper around `withSyncOp`, so the first frame is the same for
  * all of them (25 Dec 2026: 1,176 calls in five minutes, nobody could see whose): then the helper is named with who asked it.
+ * The same for three small helpers that many places share; one asked by another of them is named with the first caller outside the three.
  */
 export function sumCallerFrom(stack: string | undefined): string {
-  const [first, funnel, helper, asker] = appFrames(stack);
+  const frames = appFrames(stack);
+  const first = frames.next().value;
   if (!first) return '(unknown)';
-  if (!funnel || !/(?:^|\.)withSyncOp$/.test(funnel.fn) || !helper) return frameText(first); // also `Module.withSyncOp`, a call through a namespace
+  const leaf = /(?:^|\.)(?:loadIdentity|assertGraphLocalPath|readAllSessionsCached)$/;
+  const second = frames.next().value;
+  const wrapped = second && /(?:^|\.)withSyncOp$/.test(second.fn);
+  const helper = wrapped ? frames.next().value : first;
+  if (!helper) return frameText(first);
+  const listed = leaf.test(helper.fn);
+  if (!wrapped && !listed) return frameText(first);
+  let asker = wrapped ? frames.next().value : second;
+  while (listed && asker && leaf.test(asker.fn)) asker = frames.next().value;
   return asker ? `${frameText(helper)} for ${frameText(asker)}` : frameText(helper);
 }
 

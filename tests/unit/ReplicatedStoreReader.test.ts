@@ -30,6 +30,10 @@ function oRec(origin: string, h: HlcTimestamp, observed?: HlcTimestamp): OriginR
     data: { v: origin },
   };
 }
+function keyedRec(key: string, origin: string): OriginRecord {
+  const rec = oRec(origin, hlc(1, 0, origin));
+  return { ...rec, envelope: { ...rec.envelope, recordKey: key } };
+}
 
 const passSchema: StoreFieldSchema = { knownFields: ['v'], validate: (raw) => ({ v: (raw as { v?: unknown }).v }) };
 
@@ -109,6 +113,61 @@ describe('read — routes through the union (§7.2)', () => {
     const { reader } = buildReader([oRec('A', hlc(1, 0, 'A'))]);
     const all = reader.readAll('pref');
     expect(all.get('k')?.value?.origin).toBe('A');
+  });
+
+  it('readAll uses the optional whole-store seam once and preserves union results', () => {
+    const registry = new ReplicatedKindRegistry();
+    registry.register({ kind: 'pref-record', store: 'pref', schema: passSchema });
+    const dropped = new DroppedOriginRegistry({ stateDir: dir });
+    let perRecord = 0;
+    let wholeStore = 0;
+    const records = new Map<string, OriginRecord[]>();
+    for (let i = 0; i < 50; i++) records.set(`k-${i}`, [keyedRec(`k-${i}`, `A-${i}`)]);
+    const reader = new ReplicatedStoreReader({
+      registry, stores: { pref: { enabled: true } }, tierOf: () => 'high',
+      loadOriginRecords: (store, key) => { perRecord++; return records.get(key) ?? []; },
+      loadAllOriginRecords: (store) => { wholeStore++; return records; },
+      listRecordKeys: () => [...records.keys()], droppedOrigins: dropped,
+      conflictStore: new ConflictStore({ stateDir: dir, now: () => new Date() }),
+    });
+    const all = reader.readAll('pref');
+    expect(all.size).toBe(50);
+    expect(wholeStore).toBe(1);
+    expect(perRecord).toBe(0);
+    expect(all.get('k-17')?.value?.origin).toBe('A-17');
+  });
+
+  it('readAll gives the same results, order and open conflicts with and without the whole-store seam', () => {
+    const rec = (key: string, origin: string, h: HlcTimestamp, extra: Partial<OriginRecord['envelope']> = {}): OriginRecord => ({
+      origin, envelope: { recordKey: key, hlc: h, op: 'put', origin, ...extra }, data: { v: origin },
+    });
+    const records = new Map<string, OriginRecord[]>([
+      ['plain', [rec('plain', 'A', hlc(1, 0, 'A'))]],
+      ['conflict', [rec('conflict', 'A', hlc(100, 0, 'A')), rec('conflict', 'B', hlc(999, 0, 'B'), { observed: hlc(50, 0, 'B') })]],
+      ['deleted', [rec('deleted', 'A', hlc(5, 0, 'A'), { op: 'delete' })]],
+      ['rolled-back', [rec('rolled-back', 'C', hlc(7, 0, 'C'))]],
+    ]);
+    const run = (whole: boolean) => {
+      const stateDir = fs.mkdtempSync(path.join(dir, 'same-'));
+      const registry = new ReplicatedKindRegistry();
+      registry.register({ kind: 'pref-record', store: 'pref', schema: passSchema });
+      const dropped = new DroppedOriginRegistry({ stateDir });
+      dropped.add('pref', 'C', '2026-12-25T00:00:00.000Z');
+      const conflictStore = new ConflictStore({ stateDir, now: () => new Date(0) });
+      const reader = new ReplicatedStoreReader({
+        registry, stores: { pref: { enabled: true } }, tierOf: () => 'high', droppedOrigins: dropped, conflictStore,
+        loadOriginRecords: (_store, key) => structuredClone(records.get(key) ?? []),
+        listRecordKeys: () => [...records.keys()],
+        ...(whole ? { loadAllOriginRecords: () => structuredClone(records) } : {}),
+      });
+      return { results: [...reader.readAll('pref')], open: conflictStore.listOpen().map((c) => c.recordKey) };
+    };
+    const whole = run(true);
+    expect(whole).toEqual(run(false));
+    expect(whole.open).toEqual(['conflict']);
+    expect(whole.results.map(([key, union]) => [key, union.value?.origin ?? null])).toEqual([
+      ['plain', 'A'], ['conflict', null], ['deleted', null], ['rolled-back', null],
+    ]);
   });
 });
 

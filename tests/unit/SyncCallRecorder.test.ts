@@ -10,7 +10,7 @@ import path from 'node:path';
 import cpModule from 'node:child_process';
 import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { SyncCallRecorder, commandBasename, callerFrom, installSyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
+import { SyncCallRecorder, commandBasename, callerFrom, sumCallerFrom, installSyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
 
 function fakeCp() {
   const calls: unknown[][] = [];
@@ -225,6 +225,34 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     ]);
     expect(top).toHaveLength(3);
     rec.uninstall();
+  });
+
+  describe('caller names in the sums', () => {
+    const stack = (...names: string[]) => ['Error', ...names.map((name, i) => `    at ${name} (/app/File.js:${i + 1}:5)`)].join('\n');
+
+    it('stops at the direct asker for each of the three common helpers', () => {
+      for (const name of ['MachineIdentityManager.loadIdentity', 'assertGraphLocalPath', 'StateManager.readAllSessionsCached']) {
+        expect(sumCallerFrom(stack(name, 'scan', 'tick'))).toBe(name + ' File.js:1 for scan File.js:2');
+      }
+    });
+
+    it('leaves longer names and the existing terminal labels alone', () => {
+      for (const name of ['reloadIdentity', 'loadIdentityBackup', 'SessionManager.tmuxExecAsync']) {
+        expect(sumCallerFrom(stack(name, 'scan', 'tick'))).toBe(name + ' File.js:1');
+      }
+      expect(sumCallerFrom(stack('exec', 'Module.withSyncOp', 'SessionManager.captureOutput', 'loadIdentity', 'watch')))
+        .toBe('SessionManager.captureOutput File.js:3 for loadIdentity File.js:4');
+    });
+
+    it('names the first asker outside a chain of listed helpers', () => {
+      expect(sumCallerFrom(stack('loadIdentity', 'assertGraphLocalPath', 'StateManager.readAllSessionsCached', 'loadIdentity', 'scan')))
+        .toBe('loadIdentity File.js:1 for scan File.js:5');
+    });
+
+    it('keeps the original label when the stack ends before the asker', () => {
+      expect(sumCallerFrom(stack('loadIdentity', 'assertGraphLocalPath') + '\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)'))
+        .toBe('loadIdentity File.js:1');
+    });
   });
 
   describe('who makes the calls under 1 ms', () => {

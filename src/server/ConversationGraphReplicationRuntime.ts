@@ -159,7 +159,13 @@ export class ConversationGraphReplicationRuntime {
   this.reader=new ReplicatedStoreReader({registry:options.registry,stores:{conversationGraph:{enabled:true}},tierOf:()=> 'high',
    droppedOrigins:options.droppedOrigins,conflictStore:options.conflictStore,
    listRecordKeys:store=>store===CONVERSATION_GRAPH_STORE?[...new Set([...options.peerStreams.listRecordKeys(store),...source.originRecordKeys()])]:[],
-   loadOriginRecords:(store,id)=>store===CONVERSATION_GRAPH_STORE?[...options.peerStreams.loadOriginRecords(store,id),...source.originRecordsFor(id)]:[]});
+   loadOriginRecords:(store,id)=>store===CONVERSATION_GRAPH_STORE?[...options.peerStreams.loadOriginRecords(store,id),...source.originRecordsFor(id)]:[],
+   loadAllOriginRecords:store=>{
+    if(store!==CONVERSATION_GRAPH_STORE)return new Map();
+    const out=options.peerStreams.loadAllOriginRecords(store);
+    for(const id of source.originRecordKeys())out.set(id,[...(out.get(id)??[]),...source.originRecordsFor(id)]);
+    return out;
+   }});
   source.bindHeldNegativeContext(this.reader,options.droppedOrigins);
   // No Telegram chat is valid: no Telegram subject can match it, and efforts need none. Requiring one left owner changes unrecoverable on agents without Telegram.
   if(options.scopeVerifier&&options.telegramChatId!==undefined)this.recovery=new GraphWitnessRecoveryCoordinator({source,reader:this.reader,dropped:options.droppedOrigins,
