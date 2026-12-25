@@ -13,7 +13,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { installBuiltinSkills } from '../../src/commands/init.js';
+import { PostUpdateMigrator, skillBodyHash, stampSkillRendering } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -50,6 +51,85 @@ describe('PostUpdateMigrator — skill port hardcoding migration', () => {
 
   afterEach(() => {
     SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/unit/PostUpdateMigrator-skillPortHardcoding.test.ts:52' });
+  });
+
+  it('checks the local Telegram channel on a fresh installation', () => {
+    const dir = path.join(projectDir, 'fresh');
+    fs.mkdirSync(dir);
+    installBuiltinSkills(dir, 4567);
+    const body = fs.readFileSync(path.join(dir, 'state-integrity-check', 'SKILL.md'), 'utf8');
+    expect(body).toContain('"http://localhost:${INSTAR_PORT:-4567}/channels?scope=local"');
+    expect(body).toContain('user-telegram');
+    expect(body).toContain('Skip this step unless Telegram is enabled');
+    expect(body).toContain('unknown');
+    expect(body).not.toContain('Check if the telegram field');
+  });
+
+  const port = 4567;
+  const old = `### 4. Config-Reality Match
+
+Read \\\`.instar/config.json\\\`. If Telegram is configured, verify the bot is connected:
+
+\\\`\\\`\\\`
+curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/health
+\\\`\\\`\\\`
+
+Check if the telegram field shows connected. If config says telegram but health says disconnected, report the discrepancy.`;
+
+  it('updates only stock checks, preserves the local port and leaves custom checks alone', () => {
+    const migrator = new PostUpdateMigrator({
+      projectDir, stateDir: path.join(projectDir, '.instar'), port: 4040, hasTelegram: true, projectName: 'test',
+    });
+    const run = () => migrator.migrate().upgraded.filter(entry => entry.endsWith('(check the local Telegram channel)'));
+    const files = ['.instar', '.claude', '.agents'].map(root => {
+      const dir = path.join(projectDir, root, 'skills', 'state-integrity-check');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'SKILL.md');
+      fs.writeFileSync(file, 'Introduction\n' + old + '\n\n### 5. Handoff Note Staleness\nMy notes');
+      return file;
+    });
+    const first = run();
+    for (const file of files) {
+      const body = fs.readFileSync(file, 'utf8');
+      expect(body).toContain('"http://localhost:${INSTAR_PORT:-4567}/channels?scope=local"');
+      expect(body.startsWith('Introduction\n')).toBe(true);
+      expect(body.endsWith('My notes')).toBe(true);
+    }
+    expect(first).toHaveLength(3);
+    expect(run()).toEqual([]);
+    const custom = old.replace('verify the bot is connected', 'ask me first') + '\n\n### 5. Handoff Note Staleness';
+    fs.writeFileSync(files[0], custom);
+    expect(run()).toEqual([]);
+    expect(fs.readFileSync(files[0], 'utf8')).toBe(custom);
+  });
+
+  it.each(['', 'Local notes'])('keeps a current canonical stamp with extra text "%s"', (extra) => {
+    const body = `---
+name: state-integrity-check
+---
+Read \\\`.instar/state/job-topic-mappings.json\\\`. For each mapping, verify the topic ID is reachable:
+
+${old}
+
+### 5. Handoff Note Staleness
+`;
+    const before = skillBodyHash(body)!;
+    const dir = path.join(projectDir, '.instar', 'skills', 'state-integrity-check');
+    fs.mkdirSync(dir, { recursive: true });
+    const canonical = path.join(dir, 'SKILL.md');
+    fs.writeFileSync(canonical, body);
+    const copy = writeSkill(projectDir, 'state-integrity-check', stampSkillRendering(body + extra, before)!);
+    new PostUpdateMigrator({
+      projectDir, stateDir: path.join(projectDir, '.instar'), port, hasTelegram: true, projectName: 'test',
+    }).migrate();
+    const updated = fs.readFileSync(canonical, 'utf8');
+    const rendering = fs.readFileSync(copy, 'utf8');
+    const after = skillBodyHash(updated)!;
+    expect(rendering).not.toContain('x-instar-stamp: ' + before);
+    expect(rendering).toContain('x-instar-stamp: ' + after);
+    expect(rendering).toContain('Skip this step unless Telegram is enabled');
+    expect(skillBodyHash(rendering) === after).toBe(!extra);
+    expect(rendering.endsWith(extra)).toBe(true);
   });
 
   it('rewrites hardcoded ports in a default skill', () => {

@@ -186,6 +186,7 @@ import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findR
 import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
 import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
+import { telegramIntegrityCheck, JOB_TOPIC_CHECK } from '../commands/init.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
 import { getDefaultJobs, OLD_TEMPLATES_DRIFT_COMMAND, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
@@ -3601,6 +3602,7 @@ export class PostUpdateMigrator {
     this.migrateLegacyDefaultJobs(result);
     this.autoMigrateLegacyJobsJson(result);
     this.migrateSkillPortHardcoding(result);
+    this.migrateTelegramIntegrityCheck(result);
     this.migrateFeedbackSkillSource(result);
     this.migrateSchedulerSkillReportChoice(result);
     this.migrateBuildSkillMethodology(result);
@@ -7832,6 +7834,45 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/instar-scheduler/SKILL.md (per-job report choice)');
     } catch (err) {
       result.errors.push(`skills/instar-scheduler/SKILL.md report choice migration: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private migrateTelegramIntegrityCheck(result: MigrationResult): void {
+    let oldHash = '';
+    let newHash = '';
+    for (const root of ['.instar', '.claude', '.agents']) {
+      const relative = path.join(root, 'skills', 'state-integrity-check', 'SKILL.md');
+      const file = path.join(this.config.projectDir, relative);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const text = fs.readFileSync(file, 'utf8');
+        const section = text.match(/^### 4\. Config-Reality Match\n[\s\S]*?(?=\n\n### 5\. Handoff Note Staleness)/m)?.[0];
+        const port = section?.match(/localhost:\$\{INSTAR_PORT:-(\d+)\}\/health/)?.[1];
+        const oldTopicCheck = `Read \\\`.instar/state/job-topic-mappings.json\\\`. For each mapping, verify the topic ID is reachable:`;
+        let next = text.replace(oldTopicCheck, JOB_TOPIC_CHECK);
+        const stock = `### 4. Config-Reality Match
+
+Read \\\`.instar/config.json\\\`. If Telegram is configured, verify the bot is connected:
+
+\\\`\\\`\\\`
+curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/health
+\\\`\\\`\\\`
+
+Check if the telegram field shows connected. If config says telegram but health says disconnected, report the discrepancy.`;
+        if (port && section === stock) next = next.replace(section, () => telegramIntegrityCheck(Number(port)));
+        if (root === '.instar') {
+          oldHash = skillBodyHash(text) ?? '';
+        } else if (oldHash && newHash && text.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1] === oldHash) {
+          // Keep edits outside the check protected by the current canonical stamp.
+          next = next.replace(SKILL_STAMP_LINE_RE, SKILL_STAMP_KEY + ': ' + newHash);
+        }
+        if (next === text) continue;
+        fs.writeFileSync(file, next);
+        if (root === '.instar') newHash = skillBodyHash(next) ?? '';
+        result.upgraded.push(relative + ' (check the local Telegram channel)');
+      } catch (err) {
+        result.errors.push(relative + ' Telegram check migration: ' + String(err));
+      }
     }
   }
 
