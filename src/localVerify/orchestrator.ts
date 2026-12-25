@@ -565,6 +565,10 @@ export function parseNameStatus(out: string): Array<{ status: string; path: stri
 
 const VERIFY_COMMIT_MESSAGE = 'local-verify merge';
 
+/** Everything of the repository that `npm ci` reads, the files of its postinstall script included. */
+export const INSTALL_INPUTS = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc',
+  'scripts/fix-better-sqlite3.cjs', 'scripts/resolve-node-binary.cjs'];
+
 class RunError extends Error {
   constructor(public readonly step: string, detail: string) {
     super(`${step}: ${detail}`);
@@ -972,11 +976,14 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     if (trainCurrent && !trainCurrent()) throw new RunError('train-input', 'pins changed before base measurement');
     // Evaluate the base while its checkout, lockfile and dependencies are still
     // outside PR command custody. Keep only the result in memory for the comparison.
-    if (!input.mainFailureFiles) mainMeasurement = await measureTrustedBase();
-
-    if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
-    await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
-    worktreeCreated = true;
+    // One folder serves both when they install the same packages.
+    const oneFolder = !input.mainFailureFiles && await measureBaseInRunDir();
+    if (!oneFolder) {
+      if (!input.mainFailureFiles) mainMeasurement = await measureTrustedBase();
+      if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
+      await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
+      worktreeCreated = true;
+    }
     if (input.slotId !== undefined) {
       // The harness comes from the tested tree. An older tree can only run solo.
       for (const [file, expected] of Object.entries(PAIRED_FIXTURES)) {
@@ -994,10 +1001,12 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     // HUSKY=0 for the install only: set for the lanes it makes husky's prepare
     // script print "HUSKY=0 skip install" on stdout, which breaks every test that
     // parses `npm pack --json` (found on the first full real runs).
-    const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
-    if (ci.status !== 0) {
-      captureProcessExit('npm-ci', ci);
-      throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    if (!oneFolder) {
+      const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
+      if (ci.status !== 0) {
+        captureProcessExit('npm-ci', ci);
+        throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+      }
     }
     installed = true;
 
@@ -2429,6 +2438,43 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
     const keys = parseUniverseOutput(r.stdout);
     return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
+  }
+
+  /**
+   * Main first, then the change, in the run's own folder: one checkout and one install instead of two.
+   * Main is measured before any command of the change runs, as with a folder of its own. Only when
+   * both install the same packages. False: the folder is gone and the caller goes the longer way.
+   */
+  async function measureBaseInRunDir(): Promise<boolean> {
+    let reason = 'packages-differ';
+    try {
+      const same = await git(['diff', '--quiet', changeBase, mergeCommit, '--', ...INSTALL_INPUTS], 'install-inputs');
+      if (same.status === 0) {
+        reason = 'worktree-add';
+        if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
+        worktreeCreated = true; // Cleaned up even if the add fails partway through.
+        await gitOk(['worktree', 'add', '--detach', p.runDir, changeBase], 'worktree-add');
+        reason = 'npm-ci';
+        const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
+        if (ci.status === 0) {
+          mainMeasurement = await withOneRetry(() => evaluateUniverse(p.runDir, runEnv), 'main', seams.log);
+          reason = 'checkout';
+          const gitDir = worktreeGitDir(seams, p);
+          if (gitDir) {
+            await gitOk(['checkout', '--quiet', '--detach', mergeCommit], 'checkout', { gitDir, workTree: p.runDir });
+            seams.log({ event: 'base-folder', way: 'shared' });
+            return true;
+          }
+        }
+      }
+    } catch (e) {
+      if (e instanceof RunError && e.step === 'deadline:total') throw e;
+      reason += `: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+    }
+    seams.log({ event: 'base-folder', way: 'separate', reason });
+    if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
+    worktreeCreated = false;
+    return false;
   }
 
   async function measureTrustedBase(): Promise<EvalResult> {

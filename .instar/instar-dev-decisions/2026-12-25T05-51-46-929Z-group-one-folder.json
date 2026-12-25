@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-25T05:51:46.929Z",
+  "slug": "group-one-folder",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5815fdacc5e5b00791bccd520b80a7afbc91087c93cfe736cd998461c2b75dbf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A run sets up one folder instead of two; no new action is added and nothing repeats."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One file of the test runner sets up its folder once instead of twice, with the present way as fallback; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-51-20-567Z-group-one-folder-ecd62141.json",
+      "hash": "20617b9f0a72b4523e4b3c1e3e650736980fb61f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-folder.md",
+      "hash": "af383353073473f4f112ddd928e5c03e1cdb7a1d",
+      "stagedHash": "af383353073473f4f112ddd928e5c03e1cdb7a1d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 864
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 55,
+        "deleted": 9,
+        "baseBlob": "ba61b8d2a9daac483cac1c502cd642258afd4139",
+        "stagedBlob": "ab161cf9a684941799709d1ce0cfa697416493b1"
+      }
+    ]
+  }
+}

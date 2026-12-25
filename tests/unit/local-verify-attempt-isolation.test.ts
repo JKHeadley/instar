@@ -313,7 +313,7 @@ describe('runVerify with an attempt id (real set-up and cleanup)', () => {
     let installs = 0;
     const { seams } = realFsSeams(undefined, { pastCheckout: true, onRunInstall: () => { installs++; } });
     await runQuietly(input({ attemptId: ID_A }), seams);
-    expect(installs).toBe(1); // the run got past its checkout
+    expect(installs).toBe(2); // the run got past its checkout: one install with main in the folder, one with the change
     const pa = verifyPaths(home, HEAD, { attemptId: ID_A });
     expect(fs.existsSync(path.join(pa.runDir, '.git'))).toBe(true); // a failed attempt keeps its checkout
     expect(fs.existsSync(path.join(pa.runDir, FAILURE_EVIDENCE_FILE))).toBe(true);

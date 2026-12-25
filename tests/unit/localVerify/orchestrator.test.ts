@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
-  runVerify, verifyPaths, splitScript, parseNameStatus, bareConfigTemplate,
+  runVerify, INSTALL_INPUTS, verifyPaths, splitScript, parseNameStatus, bareConfigTemplate,
   type OrchestratorSeams, type VerifyRunInput, type VerifyRunResult, type GitResult, type ExecResult,
 } from '../../../src/localVerify/orchestrator.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
@@ -148,6 +148,7 @@ function fake(o: FakeOpts = {}) {
   let holderCall = 0;
   let pid = 1000;
   let preflightRun = 0;
+  let changeInRunDir = false; // what the run's folder holds: main first, then the change
   const soloRuns = new Map<string, number>();
   const shardLists: Array<{ lane: string; files: string[] }> = [];
 
@@ -170,7 +171,7 @@ function fake(o: FakeOpts = {}) {
       case 'merge-tree': return o.mergeTreeStatus ? { status: o.mergeTreeStatus, stdout: `${TREE}\nCONFLICT`, stderr: '', timedOut: false } : ok(`${TREE}\n`);
       case 'commit-tree': return ok(`${COMMIT}\n`);
       case 'worktree': {
-        if (args[1] === 'add') { dirs.add(args[3]); files.set(path.join(args[3], '.git'), `gitdir: ${P.bare}/worktrees/${path.basename(args[3])}\n`); }
+        if (args[1] === 'add') { if (args[3] === P.runDir) changeInRunDir = args[4] !== BASE; dirs.add(args[3]); files.set(path.join(args[3], '.git'), `gitdir: ${P.bare}/worktrees/${path.basename(args[3])}\n`); }
         if (args[1] === 'remove') dirs.delete(args[2]);
         return ok();
       }
@@ -179,6 +180,7 @@ function fake(o: FakeOpts = {}) {
         const extra = [...Object.values(o.laneFiles ?? {}), ...Object.values(o.laneNamed ?? {})].flatMap((m) => Object.keys(m ?? {}));
         return ok(['package.json', 'src/index.ts', ...TEST_FILES, ...extra, ...(o.extraTree ?? []), 'tests/fixtures/x.test.ts'].join('\n') + '\n');
       }
+      case 'checkout': changeInRunDir = true; return ok();
       case 'merge-base': return ok(`${MB}\n`);
       case 'diff': return ok(o.diff ?? 'M\ttests/unit/a.test.ts\nM\tsrc/index.ts\n');
       case 'log': return o.log ? o.log(args) : ok('');
@@ -212,7 +214,7 @@ function fake(o: FakeOpts = {}) {
       execCalls.push({ command, args, env: opts.env, deadlineMs: opts.deadlineMs });
       opts.onPid?.(++pid);
       if (o.universe && command === process.execPath && String(args[0]).endsWith('vite-node.mjs')) {
-        const side = opts.cwd === P.runDir ? o.universe.head : o.universe.main;
+        const side = opts.cwd === P.runDir && changeInRunDir ? o.universe.head : o.universe.main;
         return side === 'fail'
           ? { status: 1, signal: null, stdout: '', stderr: 'loader failed', deadlineKilled: false, pid }
           : { status: 0, signal: null, stdout: `noise\n${JSON.stringify(side)}\n`, stderr: '', deadlineKilled: false, pid };
@@ -515,7 +517,8 @@ describe('runVerify — happy path', () => {
     expect(verbs).toContain(`update-ref refs/remotes/origin/main ${BASE}`);
     expect(verbs).toContain(`merge-tree --write-tree ${BASE} ${HEAD}`);
     expect(verbs).toContain(`commit-tree ${TREE} -p ${BASE} -p ${HEAD} -m local-verify merge`);
-    expect(verbs).toContain(`worktree add --detach ${P.runDir} ${COMMIT}`);
+    expect(verbs).toContain(`worktree add --detach ${P.runDir} ${BASE}`);
+    expect(verbs).toContain(`checkout --quiet --detach ${COMMIT}`);
     expect(verbs).toContain(`worktree remove ${P.runDir}`);
     // Bare clone config and hooks reset every run.
     expect(f.files.get(path.join(P.bare, 'config'))).toContain('noreply@local');
@@ -1766,7 +1769,7 @@ describe('runVerify — repository pinning and the init-skip check', () => {
     const f = fake();
     await runVerify(input(), f.seams);
     for (const c of f.gitCalls) {
-      if (c.args[0] === 'status') {
+      if (c.args[0] === 'status' || c.args[0] === 'checkout') {
         expect(c).toMatchObject({ gitDir: `${P.bare}/worktrees/${path.basename(P.runDir)}`, workTree: P.runDir, cwd: P.runDir });
       } else {
         expect(c).toMatchObject({ gitDir: P.bare, cwd: P.verifyRoot });
@@ -3371,9 +3374,74 @@ describe('runVerify with a borrowed helper: the mass rule is the whole verify\'s
 });
 
 
+/** The change installs other packages than main, so main gets a folder of its own. */
+const otherPackages = (args: string[]): GitResult | null =>
+  args[0] === 'diff' && args[1] === '--quiet' ? { status: 1, stdout: '', stderr: '', timedOut: false } : null;
+
+describe('runVerify: one folder for main and the change', () => {
+  const steps = (f: ReturnType<typeof fake>): string[] => {
+    const seen: string[] = [];
+    const { git, exec } = f.seams;
+    f.seams.git = (args, opts) => {
+      if (args[0] === 'checkout' || (args[0] === 'worktree' && args[1] === 'add')) {
+        seen.push(`${args[0]} ${args.at(-1) === BASE ? 'main' : 'change'} in ${(args[3] === P.runDir || opts.workTree === P.runDir) ? 'run' : 'own'}`);
+      }
+      return git(args, opts);
+    };
+    f.seams.exec = (command, args, opts) => {
+      if (command === 'npm') seen.push(`install in ${opts.cwd === P.runDir ? 'run' : 'own'}`);
+      if (command === process.execPath) seen.push(`evaluate in ${opts.cwd === P.runDir ? 'run' : 'own'}`);
+      return exec(command, args, opts);
+    };
+    return seen;
+  };
+  const way = (f: ReturnType<typeof fake>) => f.logs.filter((l) => l.event === 'base-folder');
+  const longWay = ['worktree main in own', 'install in own', 'evaluate in own', 'worktree change in run', 'install in run', 'evaluate in run'];
+
+  it('checks out and installs once, and measures main before the change is in the folder', async () => {
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const seen = steps(f);
+    const r = await runVerify(input(), f.seams);
+    expect(seen).toEqual(['worktree main in run', 'install in run', 'evaluate in run', 'checkout change in run', 'evaluate in run']);
+    expect(r).toMatchObject({ kind: 'record', record: { outcome: 'success', switchedOff: { status: 'measured', added: ['new'], left: ['gone'] } } });
+    expect(way(f)).toMatchObject([{ way: 'shared' }]);
+  });
+
+  it('asks about every file the install reads, with the scripts it starts', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
+    const lifecycle = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare'];
+    expect(Object.fromEntries(lifecycle.flatMap((k) => pkg.scripts[k] ? [[k, pkg.scripts[k]]] : [])))
+      .toEqual({ postinstall: 'node scripts/fix-better-sqlite3.cjs', prepare: 'husky' });
+    const reached = new Set<string>();
+    const follow = (rel: string) => {
+      if (reached.has(rel)) return;
+      reached.add(rel);
+      const text = fs.readFileSync(path.join(root, rel), 'utf-8');
+      for (const m of text.matchAll(/require\(\s*['"](\.[^'"]+)['"]/g)) follow(path.join(path.dirname(rel), m[1]));
+    };
+    follow('scripts/fix-better-sqlite3.cjs');
+    expect(INSTALL_INPUTS).toEqual(expect.arrayContaining(['package.json', 'package-lock.json', '.npmrc', ...reached]));
+  });
+
+  it.each<[string, FakeOpts['gitOverride'], string[], string]>([
+    ['the change installs other packages', otherPackages, longWay, 'packages-differ'],
+    ['git cannot compare them', (args) => args[1] === '--quiet' && args[0] === 'diff' ? { status: 128, stdout: '', stderr: 'bad object', timedOut: false } : null, longWay, 'packages-differ'],
+    ['the change cannot be put into the folder', (args) => args[0] === 'checkout' ? { status: 1, stdout: '', stderr: 'refused', timedOut: false } : null,
+      ['worktree main in run', 'install in run', 'evaluate in run', 'checkout change in run', ...longWay], 'checkout'],
+  ])('goes the longer way when %s, with the same result, and says so', async (_name, gitOverride, expected, reason) => {
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] }, gitOverride });
+    const seen = steps(f);
+    const r = await runVerify(input(), f.seams);
+    expect(seen).toEqual(expected);
+    expect(r).toMatchObject({ kind: 'record', record: { outcome: 'success', switchedOff: { status: 'measured', added: ['new'], left: ['gone'] } } });
+    expect(way(f)).toEqual([expect.objectContaining({ way: 'separate', reason: expect.stringContaining(reason) })]);
+  });
+});
+
 describe('runVerify: the switched-off set step (fix-classification §4)', () => {
   it('records the set measured on main\'s own tree against the merge tree', async () => {
-    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] }, gitOverride: otherPackages });
     const exec = f.seams.exec;
     const measurementSteps: string[] = [];
     f.seams.exec = (command, args, opts) => {
@@ -3418,7 +3486,7 @@ describe('runVerify: the switched-off set step (fix-classification §4)', () => 
       const base = git('-C', source, 'rev-parse', 'HEAD');
       git('clone', '--quiet', '--bare', source, paths.bare);
       fs.writeFileSync(path.join(paths.bare, 'config'), bareConfigTemplate(source));
-      const f = fake({ universe: { head: ['head'], main: ['base'] } });
+      const f = fake({ universe: { head: ['head'], main: ['base'] }, gitOverride: otherPackages });
       const fakeGit = f.seams.git;
       let baseDir: string | undefined;
       let actualAdd: GitResult | undefined;
@@ -3479,7 +3547,7 @@ describe('runVerify: the switched-off set step (fix-classification §4)', () => 
       universe: { head: ['a'], main: ['a'] },
       gitOverride: (args) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE
         ? { status: 1, stdout: '', stderr: 'checkout refused', timedOut: false }
-        : null,
+        : otherPackages(args),
     });
     const r = await runVerify(input(), f.seams);
     expect(r.kind).toBe('record');
@@ -3494,7 +3562,7 @@ describe('runVerify: the switched-off set step (fix-classification §4)', () => 
 
 describe('runVerify: the switched-off step respects the run (second pass, finding 5)', () => {
   it('a failing main evaluation is re-measured once without a second checkout or install', async () => {
-    const f = fake({ universe: { head: ['a'], main: 'fail' } });
+    const f = fake({ universe: { head: ['a'], main: 'fail' }, gitOverride: otherPackages });
     let prInstallStarted = false;
     const exec = f.seams.exec;
     f.seams.exec = (command, args, opts) => {
