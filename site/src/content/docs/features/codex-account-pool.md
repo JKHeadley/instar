@@ -52,14 +52,9 @@ Instar's usual LLM metrics are recorded against the **component that asked**, wh
 is the right shape for "what does this feature cost" and the wrong shape for "is
 this account unwell".
 
-`CodexAccountHealth` supplies the missing dimension: a bounded, in-memory,
-time-windowed record of p50 latency and error rate **per account**.
-
-It refuses to answer when it cannot answer honestly. With too few samples in the
-window it returns nothing rather than a number — because a trigger acting on two
-samples would move live sessions on noise. It is deliberately not persisted: health
-is a claim about the last few minutes, and a reading resurrected across a restart
-would be a confident answer about a world that no longer exists.
+For its internal Codex calls Instar therefore also counts, **per account** and per
+clock hour, how many calls ran, how many failed and how long they took on average.
+The numbers are for reading only; they move nothing by themselves.
 
 ## Moving work off a degrading account
 
@@ -67,6 +62,8 @@ The proactive swap monitor gains a `degradation` trigger alongside its existing
 quota trigger. An account that is slow **or** failing becomes a candidate to move
 off, regardless of how full it is — which is the point, since quota is often not the
 problem.
+
+No readings reach this trigger today, so it never fires.
 
 It bypasses only *source* pressure. Target freshness, per-target ceilings,
 anti-thrash dwell and execution-time revalidation all still apply, and the swap

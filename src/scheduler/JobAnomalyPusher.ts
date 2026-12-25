@@ -38,6 +38,7 @@
  * Audit: reason ids, classes, transitions and outcomes only — never raw output.
  */
 
+import { isQuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import { Cron } from 'croner';
 import type { JobDefinition } from '../core/types.js';
 import type { AnomalyDecl, ParsedScriptRun } from './jobScriptProtocol.js';
@@ -72,6 +73,7 @@ export function ownerFor(reasonId: string): string {
   if (reasonId === 'sessions-exhausted') return 'the session reaper and the resume queue';
   if (reasonId === 'llm-unreliable') return 'the provider circuit breakers and the failure swap';
   if (reasonId.startsWith('degradation:')) return `the subsystem that reported it (${reasonId.slice('degradation:'.length)})`;
+  if (reasonId === 'disk-low' || reasonId === 'disk-critical') return 'the disk steward';
   if (reasonId === 'undelivered-reminders') return 'the reminder service (its retries are already exhausted)';
   return 'no owner';
 }
@@ -142,7 +144,8 @@ export interface JobAnomalyPusherDeps {
 export interface PushRecord {
   kinds: Array<{ episodeId: string; reasonId: string; kind: PushKind }>;
   text: string;
-  outcome: 'delivered' | 'not-delivered' | 'audit-only' | 'suppressed' | 'no-topic';
+  /** `recorded`: job reports are quiet by default, so Telegram kept the push in Notifications. Settled, never retried. */
+  outcome: 'delivered' | 'recorded' | 'not-delivered' | 'audit-only' | 'suppressed' | 'no-topic';
   path?: 'reply' | 'advisory-ack' | 'view-link' | 'jobs-tab';
   narration: Narration['source'];
 }
@@ -337,6 +340,8 @@ export class JobAnomalyPusher implements ScriptRunObserver {
       .map(ep => [ep.id, ep])).values()];
     if (due.length > 0) {
       report.push = await this.deliver(job, machineId, due, runN, at, report);
+      // Nobody saw a quiet push. A critical reason has no calm item of its own, so it gets one now.
+      if (report.push.outcome === 'recorded') calmRaises.push(...due.filter(ep => ep.class === 'critical'));
     }
 
     // Writes AFTER the push (critical: the push never waits on a disk that may be full).
@@ -514,14 +519,16 @@ export class JobAnomalyPusher implements ScriptRunObserver {
     } else {
       const res = await this.sendWithGate(job, machineId, topicId, text, narration, eps, logicalSendId);
       if (res.delivered) outcome = 'delivered';
+      else if (res.recorded) outcome = 'recorded';
       path = res.path;
     }
 
-    if (outcome === 'delivered') {
+    if (outcome === 'delivered' || outcome === 'recorded') {
       const hadUndelivered = eps.some(e => e.undeliveredRaised);
       markPushed(this.now());
       if (hadUndelivered && !this.d.store.listOpen().some(e => e.machineId === machineId && e.undeliveredRaised && !e.pushed)) {
-        await this.safeClear(`job-anomaly-undelivered:${machineId}`, 'the pending job-anomaly push was delivered');
+        await this.safeClear(`job-anomaly-undelivered:${machineId}`,
+          outcome === 'recorded' ? 'the pending job-anomaly push was kept in Notifications' : 'the pending job-anomaly push was delivered');
       }
     } else {
       for (const e of eps) {
@@ -551,15 +558,15 @@ export class JobAnomalyPusher implements ScriptRunObserver {
 
   /** Send through the chokepoint; answer an advisory once; on a block, fall to the fixed sentence + view link. */
   private async sendWithGate(job: JobDefinition, machineId: string, topicId: number, text: string, narration: Narration,
-    eps: AnomalyEpisode[], logicalSendId: string): Promise<{ delivered: boolean; path: PushRecord['path'] }> {
+    eps: AnomalyEpisode[], logicalSendId: string): Promise<{ delivered: boolean; recorded?: boolean; path: PushRecord['path'] }> {
     const metadata: Record<string, unknown> = { provenance: 'automation', source: PRODUCER_ID, jobSlug: job.slug, machineId };
-    let first: { delivered: boolean; body: Record<string, unknown> | null; status: number };
+    let first: { delivered: boolean; recorded: boolean; body: Record<string, unknown> | null; status: number };
     try {
       first = await this.post(topicId, { text, metadata }, narration.author, logicalSendId);
     } catch {
       return { delivered: false, path: 'reply' }; // outcome unknown ⇒ unpushed, retried with the same key
     }
-    if (first.delivered) return { delivered: true, path: 'reply' };
+    if (first.delivered || first.recorded) return { delivered: first.delivered, recorded: first.recorded, path: 'reply' };
     let verdict = first;
     let path: PushRecord['path'] = 'reply';
     if (first.status === 422 && first.body?.error === 'tone-gate-advisory' && typeof first.body.rule === 'string') {
@@ -575,7 +582,7 @@ export class JobAnomalyPusher implements ScriptRunObserver {
         // @silent-fallback-ok: undelivered is returned to the durable retry path; no send is claimed.
         return { delivered: false, path };
       }
-      if (verdict.delivered) return { delivered: true, path };
+      if (verdict.delivered || verdict.recorded) return { delivered: verdict.delivered, recorded: verdict.recorded, path };
     }
     const body = verdict.body;
     const blocked = verdict.status === 422 && (body?.error === 'tone-gate-blocked' || body?.blockedBy === 'credential-exposure-guard'
@@ -586,7 +593,7 @@ export class JobAnomalyPusher implements ScriptRunObserver {
   }
 
   private async sendBlockedFallback(job: JobDefinition, machineId: string, topicId: number, eps: AnomalyEpisode[],
-    body: Record<string, unknown> | null): Promise<{ delivered: boolean; path: PushRecord['path'] }> {
+    body: Record<string, unknown> | null): Promise<{ delivered: boolean; recorded?: boolean; path: PushRecord['path'] }> {
     const machine = this.machineName(machineId);
     const ids = eps.map(e => e.reasonId);
     const credentialWall = body?.blockedBy === 'credential-exposure-guard' || body?.reason === 'credential-exposure-guard';
@@ -606,7 +613,7 @@ export class JobAnomalyPusher implements ScriptRunObserver {
     const path: PushRecord['path'] = link ? 'view-link' : 'jobs-tab';
     try {
       const res = await this.d.sendDeterministicTopic(topicId, text);
-      return { delivered: Number.isSafeInteger(res?.messageId), path };
+      return { delivered: Number.isSafeInteger(res?.messageId), recorded: isQuietReceipt(res), path };
     } catch {
       return { delivered: false, path };
     }
@@ -615,7 +622,7 @@ export class JobAnomalyPusher implements ScriptRunObserver {
   private async post(topicId: number, body: Record<string, unknown>, author: OriginAutomationAuthor, logicalSendId: string) {
     const resp = await this.d.sendAutomationReply(PRODUCER_ID, topicId, body, author, logicalSendId);
     const json = await resp.json().catch(() => null) as Record<string, unknown> | null;
-    return { delivered: resp.ok && Number.isSafeInteger(json?.messageId), body: json, status: resp.status };
+    return { delivered: resp.ok && Number.isSafeInteger(json?.messageId), recorded: resp.ok && isQuietReceipt(json), body: json, status: resp.status };
   }
 
   // ── helpers ───────────────────────────────────────────────────────

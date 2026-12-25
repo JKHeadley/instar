@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-recorded-alarm-is-settled",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T02:04:01.210Z",
+  "artifactPath": "upgrades/side-effects/group-recorded-alarm-is-settled.md",
+  "artifactSha256": "0fa4862a99be597612e540a48d9df0348cdf1cbd17066b6c2ecae4f2a4ad8e4a",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "site/src/content/docs/features/codex-account-pool.md",
+    "site/src/content/docs/features/privacy-routing.md",
+    "src/core/CodexAccountHealth.ts",
+    "src/scheduler/JobAnomalyPusher.ts",
+    "tests/unit/codex-account-health.test.ts",
+    "tests/unit/job-anomaly-pusher.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing answer is recognised in one file one file without a caller is removed and pages are corrected; no new route or setting, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/recorded-alarm-is-settled.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-recorded-alarm-is-settled.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "872db8fd09a95dc895501ef0924cbe5dbb91a462d6d05189e2414c50d1949635",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T02:04:01.619Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "an existing repeat ends sooner unused code is removed and pages are corrected; no loop, timer or retry is added"
+  }
+}

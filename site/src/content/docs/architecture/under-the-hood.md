@@ -497,7 +497,7 @@ For outbound completion assertions, `TurnEvidence` extracts the closed structura
 
 `PasteManager`, `TruncationDetector`.
 
-### `src/privacy/` — sensitive-response routing
+### `src/privacy/` — sensitive-response routing (written, not connected yet)
 
 `OutputPrivacyRouter`.
 

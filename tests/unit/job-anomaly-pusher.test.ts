@@ -5,6 +5,13 @@ import {
   JobAnomalyPusher, ADVISORY_ACK_REASON, cronIntervalMs,
   type JobAnomalyPusherDeps, type AttentionRaise, type HealAttemptResult,
 } from '../../src/scheduler/JobAnomalyPusher.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { buildNeeds } from '../../dashboard/console/home-model.js';
 import type { ParsedScriptRun, ParsedAnomaly } from '../../src/scheduler/jobScriptProtocol.js';
 import type { JobDefinition } from '../../src/core/types.js';
 
@@ -146,7 +153,7 @@ describe('JobAnomalyPusher — anomaly path (§5.4, §12)', () => {
     await h.doRun(run('success', [an('disk-low')]));
     expect(h.raised).toHaveLength(1);
     expect(h.raised[0]).toMatchObject({ priority: 'LOW', sourceContext: 'health-check', conditionKey: 'job-anomaly:m1:disk-low' });
-    expect(h.raised[0].summary).toMatch(/^disk-low on the mini: seen since .+; owned by no owner$/);
+    expect(h.raised[0].summary).toMatch(/^disk-low on the mini: seen since .+; owned by the disk steward$/);
     expect(h.sends).toHaveLength(0);
     for (let t = 0; t < 23; t++) { h.advance(INTERVAL); await h.doRun(run('success', [an('disk-low')])); }
     expect(h.sends).toHaveLength(0); // 5h45m
@@ -320,7 +327,7 @@ describe('JobAnomalyPusher — anomaly path (§5.4, §12)', () => {
     clock += INTERVAL;
     await b.p.processRun({ job, machineId: 'm1', runId: 'b', parsed: run('success', [an('disk-low'), an('disk-critical', 'critical')]) });
     expect(b.raised).toHaveLength(0); expect(b.sends).toHaveLength(0);
-    fs.rmSync(dir, { recursive: true, force: true });
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/job-anomaly-pusher.test.ts' });
   });
 
   it('the evidence block is rendered verbatim and never sent through the model', async () => {
@@ -436,6 +443,72 @@ describe('JobAnomalyPusher — anomaly path (§5.4, §12)', () => {
     const r = await h.doRun(run('success', [an('disk-critical', 'critical')]));
     expect(r.push?.outcome).toBe('not-delivered');
     expect(h.store.listOpen()[0].pushed).toBe(false);
+  });
+
+  const quiet = { delivered: false, recorded: true, quietId: 'q-1' };
+
+  it('a push kept quiet is settled: no retry, no undelivered item, and a critical reason gets one calm item', async () => {
+    const h = harness({ sendImpl: () => resp(200, { ok: true, topicId: 100, ...quiet }) });
+    const r = await h.doRun(run('success', [an('disk-critical', 'critical', 'free 4%')]));
+    expect(r.push?.outcome).toBe('recorded');
+    for (let i = 0; i < 30; i++) {
+      h.advance(60 * 60_000);
+      await h.doRun(run('success', [an('disk-critical', 'critical', 'free 4%')]));
+    }
+    expect(h.sends).toHaveLength(1);
+    expect(h.raised).toHaveLength(1);
+    expect(h.raised[0]).toMatchObject({ priority: 'LOW' });
+    expect(h.raised[0].id).toContain('disk-critical');
+    expect(h.raised[0].summary).toContain('owned by the disk steward');
+    // three clean runs close the episode and its item
+    for (let i = 0; i < 3; i++) { h.advance(INTERVAL); await h.doRun(run('success')); }
+    expect(h.cleared.map(([key]) => key)).toEqual([h.raised[0].conditionKey]);
+  });
+
+  it('the calm item of a quiet critical reason is a record: no Telegram call and nothing the owner has to do', async () => {
+    const h = harness({ sendImpl: () => resp(200, { ok: true, ...quiet }) });
+    await h.doRun(run('success', [an('disk-critical', 'critical', 'free 4%')]));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'job-alarm-'));
+    const gate = new NotificationSelectivityGate(root, 'm1', () => ({ enabled: true, dryRun: false }));
+    const transport = vi.fn();
+    vi.stubGlobal('fetch', transport);
+    try {
+      const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001' }, root);
+      adapter.selectivity = gate;
+      const row = await adapter.createAttentionItem(h.raised[0]);
+      expect(row).toMatchObject({ status: 'OPEN', priority: 'LOW', hubHeld: true });
+      expect(transport).not.toHaveBeenCalled();
+      const needs = (item: object) => buildNeeds({ ok: true, data: { items: [item], pool: { failed: [] } } }).count;
+      expect(needs(row)).toBe(0);
+      expect(needs({ ...row, category: 'approval' })).toBe(1); // control: a real ask is counted
+    } finally {
+      vi.unstubAllGlobals();
+      await gate.close();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/job-anomaly-pusher.test.ts' });
+    }
+  });
+
+  it.each(['advisory answer', 'fixed sentence'])('a push kept quiet on the %s is settled too', async (way) => {
+    const first = way === 'advisory answer'
+      ? resp(422, { error: 'tone-gate-advisory', rule: 'B3_CONFIG_KEY', decisionRef: 'dq-1' }) : resp(422, { error: 'tone-gate-blocked' });
+    let n = 0;
+    const h = harness({ sendImpl: () => (++n === 1 ? first : resp(200, { ok: true, ...quiet })), sendDeterministicTopic: async () => quiet as never });
+    const r = await h.doRun(run('success', [an('disk-critical', 'critical')]));
+    expect(r.push?.outcome).toBe('recorded');
+    h.advance(2 * 60 * 60_000);
+    await h.doRun(run('success', [an('disk-critical', 'critical')]));
+    expect(h.sends).toHaveLength(way === 'advisory answer' ? 2 : 1);
+  });
+
+  it('a failing push that is later kept quiet closes the undelivered item', async () => {
+    let failing = true;
+    const h = harness({ sendImpl: () => (failing ? resp(500, { error: 'x' }) : resp(200, { ok: true, ...quiet })) });
+    for (let i = 0; i < 8; i++) { h.advance(60 * 60_000); await h.doRun(run('success', [an('disk-critical', 'critical')])); }
+    expect(h.raised.map(x => x.id)).toEqual(['job-anomaly-undelivered:m1']);
+    failing = false;
+    h.advance(60 * 60_000);
+    await h.doRun(run('success', [an('disk-critical', 'critical')]));
+    expect(h.cleared.map(([key]) => key)).toContain('job-anomaly-undelivered:m1');
   });
 
   it('the fixed template is sent when the model fails', async () => {
