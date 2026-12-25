@@ -9181,6 +9181,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       const previous = new Map([
         ['templates-drift-verifier', digest(OLD_TEMPLATES_DRIFT_COMMAND)],
         ['memory-export', 'cd74926127c62a2bdefcb06707cc158ec99a316d04bf4a64eaf623bb74181031'],
+        ['feedback-retry', 'c1a1f627c33bd646ae3246a2dbb86ae213a579821fc9b1282be264fc9f5231d0'],
         ['project-map-refresh', 'ad3f1c08787e1950e9d463d96b265c6872bc0d138faf0e99d119a23593fcdbf9'],
       ]);
       const repaired: string[] = [];

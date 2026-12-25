@@ -10,6 +10,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const port = 4321;
 const old = {
   'memory-export': `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; AGENT=$(python3 -c "import json; print(json.load(open('.instar/config.json')).get('agentName','Agent'))" 2>/dev/null); RESULT=$(curl -s -X POST -H "Authorization: Bearer $AUTH" -H "Content-Type: application/json" -d "{\\"filePath\\":\\".instar/MEMORY.md\\",\\"agentName\\":\\"$AGENT\\"}" http://localhost:\${INSTAR_PORT:-${port}}/semantic/export-memory 2>/dev/null); COUNT=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('entityCount',0))" 2>/dev/null || echo 0); EXCLUDED=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('excludedCount',0))" 2>/dev/null || echo 0); [ "$COUNT" -gt "0" ] && echo "Memory export: $COUNT entities written to MEMORY.md ($EXCLUDED excluded below threshold)." || echo "Memory export: no entities to export."`,
+  'feedback-retry': `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; RESULT=$(curl -s -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/feedback/retry 2>/dev/null); COUNT=$(echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('retried',0))" 2>/dev/null || echo 0); [ "$COUNT" -gt "0" ] && echo "Feedback retry: $COUNT item(s) forwarded." || echo "Feedback retry: nothing pending."`,
   'project-map-refresh': `RESULT=$(curl -s -X POST http://localhost:\${INSTAR_PORT:-${port}}/project-map/refresh -H "Authorization: Bearer $(python3 -c "import json; print(json.load(open('.instar/config.json')).get('authToken',''))" 2>/dev/null)" 2>/dev/null); echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(f'Project map refreshed: {d.get(\"totalFiles\",0)} files, {d.get(\"directories\",0)} dirs')" 2>/dev/null || echo "Project map refresh: done"`,
 };
 type Job = { slug: string; execute: { type: string; value: string } };
@@ -46,7 +47,18 @@ describe('scheduled job reports', () => {
     expect(result.stdout).toContain('235 files, 16 dirs');
   });
 
-  it.each(Object.keys(old))('%s signs in when the config only holds a placeholder for the token', slug => {
+  it.each([0, 2, 3])('reports %i actual forwards out of three attempts', succeeded => {
+    const result = run('feedback-retry', { ok: true, retried: 3, succeeded });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`forwarded ${succeeded} of 3 attempted items`);
+  });
+
+  it('does not claim the queue is empty when no retry was attempted', () => {
+    expect(run('feedback-retry', { ok: true, retried: 0, succeeded: 0 }).stdout)
+      .toContain('No feedback retries were attempted');
+  });
+
+  it.each(['memory-export', 'project-map-refresh'])('%s signs in when the config only holds a placeholder for the token', slug => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'job-token-'));
     try {
       fs.mkdirSync(path.join(root, '.instar'));
