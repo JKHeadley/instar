@@ -88,6 +88,37 @@ describe('the pages', () => {
     expect(sheet).not.toContain('About');
   });
 
+  it('a link naming two different cards opens neither, says so, and opens the one the person then chooses', async () => {
+    const other = card({ id: 'wc_fedcba9876543210', title: 'Another card' });
+    const board = { lanes: [{ lane: 'waiting-on-you', cards: [card(), other] }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: 2, policy: 'every-agent-card', pickups: null, behind: null, settings: null };
+    const reads = { '/work-board': ok(board), '/work/projects': ok({ projects: [] }) };
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const { closeSheet } = await import(path.join(CONSOLE, 'ui.js'));
+    const ctx = { get: vi.fn(async (p: string) => reads[p] || { ok: false, reason: 'no' }) };
+    const main = document.createElement('main'); document.body.replaceChildren(main);
+    location.hash = '#/work/board?card=wc_0123456789abcdef&card=wc_fedcba9876543210&card=wc_00112233445566aa';
+    await renderWork(main, ctx);
+    expect(document.querySelector('.sheet')).toBeNull();
+    const said = main.querySelector('.work-link-conflict');
+    expect(said?.textContent).toContain('This link names 3 different cards.');
+    expect(main.querySelectorAll('[data-card]').length).toBe(2); // the board itself is still there
+    const choices = [...said.querySelectorAll('a')];
+    expect(choices.map((a) => a.textContent)).toEqual(['Open “Rows: your answer”', 'Open “Another card”', 'Open card 3 in the link']);
+    await renderWork(main, ctx); // the page's own refresh keeps saying it, once
+    expect(main.querySelectorAll('.work-link-conflict').length).toBe(1);
+    location.hash = choices[1].getAttribute('href');
+    await renderWork(main, ctx);
+    expect(document.querySelector('.sheet .wc-title').textContent).toBe('Another card');
+    expect(main.querySelector('.work-link-conflict')).toBeNull();
+    closeSheet();
+    // The same card named twice is no conflict.
+    location.hash = '#/work/board?card=wc_0123456789abcdef&card=wc_0123456789abcdef';
+    await renderWork(main, ctx);
+    expect(document.querySelector('.sheet .wc-title').textContent).toBe('Rows: your answer');
+    expect(main.querySelector('.work-link-conflict')).toBeNull();
+    closeSheet();
+  });
+
   it('a session\'s card about a pull request says so and carries no tag', async () => {
     const c = card({ serverOwned: undefined, covers: ['pr:3404'], whyYou: 'Merging is your call.' });
     const board = { lanes: [{ lane: 'waiting-on-you', cards: [c] }, { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [], total: 0 }], waitingOnYou: 1, policy: 'every-agent-card', pickups: null, behind: null, settings: null };

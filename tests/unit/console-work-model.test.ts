@@ -226,6 +226,11 @@ describe('Done paging and links', () => {
     expect(donePageFrom('donePage=-1')).toBe(0);
     expect(cardFromQuery('card=wc_0123456789abcdef')).toBe('wc_0123456789abcdef');
     expect(cardFromQuery('card=../x')).toBeNull();
+    // The same card twice is one card; two different references are never settled by taking the first.
+    const one = 'wc_0123456789abcdef'; const two = 'wc_fedcba9876543210';
+    expect(cardFromQuery(`card=${one}&card=${one}`)).toBe(one);
+    expect(cardFromQuery(`card=${one}&card=${two}`)).toBeNull();
+    expect(cardFromQuery(`card=${one}&card=../x`)).toBeNull();
   });
 });
 

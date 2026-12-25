@@ -1595,6 +1595,9 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 
 /* Work board (work.js) */
 .work-page .work-lane { margin-top: var(--s-4); }
+.work-link-conflict { gap: var(--s-3); margin-bottom: var(--s-5); }
+.work-link-conflict p { margin: 0; }
+.work-link-conflict a { align-self: flex-start; max-width: 100%; height: auto; min-height: 44px; white-space: normal; text-align: left; }
 .work-discovery-matches { list-style: none; padding: 0; margin: 0; }
 .work-discovery-hit { padding: var(--s-2) 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .work-discovery-hit p { margin: var(--s-1) 0 0; }
