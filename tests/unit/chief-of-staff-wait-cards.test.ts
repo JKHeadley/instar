@@ -131,12 +131,13 @@ describe('Chief of Staff wait cards — open', () => {
     expect(after.need).not.toContain('a different, later note');
     expect(after.mirror?.waitSince).toBe(before.mirror?.waitSince);
   });
-  it('a confirm wait (every automatic item passes, judgment pending) reads as needing your OK', () => {
+  it('a confirm wait (every automatic item passes, judgment pending) asks the open item and never says done', () => {
     const t = rig();
     t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' });
     t.sync();
-    expect(t.card()!.card.title).toBe('Instar Agent Creation looks done and needs your OK');
-    expect(t.card()!.card.recommendation).toMatch(/Confirm done on the Chief of Staff/);
+    expect(t.card()!.card.title).toBe('Instar Agent Creation needs your decision');
+    expect(t.card()!.card.recommendation).not.toMatch(/Confirm done/);
+    expect(t.card()!.card.mirror?.waitKind).toBe('confirm');
   });
   it('the switch off writes nothing', () => {
     const t = rig({ enabled: false });
@@ -802,6 +803,21 @@ describe('the feature-off sweep remembers one clean sweep', () => {
     off = false; t.sync();
     off = true; t.sync();
     expect(scans).toBe(2);
+  });
+});
+
+describe('merged pull requests alone never make a project look done', () => {
+  const app: WaitCardProject = { conversationKey: CK, title: 'Instar App', goal: 'App and dashboard improve together.', doneDefinition: [
+    { id: 'pr', kind: 'deterministic', text: 'The notification fixes are merged.' }, { id: 'j', kind: 'judgment', text: 'The app and dashboard feel finished for now.' }] };
+  const card = (q: WaitCardProject) => composeWaitCard(q, waitKindOf(q.doneDefinition, { pr: 'pass' }, null), { pr: 'pass' }, null, '2026-11-16T16:36:54Z', 'r');
+  it('the card asks the item that is still open and names a place to act that exists', () => {
+    const c = card(app);
+    expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Decide: The app and dashboard feel finished for now.']);
+    expect(c.recommendation).toContain('reply in its conversation');
+    expect(JSON.stringify(c)).not.toMatch(/looks done|Confirm this project is done|Confirm done/);
+  });
+  it('a title over its limit does not bring the claim back', () => {
+    expect(card({ ...app, title: 'x'.repeat(400) }).title).toBe('A project needs your decision');
   });
 });
 

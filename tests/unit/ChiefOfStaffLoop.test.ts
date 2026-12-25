@@ -331,7 +331,7 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     const w = world({ bundle: { doneItems: { pr: 'pass' } } }); renew(w, T0 - H);
     bind(w, { doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'ok', kind: 'judgment', text: 'Owner happy' }] });
     await loop(w).tick();
-    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toMatch(/1 project looks finished and needs your OK/); expect(w.notes.join('\n')).toContain('"Owner happy"'); expect(w.noteActions[0]).toEqual([{ label: 'Done: 1 · Ship the thing', id: `cos:confirm-done:${CK}` }]);
+    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toMatch(/1 project needs your decision/); expect(w.notes.join('\n')).toContain('"Owner happy"'); expect(w.noteActions[0]).toEqual([{ label: 'Done: 1 · Ship the thing', id: `cos:confirm-done:${CK}` }]);
   });
   it('claims-done with a failing deterministic item ⇒ redirect; a second refutation ⇒ needs-you', async () => {
     const w = live({ judge: { verdict: 'claims-done', citedIds: ['run'], reason: 'says done' } }); const l = loop(w);
@@ -709,7 +709,7 @@ describe('ChiefOfStaffLoop — the note a person can read (operator report 2026-
     await loop(w, {}, { statusUrl: () => 'https://cos.example/dashboard/console/#/work/chats', projectUrl: (k) => `https://cos.example/dashboard/console/#/work/chats?c=${encodeURIComponent(k)}` }).tick();
     expect(w.notes).toHaveLength(1);
     const note = w.notes[0];
-    expect(note.startsWith('4 projects look finished and need your OK')).toBe(true);
+    expect(note.startsWith('4 projects need your decision')).toBe(true);
     expect(note).not.toContain("Confirm it's done?");
     expect(note.match(/every automatic check passes/g)).toBeNull();
     ["Emily Ghosh's affiliate intelligence project", 'Get Monroe AI ready for public launch', 'Keep AI spend under control and accounted for', "Keep Paul's requests and AI policy decisions moving"].forEach((t, i) => expect(note).toContain(`\n${i + 1}. ${t}\n`));

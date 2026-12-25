@@ -362,8 +362,10 @@ export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
 export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null, note: string | null, waitSince: string, _waitRef: string, limits: { need: number; title: number } = { need: 4000, title: 300 }, opts: { again?: boolean } = {}): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
   const m = p.measured ?? null;
   const own = m ? p.doneDefinition.filter((d) => m.decide.includes(d.id)) : [];
-  const fullTitle = own.length ? `${p.title} needs your decision` : kind === 'confirm' ? `${p.title} looks done and needs your OK` : `${p.title} is waiting on you`;
-  const title = fullTitle.length <= limits.title ? fullTitle : (own.length ? 'A project needs your decision' : kind === 'confirm' ? 'A project looks done and needs your OK' : 'A project is waiting on you').slice(0, limits.title);
+  // Passing automatic checks do not show that a project is done while an item is still the owner's to judge: ask that item.
+  const asks = own.length || kind !== 'confirm' || m ? own : p.doneDefinition.filter((d) => d.kind === 'judgment' && d.id && d.text);
+  const fullTitle = asks.length ? `${p.title} needs your decision` : kind === 'confirm' ? `${p.title} looks done and needs your OK` : `${p.title} is waiting on you`;
+  const title = fullTitle.length <= limits.title ? fullTitle : (asks.length ? 'A project needs your decision' : kind === 'confirm' ? 'A project looks done and needs your OK' : 'A project is waiting on you').slice(0, limits.title);
   const status = (d: { id: string; kind: string }): BriefCheckStatus => {
     if (d.kind === 'judgment') return !m || m.decide.includes(d.id) ? 'needs-you' : m.met[d.id] !== undefined ? 'passes' : m.measuring.includes(d.id) ? 'unknown' : own.length ? 'passes' : 'needs-you';
     const v = doneItems?.[d.id];
@@ -406,7 +408,7 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
   }
   if (!fits() && goal) lines[1] = 'Goal: see the project conversation.';
   if (!fits()) { const i = lines.findIndex((l) => l.startsWith('The Chief of Staff\'s check said')); if (i >= 0) lines[i] = 'The Chief of Staff\'s check left a note too long to show here; the project conversation has it.'; }
-  const recommendation = own.length
+  const recommendation = asks.length
     ? 'Decide the items marked as needing your judgment: check them on the project\'s page, or reply in its conversation.'
     : kind === 'confirm'
     ? 'Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project\'s conversation.'
@@ -418,7 +420,7 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
     : 'The Chief of Staff marks a project waiting on you only when its next step needs your answer. It does not decide for you.';
   const since = Date.parse(waitSince);
   const brief: WaitCardBrief = {
-    ask: own.length ? decideAsk(own) : waitAsk(kind, note),
+    ask: asks.length ? decideAsk(asks) : waitAsk(kind, note),
     ...(goal ? { goal: goal.length > BRIEF_GOAL_MAX ? `${goal.slice(0, BRIEF_GOAL_MAX - 1)}…` : goal } : {}),
     ...(items.length ? { checks: items.slice(0, BRIEF_ITEMS_MAX).map((d) => ({ text: itemText(d), status: status(d) })).map((c, i) => { const a = agents(items[i]); return a ? { ...c, text: `${c.text} (${a})` } : c; }) } : {}),
     ...(said ? { chiefSaid: said } : {}),
