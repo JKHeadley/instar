@@ -27512,7 +27512,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Attention Queue ─────────────────────────────────────────────
 
   router.post('/attention', async (req, res) => {
-    if (!ctx.telegram) {
+    if (!ctx.telegram && !ctx.localAttention) {
       res.status(503).json({ error: 'Telegram not configured' });
       return;
     }
@@ -27615,6 +27615,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const sticky = req.body.sticky === true ? true : undefined;
+
+    if (!ctx.telegram) {
+      // No Telegram: keep the item on the local list that GET /attention serves.
+      const kept = ctx.localAttention!.raise({
+        id, title, summary, category: category || 'general', priority,
+        description: description || undefined, sourceContext: sourceContext || undefined,
+      });
+      if (!kept) {
+        res.status(500).json({ error: 'The attention item could not be saved' });
+        return;
+      }
+      res.status(201).json(ctx.localAttention!.get(id));
+      return;
+    }
 
     try {
       const create = ctx.telegram.createAttentionItem({
