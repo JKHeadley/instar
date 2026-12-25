@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-leave-machine-out",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:16:51.981Z",
+  "artifactPath": "upgrades/side-effects/group-leave-machine-out.md",
+  "artifactSha256": "19c8a80b3f268f3cf540ee823902e3c9c09beed703697fa878abccc43110d1c7",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/StaleOwnerReleaseEngine.ts",
+    "src/core/types.ts",
+    "src/data/awareness/unroutable-owner-release.md",
+    "tests/unit/StaleOwnerReleaseEngine.test.ts",
+    "tests/unit/unroutable-owner-release.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One list, empty by default, and one check before a silent machine is judged; it only makes the automatic move do less; undone by a revert or an empty list.",
+  "eli16Path": "upgrades/side-effects/leave-machine-out.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-leave-machine-out.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "efdeaf9e2cdb411110b17dc23c50326bbae36039b9818e19c2a6fbacac6b53e3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T17:16:52.336Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/StaleOwnerReleaseEngine.test.ts",
+      "howCaught": "a silent machine on the list that loses a conversation makes a test fail"
+    }
+  }
+}

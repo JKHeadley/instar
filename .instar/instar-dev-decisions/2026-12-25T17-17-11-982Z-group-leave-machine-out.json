@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-25T17:17:11.982Z",
+  "slug": "group-leave-machine-out",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/StaleOwnerReleaseEngine.ts",
+      "src/core/types.ts",
+      "src/data/awareness/unroutable-owner-release.md"
+    ],
+    "addedLines": 16,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "efdeaf9e2cdb411110b17dc23c50326bbae36039b9818e19c2a6fbacac6b53e3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/StaleOwnerReleaseEngine.test.ts",
+      "howCaught": "a silent machine on the list that loses a conversation makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One list, empty by default, and one check before a silent machine is judged; it only makes the automatic move do less; undone by a revert or an empty list.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-16-51-981Z-group-leave-machine-out-1ae554c6.json",
+      "hash": "5f8ed909c6eca17f05fa58b68f4d8d5b904596ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-leave-machine-out.md",
+      "hash": "6055f46afbe00d0fcdf2878e1c9829ab4dfe7f8a",
+      "stagedHash": "6055f46afbe00d0fcdf2878e1c9829ab4dfe7f8a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 208
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 793
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ee3c42e852c9229ba2b1da95c4ac6616e2c13631",
+        "stagedBlob": "0348d0348cbfd11906e2575f0cc2973bc3a58d1b"
+      },
+      {
+        "path": "src/core/StaleOwnerReleaseEngine.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "273333b3adcc135387fc10b0209120c6a21f3596",
+        "stagedBlob": "665f80ca3f90748079e27241636dfbf0aa432fda"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "93690933ffbd5d10d966a5e9ca909b9b9b6c65b1",
+        "stagedBlob": "225ee059eda4fda7212ed9e78742cd6895e2f105"
+      },
+      {
+        "path": "src/data/awareness/unroutable-owner-release.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0a4e472f4ac53794c3b85887fbabeb50dcf4d993",
+        "stagedBlob": "5a8cb6eb2b4eeeec96731686aa2495728bcf3e0c"
+      }
+    ]
+  }
+}

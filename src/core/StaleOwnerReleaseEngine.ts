@@ -80,6 +80,8 @@ export interface StaleOwnerReleaseConfig {
    * them under dryRun like every other claim.
    */
   unroutableOwnerLive?: boolean;
+  /** Machines the engine leaves out while they are silent: never emptied, no episode, no notice. One removed for good (unroutable) is still released. */
+  leaveOutMachineIds?: string[];
 }
 
 export const DEFAULT_STALE_OWNER_RELEASE_CONFIG: Omit<StaleOwnerReleaseConfig, 'enabled'> = {
@@ -448,14 +450,20 @@ export class StaleOwnerReleaseEngine {
         continue;
       }
 
-      // Owner offline → open (or continue) the episode.
-      const ep = this.openEpisode(owner, nowMono, nowWall);
-      ep.healthySinceMono = null;
-
       // Unroutable owner (revoked, or unregistered + silent): no probe or advert
       // can ever disprove its death, so the evidence bar would hold its topics
       // as ambiguity forever. It is expired by construction (spec §2).
       const routability = this.assessRoutability(owner, !!view, cfg, nowWall, nowMono);
+      // A machine that comes and goes by nature (a laptop asleep) is not a dead one.
+      if (cfg.leaveOutMachineIds?.includes(owner) && !routability.unroutable) {
+        this.d.clearAttentionConditionsForSubject?.('stale-owner-release', owner);
+        this.episodes.delete(owner);
+        continue;
+      }
+
+      // Owner offline → open (or continue) the episode.
+      const ep = this.openEpisode(owner, nowMono, nowWall);
+      ep.healthySinceMono = null;
       ep.unroutable = routability.unroutable ? routability.reason : null;
       let verdict: OwnerEvidenceVerdict;
       if (routability.unroutable && (routability.reason === 'revoked' || inQuorum)) {
