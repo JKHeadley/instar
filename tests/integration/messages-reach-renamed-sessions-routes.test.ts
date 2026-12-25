@@ -29,6 +29,7 @@ describe('messages-reach-renamed-sessions routes', () => {
   const AUTH = 'test-auth-mrrs';
   const injected: Array<{ session: string; text: string }> = [];
   const running = new Set(['echo-echo-machine-stewardship', 'echo-chief-of-staff']);
+  const oneShot = new Set<string>();
   const sessions: ResolverSession[] = [
     { id: 'old', name: 'machine-stewardship', tmuxSession: 'echo-machine-stewardship', status: 'completed', startedAt: '2026-11-17T00:00:00Z', telegramTopicId: 144503 },
     { id: 'new', name: 'echo-machine-stewardship', tmuxSession: 'echo-echo-machine-stewardship', status: 'running', startedAt: '2026-11-18T00:00:00Z', telegramTopicId: 144503 },
@@ -45,6 +46,7 @@ describe('messages-reach-renamed-sessions routes', () => {
       getForegroundProcess: () => 'bash',
       isSessionAlive: (s: string) => running.has(s),
       hasActiveHumanInput: () => false,
+      isOneShotRun: (s: string) => oneShot.has(s),
       sendKeys: (s: string, text: string) => { injected.push({ session: s, text }); return true; },
       getOutputLineCount: () => 100,
     };
@@ -109,6 +111,21 @@ describe('messages-reach-renamed-sessions routes', () => {
       expect((await store.get(pending.body.messageId))?.delivery).toMatchObject({ phase: 'received', holderPending: true });
     } finally {
       sessions.pop();
+    }
+  });
+
+  it('a send to a one-shot run is refused at once, types nothing there and stays in the inbox', async () => {
+    const before = injected.length;
+    oneShot.add('echo-echo-machine-stewardship');
+    try {
+      const res = await send({ from: { agent: 'echo', session: 'test-script', machine: 'm1' }, to: { agent: 'echo', session: 'echo-machine-stewardship', machine: 'local' }, type: 'info', priority: 'low', subject: 'One-shot', body: 'B' });
+      expect(res.status).toBe(502);
+      expect(res.body).toMatchObject({ phase: 'failed', delivered: false, failureReason: 'one-shot-run', notice: expect.stringContaining('GET /messages/inbox') });
+      expect(injected.slice(before).filter((i) => i.session === 'echo-echo-machine-stewardship')).toEqual([]);
+      const inbox = await request(app).get('/messages/inbox').set('Authorization', `Bearer ${AUTH}`);
+      expect(inbox.body.messages.map((m: { message: { id: string } }) => m.message.id)).toContain(res.body.messageId);
+    } finally {
+      oneShot.clear();
     }
   });
 

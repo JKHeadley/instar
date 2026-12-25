@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-no-typing-into-a-one-shot-run",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T08:55:11.118Z",
+  "artifactPath": "upgrades/side-effects/group-no-typing-into-a-one-shot-run.md",
+  "artifactSha256": "4634bde791f94176ce99aceaff93905268c18e39aa1d7b4b4ad9a5fbf1f3aaec",
+  "coveredFiles": [
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/messaging/types.ts",
+    "tests/integration/messages-reach-renamed-sessions-routes.test.ts",
+    "tests/unit/refused-before-typing-cmt2792.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 24 lines in four runtime files: one question before typing, answered with the refusal that already exists for a wrong address; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/no-typing-into-a-one-shot-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-typing-into-a-one-shot-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d2590d9a5055e0a76373af703d13c72e1099c01da252eac78afbe8a2527c6fab",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T08:55:11.500Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  }
+}

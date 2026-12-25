@@ -96,6 +96,27 @@ describe('the sender is told a refusal before typing is certain', () => {
     expect(tmux.consumeRefusedBeforeTyping).not.toHaveBeenCalled();
   });
 
+  it('a one-shot run gets nothing typed: the sender is told at once and the message stays in the inbox', async () => {
+    const running = [{ tmuxSession: 'codex-session', id: 's-1', launchLane: 'headless' }];
+    const exec = vi.fn(() => 'claude');
+    const sendInput = vi.fn().mockReturnValue(true);
+    const { result, delivery } = await sendVia(prodOps({ listRunningSessions: () => running, sendInput }, exec));
+    expect(result).toMatchObject({ phase: 'failed', delivered: false, failureReason: 'one-shot-run' });
+    expect(result.notice).toMatch(/does not read typed messages.*GET \/messages\/inbox/);
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+    expect(delivery.transitions.map((t) => t.to)).not.toContain('delivered');
+    expect((await store.queryInbox('my-agent')).map((e) => e.message.id)).toEqual([result.messageId]);
+  });
+
+  it.each([undefined, 'rerouted-interactive'])('CONTROL: a session that reads its window is typed into (lane %s)', async (launchLane) => {
+    const sendInput = vi.fn().mockReturnValue(true);
+    const running = [{ tmuxSession: 'codex-session', id: 's-1', launchLane }, { tmuxSession: 'other', id: 's-2', launchLane: 'headless' }];
+    const { result } = await sendVia(prodOps({ listRunningSessions: () => running, sendInput }, () => 'codex'));
+    expect(result.phase).toBe('delivered');
+    expect(sendInput).toHaveBeenCalledTimes(1);
+  });
+
   function prodOps(over: Record<string, unknown>, exec?: () => string) {
     return createMessageDeliveryTmuxOps({
       tmuxBin: '/usr/bin/false',

@@ -27,7 +27,7 @@ import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 /** The slice of SessionManager these operations read and write through. */
 export interface MessageDeliverySessionManager {
-  listRunningSessions(): ReadonlyArray<{ tmuxSession: string; id: string }>;
+  listRunningSessions(): ReadonlyArray<{ tmuxSession: string; id: string; launchLane?: string }>;
   isSessionAlive(tmuxSession: string): boolean;
   isConfinedWriteRefused(tmuxSession: string): boolean;
   frameworkForSession(tmuxSession: string): string | undefined;
@@ -75,6 +75,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
     },
     isFirstMessagePending(tmuxSession: string): boolean {
       return sessionManager.isFirstMessagePending?.(tmuxSession) === true;
+    },
+    isOneShotRun(tmuxSession: string): boolean {
+      return sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.launchLane === 'headless');
     },
     consumeQueuedNotTyped(tmuxSession: string): boolean {
       return sessionManager.consumeQueuedNotTyped?.(tmuxSession) === true;
