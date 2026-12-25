@@ -119,6 +119,31 @@ describe('promises page model', () => {
     expect(actionsFor(c({ status: 'violated' }))).toEqual(['withdraw']);
   });
 
+  it.each([
+    ['delivered', 'Done'],
+    ['withdrawn', 'Dropped'],
+    ['expired', 'Expired'],
+  ])('a promise that is %s shows how it ended, never an upcoming date or a wait', (status, words) => {
+    const p = buildPromisesPage(mesh([c({ status, resolvedAt: minsAgo(30), owner: 'user', blockedOn: 'user-input',
+      hardDeadlineAt: inMins(600), checkInAt: inMins(120) })]), NOW, { expectedPeers: 0 });
+    expect(p.sections.closed.map((r: { sub: string }) => r.sub)).toEqual([words]);
+  });
+
+  it('an open promise keeps its wait and its upcoming date', () => {
+    const p = buildPromisesPage(mesh([c({ blockedOn: 'user-input', checkInAt: inMins(120) })]), NOW, { expectedPeers: 0 });
+    expect(p.sections.waiting.map((r: { sub: string }) => r.sub)).toEqual(['waiting on your answer · due in 2 h']);
+  });
+
+  it('the details of a closed promise claim no wait, update or next step, and keep its history', () => {
+    const labels = (over: Record<string, unknown>) => storyOf(c({ hardDeadlineAt: inMins(600), blockedOn: 'user-input', ...over }), NOW).map((l: { label: string }) => l.label);
+    const closed = { status: 'delivered', resolvedAt: minsAgo(30) };
+    expect(labels({ ...closed, checkInAt: inMins(120) })).toEqual(['You asked', 'I promised', 'Due date', 'Done']);
+    expect(labels({ ...closed, checkInAt: minsAgo(120) })).toEqual(['You asked', 'I promised', 'Due date', 'Done']);
+    expect(nextStepOf(c({ ...closed, blockedOn: 'user-input' }), NOW)).toBe('This promise is closed. No action is needed from you.');
+    expect(labels({ checkInAt: inMins(120) })).toEqual(['You asked', 'I promised', 'Waiting on', 'Due date', 'Next update']);
+    expect(nextStepOf(c({}), NOW)).toBe('The next step is mine. No action is needed from you.');
+  });
+
   it('formats due times and picks the soonest real date', () => {
     expect(until(NOW + 30 * 60_000, NOW)).toBe('in 30 min');
     expect(until(NOW + 5 * 3600_000, NOW)).toBe('in 5 h');

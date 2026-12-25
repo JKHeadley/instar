@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-pages-say-when-something-is-due",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:33:37.408Z",
+  "artifactPath": "upgrades/side-effects/group-two-pages-say-when-something-is-due.md",
+  "artifactSha256": "e2fddd17c9510d3617f1a4801b95ae142df5dc6825c450b917ca9aa19462f818",
+  "coveredFiles": [
+    "dashboard/console/promises-model.js",
+    "dashboard/console/schedule-model.js",
+    "tests/unit/console-promises.test.ts",
+    "tests/unit/console-schedule.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-pages-say-when-something-is-due.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-pages-say-when-something-is-due.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a61e90dde1643557cb9913448169c3626f09a728079f1b7d77ee24a7d2ccafa9",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2026-12-25T20:33:38.148Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
