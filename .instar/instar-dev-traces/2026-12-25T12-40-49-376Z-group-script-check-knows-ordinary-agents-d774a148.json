@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-script-check-knows-ordinary-agents",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T12:40:49.376Z",
+  "artifactPath": "upgrades/side-effects/group-script-check-knows-ordinary-agents.md",
+  "artifactSha256": "196d73c420a894999c744c7c9f9c04437d6d4c226340247aedbb0f572d9853fe",
+  "coveredFiles": [
+    "src/scheduler/ScriptCanaryRunner.ts",
+    "tests/unit/ScriptCanaryRunner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One table entry in one runtime file: the check expects what the script promises for this kind of agent; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/script-check-knows-ordinary-agents.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-script-check-knows-ordinary-agents.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "937bc5b5e1b156078f2ce0d3d3e58be58b745440b4d92252e320d62387371234",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T12:40:49.559Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

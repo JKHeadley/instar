@@ -193,6 +193,32 @@ describe('ScriptCanaryRunner', () => {
     expect(h.calls.every(c => c.extraArgs!.includes('--prober'))).toBe(true);
   });
 
+  it.each([
+    [false, 'skipped status-unreadable-fleet', true],
+    [false, 'skipped status-busy', false],
+    [false, 'failed status-unreadable HTTP 500', false],
+    [false, 'ok fine', false],
+    [true, 'failed status-unreadable HTTP 500', true],
+    [true, 'skipped status-unreadable-fleet', false],
+    [true, 'ok fine', false],
+  ] as const)('feedback-factory-process with developmentAgent=%s and %s passes=%s', async (developmentAgent, output, passes) => {
+    const slug = 'feedback-factory-process';
+    const h = harness({
+      jobs: [{ slug, runner: 'script', scriptSupervision: 'triage' }],
+      behaviour: async () => parseScriptOutput('JOB_RESULT ' + output, output.startsWith('failed') ? 1 : 0, {}),
+    });
+    fs.writeFileSync(path.join(h.root, 'config.json'), JSON.stringify({ developmentAgent }));
+    const priorFailures: number[] = [];
+    h.deps.floorFn = ({ consecutiveFailures }) => {
+      priorFailures.push(consecutiveFailures);
+      return consecutiveFailures ? 'needs_session' : 'routine';
+    };
+    const report = await new ScriptCanaryRunner(h.deps).tick();
+    expect(report?.outcomes.map(o => o.passed)).toEqual([passes, passes]);
+    expect(h.raised).toHaveLength(passes ? 0 : 1);
+    expect(priorFailures).toEqual(developmentAgent ? [0, 1] : []);
+  });
+
   it('doorway-scan has a must-fail canary for a healthy-looking run that wrote no state file', async () => {
     const seen: Call[] = [];
     const h = harness({ jobs: [{ slug: 'doorway-scan', runner: 'script' }], behaviour: async (c) => {
