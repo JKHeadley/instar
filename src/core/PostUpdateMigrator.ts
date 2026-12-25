@@ -24553,6 +24553,14 @@ if m:
     print(m.group(1))
 " 2>/dev/null)
 
+# A Codex prompt that names no topic (an agent message, a notice) still carries the
+# seed after a compaction, for the topic this session is bound to, and nothing else.
+CB_SEED_ONLY=""
+if [ -z "\$TOPIC_ID" ] && [ "\${INSTAR_FRAMEWORK:-}" = "codex-cli" ] && [[ "\${INSTAR_TELEGRAM_TOPIC:-}" =~ ^[0-9]+\$ ]]; then
+  TOPIC_ID="\$INSTAR_TELEGRAM_TOPIC"
+  CB_SEED_ONLY=1
+fi
+
 if [ -z "\$TOPIC_ID" ]; then
   exit 0
 fi
@@ -24598,7 +24606,7 @@ fi
 # so the agent quotes the real clock instead of guessing. Signal-only: emits
 # nothing when no time-boxed session is active or the server is unreachable.
 # Spec: docs/specs/ROBUST-SESSION-TIME-AWARENESS-SPEC.md (Component 2, query mode).
-if [ -f "\$INSTAR_DIR/scripts/emit-session-clock.sh" ]; then
+if [ -z "\$CB_SEED_ONLY" ] && [ -f "\$INSTAR_DIR/scripts/emit-session-clock.sh" ]; then
   SESSION_CLOCK_AUTH="\$AUTH_TOKEN" bash "\$INSTAR_DIR/scripts/emit-session-clock.sh" query "\$TOPIC_ID" "\$PORT" - "\$AGENT_ID" 2>/dev/null
 fi
 
@@ -24616,7 +24624,7 @@ print(s if s and len(s) <= 128 and s.isascii() and all(c.isalnum() or c in '-_' 
 PC_OK=""
 PC_MODE="full"
 CB_PC_UNANSWERED="[]"
-if [ -n "\$AUTH_TOKEN" ]; then
+if [ -z "\$CB_SEED_ONLY" ] && [ -n "\$AUTH_TOKEN" ]; then
   PC_RESP=\$(ir_curl "" "Authorization: Bearer \${AUTH_TOKEN}" \\
     "X-Instar-AgentId: \${AGENT_ID}" -- \\
     -s --max-time 4 -w '\\n%{http_code}' \\
@@ -24680,7 +24688,7 @@ print(json.dumps({"sessionId":q.get("sessionId"),"transcriptPath":q.get("transcr
     fi
   fi
 fi
-if [ -n "\$CB_SEED_SHOWN" ]; then
+if [ -n "\$CB_SEED_SHOWN" ] || [ -n "\$CB_SEED_ONLY" ]; then
   exit 0
 fi
 

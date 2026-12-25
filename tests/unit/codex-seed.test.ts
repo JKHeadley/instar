@@ -107,13 +107,15 @@ describe('the Codex next-prompt seed (CodexSeedService)', () => {
     expect(s.offer(req({ promptSha256: crypto.createHash('sha256').update('[telegram:200] second').digest('hex') })).deliver).toBe(true);
   });
 
-  it('only the first topic prompt after a compaction (one retry): a compaction many prompts old is never seeded', () => {
+  it('only the first prompt after a compaction (one retry): a compaction many prompts old is never seeded', () => {
     const s = svc();
     append(usage(now), compacted(now + 1, 'w1'), prompt(now + 2, '[telegram:200] a'), prompt(now + 3, '[telegram:200] b'));
     expect(s.offer(req())).toEqual({ deliver: false, reason: 'not-first-prompt' });
-    // A prompt that names no topic is not one the hook seeds, so it does not count.
-    append(compacted(now + 4, 'w2'), prompt(now + 5, 'plain prompt'), prompt(now + 6, 'another plain'));
+    // A prompt that names no topic (an agent message) carries the seed too, so it counts the same.
+    append(compacted(now + 4, 'w2'), prompt(now + 5, 'plain prompt'));
     expect(s.offer(req())).toMatchObject({ deliver: true, epoch: 'w2' });
+    append(prompt(now + 6, 'another plain'));
+    expect(s.offer(req())).toEqual({ deliver: false, reason: 'not-first-prompt' });
   });
 
   it('only the topic\'s own live Codex session is offered its packet', () => {
@@ -207,7 +209,7 @@ describe('the canary\'s Codex group verifies recovery from the next-prompt seed 
     c.scan([session()], true);
     now += 3 * 60 * 60_000;
     expect(group(c)).toMatchObject({ pending: 1, state: 'uninitialized' });
-    append(prompt(now));
+    append(prompt(now, 'an agent message, no topic'));
     c.scan([session()], true);
     expect(group(c)).toMatchObject({ pending: 1 }); // inside the seed grace
     now += CODEX_SEED_GRACE_MS + 1;
@@ -236,9 +238,9 @@ describe('the canary\'s Codex group verifies recovery from the next-prompt seed 
     expect(group(c)).toMatchObject({ complete: 0, state: 'diverged' });
   });
 
-  it('a compaction superseded by another before any topic prompt is judged neither way; a non-topic prompt does not settle', () => {
+  it('a compaction superseded by another before any prompt is judged neither way; a prompt that names no topic settles like any other', () => {
     const c = canary();
-    append(usage(now), compacted(now + 1_000, 'w1'), prompt(now + 1_001, 'plain, no topic'), compacted(now + 2_000, 'w2'), prompt(now + 2_001), devMsg(now + 2_002, renderCodexSeed('P', 'f'.repeat(64), 'w2')));
+    append(usage(now), compacted(now + 1_000, 'w1'), compacted(now + 2_000, 'w2'), prompt(now + 2_001, 'plain, no topic'), devMsg(now + 2_002, renderCodexSeed('P', 'f'.repeat(64), 'w2')));
     c.scan([session()], true);
     now += CODEX_SEED_GRACE_MS + 60_000;
     expect(group(c)).toMatchObject({ detected: 2, complete: 1, pending: 0, state: 'accruing' });
@@ -288,12 +290,12 @@ describe('the per-prompt hook carries the seed (telegram-topic-context.sh)', () 
     fs.writeFileSync(path.join(dir, 'proj', '.instar', 'config.json'), JSON.stringify({ port, projectName: 'p' }));
   });
   afterEach(() => new Promise<void>((r) => server.close(() => r())));
-  const runHook = (framework: string) => new Promise<string>((resolve) => {
+  const runHook = (framework: string, prompt = '[telegram:200] hello', boundTopic = '') => new Promise<string>((resolve) => {
     const f = path.join(dir, 'ttc.sh'); fs.writeFileSync(f, hook, { mode: 0o755 });
-    const c = spawn('bash', [f], { env: { ...process.env, CLAUDE_PROJECT_DIR: path.join(dir, 'proj'), INSTAR_AUTH_TOKEN: 'tok', INSTAR_FRAMEWORK: framework, INSTAR_AGENT_ID: 'p' } });
+    const c = spawn('bash', [f], { env: { ...process.env, CLAUDE_PROJECT_DIR: path.join(dir, 'proj'), INSTAR_AUTH_TOKEN: 'tok', INSTAR_FRAMEWORK: framework, INSTAR_AGENT_ID: 'p', INSTAR_TELEGRAM_TOPIC: boundTopic } });
     let out = ''; c.stdout.on('data', (b) => { out += b; });
     c.on('close', () => resolve(out));
-    c.stdin.end(JSON.stringify({ prompt: '[telegram:200] hello', session_id: SID, transcript_path: rollout }));
+    c.stdin.end(JSON.stringify({ prompt, session_id: SID, transcript_path: rollout }));
   });
 
   it('Codex, first prompt after a compaction: the packet IN PLACE of the briefing and history, then the acknowledgement', async () => {
@@ -312,6 +314,22 @@ describe('the per-prompt hook carries the seed (telegram-topic-context.sh)', () 
     expect(out).toContain('BRIEFING-LINE');
     expect(out).not.toContain(CODEX_SEED_HEADER);
     expect(acks).toEqual([]);
+  });
+
+  it('Codex, an agent message that names no topic: the bound topic\'s packet after a compaction, and otherwise nothing more', async () => {
+    const seeded = await runHook('codex-cli', '[AGENT MESSAGE] from: a peer', '200');
+    expect(seeded).toContain('PACKET-BODY');
+    expect(acks).toEqual([{ sessionId: SID, transcriptPath: rollout, epoch: 'w1', carrier: 'packet:abcdef01' }]);
+    offer = { deliver: false, reason: 'already-seeded' };
+    const later = await runHook('codex-cli', '[AGENT MESSAGE] from: a peer', '200');
+    expect(later).toContain('--- CURRENT TIME ---');
+    expect(later).not.toContain('HISTORY-LINE');
+    expect(later).not.toContain('BRIEFING-LINE');
+    // No bound topic, or not Codex: the server is not asked at all.
+    hits = [];
+    await runHook('codex-cli', '[AGENT MESSAGE] from: a peer');
+    await runHook('claude-code', '[AGENT MESSAGE] from: a peer', '200');
+    expect(hits).toEqual([]);
   });
 
   it('Claude Code: the seed route is never asked', async () => {

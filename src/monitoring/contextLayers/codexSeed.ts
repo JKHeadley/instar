@@ -6,8 +6,8 @@
  * in the packet marker"; §9.1 context epoch and seeded marker; §7.7).
  *
  * Shape: the installed per-prompt hook (`telegram-topic-context.sh`, the same
- * hook for Claude Code and Codex) asks the server, on a Codex prompt that names
- * a topic, whether this prompt is the first after a compaction it has not
+ * hook for Claude Code and Codex) asks the server, on every Codex prompt of a
+ * session bound to a topic, whether this prompt is the first after a compaction it has not
  * seeded. The server answers from the session's own rollout: the newest
  * engine-written `compacted` entry (after the rollout's first usage reading,
  * so a fork's inherited copy never counts) is the compaction, and its
@@ -20,7 +20,7 @@
  *    hook's output as a developer message, so a seed is seeded once the model
  *    has it. A delivery Codex dropped (the hook killed, the output discarded)
  *    is retried on the next prompt; a delivered one is never repeated;
- *  - only the FIRST topic prompt after the compaction is offered the seed, with
+ *  - only the FIRST prompt after the compaction is offered the seed, with
  *    one retry (`MAX_EARLIER_PROMPTS`), never a compaction many prompts old;
  *  - only the topic's own live Codex session is offered it (`sessionBound`);
  *  - an unverified packet is never delivered: the prompt gets today's output,
@@ -35,7 +35,7 @@
  * - Criticality: moderate. A misread means the seed is not delivered (that
  *   prompt keeps today's briefing) or is delivered once more. It never corrupts
  *   state, and never blocks or reroutes a message.
- * - Frequency: once per Codex topic prompt, incremental and cached per rollout.
+ * - Frequency: once per Codex prompt, incremental and cached per rollout.
  * - Stability: semi-stable. Codex's private rollout schema was measured on
  *   0.156.1-0.167.1 (S16, S17). The entry kinds come from the shared
  *   `classifyCodexRolloutEntry`.
@@ -64,7 +64,7 @@ const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 /** The line the delivered seed carries; the canary and the reader find it in the rollout as model input. */
 export { CODEX_SEED_HEADER };
 /**
- * How many earlier topic prompts may follow a compaction before its seed is no
+ * How many earlier prompts may follow a compaction before its seed is no
  * longer offered: 1 allows exactly one retry when the first delivery never
  * reached the model (the hook was killed, Codex dropped the output); more would
  * seed a compaction long past, e.g. on the day the layers are switched on.
@@ -77,7 +77,7 @@ export interface CodexCompaction {
   seeded: boolean;
   /** The delivered packet's nonce, when seeded. */
   seedNonce: string | null;
-  /** sha256 of each topic prompt written after the compaction (bounded). */
+  /** sha256 of each prompt written after the compaction (bounded). */
   promptsAfter: string[];
 }
 
@@ -131,7 +131,7 @@ export class CodexCompactionReader {
           if (k.kind === 'compacted') { if (c.usageSeen) c.latest = { windowId: k.windowId, at: k.at, version: c.version, seeded: false, seedNonce: null, promptsAfter: [] }; continue; }
           if (!c.latest) continue;
           if (k.kind === 'seed') { c.latest.seeded = true; c.latest.seedNonce = k.nonce; continue; }
-          if (k.kind === 'prompt' && k.topic && c.latest.promptsAfter.length < 20) c.latest.promptsAfter.push(k.textSha256);
+          if (k.kind === 'prompt' && c.latest.promptsAfter.length < 20) c.latest.promptsAfter.push(k.textSha256);
         }
         c.offset += lastNl + 1;
       } else if (len === MAX_READ_BYTES) c.offset += len; // one line over the window is skipped

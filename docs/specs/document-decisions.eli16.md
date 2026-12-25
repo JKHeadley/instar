@@ -2,7 +2,7 @@
 
 **What it is.** When Echo writes you a document that needs a yes or no ("ship this?"), the document shows the question and lets you **Approve** or **Decline** (with an optional note).
 
-**How you answer.** On your phone, in the Instar app: tap Approve or Decline, check the sheet (it shows the document, the version and the question), and confirm with Face ID. On a computer, the page has one button, "Approve or decline on your phone", which sends the question to your phone; the page updates by itself when you answer. Your phone also gets a notification as soon as Echo asks, and the question sits in your Needs-you list until you answer.
+**How you answer.** On your phone, in the Instar app: tap Approve or Decline, check the sheet (it shows the document, the version and the question), and confirm with Face ID. On a computer, the page has one button, "Approve or decline on your phone", which sends the question to your phone; the page updates by itself when you answer. Your phone also gets a notification as soon as Echo asks, and the question sits in your Needs-you list until you answer. In an app that cannot confirm it is you, such as on a Mac without a fingerprint reader, the document tells you to open it on a device that is set up for it.
 
 **What happens next.** The document is marked "Approved by you · time · version 2". Your phone sends a message saying so into the conversation the document belongs to, as your own message, and the session working on it picks it up. Even if that message never gets through, the session sees the decision on its list of documents.
 

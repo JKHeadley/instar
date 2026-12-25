@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-25T00:08:08.795Z",
+  "slug": "group-context-listing-and-honest-advice",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page-model.js",
+      "dashboard/docs/doc-page.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/documents/service.ts",
+      "src/monitoring/CodexRolloutParser.ts",
+      "src/monitoring/compactionCanary.ts",
+      "src/monitoring/contextLayers/codexSeed.ts"
+    ],
+    "addedLines": 53,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b2427243de76796b441d493750cbd892ebf1f50a0967dd6670d025248583f35",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one text for each shortening, with one repeat at most, as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs: a wider condition for a text that already exists, answers kept for the length of one listing, and one sentence; no new route, setting or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T00-07-41-477Z-group-context-listing-and-honest-advice-d8370589.json",
+      "hash": "4f599b307fbc1e5341d3a2834504b813d84308dc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-context-listing-and-honest-advice.md",
+      "hash": "8d582d4fa16c1b57cf14e685f287c79649bf21ab",
+      "stagedHash": "8d582d4fa16c1b57cf14e685f287c79649bf21ab"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 181
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1041
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 344
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "96968929cfd21e416570b8fa1e61ae1ef68f6c31",
+        "stagedBlob": "a61e146ee0c093a9b83cbddb23bc96366df5edb9"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "da813ee122651a1cf3ba6eaf74c72f8d492f8f49",
+        "stagedBlob": "2f84dd722dbbb4d26fe12e6e933e0254531d443b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "415841d9e9ddb54a3d8ebed834d86bae6b258548"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "12e4b3202f563c45f905143a9657bafdc26edecd",
+        "stagedBlob": "fc1c2d223a4fb64992c53cb425969ef6cf2784ce"
+      },
+      {
+        "path": "src/monitoring/CodexRolloutParser.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "06c223489b709b858019bc53a0f03eec41f31584",
+        "stagedBlob": "1277d81ecf34eec05999e2eba765987a1ba21234"
+      },
+      {
+        "path": "src/monitoring/compactionCanary.ts",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "25dd802cb311f7c0593b96c13bef3a1041a92fdd",
+        "stagedBlob": "d10bdf2c06245cbc7bd755decf0f8ab064088bb2"
+      },
+      {
+        "path": "src/monitoring/contextLayers/codexSeed.ts",
+        "added": 7,
+        "deleted": 7,
+        "baseBlob": "da67182e3a06868049bf5b0035e9c096a4173b96",
+        "stagedBlob": "45492ac49526ccbd1ac5ad7c806ca50f92930c5d"
+      }
+    ]
+  }
+}

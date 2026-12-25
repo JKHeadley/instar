@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-context-listing-and-honest-advice",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:07:41.477Z",
+  "artifactPath": "upgrades/side-effects/group-context-listing-and-honest-advice.md",
+  "artifactSha256": "e050e37c46862862560f00874e5efc460699094360e17b3a46f6033e657f0af8",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "dashboard/docs/doc-page.js",
+    "src/core/PostUpdateMigrator.ts",
+    "src/documents/service.ts",
+    "src/monitoring/CodexRolloutParser.ts",
+    "src/monitoring/compactionCanary.ts",
+    "src/monitoring/contextLayers/codexSeed.ts",
+    "tests/unit/codex-compaction-channel.test.ts",
+    "tests/unit/codex-seed.test.ts",
+    "tests/unit/documents-list-skips-other-conversations.test.ts",
+    "tests/unit/documents-page-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs: a wider condition for a text that already exists, answers kept for the length of one listing, and one sentence; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/context-listing-and-honest-advice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-context-listing-and-honest-advice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b2427243de76796b441d493750cbd892ebf1f50a0967dd6670d025248583f35",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T00:07:42.150Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one text for each shortening, with one repeat at most, as before"
+  }
+}

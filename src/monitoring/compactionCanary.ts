@@ -42,10 +42,10 @@
  *    Recovery (S17) is the NEXT-PROMPT SEED (§9.6). Its recovery artifact is
  *    transcript evidence: the seed's header in a developer message after the
  *    `compacted` entry (Codex records hook output as model input), never the
- *    marker the same path writes. A Codex detection waits for its next TOPIC
+ *    marker the same path writes. A Codex detection waits for its next
  *    prompt as long as it takes, and is settled `CODEX_SEED_GRACE_MS` after
  *    that prompt: seed seen ⇒ complete, none ⇒ diverged. A compaction followed
- *    by another before any topic prompt is `superseded` (no carrier ever
+ *    by another before any prompt is `superseded` (no carrier ever
  *    came) and judged neither way. Codex has no control-command inject, so no
  *    synthetic positive control can be pressed: the group stops at
  *    `accruing` (never `healthy`) and is never healed by injection. An engine
@@ -82,7 +82,7 @@ export function isTruncatedHookOutput(out: string): boolean {
   return /^\s*<persisted-output>/.test(out);
 }
 /**
- * Codex: after the first topic prompt that follows a compaction, how long the
+ * Codex: after the first prompt that follows a compaction, how long the
  * seed may take to appear in the rollout as model input (within seconds).
  */
 export const CODEX_SEED_GRACE_MS = 2 * 60_000;
@@ -192,7 +192,7 @@ export interface CanaryDetection {
   promptAfterAt?: number;
   /** Codex: the delivered seed's carrier as recorded in the rollout (e.g. `packet:1a2b3c4d`). */
   seededCarrier?: string;
-  /** Codex: a later compaction came before any topic prompt, so this epoch never had a seed carrier. */
+  /** Codex: a later compaction came before any prompt, so this epoch never had a seed carrier. */
   superseded?: boolean;
 }
 
@@ -452,9 +452,9 @@ export class CompactionCanary {
         const open = l.open[s.transcriptPath];
         const d = open ? l.detections.find((x) => x.boundaryUuid === open) : undefined;
         if (!d) continue;
-        // The first TOPIC prompt after a compaction is the seed's carrier (§9.6; the per-prompt
-        // hook seeds only prompts that name a topic): it starts the detection's settle grace.
-        if (c.kind === 'prompt') { if (c.topic && d.promptAfterAt === undefined) d.promptAfterAt = c.at ?? this.now(); continue; }
+        // The first prompt after a compaction is the seed's carrier (§9.6; the per-prompt hook
+        // seeds it whether or not it names a topic): it starts the detection's settle grace.
+        if (c.kind === 'prompt') { if (d.promptAfterAt === undefined) d.promptAfterAt = c.at ?? this.now(); continue; }
         // The RECOVERY ARTIFACT is the seed as the model received it: the hook's output recorded by
         // Codex as a developer message after the compaction — transcript evidence, independent of
         // the marker the same hook-and-route path writes.
@@ -484,7 +484,7 @@ export class CompactionCanary {
         topicKey: s.topicKey, sessionId: s.claudeSessionId, boundaryUuid: c.windowId, at: c.at ?? this.now(), trigger: 'unknown',
         recoveryBlock: false, postCompact: false, synthetic: false,
       };
-      // A compaction that follows an earlier one before any topic prompt supersedes it: that
+      // A compaction that follows an earlier one before any prompt supersedes it: that
       // earlier epoch never had a prompt to carry its seed, so it is neither recovered nor diverged.
       const prevOpen = l.open[s.transcriptPath];
       const prev = prevOpen ? l.detections.find((x) => x.boundaryUuid === prevOpen) : undefined;
