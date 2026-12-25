@@ -363,7 +363,7 @@ describe('UpdateChecker.rollback()', () => {
       'install', 'instar@0.1.11', '--ignore-scripts',
       '--prefix', expect.stringMatching(/^.*shadow-install\.pending-[^/]+$/),
     ]);
-    expect(timeout).toBe(120000);
+    expect(timeout).toBe(10 * 60_000);
     expect(args[args.length - 1]).not.toBe(path.join(tmpDir, 'shadow-install'));
     expect(result).toEqual({
       success: false, previousVersion: '0.1.12', restoredVersion: '0.1.12',
@@ -552,6 +552,9 @@ describe('UpdateChecker native rebuild runs under the runtime node', () => {
 
     expect(result.success).toBe(true);
     expect(npmCalls()).toHaveLength(2);
+    const install = npmCalls().find(([, args]) => args.includes('install'));
+    expect(install).toBeDefined();
+    expect(install![2]).toBe(10 * 60_000);
     const rebuild = npmCalls().find(([, args]) => args.includes('rebuild'));
     expect(rebuild).toBeDefined();
     const [cmd, args, timeout, , env] = rebuild!;

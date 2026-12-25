@@ -73,15 +73,16 @@ describe('DiskSteward', () => {
     expect(s.status().level).toBe('ok');
   });
 
-  it('below the warn line with cleanup off: plans (dry run), then posts once, naming the machine', async () => {
-    const h = harness();
+  it.each([false, true])('plans and offers a manual cleanup when automatic cleanup is off or in preview (preview=%s)', async preview => {
+    const h = harness({ prune: preview });
+    h.deps.pruneDryRun = () => preview;
     const s = h.make();
     await s.tick();
     h.setFree(120); h.advance(15 * MIN);
     await h.tickAll(s);
     expect(h.runs).toEqual([{ trigger: 'auto', dryRun: true }]);
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]).toMatchObject({ machineName: 'Mac Studio', level: 'warn', kind: 'alert', cacheReclaimableBytes: 9 * GiB });
+    expect(h.sent[0]).toMatchObject({ machineName: 'Mac Studio', level: 'warn', kind: 'alert', pruneEnabled: false, cacheReclaimableBytes: 9 * GiB });
     expect(s.status().duePost).toBeNull();
     // the next tick inside the repeat window does not post again
     h.advance(15 * MIN);
@@ -153,6 +154,7 @@ describe('DiskSteward', () => {
     h.setFree(120); h.advance(15 * MIN);
     await h.tickAll(s);
     expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].pruneEnabled).toBe(true);
     expect(h.sent[0].cleared).toEqual([{ category: 'npm-cache', bytes: 9 * GiB }]);
   });
 

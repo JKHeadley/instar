@@ -50,6 +50,7 @@ export interface DuePost {
   sizesAt?: number;
   sizesPartial?: boolean;
   wholeDisk?: WholeDiskResult;
+  /** Automatic cleanup is enabled and can remove files outside of preview mode. */
   pruneEnabled: boolean;
   cleanupNotHelping: boolean;
   failures: number;
@@ -438,7 +439,7 @@ export class DiskSteward {
       reaperArmed: this.deps.reaperArmed(),
       ...(this.state.sizes ? { biggest: this.state.sizes.folders.slice(0, 3), sizesAt: this.state.sizes.at, sizesPartial: this.state.sizes.partial } : {}),
       ...(this.state.wholeDisk ? { wholeDisk: this.state.wholeDisk } : {}),
-      pruneEnabled: this.deps.pruneEnabled(),
+      pruneEnabled: this.deps.pruneEnabled() && !this.deps.pruneDryRun(),
       cleanupNotHelping: this.state.breaker >= 3,
       failures: 0, nextAttemptAt: now,
     };
