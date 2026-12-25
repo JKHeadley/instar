@@ -7,13 +7,15 @@
  *     backup of the agent's own after the other side confirmed the copy.
  *  2. Without that file, git: a commit of the agent's state that no remote has yet.
  *     An agent with nothing new to send is therefore never reported.
- * It repairs, retries and sends nothing else.
+ * It repairs, retries and sends nothing else. An agent that never had an online copy is
+ * NoOnlineBackupReminder's, asked on the same hourly tick.
  */
 import path from 'node:path';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
+import { NoOnlineBackupReminder } from './NoOnlineBackupReminder.js';
 import type { OutboundEnvelope } from '../messaging/NotificationSelectivityGate.js';
 
 export const ONLINE_BACKUP_CHECK_MS = 60 * 60 * 1000;
@@ -44,10 +46,12 @@ export class OnlineBackupWatch {
   private busy = false;
   private told: boolean;
   private readonly noticeFile: string;
+  private readonly reminder: NoOnlineBackupReminder;
 
   constructor(private readonly deps: OnlineBackupWatchDeps) {
     this.noticeFile = path.join(deps.stateDir, 'state', 'online-backup-notice.json');
     this.told = fs.existsSync(this.noticeFile);
+    this.reminder = new NoOnlineBackupReminder(deps);
   }
 
   /** Since when the online copy is behind; null when it is not; undefined when nobody can tell. */
@@ -78,6 +82,7 @@ export class OnlineBackupWatch {
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.reminder.look().catch((err) => this.deps.log?.(`[online-backup] reminder: ${err instanceof Error ? err.message : String(err)}`));
       if (!this.deps.speaks()) { this.staleLooks = 0; return; }
       const since = await this.staleSince();
       if (since === undefined) return;
