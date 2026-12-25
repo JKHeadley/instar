@@ -3,6 +3,7 @@ import { timedSync } from '../monitoring/timedSync.js';
 import {LocalLeaseStore} from './LocalLeaseStore.js';
 import {GitLeaseStore} from './GitLeaseStore.js';
 import { evaluateStallReconfirm, stallGapMsFor, awakeGapMs, lostInGapMs, lostWithinMs, AWAKE_STAMP_INTERVAL_MS, type StallReconfirmSettings, type StallReconfirmVerdict } from './StallReconfirm.js';
+import { judgeTakeoverWitness, type TakeoverWitnessSettings } from './TakeoverWitness.js';
 /**
  * LeaseCoordinator — drives the FencedLease over the durable (git) and fast
  * (tunnel) media, and owns the lifecycle of acquisition / renewal / fencing /
@@ -287,6 +288,13 @@ export interface LeaseCoordinatorDeps {
    * another machine holds waits for evidence gathered after the gap (StallReconfirm.ts).
    */
   stallReconfirm?: () => StallReconfirmSettings | null;
+  /**
+   * takeover-witness — read live. Off or absent keeps today's acquisition exactly. On: another
+   * machine's lapsed lead is taken over only with a witness (TakeoverWitness.ts).
+   */
+  takeoverWitness?: () => TakeoverWitnessSettings | null;
+  /** takeover-witness — since when Telegram has held unfetched messages; null for none or unknown. */
+  unfetchedMessagesSince?: () => Promise<number | null>;
   /**
    * takeover-ready-pool R1 (boot claim safety, fb-2bf6ccd0-705) — read live. Off or absent
    * keeps today's acquisition exactly. On: an own-lapsed or empty lease always asks the peers
@@ -1566,6 +1574,31 @@ export class LeaseCoordinator {
     return verdict;
   }
 
+  private witnessLastLogged: string | null = null;
+  /** Since when there has been a witness, and for which lapsed lead (a renewed lead starts over). */
+  private witness: { lead: string; sinceMs: number } | null = null;
+
+  /** takeover-witness: may this machine take over a lead it does not hold? True when the rule is off or no other machine is known. */
+  private async takeoverWitnessed(lease: LeaseRecord | null): Promise<boolean> {
+    const settings = this.d.takeoverWitness?.();
+    if (!settings?.enabled || !this.d.tunnel?.knownPeerIds?.().length) return true;
+    const lead = lease ? `${lease.epoch}:${lease.nonce}` : 'none';
+    if (this.witness?.lead !== lead) this.witness = null;
+    const judge = (unfetchedSinceMs: number | null) => judgeTakeoverWitness({
+      nowMs: this.now(), answers: this.d.tunnel?.observedByPeer?.() ?? new Map(),
+      witnessSinceMs: this.witness?.sinceMs ?? null, unfetchedSinceMs, settings,
+    });
+    let verdict = judge(null);
+    if (verdict.rule === 'witness-too-new') this.witness ??= { lead, sinceMs: this.now() };
+    else if (verdict.rule !== 'witness') this.witness = null;
+    if (verdict.rule === 'nobody-answers') verdict = judge(await this.d.unfetchedMessagesSince?.() ?? null);
+    if (verdict.rule !== this.witnessLastLogged) {
+      this.witnessLastLogged = verdict.rule;
+      this.log(`takeover-witness: ${verdict.claim ? 'claim allowed' : 'claim held'} (${verdict.rule})`);
+    }
+    return verdict.claim;
+  }
+
   private identityIneligibleLogged = false;
   private heldBackLogged = false;
 
@@ -1684,6 +1717,12 @@ export class LeaseCoordinator {
           continue;
         }
         return false;
+      }
+      if (!ownLapse) {
+        if (!(await this.takeoverWitnessed(view.lease))) return false;
+        // A renewal can arrive while Telegram is asked: judge again on what is known now.
+        const after = this.effectiveView();
+        if (after.epoch !== view.epoch || after.lease?.nonce !== view.lease?.nonce) continue;
       }
       const candidate = this.fl.buildAcquisition(view.lease, this.now(), this.nextNonce());
       const res = this.casWrite(candidate);

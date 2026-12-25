@@ -2798,6 +2798,19 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  /**
+   * How many messages Telegram holds that nobody has fetched; null when unknown. Unlike getUpdates,
+   * this question does not take the reader's place, so a machine that does not read may ask it.
+   */
+  async unfetchedMessageCount(): Promise<number | null> {
+    try {
+      const info = await this.apiCall('getWebhookInfo', {}) as { pending_update_count?: unknown } | null;
+      return typeof info?.pending_update_count === 'number' ? info.pending_update_count : null;
+    } catch {
+      return null; // @silent-fallback-ok — unknown: the caller stays out of the lead
+    }
+  }
+
   /** sendOwnerDMWithButton with `reportHeld`: a send that may still land (kept for retry, or its outcome unknown) answers this instead of null. */
   static readonly OWNER_DM_HELD = -1;
   /**
