@@ -85,7 +85,7 @@ export function dropRelayedSenderMarker(envelope: { message?: { from?: unknown }
 type AddressRefusal = { failureReason: string; notice: string };
 
 function addressFailure(reason?: string): string | undefined {
-  if (reason === 'no-session-holds-this-role' || reason === 'topic-not-held-here') return reason;
+  if (reason === 'no-session-holds-this-role' || reason === 'topic-not-held-here' || reason === 'one-shot-run') return reason;
   if (reason?.startsWith('topic-held-on ')) return 'topic-held-on';
   if (reason?.startsWith('ambiguous:')) return 'ambiguous';
   return undefined;
@@ -1140,6 +1140,16 @@ export class MessageRouter implements IMessageRouter {
         reason = `ownership check failed: ${err instanceof Error ? err.message : String(err)}`;
       }
       if (!owned) reason = reason || `"${target}" is not a running session of this agent`;
+    }
+    if (owned && this.delivery.isOneShotRun?.(target)) {
+      // It would be typed into a window nobody reads, recorded as delivered, typed again after five minutes and
+      // reported as unread after ten (24 Dec 2026). The message stays in the inbox, where such a run can fetch it.
+      owned = false;
+      reason = 'one-shot-run';
+      addressRefusal = {
+        failureReason: reason,
+        notice: `"${target}" is a one-shot run and does not read typed messages. Nothing was typed. It sees this message only if it looks in GET /messages/inbox.`,
+      };
     }
     if (owned) {
       try {

@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-25T08:55:41.621Z",
+  "slug": "group-no-typing-into-a-one-shot-run",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/messaging/types.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d2590d9a5055e0a76373af703d13c72e1099c01da252eac78afbe8a2527c6fab",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 24 lines in four runtime files: one question before typing, answered with the refusal that already exists for a wrong address; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T08-55-11-118Z-group-no-typing-into-a-one-shot-run-eb80459e.json",
+      "hash": "c3de39f1130d9d06cc71a77029c130854334b495",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-typing-into-a-one-shot-run.md",
+      "hash": "d133cabc26d6fecf60188871f40ef2b7915d043e",
+      "stagedHash": "d133cabc26d6fecf60188871f40ef2b7915d043e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 110
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 96
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 235
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 181
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 134
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 227
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 804
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f976e1c089c8bec52e06c79baa4ba58801002607",
+        "stagedBlob": "3d6d983bf5ce0d4642b7780043d23ccdf00e1271"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "8a2cb00bed8c946a1c50e537ede44e110a0c4f0f",
+        "stagedBlob": "04ad1da8e89192dbb82f87e4ff9a9393e3c8db35"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "bbf559618f6594c79836340302e2af2efa891c69",
+        "stagedBlob": "621260351452bd54fb67181b5abf86b1bac1a1ad"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "4f89db5dadc995bac211984d0c2d8c37b8af191a",
+        "stagedBlob": "949a1be4ed0b6ff1dc425f4ccfe030252ebc12f8"
+      }
+    ]
+  }
+}

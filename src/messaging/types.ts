@@ -646,6 +646,9 @@ export interface IMessageDelivery {
   /** True while a starting session's own first message is not in yet */
   isFirstMessagePending?(tmuxSession: string): boolean;
 
+  /** True for a one-shot run: it never reads what is typed into its window */
+  isOneShotRun?(tmuxSession: string): boolean;
+
   /** Format a message for inline delivery */
   formatInline(message: AgentMessage, threadContext?: MessageThread): string;
 
