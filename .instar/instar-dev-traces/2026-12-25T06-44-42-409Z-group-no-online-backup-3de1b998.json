@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-no-online-backup",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:44:42.409Z",
+  "artifactPath": "upgrades/side-effects/group-no-online-backup.md",
+  "artifactSha256": "c3d2873ccab5dec9842ebb0baef5cb6252bb4e4adef200a1ad97cf55df0e9aa0",
+  "coveredFiles": [
+    "src/data/awareness/online-backup-watch.md",
+    "src/monitoring/NoOnlineBackupReminder.ts",
+    "src/monitoring/OnlineBackupWatch.ts",
+    "tests/unit/no-online-backup-reminder.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small module on an existing hourly look; at most one message a week, ended by a no; it sets nothing up and decides nothing; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/no-online-backup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-online-backup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5a041a2ada660a3408483543a98220639350df326a06d040ebfa80c2e96da8c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:44:42.633Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/no-online-backup-reminder.test.ts",
+      "howCaught": "a missing message, one too many, or one after a no makes a test fail"
+    }
+  }
+}
