@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ACTIONS_FLOOR_CONTEXTS } from '../../scripts/safe-merge.mjs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPTS = path.resolve(__dirname, '../../scripts');
 const HEAD = '0353e0c5932140fbe63133af7fd09bffe798a5da';
@@ -28,8 +29,8 @@ function setup(bodies: string[], labelSeq: boolean[]) {
   const checksRows = ACTIONS_FLOOR_CONTEXTS.map((pin) => ({ name: pin.context, bucket: 'pass' }));
   const state = { dir, bodies, labelSeq, checkRuns, workflowRuns, checksRows, HEAD };
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state));
-  fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node
-const fs=require('fs');const st=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir,'state.json'))},'utf8'));
+  writeStandInScript(path.join(dir, 'gh'), `#!/bin/sh\nexec node '${dir}/gh.cjs' "$@"\n`);
+  fs.writeFileSync(path.join(dir, 'gh.cjs'), `const fs=require('fs');const st=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir,'state.json'))},'utf8'));
 const a=process.argv.slice(2);const j=a.join(' ');fs.appendFileSync(st.dir+'/calls.log',j+'\\n');
 const cnt=(k)=>{const f=st.dir+'/cnt-'+k;const n=fs.existsSync(f)?+fs.readFileSync(f,'utf8'):0;fs.writeFileSync(f,String(n+1));return n;};
 const out=(v)=>{process.stdout.write(typeof v==='string'?v:JSON.stringify(v));process.exit(0);};
@@ -54,7 +55,7 @@ if(/actions\\/runs/.test(p)) out([{workflow_runs:st.workflowRuns}]);
 if(/rules\\/branches/.test(p)) out([{type:'required_status_checks',parameters:{required_status_checks:[{context:'instar/local-verify'}]}}]);
 if(/\\/status/.test(p)) out({statuses:[{context:'instar/local-verify',state:'success'}]});
 out('{}');
-`, { mode: 0o755 });
+`);
   dirs.push(dir);
   return { dir, script: path.join(inst, 'safe-merge.mjs') };
 }

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-six-tests-start-linked-stand-ins",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T09:02:26.522Z",
+  "artifactPath": "upgrades/side-effects/group-six-tests-start-linked-stand-ins.md",
+  "artifactSha256": "f920480a385f3ba8b4aeade2af3bb5caacd86e01c9a36d00fac2ac85d3ec7aa8",
+  "coveredFiles": [
+    "tests/e2e/nuke-c-min.test.ts",
+    "tests/e2e/session-management-e2e.test.ts",
+    "tests/e2e/session-resume-e2e.test.ts",
+    "tests/integration/safe-merge-change-class-second-read.test.ts",
+    "tests/integration/safe-merge-constitution-counterpart.test.ts",
+    "tests/integration/topic-framework-dispatch.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only how six test files write their stand-ins; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/six-tests-start-linked-stand-ins.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-six-tests-start-linked-stand-ins.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c88ac6314da09cdf425f983d14e3ed4f30b19e01e7798a6ff7d1f3fd257479ae",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T09:02:26.828Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { git, install, seedKept, snapshot, keptNames, reviewNotice, backupNotice } from '../helpers/nuke-c-min.js';
 import { currentTestTimeoutMs, waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const cli = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
 const loader = fileURLToPath(new URL('../helpers/nuke-c-min-secret-loader.mjs', import.meta.url));
@@ -20,7 +21,7 @@ beforeEach(() => {
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-cmin-cli-')));
   bin = path.join(home, 'bin'); fs.mkdirSync(bin);
   function stub(name: string, script: string): void {
-    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, name), `#!/bin/sh\n${script}\n`);
   }
   stub('claude', 'echo fixture');
   stub('gh', 'echo "sandbox: network remote forbidden" >&2; exit 99');

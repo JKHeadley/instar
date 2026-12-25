@@ -24,6 +24,7 @@ import { detectTmuxPath } from '../../src/core/Config.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 import { cleanupTmuxSessions, waitFor } from '../helpers/setup.js';
 import { startPrivateTmuxServer, type PrivateTmuxServer } from '../helpers/privateTmuxServer.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getTelegramInboundDir } from '../../src/messaging/shared/telegramInboundFiles.js';
 import { sessionBuildContextKeyFor } from '../../src/core/WriteDomainRegistry.js';
@@ -46,7 +47,7 @@ const maintenanceTicks = new WeakMap<SessionManager, () => Promise<void>>();
  */
 function createMockClaudeInteractive(dir: string, startupDelaySeconds = 1): string {
   const scriptPath = path.join(dir, 'mock-claude-interactive.sh');
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 # Simulate Claude Code startup sequence:
 # 1. Show TUI border (loading state)
 # 2. Brief delay (API auth, CLAUDE.md loading)
@@ -74,13 +75,12 @@ echo "Received: $INPUT"
 # afterEach cleanup. A one-second exit here raced those checks under suite load.
 while true; do sleep 30; done
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 
 function createMockClaudeInteractiveInCwd(dir: string, cwd: string): string {
   const scriptPath = path.join(dir, `mock-claude-cwd-${randomSuffix()}.sh`);
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 cd "${cwd}"
 echo "────────────────────────────────────────"
 echo "❯ "
@@ -91,7 +91,6 @@ echo "Received: $INPUT"
 # Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
 while true; do sleep 30; done
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 
@@ -105,7 +104,7 @@ function randomSuffix(): string {
  */
 function createMockClaudeSlow(dir: string, delaySeconds: number): string {
   const scriptPath = path.join(dir, 'mock-claude-slow.sh');
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 echo "╭──────────────────────────────────────╮"
 echo "│  Claude Code v2.1.86                 │"
 echo "│  Loading...                          │"
@@ -123,7 +122,6 @@ echo "Received: $INPUT"
 # Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
 while true; do sleep 30; done
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 
@@ -133,7 +131,7 @@ while true; do sleep 30; done
  */
 function createMockClaudeAlternatePrompt(dir: string): string {
   const scriptPath = path.join(dir, 'mock-claude-alt.sh');
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 echo "╭──────────────────────────────────────╮"
 echo "│  Claude Code v2.1.86                 │"
 echo "╰──────────────────────────────────────╯"
@@ -150,7 +148,6 @@ echo "Received: $INPUT"
 # Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
 while true; do sleep 30; done
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 
@@ -159,11 +156,10 @@ while true; do sleep 30; done
  */
 function createMockClaudeCrash(dir: string): string {
   const scriptPath = path.join(dir, 'mock-claude-crash.sh');
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 echo "Error: Authentication failed"
 exit 1
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 
@@ -172,12 +168,11 @@ exit 1
  */
 function createMockClaudeOneShot(dir: string): string {
   const scriptPath = path.join(dir, 'mock-claude-oneshot.sh');
-  fs.writeFileSync(scriptPath, `#!/bin/bash
+  writeStandInScript(scriptPath, `#!/bin/bash
 echo "Processing prompt: $@"
 sleep 1
 echo "Session complete"
 `);
-  fs.chmodSync(scriptPath, '755');
   return scriptPath;
 }
 

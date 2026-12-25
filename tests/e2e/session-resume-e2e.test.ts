@@ -17,6 +17,7 @@ import os from 'node:os';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { EventEmitter } from 'node:events';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 // A tmux stand-in in which every session these tests name has a live pane. The
 // heartbeat reads all sessions with one `list-sessions` call
@@ -178,8 +179,7 @@ describe('Session Resume E2E', () => {
 
       // Create a TopicResumeMap with a mock tmux path that always says sessions exist
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const heartbeatMap = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -203,8 +203,7 @@ describe('Session Resume E2E', () => {
 
       // Mock tmux that says session doesn't exist
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux-dead.sh');
-      fs.writeFileSync(mockTmuxScript, '#!/bin/bash\nexit 1\n');
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, '#!/bin/bash\nexit 1\n');
 
       const heartbeatMap = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -238,8 +237,7 @@ describe('Session Resume E2E', () => {
 
       // Mock tmux that says session exists
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux-alive.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const heartbeatMap = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -396,8 +394,7 @@ describe('Session Resume E2E', () => {
 
       // Phase 1: Session is running, heartbeat saves UUID
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
       const topicSessions = new Map<number, { sessionName: string; claudeSessionId?: string }>();
@@ -573,8 +570,7 @@ describe('Session Resume E2E', () => {
       cleanupDirs.push(myDir);
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -615,8 +611,7 @@ describe('Session Resume E2E', () => {
       fs.utimesSync(path.join(myDir, `${uuid3}.jsonl`), new Date(Date.now() + 10000), new Date(Date.now() + 10000));
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -641,8 +636,7 @@ describe('Session Resume E2E', () => {
       cleanupDirs.push(myDir);
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -766,8 +760,7 @@ describe('Session Resume E2E', () => {
       cleanupDirs.push(myDir);
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -793,8 +786,7 @@ describe('Session Resume E2E', () => {
       cleanupDirs.push(myDir);
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
@@ -853,8 +845,7 @@ describe('Session Resume E2E', () => {
       cleanupDirs.push(myDir);
 
       const mockTmuxScript = path.join(tmpDir, 'mock-tmux.sh');
-      fs.writeFileSync(mockTmuxScript, LIVE_TMUX_MOCK);
-      fs.chmodSync(mockTmuxScript, '755');
+      writeStandInScript(mockTmuxScript, LIVE_TMUX_MOCK);
 
       const map = new TopicResumeMap(stateDir, projectDir, mockTmuxScript);
 
