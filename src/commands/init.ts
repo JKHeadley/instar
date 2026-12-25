@@ -4937,6 +4937,11 @@ GH_READ = re.compile(
 # 24 Dec 2026: the key read that CLAUDE.md gives every session prints one key and never a command. This exact text, and no
 # other substitution, is read as a plain word, so a note naming gh in the same command is not refused for it.
 sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)', 'KEY')
+# 25 Dec 2026: a clock with a plain format is read as a plain word too, because it prints a time and never a command. Its
+# format starts with a field that always prints, and holds letters only behind a percent sign, or T and Z: any other word
+# could spell a command. %n, %t and spaces at an end would vanish in the shell and join two words; so only a quoted
+# format may hold spaces, inside it, and no letter, digit or underscore may touch the clock.
+sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_])[$]\\(date(?: -u)? (?:[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9:.,/_TZ-])*|([\\x27\\x22])[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9 :.,/_TZ-])*(?<=[A-Za-z])\\1)\\)(?![A-Za-z0-9_])', 'CLOCK', sys.argv[1])
 if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
     if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
         refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')

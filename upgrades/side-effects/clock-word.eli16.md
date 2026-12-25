@@ -1,0 +1,5 @@
+An agent session often writes a short note with the time in front, or searches its scripts for a word. It gets the time by asking the clock inside the same command.
+
+A guard looks at each command before it runs. It must make sure that no pull request is merged unseen. A command can hide a word by asking another command for it. So the guard refuses such a question whenever the text also names the GitHub program `gh`. That is right in general. But it also refused a note that only said "I read this with gh", because the question about the time is such a question too.
+
+Now the guard knows a plain clock. The clock may be asked for the hour, the date and the like, with colons, dashes and similar signs between them. It then prints a time and nothing else, so it cannot hide a merge. The clock program can also be told to print any words. That form is not a plain clock, and the guard refuses it as before. The same holds when a second question stands beside the clock. Nobody has to change how they work, and nothing is stored.

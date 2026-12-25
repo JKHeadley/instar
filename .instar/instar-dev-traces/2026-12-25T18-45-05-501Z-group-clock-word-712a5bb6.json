@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-clock-word",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T18:45:05.501Z",
+  "artifactPath": "upgrades/side-effects/group-clock-word.md",
+  "artifactSha256": "60875ac1e6312662b5b91344ef2aba73611e513090f2e077e615e21c716971a6",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One narrow form of a clock is read as a plain word in one check of one generated hook; every other substitution is judged as before; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/clock-word.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-clock-word.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b86a698cbb639f5f1ae34f658b63551f2f6d9b59899b506aad7011462ad0213d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T18:45:05.722Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added"
+  }
+}

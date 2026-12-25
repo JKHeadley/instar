@@ -1,0 +1,123 @@
+{
+  "ts": "2026-12-25T18:45:25.580Z",
+  "slug": "group-clock-word",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b86a698cbb639f5f1ae34f658b63551f2f6d9b59899b506aad7011462ad0213d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One narrow form of a clock is read as a plain word in one check of one generated hook; every other substitution is judged as before; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T18-45-05-501Z-group-clock-word-712a5bb6.json",
+      "hash": "33d10698e1cad338b766f3bc0e72be03cc3e6aa1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-clock-word.md",
+      "hash": "2fa7bbf1c0aa4d4288c0de8cb4427795ad3a3770",
+      "stagedHash": "2fa7bbf1c0aa4d4288c0de8cb4427795ad3a3770"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 193
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1194
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 96
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 142
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 32
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 133
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 95
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 42
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 10
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 10
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 506
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f48bdefa303ef08ff8685a4d0d59b55411e348cc",
+        "stagedBlob": "e220247afd3512fbc9792730c5e09e251a3019b8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "dcc4f8a42578d02351652670a9ce2f16b5bd46d2",
+        "stagedBlob": "ebcdc30cc469948f17237da37c8cfc926c6bfd32"
+      }
+    ]
+  }
+}
