@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T15:34:13.351Z",
+  "slug": "group-two-needless-stops-less",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/monitoring/StaleSessionBackstop.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "10afcd6e54e8c8f086a7d7f2cde6b73c8ae52960b8c87a333c1678fadc553b3c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look per overtaken read by one timer; a further look needs a new movement of main. No other loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of needless waiting, in two source files; no authority, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T15-33-53-220Z-group-two-needless-stops-less-8f0c4a52.json",
+      "hash": "0cea73f7476f8bbc60c88287494208c8bdc6581a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-needless-stops-less.md",
+      "hash": "3f6c2403f02800120b2ddd7829377e942755f8fa",
+      "stagedHash": "3f6c2403f02800120b2ddd7829377e942755f8fa"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 144
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "81a3d95818ad2cd217d63b56b251a6ed17a7e6dc",
+        "stagedBlob": "e22285a33252217e0ecbbd0a1b7bcd3e62f76df5"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "221e2db5b636ed5e937ad882d2382fd3951d5f45",
+        "stagedBlob": "9352a44bd3342ee148b1ea01f84beba8cafdc323"
+      }
+    ]
+  }
+}

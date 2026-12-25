@@ -6804,6 +6804,56 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
   });
 
+  /** Change 2 waits behind change 1; at its start `read` answers the base read. Returns the waits asked of the timer. */
+  const waitingBehindALanding = async (read: (s: ReturnType<typeof setupWithMainObservation>) => string | null) => {
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    await s.svc.request(1);
+    await s.svc.request(2);
+    s.advance(MERGE_LINE.baseRefreshAfterMs);
+    withBaseHead(s, async () => read(s));
+    const waits: Array<{ fn: () => void; ms: number }> = [];
+    (s.svc as unknown as { seams: { setTimer: (fn: () => void, ms: number) => void } }).seams.setTimer = (fn, ms) => { waits.push({ fn, ms }); };
+    await s.finish(0, ok(greenHandoffRecord()));
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    expect(auditLines(s).filter((l) => l.event === 'base-refresh-failed' && l.pr === 2)).toHaveLength(1);
+    withBaseHead(s, async () => sha('e'));
+    return { s, waits };
+  };
+
+  it('looks again 5 seconds after a landing overtook a good base read, without waiting for a tick', async () => {
+    const { s, waits } = await waitingBehindALanding((h) => { h.svc.noteMainHead(sha('e'), false); return sha('b'); });
+    const again = waits.filter((w) => w.ms === 5_050);
+    expect(again).toHaveLength(1);
+    s.advance(4_999);
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    s.advance(51);
+    again[0].fn();
+    await s.flush();
+    expect(s.spawned).toHaveLength(2);
+    expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
+  });
+
+  it.each([
+    ['GitHub does not answer', () => null],
+    ['GitHub does not answer while main moves', (h) => { h.svc.noteMainHead(sha('e'), false); return null; }],
+    ['the answer came too late', (h) => { h.advance(MERGE_LINE.baseRefreshAfterMs); return sha('b'); }],
+  ] as Array<[string, (h: ReturnType<typeof setupWithMainObservation>) => string | null]>)('keeps the full minute when %s', async (_name, read) => {
+    const { s, waits } = await waitingBehindALanding(read);
+    expect(waits.filter((w) => w.ms === 5_050)).toHaveLength(0);
+    s.advance(59_999);
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    s.advance(1);
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(2);
+    expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
+  });
+
   it('never derives a green from a superseded base read, even when the old merge inputs match', async () => {
     const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('a') }) } });
     await s.svc.request(1);

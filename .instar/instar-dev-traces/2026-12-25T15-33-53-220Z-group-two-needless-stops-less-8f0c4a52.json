@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-needless-stops-less",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:33:53.220Z",
+  "artifactPath": "upgrades/side-effects/group-two-needless-stops-less.md",
+  "artifactSha256": "6f752e96a094c08332af998557378277a60e54a81d4fbce36640532fc5671110",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/monitoring/StaleSessionBackstop.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/stale-session-backstop.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of needless waiting, in two source files; no authority, route or setting is added.",
+  "eli16Path": "upgrades/side-effects/two-needless-stops-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-needless-stops-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "10afcd6e54e8c8f086a7d7f2cde6b73c8ae52960b8c87a333c1678fadc553b3c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T15:33:53.508Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look per overtaken read by one timer; a further look needs a new movement of main. No other loop, timer or retry is added."
+  }
+}
