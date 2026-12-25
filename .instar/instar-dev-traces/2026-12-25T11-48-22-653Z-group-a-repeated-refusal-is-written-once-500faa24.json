@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-repeated-refusal-is-written-once",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T11:48:22.653Z",
+  "artifactPath": "upgrades/side-effects/group-a-repeated-refusal-is-written-once.md",
+  "artifactSha256": "491bc6fc6ba87d75d5fd95b8ae653c4e6d433b1c447c5ac5a77db4d632135a78",
+  "coveredFiles": [
+    "src/core/GraphCustodyPeerFrontier.ts",
+    "tests/integration/graph-custody-peer-frontier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About six lines in one runtime file: a write is skipped when the same record was already written and still reads back; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-repeated-refusal-is-written-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-repeated-refusal-is-written-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7795d09710f5637aacc83df646417817c3ed42c0f213fc68bd733b91509129d0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T11:48:22.849Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

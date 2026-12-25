@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {describe,it,expect} from 'vitest';
 import {setupGraphRuntimeFixture as setup} from '../helpers/conversation-graph-runtime.js';
 import {GraphCustodyPeerFrontier,GRAPH_CUSTODY_FRONTIER_DOMAIN,RETAINED_REUSE_MAX_MS} from '../../src/core/GraphCustodyPeerFrontier.js';
@@ -50,5 +52,18 @@ describe('actual owned peer-frontier retained authority',()=>{
   cold.noteUnverifiedPeer(fixture.managers[1].loadIdentity().machineId,'authorization-refused');
   await expect(cold.confirmLocalAcknowledgedSource(source,runtime.reader,runtime.droppedOriginRegistry)).rejects.toThrow('reachable-unverified');expect(calls).toBe(3);
  });
-
+ // While a machine keeps refusing, every check wrote the same refusal again with several forced writes (150 to 266
+ // calls in five minutes on the live server).
+ it('writes a repeated refusal once, and again after a change of reason, a lost file or a new start',async()=>{
+  const fixture=await setup({ownedCustodyHostIndex:0}),[local]=frontiers(fixture),peerId=fixture.managers[1].loadIdentity().machineId;
+  const find=(dir:string):string[]=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(row=>row.isDirectory()?find(path.join(dir,row.name)):row.name.startsWith('refusal-')?[path.join(dir,row.name)]:[]);
+  local.noteUnverifiedPeer(peerId,'authorization-refused');const [file,...others]=find(local.stateRoot);expect(others).toEqual([]);
+  const inode=()=>fs.statSync(file).ino,first=fs.readFileSync(file,'utf8'),firstInode=inode();
+  for(let round=0;round<3;round++)local.noteUnverifiedPeer(peerId,'authorization-refused');
+  expect(fs.readFileSync(file,'utf8')).toBe(first);expect(inode()).toBe(firstInode);
+  expect(()=>local.assertPrivateServing(fixture.f.membership)).toThrow('reachable-unverified');
+  local.noteUnverifiedPeer(peerId,'response-unverified');expect(JSON.parse(fs.readFileSync(file,'utf8')).reason).toBe('response-unverified');
+  fs.renameSync(file,file+'.lost');local.noteUnverifiedPeer(peerId,'response-unverified');expect(JSON.parse(fs.readFileSync(file,'utf8')).reason).toBe('response-unverified');
+  const before=inode(),[restarted]=frontiers(fixture);restarted.noteUnverifiedPeer(peerId,'response-unverified');expect(inode()).not.toBe(before);
+ });
 });
