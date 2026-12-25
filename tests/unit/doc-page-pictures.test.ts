@@ -25,7 +25,11 @@ async function open(markdown: string) {
 }
 
 describe('pictures on the document page', () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(async () => {
+    // The page places its comments in the next frame: let that frame run while matchMedia is still there.
+    await new Promise((done) => requestAnimationFrame(done));
+    vi.unstubAllGlobals();
+  });
 
   it('shows the picture once, above its caption, and leaves the caption as text', async () => {
     const body = await open(`Before.\n\n![Merges per day](${PNG})\n\nAfter.`);
