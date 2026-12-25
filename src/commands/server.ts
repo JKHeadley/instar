@@ -33873,6 +33873,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   enabled: () => resolveDevAgentGate(liveConfig.get<boolean | undefined>('workBoard.chiefOfStaffCards', undefined), config),
                   board: () => _workBoardRuntime?.svc ?? null,
                   ensureConversation: (cardId) => _workBoardRuntime?.ensureConversation(cardId),
+                  ownerName: () => { try { return readPairingOwnerName(config.stateDir, config.users, telegram?.getOwnerUserId() ?? config.monitoring?.promptGate?.ownerId) || null; } catch { /* @silent-fallback-ok: an unreadable name quotes the item as it stands */ return null; } },
                   log: (event, detail) => console.log(pc.dim(`  [chief-of-staff] ${event} ${JSON.stringify(detail)}`)),
                   momentumOwnerWait: (k) => (_projectMomentumOwnerWait ? _projectMomentumOwnerWait(k) : false),
                   // s12 Rollback (S3): with Momentum off, its owner cards still open on the board close once (feature-off).

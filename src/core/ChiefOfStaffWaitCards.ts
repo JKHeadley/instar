@@ -53,6 +53,8 @@ export interface WaitCardsDeps {
   /** Create the card's conversation (idempotent; the key is derived from the card id). */
   ensureConversation?: (cardId: string) => void;
   log?: (event: string, detail: Record<string, unknown>) => void;
+  /** The owner's name, so an item written about them is asked as "Do you …?". Null or absent: it is quoted instead. */
+  ownerName?: () => string | null;
   /**
    * s12 §2b Admission: the project has a Project Momentum owner wait. Momentum asks the owner itself, so a legacy
    * `answer` wait card still open for it is closed once (a confirm-done card is the loop's own and is unchanged).
@@ -354,6 +356,29 @@ export function waitAsk(kind: WaitKind, note: string | null): string {
 /** How long an owner's "Not yet" keeps the question away while the project's done list stays the same. */
 export const NOT_YET_DAYS = 14;
 
+/** What an item says the owner thinks or accepts ("<owner> finds …"), so it can be asked of the owner directly. */
+const OWNER_SAYS = '(confirm|find|like|accept|approve|want)s\\s+(?:that\\s+)?(\\S.*)';
+
+/**
+ * The card's own ask: the first open item as a question to the owner. "<owner> finds the report useful" becomes "Do you
+ * find the report useful?"; "<owner> confirms the layout works" asks whether the layout works; any other item is quoted
+ * as it stands. The daily note keeps `decideAsk`: that line's text is what counts how often it asked, so a new wording
+ * there would ask the owner all over again.
+ */
+export function cardAsk(own: ReadonlyArray<{ text: string }>, ownerName?: string | null): string {
+  const more = own.length > 1 ? ` (and ${own.length - 1} more)` : '';
+  const text = inertText(own[0].text).replace(/[.\s]+$/, '');
+  const ask = (before: string, t: string, after: string) => {
+    const room = ASK_MAX - before.length - after.length - more.length;
+    return `${before}${t.length > room ? `${t.slice(0, room - 1)}…` : t}${after}${more}`;
+  };
+  const name = (ownerName ?? '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const says = new RegExp(`^(?:the (?:owner|operator)${name ? `|${name}` : ''})\\s+${OWNER_SAYS}$`, 'i').exec(text);
+  if (!says) return ask('Is this true? “', text, '.”');
+  const verb = says[1].toLowerCase(); const what = says[2].replace(/\bas (?:he|she|they) wants?\b/gi, 'as you want');
+  return verb === 'confirm' ? ask('Is this true? “', `${what.charAt(0).toUpperCase()}${what.slice(1)}`, '.”') : ask(`Do you ${verb} `, what, '?');
+}
+
 /** Rule 1's ask: the first item to decide, and how many more there are. */
 export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
   const more = own.length > 1 ? ` (and ${own.length - 1} more)` : '';
@@ -362,7 +387,7 @@ export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
 }
 
 /** The card's text, a pure function of the wait (no clock time beyond the wait's own start). */
-export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null, note: string | null, waitSince: string, _waitRef: string, limits: { need: number; title: number } = { need: 4000, title: 300 }, opts: { again?: boolean } = {}): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
+export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null, note: string | null, waitSince: string, _waitRef: string, limits: { need: number; title: number } = { need: 4000, title: 300 }, opts: { again?: boolean; ownerName?: string | null } = {}): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
   const m = p.measured ?? null;
   const own = m ? p.doneDefinition.filter((d) => m.decide.includes(d.id)) : [];
   // Passing automatic checks do not show that a project is done while an item is still the owner's to judge: ask that item.
@@ -423,7 +448,7 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
     : 'The Chief of Staff marks a project waiting on you only when its next step needs your answer. It does not decide for you.';
   const since = Date.parse(waitSince);
   const brief: WaitCardBrief = {
-    ask: asks.length ? decideAsk(asks) : waitAsk(kind, note),
+    ask: asks.length ? cardAsk(asks, opts.ownerName) : waitAsk(kind, note),
     ...(goal ? { goal: goal.length > BRIEF_GOAL_MAX ? `${goal.slice(0, BRIEF_GOAL_MAX - 1)}…` : goal } : {}),
     ...(items.length ? { checks: items.slice(0, BRIEF_ITEMS_MAX).map((d) => ({ text: itemText(d), status: status(d) })).map((c, i) => { const a = agents(items[i]); return a ? { ...c, text: `${c.text} (${a})` } : c; }) } : {}),
     ...(said ? { chiefSaid: said } : {}),
@@ -506,7 +531,7 @@ export class ChiefOfStaffWaitCards {
     }
     const last = this.notYet(ck);
     if (last && compareHlc(last.hlc, m.hlc) > 0) return; // answered: the next check reads it
-    const text = `${card.brief?.ask ?? card.title} If it is not done, tap "${COS_NOT_YET}": this leaves your list and is asked again in ${NOT_YET_DAYS} days.`;
+    const text = `${card.brief?.ask ?? card.title} If not, tap "${COS_NOT_YET}": this leaves your list and is asked again in ${NOT_YET_DAYS} days.`;
     if (open?.text === text) return;
     const r = svc.setWaitingOn(SERVER, cardId, { principal: 'owner', question: { text, options: [COS_NOT_YET] }, ...(open ? { supersedes: open.id, reason: 'The open point changed.' } : {}) });
     if (!r.ok) this.once(`${ck}:not-yet:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'not-yet', reason: r.error });
@@ -570,12 +595,13 @@ export class ChiefOfStaffWaitCards {
       const start = waitStart(sources, bs.bindingHlc, card?.mirror?.cleared ? card.mirror.hlc : null) ?? { rec: newest, note: null };
       const realNote = start.note;
       const mirrorOf = { ref: newest.ref, hlc: newest.hlc };
+      const ownerName = this.d.ownerName?.() ?? null;
       if (!exists) {
         if (this.refusedAt.get(ck) === newest.ref) { out.skipped.push({ cardId, reason: 'waiting-for-a-newer-record' }); return; }
         if (svc.atSoftBudget()) {
           this.refusedAt.set(ck, newest.ref); this.once(`${ck}:soft-budget`, 'cos-wait-card-not-opened', { conversationKey: ck, reason: 'soft-open-cards' }); out.skipped.push({ cardId, reason: 'soft-open-cards' }); return; }
         const since = start.rec.at || newest.at;
-        const text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, realNote, since, start.rec.ref, svc.limits());
+        const text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, realNote, since, start.rec.ref, svc.limits(), { ownerName });
         const r = svc.createCard(SERVER, {
           ...text, doneWhen: [{ id: WAIT_CARD_ITEM, text: 'The Chief of Staff no longer marks this project waiting on you.', certify: 'agent-may-certify' }],
           carrier: 'owner', outward: false, links: [], projectKey: ck, covers: [waitCoverKey(ck)],
@@ -601,7 +627,7 @@ export class ChiefOfStaffWaitCards {
       if (finished && !newEpisode) {
         // The brief is not material: refreshing it on a finished card voids nothing and reopens nothing. Written only
         // when it differs, so a card carries the brief from the first newer check after an upgrade, then stays quiet.
-        const keepText = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, card.mirror?.note ?? realNote, card.mirror?.waitSince ?? start.rec.at, card.mirror?.waitRef ?? start.rec.ref, svc.limits());
+        const keepText = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, card.mirror?.note ?? realNote, card.mirror?.waitSince ?? start.rec.at, card.mirror?.waitRef ?? start.rec.ref, svc.limits(), { ownerName });
         // No wait kind here: this card is finished (never in the owner's waiting lane) and its mirror names an older
         // record than the kind computed now, so writing it would pair a kind with the wrong revision. A new wait
         // episode reopens the card through the branch below, which writes the kind with its own record.
@@ -615,10 +641,10 @@ export class ChiefOfStaffWaitCards {
       const since = newEpisode ? (start.rec.at || newest.at) : (card.mirror?.waitSince ?? start.rec.at);
       const waitRef = newEpisode ? start.rec.ref : (card.mirror?.waitRef ?? start.rec.ref);
       const note = newEpisode ? realNote : (card.mirror?.note ?? realNote);
-      let text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits());
+      let text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits(), { ownerName });
       // A new wait on a finished card must change its material, so the earlier finish stops counting. The text no
       // longer carries a wait id, so when the new wait reads word for word like the old one, say "again".
-      if (newEpisode && finished && text.need === card.need) text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits(), { again: !card.need.includes('Waiting on you again since') });
+      if (newEpisode && finished && text.need === card.need) text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits(), { ownerName, again: !card.need.includes('Waiting on you again since') });
       const changed = text.title !== card.title || text.need !== card.need || text.recommendation !== card.recommendation || text.whyYou !== card.whyYou || !sameBrief(card.brief, text.brief);
       if (!changed && !newEpisode && card.mirror?.waitKind === wait.kind) return;
       const r = svc.edit(SERVER, cardId, { ...text, mirror: { ...mirrorOf, waitSince: since, waitRef, ...(note ? { note } : {}), waitKind: wait.kind } }, { serverOwnedRewrite: finished });

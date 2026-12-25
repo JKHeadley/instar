@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-project-card-asks-question",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T12:53:44.138Z",
+  "artifactPath": "upgrades/side-effects/group-project-card-asks-question.md",
+  "artifactSha256": "8cf773e27b12d58dd855c40be815fa98888181fd5f9ad06710510fe17ea494ca",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing sentence on an existing card is worded as a question; who may answer and what an answer does stay the same, and an item not about the owner is quoted unchanged.",
+  "eli16Path": "upgrades/side-effects/project-card-asks-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-card-asks-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "177d84f5311766a86c4da9793b87ad7e02f90a2e64ee1539e448655d9a423425",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T12:53:44.450Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the wording is a pure function of the item and the name; no timer, retry or message is added"
+  }
+}

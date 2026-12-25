@@ -12,7 +12,7 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { buildBindingPut, buildCheckEvent, buildOwnerPauseEvent, buildLifecycleEvent, buildLastTick, foldProjectCheckState, type ProjectCheckState, type CosVerdict } from '../../src/core/ChiefOfStaffStore.js';
-import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, decideAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
+import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, decideAsk, cardAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 import { momentumCardOps, composeMomentumOwnerCard, MOMENTUM_CARD_ITEM, MOMENTUM_FEATURE_OFF_TEXT } from '../../src/core/ChiefOfStaffWaitCards.js';
 
@@ -812,9 +812,23 @@ describe('merged pull requests alone never make a project look done', () => {
   const card = (q: WaitCardProject) => composeWaitCard(q, waitKindOf(q.doneDefinition, { pr: 'pass' }, null), { pr: 'pass' }, null, '2026-11-16T16:36:54Z', 'r');
   it('the card asks the item that is still open and names a place to act that exists', () => {
     const c = card(app);
-    expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Decide: The app and dashboard feel finished for now.']);
+    expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Is this true? “The app and dashboard feel finished for now.”']);
     expect(c.recommendation).toContain('reply in its conversation');
     expect(JSON.stringify(c)).not.toMatch(/looks done|Confirm this project is done|Confirm done/);
+  });
+  it('an item about the owner is asked of the owner; a plain fact, or a statement of someone else, is quoted', () => {
+    const ask = (text: string, name: string | null = 'Ada') => cardAsk([{ text }], name);
+    expect(ask('Ada finds the weekly report useful.')).toBe('Do you find the weekly report useful?');
+    expect(ask('Ada confirms that the grouping works as she wants.')).toBe('Is this true? “The grouping works as you want.”');
+    expect(ask('Ada confirms that the users get what they want.')).toBe('Is this true? “The users get what they want.”');
+    expect(ask('Ada likes the way users get what they want.')).toBe('Do you like the way users get what they want?');
+    expect(ask('The owner likes the new layout')).toBe('Do you like the new layout?');
+    expect(ask('No machine shows leftover sessions for a week.')).toBe('Is this true? “No machine shows leftover sessions for a week.”');
+    expect(ask('The user finds sign-up easy.')).toBe('Is this true? “The user finds sign-up easy.”');
+    expect(ask('Bob confirms the tests pass.')).toBe('Is this true? “Bob confirms the tests pass.”');
+    expect(ask('Ada finds the weekly report useful.', null)).toBe('Is this true? “Ada finds the weekly report useful.”');
+    expect(ask('A.a finds it useful.', 'A.a')).toBe('Do you find it useful?'); expect(ask('Aba finds it useful.', 'A.a')).toMatch(/^Is this true/);
+    expect(cardAsk([{ text: `Ada finds ${'x'.repeat(900)}` }, { text: 'y' }], 'Ada').length).toBeLessThanOrEqual(300);
   });
   it('a title over its limit does not bring the claim back', () => {
     expect(card({ ...app, title: 'x'.repeat(400) }).title).toBe('A project needs your decision');
@@ -828,7 +842,7 @@ describe('a project whose items agents measure (cos-measured-done-items §2.5)',
   const card = (measured: WaitCardProject['measured']) => { const q = { ...p, measured }; const kind = waitKindOf(q.doneDefinition, pass, measured); return { kind, ...composeWaitCard(q, kind, pass, null, '2026-12-20T00:00:00Z', 'r') }; };
   it('an item left to decide makes it a decision that is never called done, and names only the owner\'s items', () => {
     const c = card({ decide: ['a', 'c'], measuring: ['b'], met: {} });
-    expect([c.kind, c.title, c.brief.ask]).toEqual(['answer', 'Quiet Machines needs your decision', 'Decide: I like the layout (and 1 more).']);
+    expect([c.kind, c.title, c.brief.ask]).toEqual(['answer', 'Quiet Machines needs your decision', 'Is this true? “I like the layout.” (and 1 more)']);
     expect(c.need).toContain('- Seven clean days (being measured by agents)');
     expect(c.brief.checks!.map((x) => x.status)).toEqual(['passes', 'needs-you', 'unknown', 'needs-you']);
     expect(JSON.stringify(c)).not.toMatch(/looks done|every automatic check/i);
@@ -843,6 +857,8 @@ describe('a project whose items agents measure (cos-measured-done-items §2.5)',
   it('a long item keeps the ask within its limit; nothing moved leaves every text as it was', () => {
     const long = decideAsk([{ text: 'x'.repeat(900) }, { text: 'y' }]);
     expect(long.length).toBeLessThanOrEqual(300); expect(long.endsWith('… (and 1 more).')).toBe(true);
+    const asked = cardAsk([{ text: 'x'.repeat(900) }, { text: 'y' }]);
+    expect(asked.length).toBeLessThanOrEqual(300); expect(asked.endsWith('….” (and 1 more)')).toBe(true);
     const { kind: k1, ...before } = card(undefined); const { kind: k2, ...none } = card(null);
     expect([k1, k2]).toEqual(['confirm', 'confirm']); expect(none).toEqual(before);
     expect(before).toEqual(composeWaitCard(p, 'confirm', pass, null, '2026-12-20T00:00:00Z', 'r'));
