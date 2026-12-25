@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { decideIngress, commitInboundReply, dedupeKeyFor } from '../../src/messaging/ingressDedup.js';
-import { recoverStuckMessages } from '../../src/messaging/stuckMessageRecovery.js';
+import { recoverStuckMessages, tooOldNotice } from '../../src/messaging/stuckMessageRecovery.js';
 
 const TOPIC = '13481';
 const KEY = dedupeKeyFor('telegram', TOPIC, 5000);
@@ -317,6 +317,56 @@ describe('cross-machine recovery guard', () => {
     expect(answered.skipped).toBe(1);
     expect(router.get(KEY)?.state).toBe('processing');
     expect(sends).toEqual([]);
+  });
+});
+
+describe('a stuck message over a day old', () => {
+  const pass = (evidence: 'answered' | 'unanswered' | 'unknown' | undefined, ageMs: number) => {
+    const ledger = MessageProcessingLedger.openMemory();
+    claim(ledger);
+    const replays: string[] = [];
+    const deps = { ledger, holdsLease: () => true, epoch: 2, maxProcessingMs: -1, now: () => Date.now() + ageMs,
+      reinject: () => { replays.push('replay'); }, ...(evidence ? { remoteReplyEvidence: () => evidence } : {}) };
+    return { ledger, replays, first: recoverStuckMessages(deps), second: recoverStuckMessages(deps) };
+  };
+  const DAY = 24 * 60 * 60_000;
+
+  it('is closed when an answer followed on its topic', () => {
+    const r = pass('answered', DAY + 1000);
+    expect(r.first).toMatchObject({ alreadyHandled: 1, abandoned: [] });
+    expect(r.ledger.get(KEY)?.state).toBe('cursor_advanced');
+    expect(r.replays).toEqual([]);
+  });
+
+  it.each(['unknown', 'unanswered', undefined] as const)('is handed back once and never re-run (%s)', evidence => {
+    const r = pass(evidence, DAY + 1000);
+    expect(r.first.abandoned).toEqual([{ topic: TOPIC, dedupeKey: KEY, tooOld: { receivedAt: r.ledger.get(KEY)!.receivedAt, text: 'do the thing' } }]);
+    expect(r.second.abandoned).toEqual([]);
+    expect(r.replays).toEqual([]);
+  });
+
+  it('still waits below a day while nobody can tell', () => {
+    const r = pass('unknown', DAY - 60_000);
+    expect(r.first).toMatchObject({ skipped: 1, abandoned: [] });
+    expect(r.ledger.get(KEY)?.state).toBe('processing');
+  });
+
+  it('one notice names the messages of a conversation, shortened, the first three of many', () => {
+    const message = { receivedAt: '2026-11-30T21:32:51.384Z', text: `Great!\n${'x'.repeat(200)}` };
+    const one = tooOldNotice([message]);
+    expect(one).toContain('this message of yours');
+    expect(one).toContain(`"Great! ${'x'.repeat(73)}…"`);
+    expect(one).not.toContain('more');
+    const five = tooOldNotice(Array(5).fill(message));
+    expect(five.match(/2026-11-30/g)).toHaveLength(3);
+    expect(five).toContain('and 2 more');
+    expect(five).toContain('Please send again what you still need.');
+  });
+
+  it('server.ts reads the evidence by receipt time and sends that notice', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf-8');
+    expect(src).toContain('crossMachineReplyEvidence(history, entry.receivedAt, priorOwners');
+    expect(src).toContain("notify('SUMMARY', 'stuck-recovery', tooOldNotice(messages)");
   });
 });
 
