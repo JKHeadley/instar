@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T21:47:34.411Z",
+  "slug": "group-three-pages-keep-what-you-typed-while-they-were-answering",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 75,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/files.js",
+      "dashboard/console/paste.js",
+      "dashboard/console/work-discovery.js"
+    ],
+    "addedLines": 55,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de12c391d240ee7fb1323107d9b87f00e586e9aaa916d9dd2ef30d531de14a35",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T21-47-12-887Z-group-three-pages-keep-what-you-typed-while-they-were-answering-16ff4ea8.json",
+      "hash": "7497b84f4c3f63479cb3b9ba8ae4d6ed32e2f0b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-pages-keep-what-you-typed-while-they-were-answering.md",
+      "hash": "726ee50fdcf98dd816fd34b3ec3485780496efe6",
+      "stagedHash": "726ee50fdcf98dd816fd34b3ec3485780496efe6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 132
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 845
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1231
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/files.js",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "78087f5d621531db58c080f204494118db37d033",
+        "stagedBlob": "0ff59354064a61da932400d6df8606ac5ba36946"
+      },
+      {
+        "path": "dashboard/console/paste.js",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "248a2fa070636cff6804b52f5a3d393fc046f46c",
+        "stagedBlob": "4d86c691da40e734c37814f536d77f68953126c9"
+      },
+      {
+        "path": "dashboard/console/work-discovery.js",
+        "added": 19,
+        "deleted": 8,
+        "baseBlob": "3a52f434edf6b91a2898e3dc2842f94a609d9e85",
+        "stagedBlob": "bac9e48c70b282500a17aa30488bb6d538221998"
+      }
+    ]
+  }
+}

@@ -65,25 +65,33 @@ export function workDiscoveryPanel({ send, sessionToken, isCurrent, onDispose })
   });
   const submit = el('button', { type: 'submit', class: 'btn-quiet btn-inline', text: 'Search' });
   const form = el('form', { class: 'conversation-search' }, input, submit);
-  const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
+  const status = el('p', { class: 'need-sub', style: 'overflow-wrap:anywhere', role: 'status', 'aria-live': 'polite' });
   const results = el('div');
   const section = el('section', { class: 'list-section work-lane', 'aria-label': 'Find earlier work' },
     el('label', { class: 'list-head', for: input.id }, el('span', { class: 'eyebrow', text: 'Find earlier work' })),
     el('div', { class: 'work-lane-body' }, form, status, results));
   let pending = null;
+  let pendingQuery = '';
+  // The same search is not sent twice. Other text can be sent at once: a disabled button would swallow Enter too.
+  const isRunning = (query) => pending !== null && query === pendingQuery;
+  const syncButton = () => { submit.disabled = isRunning(input.value.trim()); };
+  input.addEventListener('input', syncButton);
   onDispose?.(() => {
     pending?.abort();
     setKids(results);
+    status.textContent = '';
     input.value = '';
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const query = input.value.trim();
     const token = sessionToken();
-    if (pending || !query || !token.startsWith('dst_')) return;
+    if (isRunning(query) || !query || !token.startsWith('dst_')) return;
+    pending?.abort();
     const running = new AbortController();
     pending = running;
-    submit.disabled = true;
+    pendingQuery = query;
+    syncButton();
     form.setAttribute('aria-busy', 'true');
     status.textContent = 'Searching for earlier work…';
     setKids(results);
@@ -104,13 +112,16 @@ export function workDiscoveryPanel({ send, sessionToken, isCurrent, onDispose })
         return;
       }
       const matches = data.candidates.map(answerLink).filter(Boolean);
-      status.textContent = data.status === 'unavailable' ? 'No sources could be checked.'
-        : matches.length ? `${matches.length} ${matches.length === 1 ? 'match' : 'matches'} in the sources searched.` : 'No matches in the sources searched.';
+      const found = `${matches.length || 'No'} ${matches.length === 1 ? 'match' : 'matches'}`;
+      status.textContent = data.status === 'unavailable' ? 'No sources could be checked.' : `${found} for “${query}” in the sources searched.`;
       setKids(results, matches.length ? el('ul', { class: 'work-discovery-matches' }, matches) : null, coverageDetail(data.coverage));
     } finally {
-      pending = null;
-      form.removeAttribute('aria-busy');
-      submit.disabled = false;
+      // A search that was replaced leaves the newer one's state alone.
+      if (pending === running) {
+        pending = null;
+        form.removeAttribute('aria-busy');
+        syncButton();
+      }
     }
   });
   return section;
