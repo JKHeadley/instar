@@ -93,10 +93,11 @@ export function buildMemorySessionSettings(p: MemorySessionPaths): Record<string
  * Linux only: let the session's curl reach the agent server. bubblewrap gives the
  * session its own network namespace, so localhost inside it is not the agent's
  * server, and the sandbox's NO_PROXY sends localhost past the proxy that could
- * carry it. Every reply script uses plain curl, so a curl config that clears
- * NO_PROXY sends localhost through the sandbox proxy, which allows it (it is in
- * allowedDomains). Reach is the same as on macOS, where the session shares the
- * host's loopback. Measured with Claude Code 2.1.318 on Ubuntu 24.04: without
+ * carry it. A curl config that clears NO_PROXY sends localhost through the
+ * sandbox proxy, which allows it (it is in allowedDomains). The reply scripts
+ * skip every curl config (`-q`) and give curl an option with the same effect
+ * when CURL_HOME is set. Reach is the same as on macOS, where the session shares
+ * the host's loopback. Measured with Claude Code 2.1.318 on Ubuntu 24.04: without
  * this, curl exit 7; with it, HTTP 200 from the server and outside hosts unchanged.
  * Returns the folder to pass as CURL_HOME, or null where nothing is needed.
  */

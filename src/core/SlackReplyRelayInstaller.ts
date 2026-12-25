@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PRIOR_SHIPPED_SLACK_RELAY_SHA256 = new Set([
+  // Before a private session on Linux could reach the server through its sandbox proxy.
+  'fb5e617cf5b0542727687e1e674d9e7f10c4710a78e697aa0d1d903e63b31744',
   // Version shipped through v1.3.2230, before the vault fallback for a stale or
   // missing session token and the Authorization header on stdin (reply-vault-fallback).
   'f26a01fd079942accd3084797c3cf2690a44a2d6b62b42a65f957e3e6d169c74',

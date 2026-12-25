@@ -16,6 +16,8 @@ export const THREADLINE_REPLY_RELAY_NAME = 'threadline-reply.sh';
 /** Every historical shipped threadline-reply.sh before the current one. Append-only. */
 export const PRIOR_SHIPPED_THREADLINE_REPLY_SHA256: ReadonlySet<string> = new Set<string>([
   '2c24fd497c4e98488e1a120909b4d4330d2aab79672e33077de2f73acfb9ea93',
+  // Before a private session on Linux could reach the server through its sandbox proxy.
+  'a8c74d8ab7d47ec5a6f809cbeb931dbf62674d9ba54e1bd73cc47de3b231a4ca',
 ]);
 
 export function ensureThreadlineReplyRelay(params: {

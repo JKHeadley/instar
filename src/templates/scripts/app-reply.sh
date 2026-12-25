@@ -260,9 +260,12 @@ secret_headers_stdin() {
 }
 # send_once sets RESPONSE and CURL_STATUS; it may run twice (stale-token retry
 # below), always with the same DELIVERY_ID.
+# A private session on Linux reaches the server only through its sandbox proxy, and `-q` skips the
+# curl config that says so. `--noproxy ,` names no host and overrules the sandbox's NO_PROXY.
+# (An empty value would be dropped by bash 3.2 here, and curl would take the next option for it.)
 send_once() {
   set +e
-  RESPONSE=$(secret_headers_stdin | curl -q -sS --connect-timeout 3 --max-time "$MAX_TIME" -w "\n%{http_code}" -X POST \
+  RESPONSE=$(secret_headers_stdin | curl -q ${INSTAR_MEMORY_SCOPE:+${CURL_HOME:+--noproxy ,}} -sS --connect-timeout 3 --max-time "$MAX_TIME" -w "\n%{http_code}" -X POST \
     "http://localhost:${PORT}/app/session-reply" \
     --header @- \
     -H "Content-Type: application/json" \
