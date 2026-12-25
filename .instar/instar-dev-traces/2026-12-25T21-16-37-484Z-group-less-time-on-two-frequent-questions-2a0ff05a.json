@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-less-time-on-two-frequent-questions",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:16:37.484Z",
+  "artifactPath": "upgrades/side-effects/group-less-time-on-two-frequent-questions.md",
+  "artifactSha256": "fa1b8b8a62c598244e54aba0208b4db4647f08da213b86da1036326b223acffa",
+  "coveredFiles": [
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "tests/unit/FeatureMetricsLedger-reliabilityPlan.test.ts",
+    "tests/unit/message-delivery-tmux-ops-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/less-time-on-two-frequent-questions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-less-time-on-two-frequent-questions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "10b4ec847e8badbf33dc1724f6eb29e63fe9763ba10de43422e04b8b6697cc0e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T21:16:37.785Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

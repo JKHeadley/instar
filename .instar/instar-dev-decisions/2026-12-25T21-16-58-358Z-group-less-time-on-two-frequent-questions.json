@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-25T21:16:58.358Z",
+  "slug": "group-less-time-on-two-frequent-questions",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/monitoring/FeatureMetricsLedger.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "10b4ec847e8badbf33dc1724f6eb29e63fe9763ba10de43422e04b8b6697cc0e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T21-16-37-484Z-group-less-time-on-two-frequent-questions-2a0ff05a.json",
+      "hash": "d6bf3f2b1d2710d2d1b935d1d3238a78160fd72e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-less-time-on-two-frequent-questions.md",
+      "hash": "fcc6b39b620990812423a1c6e5ce87573ad0896f",
+      "stagedHash": "fcc6b39b620990812423a1c6e5ce87573ad0896f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "3d6d983bf5ce0d4642b7780043d23ccdf00e1271",
+        "stagedBlob": "fea9dff5ba16cb1b8b716f986b192b247619c272"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "621260351452bd54fb67181b5abf86b1bac1a1ad",
+        "stagedBlob": "096ca352751319232518bf40cb78f9fb0241fc0a"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "f5d267bfdb5154c1ea3bff893c57fe3a8c5d91df",
+        "stagedBlob": "4b33e5b103e598ed659c67c4c17d71c6bed5dff3"
+      }
+    ]
+  }
+}
