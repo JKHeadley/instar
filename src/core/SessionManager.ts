@@ -19,7 +19,7 @@ import type { SpawnPlacementContext } from './windowAwarePlacement.js';
 import { alwaysAvailableTokenInUse } from './alwaysAvailableToken.js';
 import { isSafeSessionRef } from './claudeResumeTranscript.js';
 import { conversationRefOf, type TeamConfinement } from '../users/TeamConfinement.js';
-import type { MemoryPrivacyRecovery } from '../users/MemoryPrivacyRecovery.js';
+import { memoryFixText, type MemoryPrivacyRecovery } from '../users/MemoryPrivacyRecovery.js';
 import { isCredentialEnvName, CLAUDE_CONFINED_PERMISSION_ARGS } from './credentialEnvNames.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { applyMemorySessionLaunch, buildMemorySessionSettings, memorySessionInboundRoots, moveInboundFilesIntoScope, prepareSessionCurlHome } from './memorySessionPolicy.js';
@@ -933,9 +933,13 @@ export class MemoryPrivacyUnavailableError extends Error {
  */
 /** The scoped-session predicate, from the wiring and the configured framework only. */
 export function scopedSessionsReadyFor(wiring: { sandboxReady(): boolean } | null | undefined, configFramework: string | undefined): boolean {
-  if (!wiring?.sandboxReady()) return false;
+  return scopedSessionBlocker(wiring, configFramework) === null;
+}
+
+function scopedSessionBlocker(wiring: { sandboxReady(): boolean } | null | undefined, configFramework: string | undefined): 'framework' | 'probe' | null {
   const framework = resolveInteractiveFramework({ perCall: undefined, configFramework: configFramework as never, envFramework: frameworkFromEnv() });
-  return framework === 'claude-code';
+  if (framework !== 'claude-code') return 'framework';
+  return wiring?.sandboxReady() ? null : 'probe';
 }
 
 export function isUnplacedPeerOriginSession(session: Pick<Session, 'triggeredBy' | 'tmuxSession' | 'name' | 'memoryScopeDir'>): boolean {
@@ -2555,18 +2559,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
   memoryPrivacyStatus(): { enabled: boolean; multiPerson: boolean; ownerUserId: string | null; sandboxReady: boolean; blocker: string | null; fix: string | null; agentSessions: AgentSessionsStatus } {
     const wiring = this.memoryPrivacyWiring;
     if (!wiring) return { enabled: false, multiPerson: false, ownerUserId: null, sandboxReady: false, blocker: null, fix: null, agentSessions: 'owner-reach' };
+    const reason = scopedSessionBlocker(wiring, this.config.framework);
+    const ready = reason === null;
+    const unsupported = reason === 'framework';
     return {
       enabled: wiring.privacy.enabled,
       multiPerson: wiring.privacy.isMultiPerson(),
       ownerUserId: wiring.privacy.ownerUserId(),
-      sandboxReady: wiring.sandboxReady(),
-      blocker: wiring.blocker?.() ?? null,
-      fix: wiring.fix?.() ?? null,
+      sandboxReady: ready,
+      blocker: unsupported ? 'framework' : wiring.blocker?.() ?? null,
+      fix: unsupported ? memoryFixText({ blocker: 'framework', platform: process.platform, floor: '' }) : wiring.fix?.() ?? null,
       // Self-contained on purpose: reads only the wiring and config (callers borrow this method).
       agentSessions: agentSessionsStatus({
         multiPerson: Boolean(wiring.privacy.enabled && wiring.privacy.isMultiPerson()),
         refuseAgentSessions: wiring.privacy.refuseAgentSessions?.() ?? false,
-        scopedSessionsReady: scopedSessionsReadyFor(wiring, this.config.framework),
+        scopedSessionsReady: ready,
       }),
     };
   }

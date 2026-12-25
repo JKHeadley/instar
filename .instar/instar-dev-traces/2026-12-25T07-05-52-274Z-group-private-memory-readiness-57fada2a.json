@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-private-memory-readiness",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T07:05:52.274Z",
+  "artifactPath": "upgrades/side-effects/group-private-memory-readiness.md",
+  "artifactSha256": "836d25c0caae47e427aa7d8276e057f54650e7c5b3c6b6cc6bd89eedaa440246",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/users/wireMemoryPrivacy.ts",
+    "tests/e2e/memory-privacy-lifecycle.test.ts",
+    "tests/e2e/team-access-alive.test.ts",
+    "tests/integration/memory-privacy-routes.test.ts",
+    "tests/unit/wire-memory-privacy-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing answer asks the selected engine before the check result; no stored format changes, the start of a session is judged as before, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/private-memory-readiness.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-private-memory-readiness.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c1fde78136f5c593ce52bc0b6ff80a8f8d9284d0b42e167ae74c688388257a68",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T07:05:52.629Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; an existing answer reads the selected engine first"
+  }
+}

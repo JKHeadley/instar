@@ -227,5 +227,6 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
     });
   });
 
-  return { privacy, tracker, users, ready, recovery, reachablePeople, sandboxReady: () => sandboxReady };
+  // Advertise what the selected engine can run. The launch check still uses the raw probe above.
+  return { privacy, tracker, users, ready, recovery, reachablePeople, sandboxReady: () => input.sessionManager.scopedSessionsReady() };
 }

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
 import { MemoryPrivacyRecovery } from '../../src/users/MemoryPrivacyRecovery.js';
@@ -50,7 +51,12 @@ describe('memory privacy routes (integration)', () => {
       config, state: new StateManager(stateDir), memoryPrivacy: privacy,
       sessionManager: {
         listRunningSessions: () => [], getSession: () => null,
-        memoryPrivacyStatus: () => ({ enabled: true, multiPerson: true, ownerUserId: null, sandboxReady: true }),
+        config: { framework: 'codex-cli' },
+        memoryPrivacyWiring: {
+          privacy: { enabled: true, isMultiPerson: () => true, ownerUserId: () => null },
+          sandboxReady: () => true,
+        },
+        memoryPrivacyStatus: SessionManager.prototype.memoryPrivacyStatus,
         memoryAudienceKind: () => 'open',
         memoryPrivacyRecovery: () => recovery,
       } as never,
@@ -107,6 +113,12 @@ describe('memory privacy routes (integration)', () => {
 
   it('the auth exemption does not reach the status route', async () => {
     expect((await request(app).get('/memory-privacy')).status).toBe(401);
+  });
+
+  it('reports private conversations unavailable on Codex despite a positive Claude probe', async () => {
+    const res = await as(agentToken, '/memory-privacy');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ enabled: true, sandboxReady: false, blocker: 'framework', agentSessions: 'refused' });
   });
 
   it('reports status to the agent token', async () => {

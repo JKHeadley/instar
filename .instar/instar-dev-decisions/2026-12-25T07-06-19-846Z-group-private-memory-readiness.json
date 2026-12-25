@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-25T07:06:19.846Z",
+  "slug": "group-private-memory-readiness",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/users/wireMemoryPrivacy.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c1fde78136f5c593ce52bc0b6ff80a8f8d9284d0b42e167ae74c688388257a68",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; an existing answer reads the selected engine first"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing answer asks the selected engine before the check result; no stored format changes, the start of a session is judged as before, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T07-05-52-274Z-group-private-memory-readiness-57fada2a.json",
+      "hash": "5007dcb8ba5067d39ec0395088a33d9b077c43fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-private-memory-readiness.md",
+      "hash": "743fabc2cfb81d704b009362bad349cf394fc925",
+      "stagedHash": "743fabc2cfb81d704b009362bad349cf394fc925"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 312
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 144
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 108
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 102
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 101
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 706
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 266
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 109
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 107
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 284
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 222
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 14,
+        "deleted": 7,
+        "baseBlob": "dc8c719e15a05ccd69ff69c32070a55ad38f7afc",
+        "stagedBlob": "9b16f8204cfe79df40708da800163e07bd4d9671"
+      },
+      {
+        "path": "src/users/wireMemoryPrivacy.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "f6a9333b6b0f5024cb1d2bee2ad4f556468410a5",
+        "stagedBlob": "82230cacf21ac04b848ad4a0eaaac1d1d5c00e19"
+      }
+    ]
+  }
+}

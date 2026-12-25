@@ -10,7 +10,7 @@ import path from 'node:path';
 import { wireMemoryPrivacy } from '../../src/users/wireMemoryPrivacy.js';
 import { memorySandboxWorks } from '../../src/core/memorySandboxProbe.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import type { SessionManager } from '../../src/core/SessionManager.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
 
 vi.mock('../../src/core/memorySandboxProbe.js', async (orig) => ({
   ...(await orig<typeof import('../../src/core/memorySandboxProbe.js')>()),
@@ -45,6 +45,38 @@ describe('wireMemoryPrivacy recovery', () => {
     vi.mocked(memorySandboxWorks).mockResolvedValue(true);
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/wire-memory-privacy-recovery.test.ts' }));
+
+  it('reports the selected engine to the pool even when the Claude probe succeeds', async () => {
+    const config = { framework: 'codex-cli' };
+    const manager = {
+      config, memoryPrivacyWiring: undefined as unknown,
+      setMemoryPrivacy(w: unknown) { this.memoryPrivacyWiring = w; },
+      scopedSessionsReady: SessionManager.prototype.scopedSessionsReady,
+    };
+    const w = wireMemoryPrivacy({
+      projectDir: dir, stateDir: path.join(dir, '.instar'), projectName: 'test', instarRoot: dir,
+      framework: () => config.framework, memoryPrivacy: () => ({ enabled: true }), messaging: () => [],
+      sessionManager: manager as never, probe: async () => true,
+    });
+    await w.ready;
+    expect(w.sandboxReady()).toBe(false);
+    config.framework = 'claude-code';
+    expect(w.sandboxReady()).toBe(true);
+  });
+
+  it('explains the engine first when both the engine and the probe prevent private sessions', () => {
+    const manager = {
+      config: { framework: 'codex-cli' },
+      memoryPrivacyWiring: {
+        privacy: { enabled: true, isMultiPerson: () => true, ownerUserId: () => null },
+        sandboxReady: () => false, blocker: () => 'binary', fix: () => 'Check the binary',
+      },
+      status: SessionManager.prototype.memoryPrivacyStatus,
+    };
+    expect(manager.status()).toMatchObject({ sandboxReady: false, blocker: 'framework', fix: expect.stringContaining('Claude Code') });
+    manager.config.framework = 'claude-code';
+    expect(manager.status()).toMatchObject({ sandboxReady: false, blocker: 'binary', fix: 'Check the binary' });
+  });
 
   it('names a binary below the floor as the cause, not the platform', async () => {
     const w = wire(binary('old', '2.1.300'), [binary('new', '2.1.318')]);
