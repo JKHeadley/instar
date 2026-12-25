@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-25T19:56:23.856Z",
+  "slug": "group-own-choice-stays-and-reason-named",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GitSync.ts",
+      "src/scheduler/AgentMdJobLoader.ts",
+      "src/scheduler/InstallBuiltinJobs.ts",
+      "src/scheduler/buildPerSlugManifest.ts"
+    ],
+    "addedLines": 64,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "708ee895094a987ab61723700ce4b96853ac9da8ae24089951839b75b49b508d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T19-56-02-051Z-group-own-choice-stays-and-reason-named-65ae29a8.json",
+      "hash": "2ee66d985fc21c86af7689d3e7aa143c838122c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-choice-stays-and-reason-named.md",
+      "hash": "987ebfb2df44aa2014b3118d2a181f172be6a22b",
+      "stagedHash": "987ebfb2df44aa2014b3118d2a181f172be6a22b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 43
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 31,
+        "deleted": 9,
+        "baseBlob": "c721fb2e54a3bf56233cb0c93c89d4eca4848476",
+        "stagedBlob": "d0a461b00a1ca8c73a310d86c869cb41e568221a"
+      },
+      {
+        "path": "src/scheduler/AgentMdJobLoader.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "67402f1566fb5c97839dbeb025e48aabd402e437",
+        "stagedBlob": "7cdb39725b4d923cfa59ddb4cfb48f09992629ab"
+      },
+      {
+        "path": "src/scheduler/InstallBuiltinJobs.ts",
+        "added": 23,
+        "deleted": 4,
+        "baseBlob": "07106e69f20378709cd86670793c0f72f97d8937",
+        "stagedBlob": "a49e4fc6cfc5d4042976b5fa5e5e7ca67d49bb82"
+      },
+      {
+        "path": "src/scheduler/buildPerSlugManifest.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "56f1fa88478f687c90a5137b29fbf58f11ca5ea5",
+        "stagedBlob": "7272bf502047fb90ddb6ab9db6464b357de986fa"
+      }
+    ]
+  }
+}

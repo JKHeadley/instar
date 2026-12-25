@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -86,6 +87,66 @@ describe('GitSync.commitAndPush — upstream-aware push (no-upstream silent-push
     };
     return new GitSyncManager(cfg);
   }
+
+  describe('detached HEAD recovery before pull', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    async function recover() {
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+      await manager().sync();
+      return report.mock.calls.map(([event]) => event.reason);
+    }
+
+    it('names the overwrite risk without disclosing the affected path or changing it', async () => {
+      const seed = path.join(work, '.instar', 'seed.json');
+      fs.writeFileSync(seed, '{"seed":2}');
+      git(work, ['commit', '-am', 'change seed']);
+      git(work, ['checkout', '--detach', 'HEAD~1']);
+      fs.writeFileSync(seed, '{"seed":3}');
+      const [reason] = await recover();
+      expect(reason).toContain('main: local changes would be overwritten');
+      expect(reason).toContain('master: the branch does not exist here');
+      expect(reason).not.toContain('seed.json');
+      expect(fs.readFileSync(seed, 'utf8')).toBe('{"seed":3}');
+      expect(git(work, ['branch', '--show-current'])).toBe('');
+    });
+
+    it('identifies both missing branches', async () => {
+      git(work, ['branch', '-m', 'topic']);
+      git(work, ['checkout', '--detach']);
+      const [reason] = await recover();
+      expect(reason).toContain('main: the branch does not exist here');
+      expect(reason).toContain('master: the branch does not exist here');
+      expect(reason).not.toContain('git checkout main');
+    });
+
+    it('reports a branch in use without revealing the other work folder', async () => {
+      git(work, ['checkout', '--detach']);
+      git(work, ['worktree', 'add', path.join(root, 'private-folder'), 'main']);
+      const [reason] = await recover();
+      expect(reason).toContain('main: the branch is checked out in another work folder');
+      expect(reason).not.toContain('private-folder');
+    });
+
+    it('keeps unexpected errors in the log and the lock path out of the notice', async () => {
+      git(work, ['branch', 'master']);
+      git(work, ['checkout', '--detach']);
+      fs.writeFileSync(path.join(work, '.git', 'index.lock'), '');
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const [reason] = await recover();
+      expect(reason).toContain('main: other');
+      expect(reason).toContain('server log');
+      expect(reason).not.toContain('index.lock');
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/main: .*index\.lock.*master: .*index\.lock/s));
+    });
+
+    it('returns to main without a warning when the checkout is clean', async () => {
+      git(work, ['push', '-u', 'origin', 'main']);
+      git(work, ['checkout', '--detach']);
+      expect(await recover()).toEqual([]);
+      expect(git(work, ['branch', '--show-current'])).toBe('main');
+    });
+  });
 
   it('pushes successfully and sets upstream even when the branch has no tracking', () => {
     // Precondition: no upstream → a bare `git push` would fail here.

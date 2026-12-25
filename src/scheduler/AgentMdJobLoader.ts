@@ -44,6 +44,10 @@ import {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const VALID_PRIORITIES: readonly JobPriority[] = ['critical', 'high', 'medium', 'low'];
+export function isJobPriority(value: unknown): value is JobPriority {
+  return VALID_PRIORITIES.includes(value as JobPriority);
+}
+
 const VALID_MODELS: readonly ModelTier[] = ['opus', 'sonnet', 'haiku'];
 const VALID_ORIGINS = ['instar', 'user'] as const;
 type Origin = (typeof VALID_ORIGINS)[number];
@@ -215,6 +219,8 @@ export interface PerSlugManifest {
   /** Built-in only: the shipped schedule at the last install. A different
    *  `schedule` is an operator edit kept across updates (InstallBuiltinJobs). */
   shippedSchedule?: string;
+  /** Priority supplied by the template at the last install, before local edits. */
+  shippedPriority?: JobPriority;
   /** Jev job-completion audit eligibility (spec: jev-job-supervision.md). */
   completionAudit?: 'excluded' | 'eligible' | 'priority';
   /** Repo-relative expected outputs — jailed at load (no absolute, no '..'). */
@@ -809,7 +815,7 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   }
 
   // Priority
-  if (!VALID_PRIORITIES.includes(j.priority as JobPriority)) {
+  if (!isJobPriority(j.priority)) {
     throw new Error(`${prefix}: "priority" must be one of ${VALID_PRIORITIES.join(', ')}, got "${j.priority}"`);
   }
 

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-own-choice-stays-and-reason-named",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T19:56:02.051Z",
+  "artifactPath": "upgrades/side-effects/group-own-choice-stays-and-reason-named.md",
+  "artifactSha256": "496b429eed1eacb36912f703b9c2f7f41b80b40fe3a11c19aee528a125845f0c",
+  "coveredFiles": [
+    "src/core/GitSync.ts",
+    "src/scheduler/AgentMdJobLoader.ts",
+    "src/scheduler/InstallBuiltinJobs.ts",
+    "src/scheduler/buildPerSlugManifest.ts",
+    "tests/unit/git-sync-push-upstream.test.ts",
+    "tests/unit/scheduler/InstallBuiltinJobs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/own-choice-stays-and-reason-named.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-choice-stays-and-reason-named.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "708ee895094a987ab61723700ce4b96853ac9da8ae24089951839b75b49b508d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T19:56:02.465Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

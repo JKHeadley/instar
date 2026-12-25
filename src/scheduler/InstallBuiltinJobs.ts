@@ -40,7 +40,7 @@ import yaml from 'js-yaml';
 import { Cron } from 'croner';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { buildPerSlugManifest, coerceDurationMinutes, coerceBool } from './buildPerSlugManifest.js';
-import { validateManifest } from './AgentMdJobLoader.js';
+import { isJobPriority, validateManifest } from './AgentMdJobLoader.js';
 import type { JobPriority, ModelTier } from '../core/types.js';
 import { THINKING_MODES } from '../core/topicProfileValidation.js';
 import { ADVISOR_MODELS } from '../core/advisorModel.js';
@@ -255,7 +255,6 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
     }
 
     const targetMd = path.join(installedDir, file);
-    fs.writeFileSync(targetMd, raw, 'utf-8');
 
     // Generate the per-slug manifest if it doesn't already exist. If the
     // manifest exists, we preserve `enabled` and `disabledAtBodyHash` from
@@ -263,6 +262,7 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
     const manifestPath = path.join(scheduleDir, `${slug}.json`);
     let existingEnabled: boolean | undefined;
     let existingDisabledAtBodyHash: string | undefined;
+    let priorityEdit: JobPriority | undefined;
     let existingSchedule: string | undefined;
     let existingShippedSchedule: string | undefined;
     // Operator-set thinking mode on an installed built-in (the awareness bullet tells
@@ -293,11 +293,24 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
           && (CODE_MODE_SETTINGS as readonly string[]).includes(existing.codeMode)) {
           existingCodeMode = existing.codeMode;
         }
+        if (isJobPriority(existing.priority)) {
+          let previous: unknown = existing.shippedPriority;
+          // Before the first upgrade the installed template is the only record of the old default.
+          if (!isJobPriority(previous) && fs.existsSync(targetMd)) {
+            const header = fs.readFileSync(targetMd, 'utf-8').match(/^---\n([\s\S]*?)\n---\n/);
+            if (header) {
+              const old = yaml.load(header[1], { schema: yaml.FAILSAFE_SCHEMA }) as { priority?: unknown } | null;
+              previous = old?.priority;
+            }
+          }
+          if (isJobPriority(previous) && existing.priority !== previous) priorityEdit = existing.priority;
+        }
       } catch {
-        // malformed; we'll overwrite with a fresh one
+        // @silent-fallback-ok — unreadable legacy metadata leaves the shipped priority in force.
       }
     }
 
+    fs.writeFileSync(targetMd, raw, 'utf-8');
     const match = raw.match(/^---\n([\s\S]*?)\n---\n/);
     if (!match) {
       report.errors.push({ slug, reason: 'Template missing YAML frontmatter' });
@@ -363,12 +376,18 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
       }
     }
 
+    const shippedPriority = frontmatter.priority;
+    if (!isJobPriority(shippedPriority)) {
+      report.errors.push({ slug, reason: 'Invalid or missing priority in the shipped template' });
+      continue;
+    }
     const manifest = buildPerSlugManifest({
       slug,
       origin: 'instar',
       schedule,
       shippedSchedule,
-      priority: frontmatter.priority as JobPriority,
+      shippedPriority,
+      priority: priorityEdit ?? shippedPriority,
       expectedDurationMinutes: durationMinutes,
       enabled: existingEnabled !== undefined ? existingEnabled : frontmatter.enabled !== 'false',
       execute,

@@ -214,6 +214,60 @@ describe('installBuiltinJobs', () => {
     expect(newBody).toContain('body v2');
   });
 
+  describe('priority edits across updates', () => {
+    const file = () => path.join(agentStateDir, 'jobs', 'schedule', 'sample.json');
+    const read = () => JSON.parse(fs.readFileSync(file(), 'utf8'));
+    function install(priority: string) {
+      writeTemplate('sample', 'body', { priority });
+      expect(installBuiltinJobs({ agentStateDir, packageRoot, port: 4042 }).errors).toEqual([]);
+      return read();
+    }
+    function edit(priority: string, legacy = false) {
+      const saved = read();
+      saved.priority = priority;
+      if (legacy) delete saved.shippedPriority;
+      fs.writeFileSync(file(), JSON.stringify(saved));
+    }
+
+    it('recognizes a first-upgrade edit against the old template and keeps it on reinstall', () => {
+      install('low');
+      edit('high', true);
+      expect(install('medium')).toMatchObject({ priority: 'high', shippedPriority: 'medium' });
+      expect(install('medium').priority).toBe('high');
+      expect(install('critical')).toMatchObject({ priority: 'high', shippedPriority: 'critical' });
+    });
+
+    it('follows changed defaults for an unedited job before and after the first upgrade', () => {
+      install('low');
+      edit('low', true);
+      expect(install('medium')).toMatchObject({ priority: 'medium', shippedPriority: 'medium' });
+      expect(install('high').priority).toBe('high');
+    });
+
+    it('uses the shipped value once when the old default is unknown', () => {
+      install('low');
+      edit('high', true);
+      fs.writeFileSync(path.join(agentStateDir, 'jobs', 'instar', 'sample.md'), 'no frontmatter');
+      expect(install('medium')).toMatchObject({ priority: 'medium', shippedPriority: 'medium' });
+      edit('critical');
+      expect(install('low').priority).toBe('critical');
+    });
+
+    it('still rejects an invalid template even when the saved edit is valid', () => {
+      install('low');
+      edit('high');
+      writeTemplate('sample', 'body', { priority: 'urgent' });
+      expect(installBuiltinJobs({ agentStateDir, packageRoot, port: 4042 }).errors).toHaveLength(1);
+      expect(read().priority).toBe('high');
+    });
+
+    it('falls back to the new default for an invalid saved priority', () => {
+      install('low');
+      edit('urgent');
+      expect(install('medium')).toMatchObject({ priority: 'medium', shippedPriority: 'medium' });
+    });
+  });
+
   // CMT-1586 (fb-d075a5c4-c4c): an update reverted health-check */10 → */5.
   describe('operator schedule edits survive updates', () => {
     const manifestPath = () => path.join(agentStateDir, 'jobs', 'schedule', 'sched.json');
