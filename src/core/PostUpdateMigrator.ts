@@ -187,7 +187,7 @@ import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '..
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
 import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
-import { getDefaultJobs, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
+import { getDefaultJobs, OLD_TEMPLATES_DRIFT_COMMAND, TEMPLATES_DRIFT_COMMAND, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { recordInstallProvenanceIfAbsent, hasInstallProvenanceRecord } from './ApprenticeshipStallGate.js';
 import { IdentityManager } from '../threadline/client/IdentityManager.js';
@@ -9129,6 +9129,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
   /**
    * Reconcile legacy default jobs on every update, before a pending jobs.json
    * migration reads that file. Built-in agentmd jobs are handled separately.
+   * One shipped script command is replaced (see below); every other body is left as it is.
    * The legacy git-sync default is disabled and never auto-enabled by refresh.
    */
   private migrateLegacyDefaultJobs(result: MigrationResult): void {
@@ -9152,11 +9153,17 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         if (job.slug === 'git-sync') job.enabled = false;
         jobs.push(job);
       }
-      if (missing.length > 0) {
+      // The one exception: this shipped command never checked anything. An edited one is left alone, and
+      // jobsMigrate classifies prompt jobs only, so a script job loses nothing by it.
+      const dead = jobs.filter(job => job.slug === 'templates-drift-verifier'
+        && job.execute?.type === 'script' && job.execute.value === OLD_TEMPLATES_DRIFT_COMMAND);
+      for (const job of dead) job.execute.value = TEMPLATES_DRIFT_COMMAND;
+      if (missing.length > 0 || dead.length > 0) {
         SafeFsExecutor.atomicWriteJsonSync(jobsPath, jobs, {
           operation: 'PostUpdateMigrator.migrateLegacyDefaultJobs', indent: 2,
         });
-        result.upgraded.push(`legacy default jobs: ${missing.length} missing job(s) installed`);
+        if (missing.length > 0) result.upgraded.push(`legacy default jobs: ${missing.length} missing job(s) installed`);
+        if (dead.length > 0) result.upgraded.push('legacy default jobs: the daily check of the reply scripts now really runs');
       } else {
         result.skipped.push('legacy default jobs: already present');
       }
