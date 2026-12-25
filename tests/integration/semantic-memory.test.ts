@@ -474,4 +474,22 @@ describe('SemanticMemory API (integration)', () => {
       expect(res.status).toBe(401);
     });
   });
+
+  describe('Recovery with a short journal', () => {
+    it('requires an explicit boolean for a full rebuild and refuses an incomplete journal', async () => {
+      const file = path.join(project.stateDir, 'incomplete.jsonl');
+      fs.writeFileSync(file, '');
+      memory.remember({ type: 'fact' as const, name: 'Recovery test', content: 'Synthetic fact', confidence: 1, lastVerified: '2026-07-01', source: 'test', tags: [] });
+      const before = memory.export();
+      expect(before.entities.length).toBeGreaterThan(0);
+      for (const full of [undefined, false, 'true']) {
+        const res = await request(app).post('/semantic/rebuild').set(auth()).send({ jsonlPath: file, full });
+        expect(res.body.mode).toBe('incremental-import');
+      }
+      const refused = await request(app).post('/semantic/rebuild').set(auth()).send({ jsonlPath: file, full: true });
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(refused.body.error).toMatch(/journal/i);
+      expect(memory.export()).toEqual(before);
+    });
+  });
 });

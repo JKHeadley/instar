@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-memory-import-recovery",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T14:36:23.687Z",
+  "artifactPath": "upgrades/side-effects/group-memory-import-recovery.md",
+  "artifactSha256": "80d0823c6d3134f0f817a77b0d50eeaadca97fc3f030ca4d0b220e28db055be7",
+  "coveredFiles": [
+    "src/memory/SemanticMemory.ts",
+    "src/server/routes.ts",
+    "tests/e2e/semantic-memory-lifecycle.test.ts",
+    "tests/integration/semantic-memory.test.ts",
+    "tests/unit/semantic-memory-corruption-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing store writes the same journal entries for imports and removals as for single facts, and the rebuild call fills gaps unless a full check is asked for; no new authority, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/memory-import-recovery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-memory-import-recovery.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77bff81971c2da01353ecd4adb9548df1398abb686483a66e07f2a9acb180079",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T14:36:23.982Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check runs once at an ordinary start; no timer or new job is added"
+  }
+}

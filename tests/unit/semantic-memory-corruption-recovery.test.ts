@@ -11,13 +11,13 @@
  *   6. `-wal` / `-shm` sidecar files are cleaned up so the fresh DB opens clean.
  *   7. A healthy DB is not quarantined.
  *   8. The quarantined file is a real file (not a symlink, not empty).
- *   9. Rename failure falls back to delete (does not abort startup).
+ *   9. A failed rename leaves the original file in place.
  *  10. Partial corruption (valid SQLite header, bad interior page) is detected.
  *  11. Auto-rebuild is skipped when JSONL exceeds autoRebuildMaxBytes.
  *  12. Skipped-rebuild writes a marker file so monitoring can detect the degraded state.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -88,6 +88,125 @@ describe('SemanticMemory corruption auto-recovery', () => {
   let setup: Setup;
   beforeEach(() => { setup = makeSetup(); });
   afterEach(() => setup.cleanup());
+
+  const store = () => new SemanticMemory({ dbPath: setup.dbPath, decayHalfLifeDays: 30, lessonDecayHalfLifeDays: 90, staleThreshold: 0.2 });
+  const fact = (id: string) => ({
+    id, type: 'fact' as const, name: id, content: 'Imported ' + id, confidence: 1,
+    createdAt: '2026-07-01', lastVerified: '2026-07-01', lastAccessed: '2026-07-01',
+    source: 'test', tags: ['sample'], ownerId: 'test-owner', privacyScope: 'private' as const,
+  });
+  const pair = () => ({
+    entities: [fact('first'), fact('second')],
+    edges: [{ id: 'link', fromId: 'first', toId: 'second', relation: 'related_to' as const, weight: 1, createdAt: '2026-07-01' }],
+  });
+
+  it('restores the actual imported facts and links after damage, without journaling duplicates', async () => {
+    const memory = store();
+    await memory.open();
+    memory.import(pair());
+    const original = memory.export();
+    const size = fs.statSync(setup.jsonlPath).size;
+    memory.import(pair());
+    expect(fs.statSync(setup.jsonlPath).size).toBe(size);
+    memory.close();
+    writeGarbage(setup.dbPath);
+    const recovered = store();
+    await recovered.open();
+    try { expect(recovered.export()).toEqual(original); } finally { recovered.close(); }
+  });
+
+  it('fills gaps left by older bulk imports once, before a later recovery', async () => {
+    const memory = store();
+    await memory.open();
+    memory.import(pair());
+    memory.close();
+    fs.writeFileSync(setup.jsonlPath, '{"action":"import","entitiesImported":2,"edgesImported":1}');
+    const old = store();
+    await old.open();
+    old.close();
+    const journal = fs.readFileSync(setup.jsonlPath, 'utf8');
+    expect(journal).toContain('"first"');
+    expect(journal).toContain('"link"');
+    await old.open();
+    old.close();
+    expect(fs.readFileSync(setup.jsonlPath, 'utf8')).toBe(journal);
+  });
+
+  it('separates an unterminated final record and never brings back erased imports', async () => {
+    const memory = store();
+    await memory.open();
+    const native = memory.remember({ ...fact('native'), ownerId: 'someone-else' });
+    fs.writeFileSync(setup.jsonlPath, fs.readFileSync(setup.jsonlPath, 'utf8').trimEnd());
+    memory.import(pair());
+    expect(fs.readFileSync(setup.jsonlPath, 'utf8').trim().split('\n').map(line => JSON.parse(line).action))
+      .toEqual(['remember', 'remember', 'remember', 'connect']);
+    expect(memory.deleteEntitiesByUser('test-owner')).toBe(2);
+    memory.close();
+    writeGarbage(setup.dbPath);
+    const recovered = store();
+    await recovered.open();
+    try {
+      expect(recovered.recall(native)).not.toBeNull();
+      expect(recovered.recall('first')).toBeNull();
+      expect(recovered.stats().totalEdges).toBe(0);
+    } finally { recovered.close(); }
+  });
+
+  it('rolls back the bulk import when its journal cannot be written', async () => {
+    const memory = store();
+    await memory.open();
+    const append = vi.spyOn(fs, 'appendFileSync').mockImplementation(() => { throw new Error('journal unavailable'); });
+    try {
+      expect(() => memory.import(pair())).toThrow(/journal unavailable/);
+      expect(memory.export()).toEqual({ entities: [], edges: [] });
+    } finally { append.mockRestore(); memory.close(); }
+  });
+
+  it('refuses a missing, malformed, or incomplete journal without changing the existing graph', async () => {
+    const memory = store();
+    await memory.open();
+    try {
+      memory.import(pair());
+      const before = memory.export();
+      const file = path.join(setup.dir, 'short.jsonl');
+      expect(() => memory.rebuild(file)).toThrow(/journal/i);
+      const entities = pair().entities.map(entity => JSON.stringify({ action: 'remember', entity }));
+      for (const lines of [['{'], [entities[0]], entities, [...entities, JSON.stringify({action:'forget',entityId:'first'})]]) {
+        fs.writeFileSync(file, lines.join('\n'));
+        expect(() => memory.rebuild(file)).toThrow(/journal/i);
+        expect(memory.export()).toEqual(before);
+      }
+      memory.rebuild();
+      expect(memory.export()).toEqual(before);
+    } finally { memory.close(); }
+  });
+
+  it('restores a new fact when a relationship already exists under a different ID', async () => {
+    const memory = store();
+    await memory.open();
+    try {
+      memory.import(pair());
+      const file = path.join(setup.dir, 'other.jsonl');
+      const records = [
+        ...[...pair().entities, fact('new')].map(entity => ({ action: 'remember', entity })),
+        { action: 'connect', edge: { ...pair().edges[0], id: 'elsewhere' } },
+      ];
+      fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n'));
+      expect(memory.importFromJsonl(file)).toMatchObject({ entities: 1, edges: 0 });
+      expect(memory.recall('new')).not.toBeNull();
+      expect(memory.export().edges.map(edge => edge.id)).toEqual(['link']);
+    } finally { memory.close(); }
+  });
+
+  it('keeps the original damaged file when quarantine fails', async () => {
+    writeGarbage(setup.dbPath);
+    const before = fs.readFileSync(setup.dbPath);
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('rename refused'); });
+    try {
+      await expect(store().open()).rejects.toThrow(/rename refused/);
+      expect(fs.readFileSync(setup.dbPath)).toEqual(before);
+    } finally { rename.mockRestore(); }
+  });
 
   it('opens a corrupt DB without throwing', async () => {
     writeGarbage(setup.dbPath);

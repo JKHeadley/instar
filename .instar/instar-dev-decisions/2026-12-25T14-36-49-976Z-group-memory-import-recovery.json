@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-25T14:36:49.976Z",
+  "slug": "group-memory-import-recovery",
+  "headCommit": "4babd538f39f8487f7aeb84302dc61ff1b488c1f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 214,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/SemanticMemory.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 158,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77bff81971c2da01353ecd4adb9548df1398abb686483a66e07f2a9acb180079",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the check runs once at an ordinary start; no timer or new job is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing store writes the same journal entries for imports and removals as for single facts, and the rebuild call fills gaps unless a full check is asked for; no new authority, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T14-36-23-687Z-group-memory-import-recovery-398c8ef8.json",
+      "hash": "e1018d5494a8c0880dfe674b1615ae83298f3d42",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-memory-import-recovery.md",
+      "hash": "bdffde3c1658b33603a481da66cdabc78f248e10",
+      "stagedHash": "bdffde3c1658b33603a481da66cdabc78f248e10"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 144
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 593
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/SemanticMemory.ts",
+        "added": 157,
+        "deleted": 55,
+        "baseBlob": "d113bdf54e2c589a5dfb0c7e688fae47d8e78b34",
+        "stagedBlob": "f908ee35dbd51d3dcec2cfb89d81919d6250cd66"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5906c620940afff83715dbfce9938b588f61da65",
+        "stagedBlob": "61f376189fbb4db10275d4bcfaa1c6cad9cbc045"
+      }
+    ]
+  }
+}

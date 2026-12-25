@@ -780,4 +780,17 @@ Use email for longer-form communication.
       expect(searchAfter.body.results.length).toBe(0);
     });
   });
+
+  describe('Recovery with a short journal', () => {
+    it('keeps the imported record when an incomplete recovery is requested', async () => {
+      const entry = { type: 'fact' as const, name: 'Recovery test', content: 'Synthetic fact', confidence: 1, lastVerified: '2026-07-01', source: 'test', tags: [], id: 'recovery-test', createdAt: '2026-07-01', lastAccessed: '2026-07-01' };
+      const imported = await request(app).post('/semantic/import').set(auth()).send({ entities: [entry], edges: [] });
+      expect(imported.body.entitiesImported).toBe(1);
+      const file = path.join(stateDir, 'empty.jsonl');
+      fs.writeFileSync(file, '');
+      const restored = await request(app).post('/semantic/rebuild').set(auth()).send({ jsonlPath: file });
+      expect(restored.body.mode).toBe('incremental-import');
+      expect(semanticMemory.recall(entry.id)?.entity.content).toBe(entry.content);
+    });
+  });
 });
