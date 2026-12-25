@@ -1,0 +1,7 @@
+An owner-action card is a small request that asks a person to decide something or complete a step. The card should say, in ordinary words, why the person is seeing it and what the main button will do. Technical names and paths can stay behind a Details section so the first view remains easy to understand.
+
+The action list is for decisions or steps that belong to that person and still need an answer or completion. Work an agent is doing, an automatic repair, an uncertain delivery, or a task belonging to another account can be shown as status. It should not be presented as something this owner needs to approve or complete. If the person already answered or completed the same item, the card should not come back as if it were new. If the item changed, the person needs a new review of the changed version.
+
+The button must keep the promise made by the card. A button that approves or completes must act on the item the card showed. A button that only opens another page should say Review or Open. If the item is old or has been replaced, the handler should stop and show the current review instead of acting on stale information.
+
+This package records those three rules and the checks that will verify them. It does not change the app, the action handlers, or any stored owner decision or step. The private screen review and screenshot list stay in private files. A revert removes the two public documents and leaves the running software unchanged.
