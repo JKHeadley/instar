@@ -139,15 +139,23 @@ export class MemoryExporter {
       return true;
     });
 
+    // A replaced entity stays out while its replacement is itself eligible. Two
+    // entities that replace each other both stay.
+    const eligibleIds = new Set(eligible.map(e => e.id));
+    const links = allData.edges.filter(e => e.relation === 'supersedes' && eligibleIds.has(e.fromId));
+    const pairs = new Set(links.map(e => `${e.fromId}>${e.toId}`));
+    const replaced = new Set(links.filter(e => !pairs.has(`${e.toId}>${e.fromId}`)).map(e => e.toId));
+    const current = eligible.filter(e => !replaced.has(e.id));
+
     // Sort by confidence descending, then by lastVerified descending
-    eligible.sort((a, b) => {
+    current.sort((a, b) => {
       const confDiff = b.confidence - a.confidence;
       if (Math.abs(confDiff) > 0.01) return confDiff;
       return new Date(b.lastVerified).getTime() - new Date(a.lastVerified).getTime();
     });
 
     // Cap at maxEntities
-    const included = eligible.slice(0, this.maxEntities);
+    const included = current.slice(0, this.maxEntities);
     const excludedCount = allData.entities.length - included.length;
 
     // Group by domain, then by type within each domain

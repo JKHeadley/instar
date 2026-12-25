@@ -245,6 +245,16 @@ describe('the canary\'s Codex group verifies recovery from the next-prompt seed 
     expect(c.report(true).recent.find((d) => d.boundaryUuid === 'w1')).toMatchObject({ superseded: true });
   });
 
+  it('counts replaced compactions separately while the latest still awaits a prompt', () => {
+    const c = canary();
+    append(usage(now), compacted(now + 1_000, 'w1'));
+    c.scan([session()], true);
+    expect(group(c)).toMatchObject({ detected: 1, pending: 1, superseded: 0 });
+    append(compacted(now + 2_000, 'w2'), compacted(now + 3_000, 'w3'));
+    c.scan([session()], true);
+    expect(group(c)).toMatchObject({ detected: 3, pending: 1, complete: 0, superseded: 2 });
+  });
+
   it('a Codex environment-context block after the compaction is not the prompt that settles it', () => {
     const c = canary();
     append(usage(now), compacted(now + 1_000, 'w1'), prompt(now + 1_001, '<environment_context>x</environment_context>'));

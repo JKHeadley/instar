@@ -661,9 +661,9 @@ export class DuplicateSessionReconciler {
       this.deps.raiseAttention({
         id: `dup-reconciler-breaker:${key}`,
         conditionKey: `dup-reconciler:breaker:${key}`,
-        title: `Conversation ${key} keeps re-duplicating — auto-reconcile stopped`,
+        title: `I paused automatic repairs for conversation ${key}`,
         body:
-          `This conversation duplicated ${arr.length} times inside the window. I've stopped auto-converging it (and clamped its owner-dark ladder to the notice floor) — something is re-creating the duplicate. Details: logs/duplicate-reconciler.jsonl.`,
+          `I reached the limit of ${arr.length} events. I count each duplicate I detect and each time another machine misses the deadline to confirm a repair. One duplicate can count more than once. Details are in logs/duplicate-reconciler.jsonl.`,
         priority: 'high',
       });
       this.journalRow({ kind: 'breaker-tripped', key, episodes: arr.length });

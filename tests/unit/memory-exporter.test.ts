@@ -203,6 +203,34 @@ describe('MemoryExporter', () => {
     expect(result.markdown).not.toContain('Expired Entity');
   });
 
+  // 7b. Replaced entities excluded while their replacement is shown
+  it('leaves out a replaced entity, and keeps it when its replacement is not shown', () => {
+    const fact = (name: string, confidence: number, expiresAt?: string) =>
+      rem(setup.memory, { name, type: 'fact', content: `${name} content.`, confidence, domain: 'development', expiresAt });
+    setup.memory.supersede(fact('Old Port', 0.9), fact('New Port', 0.9));
+    const past = new Date(Date.now() - 86400000).toISOString();
+    setup.memory.supersede(fact('Old Host', 0.9), fact('Expired Host', 0.9, past));
+
+    const result = new MemoryExporter({ semanticMemory: setup.memory }).generate();
+
+    expect(result.markdown).toContain('New Port');
+    expect(result.markdown).not.toContain('Old Port');
+    expect(result.markdown).toContain('Old Host');
+    expect(result.entityCount).toBe(2);
+  });
+
+  it('keeps both entities when they replace each other', () => {
+    const [one, two] = ['Fact One', 'Fact Two'].map(name =>
+      rem(setup.memory, { name, type: 'fact', content: `${name} content.`, confidence: 0.9, domain: 'development' }));
+    setup.memory.supersede(one, two);
+    setup.memory.supersede(two, one);
+
+    const result = new MemoryExporter({ semanticMemory: setup.memory }).generate();
+
+    expect(result.markdown).toContain('Fact One');
+    expect(result.markdown).toContain('Fact Two');
+  });
+
   // 8. maxEntities cap
   it('caps output at maxEntities', () => {
     for (let i = 0; i < 10; i++) {

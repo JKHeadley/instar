@@ -629,6 +629,25 @@ describe('per-tick caps', () => {
 // ── §3.2.5 breaker ────────────────────────────────────────────────────────
 
 describe('P19 breaker (§3.2.5)', () => {
+  it('one duplicate with two confirmation timeouts does not become three reported duplicates', async () => {
+    const deps = makeDeps({
+      readPin: vi.fn(() => ({ pinned: true, preferredMachine: 'laptop' })),
+      peerEchoObserved: vi.fn(async () => false),
+    });
+    const r = new DuplicateSessionReconciler(cfg({ echoConfirmTicks: 1, breakerThreshold: 3 }), deps);
+    for (let i = 0; i < 3; i++) {
+      await r.tick();
+      fakeNow += 60_000;
+    }
+    expect(r.status().counters.echoTimeouts).toBe(2);
+    expect(deps.rows.filter((row) => row.kind === 'duplicate-episode-opened')).toHaveLength(1);
+    expect(r.breakerClamped('telegram:12345')).toBe(true);
+    expect(deps.raiseAttention).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'I paused automatic repairs for conversation telegram:12345',
+      body: expect.stringMatching(/3 events.*One duplicate can count more than once/),
+    }));
+  });
+
   it('threshold re-duplications inside the window → topic clamped + ONE breaker item', async () => {
     const deps = makeDeps({ readPin: vi.fn(() => ({ pinned: true, preferredMachine: 'laptop' })) });
     const r = new DuplicateSessionReconciler(cfg({ dryRun: true, breakerThreshold: 3 }), deps);
