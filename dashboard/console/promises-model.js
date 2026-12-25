@@ -55,11 +55,15 @@ function machineName(id, names) {
   return (names && names[id]) || 'another machine';
 }
 
+/** A closed promise says how it ended: no upcoming date, no wait and no next step. */
+const CLOSED_WORDS = { delivered: 'Done', withdrawn: 'Dropped', expired: 'Expired' };
+
 /** A row in plain words. */
 export function toRow(c, now = Date.now(), names = {}, topicNames = {}) {
-  const due = nextDue(c);
-  const waiting = waitingOnWords(c);
-  const bits = [];
+  const closed = CLOSED_WORDS[c.status];
+  const due = closed ? null : nextDue(c);
+  const waiting = closed ? null : waitingOnWords(c);
+  const bits = closed ? [closed] : [];
   const open = isActiveCommitment(c, now) || c.status === 'violated';
   if (open && PRIORITY_WORDS[c.priority]) bits.push(PRIORITY_WORDS[c.priority]);
   if (c.closedBy === 'promise-review' && !open) bits.push('closed by my review');
@@ -153,11 +157,12 @@ export function buildPromisesPage(res, now = Date.now(), { expectedPeers = null,
 
 /** The detail sheet's story, in plain sentences. */
 export function storyOf(c, now = Date.now(), names = {}) {
+  const closed = CLOSED_WORDS[c.status];
   const lines = [];
   if (c.userRequest) lines.push({ label: isInternalFollowUp(c) ? 'Internal follow-up' : 'You asked', text: c.userRequest });
   if (c.agentResponse) lines.push({ label: 'I promised', text: c.agentResponse });
   if (PRIORITY_WORDS[c.priority]) lines.push({ label: 'Priority', text: c.priorityReason ? `${PRIORITY_WORDS[c.priority]} — ${c.priorityReason}` : PRIORITY_WORDS[c.priority] });
-  const w = waitingOnWords(c);
+  const w = closed ? null : waitingOnWords(c);
   if (w && w !== 'you') lines.push({ label: 'Waiting on', text: w === 'something outside' ? 'another task or person' : w });
   else if (w === 'you') lines.push({ label: 'Waiting on', text: 'you' });
   const dateWords = (at) => new Date(at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -165,11 +170,11 @@ export function storyOf(c, now = Date.now(), names = {}) {
   if (Number.isFinite(deadline)) lines.push({ label: deadline < now ? (waitsOnOperator(c) ? 'Due date missed' : 'Due date passed') : 'Due date', text: dateWords(deadline) });
   else if (isActiveCommitment(c, now)) lines.push({ label: 'Due date', text: 'No due date was recorded.' });
   const update = [c.checkInAt, c.nextUpdateDueAt].map(Date.parse).filter(Number.isFinite).sort((a, b) => a - b)[0];
-  if (update) lines.push({ label: update < now ? 'Update expected' : 'Next update', text: dateWords(update) });
+  if (update && !closed) lines.push({ label: update < now ? 'Update expected' : 'Next update', text: dateWords(update) });
   if (!waitsOnOperator(c) && isActiveCommitment(c, now)) lines.push({ label: 'Current status', text: 'No completion is recorded. This does not confirm the original problem still exists.' });
   else if (needsPromiseReview(c, now)) lines.push({ label: 'Progress', text: 'The agent has not confirmed this is done.' });
-  if (c.status === 'delivered' || c.status === 'withdrawn' || c.status === 'expired') {
-    lines.push({ label: c.status === 'delivered' ? 'Done' : c.status === 'withdrawn' ? 'Dropped' : 'Expired', text: `${ago(c.resolvedAt, now) || ''}${c.resolution ? ` — ${c.resolution}` : ''}` });
+  if (closed) {
+    lines.push({ label: closed, text: `${ago(c.resolvedAt, now) || ''}${c.resolution ? ` — ${c.resolution}` : ''}` });
     if (c.closedBy === 'promise-review') lines.push({ label: 'Closed by', text: c.evidenceRefResolved
       ? 'My promise review. What it cited exists and is newer than the promise.'
       : c.evidenceRef ? 'My promise review, on my judgment. What it cited could not be checked automatically.'
@@ -206,6 +211,7 @@ export function updateQuestionOf(c, now = Date.now()) {
 
 /** A concrete next step without assigning the agent's work to the operator. */
 export function nextStepOf(c, now = Date.now()) {
+  if (CLOSED_WORDS[c.status]) return 'This promise is closed. No action is needed from you.';
   if (waitsOnOperator(c)) return 'This is waiting on you. Reply in the conversation when you can.';
   if (isMissed(c, now) || needsPromiseReview(c, now)) return 'This follow-up is mine: I need to verify the current outcome. No action is needed from you.';
   return 'The next step is mine. No action is needed from you.';

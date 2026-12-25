@@ -37,11 +37,12 @@ export function scheduleWords(cron) {
   if (parts.length < 5) return cron;
   const [min, hour, dom, mon, dow] = parts;
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const past = Number(min) ? ` at :${min.padStart(2, '0')}` : '';
   const clock = (h, m) => `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h >= 12 ? 'pm' : 'am'}`;
   if (/^\*\/(\d+)$/.test(min) && hour === '*' && dom === '*' && mon === '*' && dow === '*') { const n = Number(min.slice(2)); return n === 1 ? 'Every minute' : `Every ${n} minutes`; }
   if (min === '*' && hour === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every minute';
-  if (/^\d+$/.test(min) && /^\*\/(\d+)$/.test(hour) && dom === '*' && mon === '*' && dow === '*') { const n = Number(hour.slice(2)); return n === 1 ? 'Every hour' : `Every ${n} hours`; }
-  if (/^\d+$/.test(min) && hour === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour';
+  if (/^\d+$/.test(min) && /^\*\/(\d+)$/.test(hour) && dom === '*' && mon === '*' && dow === '*') { const n = Number(hour.slice(2)); return `${n === 1 ? 'Every hour' : `Every ${n} hours`}${past}`; }
+  if (/^\d+$/.test(min) && hour === '*' && dom === '*' && mon === '*' && dow === '*') return `Every hour${past}`;
   if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === '*' && mon === '*') {
     if (dow === '*') return `Daily at ${clock(Number(hour), Number(min))}`;
     if (/^\d$/.test(dow)) return `${DAYS[Number(dow)] || dow} at ${clock(Number(hour), Number(min))}`;

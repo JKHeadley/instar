@@ -232,6 +232,23 @@ describe('sorting, filtering and words', () => {
     expect(scheduleWords('5 4 */2 * *')).toBe('5 4 */2 * *');
     expect(scheduleWords('')).toBe('no schedule');
   });
+  it('an hourly schedule names its minute, unless it runs on the hour', () => {
+    expect(scheduleWords('25 * * * *')).toBe('Every hour at :25');
+    expect(scheduleWords('7 */1 * * *')).toBe('Every hour at :07');
+    expect(scheduleWords('0 * * * *')).toBe('Every hour');
+    const e = entry(job({ schedule: '25 * * * *' }));
+    expect(storySentence(e, entryStatus(e, NOW), NOW)).toContain('Runs every hour at :25. ');
+  });
+  it('a schedule of every few hours names its minute, unless it runs on the hour', () => {
+    expect(scheduleWords('15 */6 * * *')).toBe('Every 6 hours at :15');
+    expect(scheduleWords('5 */2 * * *')).toBe('Every 2 hours at :05');
+    expect(scheduleWords('0 */6 * * *')).toBe('Every 6 hours');
+  });
+  it('schedules with other fields set keep their words', () => {
+    expect(scheduleWords('* * * * *')).toBe('Every minute');
+    expect(scheduleWords('15 */6 * * 1')).toBe('15 */6 * * 1');
+    expect(scheduleWords('10,40 * * * *')).toBe('10,40 * * * *');
+  });
   it('the sheet sentence reads in words and gains the last run’s duration once history is read', () => {
     const e = entry(job());
     const st = entryStatus(e, NOW);
