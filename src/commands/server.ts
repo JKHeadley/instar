@@ -7475,8 +7475,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           });
           // Configure commit signing if not already done
           if (!gitSync.isSigningConfigured() && localSigningKeyPem) {
-            gitSync.configureCommitSigning();
-            console.log(pc.green('  Git commit signing configured'));
+            const problem = gitSync.configureCommitSigning();
+            console.log(problem ? pc.yellow(`  ${problem}`) : pc.green('  Git commit signing configured'));
           }
           // Pull (and auto-push) latest on startup — awake machine only.
           if (coordinator.isAwake) { // awake-boot-ingress: boot-git-sync

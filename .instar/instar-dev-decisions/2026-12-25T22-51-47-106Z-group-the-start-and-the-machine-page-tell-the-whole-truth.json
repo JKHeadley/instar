@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-25T22:51:47.106Z",
+  "slug": "group-the-start-and-the-machine-page-tell-the-whole-truth",
+  "headCommit": "7e930f2fe52069134c008a132611b9f952954578",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 71,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines.js",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/GitSync.ts",
+      "src/monitoring/DegradationReporter.ts"
+    ],
+    "addedLines": 53,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b9a64763cca9ae051e92087e46e2336a87d41b88d5cce1f50e9ceb7cbc0f43d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T22-51-25-401Z-group-the-start-and-the-machine-page-tell-the-whole-truth-e3319927.json",
+      "hash": "753dd0a04090e0ccfcd7fff2339a1cd739914498",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-start-and-the-machine-page-tell-the-whole-truth.md",
+      "hash": "74f86b06b2dfe0994e8a6de153c10ce500b41808",
+      "stagedHash": "74f86b06b2dfe0994e8a6de153c10ce500b41808"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 251
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 436
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5f5416aae135e07b7f44680a769de0e636ced5ed",
+        "stagedBlob": "6c2c88300fdc9edfad488b0b37d8bef24357c5f7"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f48bdefa303ef08ff8685a4d0d59b55411e348cc",
+        "stagedBlob": "dd0f19aeef24ab435ef417b66c02e6aacd1097f7"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1508551aef8761faddcd2e26c98c879dccbb9c81",
+        "stagedBlob": "4c9597d5763e5d65993c3c0b16bd66eab9b8263e"
+      },
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 45,
+        "deleted": 11,
+        "baseBlob": "c721fb2e54a3bf56233cb0c93c89d4eca4848476",
+        "stagedBlob": "b2a20fd84a0b893b74754573dde961ac8fd353e6"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "911b0356bf413ddf68599a0f6e1198dd671826c4",
+        "stagedBlob": "43cc8cd24ae4acc650c7591404cddf1ddd5042dc"
+      }
+    ]
+  }
+}
