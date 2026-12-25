@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-two-pages-open-about-long-lists",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T21:38:03.551Z",
+  "artifactPath": "upgrades/side-effects/group-two-pages-open-about-long-lists.md",
+  "artifactSha256": "288fe1f888b72c6d5cdf7a656426d23834ef49805a094151542404c59bcf71e2",
+  "coveredFiles": [
+    "dashboard/console/costs.js",
+    "dashboard/console/machines-model.js",
+    "tests/unit/console-costs-idle.test.ts",
+    "tests/unit/console-machines.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-pages-open-about-long-lists.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-pages-open-about-long-lists.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3c7f3b22a7aae178bb66a9207a56ce21bdeb01bcc38804f96c2da76a4f20ad08",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-25T21:38:04.244Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer is added; a request is sent only when a person opens the list or presses Retry."
+  }
+}

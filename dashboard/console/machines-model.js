@@ -156,16 +156,18 @@ export function poolUsageOf(res) {
   const d = res.data;
   const gb = (b) => (Number.isFinite(b) ? `${(b / 1e9).toFixed(1)} GB` : '—');
   const rowOf = (p) => ({ main: p.name || 'A session', sub: p.ended ? 'ended' : `${Math.round(p.cpuPercent || 0)}% CPU · ${gb(p.memoryBytes)}` });
+  // A list that leaves sessions out says so; without a total there is nothing to say. The server's row is not a session.
+  const partial = (shown, of) => (Number.isFinite(of) && of > shown ? { main: `Showing ${shown} of ${of} sessions`, sub: '' } : null);
   if (!Array.isArray(d.machines)) {
     if (typeof d.headline !== 'string') return { ok: false, reason: 'the resource answer had no headline' };
-    const rows = [d.server ? rowOf(d.server) : null, ...(Array.isArray(d.sessions) ? d.sessions.slice(0, 5).map(rowOf) : [])].filter(Boolean);
+    const rows = [d.server ? rowOf(d.server) : null, ...(Array.isArray(d.sessions) ? [...d.sessions.slice(0, 5).map(rowOf), partial(Math.min(5, d.sessions.length), d.sessions.length)] : [])].filter(Boolean);
     const self = { line: d.headline, state: d.enabled ? 'answering' : 'off', rows };
     return { ok: true, pooled: false, summary: d.headline, busiest: null, self, byName: d.machine ? { [d.machine]: self } : {} };
   }
   const byName = {};
   for (const m of d.machines) {
     if (!m || typeof m.name !== 'string') continue;
-    byName[m.name] = { line: m.line, state: m.state, rows: [m.server ? rowOf(m.server) : null, ...(Array.isArray(m.sessions) ? m.sessions.map(rowOf) : [])].filter(Boolean) };
+    byName[m.name] = { line: m.line, state: m.state, rows: [m.server ? rowOf(m.server) : null, ...(Array.isArray(m.sessions) ? [...m.sessions.map(rowOf), partial(m.sessions.length, m.sessionsShownOf)] : [])].filter(Boolean) };
   }
   const c = d.combined || {};
   return { ok: true, pooled: true, summary: c.headline || '', busiest: c.busiest || null, notAnswering: Array.isArray(c.notAnswering) ? c.notAnswering : [], byName };

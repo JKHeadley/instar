@@ -3,7 +3,7 @@
 // switch stay in the legacy Spend tab until their native sheets ship. Every value
 // reaches the DOM through textContent; the model (costs-model.js) decides everything.
 
-import { buildCostsPage, WINDOWS, DEFAULT_WINDOW, GRAINS, windowParams, spendQuery, committedLine, basisWord, fmtTokens, fmtUsd, modelWord, doorWord, spendingNeed } from './costs-model.js';
+import { buildCostsPage, buildConversations, WINDOWS, DEFAULT_WINDOW, GRAINS, windowParams, spendQuery, committedLine, basisWord, fmtTokens, fmtUsd, modelWord, doorWord, spendingNeed } from './costs-model.js';
 import { el, setKids, pageHead, section, sheet, story, details, note, cantTell, firstPaint, markNeed } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { sessionLabel } from './home-model.js';
@@ -27,10 +27,10 @@ export async function renderCosts(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: EYEBROW }), el('h1', { class: 'page-title skeleton', text: 'Loading what thinking costs' })));
   const w = windowParams(view.window);
-  const [spend, caps, status, metrics, insights, tokens, claude, codex, orphans, chains, sessions] = await Promise.all([
+  const [spend, caps, status, metrics, insights, tokens, claude, codex, chains, sessions] = await Promise.all([
     get(`/routing-spend/summary?${spendQuery(view.grain, w.sinceHours)}`), get('/routing-spend/caps'), get('/routing-spend/enable-status'),
     get(`/metrics/features?sinceHours=${w.sinceHours}`), get('/insights/llm-activity'),
-    get(`/tokens/summary?since=${w.sinceMs}`), get(`/tokens/sessions?since=${w.sinceMs}&limit=20`), get(`/tokens/codex-sessions?since=${w.sinceMs}&limit=20`), get('/tokens/orphans?idleMs=1800000'),
+    get(`/tokens/summary?since=${w.sinceMs}`), get(`/tokens/sessions?since=${w.sinceMs}&limit=20`), get(`/tokens/codex-sessions?since=${w.sinceMs}&limit=20`),
     get('/intelligence/routing/chains'), get('/sessions'),
   ]);
   // Unified usage ledger (docs/specs/unified-usage-ledger.md, Slice 5). A 503 (switched off on
@@ -61,8 +61,14 @@ export async function renderCosts(main, ctx) {
   // Conversation names: the session list carries each live session's Claude conversation id.
   const names = {};
   if (sessions.ok && Array.isArray(sessions.data && sessions.data.sessions)) for (const s of sessions.data.sessions) if (s && s.claudeSessionId) names[s.claudeSessionId] = sessionLabel(s);
-  const page = buildCostsPage({ spend, caps, status, metrics, insights, tokens, claude, codex, orphans, chains, names }, Date.now(), { window: view.window });
+  const page = buildCostsPage({ spend, caps, status, metrics, insights, tokens, claude, codex, chains, names }, Date.now(), { window: view.window });
   const repaint = () => renderCosts(main, ctx);
+  // The idle list is long and slow to answer, so it is read when somebody opens it, never with the page.
+  const idle = {
+    state: idleStates.get(main.querySelector('#sec-idle-rows')) || { open: false, asked: null, answer: null, readAt: 0, draw: null },
+    read: () => get('/tokens/orphans?idleMs=1800000'),
+    model: (orphans, readAt) => buildConversations(tokens, w.phrase, { orphans, names }, readAt).idle,
+  };
 
   const chipRow = (items, current, pick, label) => el('div', { class: 'filter-chips', role: 'group', 'aria-label': label }, items.map((c) => el('button', {
     class: 'fchip', type: 'button', 'aria-pressed': c.key === current ? 'true' : 'false', 'data-focus-key': `${label}:${c.key}`, onclick: () => { if (c.key !== current) { pick(c.key); repaint(); } },
@@ -85,7 +91,7 @@ export async function renderCosts(main, ctx) {
     el('div', { class: 'page-sections' },
       recordedSection(page, repaint),
       checksSection(page.checks),
-      conversationsSection(page.conversations),
+      conversationsSection(page.conversations, idle),
       controlsSection(page.limits),
     ),
     el('p', { class: 'foot-note' }, el('a', { href: legacyHref('spend'), text: 'Freeze, limits and the spending switch are in the legacy Spend tab' }), document.createTextNode(' · '), el('a', { href: legacyHref('tokens'), text: 'tokens' }), document.createTextNode(' · '), el('a', { href: legacyHref('llm-activity'), text: 'LLM activity' })),
@@ -203,7 +209,7 @@ function checkRowEl(r, costNote) {
 }
 
 // ── 3. Your conversations ──────────────────────────────────────────────────
-function conversationsSection(c) {
+function conversationsSection(c, idle) {
   const wrap = el('section', { class: 'list-section', id: 'sec-conversations' }, head('Your conversations', 'transcripts on this machine'));
   if (c.state !== 'ok') { wrap.append(note(c.reason)); return wrap; }
   const openSession = (row) => sheet({ title: row.main }, story([{ label: 'Tokens', text: row.end }, row.type === 'codex' ? { label: 'Counted as', text: 'this session’s whole-life total, because a Codex session reports one running total' } : { label: 'Counted as', text: 'the events inside the selected window' }, row.record.projectPath ? { label: 'Project', text: String(row.record.projectPath) } : null].filter(Boolean)), details(row.record, SESSION_KEYS));
@@ -218,9 +224,54 @@ function conversationsSection(c) {
     wrap.append(codex);
   }
   wrap.append(el('p', { class: 'card-note', text: c.note }));
-  if (c.idle.count === null) { if (c.idle.reason) wrap.append(note(c.idle.reason)); }
-  else if (c.idle.count > 0) wrap.append(section({ id: 'idle-rows', title: 'Idle for 30 min or more', rows: c.idle.rows, collapsed: true, limit: 5, onRow: openSession }));
+  wrap.append(idleSection(idle, openSession));
   if (c.newestEvent) wrap.append(el('p', { class: 'card-age', text: c.newestEvent }));
+  return wrap;
+}
+
+// What the open idle list holds, kept with its place on the page: a refresh finds it there and
+// draws the same answer again without asking. Another page or signing out clears the page, and it with it.
+const idleStates = new WeakMap();
+
+/** One request per opening. Closing drops the answer; the next opening asks again. */
+function idleSection({ state, read, model }, onRow) {
+  const count = el('span', { class: 'list-count' });
+  const headBtn = el('button', { class: 'list-head', type: 'button' }, el('h2', { class: 'eyebrow', text: 'Idle for 30 min or more' }), count, el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+  const body = el('div');
+  const wrap = el('section', { class: 'list-section', id: 'sec-idle-rows' }, headBtn, body);
+  const ask = () => {
+    const mine = {};
+    Object.assign(state, { asked: mine, answer: null });
+    state.draw();
+    read().then((answer) => {
+      if (state.asked !== mine) return; // closed, or asked again, in the meantime
+      Object.assign(state, { answer, readAt: Date.now() });
+      state.draw();
+    });
+  };
+  state.draw = () => {
+    headBtn.setAttribute('aria-expanded', state.open ? 'true' : 'false');
+    body.hidden = !state.open;
+    count.hidden = true;
+    if (!state.open) { body.replaceChildren(); return; }
+    if (!state.answer) { body.replaceChildren(el('p', { class: 'card-line', role: 'status', text: 'Loading…' })); return; }
+    const list = model(state.answer, state.readAt);
+    const readAt = el('p', { class: 'card-age', text: `Read at ${new Date(state.readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Close and open the list to read it again.` });
+    if (list.count === null) {
+      body.replaceChildren(note(state.answer.ok ? 'The idle list answered without its conversations.' : list.reason),
+        el('button', { class: 'btn-quiet', type: 'button', text: 'Retry', onclick: () => { ask(); headBtn.focus(); } }));
+      return;
+    }
+    count.hidden = false;
+    count.textContent = String(list.count);
+    body.replaceChildren(readAt, section({ id: 'idle-list', title: '', rows: list.rows, limit: 5, onRow, empty: 'No conversation has been idle that long.' }).querySelector('.list-rows'));
+  };
+  headBtn.addEventListener('click', () => {
+    state.open = !state.open;
+    if (state.open) ask(); else { Object.assign(state, { asked: null, answer: null }); state.draw(); }
+  });
+  idleStates.set(wrap, state);
+  state.draw();
   return wrap;
 }
 
