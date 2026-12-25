@@ -87,8 +87,19 @@ function cleanRecord(raw: unknown): CorrectionRecord | null {
     status: ['open', 'acted-on', 'verified', 'inconclusive', 'reopened'].includes(r.status) ? r.status : 'open',
     reopenCount: integer(r.reopenCount), createdAt: str(r.createdAt, 64), updatedAt: str(r.updatedAt, 64), version: r.version };
 }
-export function failureSnapshotChunks(record: CorrectionRecord, episode?: { version: number; archivedAt: string; episode: FailureCase }): Array<{ key: string; data: Chunk }> {
-  const cleaned = cleanRecord(record); if (!cleaned) return [];
+type ArchivedEpisode = { version: number; archivedAt: string; episode: FailureCase };
+
+export function failureSnapshotChunks(record: CorrectionRecord, episode?: ArchivedEpisode): Array<{ key: string; data: Chunk }> {
+  return prepareFailureSnapshot(record)(episode);
+}
+
+/** Bind one validated parent to this scan. Each supplied episode is still scrubbed separately. */
+export function prepareFailureSnapshot(record: CorrectionRecord) {
+  const cleaned = cleanRecord(record);
+  return (episode?: ArchivedEpisode) => cleaned ? chunksForParent(cleaned, episode) : [];
+}
+
+function chunksForParent(cleaned: CorrectionRecord, episode?: ArchivedEpisode): Array<{ key: string; data: Chunk }> {
   const value = episode ? { caseId: cleaned.id, version: episode.version, archivedAt: str(episode.archivedAt, 64), episode: cleanCase(episode.episode) } : cleaned;
   const bytes = Buffer.from(JSON.stringify(value));
   if (bytes.length > MAX_BYTES) throw new Error('failure snapshot exceeds bound');

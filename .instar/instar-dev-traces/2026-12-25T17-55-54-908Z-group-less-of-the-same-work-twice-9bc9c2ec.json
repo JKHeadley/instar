@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-less-of-the-same-work-twice",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:55:54.908Z",
+  "artifactPath": "upgrades/side-effects/group-less-of-the-same-work-twice.md",
+  "artifactSha256": "e9575754b0a8a604b64909f4ef1b4f6579bec497d7309d73e7acd6bf2e4db318",
+  "coveredFiles": [
+    "docs/audits/required-audits.json",
+    "src/core/EvolutionArchive.ts",
+    "src/core/EvolutionArchiveSync.ts",
+    "src/core/FailureCalloutReplicatedStore.ts",
+    "src/core/ReplicatedStoreReconcilerWiring.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/JobScheduler-reaper.test.ts",
+    "tests/unit/degradation-reporter.test.ts",
+    "tests/unit/evolution-archive.test.ts",
+    "tests/unit/failure-callout-replication.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 5 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/less-of-the-same-work-twice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-less-of-the-same-work-twice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16ac5eb2bd0f62c4c875ddafce5404aa229ef37f5bb6d7a1e080ba2289e96d5f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T17:55:55.604Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

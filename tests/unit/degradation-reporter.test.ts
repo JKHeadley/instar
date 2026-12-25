@@ -102,6 +102,61 @@ describe('DegradationReporter', () => {
     expect(persisted[0].feature).toBe('DiskTest');
   });
 
+  describe('the list of 100 stored events', () => {
+    type Row = { feature: string; reason: string; timestamp: string; resolvedAt?: string };
+    const file = () => path.join(tmpDir, 'degradations.json');
+    const stored = () => JSON.parse(fs.readFileSync(file(), 'utf-8')) as Row[];
+    const row = (feature: string, second: number) => ({
+      feature, primary: 'Primary', fallback: 'Fallback', reason: `row ${second}`, impact: 'None',
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), reported: false, alerted: false,
+    });
+    const report = (feature: string, reason: string) => {
+      DegradationReporter.getInstance().report({ feature, primary: 'Primary', fallback: 'Fallback', reason, impact: 'None' });
+      vi.advanceTimersByTime(1);
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      DegradationReporter.getInstance().configure({ stateDir: tmpDir, agentName: 'test-agent', instarVersion: '0.9.17' });
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('keeps an older, different fault after more than 100 repeats of another fault', () => {
+      report('OlderFault', 'older fault');
+      for (let i = 0; i < 150; i++) report('Repeating', `reason ${i % 3}`);
+      expect(stored()).toHaveLength(100);
+      expect(stored()[0]).toMatchObject({ feature: 'OlderFault', reason: 'older fault' });
+    });
+
+    it('counts the feature, so reasons with changing numbers push nothing out either', () => {
+      report('OlderFault', 'older fault');
+      for (let i = 0; i < 150; i++) report('Repeating', `took ${i} ms`);
+      expect(stored().map(event => event.reason)).toEqual(['older fault', ...Array.from({ length: 99 }, (_, i) => `took ${i + 51} ms`)]);
+    });
+
+    it('drops the oldest event when every feature came once', () => {
+      for (let i = 0; i < 101; i++) report(`Feature${i}`, 'once');
+      expect(stored().map(event => event.feature)).toEqual(Array.from({ length: 100 }, (_, i) => `Feature${i + 1}`));
+    });
+
+    it('brings a longer file back to 100 events and stores the newest one', () => {
+      fs.writeFileSync(file(), JSON.stringify([row('OlderFault', 0), ...Array.from({ length: 129 }, (_, i) => row('Repeating', i + 1))]));
+      report('Repeating', 'newest');
+      expect(stored()).toHaveLength(100);
+      expect(stored()[0].feature).toBe('OlderFault');
+      expect(stored().at(-1)!.reason).toBe('newest');
+    });
+
+    it('changes a stored event in place and adds no row when it is resolved in a full list', () => {
+      report('OlderFault', 'older fault');
+      for (let i = 0; i < 150; i++) report('Repeating', 'again');
+      DegradationReporter.getInstance().resolveFeature('OlderFault');
+      expect(stored()).toHaveLength(100);
+      expect(stored()[0]).toMatchObject({ feature: 'OlderFault', resolvedAt: expect.any(String) });
+      expect(stored().filter(event => event.feature === 'OlderFault')).toHaveLength(1);
+    });
+  });
+
   it('never sends internal-only events with user notifications enabled and preserves the queue flag', async () => {
     const reporter = DegradationReporter.getInstance();
     reporter.configure({ stateDir: tmpDir, agentName: 'test-agent', instarVersion: '0.9.17' });

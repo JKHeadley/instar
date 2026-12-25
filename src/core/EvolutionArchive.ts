@@ -146,7 +146,7 @@ export class EvolutionArchive {
   }
 
   /** Undefined when missing or damaged: the notes last saved inside the archive (older versions) then count. */
-  private readSyncPeers(): Record<string, EvolutionArchiveSyncPeer> | undefined {
+  readSyncPeers(): Record<string, EvolutionArchiveSyncPeer> | undefined {
     try {
       const raw: unknown = JSON.parse(fs.readFileSync(this.syncPeersPath, 'utf8'));
       if (!object(raw) || raw.syncPeers === undefined) return undefined;

@@ -18,7 +18,7 @@ import { stableJson } from './stableJson.js';
 import { readDeletionIntents } from './DeletionIntentLog.js';
 import { redactForLiveTail } from './liveTailRedaction.js';
 import { CorrectionLedger } from '../monitoring/CorrectionLedger.js';
-import { FAILURE_CALLOUT_STORE_KEY, failureSnapshotChunks, buildFailureChunkData } from './FailureCalloutReplicatedStore.js';
+import { FAILURE_CALLOUT_STORE_KEY, prepareFailureSnapshot, buildFailureChunkData } from './FailureCalloutReplicatedStore.js';
 import { PreferencesManager } from './PreferencesManager.js';
 import { PREF_STORE_KEY, buildPrefRecordData } from './PreferencesReplicatedStore.js';
 import { RelationshipManager } from './RelationshipManager.js';
@@ -110,11 +110,12 @@ export function buildReconcilerSeams(deps: ReconcilerSeamDeps): ReconcileStoreSe
     try {
       const rows: ReconcileRow[] = [];
       for (const record of ledger.ownFailureSnapshots()) {
-        const chunks = failureSnapshotChunks(record);
+        const snapshot = prepareFailureSnapshot(record);
+        const chunks = snapshot();
         let before: number | undefined;
         while (true) {
           const episodes = ledger.listFailureEpisodes(record.id, before, 1000);
-          for (const episode of episodes) chunks.push(...failureSnapshotChunks(record, episode));
+          for (const episode of episodes) chunks.push(...snapshot(episode));
           if (episodes.length < 1000) break;
           before = episodes[episodes.length - 1].version;
         }

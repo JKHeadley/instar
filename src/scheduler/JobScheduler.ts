@@ -4498,7 +4498,7 @@ export class JobScheduler {
 
   /* @self-action-controller: job-queue-stall */
   private async checkQueueProgress(): Promise<void> {
-    if (!this.running || this.paused || this.state.readOnly || this.queue.length === 0 || this.queueMaintenanceInFlight) return;
+    if (!this.running || this.paused || this.state.readOnly || this.queueMaintenanceInFlight) return;
     this.queueMaintenanceInFlight = true;
     try {
       await this.sessionManager.reconcileDeadJobSlots().catch(error => {

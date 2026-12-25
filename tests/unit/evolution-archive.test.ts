@@ -179,6 +179,32 @@ describe('EvolutionArchiveSync bounded custody',()=>{
    b.write({...b.read(),syncPeers:{A:{url,offset:0,incarnation:a.page().incarnation,failures:0,nextAttemptAt:0,parked:false,...notes}}});
    expect(fs.existsSync(b.syncPeersPath)).toBe(false);return{a,b};
   }
+  it('reads only the peer notes until the next visit is due',async()=>{
+   const {a,b}=installed({});
+   await visit(b,a,1_000);
+   const reads=vi.spyOn(fs,'readFileSync');
+   const archiveReads=()=>reads.mock.calls.filter(([file])=>file===b.filePath).length;
+   expect(await visit(b,a,1_001)).not.toHaveBeenCalled();
+   expect(archiveReads()).toBe(0);
+   expect(await visit(b,a,1_000+EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS)).toHaveBeenCalledTimes(1);
+   expect(archiveReads()).toBeGreaterThan(0);
+  });
+  it('uses the archived waiting time if the notes name only another peer',async()=>{
+   const {a,b}=installed({nextAttemptAt:5_000});
+   fs.writeFileSync(b.syncPeersPath,JSON.stringify({v:1,syncPeers:{C:{url:'https://c.test',offset:0,failures:0,nextAttemptAt:0,parked:false}}}));
+   expect(await visit(b,a,4_999)).not.toHaveBeenCalled();
+   expect(await visit(b,a,5_000)).toHaveBeenCalledTimes(1);
+  });
+  it('still reports a corrupt archive before a due request even with valid notes',async()=>{
+   const {a,b}=installed({});
+   await visit(b,a,1_000);
+   fs.writeFileSync(b.filePath,'{');
+   const fetchPage=vi.fn(async()=>a.page()),log=vi.fn();
+   const sync=new EvolutionArchiveSync(b,{fetchPage,log,now:()=>1_000+EVOLUTION_ARCHIVE_TERMINAL_RESCAN_MS});
+   await sync.onPeerRecorded('A',url);
+   expect(log).toHaveBeenCalledWith('evolution-archive-sync-unavailable',expect.objectContaining({peerId:'A'}));
+   expect(fetchPage).not.toHaveBeenCalled();
+  });
   it('the first start after the update keeps the notes from inside the archive',async()=>{
    const waiting=installed({nextAttemptAt:5_000}),parked=installed({failures:6,parked:true});
    expect(await visit(waiting.b,waiting.a,4_999)).not.toHaveBeenCalled();

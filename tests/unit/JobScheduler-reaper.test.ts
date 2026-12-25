@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SessionManager } from '../../src/core/SessionManager.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager, createSampleJobsFile } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -76,6 +77,46 @@ describe('JobScheduler.reapStuckRuns', () => {
       .filter(Boolean)
       .map(l => JSON.parse(l));
   }
+
+  it('frees a confirmed dead job with an empty queue while keeping live and uncertain sessions', async () => {
+    const manager = new SessionManager({
+      projectName: 'test', tmuxPath: 'tmux', claudePath: 'claude', projectDir: project.dir, maxSessions: 5,
+      protectedSessions: [], completionPatterns: [], framework: 'claude-code',
+    }, project.state, { tmuxAsyncEnabled: true });
+    const probeAll = vi.fn(async () => new Map(['dead', 'alive', 'indeterminate'].map(liveness => [liveness, { liveness }])));
+    manager.setLivenessOracle({ probeAll } as any);
+    // An existing session has a live pane. A vanished session has no pane to clean up.
+    vi.spyOn(manager as any, 'tmuxExecAsync').mockResolvedValue({ state: 'success', stdout: '0' });
+    Object.assign(mockSM, {
+      listRunningSessions: manager.listRunningSessions.bind(manager),
+      reconcileDeadJobSlots: manager.reconcileDeadJobSlots.bind(manager),
+    });
+    createScheduler({ maxParallelJobs: 3 });
+    const sweep = () => (scheduler as any).checkQueueProgress();
+    await sweep();
+    expect(probeAll).not.toHaveBeenCalled();
+    for (const id of ['dead', 'alive', 'indeterminate']) {
+      project.state.saveSession({
+        id, name: id, tmuxSession: id, status: 'running', jobSlug: id === 'dead' ? 'health-check' : id,
+        startedAt: new Date(Date.now() - 60_000).toISOString(),
+      });
+    }
+    expect(await scheduler.triggerJob('health-check', 'scheduled')).toBe('skipped');
+    expect(scheduler.getStatus().queueLength).toBe(0);
+    manager.setAwakeChecker(() => false);
+    await sweep();
+    manager.setAwakeChecker(() => true);
+    project.state.setReadOnly(true);
+    try { await sweep(); } finally { project.state.setReadOnly(false); }
+    expect(probeAll).not.toHaveBeenCalled();
+
+    await sweep();
+    expect(project.state.getSession('dead')?.status).toBe('completed');
+    expect(project.state.getSession('alive')?.status).toBe('running');
+    expect(project.state.getSession('indeterminate')?.status).toBe('running');
+    expect(await scheduler.triggerJob('health-check', 'scheduled')).toBe('triggered');
+    await vi.waitFor(() => expect(mockSM._spawnCount).toBe(1));
+  });
 
   it('rechecks a blocked queue and records one stall after the longest job timeout', async () => {
     createScheduler({ maxParallelJobs: 0 });
