@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-25T06:26:30.246Z",
+  "slug": "group-stuck-input-reads-without-waiting",
+  "headCommit": "b255a5b8204c7ad7f73eb32d25711f4fbfc4d87f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 56,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/StuckInputSentinel.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "07acdf273c1d9e2dd1f74a0c7b550404a61d24e9dbb191ed986234f37803c223",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer, retry or message; the existing round waits for its answers without stopping the server, one round at a time"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One timer of an existing watcher uses the non-blocking read that already exists and hands the screen to the same decision as before; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T06-26-05-653Z-group-stuck-input-reads-without-waiting-124b9b09.json",
+      "hash": "62aa24e61cadb6f918bd828196f7c67dff1c999a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stuck-input-reads-without-waiting.md",
+      "hash": "0abb65aaf5fead160a3b6f0fe32366d2239ef0e4",
+      "stagedHash": "0abb65aaf5fead160a3b6f0fe32366d2239ef0e4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 41,
+        "deleted": 15,
+        "baseBlob": "89e23ea64a7e1b750023020928320eb2cbe3e45e",
+        "stagedBlob": "8f68ac953082230aa7b17c5e8b17791235d2abd5"
+      }
+    ]
+  }
+}
