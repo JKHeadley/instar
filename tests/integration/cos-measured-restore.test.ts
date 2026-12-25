@@ -23,6 +23,7 @@ import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 import { telegramNoticeReceipt } from '../../src/core/ChiefOfStaffMeasuredItems.js';
+import { composeProjects } from '../../src/server/workProjectsRoutes.js';
 import { ChiefOfStaffWaitCards, waitCardId } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { WorkBoardService, resolveWorkBoardSettings } from '../../src/core/WorkBoardService.js';
 import { WORK_BOARD_STORE_KEY, WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND } from '../../src/core/WorkCardStore.js';
@@ -132,7 +133,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     return { link, path: link.replace('https://echo.example.dev', '') };
   };
   const decisions = () => loadUnion().filter((e) => e.data.event === 'item-owner-decision').length;
-  return { ctx: () => lastCtx, svc, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
+  return { union: loadUnion, ctx: () => lastCtx, svc, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
 }
 const det = { id: 'pr', kind: 'deterministic', text: 'PR merged' };
 const b = { id: 'b', kind: 'judgment', text: ITEM };
@@ -258,6 +259,112 @@ describe('the owner answers "Not yet" on a project whose checks all pass', () =>
     t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own] as never, linked: { repos: ['o/r'], branches: ['b'] } });
     w1(t); await t.loop.tick();
     expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+  });
+});
+
+describe('"waiting on us until": the agents must finish something before the owner can judge the item', () => {
+  const DAY = 24 * 3_600_000;
+  type Rig = Awaited<ReturnType<typeof rig>>;
+  const until = (t: Rig, days: number) => new Date(t.w.now + days * DAY).toISOString();
+  const say = (t: Rig, body: Record<string, unknown>, session = 'mps_chief', item = 'b') => t.post(session, 'agent-wait', item, body);
+  /** The project's row as the Projects page prints it, in the list and in the opened row. */
+  const row = (t: Rig) => composeProjects(t.loop.projectsOverview() as never, null, { here: true, tickMs: 60_000, now: t.w.now, timeZone: 'UTC' }).projects[0];
+  const records = (t: Rig) => t.union().filter((e) => e.data.event === 'agent-wait').length;
+
+  it('the row leaves Needs you on every client, says why on the Projects page, and comes back by itself on the date', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    for (const rows of Object.values(await t.allNeeds())) expect(rows).toHaveLength(1);
+    const end = until(t, 10);
+    expect((await say(t, { until: end, reason: 'The laptop has not been read yet' }).expect(201)).body).toMatchObject({ ok: true, until: end });
+
+    t.w.now += 60 * 60_000; await t.loop.tick(); // well before the 24-hour cadence
+    for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toEqual([]);
+    expect(t.savedCard()).toMatchObject({ open: false });
+    expect(row(t)).toMatchObject({ state: 'moving', stateWords: 'Waiting on us until Jan 1: The laptop has not been read yet' });
+    expect(row(t)).toMatchObject({ waitingOnYou: null, latestReport: { text: 'We must finish our part first; then I ask you.' } });
+    expect(row(t).done.items.find((i) => i.id === 'b')).toMatchObject({ stateWords: 'We must finish our part first', checkedByYou: null });
+
+    for (let d = 0; d < 9; d++) await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+    t.w.now = Date.parse(end) + 60_000; await t.loop.tick(); // the date itself brings it back, not the next cadence
+    for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toHaveLength(1);
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect(row(t).stateWords).not.toContain('Waiting on us');
+  });
+
+  it('at most 14 days, and each new entry needs its own reason; the same call again writes nothing', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    expect((await say(t, { until: until(t, 15), reason: 'Too long' }).expect(400)).body.error).toBe('until must be in the next 14 days');
+    for (const bad of [{ until: until(t, -1), reason: 'Past' }, { until: 'soon', reason: 'No date' }, { until: until(t, 1), reason: ' ' }, { reason: 'No date at all' }]) await say(t, bad).expect(400);
+    const first = { until: until(t, 2), reason: 'The laptop has not been read yet' };
+    await say(t, first).expect(201);
+    await say(t, first).expect(200);
+    expect(records(t)).toBe(1);
+    await t.step(); await t.step(); await t.step();
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+    expect((await say(t, { until: until(t, 3), reason: 'the laptop has  not been read yet.' }).expect(409)).body.error).toBe('reason-used');
+    await say(t, { until: until(t, 3), reason: 'The laptop is back on 5 January' }).expect(201);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+  });
+
+  it('never for something the owner can decide today: another open item, a failing check, an item he checked', async () => {
+    const two = await rig([det, b, own]);
+    await two.step();
+    expect((await say(two, { until: until(two, 3), reason: 'r' }).expect(409)).body.error).toBe('owner-can-decide');
+    const failing = await rig([det, b]);
+    failing.w.deterministic = 'fail'; await failing.step();
+    expect((await say(failing, { until: until(failing, 3), reason: 'r' }).expect(409)).body.error).toBe('owner-can-decide');
+    expect((await say(failing, { until: until(failing, 3), reason: 'r' }, 'mps_chief', 'pr').expect(409)).body.error).toBe('not-a-judged-item');
+    expect(records(two) + records(failing)).toBe(0);
+  });
+
+  it('a check that fails meanwhile can still ask the owner, and an entry can be ended early', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    await say(t, { until: until(t, 10), reason: 'The app session has not tried it yet' }).expect(201);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+    t.w.deterministic = 'fail'; t.w.verdict = 'waiting-on-user'; await t.step();
+    expect((await t.allNeeds()).v1off).toHaveLength(1); // a real question of the project is never held back
+    t.w.deterministic = 'pass'; t.w.verdict = 'moving'; await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+    await say(t, { until: null, reason: 'The app session tried it' }).expect(201);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+    expect((await say(t, { until: null, reason: 'Again' }).expect(409)).body.error).toBe('no-wait');
+  });
+
+  it('a check the owner takes back asks again: the old entry does not come back', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    await say(t, { until: until(t, 10), reason: 'The laptop has not been read yet' }).expect(201);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+    const tap = (checked: boolean) => t.loop.appItemCheck({ conversationKey: CK, itemId: 'b', checkRef: doneItemCheckRef(GOAL, 'b', ITEM), checked, who: 'owner', deviceId: 'd', tapId: `tap-${checked}` });
+    expect(await tap(true)).toMatchObject({ ok: true });
+    t.w.now += 60_000;
+    expect(await tap(false)).toMatchObject({ ok: true });
+    await t.step();
+    expect((await t.allNeeds()).v1off).toHaveLength(1);
+    expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
+    expect(row(t).stateWords).not.toContain('Waiting on us');
+  });
+
+  it('a changed done list asks at once, and only the Chief of Staff session may write an entry', async () => {
+    const t = await rig([det, b]);
+    await t.step();
+    const entry = { until: until(t, 10), reason: 'The laptop has not been read yet' };
+    for (const s of ['mps_project', 'mps_reviewer', AUTH]) expect((await say(t, entry, s).expect(403)).body.error, s).toBe('chief-session-required');
+    expect(records(t)).toBe(0);
+    await say(t, entry).expect(201);
+    await t.step();
+    expect((await t.allNeeds()).v1off).toEqual([]);
+    t.loop.bindProject({ conversationKey: CK, goal: GOAL, doneDefinition: [det, { ...b, text: 'The retest passes on the Mini' }] as never, linked: { repos: ['o/r'], branches: ['b'] } });
+    await t.step();
     expect((await t.allNeeds()).v1off).toHaveLength(1);
   });
 });
