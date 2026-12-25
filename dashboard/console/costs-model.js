@@ -161,7 +161,8 @@ export function buildRecordedCost(res) {
   const subscriptionTokens = rows.filter((r) => r.basis === 'subscription').reduce((a, r) => a + r.tokens, 0);
   // The plain sentence: dollars first, the basis spelled out in words, never a label in the headline.
   const BASIS_PLAIN = { estimated: 'estimated from token counts and a price list', 'provider-reported': 'reported by the provider', 'basis not stated': 'basis not stated' };
-  let costWords = 'No pay-per-use cost';
+  // $0 is a known zero only when every token had a price.
+  let costWords = unpricedTokens > 0 ? 'No pay-per-use cost recorded' : 'No pay-per-use cost';
   let howWords = null;
   if (netUsd > 0) {
     costWords = `About ${fmtUsd(netUsd)} of pay-per-use cost`;

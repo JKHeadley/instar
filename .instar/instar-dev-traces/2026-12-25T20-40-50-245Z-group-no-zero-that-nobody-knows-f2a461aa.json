@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-no-zero-that-nobody-knows",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T20:40:50.245Z",
+  "artifactPath": "upgrades/side-effects/group-no-zero-that-nobody-knows.md",
+  "artifactSha256": "cca14fc39470142d8cd85892ed6df11f3c5361518b0c72b7c51dd77fe72df77f",
+  "coveredFiles": [
+    "dashboard/console/costs-model.js",
+    "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+    "tests/unit/console-costs.test.ts",
+    "tests/unit/subscription-account-meta-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/no-zero-that-nobody-knows.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-zero-that-nobody-knows.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f8cec5af529579e8b476df3cc5e430cb35c7b16982f15921457c21a663aa175e",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-25T20:40:50.632Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
