@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-one-list-less-and-the-question-in-the-history",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T01:32:38.322Z",
+  "artifactPath": "upgrades/side-effects/group-one-list-less-and-the-question-in-the-history.md",
+  "artifactSha256": "86099f8e955e4dfdd3810a6468c56bbbf5e1b8bcf13588500b6a36ea6fbc2d40",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/data/awareness/local-verify-main-on-peers.md",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/unit/notification-owner-decision-category.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two existing functions are used in one more place each and two numbers in a text change; no new route, setting or loop, and a revert undoes all.",
+  "eli16Path": "upgrades/side-effects/one-list-less-and-the-question-in-the-history.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-list-less-and-the-question-in-the-history.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cb33d1bee774b92cf6572991a2f466f2f96ec2f10c91af5b18695a9b7a278957",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T01:32:38.654Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; an existing read is repeated less often"
+  }
+}

@@ -8537,7 +8537,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       killSignal: 'SIGKILL' as const,
       maxBuffer: PS_TABLE_MAX_BUFFER,
     })
-      .then((r) => r.stdout)
+      .then(({ stdout }) => {
+        // The sync probes ask for the same table; without this each starts its own `ps` and blocks for it.
+        this.psTableSyncCache.set('pid,ppid,command', { atMs: now, out: stdout });
+        return stdout;
+      })
       .catch(() => null);
     this.psSnapshotShared = { atMs: now, promise };
     return promise;

@@ -82,6 +82,7 @@ describe('TelegramAdapter.sendOfferList under Quiet by Default (enforcing)', () 
     expect(wire).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(wire.mock.calls[0][1]?.body));
     expect(body.reply_markup.inline_keyboard[0][0].callback_data).toBe('cos:p:0123456789abcdef');
+    expect(a.getTopicHistory(141385)).toMatchObject([{ messageId: 77, fromUser: false, provenance: 'automation', text: expect.stringContaining('Instar 2.0: you wrote') }]);
     expect(await a.sendToTopic(141385, 'Routine automated report')).toMatchObject({ recorded: true });
     expect(wire).toHaveBeenCalledTimes(1);
   });
@@ -95,5 +96,14 @@ describe('TelegramAdapter.sendOfferList under Quiet by Default (enforcing)', () 
       () => a.sendOfferList(42, 'Services you might want', [{ text: 'Yes', data: 'svc:yes' }]));
     expect(id).toBeNull();
     expect(wire).not.toHaveBeenCalled();
+    expect(a.getTopicHistory(42)).toEqual([]); // nothing was delivered, so nothing stands in the history
+  });
+
+  it('a delivered offer stays delivered when its history line cannot be written', async () => {
+    const { root, gate } = setup();
+    const a = adapter(root, gate);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 78 } }))));
+    vi.spyOn(a, 'recordRecoveredOutbound').mockImplementation(() => { throw new Error('disk full'); });
+    expect(await a.sendOfferList(141385, 'Pause it?', [{ text: 'Pause', data: 'cos:p:0123456789abcdef' }])).toBe(78);
   });
 });

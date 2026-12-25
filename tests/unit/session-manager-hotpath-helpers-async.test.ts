@@ -248,6 +248,33 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     }
   });
 
+  it('a sync probe takes the table the shared async read just fetched, for 2 s from its start', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const shared = manager as unknown as { getPsSnapshotShared(): Promise<string | null> };
+      asyncHandlers = { ps: () => ({ ok: ACTIVE_TREE }) };
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+      expect(await shared.getPsSnapshotShared()).toBe(ACTIVE_TREE);
+      now += 1_999;
+      expect(probes(manager).hasActiveProcesses('s')).toBe(true);
+      expect(psCalls()).toHaveLength(0);
+      now += 1;
+      expect(probes(manager).hasActiveProcesses('s')).toBe(false); // its own fresh read
+      expect(psCalls()).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('a failed shared async read leaves nothing behind for the sync probes', async () => {
+    asyncHandlers = { ps: () => ({ reject: new Error('ps failed') }) };
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+    expect(await (manager as unknown as { getPsSnapshotShared(): Promise<string | null> }).getPsSnapshotShared()).toBeNull();
+    expect(probes(manager).hasActiveProcesses('s')).toBe(false);
+    expect(psCalls()).toHaveLength(1);
+  });
+
   it('a failing ps is not remembered: each probe keeps its failure answer and the next call retries', () => {
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ reject: new Error('ps failed') }) };
     expect(probes(manager).hasActiveProcesses('s')).toBe(true); // fail-safe: assume active

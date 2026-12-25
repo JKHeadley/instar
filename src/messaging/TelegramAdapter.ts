@@ -1193,7 +1193,13 @@ export class TelegramAdapter implements MessagingAdapter {
         ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       });
       const result = await (notificationContext.getStore() ? send() : withNotificationEnvelope(OWNER_DECISION_ENVELOPE, send)) as { message_id: number };
-      return typeof result?.message_id === 'number' ? result.message_id : null;
+      if (typeof result?.message_id !== 'number') return null;
+      // In the topic's history like every other message, or the session there does not see what was asked.
+      try { this.recordRecoveredOutbound(topicId, text, result.message_id); } catch (err) {
+        // @silent-fallback-ok — the offer is delivered; a failed history line must not report it as unsent
+        console.warn(`[telegram] sendOfferList: delivered, but not written to the history: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return result.message_id;
     } catch (err) {
       // @silent-fallback-ok — not silent: null means "not delivered", and the offer stays pending
       console.warn(`[telegram] sendOfferList failed: ${err instanceof Error ? err.message : String(err)}`);
