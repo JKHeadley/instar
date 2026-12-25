@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-lost-leader-is-reported",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:03:37.209Z",
+  "artifactPath": "upgrades/side-effects/group-lost-leader-is-reported.md",
+  "artifactSha256": "434b26209c9f03c48bf07d972023b912163bde74994fd3e5d92e45b797c50275",
+  "coveredFiles": [
+    "src/core/GraphLocalFiles.ts",
+    "src/core/types.ts",
+    "src/data/awareness/survivor-report.md",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/survivorReport.ts",
+    "tests/e2e/current-polling.test.ts",
+    "tests/unit/graph-local-directory-flush.test.ts",
+    "tests/unit/survivorReport.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One message that is off until it is switched on, and one function that uses a memory which exists beside it; no stored format changes and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/lost-leader-is-reported.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lost-leader-is-reported.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63d78eab8983ac274156e6b5a8318a4fd9c120420de619de2d470b8b51dc6c77",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:03:37.668Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One message for a loss and one for its end, on a round that already runs."
+  }
+}

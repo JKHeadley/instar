@@ -40,7 +40,7 @@ describe('paired polling detail', () => {
     const source = fs.readFileSync('src/lifeline/TelegramLifeline.ts', 'utf8');
     expect(source).toContain('this.reportSample = sampleWriter(this.projectConfig.stateDir, this.lifelineVersion)');
     expect(source).toContain('await this.startPollingAtBoot();\n    this.pollBootComplete = true;');
-    expect(source).toMatch(/this.reconcilePolling\(\);\s*this.publishPollSample\(\);\s*\}, 15_000\)/);
+    expect(source).toMatch(/this.reconcilePolling\(\);\s*this.publishPollSample\(\);\s*if \(!this\.polling \|\| this\.survivorReport\.reporting\) void this\.survivorReport\.round\(\);\s*\}, 15_000\)/);
   });
 
   it('serves a real inactive standby, distinguishing unresolved, retiring and replaced generations', async () => {
