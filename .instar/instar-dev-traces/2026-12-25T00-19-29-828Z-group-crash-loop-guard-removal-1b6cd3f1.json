@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-crash-loop-guard-removal",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-25T00:19:29.828Z",
+  "artifactPath": "upgrades/side-effects/group-crash-loop-guard-removal.md",
+  "artifactSha256": "ed3259ebe174dee19dd2a8e38af99eb4c6358af65e6b01a164d509d3a341baf2",
+  "coveredFiles": [
+    "CLAUDE.md",
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "site/src/content/docs/reference/safety-git-audit-components.md",
+    "src/commands/server.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/CrashLoopPauser.ts",
+    "src/monitoring/ResumeQueueDrainer.ts",
+    "src/monitoring/guardManifest.ts",
+    "tests/e2e/crash-loop-pauser-wired-at-boot.test.ts",
+    "tests/unit/MaturationLadder.test.ts",
+    "tests/unit/console-allowed.test.ts",
+    "tests/unit/crash-loop-pauser.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Removal of one guard that paused nothing in its recorded passes. It adds no code, route or stored data, no installed agent needs a migration, and one revert restores it.",
+  "eli16Path": "upgrades/side-effects/crash-loop-guard-removal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-crash-loop-guard-removal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67348d2cfb72373299959cc10660bd305e3ca4d90dec476ddc1f5aced2f4bd4e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T00:19:30.512Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change removes an action the server could take on its own and adds none."
+  }
+}

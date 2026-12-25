@@ -37,7 +37,6 @@ src/
                   # types
   scheduler/      # Cron-based job scheduling with quota awareness
   monitoring/     # Health checks, QuotaTracker (threshold-based load shedding),
-                  # CrashLoopPauser (auto-pause runaway jobs),
                   # CompactionSentinel (verified compaction recovery lifecycle —
                   # dedupe across triggers, JSONL-growth verification, retry with
                   # backoff, zombie-kill veto while recovery is in flight),

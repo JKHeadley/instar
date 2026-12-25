@@ -146,7 +146,7 @@ export interface ResumeQueueDrainerDeps {
    * autonomousRunFinished's contract: it never wrongly drops a legitimate revival.
    */
   commitmentStillActiveForTopic?: (topicId: number) => boolean;
-  /** Jobs: exists, not disabled, not CrashLoopPauser-paused, not run since queuedAt. */
+  /** Jobs: exists, not disabled, not run since queuedAt. */
   jobCheck: (slug: string, queuedAtIso: string) => { ok: boolean; why?: string };
   pathExists: (p: string) => boolean;
   // ── Actions ──

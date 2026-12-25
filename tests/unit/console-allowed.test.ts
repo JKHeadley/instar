@@ -399,7 +399,7 @@ describe('safety check rows read plainly (2026-11-20 dashboard audit)', () => {
     const { humanKey } = await import('../../dashboard/console/allowed-model.js');
     expect(humanKey('greenPrAutoMerge')).toBe('Green PR auto merge');
     expect(humanKey('monitoring.modelTierEscalation.dryRun')).toBe('Model tier escalation dry run');
-    expect(humanKey('monitoring.crashLoopPauser.enabled')).toBe('Crash loop pauser');
+    expect(humanKey('monitoring.enforcedTermination.enabled')).toBe('Enforced termination');
     expect(humanKey('')).toBe('A safety check');
   });
   it('a dated incident tag leaves the row title; other brackets stay', async () => {
