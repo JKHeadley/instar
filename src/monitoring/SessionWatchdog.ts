@@ -1101,6 +1101,12 @@ export class SessionWatchdog extends EventEmitter {
       const spawned = this.treeSpawns.observe(c.pid, descendantPids(children, c.pid), observedAt);
       if (spawned || this.treeCpu.observe(c.pid, subtreeCpuMs(children, c.pid), observedAt) === 'progressed') treeActive.add(c.pid);
     }
+    // An exited worker can lower the total CPU even while another worker advances.
+    // getChildProcesses lists parents first, so one reverse pass reaches every ancestor.
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i];
+      if (treeActive.has(child.pid)) treeActive.add(child.parentPid);
+    }
     for (const c of children) {
       if (pushWaits.has(c.pid)) continue;
       if (protectedSubtrees.has(c.parentPid)) { protectedSubtrees.add(c.pid); continue; }

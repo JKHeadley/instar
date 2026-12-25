@@ -22,12 +22,12 @@ import type { ConflictFile, EscalationContext, ResolutionResult } from './LLMCon
 import { FileClassifier } from './FileClassifier.js';
 import type { ClassificationResult } from './FileClassifier.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
-import { assertNotInstarSourceTree } from './SourceTreeGuard.js';
+import { assertNotInstarSourceTree, SourceTreeGuardError } from './SourceTreeGuard.js';
 import { reconcileRegistryEntries } from './registryReplayGuard.js';
 import { mergeRegistry } from './mergeRegistry.js';
 import type { MachineRegistry } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
-import { SafeGitExecutor } from './SafeGitExecutor.js';
+import { SafeGitExecutor, SafeGitExecutorError } from './SafeGitExecutor.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -583,8 +583,28 @@ export class GitSyncManager {
     if (filesToAdd.length === 0) return false;
 
     try {
-      for (const p of filesToAdd) {
-        this.gitExec(['add', p]);
+      if (filesToAdd.length === 1) {
+        this.gitExec(['add', filesToAdd[0]]);
+      } else {
+        // A release can remove thousands of tracked files. Pass the selected paths
+        // through stdin so Git writes the index once without hitting argv limits.
+        if (filesToAdd.some(p => p.includes('\0'))) return false;
+        try {
+          this.gitExec(['add', '--pathspec-from-file=-', '--pathspec-file-nul'], filesToAdd.join('\0') + '\0');
+        } catch (err) {
+          // @silent-fallback-ok — older Git or an unreadable file: retry each selected path.
+          if (err instanceof SourceTreeGuardError || err instanceof SafeGitExecutorError) throw err;
+          let failed = false;
+          for (const p of filesToAdd) {
+            try { this.gitExec(['add', p]); }
+            catch (error) {
+              // @silent-fallback-ok — stage the rest but never commit a partial batch.
+              if (error instanceof SourceTreeGuardError || error instanceof SafeGitExecutorError) throw error;
+              failed = true;
+            }
+          }
+          if (failed) return false;
+        }
       }
 
       // Check if there's anything staged
@@ -1288,11 +1308,14 @@ export class GitSyncManager {
 
   // ── Git Helpers ─────────────────────────────────────────────────
 
-  private gitExec(args: string[]): string {
+  private gitExec(args: string[], input?: string): string {
     return SafeGitExecutor.run(args, {
       cwd: this.projectDir,
       encoding: 'utf-8',
-      timeout: 30_000,
+      // Allow a full minute for bulk staging. execFileSync uses SIGTERM so Git
+      // can remove its own index lock before the per-path retry.
+      input,
+      timeout: input === undefined ? 30_000 : 60_000,
       stdio: ['pipe', 'pipe', 'pipe'],
       operation: 'src/core/GitSync.ts:gitExec',
     }).trim();

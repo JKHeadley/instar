@@ -333,11 +333,12 @@ describe('GitSyncManager', () => {
 
       vi.advanceTimersByTime(6_000);
 
-      // Should have called git add for each path
+      // One add covers all queued paths.
       const addCalls = vi.mocked(execFileSync).mock.calls.filter(
         (call) => call[0] === 'git' && (call[1] as string[])[0] === 'add'
       );
-      expect(addCalls.length).toBe(3);
+      expect(addCalls).toHaveLength(1);
+      expect(addCalls[0][2]).toMatchObject({ input: '/path/relationships/alice.json\0/path/jobs.json\0/path/evolution/proposal-1.json\0' });
 
       // Only one commit
       const commitCalls = vi.mocked(execFileSync).mock.calls.filter(
@@ -521,9 +522,59 @@ describe('GitSyncManager', () => {
       const addCalls = vi.mocked(execFileSync).mock.calls.filter(
         (call) => call[0] === 'git' && (call[1] as string[])[0] === 'add'
       );
-      expect(addCalls.length).toBe(2);
-      expect((addCalls[0][1] as string[])[1]).toBe('/path/a');
-      expect((addCalls[1][1] as string[])[1]).toBe('/path/b');
+      expect(addCalls).toHaveLength(1);
+      expect(addCalls[0][2]).toMatchObject({ input: '/path/a\0/path/b\0' });
+    });
+
+    it('stages 5000 tracked deletions and an edit in one add without staging excluded files', () => {
+      const manager = new GitSyncManager(createConfig({ autoPush: false }));
+      const names = Array.from({ length: 5000 }, (_, i) =>
+        `.instar/shadow-install${i % 2 ? '.previous' : ''}/node_modules/instar/dist/file ${i}.js`);
+      const edit = '.instar/notes/line\nbreak.md';
+      const status = names.map(name => ' D ' + name + '\0').join('') + ' M ' + edit + '\0 M .instar/config.json\0';
+      vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
+        const a = args as string[];
+        if (a[0] === 'status') return status;
+        if (a[0] === 'diff') return edit;
+        return '';
+      });
+      expect(manager.commitAndPush('sync')).toBe(true);
+      const adds = vi.mocked(execFileSync).mock.calls.filter(([, args]) => (args as string[])[0] === 'add');
+      expect(adds).toHaveLength(1);
+      expect(adds[0][1]).toEqual(['add', '--pathspec-from-file=-', '--pathspec-file-nul']);
+      expect(adds[0][2]).toMatchObject({ input: [...names, edit, ''].join('\0'), timeout: 60_000 });
+    });
+
+    it('commits once if Git rejects stdin but accepts all the individual paths', () => {
+      const manager = new GitSyncManager(createConfig({ autoPush: false }));
+      const calls: string[] = [];
+      vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
+        const [verb, arg] = args as string[];
+        if (verb === 'add') {
+          calls.push(arg);
+          if (arg === '--pathspec-from-file=-') throw new Error('unknown option');
+        }
+        if (verb === 'commit') calls.push(verb);
+        return verb === 'diff' ? 'a\nb\n' : '';
+      });
+      expect(manager.commitAndPush('sync', ['a', 'b'])).toBe(true);
+      expect(calls).toEqual(['--pathspec-from-file=-', 'a', 'b', 'commit']);
+    });
+
+    it('tries every path after a failed batch, without committing an incomplete selection', () => {
+      const manager = new GitSyncManager(createConfig());
+      const staged: string[] = [];
+      vi.mocked(execFileSync).mockImplementation((_cmd, args) => {
+        const [verb, arg] = args as string[];
+        if (verb === 'add') {
+          if (arg === '--pathspec-from-file=-' || arg === 'bad') throw new Error('unreadable path');
+          staged.push(arg);
+        }
+        return verb === 'diff' ? 'first\nlast\n' : '';
+      });
+      expect(manager.commitAndPush('sync', ['first', 'bad', 'last'])).toBe(false);
+      expect(staged).toEqual(['first', 'last']);
+      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => (args as string[])[0] === 'commit')).toBe(false);
     });
 
     it('defaults to stateDir when no paths provided', () => {

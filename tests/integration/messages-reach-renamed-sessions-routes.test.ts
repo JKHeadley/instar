@@ -91,6 +91,8 @@ describe('messages-reach-renamed-sessions routes', () => {
     const res = await send({ from: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'm1' }, to: { agent: 'echo', session: 'echo-machine-stewardship', machine: 'local' }, type: 'handoff', priority: 'medium', subject: 'S', body: 'B' });
     expect(res.status).toBe(201);
     expect(res.body.phase).toBe('delivered');
+    expect(res.body).not.toHaveProperty('notice');
+    expect(res.body).not.toHaveProperty('delivered');
     const got = await request(app).get(`/messages/${res.body.messageId}`).set('Authorization', `Bearer ${AUTH}`);
     expect(got.body.delivery?.resolvedSession ?? got.body.envelope?.delivery?.resolvedSession).toBe('echo-echo-machine-stewardship');
   });
@@ -108,6 +110,11 @@ describe('messages-reach-renamed-sessions routes', () => {
     try {
       const pending = await post('echo-topic-998');
       expect(pending.status).toBe(201);
+      expect(pending.body.notice).toContain('no session holds it right now');
+      expect(pending.body.notice).toContain('a few minutes');
+      expect(pending.body.notice).toContain('before sending it again');
+      expect(pending.body.phase).toBe('received');
+      expect(pending.body).not.toHaveProperty('delivered');
       expect((await store.get(pending.body.messageId))?.delivery).toMatchObject({ phase: 'received', holderPending: true });
     } finally {
       sessions.pop();

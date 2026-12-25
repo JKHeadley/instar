@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager, createSampleJobsFile } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
-import type { JobSchedulerConfig, JobDefinition } from '../../src/core/types.js';
+import type { JobDefinition } from '../../src/core/types.js';
 
 describe('JobScheduler retry on skip', () => {
   let project: TempProject;
@@ -32,12 +32,15 @@ describe('JobScheduler retry on skip', () => {
           slug: job.slug,
           lastRun: new Date().toISOString(),
           lastResult: 'success',
-          runCount: 1,
           consecutiveFailures: 0,
         });
       }
     }
 
+    return restartScheduler();
+  }
+
+  function restartScheduler(): JobScheduler {
     scheduler = new JobScheduler(
       {
         jobsFile,
@@ -59,6 +62,7 @@ describe('JobScheduler retry on skip', () => {
       description: 'Has a gate',
       schedule: '0 */4 * * *',
       priority: 'high',
+      expectedDurationMinutes: 30,
       model: 'haiku',
       enabled: true,
       execute: { type: 'skill', value: 'test' },
@@ -94,6 +98,7 @@ describe('JobScheduler retry on skip', () => {
       description: 'Gate fails once then succeeds',
       schedule: '0 */4 * * *',
       priority: 'high',
+      expectedDurationMinutes: 30,
       model: 'haiku',
       enabled: true,
       execute: { type: 'skill', value: 'test' },
@@ -132,6 +137,7 @@ describe('JobScheduler retry on skip', () => {
       description: 'Never succeeds',
       schedule: '0 */4 * * *',
       priority: 'high',
+      expectedDurationMinutes: 30,
       model: 'haiku',
       enabled: true,
       execute: { type: 'skill', value: 'test' },
@@ -169,6 +175,7 @@ describe('JobScheduler retry on skip', () => {
       // Keep a fresh cron window outside this test's ~8-hour fake-time span.
       schedule: '0 0 1 1 *',
       priority: 'medium',
+      expectedDurationMinutes: 30,
       model: 'haiku',
       enabled: true,
       execute: { type: 'script', value: 'exit 1' },
@@ -198,6 +205,52 @@ describe('JobScheduler retry on skip', () => {
     expect((s as any).runScriptJob).toHaveBeenCalledTimes(7);
   });
 
+  it.each(['before', 'after'])('restores the sixth retry once when restarting %s its deadline', async when => {
+    vi.setSystemTime(new Date(2026, 11, 1, 1, 0));
+    const slug = 'daily-retry';
+    const first = makeScheduler([{
+      slug, name: 'Daily retry', description: 'Daily script', schedule: '0 0 * * *',
+      priority: 'medium', model: 'haiku', enabled: true, expectedDurationMinutes: 30, catchUpPolicy: 'ask',
+      execute: { type: 'script', value: 'exit 1' },
+    }]);
+    const fail = () => {
+      project.state.saveJobState({ slug, lastRun: new Date().toISOString(), lastResult: 'failure', consecutiveFailures: 1 });
+      (scheduler as any).scheduleRetry(slug, 'error');
+    };
+    first.start();
+    (first as any).runScriptJob = vi.fn(fail);
+    await first.triggerJob(slug, 'scheduled');
+    await vi.advanceTimersByTimeAsync((1 + 5 + 15 + 30 + 60) * 60_000);
+    expect((first as any).retryState.get(slug).retries).toBe(6);
+    first.stop();
+    await vi.advanceTimersByTimeAsync((when === 'before' ? 3 : 121) * 60_000);
+
+    const second = restartScheduler();
+    const run = vi.fn(() => {
+      const pending = project.state.getJobState(slug)?.pendingRetry;
+      fail();
+      return pending;
+    });
+    (second as any).runScriptJob = run;
+    second.start();
+    const wait = when === 'before' ? 117 * 60_000 : 5000;
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.results[0].value).toBeUndefined(); // consumed before dispatch
+    expect(run.mock.calls[0]).toEqual([expect.objectContaining({ slug }), 'retry:error']);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    second.stop();
+
+    const third = restartScheduler();
+    (third as any).runScriptJob = run;
+    third.start();
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('clears retry state on stop', async () => {
     const jobs: JobDefinition[] = [{
       slug: 'cleanup-test',
@@ -205,6 +258,7 @@ describe('JobScheduler retry on skip', () => {
       description: 'Test cleanup',
       schedule: '0 */4 * * *',
       priority: 'high',
+      expectedDurationMinutes: 30,
       model: 'haiku',
       enabled: true,
       execute: { type: 'skill', value: 'test' },

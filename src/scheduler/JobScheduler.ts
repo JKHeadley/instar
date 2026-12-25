@@ -278,7 +278,7 @@ export class JobScheduler {
   private shadowLogged: Set<string> = new Set();
 
   /** Retry state for skipped jobs: slug → { retries, lastAttempt, timer } */
-  private retryState: Map<string, { retries: number; timer: ReturnType<typeof setTimeout> }> = new Map();
+  private retryState: Map<string, { retries: number; timer: ReturnType<typeof setTimeout> | null }> = new Map();
   private missedJobStartupTimer: ReturnType<typeof setTimeout> | null = null;
   private catchUpNoticeTimer: ReturnType<typeof setInterval> | null = null;
   private catchUpAlertsInFlight = new Set<string>();
@@ -4258,17 +4258,42 @@ export class JobScheduler {
 
     console.log(`[scheduler] Job "${slug}" skipped (${skipReason}) — retry ${nextRetry}/${maxRetries} in ${delayLabel}`);
 
-    const timer = setTimeout(() => {
-      if (!this.running || this.paused) return;
-      const job = this.jobs.find(j => j.slug === slug);
-      if (!job || !job.enabled) return;
-      console.log(`[scheduler] Retrying job "${slug}" (attempt ${nextRetry})`);
-      this.triggerJob(slug, `retry:${skipReason}`).catch(err => {
-        console.error(`[scheduler] Retry trigger failed for "${slug}": ${err}`);
-      });
-    }, delayMs);
+    const retry = { dueAt: Date.now() + delayMs, attempt: nextRetry, reason: skipReason };
+    this.savePendingRetry(slug, retry);
+    this.armRetry(slug, retry);
+  }
 
-    this.retryState.set(slug, { retries: nextRetry, timer });
+  private savePendingRetry(slug: string, retry?: JobState['pendingRetry']): boolean {
+    if (this.state.readOnly) return false;
+    try {
+      const state = this.state.getJobState(slug);
+      if (retry || state?.pendingRetry) {
+        this.state.saveJobState({ slug, consecutiveFailures: 0, ...state, pendingRetry: retry });
+      }
+      return true;
+    } catch (err) {
+      // @silent-fallback-ok — logged; a new retry still has its timer, and an unconsumed one must not start.
+      console.warn(`[scheduler] Could not save retry state for "${slug}": ${err}`);
+      return false;
+    }
+  }
+
+  private armRetry(slug: string, retry: NonNullable<JobState['pendingRetry']>): void | Promise<void> {
+    const fire = async () => {
+      if (!this.running || this.paused || this.state.readOnly) return;
+      const job = this.jobs.find(j => j.slug === slug);
+      if (!job?.enabled || !this.isJobScopedToThisMachine(job)) return;
+      if (!this.savePendingRetry(slug)) return;
+      console.log(`[scheduler] Retrying job "${slug}" (attempt ${retry.attempt})`);
+      try {
+        await this.triggerJob(slug, `retry:${retry.reason}`);
+      } catch (err) {
+        console.error(`[scheduler] Retry trigger failed for "${slug}": ${err}`);
+      }
+    };
+    const delay = retry.dueAt - Date.now();
+    this.retryState.set(slug, { retries: retry.attempt, timer: delay > 0 ? setTimeout(fire, delay) : null });
+    if (delay <= 0) return fire();
   }
 
   /**
@@ -4279,6 +4304,7 @@ export class JobScheduler {
     if (state) {
       if (state.timer) clearTimeout(state.timer);
       this.retryState.delete(slug);
+      this.savePendingRetry(slug);
     }
   }
 
@@ -4685,13 +4711,28 @@ export class JobScheduler {
     // Collect all missed jobs first, then sort by priority before triggering.
     // This ensures high-priority jobs get the available slots when multiple
     // jobs are overdue after a restart or sleep/wake cycle.
-    const missedJobs: { job: JobDefinition; overdueRatio: number }[] = [];
+    const promotion = readRecentPromotion(this.stateDir, now, this.promotionLeaseProvider?.());
+    const missedJobs: { job: JobDefinition; overdueRatio: number; retry?: JobState['pendingRetry'] }[] = [];
 
     for (const job of enabledJobs) {
       const jobState = this.state.getJobState(job.slug);
 
       const task = this.cronTasks.get(job.slug);
       if (!task) continue;
+
+      const retry = jobState?.pendingRetry;
+      if (retry) {
+        if (this.retryState.has(job.slug)) continue; // already scheduled during startup grace
+        const delay = JobScheduler.RETRY_DELAYS_MS[retry.attempt - 1];
+        const scheduledAt = retry.dueAt - delay;
+        // A fresh cron window or machine promotion owns its own admission decision.
+        if (!promotion && Number.isFinite(scheduledAt) && scheduledAt <= now && typeof retry.reason === 'string'
+            && (task.nextRun(new Date(scheduledAt))?.getTime() ?? Infinity) > now) {
+          missedJobs.push({ job, overdueRatio: (now - scheduledAt) / delay, retry });
+          continue;
+        }
+        this.savePendingRetry(job.slug);
+      }
 
       // Get expected interval from next two runs
       const nextRun = task.nextRun();
@@ -4747,15 +4788,20 @@ export class JobScheduler {
       return b.overdueRatio - a.overdueRatio;
     });
 
-    const promotion = readRecentPromotion(this.stateDir, now, this.promotionLeaseProvider?.());
     let sweepComplete = false;
     try {
-      for (const { job } of missedJobs) {
+      for (const { job, retry } of missedJobs) {
         if (!promotion && this.promotionCatchUpStore.hasUnresolved(job.slug,
           this.state.getJobState(job.slug)?.lastResult === 'success'
             ? this.state.getJobState(job.slug)?.lastRun ?? undefined : undefined)) {
           const prior = this.promotionCatchUpStore.latestBlocked(job.slug);
           if (prior && prior.status !== 'skip') this.noticeMissedPromotionJob(job.slug, prior.promotionId);
+          continue;
+        }
+        if (retry) {
+          if (!this.retryState.has(job.slug) && this.state.getJobState(job.slug)?.pendingRetry?.dueAt === retry.dueAt) {
+            await this.armRetry(job.slug, retry);
+          }
           continue;
         }
         if (promotion) {

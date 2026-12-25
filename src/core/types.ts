@@ -974,6 +974,8 @@ export interface JobState {
   lastHandoff?: string;
   /** Source-reported measurement state from the last script run, when present. */
   lastAssessment?: import('./InstrumentAssessment.js').InstrumentAssessment;
+  /** A scheduled retry survives a server restart until consumed or superseded by the next cron window. */
+  pendingRetry?: { dueAt: number; attempt: number; reason: string };
   nextScheduled?: string;
   consecutiveFailures: number;
 }

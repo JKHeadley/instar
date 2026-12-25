@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-work-and-messages-are-lost-less-easily",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:35:37.715Z",
+  "artifactPath": "upgrades/side-effects/group-work-and-messages-are-lost-less-easily.md",
+  "artifactSha256": "00ff9369514b04b8fe0cd0309113085dab426a30d2d0d814b5b74d8a76b3bc1b",
+  "coveredFiles": [
+    "src/core/GitSync.ts",
+    "src/core/types.ts",
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/messaging/MessageRouter.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/integration/messages-reach-renamed-sessions-routes.test.ts",
+    "tests/unit/GitSync.test.ts",
+    "tests/unit/JobScheduler.test.ts",
+    "tests/unit/job-retry.test.ts",
+    "tests/unit/projectMomentumS12bWiring.test.ts",
+    "tests/unit/watchdog-active-tree.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of where work, a message or time was lost, in 4 places; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/work-and-messages-are-lost-less-easily.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-and-messages-are-lost-less-easily.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3f94b6461886500d6751541f397ce650f0a6a43eb6a1da8f7a6b63b6c8865fb5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T17:35:38.401Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the number of tries is kept over a restart."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-25T17:36:00.898Z",
+  "slug": "group-work-and-messages-are-lost-less-easily",
+  "headCommit": "93d8947d2ae7111e106a2369a5431ad90e5dc53b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 120,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GitSync.ts",
+      "src/core/types.ts",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/messaging/MessageRouter.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 101,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3f94b6461886500d6751541f397ce650f0a6a43eb6a1da8f7a6b63b6c8865fb5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the number of tries is kept over a restart."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of where work, a message or time was lost, in 4 places; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T17-35-37-715Z-group-work-and-messages-are-lost-less-easily-5968d1ba.json",
+      "hash": "99228a5a795a430e9cdc8ccbd0003ea7d74ff508",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-and-messages-are-lost-less-easily.md",
+      "hash": "87a7453fdaad8c378eea8b1b07231560eb9fae61",
+      "stagedHash": "87a7453fdaad8c378eea8b1b07231560eb9fae61"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 116
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GitSync.ts",
+        "added": 29,
+        "deleted": 6,
+        "baseBlob": "c721fb2e54a3bf56233cb0c93c89d4eca4848476",
+        "stagedBlob": "40e7d373bcdcd01f89dd2551e18d9cea8a445ac8"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "93690933ffbd5d10d966a5e9ca909b9b9b6c65b1",
+        "stagedBlob": "6d4ddceb96201a2c8a89d73ace113f8817c3be18"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5d73e84f3cfacad002a1fde744c4eb3c77d3cc2f",
+        "stagedBlob": "db7daf149c2dec0bb60067361fd240cb4dcc3106"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "36a4992e9882ccaba1f36c01dcc2102e80bb20ac",
+        "stagedBlob": "4b6b9b5a7c44f344d94fb723bcc5472db66f30b5"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "2fe1409add45496baace0ed39600298585e7e562",
+        "stagedBlob": "8d4fbd3e9a45e6cee6db15548791fda20e731710"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 59,
+        "deleted": 13,
+        "baseBlob": "fc7bfede59d1c6f2bfb597c82d71c8ff00bac6c2",
+        "stagedBlob": "85adf1c50d28bc0e3d9348321b6aabb067cb5e46"
+      }
+    ]
+  }
+}
