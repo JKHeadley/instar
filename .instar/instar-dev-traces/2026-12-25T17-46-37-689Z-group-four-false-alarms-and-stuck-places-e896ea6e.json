@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-four-false-alarms-and-stuck-places",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T17:46:37.689Z",
+  "artifactPath": "upgrades/side-effects/group-four-false-alarms-and-stuck-places.md",
+  "artifactSha256": "5130c6e5981dee0c912093a95efeccc02a986f3327774ed317d97c1e5936cc24",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/SessionManager.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/templates/scripts/convergence-check.sh",
+    "src/templates/scripts/secret-get.mjs",
+    "src/templates/scripts/secret-set.mjs",
+    "tests/unit/convergence-check-url-tool-output-credit.test.ts",
+    "tests/unit/dead-pane-process-gone.test.ts",
+    "tests/unit/job-continuity-alert.test.ts",
+    "tests/unit/signin-profile-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/four-false-alarms-and-stuck-places.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-false-alarms-and-stuck-places.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "31a9e80b01285b8d31794d82d35e88622982e2cb0a9d7184f9d8843ff4eb6c47",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T17:46:38.280Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

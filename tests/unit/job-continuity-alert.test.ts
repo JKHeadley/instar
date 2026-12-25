@@ -4,9 +4,14 @@ import { createMockSessionManager, createSampleJobsFile, createTempProject } fro
 import type { JobDefinition } from '../../src/core/types.js';
 import type { TempProject } from '../helpers/setup.js';
 
+const schedulerConfig = {
+  enabled: true, maxParallelJobs: 1, startupGraceMs: 60_000,
+  quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 },
+};
+
 const job: JobDefinition = {
   slug: 'gci-review', name: 'GCI review', description: 'Review client work',
-  schedule: '* * * * *', enabled: true, priority: 'medium', model: 'sonnet',
+  schedule: '* * * * *', enabled: true, priority: 'medium', model: 'sonnet', expectedDurationMinutes: 8,
   execute: { type: 'prompt', value: 'review' },
 };
 
@@ -22,7 +27,7 @@ describe('job continuity alerts', () => {
     clear = vi.fn();
     project.state.set('agent-attention-topic', 42);
     const jobsFile = createSampleJobsFile(project.stateDir, [job]);
-    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1, startupGraceMs: 60_000 },
+    scheduler = new JobScheduler({ jobsFile, ...schedulerConfig },
       createMockSessionManager() as any, project.state, project.stateDir);
     scheduler.setTelegram({ sendToTopic: raise, clearAttentionCondition: clear } as any);
   });
@@ -55,6 +60,48 @@ describe('job continuity alerts', () => {
     expect(clear).not.toHaveBeenCalled();
   });
 
+  it('allows six-minute runs every ten minutes, then warns once when a run exceeds eight minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const first = new Date(2026, 11, 21, 10, 0).getTime();
+      vi.setSystemTime(first);
+      scheduler.start();
+      const clock = scheduler as any;
+      clock.jobs = [{ ...job, schedule: '*/10 * * * *' }];
+      clock.noteContinuitySuccess(job.slug);
+      for (let slot = 1; slot <= 13; slot++) {
+        const start = first + slot * 10 * 60_000;
+        project.state.saveJobState({ slug: job.slug, lastRun: new Date(start).toISOString(), lastResult: 'pending', consecutiveFailures: 0 });
+        vi.setSystemTime(start + 5 * 60_000 + 1000);
+        clock.checkSilentJobs();
+        await Promise.resolve();
+        expect(raise).not.toHaveBeenCalled();
+        if (slot <= 12) {
+          vi.setSystemTime(start + 6 * 60_000);
+          clock.noteContinuitySuccess(job.slug);
+        }
+      }
+      vi.setSystemTime(first + 138 * 60_000 + 1000);
+      clock.checkSilentJobs();
+      await vi.waitFor(() => expect(project.state.get<any>('job-silence-gci-review')?.lastNotified).toBeTruthy());
+      clock.checkSilentJobs();
+      await Promise.resolve();
+      expect(raise).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['missing duration', 'invalid start', 'future start'])('still warns for an overdue pending run with %s', async kind => {
+    scheduler.start();
+    const current = { ...job };
+    if (kind === 'missing duration') Reflect.deleteProperty(current, 'expectedDurationMinutes');
+    (scheduler as any).jobs = [current];
+    const lastRun = kind === 'invalid start' ? 'invalid' : new Date(Date.now() + (kind === 'future start' ? 60_000 : -60_000)).toISOString();
+    project.state.set('job-last-success-gci-review', new Date(Date.now() - 10 * 60_000).toISOString());
+    project.state.saveJobState({ slug: job.slug, lastRun, lastResult: 'pending', consecutiveFailures: 0 });
+    (scheduler as any).checkSilentJobs();
+    await vi.waitFor(() => expect(raise).toHaveBeenCalledOnce());
+  });
+
   it('alerts for an enabled job with no completed run beyond its interval', async () => {
     project.state.saveJobState({ slug: job.slug, firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString(), consecutiveFailures: 0 });
     scheduler.start();
@@ -85,7 +132,7 @@ describe('job continuity alerts', () => {
   it('alerts when the serving machine cannot run a pinned job', async () => {
     const jobsFile = createSampleJobsFile(project.stateDir, [{ ...job, machines: ['other-machine'] }]);
     scheduler.stop();
-    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1, startupGraceMs: 60_000 },
+    scheduler = new JobScheduler({ jobsFile, ...schedulerConfig },
       createMockSessionManager() as any, project.state, project.stateDir);
     scheduler.setTelegram({ sendToTopic: raise } as any);
     scheduler.setMachineIdentity('this-machine', 'This Machine');

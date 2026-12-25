@@ -146,6 +146,15 @@ describe('URL_PROVENANCE credits a link from this session\'s tool output', () =>
     expect(flagged(check('Go to https://bang.example-store.com/item! now', t))).toEqual([]);
   });
 
+  it('credits a link from the middle column of a comma-separated table, whole and not in part', () => {
+    const t = writeTranscript([
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'comma', name: 'mcp__chat__read_channel' }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'comma', content: 'when,where,link,who,text\n1797,C01,https://table.example-store.com/item/p179,alice,hello there' }] } },
+    ]);
+    expect(flagged(check('Open https://table.example-store.com/item/p179 now', t))).toEqual([]);
+    expect(flagged(check('Open https://table.example-store.com/item/p17 now', t))).toEqual(['https://table.example-store.com/item/p17']);
+  });
+
   it('keeps meaningful punctuation the other way: a message link ending in "!" is not credited by the shorter link', () => {
     const t = writeTranscript([
       { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r1', name: 'Read' }] } },
