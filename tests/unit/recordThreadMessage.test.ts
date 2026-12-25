@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 
-// canonical-migration-validator: threadline-inbound-canonical-store@6
+// canonical-migration-validator: threadline-inbound-canonical-store@7
 import os from 'node:os';
 import path from 'node:path';
 import { ThreadLog } from '../../src/threadline/ThreadLog.js';

@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-right-answer-to-another-agent-is-accepted",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T15:05:23.838Z",
+  "artifactPath": "upgrades/side-effects/group-right-answer-to-another-agent-is-accepted.md",
+  "artifactSha256": "24635d83114ce01dd937c6a8db5e66455c572659b4647742c664d8d4a47c8410",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/ThreadLog.ts",
+    "src/threadline/ThreadlineReapRecovery.ts",
+    "src/threadline/ThreadlineReplyValidation.ts",
+    "src/threadline/recordThreadMessage.ts",
+    "tests/e2e/threadline-reap-mid-processing.test.ts",
+    "tests/e2e/threadline/relay-ingress-canonical-history-alive.test.ts",
+    "tests/integration/threadline-reap-recovery-wiring.test.ts",
+    "tests/integration/threadline-relay-send-priority.test.ts",
+    "tests/integration/threadline/canonical-history-wiring.test.ts",
+    "tests/integration/threadline/relay-ingress-canonical-history.test.ts",
+    "tests/unit/recordThreadMessage.test.ts",
+    "tests/unit/threadline/ThreadlineReplyValidation.test.ts",
+    "tests/unit/threadline/relayIngressHistory.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition of one route and its helper function: the current message is taken from both places that hold genuine messages; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/right-answer-to-another-agent-is-accepted.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-right-answer-to-another-agent-is-accepted.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ae0e50a843d239b79a0296ab4cd936a570738d8d5160953e15d5b9e74f3c6809",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T15:05:24.672Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

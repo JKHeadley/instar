@@ -856,7 +856,7 @@ import { recordInboundAck } from '../threadline/recordInboundAck.js';
 import { recordThreadMessage } from '../threadline/recordThreadMessage.js';
 import { THREAD_ID_RE } from '../threadline/ThreadLog.js';
 import { readThreadHistoryUnion, type CanonicalReadDeps, type AggregateMessage } from '../threadline/canonicalHistoryRead.js';
-import { isAuthenticatedThreadlineInbound } from '../threadline/ThreadlineReplyValidation.js';
+import { isAuthenticatedThreadlineInbound, matchesWarmReply } from '../threadline/ThreadlineReplyValidation.js';
 import { computeSymmetryState, localThreadSync, honorPeerThreadSync, type SymmetryState } from '../threadline/threadSymmetry.js';
 import { resolveSingleNegotiatorConfig, readNegotiatorCounts } from '../threadline/NegotiatorLease.js';
 import { loadSasWordlist } from '../threadline/ThreadlineCrypto.js';
@@ -51346,10 +51346,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return void recipientChanged();
     const replyClaimOwner = typeof originSessionName === 'string' && originSessionName
       ? originSessionName : `relay-send:${randomUUID()}`;
-    const boundWarmInbound = typeof originSessionName === 'string' && typeof threadId === 'string'
-      && ctx.threadResumeMap?.get(threadId)?.sessionName === originSessionName
-      ? ctx.listenerManager?.readLatestCanonicalInboxForThread(threadId) : null;
-    if (boundWarmInbound && inReplyTo !== boundWarmInbound.id) {
+    const binding = typeof originSessionName === 'string' && typeof threadId === 'string'
+      ? ctx.threadResumeMap?.get(threadId) : null;
+    if (binding && binding.sessionName === originSessionName && !matchesWarmReply(
+      threadId, binding.peerFingerprint || (STANDING_FP_RE.test(binding.remoteAgent) ? binding.remoteAgent : undefined),
+      inReplyTo, ctx.listenerManager?.readLatestCanonicalInboxForThread(threadId), ctx.threadLog,
+      name => STANDING_FP_RE.test(name) ? null : resolvePeerFingerprintByName(ctx.config.stateDir, name),
+    )) {
       res.status(400).json({ success: false, error: 'Warm Threadline replies require inReplyTo for the current inbound message.' });
       return;
     }
