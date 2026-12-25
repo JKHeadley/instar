@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-short-calls-get-a-name",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T05:00:18.793Z",
+  "artifactPath": "upgrades/side-effects/group-short-calls-get-a-name.md",
+  "artifactSha256": "29900dace65a305dc4ddca29becb03bd9467ec17b2cf2fb5503271e96a70317d",
+  "coveredFiles": [
+    "scripts/lint-standard-code-backreference.mjs",
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "site/src/content/docs/reference/threadline-internals.md",
+    "src/data/awareness/sync-call-recorder.md",
+    "src/monitoring/AgentWorktreeReaper.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "src/monitoring/WorktreeReaper.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/threadline/HeartbeatWatchdog.ts",
+    "src/threadline/HeartbeatWriter.ts",
+    "src/threadline/RelaySpawnFailureHandler.ts",
+    "src/threadline/SpawnLedger.ts",
+    "src/threadline/SpawnNonce.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "tests/unit/threadline/HeartbeatWatchdog.test.ts",
+    "tests/unit/threadline/HeartbeatWriter.test.ts",
+    "tests/unit/threadline/RelaySpawnFailureHandler.test.ts",
+    "tests/unit/threadline/SpawnLedger.test.ts",
+    "tests/unit/threadline/SpawnNonce.test.ts",
+    "tests/unit/threadline/spawn-guard-incident-repro.test.ts",
+    "tests/whole-src-scan-tests.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing log line gets an estimate, and files that no code calls are removed; nothing is stored and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/short-calls-get-a-name.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-short-calls-get-a-name.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79d465f5d4db4afcb36bf9ece8fa64d9368423c98e42f6c0a57eaf6d5d050aa8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T05:00:19.901Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; the naming is bounded to about one in 200 short calls."
+  }
+}

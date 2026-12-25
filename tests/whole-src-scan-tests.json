@@ -99,7 +99,6 @@
     "tests/unit/test-runner-config-guard.test.ts",
     "tests/unit/test-setup-hermetic-codex-home.test.ts",
     "tests/unit/test-socket-path-ratchet.test.ts",
-    "tests/unit/threadline/HeartbeatWriter.test.ts",
     "tests/unit/threadline/identity-single-writer.test.ts",
     "tests/unit/timed-sync.test.ts",
     "tests/unit/tmux-format-no-control-chars.test.ts",

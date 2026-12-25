@@ -1,0 +1,169 @@
+{
+  "ts": "2026-12-25T05:00:48.879Z",
+  "slug": "group-short-calls-get-a-name",
+  "headCommit": "d4445466c2f76467623813f51595837bc2427f2d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/AgentWorktreeReaper.ts matches session reaper",
+    "safety-invariant proximity: src/monitoring/WorktreeReaper.ts matches session reaper",
+    "safety-invariant proximity: src/threadline/RelaySpawnFailureHandler.ts matches relay / delivery path"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 1194,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/data/awareness/sync-call-recorder.md",
+      "src/monitoring/AgentWorktreeReaper.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/monitoring/WorktreeReaper.ts",
+      "src/threadline/HeartbeatWatchdog.ts",
+      "src/threadline/HeartbeatWriter.ts",
+      "src/threadline/RelaySpawnFailureHandler.ts",
+      "src/threadline/SpawnLedger.ts",
+      "src/threadline/SpawnNonce.ts"
+    ],
+    "addedLines": 46,
+    "deletedLines": 1148
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79d465f5d4db4afcb36bf9ece8fa64d9368423c98e42f6c0a57eaf6d5d050aa8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new starts or repeats; the naming is bounded to about one in 200 short calls."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing log line gets an estimate, and files that no code calls are removed; nothing is stored and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T05-00-18-793Z-group-short-calls-get-a-name-31b2bd70.json",
+      "hash": "f041f53db5b73a4a942b83cbadc2d6bdaff1ba08",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-short-calls-get-a-name.md",
+      "hash": "0aa50c1296ac75f259e22981dd38fe66fb48efed",
+      "stagedHash": "0aa50c1296ac75f259e22981dd38fe66fb48efed"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 34
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 180
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d8149c09ea12af6c6491db741e9339320f0387a2",
+        "stagedBlob": "d7e13806c665560962f123b9c89e8a83c418b510"
+      },
+      {
+        "path": "src/data/awareness/sync-call-recorder.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "92cd23c81cc7dfc4ec8ca08bc606641c163ade56",
+        "stagedBlob": "fcc0868a71ed505ca1db0915f18ed836cb2cb00f"
+      },
+      {
+        "path": "src/monitoring/AgentWorktreeReaper.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "5aabb7073951737973bc3ead8df284bf2c74fdc9",
+        "stagedBlob": "b9d96c23be06182b9fb4eb1c0a3dea9108788cc0"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 42,
+        "deleted": 19,
+        "baseBlob": "056176d3c3e7bea9913de89eed17a14b99f932da",
+        "stagedBlob": "26ea809c3e43cb8d0ff2a041a6edd0fec8d5564b"
+      },
+      {
+        "path": "src/monitoring/WorktreeReaper.ts",
+        "added": 0,
+        "deleted": 217,
+        "baseBlob": "4fdd787c60c3f49c29207faa08b28f96b58cf216",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "d4fc773e9479df6c9a0e79e02ae01009de970178",
+        "stagedBlob": "1f2315b12fd78f2bd3411ff49be785798d0f84af"
+      },
+      {
+        "path": "src/threadline/HeartbeatWatchdog.ts",
+        "added": 0,
+        "deleted": 273,
+        "baseBlob": "aa587c45ad1293571373d95064be2014c6bd559a",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/HeartbeatWriter.ts",
+        "added": 0,
+        "deleted": 145,
+        "baseBlob": "37f4e902e0fc3c4b03521b724753e2a86a2896d1",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/RelaySpawnFailureHandler.ts",
+        "added": 0,
+        "deleted": 95,
+        "baseBlob": "51030a54c7ed48faed1547067ecf115e7e4acc12",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/SpawnLedger.ts",
+        "added": 0,
+        "deleted": 274,
+        "baseBlob": "b4671e36c127b67bdcab2e3937ea46a91c6e16af",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/SpawnNonce.ts",
+        "added": 0,
+        "deleted": 119,
+        "baseBlob": "d1cabc6d8764175ed4adaa7bb3bd29e7a609c979",
+        "stagedBlob": null
+      }
+    ]
+  }
+}

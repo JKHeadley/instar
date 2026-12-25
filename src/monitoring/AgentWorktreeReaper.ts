@@ -2,8 +2,7 @@
  * AgentWorktreeReaper — reclaims stale CLI-created agent worktrees under
  * `~/.instar/agents/<agent>/.worktrees/`.
  *
- * Distinct from WorktreeReaper (which manages WorktreeManager *bindings* under
- * `.instar/worktrees/` via the state-reconciliation matrix): the `.worktrees/`
+ * Not about WorktreeManager *bindings* under `.instar/worktrees/`: the `.worktrees/`
  * worktrees created by `instar worktree create` are UNMANAGED — nothing prunes
  * them, so they accumulate (measured: ~120 / ~55GB), which is both a disk drain
  * and the macOS-indexing CPU drain that the Spotlight-exclusion marker mitigates.

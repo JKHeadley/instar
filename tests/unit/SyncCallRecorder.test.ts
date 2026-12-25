@@ -204,6 +204,57 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     rec.uninstall();
   });
 
+  describe('who makes the calls under 1 ms', () => {
+    let took = 0, t = 0, now = 1000;
+    let out: string[] = [];
+    const files = {} as Record<'readFileSync' | 'statSync', () => number>;
+    let rec: SyncCallRecorder;
+    const start = (random: () => number) => {
+      took = 0; t = 0; now = 1000; out = [];
+      Object.assign(files, { readFileSync: () => 1, statSync: () => 2 });
+      let begins = true;
+      const clock = () => { if (!begins) t += took; begins = !begins; return t; };
+      rec = new SyncCallRecorder({ projectDir: '/tmp/x', now: () => now, clock, random, write: (l) => out.push(l) }).install({}, files);
+    };
+    const summary = (): SyncCallRecord => { now += 5 * 60_000; took = 0; files.statSync(); return JSON.parse(out.at(-1)!) as SyncCallRecord; };
+    /** Repeatable numbers, evenly spread between 0 and 1. */
+    const spread = () => { let n = 7; return () => (n = (n * 16807) % 2147483647) / 2147483647; };
+    afterEach(() => rec.uninstall());
+
+    it('names one call of a step, counts it for the whole step, and starts again after the summary', () => {
+      start(() => 0.5); // every step is 200
+      function reader(n: number) { took = 0.02; for (let i = 0; i < n; i++) files.readFileSync(); }
+      reader(199);
+      expect(summary()).toMatchObject({ short: { readFileSync: { calls: 199, ms: 4 } }, shortTop: [] });
+      reader(1);
+      const sum = summary();
+      expect(sum.shortTop).toEqual([{ fn: 'readFileSync', at: expect.stringMatching(/^reader SyncCallRecorder\.test\.ts:\d+$/), calls: 200, ms: 4 }]);
+      expect(sum).toMatchObject({ top: [], rest: { calls: 0, ms: 0 }, short: { readFileSync: { calls: 1, ms: 0 } } });
+      expect(summary().shortTop).toEqual([]);
+    });
+
+    it('finds both callers in a loop as long as the step, and puts the one with more time first', () => {
+      start(spread());
+      function often() { took = 0.01; for (let i = 0; i < 150; i++) files.readFileSync(); }
+      function slowly() { took = 0.3; for (let i = 0; i < 50; i++) files.readFileSync(); }
+      for (let i = 0; i < 1000; i++) { often(); slowly(); }
+      const [first, second, ...more] = summary().shortTop!;
+      expect(more).toEqual([]);
+      expect(first.at).toMatch(/^slowly /);
+      expect(second.at).toMatch(/^often /);
+      expect(Math.abs(first.ms - 15_000)).toBeLessThan(3_000);
+      expect(Math.abs(first.calls - 50_000)).toBeLessThan(10_000);
+      expect(Math.abs(second.calls - 150_000)).toBeLessThan(15_000);
+    });
+
+    it('counts each function by itself, so a rare one is not lost behind a frequent one', () => {
+      start(() => 0.5);
+      took = 0.01;
+      for (let i = 0; i < 200; i++) { for (let k = 0; k < 10; k++) files.readFileSync(); files.statSync(); }
+      expect(summary().shortTop!.map((c) => [c.fn, c.calls]).sort()).toEqual([['readFileSync', 2000], ['statSync', 200]]);
+    });
+  });
+
   it('counts a call made inside another recorded call only once, the outer one', () => {
     const out: string[] = [];
     let now = 1000;
