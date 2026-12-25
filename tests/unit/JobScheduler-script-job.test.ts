@@ -6,7 +6,7 @@
  * never a model session — and they must not consume session-capacity gating.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
@@ -222,5 +222,53 @@ describe('JobScheduler — script jobs run directly (no model session)', () => {
       project!.state.getJobState('persistent-script-failure')?.consecutiveFailures === 2
     ));
     expect(project.state.getJobState('persistent-script-failure')?.consecutiveFailures).toBe(2);
+  });
+
+  it('does not turn AUTH in a failed script command into a sign-in notice', async () => {
+    project = createTempProject();
+    const mockSM = createMockSessionManager();
+    const messenger = { send: vi.fn().mockResolvedValue(undefined) };
+    const jobs: JobDefinition[] = [{
+      slug: 'auth-word-script', name: 'Auth Word Script', description: 'fails with an unrelated AUTH token word',
+      schedule: '0 0 1 1 *', priority: 'low', expectedDurationMinutes: 1, model: 'haiku', enabled: true,
+      execute: { type: 'script', value: 'printf AUTH_TOKEN; exit 1' },
+    }];
+    const jobsFile = path.join(project.stateDir, 'auth-word-script-jobs.json');
+    fs.writeFileSync(jobsFile, JSON.stringify(jobs, null, 2));
+    scheduler = new JobScheduler(config(jobsFile), mockSM as any, project.state, project.stateDir);
+    scheduler.setMessenger(messenger as any);
+    scheduler.start();
+    for (let i = 0; i < 3; i++) {
+      expect(await scheduler.triggerJob('auth-word-script', 'test')).toBe('triggered');
+      await waitFor(() => project!.state.getJobState('auth-word-script')?.consecutiveFailures === i + 1);
+    }
+    await waitFor(() => messenger.send.mock.calls.length > 0);
+    expect(messenger.send.mock.calls[0][0].content).not.toContain('signed in again');
+    expect(messenger.send.mock.calls[0][0].content).toContain('could not start or finish');
+  });
+
+  it('classifies script output facts without treating ordinary words as causes', async () => {
+    project = createTempProject();
+    const mockSM = createMockSessionManager();
+    const messenger = { send: vi.fn().mockResolvedValue(undefined) };
+    const jobs: JobDefinition[] = [
+      { slug: 'restarted-script', name: 'Restarted Script', description: 'fails with an ordinary word', schedule: '0 0 1 1 *', priority: 'high', expectedDurationMinutes: 1, model: 'haiku', enabled: true, execute: { type: 'script', value: 'echo restarted; exit 1' } },
+      { slug: 'signin-script', name: 'Sign In Script', description: 'fails with an explicit auth error', schedule: '0 0 1 1 *', priority: 'high', expectedDurationMinutes: 1, model: 'haiku', enabled: true, execute: { type: 'script', value: 'echo "authentication failed"; exit 1' } },
+    ];
+    const jobsFile = path.join(project.stateDir, 'script-cause-jobs.json');
+    fs.writeFileSync(jobsFile, JSON.stringify(jobs, null, 2));
+    scheduler = new JobScheduler(config(jobsFile), mockSM as any, project.state, project.stateDir);
+    scheduler.setMessenger(messenger as any);
+    scheduler.start();
+    for (const job of jobs) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(await scheduler.triggerJob(job.slug, 'test')).toBe('triggered');
+        await waitFor(() => project!.state.getJobState(job.slug)?.consecutiveFailures === attempt + 1);
+      }
+    }
+    await waitFor(() => messenger.send.mock.calls.length >= 2);
+    const notices = messenger.send.mock.calls.map((call) => call[0].content as string);
+    expect(notices.find((text) => text.startsWith('Restarted Script'))).toContain('could not start or finish');
+    expect(notices.find((text) => text.startsWith('Sign In Script'))).toContain('signed in again');
   });
 });

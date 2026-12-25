@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-message-and-two-pages-say-only-what-is-known",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:23:15.589Z",
+  "artifactPath": "upgrades/side-effects/group-a-message-and-two-pages-say-only-what-is-known.md",
+  "artifactSha256": "25cc36cbda8c4b54f79d7ecd1e760818c2fe1371f8efe50670b080e32c1ea711",
+  "coveredFiles": [
+    "dashboard/console/promises-model.js",
+    "dashboard/console/reach-model.js",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/JobScheduler-script-job.test.ts",
+    "tests/unit/JobScheduler.test.ts",
+    "tests/unit/console-promises.test.ts",
+    "tests/unit/console-reach.test.ts",
+    "tests/unit/job-failure-notice-script.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-message-and-two-pages-say-only-what-is-known.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-message-and-two-pages-say-only-what-is-known.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e433db82c7c6a8f3f66d52e8f07c22518be1bb780d497b2c31fa648227df4b32",
+    "excludedPaths": [],
+    "withheldPathCount": 7,
+    "checkedAt": "2026-12-25T23:23:16.450Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
