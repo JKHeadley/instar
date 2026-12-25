@@ -23,7 +23,8 @@ export interface OriginSessionBinding extends OriginSessionLaunch {
   issuedAt: string;
 }
 export interface OriginSessionLifecycle {
-  issue(launch: OriginSessionLaunch): Promise<string>;
+  /** `held`: the credential the running session already has. If it is this session's current one it is kept and returned. */
+  issue(launch: OriginSessionLaunch, held?: string): Promise<string>;
   bindNative(sessionId: string, nativeSessionId: string): void;
   /** Implementations invalidate in memory synchronously, then persist. */
   revoke(sessionId: string): void | Promise<void>;
@@ -94,7 +95,7 @@ export class OriginSessionRegistry {
     this.ready = true;
   }
 
-  async issue(launch: OriginSessionLaunch): Promise<string> {
+  async issue(launch: OriginSessionLaunch, held?: string): Promise<string> {
     if (!this.ready) throw new Error('Origin registry not initialized');
     if (!launch.sessionId || !harnesses.has(launch.harnessId) || !path.isAbsolute(launch.projectDir) ||
       (launch.launchHookSettingsDigest !== undefined && !/^[a-f0-9]{64}$/.test(launch.launchHookSettingsDigest))) {
@@ -103,16 +104,18 @@ export class OriginSessionRegistry {
     if (!this.entries.has(launch.sessionId) && this.entries.size >= this.maxSessions) {
       throw new Error('Origin session capacity unavailable');
     }
-    const token = `ior1_${randomBytes(32).toString('base64url')}`;
+    const previous = this.entries.get(launch.sessionId);
+    // A surviving session keeps its credential: a sandboxed one cannot read a new one from tmux.
+    const keep = held !== undefined && previous?.verifier === digest(held);
+    const token = keep ? held : `ior1_${randomBytes(32).toString('base64url')}`;
     const binding: OriginSessionBinding = {
       ...launch, agentId: this.options.agentId, machineId: this.options.machineId,
       sessionIncarnation: randomUUID(), issuedAt: new Date(this.options.now?.() ?? Date.now()).toISOString(),
     };
     const verifier = digest(token);
     this.hookChallenges.delete(launch.sessionId);
-    const previous = this.entries.get(launch.sessionId);
-    const priorVerifiers = previous
-      ? [previous.verifier, ...(previous.priorVerifiers ?? [])].slice(0, MAX_PRIOR_VERIFIERS) : [];
+    const priorVerifiers = keep ? previous?.priorVerifiers ?? []
+      : previous ? [previous.verifier, ...(previous.priorVerifiers ?? [])].slice(0, MAX_PRIOR_VERIFIERS) : [];
     this.entries.set(launch.sessionId, { verifier, binding, ...(priorVerifiers.length ? { priorVerifiers } : {}) });
     try { await this.persist(); }
     catch (error) {

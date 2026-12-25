@@ -337,9 +337,9 @@ export class TelegramOriginRuntime {
         }
       }
       const lifecycle: OriginSessionLifecycle = {
-        issue: async launch => {
+        issue: async (launch, held) => {
           if (runtime!.closed) throw new Error('origin-runtime-closed');
-          const token = await runtime!.sessions.issue(launch);
+          const token = await runtime!.sessions.issue(launch, held);
           runtime!.observer.track(runtime!.sessions.getBinding(launch.sessionId)!);
           return token;
         },
