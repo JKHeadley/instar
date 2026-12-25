@@ -34,6 +34,7 @@ describe.each(CASES)('$name', ({ name, target, env }) => {
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash
+cat > /dev/null # like the real curl: a stand-in that ends without reading breaks the pipe of a late writer
 prev=""; for a in "$@"; do [ "$prev" = "-d" ] && printf '%s\\n' "$a" >> "${dir}/bodies"; prev="$a"; done
 printf '%s\\n%s' '${body.replace(/'/g, "'\\''")}' '${code}'
 `, { mode: 0o755 });

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-curl-stand-in-reads-its-input",
+  "sessionId": "02082a1f-c43a-403f-ae37-7c8b4401802f",
+  "timestamp": "2026-12-25T06:56:26.647Z",
+  "artifactPath": "upgrades/side-effects/group-curl-stand-in-reads-its-input.md",
+  "artifactSha256": "ae73b9b6bfeb06eedad9f409c6731c9143df2b3b3e10c9ca88b2a9b806b06c15",
+  "coveredFiles": [
+    "tests/unit/reply-scripts-tone-reaction.test.ts",
+    "tests/unit/slack-reply-delivery-id-script.test.ts",
+    "tests/unit/slack-reply-session-channel-arg.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three lines in three test files; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/curl-stand-in-reads-its-input.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-curl-stand-in-reads-its-input.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c2de961813ed424dbceebef02e833e2495d6472e8b4b1384d8e6454e3a3153b6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T06:56:26.824Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
