@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-lane-order",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:39:56.936Z",
+  "artifactPath": "upgrades/side-effects/group-lane-order.md",
+  "artifactSha256": "8e1e007a2b52852af40aee2979b7c5529068b928196ba54b021407655d4a2729",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Order of waiting changes only, behind a setting that is off by default; the check at the landing is unchanged.",
+  "eli16Path": "upgrades/side-effects/lane-order.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lane-order.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "537bee48ce51630b7c427ed1b4e04ba525e2eb6bfca3a8e2f6fd94592a827945",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:39:57.239Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer, message or retry. A change is passed over during one run of the second machine at most, proved by a test."
+  }
+}

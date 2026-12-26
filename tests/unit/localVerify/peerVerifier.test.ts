@@ -485,7 +485,7 @@ describe('coordinator — a second lane beside the preferred peer', () => {
     const c = coordinator({ peerIds: ['peer1', 'peer2'], watermark: { lastGreenHead: START, lastGreenAt: '2026-10-21T12:00:00.000Z' }, ...(opts.stateDir ? { stateDir: opts.stateDir } : {}), ...(opts.pair ? { pair: true } : {}) });
     const policy: Record<string, unknown> = { ...base, ...(second ? { secondLaneMachineId: second } : {}) };
     const files = (pr: number) => (opts.files && pr in opts.files ? opts.files[pr] : [`src/part${pr}.ts`]);
-    for (const pr of [1, 2, 3, 4, 5]) c.views[pr] = view({ headRefOid: head(pr), title: `change ${pr}`, body: '', ...(files(pr) ? { files: files(pr)!.map((f) => ({ path: f })) } : {}) });
+    for (const pr of [1, 2, 3, 4, 5, 6, 7]) c.views[pr] = view({ headRefOid: head(pr), title: `change ${pr}`, body: '', ...(files(pr) ? { files: files(pr)!.map((f) => ({ path: f })) } : {}) });
     const main = [START];
     const landed: number[] = [];
     c.seams.baseHead = async () => main.at(-1)!;
@@ -512,9 +512,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
     c.peer.setResult((id) => (done.has(id) ? { state: 'done', record: done.get(id)! } : { state: 'running' }));
     const peerEnds = (i: number) => { const r = c.peer.runs()[i]; done.set(r.attemptId, { ...pass(r, 'peer1'), attempt: { id: r.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } }); };
     const peerDone = async (i: number) => { peerEnds(i); await settle(); };
-    const localEnds = async () => {
+    const localEnds = async (over: Partial<LocalVerifyRecord> = {}) => {
       const { pr, baseSha } = JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')) as { pr: number; baseSha: string };
-      await c.finish(0, { kind: 'record', record: pass({ pr, baseSha }, 'coord'), reasons: [], overlaps: [], keptWorktree: null });
+      await c.finish(0, { kind: 'record', record: { ...pass({ pr, baseSha }, 'coord'), ...over }, reasons: [], overlaps: [], keptWorktree: null });
     };
     const localDone = async () => { await localEnds(); await settle(); };
     const events = (name: string) => fs.readFileSync(c.svc.auditPath, 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === name);
@@ -576,6 +576,76 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       expect(runs.local()).toEqual([2]);
       expect(reasons(runs)).not.toContain('no-independent-change');
     } finally { for (const c of [held, off, runs]) c.svc.shutdown(); }
+  });
+
+  it('starts when two of all waiting changes are apart, and the preferred peer takes those first', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4, 5], files: { 3: ['scripts/list.json'] } });
+    try {
+      await c.settle();
+      expect(c.local()).toEqual([2]);
+      await c.peerDone(0);
+      expect(c.peerRuns()).toEqual([1, 4]); // 3 would cost the second lane its run
+      expect(c.events('second-lane-passed-over')).toMatchObject([{ pr: 3, beside: 2, instead: 4 }]);
+      await c.localDone();
+      await c.peerDone(1);
+      expect(c.landed).toEqual([1, 4, 2]);
+      expect(c.peerRuns()).toEqual([1, 4, 3]); // back in its place
+      expect(c.events('merge-handoff-stale-base')).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('never passes over a change that stands in front on purpose, and does not start beside one', async () => {
+    const files = { 3: ['scripts/list.json'] };
+    const late = await lane({ prs: [1, 2, 4, 5], files });
+    const early = await lane({ prs: [1], files });
+    try {
+      for (const c of [late, early]) c.views[3].labels = [{ name: 'merge-throughput' }];
+      await late.settle();
+      expect(late.local()).toEqual([2]);
+      await late.svc.request(3);
+      await late.peerDone(0);
+      expect(late.peerRuns()).toEqual([1, 3]);
+      expect(late.events('second-lane-passed-over')).toEqual([]);
+      for (const pr of [3, 2, 4, 5]) await early.svc.request(pr);
+      await early.settle();
+      expect(early.local()).toEqual([]);
+    } finally { late.svc.shutdown(); early.svc.shutdown(); }
+  });
+
+  it('leaves the order alone while main is red', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4, 5], files: { 3: ['scripts/list.json'] } });
+    try {
+      await c.settle();
+      expect(c.local()).toEqual([2]);
+      (c.svc as unknown as { health: { isHealthy(): boolean } }).health.isHealthy = () => false;
+      await c.peerDone(0);
+      expect(c.peerRuns()).toEqual([1, 3]);
+      expect(c.events('second-lane-passed-over')).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('passes a change over for one run of the second lane, not for the next', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4, 5, 6, 7], files: { 3: ['scripts/list.json'] } });
+    try {
+      await c.settle();
+      await c.peerDone(0);
+      expect(c.peerRuns()).toEqual([1, 4]);
+      await c.localEnds({ outcome: 'failure' });
+      await c.settle();
+      expect(c.spawned).toHaveLength(1); // 5 is apart from 4, 6 and 7, but 3 has waited once
+      await c.peerDone(1);
+      expect(c.peerRuns()).toEqual([1, 4, 3]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('never keeps the preferred peer idle: with no change apart it takes the next one', async () => {
+    const c = await lane({ prs: [1, 2, 3, 4, 5], files: { 5: ['scripts/list.json'] } });
+    try {
+      await c.settle();
+      expect(c.local()).toEqual([2]);
+      for (const i of [0, 1, 2]) await c.peerDone(i);
+      expect(c.peerRuns()).toEqual([1, 3, 4, 5]);
+    } finally { c.svc.shutdown(); }
   });
 
   it('lands its green only between two runs, and refuses or repeats no run of the preferred peer', async () => {

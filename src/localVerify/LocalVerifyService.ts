@@ -7489,8 +7489,9 @@ export class LocalVerifyService {
 
   /**
    * Whether `machine` may run `entry` beside the preferred peer's one change. The entry must be apart from that
-   * change and from the next two waiting ones, which the preferred peer will land during this longer run; with
-   * fewer than two waiting it stays for the preferred peer. The file lists only choose: the landing asks again.
+   * change and from two of the waiting ones, wherever they stand: the preferred peer takes those first during this
+   * longer run (besideSecondLane). With fewer than two it stays for the preferred peer, and so it does while a
+   * change that must not be passed over is not apart from it. The landing asks again.
    */
   private secondLaneTakes(entry: QueueEntry, machine: string | undefined): boolean {
     const second = this.secondLane();
@@ -7499,13 +7500,32 @@ export class LocalVerifyService {
     const runs = this.ordinaryRuns(entry.pr);
     if (runs.length !== 1 || runs[0].entry.stack || runs[0].machine !== this.readRoutineMainDispatch()?.preferredPeerMachineId) return false;
     const now = this.now();
-    const next = this.orderQueue([...this.queue], now).filter((e) => e !== entry && e.kind !== 'main' && !e.remote && !e.stack
-      && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr) && !this.markHolds(e)).slice(0, 2);
-    // GitHub's view lists at most 100 files: a list that long may be cut short.
-    const files = (e: QueueEntry) => (e.files && e.files.length < 100 ? e.files : null);
-    const takes = next.length === 2 && [runs[0].entry, ...next].every((e) => landingLeavesRunAlone(files(entry), files(e)));
+    const waiting = this.queue.filter((e) => e !== entry && e.kind !== 'main' && !e.remote && !e.stack
+      && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr) && !this.markHolds(e));
+    const takes = this.apart(entry, runs[0].entry) && waiting.filter((e) => this.apart(entry, e)).length >= 2
+      && !waiting.some((e) => (this.inFrontOnPurpose(e) || this.passedOver.has(e)) && !this.apart(entry, e));
     if (takes) this.secondLaneGiven.set(entry.pr, `${entry.headSha}:${machine}`);
     return takes;
+  }
+
+  /** Waiting changes the preferred peer passed over for the second lane. None waits for a second run of that lane. */
+  private readonly passedOver = new WeakSet<QueueEntry>();
+
+  private inFrontOnPurpose(e: QueueEntry): boolean {
+    return e.priority > QUEUE_PRIORITY.ordinary || (this.queueControlsOn() && this.operator.frontOrder(e.pr) > 0);
+  }
+
+  private apart(a: QueueEntry, b: QueueEntry): boolean {
+    // GitHub's view lists at most 100 files: a list that long may be cut short.
+    const files = (e: QueueEntry) => (e.files && e.files.length < 100 ? e.files : null);
+    return landingLeavesRunAlone(files(a), files(b));
+  }
+
+  /** The change the second lane is testing, asked for the preferred peer's next choice; null for every other machine. */
+  private besideSecondLane(machine: string): QueueEntry | null {
+    if (machine !== this.readRoutineMainDispatch()?.preferredPeerMachineId || !this.mainIsHealthy()) return null;
+    const second = this.secondLane();
+    return this.ordinaryRuns(0).find((r) => (second && r.machine === second) || this.givenToSecondLane(r.entry, r.machine))?.entry ?? null;
   }
 
   private mainIsHealthy(): boolean { return this.health.isHealthy() && this.health.snapshot().redHead === null; }
@@ -7750,7 +7770,17 @@ export class LocalVerifyService {
             if (pr && (peerOffMain || (turn && turn.kind === 'start' && turn.index === 1))) chosen = pr;
             else if (peerOffMain) return 'skip-peer';
           }
-          return chosen;
+          // A landing that is not apart from the second lane's change would cost that whole run: take one that is, first.
+          // With none waiting the turn stands, so this peer is never kept idle.
+          const beside = chosen.kind === 'main' || chosen.stack || chosen.resumeFirst || this.inFrontOnPurpose(chosen) ? null : this.besideSecondLane(peer.machineId);
+          const instead = beside && !this.apart(chosen, beside) && sorted.find((e) => e.kind !== 'main' && !e.stack && this.apart(e, beside) && eligible(e));
+          if (!beside || !instead) return chosen;
+          for (const e of sorted.slice(0, sorted.indexOf(instead))) {
+            if (e.kind === 'main' || this.passedOver.has(e) || !eligible(e)) continue;
+            this.passedOver.add(e);
+            this.audit({ event: 'second-lane-passed-over', pr: e.pr, headSha: e.headSha, beside: beside.pr, instead: instead.pr });
+          }
+          return instead;
         };
         const picked = pick();
         if (picked === null) {
