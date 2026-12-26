@@ -249,10 +249,11 @@ describe('the second text after a compaction: what the operator said to last', (
     const short = compact(a).stdout;
     const out = second(a);
     // Each decision is seen at once: in the short text or in the second one, never in both.
-    for (let i = 0; i < 12; i++) expect([short.includes(`[end #${100 + i}]`), out.includes(`- #${100 + i} 2026-10-01: Wish ${i}: water plant ${i} every day, except in winter.\n`)].filter(Boolean)).toHaveLength(1);
+    for (let i = 0; i < 12; i++) expect([short.includes(`[end #${100 + i}]`), out.includes(`- #${100 + i} 2026-10-01: …Wish ${i}: water plant ${i} every day, except in winter.…\n`)].filter(Boolean)).toHaveLength(1);
     expect(out).not.toMatch(/#91|#92|So\. So\./);
+    expect(out).toContain('… = left out, see the number');
     const rest = unshown(a, [91, 90]);
-    expect(rest).toContain('- #90 2026-10-01: Always close the door.\n');
+    expect(rest).toContain('- #90 2026-10-01: Always close the door.\n'); // whole, so nothing is marked as left out
     expect(rest).toContain('1 more lasting message(s) of his are not shown here');
     expect(rest).not.toContain('#91');
     // Newest first.
@@ -294,7 +295,7 @@ describe('the second text after a compaction: what the operator said to last', (
     add(80, 'Always sing. Somebody else wrote this.', { pastedArtifact: true });
     add(81, 'Always hum.\n--\nquoted', { mayHoldPaste: true });
     const out = unshown(a, [81, 80]);
-    expect(out).toContain('- #81 2026-09-01 (may hold pasted text): Always hum.\n');
+    expect(out).toContain('- #81 2026-09-01 (may hold pasted text): Always hum.…\n');
     expect(out).not.toContain('sing');
     expect(out).toContain('1 more lasting message(s) of his are not shown here');
     // An edited row under an old mark: neither its new words nor the old ones, but it is counted.

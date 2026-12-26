@@ -111,8 +111,14 @@ export class IntentReview {
     const fold = this.s.store.fold();
     const duePassed = [...fold.requests.values()].some((r) => isOpen(r) && ((r.dueAt && Date.parse(r.dueAt) <= now && Date.parse(r.dueAt) > this.lastLight) || (r.expectedAt && Date.parse(r.expectedAt) <= now && Date.parse(r.expectedAt) > this.lastLight)));
     if (now - this.lastFull >= FULL_PASS_MS) { await this.run('full'); return 'full'; }
-    if (now - this.lastLight >= LIGHT_PASS_MS || this.triggers.size || duePassed) { await this.run('light'); return 'light'; }
+    if (now - this.lastLight >= LIGHT_PASS_MS || this.triggers.size || duePassed || (this.failingSince === null && this.neverChecked(fold).length)) { await this.run('light'); return 'light'; }
     return 'none';
+  }
+
+  /** Open requests no pass has looked at yet: they wait for the next tick, not for the daily pass. Old ones keep to the full pass, and after a failed pass the usual interval counts. */
+  private neverChecked(fold: LedgerFold): IntentRequest[] {
+    const isOld = oldRequests(fold);
+    return [...fold.requests.values()].filter((r) => isOpen(r) && !r.checkedAt && !isOld(r));
   }
 
   async run(kind: 'light' | 'full'): Promise<PassRecord> {
@@ -148,7 +154,7 @@ export class IntentReview {
     this.stats.light++;
     const fold = this.s.store.fold();
     const now = this.now();
-    const ids = new Set(this.triggers); this.triggers.clear();
+    const ids = new Set([...this.triggers, ...this.neverChecked(fold).map((r) => r.id)]); this.triggers.clear();
     for (const r of fold.requests.values()) {
       if (!isOpen(r)) continue;
       if ((r.dueAt && Date.parse(r.dueAt) <= now) || (r.expectedAt && Date.parse(r.expectedAt) <= now)) ids.add(r.id);
@@ -305,7 +311,13 @@ export class IntentReview {
     const inputHash = h({ s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
     const expectedPassed = !!(prev?.expectedAt && Date.parse(prev.expectedAt) <= now);
     const duePassed = !!(req.dueAt && Date.parse(req.dueAt) <= now);
-    if (prev && prev.inputHash === inputHash && !expectedPassed && !duePassed && !(req.challengedAt && req.challengedAt > prev.checkedAt) && !(req.withdrawnAt && req.withdrawnAt > prev.checkedAt)) { this.stats.carried++; return; }
+    const project = this.projectOf(req);
+    if (prev && prev.inputHash === inputHash && !expectedPassed && !duePassed && !(req.challengedAt && req.challengedAt > prev.checkedAt) && !(req.withdrawnAt && req.withdrawnAt > prev.checkedAt)) {
+      this.stats.carried++;
+      // Nothing to judge again, but a request recorded without its project gets it.
+      if (project && !prev.link.project) this.s.store.put({ ...prev, link: { ...prev.link, project: project.key } });
+      return;
+    }
     const lastOutcomeChangeAt = prev ? (prev.outcomeHash !== outcomeHash ? new Date(now).toISOString() : prev.lastOutcomeChangeAt) : outcomeHash ? new Date(now).toISOString() : null;
 
     // Floors (§6).
@@ -372,7 +384,7 @@ export class IntentReview {
     const ownerSession = this.ownerSessionFor(req, cardId);
     const rec: StateRecord = {
       t: 'state', requestId: req.id, state, evidence, checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt, outcomeHash, inputHash,
-      link: { project: req.projectTag ? this.projectKeyFor(req.projectTag) : (prev?.link.project ?? null), card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
+      link: { project: project?.key ?? prev?.link.project ?? null, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
       ownerSession, expectedAt, rank: prev?.rank ?? null, rankReason: reason ? reason.slice(0, 400) : (prev?.rankReason ?? null), fallback, challengeHoldHash,
     };
     this.s.store.put(rec);
@@ -394,14 +406,19 @@ export class IntentReview {
     return p?.key ?? null;
   }
 
+  /** The project a request belongs to: the one its words name, else the one whose conversation it was written in. */
+  private projectOf(req: IntentRequest): ProjectView | undefined {
+    const named = req.projectTag ? this.projectKeyFor(req.projectTag) : null;
+    return this.s.projects().find((p) => (named ? p.key === named : p.conversationKey === req.conversationKey));
+  }
+
   /** §8 owner session, in order: card carrier; project session; the session serving the chat; for an owner request with no project, the Chief of Staff. A member's request goes only to its own chat's session. */
   ownerSessionFor(req: IntentRequest, cardId: string | null): string | null {
     // §11 audience first: a confined request belongs to the session of its single place, or to none.
     if (req.confined) return req.places.length === 1 ? this.s.sessionFor(req.places[0]) : null;
     if (req.role === 'member') return this.s.sessionFor(req.conversationKey);
     if (cardId) { const c = this.s.cardCarrier(cardId); if (c) return c; }
-    const projectKey = req.projectTag ? this.projectKeyFor(req.projectTag) : null;
-    const project = projectKey ? this.s.projects().find((p) => p.key === projectKey) : this.s.projects().find((p) => p.conversationKey === req.conversationKey);
+    const project = this.projectOf(req);
     if (project?.session) return project.session;
     const chat = this.s.sessionFor(req.conversationKey); if (chat) return chat;
     return project ? null : this.s.chiefOfStaffSession();

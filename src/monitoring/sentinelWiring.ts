@@ -33,6 +33,9 @@ import type {
 } from './ContextWedgeSentinel.js';
 import { getActivitySignal } from './frameworkActivitySignals.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import type { CodexComposerFrame } from '../core/CodexComposerAdapter.js';
+import { codexComposerIdleReading } from '../core/codexIdleReading.js';
+import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 /** Minimal SessionManager surface the wiring depends on. */
 export interface SentinelSessionSurface {
@@ -335,6 +338,31 @@ export class OutputActivityTracker {
   }
 }
 
+/**
+ * Does this Codex session wait at an empty prompt? Codex shows none of the shared
+ * prompt lines, so its own reader is asked on a fresh screen; a draft, a dialog or a
+ * running turn answers no. A read that gives nothing (each ends after 750 ms) is
+ * repeated twice. One session after the other: after a restart many are found at once.
+ */
+function restingCodexCheck(
+  frameworkForSession: (sessionName: string) => IntelligenceFramework | undefined,
+  captureCodexFrame: (sessionName: string) => Promise<CodexComposerFrame | null>,
+): (sessionName: string) => boolean | Promise<boolean> {
+  let last: Promise<unknown> = Promise.resolve();
+  const look = async (sessionName: string): Promise<boolean> => {
+    let frame: CodexComposerFrame | null = null;
+    for (let tries = 0; !frame && tries < 3; tries++) frame = await captureCodexFrame(sessionName);
+    return !!frame && !looksGeneratingNow(frame.joinedViewport, CODEX_CLI_FRAMEWORK)
+      && codexComposerIdleReading(frame) === 'confirmed-idle';
+  };
+  return (sessionName) => {
+    if (frameworkForSession(sessionName) !== CODEX_CLI_FRAMEWORK) return false;
+    const mine = last.then(() => look(sessionName));
+    last = mine.catch(() => { /* @silent-fallback-ok: the asker gets this error itself; the next look only waits for the end */ });
+    return mine;
+  };
+}
+
 export function buildActiveWorkSilenceDeps(opts: {
   tracker: OutputActivityTracker;
   sessions: SentinelSessionSurface;
@@ -356,6 +384,8 @@ export function buildActiveWorkSilenceDeps(opts: {
    *  as a "genuine freeze". Supply it from the SHARED IDLE_PROMPT_PATTERNS, not
    *  a parallel copy (see the export docblock on SessionManager.ts). */
   isCleanIdlePrompt?: (frame: string, sessionName: string) => boolean;
+  /** Reads the full screen of a Codex session, to see whether it rests at an empty prompt. */
+  captureCodexFrame?: (sessionName: string) => Promise<CodexComposerFrame | null>;
   /** A2(c) — does the session have a live sub-agent (SubagentTracker)? */
   hasActiveSubagents?: (sessionName: string) => boolean;
   /** Resolve the framework so the live-frame "generating now" check is accurate. */
@@ -389,6 +419,9 @@ export function buildActiveWorkSilenceDeps(opts: {
       ? (frame, sessionName) => looksGeneratingNow(frame, opts.frameworkForSession?.(sessionName))
       : undefined,
     isCleanIdlePrompt: opts.isCleanIdlePrompt,
+    isRestingSession: opts.captureCodexFrame && opts.frameworkForSession
+      ? restingCodexCheck(opts.frameworkForSession, opts.captureCodexFrame)
+      : undefined,
     hasActiveSubagents: opts.hasActiveSubagents,
     recordEvent: opts.recordEvent,
   };

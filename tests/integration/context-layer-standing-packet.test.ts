@@ -18,8 +18,12 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 import { wireStandingPacket } from '../../src/monitoring/contextLayers/standingPacketBoot.js';
-import { readStandingPacketPointer } from '../../src/monitoring/contextLayers/standingPacket.js';
+import { readStandingPacketPointer, standingPacketDir } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { rowRefFor } from '../../src/monitoring/contextLayers/LayerStore.js';
+import { UserCorpus } from '../../src/monitoring/contextLayers/userCorpus.js';
+import { AnchorLedger, ledgerKeyFor } from '../../src/monitoring/contextLayers/anchorLedger.js';
+import { TopicIntentStore, buildEvent, type EvidenceKind } from '../../src/core/TopicIntent.js';
+import { PendingConfirmationManager } from '../../src/core/TopicIntentPendingConfirm.js';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
@@ -62,7 +66,7 @@ describe('standing packet — real AgentServer', () => {
     const server = new AgentServer({ config, sessionManager: sessionManager as never, state: new StateManager(stateDir), topicMemory, contextLayers: layers });
     await server.start();
     servers.push(server);
-    return { server, layers, stateDir };
+    return { server, layers, stateDir, topicMemory };
   }
 
   const auth = (r: request.Test) => r.set('Authorization', `Bearer ${TOKEN}`);
@@ -100,6 +104,42 @@ describe('standing packet — real AgentServer', () => {
     expect(view.body.verification.problems).toContain('protected-hash-mismatch');
     const layers = await auth(request(app).get('/context-budget/layers'));
     expect(layers.body.standingPacket).toMatchObject({ verifyFailed: 1, staged: 0 });
+  });
+
+  it('of the lasting messages restored from an older record only the operator\'s own that still hold stand in the second text, named as restored, in the order of their time', async () => {
+    const b = await boot({ layers: true });
+    const uc = new UserCorpus({ store: b.layers!.store, rows: b.topicMemory, isOperator: ({ senderKey }) => senderKey === 'telegram:42', machine: 'm_it' });
+    b.layers!.attachUserCorpus(uc);
+    const restore = (messageId: number, minute: number, text: string, who: { telegramUserId?: number; forwarded?: boolean }, lasting = true) => {
+      b.topicMemory.insertMessage({ messageId, topicId: T, text, fromUser: true, timestamp: new Date(Date.UTC(2026, 8, 2, 10, minute)).toISOString(), sessionName: null, origin: 'imported', ...who });
+      b.layers!.store.writeDerived(String(T), 'u-lasting', `m-${messageId}`, { lasting, quoteSha256: rowRefFor(messageId, text).sha256 }, meta);
+    };
+    restore(11, 9, 'Always water the lemon tree at dawn.', { telegramUserId: 42 });
+    restore(12, 8, 'Never water the lemon tree.', { telegramUserId: 7 });
+    restore(13, 7, 'Paint the lemon tree blue.', { telegramUserId: 42, forwarded: true });
+    restore(14, 6, 'Sell the lemon tree.', {});
+    restore(15, 5, 'Water it now.', { telegramUserId: 42 }, false);
+    restore(16, 4, 'Always speak kindly to the lemon tree.', { telegramUserId: 42 });
+    restore(17, 3, 'Always feed the lemon tree on Mondays.', { telegramUserId: 42 });
+    // He takes #17 back later, and the real ledger writes it down: it binds no row to a restored message.
+    b.topicMemory.insertMessage({ messageId: 20, topicId: T, text: 'No more feeding on Mondays.', fromUser: true, telegramUserId: 42, timestamp: new Date(Date.UTC(2026, 10, 10, 10, 5)).toISOString(), sessionName: null });
+    uc.refresh(T);
+    const intent = new TopicIntentStore(b.stateDir);
+    const ev = (ref: string, kind: EvidenceKind, messageId: number, at: number) => intent.appendEvidence(T, ref, buildEvent(ref, kind, String(messageId), { at: new Date(at).toISOString() }), { kind: 'decision', text: ref, arcId: `arc-${T}` });
+    ev('ref-speak', 'extract-user', 16, Date.UTC(2026, 8, 2, 10, 4));
+    ev('ref-feed', 'extract-user', 17, Date.UTC(2026, 8, 2, 10, 3));
+    ev('ref-feed', 'contradiction', 20, Date.UTC(2026, 10, 10, 10, 5));
+    new AnchorLedger({ store: b.layers!.store, intent, pending: new PendingConfirmationManager(intent), rows: b.topicMemory, machine: 'm_it' }).reconcile(T);
+    expect(b.layers!.store.read(String(T), 'ledger-entry', ledgerKeyFor('decision', 'ref-feed'))).toMatchObject({ status: 'withdrawn', rows: [] });
+    expect(b.layers!.standingPacket()!.stageNow(String(T)).ok).toBe(true);
+    const read = (f: string) => fs.readFileSync(path.join(standingPacketDir(b.stateDir), `${T}${f}`), 'utf-8');
+    expect(read('.lasting.md').split('\n').filter((l) => l.startsWith('- #'))).toEqual([
+      '- #11 2026-09-02 (restored from an older record): Always water the lemon tree at dawn.',
+      '- #16 2026-09-02 (restored from an older record): Always speak kindly to the lemon tree.',
+    ]);
+    expect(read('.md')).not.toContain('lemon tree');
+    // Restored is not a fresh instruction: label and authority stay as they were.
+    expect(b.layers!.store.read(String(T), 'u', 'm-11')!.data).toMatchObject({ label: 'recovered', authority: 'none' });
   });
 
   it('layers off: 503', async () => {

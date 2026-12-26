@@ -212,6 +212,12 @@ interface ActionState {
   };
 }
 
+/** No sweep comes sooner than this after construction, so that none falls into a server start. */
+const MIN_AUTO_EXPIRY_SWEEP_DELAY_MS = 5 * 60_000;
+/** Each archived action is written for the other machines too, and the journal drops what comes faster than its rate. */
+const AUTO_EXPIRY_BATCH = 25;
+const AUTO_EXPIRY_NEXT_BATCH_MS = 60_000;
+
 export class EvolutionManager {
   private stateDir: string;
   private config: EvolutionManagerConfig;
@@ -288,6 +294,7 @@ export class EvolutionManager {
   private lastEmittedLearningFp = new Map<string, string>();
   /* @self-action-controller: evolution-action-expiry-sweep */
   private actionAutoExpiryTimer: ReturnType<typeof setInterval> | null = null;
+  private nextAutoExpirySweep: ReturnType<typeof setTimeout> | null = null;
   private readonly actionAutoExpiryLedger: AutoExpiryLedger;
 
   constructor(config: EvolutionManagerConfig) {
@@ -296,8 +303,9 @@ export class EvolutionManager {
     this.archive = new EvolutionArchive(config.stateDir, config.archiveOrigin);
     this.actionAutoExpiryLedger = new AutoExpiryLedger({ stateDir: config.stateDir, feature: 'evolution-actions' });
     if (config.autoExpiry?.enabled === true) {
-      const intervalMs = Math.max(60_000, config.autoExpiry.sweepIntervalMs ?? 21_600_000);
-      setImmediate(() => { this.runActionAutoExpirySweep(); });
+      const intervalMs = Math.max(MIN_AUTO_EXPIRY_SWEEP_DELAY_MS, config.autoExpiry.sweepIntervalMs ?? 21_600_000);
+      // Not while the server starts: the index that makes each replicated write cheap is built at its end.
+      this.planAutoExpirySweep(MIN_AUTO_EXPIRY_SWEEP_DELAY_MS);
       this.actionAutoExpiryTimer = setInterval(() => { this.runActionAutoExpirySweep(); }, intervalMs);
       this.actionAutoExpiryTimer.unref();
     }
@@ -1362,6 +1370,16 @@ export class EvolutionManager {
     });
   }
 
+  /** At most one run is planned beside the regular interval, so that runs never add up to a second chain. */
+  private planAutoExpirySweep(delayMs: number): void {
+    if (this.nextAutoExpirySweep) return;
+    this.nextAutoExpirySweep = setTimeout(() => {
+      this.nextAutoExpirySweep = null;
+      this.runActionAutoExpirySweep();
+    }, delayMs);
+    this.nextAutoExpirySweep.unref();
+  }
+
   /**
    * Archive only stale, ordinary PENDING actions (CMT-1132). Age cannot prove an
    * action is dead, so nothing here is destroyed: the full record is written to
@@ -1370,6 +1388,7 @@ export class EvolutionManager {
    * emits NO tombstone; peers get a `cancelled` put instead, which a restore can
    * undo. A row marked cancelled in place would not do: the queue cap prunes
    * terminal rows first, so at saturation it would be gone in the same save.
+   * A long list goes in batches, one a minute, so that no run holds the server.
    */
   runActionAutoExpirySweep(): { scanned: number; eligible: number; expired: number; dryRun: boolean } {
     const cfg = this.config.autoExpiry;
@@ -1378,6 +1397,7 @@ export class EvolutionManager {
     const maxAgeDays = Math.max(1, cfg?.maxAgeDays ?? 21);
     const cutoff = Date.now() - maxAgeDays * 86_400_000;
     const eligibleIds = new Set<string>();
+    const batchIds = new Set<string>();
     const items: AutoExpiryLedgerItem[] = [];
     for (const action of state.actions) {
       if (action.status !== 'pending') continue;
@@ -1395,6 +1415,8 @@ export class EvolutionManager {
       const created = Date.parse(action.createdAt);
       if (!Number.isFinite(created) || created >= cutoff) continue;
       eligibleIds.add(action.id);
+      if (!dryRun && eligibleIds.size > AUTO_EXPIRY_BATCH) continue; // counted, archived by a later batch
+      batchIds.add(action.id);
       const optOut = action.followThroughOptOutReason?.trim();
       items.push({
         id: action.id,
@@ -1407,12 +1429,13 @@ export class EvolutionManager {
     }
     let expired = 0;
     if (!dryRun && eligibleIds.size > 0) {
-      const archivedActions = state.actions.filter((action) => eligibleIds.has(action.id));
+      const archivedActions = state.actions.filter((action) => batchIds.has(action.id));
       if (this.archiveActions(archivedActions, items)) {
-        state.actions = state.actions.filter((action) => !eligibleIds.has(action.id));
+        state.actions = state.actions.filter((action) => !batchIds.has(action.id));
         this.saveActions(state); // ONE durable write; removed here, so no tombstone.
         this.emitArchivedActions(archivedActions);
-        expired = eligibleIds.size;
+        expired = batchIds.size;
+        if (cfg?.enabled && eligibleIds.size > expired) this.planAutoExpirySweep(AUTO_EXPIRY_NEXT_BATCH_MS);
       } else {
         for (const item of items) item.applied = false;
       }
