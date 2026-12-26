@@ -178,6 +178,32 @@ describe('ordinary chat with a verified agent', () => {
     expect(author([from('m1', 'bob')], 'm1', true)).toBeNull();
   });
 
+  it('counts older messages under the sender\'s name as its own only when the newest one is proven', () => {
+    const entry = (messageId: string, peerFingerprint: string, author?: ThreadLogEntry['author']) =>
+      ({ messageId, direction: 'inbound', peerFingerprint, author }) as ThreadLogEntry;
+    const author = (entries: ThreadLogEntry[]) => authorOfLatestInbound({ entries, hasMore: false }, 'm2');
+    expect(author([entry('m1', 'bob'), entry('m2', FP, { agentFingerprint: FP, name: 'bob' })])).toBe(FP);
+    expect(author([entry('m1', 'eve'), entry('m2', FP, { agentFingerprint: FP, name: 'bob' })])).toBeNull();
+    expect(author([entry('m1', FP2), entry('m2', FP, { agentFingerprint: FP, name: 'bob' })])).toBeNull();
+    expect(author([entry('m1', FP, { agentFingerprint: FP, name: 'bob' }), entry('m2', 'bob', { name: 'bob' })])).toBeNull();
+    expect(author([entry('m1', 'bob'), entry('m2', FP, { name: 'bob' })])).toBeNull();
+  });
+
+  it('never counts an older row that has its own author or a label, even when its address equals the newest name', () => {
+    const entry = (messageId: string, peerFingerprint: string, author?: ThreadLogEntry['author']) =>
+      ({ messageId, direction: 'inbound', peerFingerprint, author }) as ThreadLogEntry;
+    const after = (older: ThreadLogEntry, name: string) =>
+      authorOfLatestInbound({ entries: [older, entry('m2', FP, { agentFingerprint: FP, name })], hasMore: false }, 'm2');
+    // The form these rows had: the name stands in both places.
+    expect(after(entry('m1', 'bob', { agentFingerprint: 'bob' }), 'bob')).toBe(FP);
+    // Another agent proved itself, and the newest sender states that agent's key as its name.
+    expect(after(entry('m1', FP2, { agentFingerprint: FP2 }), FP2)).toBeNull();
+    expect(after(entry('m1', FP2, { agentFingerprint: FP2, name: 'eve' }), FP2)).toBeNull();
+    expect(after(entry('m1', 'bob', { agentFingerprint: FP2 }), 'bob')).toBeNull();
+    // A newer row without proof carries a label, so it is not an old one.
+    expect(after(entry('m1', 'bob', { name: 'bob' }), 'bob')).toBeNull();
+  });
+
   it('does not treat a different tool as a send', () => {
     expect(ordinaryPairedSend('threadline_pair', message, deps)).toBe('governed');
   });

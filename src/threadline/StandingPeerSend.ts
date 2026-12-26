@@ -310,7 +310,13 @@ export function authorOfLatestInbound(page: { entries: readonly ThreadLogEntry[]
   const last = page.entries.at(-1);
   if (page.hasMore || last?.direction !== 'inbound' || last.messageId !== messageId) return null;
   // Received entries only: our own may name a neighbour by its key where its messages carry its name.
-  const sameAuthor = page.entries.every(e => e.direction === 'outbound' || e.peerFingerprint === last.peerFingerprint);
+  // Rows from before the signature was recorded hold the bare name and no label. Only those may count as the proven
+  // sender's own. A key, a newer row with a label or another author never does.
+  const proven = !!last.peerFingerprint && last.author?.agentFingerprint === last.peerFingerprint;
+  const oldNameRow = (e: ThreadLogEntry) => !e.author?.name && !/^[0-9a-f]{32,}$/i.test(e.peerFingerprint ?? '')
+    && (e.author?.agentFingerprint ?? e.peerFingerprint) === e.peerFingerprint;
+  const sameAuthor = page.entries.every(e => e.direction === 'outbound' || e.peerFingerprint === last.peerFingerprint
+    || (proven && !!last.author.name && e.peerFingerprint === last.author.name && oldNameRow(e)));
   return sameAuthor ? last.peerFingerprint ?? null : null;
 }
 

@@ -8,7 +8,7 @@ import type { ThreadLogEntry } from './ThreadLog.js';
 import type { ThreadlineRouter } from './ThreadlineRouter.js';
 import { contentDigest } from './threadDigest.js';
 
-// canonical-migration-consumer: threadline-inbound-canonical-store@7
+// canonical-migration-consumer: threadline-inbound-canonical-store@8
 
 interface RecoverableInbound {
   id: string;
@@ -50,7 +50,7 @@ export function createThreadlineReapRecovery(deps: {
         const from = entry.peerFingerprint ?? entry.author.agentFingerprint;
         if (!from) return null;
         return { kind: 'resolved', inbound: {
-          id: entry.messageId, threadId: entry.threadId, from, senderName: from,
+          id: entry.messageId, threadId: entry.threadId, from, senderName: entry.author.name ?? from,
           trustLevel: 'untrusted', text: entry.textRef.text, timestamp: entry.createdAt,
         } };
       }
@@ -73,7 +73,7 @@ export function createThreadlineReapRecovery(deps: {
     const from = candidate.entry.peerFingerprint ?? candidate.entry.author.agentFingerprint;
     if (!from) return null;
     return {
-      id: message.id, threadId: message.threadId, from, senderName: from,
+      id: message.id, threadId: message.threadId, from, senderName: candidate.entry.author.name ?? from,
       trustLevel: 'untrusted', text: message.body, timestamp: message.createdAt,
     };
   };

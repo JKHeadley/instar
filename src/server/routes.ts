@@ -49937,6 +49937,28 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
 
       dropRelayedSenderMarker(envelope); // rung 6: a marker planted by another agent is never shown
+      // LOCAL co-located delivery carries the sender as a NAME in
+      // `from.agent` (the relay path carries a fingerprint). Resolve that
+      // name → the peer's canonical fingerprint via the SAME derivation the
+      // thread owner was recorded with, and pass it as a narrow hint so the
+      // anti-hijack guard compares fingerprint-to-fingerprint instead of
+      // isolating a legitimate reply. Unresolvable → undefined → name-based
+      // fallback (fail-safe). See threadline-local-delivery-fingerprint-attribution.
+      const inboundSender = {
+        inboundSenderFingerprint: resolvePeerFingerprintByName(ctx.config.stateDir, envelope.message?.from?.agent) ?? undefined,
+        // Memory privacy: only a signature-proven sender may open a place; never the
+        // name-derived fingerprint (memory-privacy-agent-places §1).
+        ...(provenSenderFp ? { memoryPeerFingerprint: provenSenderFp } : {}),
+        // Thread continuity: only what this message's own signature proved, never a name lookup.
+        ...(signedSenderFp ? { localSignerFingerprint: signedSenderFp } : {}),
+      };
+      // One thread for everything below: inbox, acknowledgement, record, waiting replies,
+      // the reply check and delivery. (Test doubles of the router may lack the method.)
+      const presentedThreadId = envelope.message.threadId;
+      if (presentedThreadId) {
+        envelope.message.threadId = await ctx.threadlineRouter?.threadForLocalInbound?.(envelope.message, inboundSender) ?? presentedThreadId;
+      }
+      const moved = envelope.message.threadId !== presentedThreadId;
       const accepted = await ctx.messageRouter.relay(envelope, 'agent');
       if (accepted) {
         // MessageRouter has now admitted the envelope to its inbox. Keep the
@@ -49969,30 +49991,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // through the single funnel (Structure > Willpower — the wiring-integrity
         // test asserts every message-persisting route goes through it). createdAt is
         // hashed AS RECEIVED, so the digest matches the sender's on the co-located
-        // path. The peer fingerprint is the thread owner (NOT the asserted name).
+        // path. The author is the key this message's own signature proved, else only the
+        // name it states; never the thread's stored owner.
         if (ctx.threadMessageRecorder && envelope.message?.threadId && envelope.message?.id) {
           const rtmBody = typeof envelope.message?.body === 'string'
             ? envelope.message.body
             : String((envelope.message?.body as Record<string, unknown> | undefined)?.content ?? (envelope.message?.body as Record<string, unknown> | undefined)?.text ?? '');
-          const ownerFp = ctx.threadResumeMap?.get(envelope.message.threadId)?.remoteAgent;
           recordThreadMessage(ctx.threadMessageRecorder, {
             threadId: envelope.message.threadId,
             messageId: envelope.message.id,
             direction: 'inbound',
             body: rtmBody,
             createdAt: typeof envelope.message?.createdAt === 'string' ? envelope.message.createdAt : new Date().toISOString(),
-            peerFingerprint: ownerFp || (senderAgent ?? undefined),
-            author: { agentFingerprint: ownerFp || (senderAgent ?? undefined) },
+            peerFingerprint: signedSenderFp ?? senderAgent ?? undefined,
+            author: { ...(signedSenderFp ? { agentFingerprint: signedSenderFp } : {}), ...(senderAgent ? { name: senderAgent } : {}) },
             subject: typeof envelope.message?.subject === 'string' ? envelope.message.subject : undefined,
           });
-          // Honor a piggybacked peer threadSync on the co-located path (D-D). The
-          // verified participant key is the thread OWNER fingerprint (captured by
-          // captureOrigin), never the asserted sender name. Advisory-only.
-          if (ownerFp && (envelope as { threadSync?: unknown }).threadSync && ctx.threadLog && ctx.conversationStore) {
+          // Honor a piggybacked peer threadSync on the co-located path (D-D), for a
+          // proven sender on its own thread. Advisory-only.
+          if (signedSenderFp && !moved && (envelope as { threadSync?: unknown }).threadSync && ctx.threadLog && ctx.conversationStore) {
             void honorPeerThreadSync(
               { threadLog: ctx.threadLog, conversationStore: ctx.conversationStore, attention: ctx.telegram ?? null },
               envelope.message.threadId,
-              ownerFp,
+              signedSenderFp,
               (envelope as { threadSync: import('../threadline/threadDigest.js').ThreadSync }).threadSync,
             ).catch(() => { /* advisory only */ });
           }
@@ -50166,27 +50187,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // handleInboundMessage is NOT dropped: it runs to completion in the
           // background; its outcome is logged (never surfaced to the closed
           // response), and a failure can't 500 a request that already returned.
-          // LOCAL co-located delivery carries the sender as a NAME in
-          // `from.agent` (the relay path carries a fingerprint). Resolve that
-          // name → the peer's canonical fingerprint via the SAME derivation the
-          // thread owner was recorded with, and pass it as a narrow hint so the
-          // anti-hijack guard compares fingerprint-to-fingerprint instead of
-          // isolating a legitimate reply. Unresolvable → undefined → name-based
-          // fallback (fail-safe). See threadline-local-delivery-fingerprint-attribution.
-          const inboundSenderFingerprint =
-            resolvePeerFingerprintByName(ctx.config.stateDir, envelope.message?.from?.agent) ?? undefined;
           const chainTicket = ledgerTicket;
           ledgerChainStarted = true;
           void ctx.threadlineRouter
             .handleInboundMessage(envelope, undefined, {
-              inboundSenderFingerprint,
+              ...inboundSender,
               resentNotice: ledgerNotice,
               ...(localTrustLevel ? { localTrustLevel } : {}),
-              // Memory privacy: only a signature-proven sender may open a place; never the
-              // name-derived fingerprint (memory-privacy-agent-places §1).
-              ...(provenSenderFp ? { memoryPeerFingerprint: provenSenderFp } : {}),
-              // Thread continuity: only what this message's own signature proved, never a name lookup.
-              ...(signedSenderFp ? { localSignerFingerprint: signedSenderFp } : {}),
             })
             .then((threadlineResult) => {
               chainTicket?.recordRouterResult(threadlineResult);

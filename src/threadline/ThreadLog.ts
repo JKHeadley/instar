@@ -32,7 +32,7 @@
  * Machine-local BY DESIGN under the single-holder model; the per-entry `author`
  * field is the Phase-3 cross-machine-merge seam (recorded, not yet trusted).
  *
- * canonical-migration-producer: threadline-inbound-canonical-store@7
+ * canonical-migration-producer: threadline-inbound-canonical-store@8
  */
 
 import fs from 'node:fs';
@@ -54,6 +54,8 @@ export interface ThreadLogAuthor {
   agentFingerprint?: string;
   sessionName?: string;
   machineId?: string;
+  /** The name a local sender states about itself: a label, never proof (outside the hash). */
+  name?: string;
 }
 
 export type ThreadTextRef =
