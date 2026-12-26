@@ -28,6 +28,7 @@ single-run-completable: true
 frontloaded-decisions: 6
 cheap-to-change-tags: 0
 contested-then-cleared: 0
+related-work-review-sha256: 644a685b2ca753c016657514fa4daa4dccd2a1b54ad9f9ba0a59a61541bfb4e5
 ---
 
 # Correction → Standards/Process CLASS-Review → Fix Loop, and Verify-Before-Done Completion Discipline
@@ -42,6 +43,14 @@ contested-then-cleared: 0
 *(This spec was reshaped by an 8-source spec-converge round 1 — six internal reviewers, a
 cross-model codex/gpt-5.5 pass, and the Standards-Conformance Gate. The `## Original vs
 Converged` section of the convergence report records what changed and why.)*
+
+> **Change of 2026-12-26: a named reader decides (§3.4).** The first version let the model's own
+> answer close a review ("covered" or "not applicable" on both questions), and turned the rest into
+> an Initiative for the owner, an Evolution Action or an Attention item. Nobody read the first kind
+> and the second kind piled up. Those three outputs, the aging step and the open-artifact ceiling
+> are removed, and so is the daily search for corrections without a review. Where a later section still
+> names one of them (§3.1, §3.6, §3.8, §6, §7, §9, §10, §13, FD-A and the list of decision points),
+> §3.4 is what holds.
 
 ---
 
@@ -187,12 +196,11 @@ review surfaced:
    must still be class-reviewed, or the exact orphaning bug returns cross-machine. Record-time
    firing runs on whichever machine took the message.
 
-A **backstop sweep** (daily; see §Frontloaded FD-A) covers records that missed the synchronous
-fire (a crash between record and review) and the existing 24-record backlog. The sweep queries
-**corrections that have no `ClassReview` row for their `dedupeKey`** (a left-anti-join against the
-ClassReview store) — NOT `status:'open'` — so it never contends with the recurrence path's pool.
-It runs on **every** machine over its own ledger, writing to the **unified** ClassReview store
-(§3.9), idempotent per `dedupeKey`.
+The first version also had a daily **backstop sweep** that opened a review for every correction
+without one. It is removed (2026-12-26): it would have opened all the old ones at once. What it
+cost: if the server ends between the record and the review, that correction stays in its ledger
+without a review until it comes back. The daily job now asks the model again where it gave no
+answer, and hands the open reviews over (§3.4).
 
 **Origin segregation** (adversarial A10): each correction carries `correctionOrigin` —
 `operator-attributed` (the record came from an authenticated operator correction) vs `agent-self`
@@ -248,17 +256,16 @@ The deterministic contract that keeps "judge by meaning" honest and testable (co
 - **Independent verdicts.** The two verdicts are NOT forced to pair (adversarial A14) — one may be
   `not-applicable` while the other is `process-gap`. The prompt must not prime over-pairing.
 - **`not-applicable` is a first-class exit** (adversarial A3): a garbage/low-value correction
-  resolves to `not-applicable` on both arms → a logged terminal ClassReview with **zero**
-  Initiative/Action. The garbage-correction acceptance demo (§9) asserts exactly this.
-- **`low` confidence never auto-proposes** — it routes to Attention for human disposition (an
-  unsure proposal is a question, not an assertion).
+  resolves to `not-applicable` on both arms. That is a proposal too: the review stays open until the
+  reader agrees (§3.4).
+- **`low` confidence** is stored with the proposal; the reader sees it when reading the review.
 - **Golden corpus** — a checked-in fixture set of correction→(expected verdict-pair) cases (incl.
   the drive's two founding corrections + a garbage case) is the prompt regression bar; a prompt
   edit regressing it fails CI (mirrors `gate-prompts-judge-by-meaning`).
 - **`isPolicyRelaxation`** is judged **by meaning in the same structured call** — NOT by the
   legacy `matchesPolicyRelaxation` regex (which review flagged as the spec's own forbidden
-  anti-pattern, and which is trivially evaded). A `true` verdict routes the delta to Attention for
-  human disposition, never auto-records.
+  anti-pattern, and which is trivially evaded). A `true` verdict marks the review; the reader can
+  only pass it on to the owner (§3.4).
 
 ### 3.3 The ClassReview record — the required artifact (Observation Needs Structure), independent of correction.status
 
@@ -271,18 +278,20 @@ gate resolves; the `semanticClassId` is the unit the downstream outcome dedupes.
 `effectiveOrigin` (derived, highest-authority observation), `fillState`
 (`pending→filled|dead-lettered` — the shell vs the LLM-authored verdicts, §3.1), `standardReview`,
 `processReview`, `confidence`, **`standardOutcome`** ⟂ **`processOutcome`**, each with lifecycle
-`proposed→ratified|shipped|rejected|deferred|expired-unreviewed|no-action` — **split by outcome
+`proposed→ratified|shipped|rejected|expired-unreviewed|no-action`, or *revisit later*
+(the stored names are `OutcomeLifecycle` in `src/monitoring/ClassReviewStore.ts`) — **split by outcome
 dimension** so a correction that needs both a standard proposal and a process action can terminalize
 each independently (codex X2 / adversarial A8). The **`no-action` terminal** (adversarial NEW-3) is
 set **immediately** when that arm's verdict is `covered` or `not-applicable` — there is nothing to
-propose, so the arm is born terminal (a `not-applicable` review is therefore fully terminal at
-fill-time with ZERO Initiative/Action, which is what §9's garbage-correction demo asserts). A
-top-level `reviewLifecycle` (`open→parked|resolved|superseded|reopened`): `resolved` iff BOTH arms
-reached a TRUE-terminal outcome (`ratified`/`shipped`/`rejected`/`no-action`); `parked` if any arm
-is `expired-unreviewed` (aged, unactioned) OR `deferred` (operator revisit-later) — both are
+propose. A
+top-level `reviewLifecycle` (`open→parked|resolved|superseded|reopened`): `resolved` when the named
+reader answered both questions, or when the owner's decisions left BOTH arms with a TRUE-terminal
+outcome (`ratified`/`shipped`/`rejected`/`no-action`); never by the model's answer alone. `parked` if
+the reader passed a relaxation on, or any arm is *revisit later* (the operator's choice) or, on older
+records, `expired-unreviewed` — these are
 still-OPEN loops that keep counting in backlog-health and can `reopen`/resolve, NOT durable closes
 (§3.6). Plus
-`initiativeId?`, `actionId?`, `attemptCount` (machine-local — NOT replicated, §10), `deadLetteredAt?`,
+`readerDecision?` (§3.4), `initiativeId?` and `actionId?` (older records only), `attemptCount` (machine-local — NOT replicated, §10), `deadLetteredAt?`,
 timestamps, `version`. **All LLM-authored text
 fields (`proposedDelta`, `standardRef`, `rationale`) are `scrubSecrets`-passed before persist**
 (§6-S7) and served via a `toApiView` that strips nothing else raw. The row lives **entirely
@@ -292,35 +301,36 @@ separately** from the correction ledger's `status`.
 skipped, what artifact would fail to exist?" → this row.** The instance-fix gate (§3.5) makes its
 absence *for the referenced class* block, so a skipped review is caught.
 
-### 3.4 Authority-bounding (by construction — copy the driver's guard; nothing more)
+### 3.4 Who decides: the model proposes, a named reader answers, the owner keeps the owner's part
 
-`CorrectionClassReview` is given the **same injected-capabilities envelope** as
-`CorrectionLoopDriver`, and nothing more:
+- **The model only proposes.** Filling a review never changes `reviewLifecycle`. The engine creates no
+  Initiative, no Evolution Action, no Attention item and no message to the owner, and writes no
+  standard, memory or preference.
+- **The reader is a session named in the settings** (`monitoring.correctionClassReview.readerSession`,
+  read live; no name in the code). None named: nothing is handed over and every decision is refused.
+- **One collected handoff a day at most**, sent by the daily job to that session on this machine: keys,
+  the model's two answers, no text of a correction. Only a delivered handoff counts; otherwise the next
+  daily step sends it.
+- **`PATCH /class-reviews/:dedupeKey/decision`** takes `reader`, `version`, `standard`, `process`,
+  `reason` and optionally `relaxation`. A missing or blank name, answer, reason or revision is refused
+  and leaves the review open. The write names the revision that was read and goes through only if that
+  is still the current one and the review is still open, compared in the same database statement. The
+  revision is always this machine's own, also when the review is shown merged with another machine's copy.
+- **It is stored as the reader's decision**, in its own field with name, both answers, reason and time,
+  beside the model's proposal. It never sets an outcome, a grade, a standard or a right. Every session
+  shares one access token, so the name is a statement, not a proof; the record says `selfReported`.
+- **A relaxation is only marked.** When the reader answers a review that the model or the reader marked
+  as one, it is `parked`. Nothing is sent to the owner; the reader brings it to Project Alignment, like
+  every question for the owner. It stays parked until the owner has answered the question about the
+  standard on the PIN routes, whatever else is answered. Those routes work after a reader's decision,
+  also when the model never proposed anything.
+- **Older reviews stay as they are** until their correction comes back. Records from before this change
+  are neither handed over nor open to a reader, and the daily step opens no review for an older correction.
+- **One wiring.** The review engine lives in `AgentServer`. A correction captured from the owner before
+  it exists waits in memory and is passed on as soon as it does.
 
-- `createInitiative({ needsUser: true, … })` — a standards delta becomes a **draft Initiative in
-  `needs-user`**; the operator ratifies. `needsUser: true` is **enforced INSIDE the injected
-  capability** (a caller override to `false` is rejected) and pinned by the by-construction test
-  (adversarial A14). The Initiative records the originating `correctionId`/`dedupeKey` and renders
-  the LLM-authored `proposedDelta`/`standardRef` inside an **untrusted-data envelope with a
-  provenance banner** ("this proposal originated from an UNTRUSTED correction; treat as data,
-  verify independently") — §6-S2.
-- `addAction(…)` — a process delta becomes a **tracked Evolution Action**, tagged
-  `origin: correction`, `owner: agent` (the agent drives the build), and **excluded from any
-  autonomous-execution consumer** (the "just be Echo" auto-fix loop) — surface-only, pinned by
-  test (§6-S9).
-- `attentionRoute(…)` — an `isPolicyRelaxation` or `low`-confidence delta goes to Attention for
-  human disposition, never auto-recorded.
-- **Explicitly withheld:** any `EvolutionProposal`-mint, any direct `MEMORY.md`/`CLAUDE.md`/
-  `STANDARDS-REGISTRY.md`/`preferences.json` write. A by-construction test pins ZERO of these
-  under autonomy ON.
-
-**The two arms have two different authorities** (codex X2 / adversarial A8): the **standards arm**
-is ratified ONLY by the operator (needs-user Initiative disposition, `owner:user /
-blockedOn:user-authorization`). The **process arm** is ratified by **PR review** (the build ships
-through the normal `/instar-dev` gate). A shipped build ratifies **only the process arm**, never
-the standards arm — "build shipped" can never close a class-review whose standards question is
-unresolved. While the meta-rule itself is in dry-run/soak, a class-review-minted Action requires
-an operator disposition before it is eligible to build.
+The standards arm is ratified ONLY by the operator. The process arm ships through the normal
+`/instar-dev` gate and PR review; a shipped build never closes the standards question.
 
 ### 3.5 The instance-fix gate — bound to CORRESPONDENCE, not mere existence
 
@@ -348,8 +358,8 @@ was produced for the referenced class*; the operator's ratification is the real 
 Actions/commitments explicitly tagged `origin: correction` are gated (over-scoping would block
 unrelated work — Q-D). Cross-machine: the gate reads the **unified** ClassReview (§10); when a
 peer is dark it **fails toward allow-with-audit** (a hard block on a peer-held artifact would
-strand real work — reachability-wins). Ships dry-run first (logs would-refuse); the enforce flip
-is the operator's (§Frontloaded).
+strand real work — reachability-wins). It only logs would-refuse unless its own setting
+`refuseUnreviewedFixes` is on; switching the reviews on does not switch the refusal on.
 
 **Honest guarantee — "a class-review was ATTEMPTED before the fix," not "reviewed"**
 (codex-r4): record-time firing (§3.1) guarantees a review *attempt* precedes any later fix; the
@@ -361,50 +371,38 @@ dead-letter it. That honest scoping matters for the two fail-open branches below
 *filled* — BUT a **`dead-lettered`** ClassReview (verdicts a provider outage prevented from ever
 filling, §3.7) **fails toward allow-with-audit**, exactly like the dark-peer branch. A transient
 off-Claude outage must never strand a legitimate `origin: correction` fix. To stop a dead-lettered
-allow from becoming a **permanent bypass** (codex-r4), every dead-lettered ClassReview opens **one
-visible follow-up item** (owner:agent — retry the review when the provider recovers), so the loop
-is tracked, never silently dropped. The only state that hard-blocks in enforce mode is a
-genuinely-absent review (no shell at all) — which record-time firing makes near-impossible and the
-daily backstop closes. **Table:** shell `filled` → gate satisfied; shell `pending` (verdicts still
-filling) → enforce-blocks / dry-run-allows; `dead-lettered` → allow-with-audit + a tracked retry
-follow-up; no row at all → block (enforce) with the loud "no class-review for this class" reason.
+allow from becoming a **permanent bypass** (codex-r4), a dead-lettered ClassReview stays open and
+goes to the named reader like every other one (§3.4), so it is never silently dropped. The only state that hard-blocks in enforce mode is a
+genuinely-absent review (no shell at all) — which record-time firing makes near-impossible.
+**Table:** shell `filled`, or a reader's decision → gate satisfied; shell `pending` (verdicts still
+filling) → enforce-blocks / dry-run-allows; `dead-lettered` → allow-with-audit; no row at all → block (enforce) with the loud "no class-review for this class" reason.
 
 ### 3.6 Deliberate terminal state, aging, reopen, supersede (Close the Loop — both directions)
 
-- **`resolved` (true terminal) requires a real outcome on each arm** (§3.3): `ratified`/`shipped`
-  (the correction improved the system), `no-action` (a `covered`/`not-applicable` arm — nothing was
-  warranted), or an **explicit operator `rejected`** (a logged decision that no standard/process
+- **`resolved` (true terminal) requires a named reader's two answers (§3.4), or a real outcome on each arm** (§3.3): `ratified`/`shipped`
+  (the correction improved the system), `no-action` (a `covered`/`not-applicable` arm, once a reader or
+  the owner decided the review), or an **explicit operator `rejected`** (a logged decision that no standard/process
   change is warranted — a durable decision, loop genuinely closed). Only these close the loop.
-- **`deferred` is NOT a terminal close — it is parked-open WITH a tracked follow-through**
+- ***Revisit later* is NOT a terminal close — it is parked-open WITH a tracked follow-through**
   (conformance-gate round 4, *No Deferrals*): an operator "defer / revisit later" disposition does
-  NOT close the correction loop, because a deferral without tracked follow-through is exactly the
-  *No Deferrals* violation. A `deferred` outcome opens a **tracked revisit commitment** (owner:agent
+  NOT close the correction loop, because parked work without tracked follow-through is exactly the
+  *No Deferrals* violation. A *revisit later* outcome opens a **tracked revisit commitment** (owner:agent
   drives the re-surfacing) and the loop stays OPEN in backlog-health until it later reaches
-  `ratified`/`shipped`/`rejected`/`no-action`. `deferred` (revisit later) and `rejected` (decided
+  `ratified`/`shipped`/`rejected`/`no-action`. *Revisit later* and `rejected` (decided
   against) are thus distinct: only the latter is a terminal close.
-- **`expired-unreviewed` is a PARKED-OPEN state, NOT a durable close** (adversarial A9 / codex-r2 /
-  conformance-gate round 4 — resolving the *Never-Waste Feedback* / *No Deferrals* tension): when a
-  `proposed` outcome sits unactioned past a window (default: mirror the commitment-overdue cadence,
-  D13) it moves to `expired-unreviewed` with **one coalesced** operator heads-up (P17) — this stops
-  the *pipeline* from re-spawning LLM work every tick and stops the nagging, but it is **explicitly
-  NOT a resolution**: the correction's loop stays **OPEN** in `/metrics/features` backlog-health,
-  keeps re-surfacing on a slow cadence (Close the Loop), and can `reopen` at any time. A correction
-  can therefore NEVER reach a "durable but non-improving end" by inaction — it either improves, gets
-  an explicit operator decision, or stays visibly parked-open until one of those. `expired-unreviewed`
-  (operator never looked) is thus a DISTINCT, non-terminal state from an explicit human `deferred`
-  (operator looked and chose not-to).
-- **Process arm → `shipped` transition** (adversarial NEW-6 — the Close-the-Loop wiring): a
-  `processOutcome` reaches `shipped` when its minted Evolution Action completes (or a merged PR that
-  references the `classReviewRef` closes it). While that linked Action is `in_progress`, the aging
-  timer is **suspended** — so a process delta whose build genuinely shipped is never mis-aged to
-  `expired-unreviewed`. (Without this the A8 split-outcome fix couldn't actually close its process
-  half.)
-- **Reopen** (adversarial A12): a `rejected`/`deferred` ClassReview may `reopen` on a recurrence
+- **No aging step.** An unanswered review stays open and is counted in every daily handoff, which lists
+  the oldest twenty, until the reader decides. `expired-unreviewed` is only read on older records, where it counts as parked-open.
+- **Process arm → `shipped`** when an Evolution Action that names the review completes. That is the
+  agent's own word: it never closes a review that still waits for its reader or for the owner.
+- **A correction that comes back** opens a review again that was closed without the owner. The ledger
+  keeps one id per correction, so a repeat is the same id with a later time. The reader's earlier
+  answers stay readable until the new ones replace them.
+- **Reopen** (adversarial A12): a ClassReview that was `rejected` or left for *revisit later* may `reopen` on a recurrence
   spike on the same `dedupeKey` or explicit operator reopen — the dedupeKey idempotency does not
   permanently silence a once-rejected class.
 - **Supersede** (security S8): `superseded` is an **explicit, audited** transition — set by the
   operator OR by a deterministic same-`dedupeKey` rule — **never LLM-decided**; a superseded review
-  stays visible with a link to its supersessor (an injected follow-up can't bury a pending review).
+  stays visible with a link to its supersessor (an injected later record can't bury a pending review).
 - **Rows are terminal-RETAINED, never evicted** (integration N2): a ClassReview row is the audit
   trail AND the artifact the instance-fix gate reads from live state, so rows are **never deleted or
   aged-out** — which means no tombstone kind is needed for the replicated store (the gate always
@@ -416,16 +414,10 @@ follow-up; no row at all → block (enforce) with the loud "no class-review for 
 - **Per-tick ceiling** `maxReviewsPerTick` (overflow re-picks next sweep; mirrors `maxRoutesPerTick`).
 - **Backoff + breaker + dead-letter** (lessons-aware LML4): a per-`dedupeKey` `attemptCount` with
   exponential backoff; after N failed reviews (provider persistently down, or output that never
-  parses for that record) the record is **dead-lettered** and surfaced ONCE (Self-Heal-Before-Notify;
-  §6). Not retried-every-tick-forever.
-- **Standing cap on OPEN class-review-originated artifacts** (adversarial A4): a ceiling on the
-  number of open class-review Initiatives/Actions; at the ceiling, new proposals coalesce onto
-  existing ones (§3.8) or hold. Backlog depth is surfaced in `/metrics/features` and alerts once at
-  a threshold.
-- **Self-action controller** (Capacity Safety): the class-review's Initiative/Action minting is a
-  self-triggered cost-bearing action → registered in `SELF_ACTION_CONTROLLERS` with a
-  `self-action-convergence.test` proving the open-artifact count settles under sustained pressure
-  (corrections arriving faster than reviews close).
+  parses for that record) the record is **dead-lettered** and goes into the handoff without a proposal.
+  Not retried-every-tick-forever.
+- **Self-action controller** (Capacity Safety): the one self-triggered send is the daily handoff,
+  registered in `SELF_ACTION_CONTROLLERS`: at most one per 20 hours, stored, however many reviews wait.
 - **Supervision** (P7 / LM12): the sweep job declares `supervision: tier1`. The **LLM class-review
   call itself is the supervising intelligence** (a reasoning step over the correction, not a
   deterministic script); the enum/schema validation of its structured output (§3.2) is the
@@ -466,8 +458,7 @@ scalability P5 / integration M4):
   safer than a wrongly-merged class.
 - Proposals additionally dedup on `standardRef`: two open proposals targeting the same standard
   collapse to one.
-- The backlog drain therefore emits **one aggregated operator-facing item carrying the count + the
-  list** (P17 / `notification-flood-burst-invariant.test`), never one Initiative per correction.
+- The open reviews go out as **one collected handoff** to the reader (§3.4), never one message per review.
 
 ### 3.9 (Multi-machine specifics are consolidated in §10.)
 
@@ -573,10 +564,10 @@ Pipeline (scalability P1/P2):
   but a **known actionKind with no matching evidence** is *flagged* — the decoy case is the latter,
   because `pushed` is a known action and there is no `git push` of the named branch. `echo done`
   being present is irrelevant; it is not a push.
-- **Authoritative signals beat tool traces where they exist** (codex-r3 C3-3, tracked follow-up): for
+- **Authoritative signals beat tool traces where they exist** (codex-r3 C3-3): for
   known actionKinds the deterministic extractor already reads the authoritative local signal (the
   actual `git push` result, the actual exit status). A fuller **authoritative-verifier registry**
-  (CI/deploy APIs, queue/message ids, supervisor state) is a tracked v2 enhancement for the
+  (CI/deploy APIs, queue/message ids, supervisor state) is not part of this design; it would belong to the
   out-of-scope block phase (§4.4/FD-C) — not v1, which is observe-only over the tool trace.
 
 ### 4.4 It does not block (v1); graduation measures BOTH error directions
@@ -601,7 +592,7 @@ fed by the measured rates — Q-C).
 `TurnEvidence` reads the Claude-Code session transcript, so the completion detector is
 **Claude-Code-scoped**; on other frameworks it is a **declared, unit-tested no-op**
 (`TurnEvidence.unavailable` → detector no-ops), never a silent assumption (conformance-gate G1). A
-codex/gemini transcript-trace equivalent is a tracked follow-up (FD-E). The class-review
+codex/gemini transcript-trace equivalent is not part of this design (FD-E). The class-review
 (Mechanism 1) is framework-agnostic — it runs on `scrubbedSummary`, no transcript.
 
 ---
@@ -831,7 +822,7 @@ The `machine-local` surfaces carry the taxonomy marker so `scripts/lint-machine-
 - **CLAUDE.md awareness** (M6): add the section to `generateClaudeMd()` (new agents) AND an
   idempotent, content-sniff-guarded `migrateClaudeMd()` block (existing agents — Migration Parity
   item 3).
-- **Dashboard** (m11): the ClassReview lifecycle (`proposed→ratified/rejected/deferred`) and the
+- **Dashboard** (m11): the ClassReview lifecycle (`proposed→ratified/rejected`, or *revisit later*) and the
   completion would-flag audit surface on the existing **Preferences dashboard tab** (already the
   corrections read surface), not curl-only (Agent Awareness).
 - **Rollback** (m9): rollback is a **config flag flip** (`enabled:false` / `dryRun:true`), NOT hook
@@ -863,8 +854,8 @@ The `machine-local` surfaces carry the taxonomy marker so `scripts/lint-machine-
   observe-only and never blocks. The would-block graduation is its own future spec + operator
   decision, fed by the measured false-positive AND false-negative rates from `/metrics/features` +
   the audit, and gated on the `this-turn-scope` carve-out (§4.3). *v1 ships behind observe-only, so
-  v1 is cheap; the block phase (a user-visible interface change) is explicitly deferred, not left
-  open.*
+  v1 is cheap; the block phase (a user-visible interface change) is explicitly not part of this
+  design, not left open.*
 - **FD-D — Instance-fix gate scope = Actions/commitments tagged `origin: correction` only, tag
   auto-stamped (Q-D closed).** `origin: correction` + `classReviewRef` are auto-stamped at the point
   a fix Action is created from a correction record, not left to agent discretion (closes the
@@ -872,10 +863,118 @@ The `machine-local` surfaces carry the taxonomy marker so `scripts/lint-machine-
   internal-action-creation predicate behind dark/dry-run → cheap; frontloaded.*
 - **FD-E — Cross-framework `TurnEvidence` = declared + unit-tested no-op (Q-E closed).** v1 is
   Claude-Code-only; non-Claude turns yield `TurnEvidence.unavailable` and the detector no-ops,
-  asserted by test (§9). A codex/gemini transcript-trace equivalent is a tracked follow-up.
+  asserted by test (§9). A codex/gemini transcript-trace equivalent is not part of this design.
   *Additive, no external side-effect → cheap; frontloaded as declared+tested.*
 - **FD-F — `actionKind` = closed enum** (`sent|deployed|handed-off|committed|pushed|merged|
   restarted|fixed|other`), consistent with the spec's enum discipline (D11). *Cheap; frontloaded.*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T10:36:01Z",
+  "paths": [
+    "src/monitoring/ClassReviewStore.ts",
+    "src/monitoring/CorrectionClassReview.ts",
+    "src/monitoring/CorrectionInstanceFixGate.ts",
+    "src/server/AgentServer.ts"
+  ],
+  "keywords": [
+    "class review",
+    "correction",
+    "named reader"
+  ],
+  "semanticScope": "Who decides the review that every correction gets, and when that review may close.",
+  "mergedLookbackHours": 1440,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the development agent, searched for corrections and class reviews.",
+      "locator": "evidence:get-projects-20261226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project:jev",
+          "decision": "set-aside",
+          "reason": "Works on learning from corrections and on the small judge; this change adds no judge and changes no prompt."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "git grep for class review under docs/specs at the base commit; the passages of the specs listed here were looked at.",
+      "limit": "Other specs only mention the words; they were listed, not read in full.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "docs/specs/failure-callout-process.md",
+          "decision": "reuse",
+          "reason": "Its callouts keep their own way to a verdict; only the review of the correction behind them is decided by the reader."
+        },
+        {
+          "ref": "docs/specs/correction-class-review-graded-evidence.md",
+          "decision": "reuse",
+          "reason": "Its evidence rows are written as before; a reader's decision is never written as an owner's grade."
+        },
+        {
+          "ref": "docs/specs/cross-engine-completion-evidence.md",
+          "decision": "set-aside",
+          "reason": "Extends the completion check of the same parent spec, not the review."
+        },
+        {
+          "ref": "docs/specs/mobile-native-proposals-inside.md",
+          "decision": "set-aside",
+          "reason": "Only reads the review list; the fields it reads stay."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All open pull requests with their changed files, read with the command line tool.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "git log of the review files over sixty days, and a search for class review among finished pull requests.",
+      "limit": "The search returned its first thirty results; older ones were not looked at.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "PR 4037",
+          "decision": "reuse",
+          "reason": "Graded evidence of the class review; kept, with the reader's answer outside the grades."
+        },
+        {
+          "ref": "PR 2850",
+          "decision": "reuse",
+          "reason": "Investigates failure callouts through the same engine; that road is unchanged."
+        },
+        {
+          "ref": "PR 2782",
+          "decision": "reuse",
+          "reason": "One scan per list; the merged list still uses it."
+        },
+        {
+          "ref": "PR 2411",
+          "decision": "reuse",
+          "reason": "Keeps the capture and the review capacity apart; the startup road builds on it."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The same GET /projects read; no registered project names a reader for class reviews.",
+      "locator": "evidence:get-projects-20261226",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
 
 ## Decision points touched
 

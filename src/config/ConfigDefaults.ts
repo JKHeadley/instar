@@ -766,8 +766,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       dryRun: true,
       maxReviewsPerTick: 5,
       maxAttempts: 3,
-      maxOpenArtifacts: 50,
-      agingDays: 7,
     },
     completionClaimVerification: {
       dryRun: true,

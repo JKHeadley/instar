@@ -37,15 +37,16 @@ The same watcher runs on the infra-gap path with a longer window (14 days vs. 7)
 
 ## Class review before an instance fix
 
-Development agents can also run every correction through a durable standards-and-process review immediately at record time. `CorrectionClassReview` first asks whether an existing standard covers the class, needs an upgrade, or does not apply, and independently asks what development-process gap admitted it. `ClassReviewStore` persists the shell before intelligence work and retains the outcome so correction-derived work has an exact correspondence record. `CorrectionInstanceFixGate` checks that correspondence before a correction-derived Action or Commitment is admitted. Low-value corrections still receive an explicit `not-applicable` disposition; they do not linger as silent pending shells.
+Development agents can also run every correction through a durable standards-and-process review immediately at record time. `CorrectionClassReview` first asks whether an existing standard covers the class, needs an upgrade, or does not apply, and independently asks what development-process gap admitted it. `ClassReviewStore` persists the shell before intelligence work and retains the outcome so correction-derived work has an exact correspondence record. `CorrectionInstanceFixGate` checks that correspondence before a correction-derived Action or Commitment is admitted. The model only proposes, also when it finds nothing to do: a review stays open until the session named in `monitoring.correctionClassReview.readerSession` has answered both questions with a reason. A change that would relax a rule stays with the owner.
 
-`ClassReviewReplicatedStore` unifies scrubbed reviews by their machine-independent correction key. Filled state advances monotonically, observations merge additively, and remote lifecycle outcomes remain advisory because operator disposition is single-writer local authority. A daily `correction-class-review-backstop` job catches any record-time gaps and retries due reviews within a bounded batch.
+`ClassReviewReplicatedStore` unifies scrubbed reviews by their machine-independent correction key. Filled state advances monotonically, observations merge additively, and remote lifecycle outcomes remain advisory because operator disposition is single-writer local authority. A daily `correction-class-review-backstop` job retries due reviews within a bounded batch and hands the open ones to the named reader in one message.
 
 The authenticated review surfaces are:
 
 - `GET /class-reviews` — list scrubbed lifecycle records.
 - `GET /class-reviews/:dedupeKey` — inspect one exact correspondence record.
-- `POST /class-reviews/backfill` — run the bounded anti-join and aging pass.
+- `POST /class-reviews/backfill` — the daily step: retry unanswered reviews and hand the open ones over.
+- `PATCH /class-reviews/:dedupeKey/decision` — the named reader's two answers, against the revision it read.
 - `PATCH /class-reviews/:dedupeKey/outcome` — PIN-bound standard or process disposition.
 - `PATCH /class-reviews/:dedupeKey/lifecycle` — PIN-bound reopen or audited supersession.
 

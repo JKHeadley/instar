@@ -11,6 +11,9 @@ describe('correction-class-review-backstop script', () => {
     expect(r.requests[0]).toMatchObject({ method: 'POST', url: '/class-reviews/backfill', body: '{"limit":100}' });
     expect(r.requests[0].headers['x-instar-request']).toBe('1');
   });
+  it('says how many reviews went to the reader', async () => {
+    await expectFixture(SLUG, () => ({ body: { considered: 3, created: 0, retried: 1, handedOver: 3 } }), 'JOB_RESULT ok considered=3 created=0 retried=1 handedOver=3', 0);
+  });
   it('503 → skipped feature-dark', async () => {
     await expectFixture(SLUG, () => ({ status: 503, body: { error: 'correction-class-review disabled' } }), 'JOB_RESULT skipped feature-dark', 0);
   });

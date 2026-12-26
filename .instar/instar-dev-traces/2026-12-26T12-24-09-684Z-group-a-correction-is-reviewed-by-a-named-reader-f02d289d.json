@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-a-correction-is-reviewed-by-a-named-reader",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:24:09.684Z",
+  "artifactPath": "upgrades/side-effects/group-a-correction-is-reviewed-by-a-named-reader.md",
+  "artifactSha256": "0dcc8e23e541415697c26d485c482dd98f83a45f1e2b4bfb7e88ff34930c3891",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/monitoring/ClassReviewStore.ts",
+    "src/monitoring/CorrectionClassReview.ts",
+    "src/monitoring/CorrectionInstanceFixGate.ts",
+    "src/scaffold/templates/jobs/instar/correction-class-review-backstop.md",
+    "src/scaffold/templates/jobs/instar/scripts/correction-class-review-backstop.mjs",
+    "src/server/AgentServer.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/correction-class-review-verify-done-lifecycle.test.ts",
+    "tests/integration/corrections-routes.test.ts",
+    "tests/unit/correction-class-review-reader.test.ts",
+    "tests/unit/correction-class-review.test.ts",
+    "tests/unit/correction-learning-wiring-integrity.test.ts",
+    "tests/unit/job-scripts/correction-class-review-backstop.test.ts",
+    "tests/unit/standards-registry-asset.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes who may close the review of a correction; the feature is off when it is installed.",
+  "eli16Path": "upgrades/side-effects/a-correction-is-reviewed-by-a-named-reader.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-correction-is-reviewed-by-a-named-reader.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ca6ec8b8561cf23f9b31b94b2f4acf01e893af30329719e6b136e66c2bbbed16",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T12:24:10.975Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

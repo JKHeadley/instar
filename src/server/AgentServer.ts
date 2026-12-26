@@ -210,7 +210,7 @@ import { FailureAttributionEngine } from '../monitoring/FailureAttributionEngine
 import { CiFailurePoller } from '../monitoring/CiFailurePoller.js';
 import { RevertDetector } from '../monitoring/RevertDetector.js';
 import { LandedFixRecorder } from '../monitoring/LandedFixRecorder.js';
-import { CorrectionLedger, resolveFailureInvestigationNotice } from '../monitoring/CorrectionLedger.js';
+import { CorrectionLedger, resolveFailureInvestigationNotice, type CorrectionRecord } from '../monitoring/CorrectionLedger.js';
 import { ClassReviewStore } from '../monitoring/ClassReviewStore.js';
 import { CorrectionClassReview } from '../monitoring/CorrectionClassReview.js';
 import { CompletionClaimVerifier, buildCompletionClaimFrameworkResolver } from '../monitoring/CompletionClaimVerifier.js';
@@ -397,7 +397,6 @@ import { BurnAlertDelivery } from '../monitoring/BurnAlertDelivery.js';
 import { FeatureMetricsLedger } from '../monitoring/FeatureMetricsLedger.js';
 import { BlockerLifecycleLedger } from '../monitoring/BlockerLifecycleLedger.js';
 import { BlockerLifecycleService } from '../monitoring/BlockerLifecycleService.js';
-import { evaluateCorrectionInstanceFix } from '../monitoring/CorrectionInstanceFixGate.js';
 import { BenchmarkDivergenceAnalyzer } from '../monitoring/BenchmarkDivergenceAnalyzer.js';
 import { isPeerUrlAllowedForCredentials , type PeerEndpointKind } from './peerUrlGuard.js';
 import { RoutingPriceAuthority } from '../core/routingPriceAuthority.js';
@@ -1375,6 +1374,12 @@ export class AgentServer {
   /** Late-bound after the peer-stream reader exists. The ClassReviewStore folds
    * local + peer lifecycle rows at its lowest read primitive. */
   setFailureReplicaReader(reader: FailureReplicaReader | null): void { this.correctionLedger?.setFailureReplicaReader(reader); }
+
+  /** Corrections captured from the owner's own messages; the one review wiring lives here. */
+  recordOperatorCorrection(record: CorrectionRecord): void {
+    // The correction is already in its ledger; a review that cannot be opened must stop neither the start nor the capture.
+    try { this.correctionClassReview?.record(record, 'operator-attributed'); } catch (err) { console.warn(`[correction-class-review] a review could not be opened: ${err instanceof Error ? err.message : err}`); }
+  }
 
   setClassReviewRemoteReader(reader: import('../monitoring/ClassReviewStore.js').ClassReviewRemoteReader | null): void {
     this.classReviewStore?.setRemoteReader(reader);
@@ -5943,8 +5948,8 @@ export class AgentServer {
     }
 
     // Drive 7 WS1 — every captured correction receives a record-time class
-    // review shell and an async standards/process judgment. The feature is live
-    // only on development agents and remains dry-run/observe-only in v1.
+    // review and an async standards/process proposal; a named reader decides.
+    // Live only on development agents, dry-run until switched on.
     try {
       const classReviewEnabled = resolveDevAgentGate(
         options.config.monitoring?.correctionClassReview?.enabled,
@@ -5972,13 +5977,14 @@ export class AgentServer {
           dryRun: cfg.dryRun !== false,
           maxAttempts: cfg.maxAttempts,
           maxReviewsPerTick: cfg.maxReviewsPerTick,
-          maxOpenArtifacts: cfg.maxOpenArtifacts,
-          admitCorrectionAction: ({ correctionId, classReviewRef }) => evaluateCorrectionInstanceFix({
-            originCorrection: true, correctionId, claimedClassReviewRef: classReviewRef,
-            dryRun: cfg.dryRun !== false,
-            correctionLedger: this.correctionLedger,
-            classReviewStore: this.classReviewStore,
-          }),
+          readerSession: () => options.liveConfig?.get ? options.liveConfig.get<string | undefined>('monitoring.correctionClassReview.readerSession', undefined) : cfg.readerSession,
+          sendToReader: options.messageRouter ? async (session, subject, body) => {
+            const sent = await options.messageRouter!.send(
+              { agent: options.config.projectName, session: 'server', machine: options.meshSelfId ?? 'local' },
+              { agent: options.config.projectName, session, machine: 'local' }, 'handoff', 'medium', subject, body);
+            // `queued` for a session that is not running may never be read, so it does not count.
+            return sent.phase === 'delivered' || sent.phase === 'read';
+          } : undefined,
           standardTitles: () => {
             // Was: read `<projectDir>/docs/STANDARDS-REGISTRY.md` with its own
             // `^###` regex and `catch { return [] }`. On a deployed agent that file
@@ -6009,33 +6015,6 @@ export class AgentServer {
             // deleted rather than kept as decoration.
             return parseStandardsRegistry(resolution.markdown).map((a) => a.name).slice(0, 100);
           },
-          createInitiative: options.initiativeTracker ? async (input) => {
-            const created = await options.initiativeTracker!.create({
-              id: String(input.id), title: String(input.title), description: String(input.description),
-              phases: [{ id: 'operator-ratification', name: 'Operator ratification' }],
-              needsUser: true,
-              needsUserReason: 'Standards amendments require explicit operator ratification.',
-            });
-            return { id: created.id };
-          } : undefined,
-          addAction: options.evolution ? (input) => {
-            const recovery = input.origin === 'correction-class-review-recovery';
-            const action = options.evolution!.addAction({
-              title: String(input.title),
-              description: `Correction-derived process improvement. classReviewRef=${String(input.classReviewRef)}; autonomous execution is forbidden.`,
-              priority: 'medium', source: { platform: 'correction-class-review', context: 'process-gap' },
-              tags: [recovery ? 'origin:class-review-recovery' : 'origin:correction', `class-review:${String(input.classReviewRef)}`],
-            });
-            return { id: action.id };
-          } : undefined,
-          attentionRoute: options.telegram ? async (item) => {
-            await options.telegram!.createAttentionItem({
-              id: `correction-class-review:${item.title === 'Correction class review at work-item capacity' ? 'artifact-capacity' : item.priority === 'high' ? 'high-disposition' : 'disposition'}`,
-              title: item.title, summary: item.body, description: item.body,
-              priority: item.priority === 'high' ? 'HIGH' : 'NORMAL',
-              category: 'general', sourceContext: 'correction-class-review',
-            });
-          } : undefined,
           audit: (event) => {
             try {
               const audit = path.join(options.config.stateDir!, 'logs', 'correction-class-review.jsonl');

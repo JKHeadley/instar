@@ -1,0 +1,199 @@
+{
+  "ts": "2026-12-26T12:24:39.535Z",
+  "slug": "group-a-correction-is-reviewed-by-a-named-reader",
+  "headCommit": "1654329a5f2803035559d1a8901874d1fda482cf",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 615,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/monitoring/ClassReviewStore.ts",
+      "src/monitoring/CorrectionClassReview.ts",
+      "src/monitoring/CorrectionInstanceFixGate.ts",
+      "src/scaffold/templates/jobs/instar/correction-class-review-backstop.md",
+      "src/scaffold/templates/jobs/instar/scripts/correction-class-review-backstop.mjs",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 219,
+    "deletedLines": 396
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ca6ec8b8561cf23f9b31b94b2f4acf01e893af30329719e6b136e66c2bbbed16",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes who may close the review of a correction; the feature is off when it is installed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T12-24-09-684Z-group-a-correction-is-reviewed-by-a-named-reader-f02d289d.json",
+      "hash": "c9793f5fb31b887ad0a282e96d5d42c62fe3deda",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-correction-is-reviewed-by-a-named-reader.md",
+      "hash": "e69fd0efa9a50d6ce8a8540d03cc9d4022bb9cb9",
+      "stagedHash": "e69fd0efa9a50d6ce8a8540d03cc9d4022bb9cb9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 149
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 170
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 129
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 222
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 201
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 285
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 137
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1410
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 119,
+        "baseBlob": "745c08ebb90b952abc3d7f1635798362e8f8fd98",
+        "stagedBlob": "f207a3d95ccfad69a51a53951dccdac22d408409"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "ddef8ec6b0d41e9bc32022a0d341923f9dfaa5c5",
+        "stagedBlob": "2e593a13d0cfed96dce52b3486d6622ed44df97a"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fd382a1e37e4e32acba38e41a83b0db7a04a16a6",
+        "stagedBlob": "247ca41407d7df665ddc806e0a1d332325386a8c"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "d30a1e328b915919b911472ab88f99428af64cd7",
+        "stagedBlob": "e2a883102e2fbfa00bf6f58daea9bedf2cd178c7"
+      },
+      {
+        "path": "src/monitoring/ClassReviewStore.ts",
+        "added": 84,
+        "deleted": 63,
+        "baseBlob": "54638f2f9e0bcb9baa4df61040478bcd0a34d800",
+        "stagedBlob": "cd2a62e9255d509f6bb2c9b8e22fa8c1107c8933"
+      },
+      {
+        "path": "src/monitoring/CorrectionClassReview.ts",
+        "added": 69,
+        "deleted": 133,
+        "baseBlob": "b148201b4352e758bbf56de0178f8dd3431a1435",
+        "stagedBlob": "74812b3d4dfe222534a92d8dac1ace1700cec370"
+      },
+      {
+        "path": "src/monitoring/CorrectionInstanceFixGate.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "dbce672894a1d7cb6642a904ca23d4fe23d4d921",
+        "stagedBlob": "ed636985e699f7a7f8d672dba09dfa266c9d1088"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/correction-class-review-backstop.md",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "8908bdc2b3ba3b8464d3c0da2e3bb8f8ce06e68f",
+        "stagedBlob": "192a8bee2b73911fdd7080df6aafcb554aeaa781"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/correction-class-review-backstop.mjs",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "52a37640ca9c764f3fc1f115f43c1715abdeb509",
+        "stagedBlob": "a6e3e96da15e242b39397eb5ad9efac1ccc34875"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 17,
+        "deleted": 38,
+        "baseBlob": "4948b2d4599c98a9e242a092aa59d94cdf92eb47",
+        "stagedBlob": "bc76fb0f08b41a42c30dce296c5f13d70b913661"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "45cb43ccb74fb12360c18edc20b5b982c245ce9a",
+        "stagedBlob": "5a852bb0fbeb716d7a22b4c366ef3cc4d88a16ae"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 15,
+        "baseBlob": "c96e09e7a144745c7df210b6899addcbbde4b048",
+        "stagedBlob": "28c34a2c5915b9fb689e55240be5da20cdaa59fc"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 8,
+        "deleted": 12,
+        "baseBlob": "bc0cb2a1b42514b9afa03717e3599f9404ccbb57",
+        "stagedBlob": "acb2a47b6c5dc07c3c0786560aecbec9e340a4f3"
+      }
+    ]
+  }
+}

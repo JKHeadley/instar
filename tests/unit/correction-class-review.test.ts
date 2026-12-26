@@ -40,31 +40,16 @@ describe('CorrectionClassReview', () => {
     expect(String(context.sliceHash)).toMatch(/^\[TOKEN:[a-f0-9]{4}\*{4}\]$/);
   });
 
-  it('creates the shell synchronously, leaves correction.status alone, and terminalizes garbage with zero outcomes', async () => {
+  it('creates the shell synchronously, leaves correction.status alone, and proposes nothing for garbage but keeps it open', async () => {
     const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const createInitiative = vi.fn(); const addAction = vi.fn();
-    const engine = new CorrectionClassReview({ store, intelligence: { evaluate: vi.fn().mockResolvedValue(judgment()) } as any,
-      dryRun: false, createInitiative, addAction });
+    const engine = new CorrectionClassReview({ store, intelligence: { evaluate: vi.fn().mockResolvedValue(judgment()) } as any, dryRun: false });
     const rec = correction(ledger, 'random low value garbage');
     const shell = engine.record(rec, 'operator-attributed');
     expect(shell?.fillState).toBe('pending');
     expect(ledger.get(rec.id)?.status).toBe('open');
     await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.fillState).toBe('filled'));
-    expect(store.get(rec.dedupeKey)).toMatchObject({ standardOutcome: 'no-action', processOutcome: 'no-action', reviewLifecycle: 'resolved' });
-    expect(createInitiative).not.toHaveBeenCalled(); expect(addAction).not.toHaveBeenCalled();
-  });
-
-  it('reviews operator-attributed noise, routes low confidence to Attention, and never proposes', async () => {
-    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const attention = vi.fn(); const createInitiative = vi.fn();
-    const raw = JSON.stringify({ ...JSON.parse(judgment('needs-upgrade', 'process-gap')), confidence: 'low' });
-    const rec = ledger.record({ kind: 'noise', learning: 'operator correction', scrubbedSummary: 'operator correction', deterministicWeight: 3 })!;
-    new CorrectionClassReview({ store, intelligence: { evaluate: vi.fn().mockResolvedValue(raw) } as any,
-      dryRun: false, attentionRoute: attention, createInitiative }).record(rec, 'operator-attributed');
-    await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.fillState).toBe('filled'));
-    expect(attention).toHaveBeenCalledOnce(); expect(createInitiative).not.toHaveBeenCalled();
+    expect(store.get(rec.dedupeKey)).toMatchObject({ standardOutcome: 'no-action', processOutcome: 'no-action', reviewLifecycle: 'open' });
   });
 
   it('dry-run creates no authored row and logs would-create', () => {
@@ -76,16 +61,14 @@ describe('CorrectionClassReview', () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'would-create-shell' }));
   });
 
-  it('semantic candidate attachment preserves each dedupe-key shell and reuses one outcome', async () => {
+  it('semantic candidate attachment preserves each dedupe-key shell and shares one class', async () => {
     const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const addAction = vi.fn(() => ({ id: 'ACT-1' }));
     const firstJudgment = JSON.stringify({ ...JSON.parse(judgment('needs-upgrade', 'process-gap')),
       standardReview: { verdict: 'needs-upgrade', standardRef: 'Migration consumer completeness',
         proposedDelta: 'canonical migration updates must cover every validator consumer', isPolicyRelaxation: false } });
     const provider = { evaluate: vi.fn().mockResolvedValue(firstJudgment) } as any;
-    const engine = new CorrectionClassReview({ store, intelligence: provider, dryRun: false, addAction,
-      admitCorrectionAction: () => ({ allow: true, reason: 'review-filled' }) });
+    const engine = new CorrectionClassReview({ store, intelligence: provider, dryRun: false });
     const first = correction(ledger, 'Canonical migration missed validator consumer');
     engine.record(first, 'operator-attributed');
     await vi.waitFor(() => expect(store.get(first.dedupeKey)?.fillState).toBe('filled'));
@@ -95,7 +78,7 @@ describe('CorrectionClassReview', () => {
     engine.record(second, 'operator-attributed');
     await vi.waitFor(() => expect(store.get(second.dedupeKey)?.fillState).toBe('filled'));
     expect(store.get(second.dedupeKey)?.semanticClassId).toBe(store.get(first.dedupeKey)?.semanticClassId);
-    expect(store.get(first.dedupeKey)).not.toBeNull(); expect(addAction).toHaveBeenCalledTimes(1);
+    expect(store.get(first.dedupeKey)).not.toBeNull();
   });
 
   it('schema validates independent verdicts and rejects widened enums', () => {
@@ -103,101 +86,27 @@ describe('CorrectionClassReview', () => {
     expect(parseClassReviewJudgment(judgment('approve-everything', 'covered'))).toBeNull();
   });
 
-  it('limits created work items rather than treating review receipts as work items', async () => {
+  it('dead-letters after bounded failures', async () => {
     const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    for (let i = 0; i < 3; i++) {
-      store.ensureShell({ dedupeKey: `receipt-${i}`, correctionId: `c-${i}`, origin: 'operator-attributed' });
-      store.fill(`receipt-${i}`, { standardReview: { verdict: 'covered', standardRef: 'Existing', isPolicyRelaxation: false },
-        processReview: { verdict: 'process-gap', proposedDelta: 'pending work' }, rationale: 'r', confidence: 'high' });
-    }
-    expect(store.countOpen()).toBe(3);
-    expect(store.countOpenArtifacts()).toBe(0);
-    const addAction = vi.fn(() => ({ id: 'ACT-created' }));
-    const attentionRoute = vi.fn(async () => {});
-    const engine = new CorrectionClassReview({ store, dryRun: false, maxOpenArtifacts: 1,
-      intelligence: { evaluate: vi.fn().mockResolvedValue(judgment('not-applicable', 'process-gap')) } as any,
-      addAction, attentionRoute, admitCorrectionAction: () => ({ allow: true, reason: 'review-filled' }) });
-    const rec = correction(ledger, 'user requests a process fix');
-    engine.record(rec, 'operator-attributed');
-    await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.actionId).toBe('ACT-created'));
-    expect(addAction).toHaveBeenCalledOnce();
-    expect(store.countOpenArtifacts()).toBe(1);
-    const next = correction(ledger, 'The invoice approval procedure is missing');
-    engine.record(next, 'operator-attributed');
-    await vi.waitFor(() => expect(store.get(next.dedupeKey)?.fillState).toBe('filled'));
-    expect(store.get(next.dedupeKey)?.actionId).toBeUndefined();
-    expect(addAction).toHaveBeenCalledOnce();
-    expect(attentionRoute).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Correction class review at work-item capacity', priority: 'medium',
-    }));
-    ledger.close();
-  });
-
-  it('does not mint two artifacts when one capacity slot remains', async () => {
-    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const createInitiative = vi.fn(async () => ({ id: 'INIT-1' }));
-    const addAction = vi.fn(() => ({ id: 'ACT-1' }));
-    const attentionRoute = vi.fn(async () => {});
-    const audit = vi.fn();
-    const engine = new CorrectionClassReview({ store, dryRun: false, maxOpenArtifacts: 1,
-      intelligence: { evaluate: vi.fn().mockResolvedValue(judgment('needs-upgrade', 'process-gap')) } as any,
-      createInitiative, addAction, attentionRoute, audit,
-      admitCorrectionAction: () => ({ allow: true, reason: 'review-filled' }) });
-    const rec = correction(ledger, 'a correction with both a standard and process gap');
-    engine.record(rec, 'operator-attributed');
-    await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.initiativeId).toBe('INIT-1'));
-    expect(createInitiative).toHaveBeenCalledOnce();
-    expect(addAction).not.toHaveBeenCalled();
-    expect(store.countOpenArtifacts()).toBe(1);
-    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'artifact-cap-held', dedupeKey: rec.dedupeKey }));
-    expect(attentionRoute).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Correction class review at work-item capacity', priority: 'medium',
-    }));
-    ledger.close();
-  });
-
-  it('dead-letters after bounded failures and opens exactly one tracked recovery action', async () => {
-    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const addAction = vi.fn(() => ({ id: 'ACT-retry' }));
     const rec = correction(ledger, 'provider outage must not orphan the review');
-    const engine = new CorrectionClassReview({ store, dryRun: false, maxAttempts: 2, addAction,
+    const engine = new CorrectionClassReview({ store, dryRun: false, maxAttempts: 2,
       intelligence: { evaluate: vi.fn().mockRejectedValue(new Error('down')) } as any });
     engine.record(rec, 'operator-attributed');
     await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.attemptCount).toBe(1));
     await engine.fill(rec);
     expect(store.get(rec.dedupeKey)?.fillState).toBe('dead-lettered');
-    expect(addAction).toHaveBeenCalledTimes(1);
-    expect(addAction).toHaveBeenCalledWith(expect.objectContaining({ origin: 'correction-class-review-recovery', classReviewRef: rec.dedupeKey }));
     await engine.fill(rec);
-    expect(addAction).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('class-review lifecycle authority and retention', () => {
-  it('fills before shared action admission and attaches the artifact monotonically', async () => {
-    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const rec = correction(ledger, 'process correspondence must be ordered');
-    const admission = vi.fn(() => ({ allow: store.getAuthoritative(rec.dedupeKey)?.fillState === 'filled', reason: 'checked' }));
-    const addAction = vi.fn(() => ({ id: 'ACT-ordered' }));
-    new CorrectionClassReview({ store, dryRun: false, intelligence: { evaluate: vi.fn().mockResolvedValue(judgment('not-applicable', 'process-gap')) } as any,
-      admitCorrectionAction: admission, addAction }).record(rec, 'operator-attributed');
-    await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.actionId).toBe('ACT-ordered'));
-    expect(admission).toHaveReturnedWith(expect.objectContaining({ allow: true }));
-    expect(store.get(rec.dedupeKey)?.semanticClassId).toBe(rec.dedupeKey);
-  });
-
-  it('ages open proposals, keeps a tracked defer, reopens on recurrence, and retains audited supersession', () => {
+  it('keeps a tracked defer, reopens on recurrence, and retains audited supersession', () => {
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
     store.ensureShell({ dedupeKey: 'old', correctionId: 'c1', origin: 'agent-self', recordedAt: '2020-01-01T00:00:00Z' });
     store.fill('old', { standardReview: { verdict: 'new-standard-needed', proposedDelta: 'delta', isPolicyRelaxation: false },
       processReview: { verdict: 'process-gap', proposedDelta: 'process' }, rationale: 'r', confidence: 'high', semanticClassId: 'class-a' });
-    // Explicit transition timestamp is old enough for deterministic aging.
-    store.transitionOutcome('old', 'standard', 'proposed', null);
-    expect(store.ageExpiredUnreviewed(new Date('2100-01-01T00:00:00Z'))).toHaveLength(1);
+    store.transitionOutcome('old', 'standard', 'expired-unreviewed', null);
     expect(store.get('old')).toMatchObject({ reviewLifecycle: 'parked', standardOutcome: 'expired-unreviewed' });
     store.defer('old', 'process', 'ACT-follow-up');
     expect(store.get('old')?.deferredTrackingId).toBe('ACT-follow-up');
@@ -211,21 +120,6 @@ describe('class-review lifecycle authority and retention', () => {
       supersessionAudit: { actor: 'operator:local', reason: 'new proposal replaces old proposal' } });
     expect(store.list()).toHaveLength(2); // supersession retains both audit rows
     expect(store.health()).toMatchObject({ superseded: 1, parked: 0, duplicateFragmentationGroups: 1 });
-  });
-
-  it('coalesces aging attention and suspends a linked active process action', () => {
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    for (const [key, actionId] of [['active', 'ACT-active'], ['idle', 'ACT-idle']] as const) {
-      store.ensureShell({ dedupeKey: key, correctionId: `c-${key}`, origin: 'agent-self' });
-      store.fill(key, { standardReview: { verdict: 'covered', standardRef: 'S', isPolicyRelaxation: false },
-        processReview: { verdict: 'process-gap', proposedDelta: 'p' }, rationale: 'r', confidence: 'high', actionId });
-    }
-    const attentionRoute = vi.fn();
-    const engine = new CorrectionClassReview({ store, dryRun: false, attentionRoute });
-    expect(engine.ageUnreviewed(new Date('2100-01-01'), new Set(['ACT-active']))).toBe(1);
-    expect(store.get('active')?.processOutcome).toBe('proposed');
-    expect(store.get('idle')?.processOutcome).toBe('expired-unreviewed');
-    expect(attentionRoute).toHaveBeenCalledOnce();
   });
 
   it('does not let a remote terminal disposition authorize or close a local row', () => {
@@ -261,11 +155,11 @@ describe('class-review lifecycle authority and retention', () => {
     expect(perKey).not.toHaveBeenCalled();
   });
 
-  it('both startup paths wire the class review reader through the one shared adapter', () => {
-    // A hand-written adapter at the later site dropped `all`, so lists stayed on a scan per key
-    // for a whole release while every unit test passed.
+  it('the one startup path wires the class review reader through the shared adapter', () => {
+    // A hand-written adapter once dropped `all`, so lists stayed on a scan per key for a whole release
+    // while every unit test passed. Two wirings of the review had drifted apart as well: there is one now.
     const source = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
-    expect(source.match(/setRemoteReader\(classReviewRemoteReader\(/g)).toHaveLength(1);
+    expect(source).not.toMatch(/new (ClassReviewStore|CorrectionClassReview)\(/);
     expect(source.match(/setClassReviewRemoteReader\(classReviewRemoteReader\(/g)).toHaveLength(1);
     expect(source).not.toMatch(/setRemoteReader\(\{/);
     expect(source).not.toMatch(/setClassReviewRemoteReader\(\{/);
@@ -281,17 +175,6 @@ describe('class-review lifecycle authority and retention', () => {
     expect(local.list().map((record) => record.dedupeKey).sort()).toEqual(['a', 'b']);
     expect(source.loadAllOriginRecords).toHaveBeenCalledOnce();
     expect(source.loadOriginRecords).not.toHaveBeenCalled();
-  });
-
-  it('defaults backfill origin downward and never upgrades an existing shell from unauthenticated data', () => {
-    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'm1' });
-    const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
-    const rec = correction(ledger, 'backfill provenance');
-    const engine = new CorrectionClassReview({ store, dryRun: false });
-    engine.backfill([rec]);
-    expect(store.getAuthoritative(rec.dedupeKey)?.effectiveOrigin).toBe('agent-self');
-    engine.backfill([rec], {});
-    expect(store.getAuthoritative(rec.dedupeKey)?.effectiveOrigin).toBe('agent-self');
   });
 
   it('bounds collapse to open proposals and keeps semantic identity immutable after fill', () => {
@@ -339,10 +222,11 @@ describe('multi-machine lifecycle fold', () => {
   it('adds observations and never regresses filled/terminal state', () => {
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 'm1' });
     const one = store.ensureShell({ dedupeKey: 'k', correctionId: 'a', origin: 'agent-self', recordedAt: '2026-01-01T00:00:00Z' });
-    const filled = store.fill('k', { standardReview: { verdict: 'covered', standardRef: 's', isPolicyRelaxation: false },
-      processReview: { verdict: 'covered' }, rationale: '', confidence: 'high' })!;
+    store.fill('k', { standardReview: { verdict: 'covered', standardRef: 's', isPolicyRelaxation: false },
+      processReview: { verdict: 'covered' }, rationale: '', confidence: 'high' });
+    const decided = store.transitionOutcome('k', 'standard', 'rejected', null)!;
     const stale = { ...one, observations: [{ ...one.observations[0], correctionId: 'b', machineId: 'm2' }], updatedAt: '2026-02-01T00:00:00Z', version: 9 };
-    const merged = mergeClassReviewRecords([filled, stale]);
+    const merged = mergeClassReviewRecords([decided, stale]);
     expect(merged.fillState).toBe('filled'); expect(merged.reviewLifecycle).toBe('resolved'); expect(merged.observations).toHaveLength(2);
   });
 });

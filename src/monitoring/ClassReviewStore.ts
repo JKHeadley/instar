@@ -43,6 +43,18 @@ export interface ProcessReviewResult {
   proposedDelta?: string;
 }
 
+/** What a named reader decided. The name is the caller's own statement: every session shares one access token. */
+export interface ReaderDecision {
+  reader: string;
+  selfReported: true;
+  standard: StandardVerdict;
+  process: ProcessVerdict;
+  reason: string;
+  /** The change would relax a rule: marked and passed on, never decided here. */
+  relaxation: boolean;
+  at: string;
+}
+
 export interface ClassReviewRecord {
   dedupeKey: string;
   semanticClassId: string;
@@ -67,6 +79,7 @@ export interface ClassReviewRecord {
   attemptCount: number;
   nextAttemptAt?: string;
   deadLetteredAt?: string;
+  readerDecision?: ReaderDecision;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -121,6 +134,9 @@ CREATE TABLE IF NOT EXISTS class_reviews (
   attempt_count INTEGER NOT NULL DEFAULT 0,
   next_attempt_at TEXT,
   dead_lettered_at TEXT,
+  awaiting_reader INTEGER NOT NULL DEFAULT 0,
+  handed_over_at TEXT,
+  reader_decision_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   version INTEGER NOT NULL DEFAULT 1
@@ -202,20 +218,27 @@ export class ClassReviewStore {
     };
     const existing = this.getLocal(input.dedupeKey);
     if (existing) {
-      if (!existing.observations.some((o) => o.correctionId === input.correctionId && o.machineId === this.machineId)) {
-        const observations = [...existing.observations, observation];
+      // The ledger keeps one id per correction and only moves its time, so a repeat is the same id with a later time.
+      const seen = existing.observations.find((o) => o.correctionId === input.correctionId && o.machineId === this.machineId);
+      if (!seen || (input.recordedAt !== undefined && Date.parse(input.recordedAt) > Date.parse(seen.recordedAt))) {
+        // Once the owner's, it stays the owner's, also when the agent notes the same thing again itself.
+        const observations = [...existing.observations.filter((o) => o !== seen),
+          seen?.correctionOrigin === 'operator-attributed' ? { ...observation, correctionOrigin: seen.correctionOrigin } : observation];
         const effectiveOrigin = observations.some((o) => o.correctionOrigin === 'operator-attributed')
           ? 'operator-attributed' : 'agent-self';
         const recurring = existing.fillState === 'filled'
           && [existing.standardOutcome, existing.processOutcome].some(outcome => ['rejected', 'deferred', 'expired-unreviewed'].includes(outcome));
-        this.db.prepare(`UPDATE class_reviews SET observations_json=?, effective_origin=?,
+        // Closed without the owner (by a reader, or earlier by the model alone), and the correction came back: it is read again.
+        const reopen = recurring || (existing.reviewLifecycle === 'resolved'
+          && [existing.standardOutcome, existing.processOutcome].every(outcome => outcome === 'no-action' || outcome === 'proposed'));
+        this.db.prepare(`UPDATE class_reviews SET observations_json=?, effective_origin=?, awaiting_reader=1,
           review_lifecycle=CASE WHEN ? THEN 'reopened' ELSE review_lifecycle END,
           standard_outcome=CASE WHEN ? AND standard_outcome IN ('rejected','deferred','expired-unreviewed') THEN 'proposed' ELSE standard_outcome END,
           process_outcome=CASE WHEN ? AND process_outcome IN ('rejected','deferred','expired-unreviewed') THEN 'proposed' ELSE process_outcome END,
           recurrence_count=recurrence_count+?, deferred_tracking_id=CASE WHEN ? THEN NULL ELSE deferred_tracking_id END,
           updated_at=?, version=version+1 WHERE dedupe_key=?`)
-          .run(JSON.stringify(observations), effectiveOrigin, recurring ? 1 : 0, recurring ? 1 : 0,
-            recurring ? 1 : 0, recurring ? 1 : 0, recurring ? 1 : 0, now, input.dedupeKey);
+          .run(JSON.stringify(observations), effectiveOrigin, reopen ? 1 : 0, recurring ? 1 : 0,
+            recurring ? 1 : 0, reopen ? 1 : 0, recurring ? 1 : 0, now, input.dedupeKey);
       }
       const updated = this.getLocal(input.dedupeKey)!;
       if (updated.version !== existing.version) this.emit(updated);
@@ -223,8 +246,8 @@ export class ClassReviewStore {
     }
     this.db.prepare(`INSERT INTO class_reviews
       (dedupe_key, semantic_class_id, observations_json, effective_origin, fill_state,
-       standard_outcome, process_outcome, review_lifecycle, authority_machine_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 'pending', 'proposed', 'proposed', 'open', ?, ?, ?)`)
+       standard_outcome, process_outcome, review_lifecycle, authority_machine_id, awaiting_reader, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'pending', 'proposed', 'proposed', 'open', ?, 1, ?, ?)`)
       .run(input.dedupeKey, input.dedupeKey, JSON.stringify([observation]), input.origin, this.machineId, now, now);
     const created = this.getLocal(input.dedupeKey)!;
     this.emit(created);
@@ -249,22 +272,19 @@ export class ClassReviewStore {
     rationale: string;
     confidence: ReviewConfidence;
     semanticClassId?: string;
-    initiativeId?: string;
-    actionId?: string;
   }): ClassReviewRecord | null {
     const standardReview = scrubStandard(input.standardReview);
     const processReview = scrubProcess(input.processReview);
     const standardOutcome: OutcomeLifecycle = ['covered', 'not-applicable'].includes(standardReview.verdict) ? 'no-action' : 'proposed';
     const processOutcome: OutcomeLifecycle = ['covered', 'not-applicable'].includes(processReview.verdict) ? 'no-action' : 'proposed';
-    const lifecycle: ReviewLifecycle = TRUE_TERMINALS.has(standardOutcome) && TRUE_TERMINALS.has(processOutcome) ? 'resolved' : 'open';
+    // The model proposes; the review stays open whatever it answers, until a named reader or the owner has decided.
     const now = new Date().toISOString();
     this.db.prepare(`UPDATE class_reviews SET semantic_class_id=CASE WHEN fill_state='pending' THEN COALESCE(?, semantic_class_id) ELSE semantic_class_id END, fill_state='filled',
       standard_review_json=?, process_review_json=?, rationale=?, confidence=?, standard_outcome=?, process_outcome=?,
-      review_lifecycle=?, initiative_id=?, action_id=?, next_attempt_at=NULL, updated_at=?, version=version+1
-      WHERE dedupe_key=? AND fill_state='pending'`)
+      next_attempt_at=NULL, updated_at=?, version=version+1
+      WHERE dedupe_key=? AND fill_state='pending' AND reader_decision_json IS NULL`)
       .run(input.semanticClassId ?? null, JSON.stringify(standardReview), JSON.stringify(processReview),
-        scrubSecrets(input.rationale), input.confidence, standardOutcome, processOutcome, lifecycle,
-        input.initiativeId ?? null, input.actionId ?? null, now, dedupeKey);
+        scrubSecrets(input.rationale), input.confidence, standardOutcome, processOutcome, now, dedupeKey);
     const updated = this.getLocal(dedupeKey);
     if (updated) this.emit(updated);
     return updated;
@@ -277,7 +297,10 @@ export class ClassReviewStore {
   private mergeWithRemote(dedupeKey: string, remote: ClassReviewRecord[]): ClassReviewRecord | null {
     const records = [this.getLocal(dedupeKey), ...remote]
       .filter((record): record is ClassReviewRecord => record !== null);
-    return records.length ? mergeClassReviewRecords(records) : null;
+    if (!records.length) return null;
+    // The revision is this machine's own: a decision names it, and only a change here can make it stale.
+    const merged = mergeClassReviewRecords(records);
+    return { ...merged, version: this.getLocal(dedupeKey)?.version ?? merged.version };
   }
 
   /** Local single-writer view for authorization/admission decisions. */
@@ -306,14 +329,35 @@ export class ClassReviewStore {
     return this.list({ limit: 1000 }).filter((record) => ['open', 'parked', 'reopened'].includes(record.reviewLifecycle)).length;
   }
 
-  /** Count the work items created by class reviews, not review receipts. A
-   * receipt without an Initiative or Action consumes no artifact capacity. */
-  countOpenArtifacts(): number {
-    const row = this.db.prepare(`SELECT
-      COUNT(DISTINCT CASE WHEN standard_outcome IN ('proposed','deferred','ratified','expired-unreviewed') THEN initiative_id END) AS initiatives,
-      COUNT(DISTINCT CASE WHEN process_outcome IN ('proposed','deferred','ratified','expired-unreviewed') THEN action_id END) AS actions
-      FROM class_reviews WHERE review_lifecycle IN ('open','parked','reopened')`).get() as { initiatives: number; actions: number };
-    return row.initiatives + row.actions;
+  /** This machine's open reviews that a named reader still has to decide, oldest first. */
+  awaitingReader(): ClassReviewRecord[] {
+    return (this.db.prepare(`SELECT * FROM class_reviews WHERE awaiting_reader=1 AND review_lifecycle IN ('open','reopened')
+      ORDER BY created_at ASC LIMIT 1000`).all() as Record<string, unknown>[]).map((row) => this.fromRow(row));
+  }
+
+  lastHandoverAt(): string | null {
+    return (this.db.prepare('SELECT MAX(handed_over_at) AS at FROM class_reviews').get() as { at: string | null }).at;
+  }
+
+  markHandedOver(dedupeKeys: string[], at: string): void {
+    const mark = this.db.prepare('UPDATE class_reviews SET handed_over_at=? WHERE dedupe_key=?');
+    for (const key of dedupeKeys) mark.run(at, key);
+  }
+
+  /** The reader's answers, written only against the exact revision that was read and only while the review is open.
+   * Never an outcome or a grade: those stay the owner's. A relaxation is passed on (parked), not decided. */
+  decideAsReader(dedupeKey: string, version: number, answer: Omit<ReaderDecision, 'selfReported' | 'at'>): 'decided' | 'not-found' | 'not-open' | 'stale-version' {
+    const local = this.getLocal(dedupeKey);
+    if (!local) return 'not-found';
+    const at = new Date().toISOString();
+    // The mark counts wherever the model set it: another machine's copy may hold the only proposal.
+    const decision: ReaderDecision = { ...answer, selfReported: true, at, relaxation: answer.relaxation || this.get(dedupeKey)?.standardReview?.isPolicyRelaxation === true };
+    const written = this.db.prepare(`UPDATE class_reviews SET reader_decision_json=?, awaiting_reader=0, review_lifecycle=?, updated_at=?, version=version+1
+      WHERE dedupe_key=? AND version=? AND awaiting_reader=1 AND review_lifecycle IN ('open','reopened')`)
+      .run(JSON.stringify(decision), decision.relaxation ? 'parked' : 'resolved', at, dedupeKey, version);
+    if (written.changes !== 1) return local.version !== version && ['open', 'reopened'].includes(local.reviewLifecycle) ? 'stale-version' : 'not-open';
+    this.emit(this.getLocal(dedupeKey)!);
+    return 'decided';
   }
 
   health(): ClassReviewHealth {
@@ -376,12 +420,21 @@ export class ClassReviewStore {
    */
   transitionOutcome(dedupeKey: string, arm: 'standard' | 'process', outcome: OutcomeLifecycle, gradedBy: ClassReviewGrader | null): ClassReviewRecord | null {
     const current = this.getLocal(dedupeKey);
-    if (!current || current.fillState !== 'filled') return current;
+    // A reader may have passed a relaxation on without any proposal from the model; the owner's answer counts all the same.
+    if (!current || (current.fillState !== 'filled' && !current.readerDecision)) return current;
     const standardOutcome = arm === 'standard' ? outcome : current.standardOutcome;
     const processOutcome = arm === 'process' ? outcome : current.processOutcome;
-    const reviewLifecycle: ReviewLifecycle = TRUE_TERMINALS.has(standardOutcome) && TRUE_TERMINALS.has(processOutcome)
+    const row = this.db.prepare('SELECT awaiting_reader AS waits FROM class_reviews WHERE dedupe_key=?').get(dedupeKey) as { waits: number };
+    // A finished action is the agent's own word: it never closes a review that a reader or the owner still has to decide.
+    const byAction = outcome === 'shipped' && gradedBy === null && (row.waits === 1 || !!current.readerDecision);
+    // A relaxation stays parked until the owner has answered the question about the standard itself.
+    const relaxationWaits = arm === 'process' && current.reviewLifecycle === 'parked' && row.waits === 0
+      && current.readerDecision?.relaxation === true && !['ratified', 'rejected'].includes(standardOutcome);
+    const reviewLifecycle: ReviewLifecycle = byAction || relaxationWaits ? current.reviewLifecycle : TRUE_TERMINALS.has(standardOutcome) && TRUE_TERMINALS.has(processOutcome)
       ? 'resolved' : (standardOutcome === 'deferred' || standardOutcome === 'expired-unreviewed'
-        || processOutcome === 'deferred' || processOutcome === 'expired-unreviewed') ? 'parked' : 'open';
+        || processOutcome === 'deferred' || processOutcome === 'expired-unreviewed') ? 'parked'
+        // The owner decides one question after a reader answered both: nothing is left to ask, unless the correction came back since.
+        : current.readerDecision && row.waits === 0 ? 'resolved' : 'open';
     const now = new Date().toISOString();
     this.db.prepare(`UPDATE class_reviews SET standard_outcome=?, process_outcome=?, review_lifecycle=?, updated_at=?, version=version+1 WHERE dedupe_key=?`)
       .run(standardOutcome, processOutcome, reviewLifecycle, now, dedupeKey);
@@ -410,23 +463,13 @@ export class ClassReviewStore {
   reopen(dedupeKey: string): ClassReviewRecord | null {
     const now = new Date().toISOString();
     this.db.prepare(`UPDATE class_reviews SET review_lifecycle='reopened',
+      awaiting_reader=CASE WHEN reader_decision_json IS NOT NULL THEN 1 ELSE awaiting_reader END,
       standard_outcome=CASE WHEN standard_outcome IN ('rejected','deferred','expired-unreviewed') THEN 'proposed' ELSE standard_outcome END,
       process_outcome=CASE WHEN process_outcome IN ('rejected','deferred','expired-unreviewed') THEN 'proposed' ELSE process_outcome END,
       updated_at=?, version=version+1 WHERE dedupe_key=?`).run(now, dedupeKey);
     const updated = this.getLocal(dedupeKey);
     if (updated) this.emit(updated);
     return updated;
-  }
-
-  attachArtifacts(dedupeKey: string, input: { initiativeId?: string; actionId?: string }): ClassReviewRecord | null {
-    const current = this.getLocal(dedupeKey);
-    if (!current || current.fillState !== 'filled') return current;
-    const initiativeId = input.initiativeId ? scrubSecrets(input.initiativeId).slice(0, 256) : null;
-    const actionId = input.actionId ? scrubSecrets(input.actionId).slice(0, 256) : null;
-    this.db.prepare(`UPDATE class_reviews SET initiative_id=COALESCE(initiative_id, ?), action_id=COALESCE(action_id, ?),
-      updated_at=?, version=version+1 WHERE dedupe_key=? AND ((initiative_id IS NULL AND ? IS NOT NULL) OR (action_id IS NULL AND ? IS NOT NULL))`)
-      .run(initiativeId, actionId, new Date().toISOString(), dedupeKey, initiativeId, actionId);
-    const result = this.getLocal(dedupeKey); if (result && result.version !== current.version) this.emit(result); return result;
   }
 
   defer(dedupeKey: string, arm: 'standard' | 'process', trackingId: string): ClassReviewRecord | null {
@@ -437,24 +480,6 @@ export class ClassReviewStore {
     this.db.prepare(`UPDATE class_reviews SET deferred_tracking_id=?, updated_at=?, version=version+1 WHERE dedupe_key=?`)
       .run(safe, new Date().toISOString(), dedupeKey);
     const result = this.getLocal(dedupeKey); if (result) this.emit(result); return result;
-  }
-
-  ageExpiredUnreviewed(cutoff: Date, limit = 100, activeActionIds: ReadonlySet<string> = new Set()): ClassReviewRecord[] {
-    const now = new Date().toISOString();
-    const keys = (this.db.prepare(`SELECT dedupe_key FROM class_reviews WHERE fill_state='filled'
-      AND review_lifecycle IN ('open','reopened') AND updated_at<? ORDER BY updated_at ASC LIMIT ?`)
-      .all(cutoff.toISOString(), Math.max(1, Math.min(limit, 1000))) as Array<{ dedupe_key: string }>).map(r => r.dedupe_key);
-    const changed: ClassReviewRecord[] = [];
-    for (const key of keys) {
-      const before = this.getLocal(key);
-      if (before?.actionId && activeActionIds.has(before.actionId)) continue;
-      this.db.prepare(`UPDATE class_reviews SET
-        standard_outcome=CASE WHEN standard_outcome='proposed' THEN 'expired-unreviewed' ELSE standard_outcome END,
-        process_outcome=CASE WHEN process_outcome='proposed' THEN 'expired-unreviewed' ELSE process_outcome END,
-        review_lifecycle='parked', updated_at=?, version=version+1 WHERE dedupe_key=?`).run(now, key);
-      const row = this.getLocal(key); if (row) { changed.push(row); this.emit(row); }
-    }
-    return changed;
   }
 
   supersede(dedupeKey: string, supersededBy: string, audit: { actor: string; reason: string }): ClassReviewRecord | null {
@@ -496,6 +521,7 @@ export class ClassReviewStore {
       ...(r.action_id ? { actionId: String(r.action_id) } : {}),
       attemptCount: Number(r.attempt_count), ...(r.next_attempt_at ? { nextAttemptAt: String(r.next_attempt_at) } : {}),
       ...(r.dead_lettered_at ? { deadLetteredAt: String(r.dead_lettered_at) } : {}),
+      ...(r.reader_decision_json ? { readerDecision: JSON.parse(String(r.reader_decision_json)) as ReaderDecision } : {}),
       createdAt: String(r.created_at), updatedAt: String(r.updated_at), version: Number(r.version),
     };
   }
@@ -505,6 +531,8 @@ export class ClassReviewStore {
     const additions: Array<[string, string]> = [
       ['authority_machine_id', `TEXT NOT NULL DEFAULT ''`], ['recurrence_count', 'INTEGER NOT NULL DEFAULT 0'],
       ['deferred_tracking_id', 'TEXT'], ['superseded_by', 'TEXT'], ['supersession_audit_json', 'TEXT'],
+      // Rows from before this column stay 0: they are never handed over and never decided by a reader.
+      ['awaiting_reader', 'INTEGER NOT NULL DEFAULT 0'], ['handed_over_at', 'TEXT'], ['reader_decision_json', 'TEXT'],
     ];
     for (const [name, sql] of additions) if (!columns.has(name)) this.db.exec(`ALTER TABLE class_reviews ADD COLUMN ${name} ${sql}`);
     this.db.prepare(`UPDATE class_reviews SET authority_machine_id=? WHERE authority_machine_id=''`).run(this.machineId);
@@ -570,6 +598,7 @@ export function mergeClassReviewRecords(records: ClassReviewRecord[]): ClassRevi
         initiativeId: authority.initiativeId,
         actionId: authority.actionId,
       } : {}),
+      ...(authority.readerDecision ? { readerDecision: authority.readerDecision } : {}),
       effectiveOrigin: observations.some((observation) => observation.correctionOrigin === 'operator-attributed') ? 'operator-attributed' : 'agent-self',
       fillState, standardOutcome, processOutcome, reviewLifecycle,
       lifecycleAuthority: authority.lifecycleAuthority,
@@ -581,12 +610,4 @@ export function mergeClassReviewRecords(records: ClassReviewRecord[]): ClassRevi
     };
   }
   return merged;
-}
-
-function mergeOutcome(a: OutcomeLifecycle, b: OutcomeLifecycle): OutcomeLifecycle {
-  if (a === b) return a;
-  if (TRUE_TERMINALS.has(b)) return b;
-  if (TRUE_TERMINALS.has(a)) return a;
-  const rank: Record<OutcomeLifecycle, number> = { proposed: 0, deferred: 1, 'expired-unreviewed': 1, ratified: 2, shipped: 3, rejected: 2, 'no-action': 2 };
-  return rank[b] >= rank[a] ? b : a;
 }

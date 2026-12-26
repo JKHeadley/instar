@@ -905,8 +905,8 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
     name: 'correctionClassReview',
     configPath: 'monitoring.correctionClassReview.enabled',
-    description: 'Record-time correction → standards/process class review and bounded durable-outcome drain.',
-    justification: 'Ships dryRun:true: dev agents exercise classification and would-route auditing, but create no Initiative, Action, Attention item, or blocking refusal until a deliberate dryRun:false. Bounded retries, per-tick/open-artifact caps, shared IntelligenceProvider attribution, scrubbedSummary-only egress, and no direct standards/memory writes.',
+    description: 'Record-time correction → standards/process class review, decided by a named reader.',
+    justification: 'Ships dryRun:true: dev agents only log that a review would open. Live, the model proposes and a named reader decides; no Initiative, Action, Attention item or owner message is made, and nothing is refused unless refuseUnreviewedFixes is set. Bounded retries, per-tick cap, one collected handoff a day, shared IntelligenceProvider attribution, scrubbedSummary-only egress, and no direct standards/memory writes.',
   },
   {
     name: 'completionClaimVerification',

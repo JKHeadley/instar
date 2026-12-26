@@ -8411,8 +8411,10 @@ export interface MonitoringConfig {
     dryRun?: boolean;
     maxReviewsPerTick?: number;
     maxAttempts?: number;
-    maxOpenArtifacts?: number;
-    agingDays?: number;
+    /** The session that decides reviews; none named = nothing is handed over and no reader can decide. */
+    readerSession?: string;
+    /** Refuse a correction's own fix or promise until the model or the reader has answered its review. Off: only noted. */
+    refuseUnreviewedFixes?: boolean;
   };
   /** Verify-Before-Done observe-only completion signal; never blocks in v1. */
   completionClaimVerification?: {
