@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-26T05:17:56.855Z",
+  "slug": "group-kept-agent-and-failing-job",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 151,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/install.ts",
+      "src/commands/server.ts",
+      "src/core/types.ts",
+      "src/data/awareness/job-failure-owner.md",
+      "src/localVerify/lineSteward/lineState.ts",
+      "src/monitoring/healthIssues.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 140,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8a7f5440b38858bf6765b6285dd6dc243a1d0d847b4f5562c81b8776e308b2aa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new timer: one message per outage from the existing failure notice; one that reached nobody is tried again only with the next notice."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T05-17-32-374Z-group-kept-agent-and-failing-job-c1519af1.json",
+      "hash": "15c441355d25f73feb800cf61e9060afc666df62",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-agent-and-failing-job.md",
+      "hash": "7f79cc267566d7a74e1534c5f413ab9a093d869b",
+      "stagedHash": "7f79cc267566d7a74e1534c5f413ab9a093d869b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 92
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 135
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 336
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "60e33a8765abdb78bb8d1c8bd04577cf1e113e28",
+        "stagedBlob": "f4e97bdcaf96705f0bcf8e4e1a23e19f1a2f48cc"
+      },
+      {
+        "path": "src/commands/install.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "8b6a2b6e78062a5002cfe987ee857debf4a37ebe",
+        "stagedBlob": "dc92e63ffed0b0c18061f36abedaec54806e8c9b"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "770a45d08400521b6490a356b4a6cdbb5adc02cd",
+        "stagedBlob": "dddff884009d0b17749c20d8e66569fe72db765e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "116672848b569ad3e0b22f64dc25e6dbd2c8f9ef",
+        "stagedBlob": "3224536f5d47485426e4f9e0732375d93e68f2f6"
+      },
+      {
+        "path": "src/data/awareness/job-failure-owner.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bb3a55a5d83b35cfc9c367e2d15047d89870d431"
+      },
+      {
+        "path": "src/localVerify/lineSteward/lineState.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "1290b9d5e10c97b547dd7c0f242fbf08e1b5715f",
+        "stagedBlob": "9c74cc1e3d9815f2d5891b967d3a99f868ed55c4"
+      },
+      {
+        "path": "src/monitoring/healthIssues.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "7a41604124ffe90be6f65d65654ea17d5654e07e",
+        "stagedBlob": "5067fc719b774149f2a4a5886663838d30a36701"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 73,
+        "deleted": 0,
+        "baseBlob": "61ed28b5c9391199901669c00e4d35cce0c22c45",
+        "stagedBlob": "8b3c4ab39064c568ba3636d320914728a61f72d6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "5259a9c485342b3663c1a5242ade536c53a01a99",
+        "stagedBlob": "0ed1f6a27bdc7876807d77bc536f20a7d185616c"
+      }
+    ]
+  }
+}

@@ -109,12 +109,18 @@ export function agentDirFor(name: string): string {
   return path.join(standaloneAgentsDir(), name);
 }
 
+/** Whether a folder already holds an agent, finished or not. */
+function holdsAgent(agentDir: string): boolean {
+  return ['config.json', 'AGENT.md'].some((file) => fs.existsSync(path.join(agentDir, '.instar', file)));
+}
+
 /** Refuses a bad or taken name, before anything is installed. */
 export function validateNewAgentName(name: string): string | null {
   if (!validateAgentName(name)) {
     return 'That name won\'t work. Use letters, numbers, hyphens or underscores, starting with a letter or number.';
   }
-  if (fs.existsSync(path.join(agentDirFor(name), '.instar', 'config.json'))) {
+  // A copy restored from GitHub has AGENT.md but no config.json: that name is taken too.
+  if (holdsAgent(agentDirFor(name))) {
     return `You already have an agent called ${name}. Pick another name, or just talk to that one.`;
   }
   return null;
@@ -400,10 +406,10 @@ export function buildInstallHandlers(env: InstallEnv): Partial<Record<import('./
 
     'agent-init': async (answers) => {
       const file = agentConfigFile(answers);
-      // The name was free when asked, so a config here is this install's own, stopped partway. A
-      // config appears midway through init, so it can't prove init finished: set it aside and redo it.
-      if (fs.existsSync(file)) {
-        const dir = agentDirFor(answers.agentName!);
+      // The name was free when asked, so an agent here is this install's own, stopped partway. Its
+      // files appear midway through init, so they can't prove init finished: set it aside and redo it.
+      const dir = agentDirFor(answers.agentName!);
+      if (holdsAgent(dir)) {
         fs.renameSync(dir, `${dir}.partial-${env.now()}`);
       }
       await env.initAgent(answers);

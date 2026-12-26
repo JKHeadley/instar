@@ -7380,6 +7380,10 @@ export function createRoutes(ctx: RouteContext): Router {
     refreshHealthJobStates();
     const jobFailures = summarizeJobFailures(healthJobStates ? [...healthJobStates.rows.values()] : []);
     const totalFailures = jobFailures.current;
+    // The part no agent session was told about; only that part is a matter for the owner.
+    const untoldFailures = healthJobStates && ctx.scheduler?.failureOwnerTold
+      ? summarizeJobFailures([...healthJobStates.rows.values()].filter((r) => !ctx.scheduler!.failureOwnerTold(r.slug))).current
+      : totalFailures;
 
     // Only RECENT degradations count toward health status + the reported count/summary.
     // Events are append-only and never self-clear, so a single old transient fallback
@@ -7487,6 +7491,7 @@ export function createRoutes(ctx: RouteContext): Router {
       base.mobileRoutes = ctx.mobileOwnNames ? ctx.mobileOwnNames.healthSnapshot() : { enabled: false };
       base.schedulerRunning = ctx.scheduler !== null;
       base.consecutiveJobFailures = ctx.scheduler && healthJobStates?.measuredAt == null ? null : totalFailures;
+      if (untoldFailures !== totalFailures) base.jobFailuresNoAgentTold = untoldFailures;
       if (ctx.scheduler) {
         const measuredAt = healthJobStates?.measuredAt ?? null;
         let oldestReadAt: number | null = null;

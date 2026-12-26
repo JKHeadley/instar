@@ -42,6 +42,9 @@ export interface SkewAttempt {
   reservationId?: string;
 }
 
+/** How long a machine may trail a new lead version before the episode counts towards flapping. */
+const VERSION_CATCH_UP_MS = 15 * 60_000;
+
 export type SkewOutcome = 'superseded' | 're-admitted' | 'cleared-externally';
 
 export interface SkewRow {
@@ -330,11 +333,19 @@ export class LineStateStore {
     return row;
   }
 
-  /** Non-superseded closed episodes for this machine inside the flapping window (plus the open one). */
+  /**
+   * Non-superseded episodes for this machine inside the flapping window (plus the open one).
+   * A normal update puts the lead ahead for a few minutes, so a quick catch-up to a lead version
+   * this machine fell behind on only once is not counted. Falling behind the SAME version again is.
+   */
   skewEpisodesInWindow(machineId: string, windowMs: number): number {
-    const since = this.now() - windowMs;
-    const closed = this.closedSkew(machineId).filter((r) => r.outcome !== 'superseded' && Date.parse(r.openedAt) >= since).length;
-    return closed + (this.openSkew(machineId) ? 1 : 0);
+    const now = this.now();
+    const open = this.openSkew(machineId);
+    const rows = [...this.closedSkew(machineId).filter((r) => r.outcome !== 'superseded' && Date.parse(r.openedAt) >= now - windowMs), ...(open ? [open] : [])];
+    const catchUp = (r: SkewRow): boolean => r.causes.every((c) => c === 'instar-version') && r.failures === 0
+      && (r.closedAt ? Date.parse(r.closedAt) : now) - Date.parse(r.openedAt) <= VERSION_CATCH_UP_MS
+      && rows.filter((o) => o.lead.instarVersion === r.lead.instarVersion).length === 1;
+    return rows.filter((r) => !catchUp(r)).length;
   }
 
   /** `superseded` closures for this machine inside the window: the lead-unstable count. */

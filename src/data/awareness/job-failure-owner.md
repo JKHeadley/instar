@@ -1,0 +1,4 @@
+---
+title: Who is told when a scheduled job keeps failing
+---
+A job names the session that repairs it with the tag `owner:SESSION` in its `tags`. When the job reaches its failure limit (3 in a row, 2 for a high or critical job), that session gets one message per outage. If the job names no owner, or its owner is not running, the session in `scheduler.failureOwnerSession` gets it; that setting is empty until someone sets it. Once an agent session has the message, "Scheduled jobs keep failing" leaves the person's Needs you list and stays under Health. If no session was reached, the row stays on the list and the message is tried again with the next notice. When I create a job, I add the tag. When I get such a message, I read `curl -H "Authorization: Bearer $AUTH" http://localhost:{{port}}/jobs/SLUG/history`, find the cause and repair the job.

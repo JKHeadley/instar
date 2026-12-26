@@ -114,6 +114,95 @@ describe('JobScheduler bounded failure escalation', () => {
     await vi.advanceTimersByTimeAsync(60 * 60_000); expect(send).toHaveBeenCalledOnce();
   });
 
+  describe('the session that can repair the job', () => {
+    const owned: JobDefinition = { ...job, priority: 'medium', tags: ['cat:x', 'owner:echo-momentum'] };
+    const fail = (target: JobScheduler, n: number, j: JobDefinition = owned) => (target as unknown as {
+      alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void>;
+    }).alertOnConsecutiveFailures(j, n, 'script failed');
+    const recover = (target: JobScheduler) =>
+      (target as unknown as { clearFailureAlertState(slug: string): void }).clearFailureAlertState(job.slug);
+    const wire = (send: (...a: [string, string, string]) => Promise<boolean>, fallback: string | null = 'echo-fallback') => {
+      scheduler.setMessenger({ send: vi.fn().mockResolvedValue({ delivered: false, recorded: true, quietId: 'q' }) } as unknown as MessagingAdapter);
+      scheduler.setFailureOwnerNotifier({ fallbackSession: () => fallback, send });
+      (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [owned]; // a reminder reads the loaded job
+    };
+
+    it('gets one message at the third failure, even when the notice for the person is filed quietly', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send);
+      await fail(scheduler, 2);
+      expect(send).not.toHaveBeenCalled();
+      for (const n of [3, 4, 28]) await fail(scheduler, n);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toBe('echo-momentum');
+      expect(send.mock.calls[0][2]).toContain('failed 3 times in a row. You are named as its owner.');
+      expect(scheduler.failureOwnerTold(job.slug)).toBe(true);
+    });
+
+    it('is told again only for a new outage', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send);
+      await fail(scheduler, 3);
+      recover(scheduler);
+      expect(scheduler.failureOwnerTold(job.slug)).toBe(false);
+      await fail(scheduler, 3);
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    it('is the fallback when no owner is named or the owner cannot be reached', async () => {
+      const send = vi.fn(async (session: string) => session === 'echo-fallback');
+      wire(send);
+      await fail(scheduler, 3);
+      expect(send.mock.calls.map((c) => c[0])).toEqual(['echo-momentum', 'echo-fallback']);
+      expect(send.mock.calls[1][2]).toContain('Its owner echo-momentum could not be reached');
+      recover(scheduler);
+      send.mockClear();
+      await fail(scheduler, 3, { ...owned, tags: undefined });
+      expect(send.mock.calls.map((c) => c[0])).toEqual(['echo-fallback']);
+      expect(send.mock.calls[0][2]).toContain('It names no owner');
+    });
+
+    it('nobody reached is never counted as told, and is tried again with the next notice, not on each failure', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const send = vi.fn().mockRejectedValue(new Error('no such session'));
+      wire(send, null);
+      await fail(scheduler, 3);
+      await fail(scheduler, 4);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(scheduler.failureOwnerTold(job.slug)).toBe(false);
+      send.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(scheduler.failureOwnerTold(job.slug)).toBe(true);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    it('with neither owner nor fallback nothing is sent and the notice goes out as before', async () => {
+      const send = vi.fn().mockResolvedValue(true);
+      wire(send, null);
+      await fail(scheduler, 3, { ...owned, tags: undefined });
+      expect(send).not.toHaveBeenCalled();
+      expect(state.get<any>('job-failure-alert-health-check').quietId).toBe('q');
+    });
+
+    it('a restart remembers that the owner was told; a recovery during the send leaves no outage behind', async () => {
+      wire(vi.fn().mockResolvedValue(true));
+      await fail(scheduler, 3);
+      const again = new JobScheduler({ jobsFile: path.join(tmpDir, 'jobs.json'), projectDir: tmpDir, startupGraceMs: 0 } as never, sessions, state, stateDir);
+      try {
+        again.start();
+        again.activateFailureAlertDelivery();
+        expect(again.failureOwnerTold(job.slug)).toBe(true);
+      } finally { again.stop(); }
+      recover(scheduler);
+      wire(async () => { recover(scheduler); return true; });
+      await fail(scheduler, 3);
+      expect(state.get('job-failure-alert-health-check')).toBeFalsy();
+      expect(scheduler.failureOwnerTold(job.slug)).toBe(false);
+    });
+  });
+
   it('repairs a historically missed alert when the count is already past threshold', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     scheduler.setMessenger({ send } as MessagingAdapter);

@@ -134,6 +134,34 @@ describe('Setup Wizard Completeness', () => {
     });
   });
 
+  // ── A restored copy has no settings ─────────────────────────
+
+  describe('restore without config.json', () => {
+    const from = skill.indexOf('### Restore Flow');
+    const connect = skill.indexOf('### Connect Flow', from);
+    const flow = skill.slice(from, connect);
+
+    it('adds only the missing settings, before the greeting and the start', () => {
+      expect(flow).not.toContain('init --standalone');
+      const settings = flow.indexOf('[ -f "$TARGET/.instar/config.json" ] || npx instar init --dir "$TARGET"');
+      expect(settings).toBeGreaterThan(-1);
+      expect(settings).toBeLessThan(flow.indexOf('Welcome back!'));
+      expect(settings).toBeLessThan(flow.indexOf('config.sessions.tmuxPath'));
+      expect(settings).toBeLessThan(flow.indexOf('**Start the server and greet**'));
+    });
+
+    it('a restore by address does not ask for a file that is never in the copy', () => {
+      const byAddress = skill.slice(connect, skill.indexOf('**Step 3: Network pairing fallback**', connect));
+      expect(byAddress).not.toMatch(/Validate the cloned state \([^)]*config\.json/);
+      expect(byAddress).toContain('step 2 of the [Restore Flow]');
+    });
+
+    it('a copy of the inside of .instar is told apart by its files and not called useless', () => {
+      expect(flow).toContain('by its files and never by the repository');
+      expect(flow).toMatch(/`AGENT\.md` at the top and no `\.instar`\*\*: a state-only copy\.[^\n]*identity was found in it[^\n]*cannot put such a copy in place yet[^\n]*do not offer a fresh start/);
+    });
+  });
+
   // ── Phase Ordering ───────────────────────────────────────────
 
   describe('phase ordering', () => {
