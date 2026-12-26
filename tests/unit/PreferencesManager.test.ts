@@ -137,7 +137,7 @@ describe('PreferencesManager', () => {
       ] };
       const block = formatPreferencesForSessionStart(store, 1200);
       expect(block.split('\n').find((line) => line.startsWith('  - '))).toContain('Write recipes in grams.');
-      expect(block).toContain('Where two disagree, the newer one holds');
+      expect(block).toContain('The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one.');
       const all = formatPreferencesForSessionStart(store, 4000);
       expect(all.indexOf('Old wish 0')).toBeLessThan(all.indexOf('Same day, less sure.'));
     });
@@ -168,7 +168,7 @@ describe('PreferencesManager', () => {
         dedupeCount: 1,
       }));
       const store: PreferencesStore = { schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: prefs };
-      const maxBytes = 600;
+      const maxBytes = 700; // room for the fixed lines and one entry
       const block = formatPreferencesForSessionStart(store, maxBytes);
       expect(Buffer.byteLength(block, 'utf-8')).toBeLessThanOrEqual(maxBytes);
       expect(block).toContain("<auto-learned-preference src='correction-loop'>");

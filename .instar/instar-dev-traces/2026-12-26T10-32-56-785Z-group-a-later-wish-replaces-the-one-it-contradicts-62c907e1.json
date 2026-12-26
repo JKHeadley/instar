@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-later-wish-replaces-the-one-it-contradicts",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T10:32:56.785Z",
+  "artifactPath": "upgrades/side-effects/group-a-later-wish-replaces-the-one-it-contradicts.md",
+  "artifactSha256": "6d4f004a02d7723a8b77cb5412a310e8adfca009bd5f3ff94a25d7c3260a8a35",
+  "coveredFiles": [
+    "src/core/PreferencesManager.ts",
+    "src/monitoring/CorrectionAnalyzer.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/monitoring/correctionFirstMention.ts",
+    "tests/e2e/correction-learning-lifecycle.test.ts",
+    "tests/unit/PreferencesManager.test.ts",
+    "tests/unit/correction-first-mention.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Advice only, behind a switch that is off; the one part that always works is a clearer sentence. Undone by the switch or a revert.",
+  "eli16Path": "upgrades/side-effects/a-later-wish-replaces-the-one-it-contradicts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-later-wish-replaces-the-one-it-contradicts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0e6e2d31ee4b5fc2b6bd8940f5cef68765aa0fb6c68e32e115ac7a1095c68a99",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T10:32:57.279Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

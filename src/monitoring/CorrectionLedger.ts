@@ -493,11 +493,17 @@ export class CorrectionLedger {
           this.db.prepare('UPDATE correction_records SET failure_case_json=? WHERE id=?').run(JSON.stringify(failure), id);
           this.appendFailureEpisode(id, existing.version, failure);
         }
-        // The key drops words such as "don't", so a repeat may say the opposite of the sentence kept here. Only the
-        // kept sentence was or is judged; any other wording under its key goes back to the recurrence gate.
+        // The key drops words such as "don't" and the order of words, so a repeat may say the opposite of the sentence
+        // kept here. A new wording that was judged and qualifies takes its place and opens the record again, so that it
+        // is stored; any other wording only takes the first mention back, and the recurrence gate decides.
         const other = existing.learning !== input.learning;
         const judged = input.firstMention ?? existing.firstMention;
-        if (judged && (input.firstMention || other)) {
+        if (other && input.firstMention?.qualifies) {
+          this.db.prepare(`UPDATE correction_records SET learning=?, scrubbed_summary=?, llm_confidence=?, deterministic_weight=?,
+            first_mention_json=?, status='open', routed_via=NULL, verify_window_start=NULL, verify_window_end=NULL,
+            route_cluster_id=NULL, reopen_count=0 WHERE id=?`)
+            .run(input.learning, input.scrubbedSummary, llmConfidence, input.deterministicWeight, JSON.stringify(input.firstMention), id);
+        } else if (judged && (input.firstMention || other)) {
           const kept = other && judged.qualifies ? { ...judged, qualifies: false, why: 'another-wording' } : judged;
           this.db.prepare('UPDATE correction_records SET first_mention_json=? WHERE id=?').run(JSON.stringify(kept), id);
         }

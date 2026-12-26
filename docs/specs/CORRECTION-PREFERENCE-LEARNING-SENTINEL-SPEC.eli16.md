@@ -62,7 +62,7 @@ wording look “fixed” while another keeps recurring.
 
 ## A lasting wish can count the first time
 
-Waiting for repeats means a person has to say the same thing several times. With a switch that is off by default, a wish can count at once. Two different models must both call it lasting. The second one also sees the original message and checks that the kept sentence is clear, adds nothing and gives no permission. A wish with an end, such as "until June", still waits. So does anything unclear. If a later message under the same entry says something else, the early yes is taken back.
+Waiting for repeats means a person has to say the same thing several times. With a switch that is off by default, a wish can count at once. Two different models must both call it lasting. The second one also sees the original message and checks that the kept sentence is clear, adds nothing and gives no permission. A wish with an end, such as "until June", still waits. So does anything unclear. People change their minds: if a later message says the opposite, and both models call that one lasting too, the later wish takes the place of the earlier one at once. If they do not, the earlier one stays and its early yes is taken back. A sentence that loosens a safety rule never takes the place of the rule.
 
 At the start of a session the newest wish now stands first. Before, an old wish heard twice stood above every new one.
 
