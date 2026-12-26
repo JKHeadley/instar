@@ -11,8 +11,8 @@
  *   - When ON, escalations within the coalesce window flush as ONE consolidated
  *     message to ONE reused system topic. Never one-message-per-session.
  *   - When a single session escalates, the message preserves its original text;
- *     when multiple coalesce, composeMessage produces a single CTA-bearing
- *     listing.
+ *     when multiple coalesce, every sentinel's own text is listed unchanged,
+ *     cut into several messages only when one would be too long.
  *   - Send failures land in the audit trail as 'notify-error' (not silent).
  */
 
@@ -98,19 +98,16 @@ describe('SentinelNotifier — escalate() with telegramEscalation ON, coalescing
       { log: sink.log, sendConsolidated: async (t) => { sent.push(t); return true; } },
       { telegramEscalation: true, coalesceWindowMs: 100 },
     );
-    n.escalate('silence', 'agent-1', 'one quiet');
+    n.escalate('silence', 'agent-1', 'agent-1 went quiet.');
     await vi.advanceTimersByTimeAsync(30);
-    n.escalate('silence', 'agent-2', 'two quiet');
+    n.escalate('context-wedge', 'agent-2', 'agent-2 is stuck. Want me to restart it?');
     await vi.advanceTimersByTimeAsync(30);
-    n.escalate('socket-disconnect', 'agent-3', 'three quiet');
+    n.escalate('socket-disconnect', 'agent-3', 'agent-3 lost its connection.');
     await vi.advanceTimersByTimeAsync(100);
     // ONE send, listing all three.
     expect(sent.length).toBe(1);
-    expect(sent[0]).toMatch(/3 background sessions/);
-    expect(sent[0]).toMatch(/agent-1/);
-    expect(sent[0]).toMatch(/agent-2/);
-    expect(sent[0]).toMatch(/agent-3/);
-    expect(sent[0]).toMatch(/dig into them/i); // CTA
+    // Each session keeps its own cause, and the one real question stays word for word.
+    expect(sent[0]).toBe('Updates on 3 background sessions:\n• agent-1 went quiet.\n• agent-2 is stuck. Want me to restart it?\n• agent-3 lost its connection.');
   });
 
   it('deduplicates by sessionName — a session that re-escalates within the window only contributes ONE pending entry', async () => {
@@ -120,15 +117,48 @@ describe('SentinelNotifier — escalate() with telegramEscalation ON, coalescing
       { log: sink.log, sendConsolidated: async (t) => { sent.push(t); return true; } },
       { telegramEscalation: true, coalesceWindowMs: 100 },
     );
-    n.escalate('silence', 'agent-1', 'first');
-    n.escalate('silence', 'agent-1', 'second');
-    n.escalate('silence', 'agent-2', 'another');
+    n.escalate('silence', 'agent-1', 'agent-1 went quiet; restarting it.');
+    n.escalate('silence', 'agent-1', 'agent-1 is back.');
+    n.escalate('silence', 'agent-2', 'agent-2 went quiet.');
     await vi.advanceTimersByTimeAsync(150);
     expect(sent.length).toBe(1);
     // Multi-session listing: each session listed exactly once (no duplicate agent-1).
     expect(sent[0]).toMatch(/2 background sessions/);
     expect((sent[0].match(/agent-1/g) || []).length).toBe(1);
     expect((sent[0].match(/agent-2/g) || []).length).toBe(1);
+    expect(sent[0]).toContain('agent-1 is back.'); // the later notice of the same sentinel counts
+    expect(sent[0]).not.toContain('?'); // notices that only inform ask nothing together either
+  });
+
+  it.each([['silence', 'context-wedge'], ['context-wedge', 'silence']])('two sentinels on one session (%s first) keep both notices, one line each', async (first, second) => {
+    const sent: string[] = [];
+    const sink = makeLog();
+    const n = new SentinelNotifier({ log: sink.log, sendConsolidated: async (t) => { sent.push(t); return true; } }, { telegramEscalation: true, coalesceWindowMs: 100 });
+    const text: Record<string, string> = { silence: 'agent-1 went quiet.', 'context-wedge': 'agent-1 is stuck. Want me to restart it?' };
+    n.escalate(first, 'agent-1', text[first]);
+    n.escalate(second, 'agent-1', text[second]);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(sent).toEqual([`Updates on 1 background session:\n• ${text[first]}\n• ${text[second]}`]);
+    expect(sink.entries.find((e) => e.kind === 'escalation-sent')?.sessionName).toBe('agent-1');
+  });
+
+  it('a batch too long for Telegram is cut between whole notices, and every part records its own outcome', async () => {
+    const sent: string[] = [];
+    const sink = makeLog();
+    const answers = [true, { recorded: true, delivered: false, quietId: 'quiet-1' } as const, false];
+    const n = new SentinelNotifier({ log: sink.log, sendConsolidated: async (t) => { sent.push(t); return answers[sent.length - 1]; } }, { telegramEscalation: true, coalesceWindowMs: 100 });
+    const notices = Array.from({ length: 60 }, (_, i) => [`worker-${i + 10}`, `worker-${i + 10} ${'x'.repeat(150)}.`]);
+    notices.push(['worker-99', 'worker-99 is stuck. Want me to restart it?']);
+    for (const [name, text] of notices) n.escalate('context-wedge', name, text);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(sent.length).toBe(3);
+    for (const part of sent) expect(part.length).toBeLessThanOrEqual(3500);
+    // Nothing is lost, doubled or cut: the lines of all parts are the notices in their order.
+    expect(sent.flatMap((part) => part.split('\n').slice(1))).toEqual(notices.map(([, text]) => `• ${text}`));
+    expect(sent[2].endsWith('worker-99 is stuck. Want me to restart it?')).toBe(true);
+    const outcomes = sink.entries.filter((e) => e.sentinel === 'sentinel-notifier');
+    expect(outcomes.map((e) => e.kind)).toEqual(['escalation-sent', 'quiet-recorded', 'notify-error']);
+    expect(outcomes.flatMap((e) => e.sessionName.split(','))).toEqual(notices.map(([name]) => name));
   });
 
   it('records escalation-sent on success and notify-error on failure', async () => {

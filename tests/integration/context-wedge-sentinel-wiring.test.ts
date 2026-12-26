@@ -147,6 +147,30 @@ describe('ContextWedgeSentinel — end-to-end through SentinelNotifier', () => {
     expect(sent[0]).toMatch(/restart/i);
   });
 
+  it('a failed restart and a restart that is switched off in one message: only the second one asks', async () => {
+    const { notifier, sent } = makeRig({ telegramEscalation: true });
+    for (const [name, enabled] of [['echo-failed', true], ['echo-off', false]] as const) {
+      const sentinel = new ContextWedgeSentinel(
+        buildContextWedgeDeps({
+          sessions: surfaceWith(WEDGE_TAIL),
+          escalate: (session, text) => notifier.escalate('context-wedge', session, text),
+          autoRecovery: { enabled, dryRun: false },
+          freshRespawn: async () => false,
+        }),
+        { confirmWindowMs: 45_000 },
+      );
+      sentinel.scanSession(name);
+    }
+    await vi.advanceTimersByTimeAsync(46_000); // confirm
+    await vi.advanceTimersByTimeAsync(100); // coalesce flush
+    expect(sent).toHaveLength(1);
+    const [heading, failed, off] = sent[0].split('\n');
+    expect(heading).toBe('Updates on 2 background sessions:');
+    expect(failed).toBe('• echo-failed is blocked by a stuck-context error, and my automatic restart of it did not work. It may not be working right now.');
+    expect(off).toMatch(/^• echo-off .*Want me to restart it\?$/);
+    expect(sent[0].match(/\?/g)).toHaveLength(1);
+  });
+
   it('false alarm: signature scrolls out of tail during confirm → no respawn, no escalation', async () => {
     const { notifier, log, sent } = makeRig({ telegramEscalation: true });
     let respawns = 0;

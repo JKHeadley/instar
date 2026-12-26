@@ -220,6 +220,83 @@ describe('a mature topic still stages (one placeholder per section, never per ro
   });
 });
 
+describe('older operator messages that the packet does not carry are counted', () => {
+  const line = (n: number) => `${n} older operator message${n === 1 ? ' in the available history was' : 's in the available history were'} left out by selection. Before you say that the operator never said or decided something, search them: GET /topic/search?topic=${T}&q=WORDS on your agent server (bearer token); all WORDS must occur, so use one or two. No hit does not prove that it was never said.`;
+  const said = (t: Topic, from: number, to: number) => { for (let i = from; i <= to; i++) opRow(t, i, `Wish number ${i}.`); };
+  const WHOLE = 'Nothing: this is the whole packet.';
+
+  it('beyond the newest 20 it says how many are missing and how to find them, and no longer calls itself whole', () => {
+    const t = topic();
+    said(t, 1, 40);
+    anchor(t, [1]);
+    const p = build(t);
+    expect(new Set(p.fullSpans.map((s) => s.messageId)).size).toBe(21);
+    expect(p.full.split('\n')).toContain(line(19));
+    expect(p.full).not.toContain(WHOLE);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('a message that is framing, decision and lasting at once is not counted; a lasting one whose decision was withdrawn is', () => {
+    const t = topic();
+    said(t, 1, 30);
+    anchor(t, [2]);
+    for (const id of [2, 4, 5]) t.store.writeDerived(T, 'u-lasting', `m-${id}`, { lasting: true, quoteSha256: rowRefFor(id, t.rows.get(id)!.text).sha256 }, meta());
+    decision(t, 'dc-two', 2);
+    decision(t, 'dc-two-again', 2);
+    decision(t, 'dc-three', 3);
+    decision(t, 'dc-taken-back', 4, 'withdrawn');
+    const p = build(t);
+    // Shown: 2, 3, 5 and 11 to 30. Left out: 1, 4 and 6 to 10.
+    expect([...new Set(p.fullSpans.map((s) => s.messageId))].filter((i) => i < 11).sort((a, b) => a - b)).toEqual([2, 3, 5]);
+    expect(p.full.split('\n')).toContain(line(7));
+  });
+
+  it('when every listed message is in the packet there is no such line', () => {
+    const t = topic();
+    said(t, 1, 20);
+    const p = build(t);
+    expect(p.full).not.toContain('left out by selection');
+    expect(p.full).toContain(WHOLE);
+  });
+
+  it('a history that starts late: only what is available is counted, and no total is claimed', () => {
+    const t = topic();
+    said(t, 50, 70);
+    const p = build(t);
+    expect(p.full.split('\n')).toContain(line(1));
+    expect(p.full).not.toContain(WHOLE);
+  });
+
+  it('a chosen message whose text is gone keeps its own line and is not counted again', () => {
+    const t = topic();
+    said(t, 1, 22);
+    t.rows.delete(10);
+    const p = build(t);
+    expect(p.missingRows).toEqual([10]);
+    expect(p.full).toContain('missing: operator message #10 is not in TopicMemory.');
+    expect(p.full.split('\n')).toContain(line(2));
+  });
+
+  it('what was only shortened for size keeps its own count, and both limits hold', () => {
+    const t = topic();
+    for (let i = 1; i <= 400; i++) opRow(t, i, `Decision ${i}: ${'keep it simple and tell me after; '.repeat(12)}`.trim());
+    anchor(t, [1]);
+    for (let i = 101; i <= 400; i++) decision(t, `dc-${i}`, i);
+    layers(t, { chunks: 2 });
+    const p = build(t);
+    const whole = new Set(p.fullSpans.map((s) => s.messageId)).size;
+    const begun = [...p.full.matchAll(/^- #\d+ · .* · begins: /gm)].length;
+    const counted = Number(/^\((\d+) more, not listed/m.exec(p.full)![1]);
+    expect(whole + begun + counted).toBe(301);
+    const lines = p.full.split('\n');
+    expect(lines).toContain(line(99));
+    expect(lines.indexOf(line(99))).toBeLessThan(lines.findIndex((l) => l.startsWith('Every operator message this packet would quote')));
+    expect(p.full.length).toBeLessThanOrEqual(STANDING_PACKET_FULL_TARGET_CHARS);
+    expect(p.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+});
+
 describe('the agent\'s last reply and unsafe characters', () => {
   it('the full packet stays near 40,000 characters: the first in priority whole, the rest one line each, the oldest lines counted', () => {
     const t = topic();

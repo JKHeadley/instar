@@ -216,7 +216,8 @@ describe('ContextWedgeSentinel — recovery outcomes', () => {
     s.report('echo-wedged');
     await deps.drainTimers();
     expect(deps.captured).toHaveLength(1);
-    expect(deps.captured[0].text).toMatch(/did not clear/i);
+    // What happened and what follows from it; no offer that nobody would act on, and no claim that all is well.
+    expect(deps.captured[0].text).toBe('echo-wedged is blocked by a stuck-context error, and my automatic restart of it did not work. It may not be working right now.');
   });
 
   it('recoverFn throwing is treated as failed (no crash)', async () => {
@@ -229,6 +230,7 @@ describe('ContextWedgeSentinel — recovery outcomes', () => {
     await deps.drainTimers();
     expect(recoveryError).toBe(true);
     expect(deps.captured).toHaveLength(1); // escalated as failed
+    expect(deps.captured[0].text).toContain('my automatic restart of it did not work.');
   });
 });
 
@@ -349,6 +351,17 @@ describe('ContextWedgeSentinel — AUP wedge lifecycle', () => {
     await deps.drainTimers();
     expect(deps.captured).toHaveLength(1);
     expect(deps.captured[0].text).toMatch(/policy-rejection/i);
+    // With automatic recovery off a restart is the owner's decision, so this one stays a question.
+    expect(deps.captured[0].text).toMatch(/currently off\)\. Want me to restart it\?$/);
+  });
+
+  it('a failed restart after a policy rejection says so without a question', async () => {
+    const deps = makeDeps({ output: AUP_WEDGE_TAIL, outcome: 'failed' });
+    const s = new ContextWedgeSentinel(deps);
+    s.scanSession('echo-wedged');
+    await deps.drainTimers();
+    expect(deps.captured[0].text).toMatch(/is blocked by a policy-rejection loop .*, and my automatic restart of it did not work\./);
+    expect(deps.captured[0].text).not.toContain('?');
   });
 
   it('escalation message keeps the stuck-context wording for thinking-block wedges', async () => {

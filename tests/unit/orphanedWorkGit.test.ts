@@ -162,6 +162,28 @@ describe('makeOrphanedWorkSentinelDeps — real git', () => {
     }
   });
 
+  it('a copy with a finished commit and only an ignored file is not reported; an edit beside it is', async () => {
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'cache/\n');
+    const done = path.join(worktreesDir, 'done');
+    git(['worktree', 'add', '-q', '-b', 'done', done], repo);
+    fs.mkdirSync(path.join(done, 'cache'));
+    fs.writeFileSync(path.join(done, 'cache', 'result.txt'), 'made by a tool\n');
+    const reported = async () => (await runAgentWorktreeEvaluation({ instarRepo: repo, worktreesDir, githubMergeCheck: false, orphanedWork: { stateDir: path.join(root, 'done-state'), settleMs: 0 } }))
+      .orphanedEvents?.find((event) => event.path === done);
+    try {
+      expect(await reported()).toBeUndefined();
+      fs.writeFileSync(path.join(done, 'a.txt'), 'one\nleft behind\n');
+      expect(await reported()).toMatchObject({ changedFiles: 1, newFiles: 0 });
+    } finally {
+      git(['worktree', 'remove', '--force', done], repo);
+    }
+  });
+
+  it('a copy whose status cannot be read stays reported', () => {
+    const d = makeOrphanedWorkSentinelDeps({ instarRepo: repo, worktreesDir, stateDir, readGit: () => { throw new Error('status unavailable'); } });
+    expect(d.hasUncommittedWork(wt)).toBe(true);
+  });
+
   it('returns a failed listing as ok false instead of an empty success', async () => {
     const result = await runAgentWorktreeEvaluation({ instarRepo: root, worktreesDir, githubMergeCheck: false, orphanedWork: { stateDir: path.join(root, 'bad-state'), settleMs: 0 } });
     expect(result.ok).toBe(false);

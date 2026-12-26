@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-26T16:43:21.565Z",
+  "slug": "group-notices-say-what-is-known",
+  "headCommit": "b7c15f46a6b49921851f5cc71179bea56e910b10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 131,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/ActiveWorkSilenceSentinel.ts",
+      "src/monitoring/ContextWedgeSentinel.ts",
+      "src/monitoring/SentinelNotifier.ts",
+      "src/monitoring/SocketDisconnectSentinel.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/orphanedWorkGit.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 53
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6084605886e755fd35db446069f6d6227c5ba1b5213639b48d99c038dcb8f092",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Words in notices, one counted line and one question to git; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T16-42-55-701Z-group-notices-say-what-is-known-ab2b454f.json",
+      "hash": "723a047b05b8efd41d0e913fb897dbfb5160eda5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notices-say-what-is-known.md",
+      "hash": "02bf277d8ad4296bca83da26cc197d77edc152d3",
+      "stagedHash": "02bf277d8ad4296bca83da26cc197d77edc152d3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 85
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 176
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/ActiveWorkSilenceSentinel.ts",
+        "added": 17,
+        "deleted": 17,
+        "baseBlob": "af8d3411b7aa3ebaf0bcee799a75a0f936f175bd",
+        "stagedBlob": "11437c92474261ed23b5de8496ba8c5ecacec676"
+      },
+      {
+        "path": "src/monitoring/ContextWedgeSentinel.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1dd56c3c584c1db43dca363c070a4da0853d1023",
+        "stagedBlob": "8e8d3c2d0ba34fbfc42dcad582b55a4835ed6855"
+      },
+      {
+        "path": "src/monitoring/SentinelNotifier.ts",
+        "added": 43,
+        "deleted": 28,
+        "baseBlob": "8fa795526b2bfe52da1a890bb0e8dd2950a3c90a",
+        "stagedBlob": "22f4eb3cd906b70dd2a25949b2bf5268e9a20b26"
+      },
+      {
+        "path": "src/monitoring/SocketDisconnectSentinel.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ec888d529ece0d6735baffa4319b812ab8b8030d",
+        "stagedBlob": "7b28357fd92260000d45aa5654195f97f3b30824"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 9,
+        "deleted": 5,
+        "baseBlob": "2b08f933c8140cf969054b691e55ff1541c255e0",
+        "stagedBlob": "1383a1e2964cad9d240433e3842c42e67ca866be"
+      },
+      {
+        "path": "src/monitoring/orphanedWorkGit.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "224797ea33749da7d80a22614c16d4121b5d8e9c",
+        "stagedBlob": "cfa0238f0647b2fbf4c0c77718593443fbda8b92"
+      }
+    ]
+  }
+}

@@ -85,7 +85,7 @@ export interface ActiveWorkSilenceSentinelDeps {
   /** Auto-recovery primitive: fresh-respawn a confirmed-stuck session
    *  (conversation preserved via resume/bootstrap). Returns whether it succeeded.
    *  Optional — when absent (or autoRecover off) the sentinel falls back to the
-   *  ask-the-user escalation. DESTRUCTIVE (discards in-context work), so it only
+   *  tell-the-user escalation. DESTRUCTIVE (discards in-context work), so it only
    *  runs after the nudge fails AND is bounded by maxAutoRecoveries. */
   recoverFn?: (sessionName: string) => Promise<boolean>;
   /** Capture the session's CURRENT live tmux frame (HONEST-PROGRESS-MESSAGING
@@ -134,12 +134,12 @@ export interface ActiveWorkSilenceSentinelConfig {
    *  message. Default 90m. */
   activeWorkMaxFrozenIndicatorMs?: number;
   /** Auto-recover (respawn) a stalled session after the nudge fails, instead of
-   *  only asking the user. DARK by default — destructive (discards in-context
-   *  work), so opt-in. When off, behaviour is unchanged (nudge → ask). */
+   *  only telling the user. DARK by default — destructive (discards in-context
+   *  work), so opt-in. When off, behaviour is unchanged (nudge → tell). */
   autoRecover?: boolean;
   /** Hard cap on auto-recovery (respawn) attempts per stall episode. Prevents a
    *  respawn-loop on a session that stays stuck after a respawn. Default 1 —
-   *  one auto-respawn, then fall back to asking the user. */
+   *  one auto-respawn, then fall back to telling the user. */
   maxAutoRecoveries?: number;
 }
 
@@ -352,7 +352,7 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
     // threshold + failed-nudge as before.
     if (!this.deps.captureFrame) {
       this.deps.recordEvent?.('escalated_legacy', sessionName);
-      this.proceedEscalation(sessionName, this.honestAskMessage(sessionName));
+      this.proceedEscalation(sessionName, this.honestStallMessage(sessionName));
       return;
     }
 
@@ -399,7 +399,7 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
         const minutes = Math.max(1, Math.round(this.cfg.activeWorkMaxFrozenIndicatorMs / 60_000));
         void this.notify(
           sessionName,
-          `${friendlyName(sessionName)} has shown the same "working" frame for ${minutes} min with zero change — could be a long task, or a hang that froze mid-step. Worth a look?`,
+          `${friendlyName(sessionName)} has shown the same "working" screen for ${minutes} min. It may be on a long task, or it may have frozen. Nothing is needed from you unless you are waiting for it.`,
         );
         this.emit('escalated', sessionName);
         return;
@@ -444,7 +444,7 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
     // Corroborated wedge: no active-work indicator, no live sub-agent, and the
     // frame is in an indeterminate non-prompt state. This is a genuine freeze.
     this.deps.recordEvent?.('escalated_indeterminate', sessionName);
-    this.proceedEscalation(sessionName, this.honestAskMessage(sessionName));
+    this.proceedEscalation(sessionName, this.honestStallMessage(sessionName));
   }
 
   /** Mark a session as suppressed-active and (re)stamp the frozen-frame timer.
@@ -463,38 +463,38 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
     this.emit('suppressed-active', state.sessionName);
   }
 
-  /** The autoRecover-or-ask escalation, reached only after corroboration (or in
+  /** The autoRecover-or-tell escalation, reached only after corroboration (or in
    *  the legacy no-capture path). */
-  private proceedEscalation(sessionName: string, askText: string): void {
+  private proceedEscalation(sessionName: string, stallText: string): void {
     const state = this.states.get(sessionName);
     if (!state) return;
     // Auto-heal path (dark by default): after the nudge failed, recover the
-    // session (respawn) instead of only asking the user — bounded by
+    // session (respawn) instead of only telling the user — bounded by
     // maxAutoRecoveries so a session that stays stuck can't trigger a
-    // respawn-loop. Falls through to the ask-path when off / cap reached / no
+    // respawn-loop. Falls through to the tell-path when off / cap reached / no
     // recoverFn wired.
     if (this.cfg.autoRecover && this.deps.recoverFn && state.recoveryAttempts < this.cfg.maxAutoRecoveries) {
       void this.runRecovery(sessionName);
       return;
     }
     state.status = 'escalated';
-    void this.notify(sessionName, askText);
+    void this.notify(sessionName, stallText);
     this.emit('escalated', sessionName);
   }
 
   /** A3 honest wording — evidence + uncertainty, never an asserted conclusion. */
-  private honestAskMessage(sessionName: string): string {
+  private honestStallMessage(sessionName: string): string {
     const state = this.states.get(sessionName);
     const base = state?.lastOutputAtAtDetection ?? (this.deps.now ?? Date.now)();
     const minutes = Math.max(1, Math.round(((this.deps.now ?? Date.now)() - base) / 60_000));
-    return `${friendlyName(sessionName)}'s screen hasn't changed in ${minutes} min and a nudge didn't wake it — it may be stuck, or on a long task I can't see into. Want me to check?`;
+    return `${friendlyName(sessionName)}'s screen hasn't changed in ${minutes} min and a nudge didn't wake it. It may be stuck, or on a long task I can't see into. Nothing is needed from you unless you are waiting for it.`;
   }
 
   /**
    * Auto-recovery ladder (dark by default): notify in the stalled session's own
    * topic, respawn it, then notify the outcome. Bounded by maxAutoRecoveries
    * (the recoveryAttempts increment + the escalate() guard) so a session that
-   * stays stuck after a respawn falls back to asking the user — never a loop.
+   * stays stuck after a respawn falls back to telling the user — never a loop.
    */
   private async runRecovery(sessionName: string): Promise<void> {
     const state = this.states.get(sessionName);
@@ -529,12 +529,12 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
       return;
     }
 
-    // Respawn failed — fall back to asking the user, and DO NOT clear (the
+    // Respawn failed — fall back to telling the user, and DO NOT clear (the
     // persisted state stops tick() re-detecting → no auto-recovery loop).
     state.status = 'recovery-failed';
     await this.notify(
       sessionName,
-      `${friendlyName(sessionName)} went quiet and I couldn't auto-recover it. Want me to dig in?`,
+      `${friendlyName(sessionName)} went quiet, and my restart of it did not work. It may not be working right now.`,
     );
     this.emit('recovery-failed', sessionName);
   }

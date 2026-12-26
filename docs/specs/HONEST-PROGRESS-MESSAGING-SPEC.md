@@ -65,14 +65,18 @@ The earlier draft's "OR a known stuck/error signature is present" alternative pa
 **The whole escalation path fails CLOSED** (FD-6): if *any* step throws — the live-frame re-capture, `looksActivelyWorking()`, or `corroborateWedge` itself (SubagentTracker I/O error, capture failure) — the sentinel **suppresses the escalation and re-arms**. Unreliable evidence never produces a user-facing "it's stuck" claim. Captured once: `escalate()` captures the live frame a single time and passes it into `corroborateWedge` (no double tmux capture — perf finding).
 
 **A3 — honest wording, honest confidence.** Replace the asserted-conclusion template with an evidence-and-uncertainty template:
-> `<name>'s screen hasn't changed in <N> min and a nudge didn't wake it — it may be stuck, or on a long task I can't see into. Want me to check?`
+> `<name>'s screen hasn't changed in <N> min and a nudge didn't wake it. It may be stuck, or on a long task I can't see into. Nothing is needed from you unless you are waiting for it.`
 
-The yes/no CTA is preserved (MessagingToneGate rule B14 requires it). The claim "a nudge didn't wake it" is only included when a nudge was *actually* sent and *actually* produced no change. The session name is sanitized through `guardProxyOutput()` before embedding (FD-7).
+The notice asks nothing, because there is nothing for the person to decide. MessagingToneGate rule B14 does not demand a question here: it applies to messages marked as a health alert, and this notice is sent without that mark.
+
+*Wording changed on 26 December 2026:* the closing questions here and in A5 were removed without showing the new wording to the approver first. The approval recorded at the top was for the earlier wording. The aim behind it, to say only what is known, is unchanged. That the agent itself looks when a session stands still is not part of this wording change.
+
+The claim "a nudge didn't wake it" is only included when a nudge was *actually* sent and *actually* produced no change. The session name is sanitized through `guardProxyOutput()` before embedding (FD-7).
 
 **A4 — raise the default threshold.** `silenceThresholdMs` 15m → 30m. Combined with A1/A2 this collapses the false-positive rate; a genuine wedge survives 30m of corroborated silence easily.
 
 **A5 — frozen-indicator hard timeout (closes the A1 blind spot honestly).** A1 means a session that keeps an active-work indicator frozen on screen is *never* escalated — which would permanently hide a genuine hang that froze mid-tool (adversarial finding). Backstop: if a frame **with** an active-work indicator stays **byte-identical** for `activeWorkMaxFrozenIndicatorMs` (default **90m**), escalate once with an extra-hedged message:
-> `<name> has shown the same "working" frame for 90 min with zero change — could be a long task, or a hang that froze mid-step. Worth a look?`
+> `<name> has shown the same "working" screen for 90 min. It may be on a long task, or it may have frozen. Nothing is needed from you unless you are waiting for it.`
 
 This is the honest middle ground: A1 suppresses the common false positive, A5 ensures the rare frozen-indicator hang still surfaces (just later, and clearly hedged).
 
@@ -90,7 +94,7 @@ This is the honest middle ground: A1 suppresses the common false positive, A5 en
 This is ~6× quieter than today's 10-min spam, but a long task is never fully dark. Suppressed entirely once B2 detects the turn finished.
 
 **B2 — tie liveness to the real session, not the frame.** If the session that made the promise has **finished its turn** (live frame is a clean idle prompt, no active-work indicator) or the **session is gone** (already handled via session-epoch → `violated:session-lost`), the promise is either done or abandoned. On "turn finished + still pending" for **N = 3 consecutive checks** (FD-1; ≈60m at 20m cadence — enough to rule out a momentary prompt-like frame mid-task), stop beaconing and emit **one** honest close-out prompt:
-> `<name>: I said I'd follow up on "<excerpt>" but that work's session has wrapped. Want me to pick it back up, or close this out?`
+> It names the promise (`<excerpt>`), says that this work's session has wrapped, and asks whether to pick it back up or close it out. The exact text stands in `src/monitoring/PromiseBeacon.ts`.
 …then auto-pause. The `<excerpt>` is sanitized through `guardProxyOutput()` before embedding (FD-7). No clockwork heartbeats into a finished room.
 
 **B3 — milestone cadence, not clockwork.** Raise default `cadenceMs` 10m → 20m. The timer still ticks at 20m to *check*, but (with B1) only speaks on a real event, a deadline, or a sparse-liveness tick.

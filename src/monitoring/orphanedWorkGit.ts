@@ -125,7 +125,13 @@ export function makeOrphanedWorkSentinelDeps(opts: {
       return makeAgentWorktreeReaperDeps({ instarRepo: opts.instarRepo, worktreesDir: opts.worktreesDir, readGit: listing }).listWorktrees();
     },
 
-    hasUncommittedWork: (p: string): boolean => !base.isClean(p),
+    hasUncommittedWork: (p: string): boolean => {
+      if (base.isClean(p)) return false;
+      // isClean answers "may this checkout be deleted", so an ignored file alone makes it say no.
+      // Work left behind is a changed or a new file; the reaper still keeps the rest.
+      try { return readGit(['-C', p, 'status', '--porcelain'], p).trim() !== ''; }
+      catch { return true; /* @silent-fallback-ok: a checkout that cannot be read stays reported, never passed over */ }
+    },
 
     isInUse: (p: string): boolean => base.isInUse(p),
 

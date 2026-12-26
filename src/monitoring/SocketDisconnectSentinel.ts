@@ -297,7 +297,7 @@ export class SocketDisconnectSentinel extends EventEmitter {
     const minutes = Math.max(1, Math.round(((this.deps.now ?? Date.now)() - state.detectedAt) / 60_000));
     void this.notify(
       sessionName,
-      `${friendlyName(sessionName)} has been disconnected for about ${minutes} minutes and my recovery attempts haven't worked. Want me to dig in?`,
+      `${friendlyName(sessionName)} lost its connection about ${minutes} minutes ago, and I have not been able to reconnect it. It may not be working right now.`,
     );
     this.emit('escalated', sessionName);
     // Keep state so a subsequent scanSession doesn't re-report the same outage.

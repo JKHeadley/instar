@@ -401,7 +401,7 @@ export class ContextWedgeSentinel extends EventEmitter {
         : 'a stuck-context error';
     const detail =
       outcome === 'failed'
-        ? `${friendlyName(sessionName)} is wedged on ${cause} and my respawn attempt did not clear it. Want me to dig in?`
+        ? `${friendlyName(sessionName)} is blocked by ${cause}, and my automatic restart of it did not work. It may not be working right now.`
         : `${friendlyName(sessionName)} is wedged on ${cause} (it can only be fixed by a fresh restart, which is currently off). Want me to restart it?`;
     void this.notify(sessionName, detail);
     this.emit('escalated', { sessionName, outcome, kind: state.kind });

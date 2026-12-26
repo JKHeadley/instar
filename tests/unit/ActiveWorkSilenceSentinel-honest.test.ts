@@ -70,7 +70,8 @@ describe('ActiveWorkSilenceSentinel — honest corroboration', () => {
     sentinel.tick();
     await flush();
     expect(messages.length).toBe(1);
-    expect(messages[0]).toMatch(/may be stuck, or on a long task I can't see into\. Want me to check\?/);
+    expect(messages[0]).toMatch(/It may be stuck, or on a long task I can't see into\. Nothing is needed from you unless you are waiting for it\.$/);
+    expect(messages[0]).not.toContain('?');
     expect(messages[0]).not.toMatch(/went quiet|nothing came back/); // no false-confidence wording
     expect(events.some(e => e.event === 'escalated_indeterminate')).toBe(true);
   });
@@ -113,7 +114,7 @@ describe('ActiveWorkSilenceSentinel — honest corroboration', () => {
     h.sentinel.tick();
     await flush();
     expect(h.messages.length).toBe(1);
-    expect(h.messages[0]).toMatch(/same "working" frame for \d+ min with zero change/);
+    expect(h.messages[0]).toMatch(/same "working" screen for \d+ min\. It may be on a long task, or it may have frozen\. Nothing is needed from you unless you are waiting for it\.$/);
     expect(h.events.some(e => e.event === 'escalated_frozen_indicator')).toBe(true);
   });
 
@@ -124,7 +125,7 @@ describe('ActiveWorkSilenceSentinel — honest corroboration', () => {
     sentinel.tick();
     await flush();
     expect(messages.length).toBe(1);
-    expect(messages[0]).toMatch(/Want me to check\?/);
+    expect(messages[0]).toMatch(/screen hasn't changed in \d+ min and a nudge didn't wake it\./);
     expect(events.some(e => e.event === 'escalated_legacy')).toBe(true);
   });
 

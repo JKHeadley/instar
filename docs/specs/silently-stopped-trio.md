@@ -7,6 +7,7 @@ approved: true
 approved-by: Justin
 approved-via: Telegram topic 5447 ("yes! we need these fixes ASAP. please enter autonomous mode and make sure all fixes get deployed" at 2026-05-22 17:08 PDT, in response to the joint diagnosis with the gsd-side echo agent)
 eli16-overview: silently-stopped-trio.eli16.md
+parent-principle: "The User Experience Is the Product — Reachability, Responsiveness, and Coherence Are Sacred"
 ---
 
 # Spec — Silently-stopped trio
@@ -59,7 +60,7 @@ Today the repo has detectors for rate limits, quota, API errors, hundreds of pat
 4. Capture output; if a new prompt or response line appears within 60s → status `recovered`, clear state.
 5. Otherwise → `attempts++`, wait the next backoff window, retry.
 
-**Escalation.** After 4 attempts fail, status → `escalated`. One final `/attention` POST: "[name] has been disconnected for [X minutes] and 4 recovery attempts didn't work. Want me to dig in?" Same tone-gate path; safe-template fallback.
+**Escalation.** After 4 attempts fail, status → `escalated`. One final notice names the session, says how long ago the connection was lost and that it is not back. See "Notice text" below.
 
 **Wire-up.** `startServer` instantiates one sentinel per server and starts its tick loop. Stop loop on shutdown. Reset state on `serverUp` event (mirroring how `RateLimitSentinel` integrates).
 
@@ -87,16 +88,22 @@ emit a `silence` event with the session name + idle duration.
 3. If `lastOutputAt` has advanced → cleared, log + done.
 4. If not → escalate.
 
-**Escalation.** Tone-gated `/attention` POST: "[name] was working and went quiet about [X] minutes ago. I tried a gentle nudge and nothing came back. Want me to dig in?" Same path. Safe-template fallback.
+**Escalation.** One notice names the session and says how long it has been quiet and that the nudge did not help. See "Notice text" below.
 
 **Wire-up.** Same as the socket sentinel — one instance per server, tick loop on start, reset on activity.
 
 **Important non-interaction with PresenceProxy.** PresenceProxy fires on USER-WAITS-FOR-AGENT; this sentinel fires on AGENT-WAS-WORKING-AND-FROZE. Different signals, different sessions, no overlap.
 
+### Notice text (26 December 2026)
+
+- The exact words live in the sentinel that writes them, not in this spec. A notice says what happened. It asks a question only when a person has something to decide.
+- `SentinelNotifier` sends the notices to the system topic. Those that arrive within five seconds go out together: a heading with the number of sessions, then every notice in its own words, one line each. The notifier adds no cause, no question and no reassurance of its own.
+- One notice is kept for each sentinel and session; a newer one from the same sentinel replaces the older one. A batch over 3,500 characters is split between whole notices, and each part records its own outcome.
+
 ## Non-goals
 
 - Not changing PresenceProxy, SessionWatchdog, or SessionMonitor. They keep their existing scope.
-- Not building cross-session recovery actions (we're only ADDING detection + first-level nudge + escalation). The user decides whether to dig in.
+- Not building cross-session recovery actions (we're only ADDING detection + first-level nudge + escalation). A notice asks the user only when there is something to decide.
 - Not changing the v3 Remediator design. <!-- tracked: topic-3079-v3-remediator -->
 
 ## Acceptance criteria
@@ -105,7 +112,7 @@ emit a `silence` event with the session name + idle duration.
 2. **A — Migration.** PostUpdateMigrator on a fixture project with an old-style worktree converts it to a clone, preserving the branch + uncommitted changes.
 3. **B — Detector.** SocketDisconnectSentinel's tick sees a fixture tmux pane with "socket connection closed unexpectedly" and creates a recovery state row with status `detecting`.
 4. **B — Recovery.** Recovery loop sends Ctrl+C + Enter; if output advances, status → `recovered` and state clears.
-5. **B — Escalation.** After 4 failed attempts, POST to `/attention` with `category=degradation` and a B12-compliant message ending in "Want me to dig in?".
+5. **B — Escalation.** After 4 failed attempts, one final notice in plain words (see "Notice text").
 6. **C — Detector.** ActiveWorkSilenceSentinel sees a session with `lastOutputAt = now - 16min` and emits a `silence` event.
 7. **C — Recovery + Escalation.** Empty send-keys nudge; if no advance within 30s, escalate via `/attention` with the same wire-up.
 8. **All — tone-gate compliance.** Escalation payloads have no jargon (`pid`, `tmux`, `socket`, `disconnect`, `silence`, `frozen`).
@@ -125,7 +132,7 @@ No new judgmental gates over message content or agent intent.
 
 ## Interactions
 
-- **PR #331 just shipped:** the no-deferrals enforcement applies to this PR. Every "deferred / out of scope / follow-up" mention has either a tracker marker or this commit uses the bootstrap-override escape hatch (only when the rule's vocabulary forces it).
+- **PR #331 just shipped:** the no-deferrals enforcement applies to this PR. Every mention of postponed work has either a tracker marker or this commit uses the bootstrap-override escape hatch (only when the rule's vocabulary forces it).
 - **WorktreeManager refactor:** existing topic-bindings, fencing tokens, snapshot system all keep their behavior — only the underlying git mechanism changes.
 - **SocketDisconnectSentinel + ActiveWorkSilenceSentinel** can both fire on the same session (socket dropped → output stopped). The active-work sentinel waits 15 min; the socket sentinel ticks every 15s. The socket sentinel will almost always fire first. Idempotency-by-id in `/attention` prevents duplicate topics.
 - **v3 Remediator** absorbs both sentinels' detection + recovery surfaces when Tier-3 lands. <!-- tracked: topic-3079-v3-remediator -->
