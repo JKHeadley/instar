@@ -28259,6 +28259,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     const { evaluateAgentWorktreesInWorker } = await import('../monitoring/agentWorktreeEvaluationJob.js');
     const { WorktreeEnumerationFailureStore } = await import('../monitoring/WorktreeEnumerationFailureStore.js');
     const _agentWorktreesDir = path.join(path.dirname(config.stateDir), '.worktrees');
+    const _orphanedWorkEnabled = resolveDevAgentGate(config.monitoring?.orphanedWorkSentinel?.enabled, config);
+    let orphanedWorkSentinel: import('../monitoring/OrphanedWorkSentinel.js').OrphanedWorkSentinel | undefined;
     const _worktreeEnumerationFailureStore = new WorktreeEnumerationFailureStore(
       path.join(config.stateDir, 'state', 'worktree-enumeration-failures.json'),
     );
@@ -28526,49 +28528,56 @@ export async function startServer(options: StartOptions): Promise<void> {
     // for the code itself). developmentAgent dark-feature gate: LIVE on a dev
     // agent, DARK on the fleet. Signal-only; start() no-ops when disabled.
     // GET /orphaned-work.
-    const _orphanedWorkEnabled = resolveDevAgentGate(config.monitoring?.orphanedWorkSentinel?.enabled, config);
-    let orphanedWorkSentinel: import('../monitoring/OrphanedWorkSentinel.js').OrphanedWorkSentinel | undefined;
     try {
       const { OrphanedWorkSentinel } = await import('../monitoring/OrphanedWorkSentinel.js');
       const { makeOrphanedWorkSentinelDeps } = await import('../monitoring/orphanedWorkGit.js');
+      const orphanedReader = config.monitoring?.orphanedWorkSentinel?.reader;
       orphanedWorkSentinel = new OrphanedWorkSentinel(
         {
           ...makeOrphanedWorkSentinelDeps({
             instarRepo: config.projectDir,
             worktreesDir: _agentWorktreesDir,
             stateDir: path.join(config.stateDir, 'state'),
-            raiseAttention: telegram
-              ? (event) => {
-                const slug = event.path.split('/').filter(Boolean).pop() ?? 'worktree';
-                void telegram.createAttentionItem({
-                  id: `orphaned-work:${slug}:${event.workSig}`,
-                  title: `Stranded work in worktree "${slug}"`,
-                  summary: 'A build/session died with uncommitted changes — revive the worktree to finish, or discard.',
-                  description:
-                    `Worktree ${event.path} (branch ${event.branch ?? 'detached'}) has uncommitted changes ` +
-                    `but its owning session is gone. The work is still on disk` +
-                    `${event.preserved ? ' and a preservation patch was written' : ''}. ` +
-                    `Open the worktree to finish + commit, or discard if no longer needed.`,
-                  category: 'agent-health',
-                  priority: 'NORMAL',
-                  sourceContext: `orphaned-work:${slug}`,
-                  // attention-lifecycle-close-on-cause §3.3 — one row per worktree (the work
-                  // signature stays in the id; a changed signature refreshes the same row).
-                  conditionKey: `orphaned-work:${slug}`,
-                });
-              }
-              : () => {},
+            inboundLinks: async () => new Set(),
+            passesInWorker: true,
+            ...(orphanedReader ? { notifyReader: async (events, olderThan72Hours = 0) => {
+              const names = events.map((event) => `${event.path} (${event.branch ?? 'detached'}, head ${event.headSha ?? 'unknown'}, ${event.changedFiles ?? 0} changed, ${event.newFiles ?? 0} new, last change ${event.lastChangeAt ? new Date(event.lastChangeAt).toISOString() : 'unknown'})`).join('\n');
+              const result = await messageRouter.send(
+                { agent: config.projectName, session: 'instar-server', machine: machineId },
+                { agent: config.projectName, session: orphanedReader, machine: 'local' },
+                'handoff', 'medium', 'Abandoned edits found',
+                `The watcher found abandoned edits in these copies:\n${names}\nPlease review or preserve them. Copies whose last edit is older than 72 hours are not listed: ${olderThan72Hours}.`,
+              );
+              return result.phase === 'delivered' || result.phase === 'queued' || result.phase === 'received';
+            } } : {}),
+            ...(orphanedReader ? { readerName: () => orphanedReader } : {}),
             now: () => Date.now(),
           }),
-          clearAttention: (worktreePath: string, reason: string) => {
-            const slug = worktreePath.split('/').filter(Boolean).pop() ?? 'worktree';
-            try { telegram?.clearAttentionCondition({ conditionKey: `orphaned-work:${slug}` }, `cleared: ${reason}`); } catch { /* @silent-fallback-ok — observability only */ }
-          },
           failureHistory: _worktreeEnumerationFailureStore.forGuard('orphaned-work-sentinel'),
         },
-        { ...config.monitoring?.orphanedWorkSentinel, enabled: _orphanedWorkEnabled },
+        { ...config.monitoring?.orphanedWorkSentinel, enabled: _orphanedWorkEnabled, settleMs: Math.max(12 * 60 * 60 * 1000, config.monitoring?.orphanedWorkSentinel?.settleMs ?? 480_000) },
       );
-      orphanedWorkSentinel.start();
+      if (_orphanedWorkEnabled) {
+        let orphanRunning = false;
+        const runOrphanPass = (): void => {
+          if (orphanRunning) return;
+          orphanRunning = true;
+          void evaluateAgentWorktreesInWorker({
+            instarRepo: config.projectDir,
+            worktreesDir: _agentWorktreesDir,
+            githubMergeCheck: false,
+            orphanedWork: { stateDir: path.join(config.stateDir, 'state'), settleMs: Math.max(12 * 60 * 60 * 1000, config.monitoring?.orphanedWorkSentinel?.settleMs ?? 480_000), maxFlagsPerPass: config.monitoring?.orphanedWorkSentinel?.maxFlagsPerPass },
+          }).then(async (result) => {
+            if (!orphanedWorkSentinel) return;
+            if (result.ok) await orphanedWorkSentinel.acceptWorkerEvents(result.orphanedEvents ?? [], result.orphanedOldCount ?? 0, result.orphanedEvaluations);
+            else orphanedWorkSentinel.recordWorkerFailure(result.error ?? 'orphaned-work worker failed');
+          }).catch((error) => orphanedWorkSentinel?.recordWorkerFailure(error)).finally(() => { orphanRunning = false; });
+        };
+        const orphanTimer = setInterval(runOrphanPass, 3_600_000);
+        const firstOrphanTimer = setTimeout(runOrphanPass, 5 * 60_000);
+        orphanTimer.unref?.();
+        firstOrphanTimer.unref?.();
+      }
       guardRegistry.register('monitoring.orphanedWorkSentinel.enabled', () => orphanedWorkSentinel!.guardStatus());
       if (_orphanedWorkEnabled) {
         console.log(pc.green('  OrphanedWorkSentinel enabled (silent-uncommitted-death backstop — signal-only)'));

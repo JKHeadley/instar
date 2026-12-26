@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-app-finds-conversations-elsewhere-and-edits-are-reported",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:21:14.787Z",
+  "artifactPath": "upgrades/side-effects/group-app-finds-conversations-elsewhere-and-edits-are-reported.md",
+  "artifactSha256": "861a082bb2537552a537ab18f83b20ed1596fb04aa5c601ff5e7ae3407fb8b04",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/poolRouteGet.ts",
+    "src/core/types.ts",
+    "src/monitoring/CompletionClaimVerifier.ts",
+    "src/monitoring/OrphanedWorkSentinel.ts",
+    "src/monitoring/agentWorktreeEvaluationJob.ts",
+    "src/monitoring/orphanedWorkGit.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileConversationSearchRoutes.ts",
+    "tests/e2e/correction-class-review-verify-done-lifecycle.test.ts",
+    "tests/integration/conversation-search.test.ts",
+    "tests/integration/corrections-routes.test.ts",
+    "tests/unit/OrphanedWorkSentinel.test.ts",
+    "tests/unit/attention-producer-hooks.test.ts",
+    "tests/unit/orphanedWorkGit.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/turn-evidence-completion-verifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three existing reads use the signed way that other pages already use, one watcher looks once an hour in the background and hands its finds to a session named in one optional setting, and one record says unknown instead of contradicted; no route is added.",
+  "eli16Path": "upgrades/side-effects/app-finds-conversations-elsewhere-and-edits-are-reported.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-app-finds-conversations-elsewhere-and-edits-are-reported.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5e17bb3410db80298be1f46ef1d3a2d184cbfb16a292a109b33279cd89f3487",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:21:15.822Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One hourly background look replaces a look every ten minutes, never two at once; it only reads and hands each find once to one session."
+  }
+}

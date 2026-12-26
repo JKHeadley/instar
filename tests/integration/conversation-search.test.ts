@@ -6,7 +6,7 @@
  * hit from a conversation they were not given, `ref=` restricts, the errors, the off switch, and a
  * pool read that names a machine that did not answer.
  */
-import { describe, it, expect, afterAll, beforeAll } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, afterEach, beforeEach } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +26,11 @@ import { AppConversationService } from '../../src/core/AppConversationService.js
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
 import { identityKeyLookup, loadMachineSigner } from '../../src/core/AppRecordSignatures.js';
-import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { MeshRpcDispatcher } from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
+import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
+import { generateSigningKeyPair, sign, verify, MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
@@ -56,14 +60,14 @@ afterAll(() => {
 });
 
 type Peer = { machineId: string; url: string; kind: 'lan' };
-async function setup(opts: { machine?: string; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean } = {}) {
+async function setup(opts: { machine?: string; token?: string; dispatcher?: MeshRpcDispatcher; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean } = {}) {
   const machine = opts.machine ?? 'm1';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-search-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'mo', name: 'Mo', channels: [], permissions: ['user'] }]));
   await new MachineIdentityManager(dir).generateIdentity({ name: 'test' });
   const config = {
-    projectName: 'echo', projectDir: dir, stateDir: dir, port: 0, authToken: 'tok-1', developmentAgent: true,
+    projectName: 'echo', projectDir: dir, stateDir: dir, port: 0, authToken: opts.token ?? 'tok-1', developmentAgent: true,
     sessions: {}, scheduler: {}, threadline: { ownerName: 'Ann' }, tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     mobilePairing: { enabled: true, multiRoute: { enabled: false }, native: { enabled: true, ...(opts.searchOff ? { search: { enabled: false } } : {}), ...(opts.meaningOff ? { search: { meaning: { enabled: false } } } : {}) } },
   };
@@ -93,7 +97,7 @@ async function setup(opts: { machine?: string; peers?: () => Peer[]; searchOff?:
   ]);
   const topics = () => [GRANTED, OTHER].map((topicId) => ({ topicId, topicName: `Topic ${topicId}`, sessionName: null }));
   const ctx = {
-    config, startTime: new Date(), scheduler: null, meshSelfId: machine, mobilePairingService: pairing,
+    config, startTime: new Date(), scheduler: null, meshSelfId: machine, meshRpcDispatcher: opts.dispatcher, mobilePairingService: pairing,
     sessionManager: { listRunningSessions: () => [], killSession: () => true, isSessionAlive: () => true, captureOutput: () => '' },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined, listSessions: () => [], get: () => undefined },
     topicOperatorStore: { setAuthenticatedOperator: () => undefined }, conversationRegistry: registry, appConversations: svc,
@@ -101,14 +105,15 @@ async function setup(opts: { machine?: string; peers?: () => Peer[]; searchOff?:
   } as unknown as RouteContext;
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
-  app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
+  app.use(authMiddleware(() => config.authToken, 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createTeamRouter(pairing, {
     signer: () => signer, applyConversationChange: async (_r, c) => c(), isSystemTopic: () => false, isJobTopic: () => false,
     ownerProfile: () => ({ userId: 'owner-1', several: false, links: {} }), logsDir: path.join(dir, 'logs'), stateDir: dir, conversationTitle: () => null,
     restoreRefs: () => ({ teamRefs: [], allRefs: () => [] }), requireMemoryPrivacy: () => true,
   }));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => machine }));
+  const pool = { config: config as never, resolvePeerUrls: opts.peers ?? (() => []), recordRopeResult: null };
+  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => machine, pool }));
   const searchDeps: ConversationSearchRouteDeps = {
     config: config as never, pairing, service: svc, machineId: () => machine, topicMemory: () => tm,
     telegramTopics: () => topics().map((t) => ({ topicId: t.topicId, topicName: t.topicName })),
@@ -116,7 +121,7 @@ async function setup(opts: { machine?: string; peers?: () => Peer[]; searchOff?:
       conversations: () => [{ id: -7, title: '#general' }],
       history: () => [{ ts: '1700000000.000100', text: 'rocket talk in slack', fromUser: true, at: '2026-11-09T11:00:00.000Z' }],
     }),
-    pool: { config: config as never, resolvePeerUrls: opts.peers ?? (() => []), recordRopeResult: null },
+    pool,
   };
   const embedder = new FakeEmbedder();
   let feeder: ConversationEmbeddingFeeder | null = null;
@@ -352,5 +357,153 @@ describe('meaning search', () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ mode: 'meaning', partial: true, failedMachines: ['m3'], coverage: 1 });
     expect(r.body.results.map((h: { ref: string }) => h.ref)).toContain(`app:${peerKey}`);
+  });
+});
+
+describe('signed conversation reads between machines with different tokens', () => {
+  let asker: Env;
+  let url: string;
+  let remote: string;
+  let deleted: string;
+  let member: Phone;
+  let shared: string;
+  let listed: string;
+  let off = false;
+  const paths: string[] = [];
+  const requests: string[] = [];
+  const key = generateSigningKeyPair();
+  const token = 'peer-test-token';
+  const seen = new Set<string>();
+  const client = new MeshRpcClient({
+    selfMachineId: 'm1', sign: c => sign(c, key.privateKey), nonce: () => crypto.randomUUID(), now: () => Date.now(),
+  });
+
+  beforeAll(async () => {
+    const dispatcher = new MeshRpcDispatcher({
+      verify: {
+        selfMachineId: 'm2', verify: (c, s, sender) => sender === 'm1' && verify(c, s, key.publicKey),
+        isRegisteredPeer: s => s === 'm1', seenNonce: (_, n) => seen.has(n), now: () => Date.now(),
+      },
+      rbac: { routerHolder: () => 'm2', ownerOf: () => null, placementTargetOf: () => null },
+      recordNonce: (_, n) => seen.add(n),
+      handlers: {
+        'pool-route-get': (c, sender) => createPoolRouteGetHandler({ baseUrl: url, token, clean: t => t })((c as { path: string }).path, sender),
+      },
+    });
+    const peer = await setup({ machine: 'm2', token, dispatcher, meaning: true });
+    const owner = phone(peer);
+    remote = await appConversation(peer, owner, 'Comet', 'shuttle orbit update');
+    deleted = await appConversation(peer, owner, 'Eclipse', 'shuttle liftoff update');
+    await peer.feed();
+    const endpoint = express();
+    endpoint.use((req, res, next) => {
+      requests.push(req.path);
+      if (off && req.path !== '/mesh/rpc') { res.status(503).json({ error: 'off' }); return; }
+      next();
+    });
+    endpoint.use(peer.app);
+    const server = endpoint.listen(0, '127.0.0.1');
+    servers.push(server);
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    expect((await bearer(peer, '/mobile/conversations')).status).toBe(403);
+    asker = await setup({ meaning: true, peers: () => [{ machineId: 'm2', url: listed, kind: 'lan' }] });
+    asker.svc.store.append({ kind: 'created', eventId: 'fixture-created', conversationKey: deleted,
+      at: '2026-11-08T12:00:00.000Z', machineId: 'm2', title: 'Eclipse' });
+    asker.svc.applyDelete('example', rid(), deleted);
+    expect(asker.svc.store.getConversation(deleted)?.tombstoned).toBe(true);
+    expect(asker.svc.store.getConversation(remote)).toBeNull();
+    member = (await withMember(asker)).mia;
+    shared = await appConversation(asker, member, 'Notes', 'weather forecast');
+    await asker.feed();
+  });
+
+  beforeEach(() => {
+    listed = url;
+    off = false;
+    paths.length = requests.length = 0;
+    installPoolRouteGet((machineId, path, timeoutMs) => {
+      paths.push(path);
+      return client.send({ machineId, url }, { type: 'pool-route-get', path }, 0, { timeoutMs });
+    });
+  });
+  afterEach(() => installPoolRouteGet(null));
+
+  it.each(['keyword', 'meaning'])('searches by %s and omits a stale hit while keeping an unseen one', async mode => {
+    const q = mode === 'meaning' ? 'rocket' : 'shuttle';
+    const res = await bearer(asker, `/mobile/conversations/search?scope=pool&mode=${mode}&q=${q}`);
+    expect(res.status).toBe(200);
+    expect(res.body.failedMachines).toEqual([]);
+    expect(res.body.results).toContainEqual(expect.objectContaining({ ref: `app:${remote}` }));
+    expect(JSON.stringify(res.body)).not.toContain(deleted);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).not.toContain('scope=');
+  });
+
+  it('lists a peer-only conversation but drops one deleted here before building the page', async () => {
+    const res = await bearer(asker, '/mobile/conversations?scope=pool');
+    expect(res.status).toBe(200);
+    expect(res.body.pool.failed).toEqual([]);
+    expect(res.body.conversations).toContainEqual(expect.objectContaining({ id: remote }));
+    expect(JSON.stringify(res.body)).not.toContain(deleted);
+    expect(paths).toEqual(['/mobile/conversations?limit=50']);
+  });
+
+  it('reads a peer-only message without claiming to have verified it here', async () => {
+    const res = await bearer(asker, `/mobile/chat/app/${remote}/messages?scope=pool`);
+    expect(res.status).toBe(200);
+    expect(res.body.pool.failed).toEqual([]);
+    expect(res.body.messages).toContainEqual(expect.objectContaining({ text: 'shuttle orbit update', originVerified: 'unknown' }));
+    expect(paths).toEqual([`/mobile/chat/app/${remote}/messages?limit=100`]);
+  });
+
+  it('uses the signed route even when the listed address cannot receive credentials', async () => {
+    listed = 'http://example.invalid';
+    const res = await bearer(asker, '/mobile/conversations/search?q=shuttle&scope=pool');
+    expect(res.body.failedMachines).toEqual([]);
+    expect(res.body.results).toContainEqual(expect.objectContaining({ ref: `app:${remote}` }));
+    expect(paths).toHaveLength(1);
+  });
+
+  it('returns no text when neither machine has the conversation', async () => {
+    const res = await bearer(asker, `/mobile/chat/app/${crypto.randomUUID()}/messages?scope=pool`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'unknown-conversation' });
+    expect(paths).toHaveLength(1);
+  });
+
+  it('names a switched-off peer', async () => {
+    off = true;
+    const res = await bearer(asker, '/mobile/conversations?scope=pool');
+    expect(res.body.pool.failed).toEqual([{ machineId: 'm2', reason: 'off' }]);
+  });
+
+  it('keeps team list and search on this machine', async () => {
+    for (const route of ['/mobile/conversations?scope=pool', '/mobile/conversations/search?q=weather&scope=pool']) {
+      expect((await send(asker, member, 'GET', route)).status).toBe(200);
+    }
+    expect(paths).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('keeps a team member reading their own conversation on this machine', async () => {
+    const res = await send(asker, member, 'GET', `/mobile/chat/app/${shared}/messages?scope=pool`);
+    expect(res.status).toBe(200);
+    expect(paths).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('refuses a deleted conversation before a stale peer can answer', async () => {
+    const res = await bearer(asker, `/mobile/chat/app/${deleted}/messages?scope=pool`);
+    expect(res.status).toBe(404);
+    expect(res.body.messages).toBeUndefined();
+    expect(requests).toEqual([]);
+  });
+
+  it('refuses recursive scope without sending either a signed request or the local token', async () => {
+    await expect(poolPeerFetch(undefined, { machineId: 'm2', url, kind: 'lan' }, '/mobile/conversations?limit=50&scope=pool',
+      { headers: { Authorization: 'Bearer tok-1' } })).rejects.toThrow('query shape not allowed');
+    expect(paths).toEqual([]);
+    expect(requests).toEqual([]);
   });
 });

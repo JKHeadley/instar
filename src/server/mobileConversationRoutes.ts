@@ -67,8 +67,7 @@ import { getAppPoolMoves } from '../core/appConversationMove.js';
 import { cleanText } from '../core/MobilePairing.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { RouteContext } from './routes.js';
-import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { deviceTextForRow } from '../core/appPlatformMedia.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
 import { ConversationUnreadService, type Reader, type UnreadFields } from '../core/ConversationUnreadService.js';
@@ -167,6 +166,11 @@ export function mergeConversationPages(
   return { rows: page, nextCursor: more && last ? listCursorFor(last) : null };
 }
 
+// A peer may still have a deleted conversation, or one that has not reached us yet.
+export function deletedAppConversation(service: AppConversationService, platform: ConversationListRow['platform'], key: string): boolean {
+  return platform === 'app' && service.store.getConversation(key)?.tombstoned === true;
+}
+
 /** A peer's list row, re-validated (peer output is untrusted display data). */
 function sanitizePeerConversation(raw: unknown, machine: string): ConversationListRow | null {
   const r = raw as Record<string, unknown> | null;
@@ -223,7 +227,7 @@ const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
-/** GET a peer's own (non-pool) read with the agent's Bearer token. A 404 is "nothing there", not a failure. */
+/** GET a peer's own (non-pool) read. A 404 is "nothing there", not a failure. */
 async function fetchPeers<T>(
   ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
 ): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }> {
@@ -234,7 +238,7 @@ async function fetchPeers<T>(
   const peers = knownPeers.slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
-    if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
+    if (!peerReadAllowed(p, pathFor, allow)) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, pathFor, {
         headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
@@ -840,7 +844,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // minted it, and the Slack routes on this machine look ids up here, so a peer row could name a
     // different conversation that shares the number (and would otherwise collapse onto this
     // machine's row of the same id). Only this machine's own Slack rows are listed.
-    const peerPages = peers.results.map((p) => ({ ...p, rows: p.rows.filter((r) => r.platform !== 'slack') }));
+    const peerPages = peers.results.map((p) => ({
+      ...p,
+      rows: p.rows.filter(r => r.platform !== 'slack' && !deletedAppConversation(svc!, r.platform, String(r.id))),
+    }));
     const localRows = withFields(local.rows.map((r) => ({ ...r, machine: self })), false);
     const m = mergeConversationPages([{ rows: localRows, more: local.more }, ...peerPages], limit);
     // A peer's app row is checked against THIS machine's copy of the conversation: one not

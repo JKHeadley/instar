@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-26T11:21:44.581Z",
+  "slug": "group-app-finds-conversations-elsewhere-and-edits-are-reported",
+  "headCommit": "7f85f14ca42493d74112f2d165924c3ba53bfada",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 328,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/poolRouteGet.ts",
+      "src/core/types.ts",
+      "src/monitoring/CompletionClaimVerifier.ts",
+      "src/monitoring/OrphanedWorkSentinel.ts",
+      "src/monitoring/agentWorktreeEvaluationJob.ts",
+      "src/monitoring/orphanedWorkGit.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/mobileConversationSearchRoutes.ts"
+    ],
+    "addedLines": 250,
+    "deletedLines": 78
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5e17bb3410db80298be1f46ef1d3a2d184cbfb16a292a109b33279cd89f3487",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One hourly background look replaces a look every ten minutes, never two at once; it only reads and hands each find once to one session."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three existing reads use the signed way that other pages already use, one watcher looks once an hour in the background and hands its finds to a session named in one optional setting, and one record says unknown instead of contradicted; no route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T11-21-14-787Z-group-app-finds-conversations-elsewhere-and-edits-are-reported-b20df8ed.json",
+      "hash": "30f690fe3db0347f5a6f9c906325e7ccd3217141",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-app-finds-conversations-elsewhere-and-edits-are-reported.md",
+      "hash": "2972de1e6f3896c2685d1b9b7a7af6777d29f79c",
+      "stagedHash": "2972de1e6f3896c2685d1b9b7a7af6777d29f79c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 52
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 240
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 38,
+        "deleted": 29,
+        "baseBlob": "589ff3c661ec2b990b4e3337eef7ef8803f35b89",
+        "stagedBlob": "0c45d2c8a706ffb663d86b9eb8290223d0a46d59"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "fff977770601bfaf1b1266fc7994ecaebfd7131f",
+        "stagedBlob": "f1a0e19ad7f95caea89801b9d57b71b8a8a7c594"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "0ae1648767a41d946edd69d0870cc515dea229ee",
+        "stagedBlob": "299edddd89cc7644be843b22f0c33b74e8145288"
+      },
+      {
+        "path": "src/monitoring/CompletionClaimVerifier.ts",
+        "added": 4,
+        "deleted": 8,
+        "baseBlob": "8c246da0019d4b4aeb73acf5972d9563b191dba2",
+        "stagedBlob": "62dfb896a9a529aea7d4ad6ae8c08e3b8a4ae4e4"
+      },
+      {
+        "path": "src/monitoring/OrphanedWorkSentinel.ts",
+        "added": 87,
+        "deleted": 19,
+        "baseBlob": "0e17482197078edf4d3eaed3ec45139ceb209b62",
+        "stagedBlob": "97649c963d4a5242381b88bb536e0018e96646e0"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeEvaluationJob.ts",
+        "added": 27,
+        "deleted": 4,
+        "baseBlob": "f3e4ca2b4793254d2bf9195e5644d5b8aaa86a00",
+        "stagedBlob": "7b20a170ebbf7c1d6e39e0a610885c7d85ee95be"
+      },
+      {
+        "path": "src/monitoring/orphanedWorkGit.ts",
+        "added": 36,
+        "deleted": 3,
+        "baseBlob": "53c1f8dbd3f4fb8d64b9d31366c3a120a9703cc0",
+        "stagedBlob": "224797ea33749da7d80a22614c16d4121b5d8e9c"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "1d99057b886d2286d67e53fdb8ae81b56b2dddb1",
+        "stagedBlob": "857635c89219aed51c75496809d15e0ae7a9d3be"
+      },
+      {
+        "path": "src/server/mobileConversationSearchRoutes.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "a4a571940e454ae6063a909aa225157d25afa976",
+        "stagedBlob": "04d6d193bf7c8155bdeb42bb6aa350081d6d3f15"
+      }
+    ]
+  }
+}

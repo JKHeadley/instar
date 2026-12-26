@@ -7940,10 +7940,10 @@ export interface MonitoringConfig {
   /**
    * OrphanedWorkSentinel — the silent-uncommitted-death backstop (2026-06-12,
    * topic 22367). Detects agent worktrees with uncommitted work whose owning
-   * session is DEAD and that have SETTLED, records them durably, and raises ONE
-   * deduped attention item; needs nothing registered (it reads the stranded work
+   * session is DEAD and that have SETTLED, and hands each find once to
+   * the session named in `reader`; needs nothing registered (it reads the stranded work
    * off disk — the case the PromiseBeacon escalation ladder can't see). Signal-
-   * only; the optional `preserveWork` writes a non-destructive preservation patch.
+   * only. The hourly worker pass uses neither `scanIntervalMs` nor `preserveWork`.
    * `enabled` is OMITTED from the default so the developmentAgent dark-feature
    * gate decides (LIVE on a dev agent, DARK on the fleet). GET /orphaned-work.
    */
@@ -7953,6 +7953,8 @@ export interface MonitoringConfig {
     settleMs?: number;
     preserveWork?: boolean;
     maxFlagsPerPass?: number;
+    /** Session that receives the grouped handoff when abandoned edits are found. */
+    reader?: string;
   };
   /**
    * ExternalHogSentinel (CMT-1901, docs/specs/external-hog-zombie-autokill-sentinel.md)

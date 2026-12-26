@@ -95,6 +95,11 @@ export interface OrphanedWorkEvent {
   workSig: string;
   preserved: boolean;
   preserveError?: string;
+  headSha?: string;
+  changedFiles?: number;
+  newFiles?: number;
+  lastChangeAt?: number | null;
+  deliveredTo?: string;
 }
 
 /**
@@ -102,6 +107,18 @@ export interface OrphanedWorkEvent {
  * fakes; production wiring supplies git/fs-backed implementations.
  */
 export interface OrphanedWorkSentinelDeps {
+  /** Prepare shared liveness indexes before a timed pass. */
+  preparePass?: () => Promise<void>;
+  /** Send one grouped handoff to the configured responsible reader. */
+  notifyReader?: (events: OrphanedWorkEvent[], olderThan72Hours?: number) => Promise<boolean>;
+  /** Previously delivered path/signature keys, read from the durable log. */
+  loadReported?: () => Set<string>;
+  workDetails?: (path: string) => Pick<OrphanedWorkEvent, 'changedFiles' | 'newFiles' | 'lastChangeAt'>;
+  readerName?: () => string | null;
+  /** The passes run in the worker: snapshot() answers from the last one and starts no look here. */
+  passesInWorker?: boolean;
+  /** Worker mode returns candidates without recording or emitting evidence. */
+  deferSurface?: boolean;
   /**
    * Worktrees under the agent's `.worktrees/` (excludes the main checkout).
    *
@@ -132,7 +149,7 @@ export interface OrphanedWorkSentinelDeps {
   /** Append a durable record of the episode. */
   record: (event: OrphanedWorkEvent) => void;
   /** Raise ONE deduped attention item for a stranded worktree. */
-  raiseAttention: (event: OrphanedWorkEvent) => void;
+  raiseAttention?: (event: OrphanedWorkEvent) => void;
   /**
    * attention-lifecycle-close-on-cause §3.3 — a previously flagged worktree is
    * no longer orphaned (clean, owner alive again, or gone from the listing):
@@ -153,6 +170,7 @@ export class OrphanedWorkSentinel extends EventEmitter {
   private readonly warn: (line: string) => void;
   private timer?: NodeJS.Timeout;
   private running = false;
+  private lastEvaluations: OrphanedWorkEvaluation[] | null = null;
   private lastPassAt = 0;
   /** Metric (Observability): failed SCAN passes in retained history — never incremented by
    *  snapshot(), which runs per route hit. Mirrors the reaper's contract. */
@@ -179,6 +197,10 @@ export class OrphanedWorkSentinel extends EventEmitter {
       // @silent-fallback-ok — not silent: current scans remain honest and the
       // missing historical load is named in the server log.
       this.warn(`[orphaned-work-sentinel] enumeration failure history load FAILED: ${summarizeEnumerationError(err)}`);
+    }
+    try { for (const key of deps.loadReported?.() ?? []) this.flagged.add(key); } catch (err) {
+      // @silent-fallback-ok — named in the server log; the cost is one repeated report, never a missed one.
+      this.warn(`[orphaned-work-sentinel] reported history load FAILED: ${summarizeEnumerationError(err)}`);
     }
   }
 
@@ -221,6 +243,7 @@ export class OrphanedWorkSentinel extends EventEmitter {
     const evaluations: OrphanedWorkEvaluation[] = [];
     const flaggedEvents: OrphanedWorkEvent[] = [];
     try {
+      await this.deps.preparePass?.();
       // `ok` narrowing is mandatory; an enumeration failure aborts the pass
       // rather than scanning an empty list that looks like a clean machine.
       const enumeration = this.deps.listWorktreesAsync ? await this.deps.listWorktreesAsync() : this.deps.listWorktrees();
@@ -258,30 +281,21 @@ export class OrphanedWorkSentinel extends EventEmitter {
         const sig = (() => { try { return this.deps.workSignature(info.path); } catch { return 'unknown'; } })();
         const key = `${info.path}::${sig}`;
         if (this.flagged.has(key)) continue; // same stranded state, already surfaced
-        this.flagged.add(key);
-
         const event: OrphanedWorkEvent = {
           ts: this.now(),
           path: info.path,
           branch: info.branch,
           workSig: sig,
           preserved: false,
+          headSha: info.headSha,
+          ...(this.deps.workDetails?.(info.path) ?? {}),
         };
 
         if (this.cfg.preserveWork) {
           try { this.deps.preserve(info); event.preserved = true; }
-          catch (e) { event.preserveError = e instanceof Error ? e.message : String(e); }
+          catch (e) { event.preserveError = e instanceof Error ? e.message : String(e); } // @silent-fallback-ok — the error is part of the report and its record
         }
 
-        featureEvidence.record('monitoring.orphanedWorkSentinel', {
-          kind: event.preserveError ? 'error' : 'fired',
-          reason: event.preserveError ? 'preserve-commit-failed' : 'orphaned-work-flagged',
-          context: { worktreePath: info.path, branch: info.branch ?? null, workSig: sig, preserved: event.preserved, preserveWork: this.cfg.preserveWork, flaggedThisProcess: this.flagged.size },
-        });
-
-        try { this.deps.record(event); } catch { /* recording must never throw the pass */ }
-        try { this.deps.raiseAttention(event); } catch { /* attention must never throw the pass */ }
-        this.emit('orphaned-work-detected', event);
         flaggedEvents.push(event);
       }
       this.lastPassAt = this.now();
@@ -290,7 +304,56 @@ export class OrphanedWorkSentinel extends EventEmitter {
     } finally {
       this.running = false;
     }
-    return { ts: this.now(), evaluations, flagged: flaggedEvents };
+    // A candidate is not a report until the configured responsible reader has
+    // accepted the grouped handoff. With no reader, leave it unreported so a
+    // later configured pass can try again.
+    if (!this.deps.deferSurface && flaggedEvents.length && this.deps.notifyReader && await this.deps.notifyReader(flaggedEvents)) {
+      flaggedEvents.forEach((event) => this.surface(event));
+    }
+    return {
+      ts: this.now(),
+      evaluations,
+      flagged: this.deps.deferSurface ? flaggedEvents : flaggedEvents.filter((event) => this.flagged.has(`${event.path}::${event.workSig}`)),
+    };
+  }
+
+  /** Accept candidates computed in the shared worker, then notify and record them. */
+  async acceptWorkerEvents(events: OrphanedWorkEvent[], olderThan72Hours = 0, evaluations: OrphanedWorkEvaluation[] = []): Promise<boolean> {
+    this.lastEvaluations = evaluations;
+    this.lastPassAt = this.now();
+    this.lastEnumerationOk = true;
+    this.lastEnumerationError = null;
+    if (!events.length) return true; // the count of old copies travels with a report, it is none by itself
+    const reportable = events.slice(0, this.cfg.maxFlagsPerPass);
+    if (!this.deps.notifyReader || !(await this.deps.notifyReader(reportable, olderThan72Hours))) return false;
+    reportable.forEach((event) => this.surface(event));
+    return true;
+  }
+
+  recordWorkerFailure(error: unknown): void {
+    this.lastPassAt = this.now();
+    this.lastEnumerationOk = false;
+    this.lastEnumerationError = error instanceof Error ? error.message : String(error);
+  }
+
+  /** Apply an event produced by the off-thread evaluator and surface it once. */
+  surface(event: OrphanedWorkEvent): boolean {
+    const key = `${event.path}::${event.workSig}`;
+    if (this.flagged.has(key)) return false;
+    this.flagged.add(key);
+    featureEvidence.record('monitoring.orphanedWorkSentinel', {
+      kind: event.preserveError ? 'error' : 'fired',
+      reason: event.preserveError ? 'preserve-commit-failed' : 'orphaned-work-flagged',
+      context: { worktreePath: event.path, branch: event.branch ?? null, workSig: event.workSig, preserved: event.preserved, preserveWork: this.cfg.preserveWork, flaggedThisProcess: this.flagged.size },
+    });
+    const recorded = this.deps.readerName?.() ? { ...event, deliveredTo: this.deps.readerName!()! } : event;
+    try { this.deps.record(recorded); } catch (err) {
+      // @silent-fallback-ok — named in the server log; the reader already has the report.
+      this.warn(`[orphaned-work-sentinel] recording a report FAILED: ${summarizeEnumerationError(err)}`);
+    }
+    try { this.deps.raiseAttention?.(event); } catch { /* attention must never throw the pass */ }
+    this.emit('orphaned-work-detected', event);
+    return true;
   }
 
   private flaggedPaths(): string[] {
@@ -340,9 +403,10 @@ export class OrphanedWorkSentinel extends EventEmitter {
   }
 
   /**
-   * Observability snapshot for GET /orphaned-work (read-only — runs one
-   * classifier pass over the current worktrees but takes NO action, records
-   * nothing, and never preserves).
+   * Observability snapshot for GET /orphaned-work (read-only: takes NO action,
+   * records nothing, never preserves). With passesInWorker it shows the last
+   * worker pass, and orphanedCount is null before the first one. Otherwise it
+   * runs one classifier pass over the current worktrees.
    */
   snapshot(): {
     enabled: boolean;
@@ -365,7 +429,11 @@ export class OrphanedWorkSentinel extends EventEmitter {
     // work" both produced `orphanedCount: 0`. For a backstop whose entire purpose
     // is noticing work nobody else will, that is the worst possible direction to
     // fail in — it reports the reassuring answer precisely when it is blind.
-    try {
+    if (this.deps.passesInWorker) {
+      evaluations = this.lastEvaluations ?? [];
+      enumerationOk = this.lastEnumerationOk !== false;
+      enumerationError = this.lastEnumerationError;
+    } else try {
       const enumeration = this.deps.listWorktrees();
       if (enumeration.ok) evaluations = enumeration.worktrees.map((info) => this.evaluate(info));
       else { enumerationOk = false; enumerationError = enumeration.error; }
@@ -382,7 +450,7 @@ export class OrphanedWorkSentinel extends EventEmitter {
       lastPassAt: this.lastPassAt,
       settleMs: this.cfg.settleMs,
       evaluations,
-      orphanedCount: enumerationOk ? evaluations.filter((e) => e.verdict === 'orphaned').length : null,
+      orphanedCount: enumerationOk && !(this.deps.passesInWorker && !this.lastEvaluations) ? evaluations.filter((e) => e.verdict === 'orphaned').length : null,
       enumerationOk,
       enumerationError,
       enumerationFailures: this.enumerationFailures,

@@ -209,6 +209,7 @@ describe('OrphanedWorkSentinel clearAttention', () => {
     listWorktrees: () => ({ ok: true as const, worktrees: s.worktrees }), hasUncommittedWork: (p) => s.dirty.has(p), workSignature: () => 'sig0',
     isInUse: (p) => s.inUse.has(p), lastActivityMs: () => null, preserve: () => {}, record: () => {}, raiseAttention: (e) => { s.raised.push(e.path); },
     clearAttention: (p, reason) => { s.cleared.push([p, reason]); }, now: () => s.now,
+    notifyReader: async () => true, // a find counts as reported only when a reader took it
   });
 
   it('a flagged worktree that becomes clean clears once; an untouched flag never clears', async () => {

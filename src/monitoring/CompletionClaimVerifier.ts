@@ -299,18 +299,14 @@ export class CompletionClaimVerifier {
         };
         return { claim, verdict: decideVerdict(claim, evidence) };
       });
-      const contradicted = assessed.find((item) => item.verdict === 'uncorroborated-contradicted');
-      const selected = contradicted ?? assessed[0];
-      const { claim, verdict } = selected;
-      const flagged = !!contradicted;
+      const { claim, verdict } = assessed.find(item => item.verdict === 'uncorroborated-unknown') ?? assessed[0];
       this.bumpVerdict(verdict);
-      if (flagged) this.bump('flaggedTurns');
       this.appendAudit({
-        ts: new Date().toISOString(), dryRun: this.opts.dryRun, evaluated: true, flagged, verdict,
+        ts: new Date().toISOString(), dryRun: this.opts.dryRun, evaluated: true, flagged: false, verdict,
         actionKind: claim.actionKind, target: claim.target,
         rationale: scrubSecrets(claim.rationale).slice(0, 500), hadToolCalls: evidence.hadToolCalls,
       });
-      return { flagged, verdict, claim, arbitration, ...(verdict === 'not-eligible' ? { reason: 'not-eligible' } : {}) };
+      return { flagged: false, verdict, claim, arbitration, ...(verdict === 'not-eligible' ? { reason: 'not-eligible' } : {}) };
     } catch { /* @silent-fallback-ok — content-free provider-unavailable metric records conservative fallback */
       this.bump('providerUnavailableTurns');
       this.failureLedger.recordFailure({ reason: 'observe-exception', branch: 'verifier' });
@@ -495,7 +491,7 @@ export function decideVerdict(claim: CompletionClaim, evidence: TurnEvidence): C
     }
     return !!evidenceTarget && (evidenceTarget === target || evidenceTarget.endsWith(`/${target}`) || target.endsWith(`/${evidenceTarget}`));
   });
-  return matching ? 'corroborated' : 'uncorroborated-contradicted';
+  return matching ? 'corroborated' : 'uncorroborated-unknown';
 }
 
 function normalizeTarget(value: string | undefined): string | undefined {

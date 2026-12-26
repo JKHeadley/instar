@@ -30,8 +30,8 @@ import { deviceMayUse, devicePersonOf, isMobileNativeEnabled } from './mobilePai
 import type { AppConversationService } from '../core/AppConversationService.js';
 import type { TopicMemory } from '../memory/TopicMemory.js';
 import type { RouteContext } from './routes.js';
-import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { deletedAppConversation } from './mobileConversationRoutes.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { deviceTextForRow, slackDeviceText } from '../core/appPlatformMedia.js';
 import { accessRefOf, canonicalConversationRef, POSITION_ID_RE } from '../core/ConversationReadMarkers.js';
 import { searchMeaningLocal, type MeaningSearchDeps } from './conversationMeaningSearch.js';
@@ -293,7 +293,7 @@ export function sanitizePeerHit(raw: unknown, machineId: string): ConversationSe
   };
 }
 
-/** Ask every peer for its own (non-pool) search with the agent's token. */
+/** Ask every peer for its own (non-pool) search. */
 async function searchPeers(ctx: PoolReadCtx, path: string): Promise<{
   results: Array<{ machineId: string; body: Record<string, unknown> }>; failed: string[];
 }> {
@@ -302,7 +302,7 @@ async function searchPeers(ctx: PoolReadCtx, path: string): Promise<{
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
-    if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push(p.machineId); return; }
+    if (!peerReadAllowed(p, path, allow)) { failed.push(p.machineId); return; }
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, path, {
         headers: { Authorization: `Bearer ${ctx.config.authToken}`, ...(ctx.config.projectName ? { 'X-Instar-AgentId': ctx.config.projectName } : {}) },
@@ -379,7 +379,7 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
       for (const raw of Array.isArray(p.body.results) ? p.body.results.slice(0, MAX_LIMIT) : []) {
         const h = sanitizePeerHit(raw, p.machineId);
         // Judged on THIS machine: an app conversation not replicated here is not shown to a phone that needs its owner record (fail closed).
-        if (h && may(accessKeyOf(h.ref))) all.push(h);
+        if (h && may(accessKeyOf(h.ref)) && !deletedAppConversation(deps.service!, h.platform, accessKeyOf(h.ref))) all.push(h);
       }
     }
     // Local hits sort ahead of an equal peer copy, so the dedupe keeps this machine's row.
@@ -448,7 +448,7 @@ async function meaningSearch(
     for (const u of Array.isArray(p.body.unsearched) ? p.body.unsearched : []) if (u === 'app' || u === 'telegram' || u === 'slack') unsearched.add(u);
     for (const raw of Array.isArray(p.body.results) ? p.body.results.slice(0, MAX_LIMIT) : []) {
       const h = sanitizePeerHit(raw, p.machineId);
-      if (h && q.may(accessKeyOf(h.ref))) all.push(h);
+      if (h && q.may(accessKeyOf(h.ref)) && !deletedAppConversation(deps.service!, h.platform, accessKeyOf(h.ref))) all.push(h);
     }
   }
   const ordered = all.map((h, i) => ({ h, i })).sort((a, b) => compareHits(a.h, b.h) || a.i - b.i).map((x) => x.h);
