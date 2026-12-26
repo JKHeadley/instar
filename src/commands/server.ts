@@ -447,7 +447,7 @@ import type { TmuxOperations } from '../messaging/MessageDelivery.js';
 import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
 import { resolveSessionTarget } from '../messaging/sessionAddressResolver.js';
-import { MessageWaker, OperatorStopTimes } from '../messaging/wakeForMessage.js';
+import { MessageWaker, OperatorStopTimes, savedStopHolds } from '../messaging/wakeForMessage.js';
 import { SenderNotifier } from '../messaging/SenderNotifier.js';
 import { DEFAULT_TTL as MESSAGE_DEFAULT_TTL } from '../messaging/types.js';
 import { generateAgentToken } from '../messaging/AgentTokenManager.js';
@@ -10664,8 +10664,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     // at drain time (reaper-open-work-revival-cmt2813 D1.5).
     const operatorStopsByTopic = new Map<number, number>();
     let globalOperatorStopAt = 0;
-    // The same stops in a file, read only by the message wake: the map is empty after a restart.
+    // The same stops in a file: the map is empty after a restart.
     const operatorStopTimes = new OperatorStopTimes(path.join(config.stateDir, 'state', 'operator-stop-times.json'));
+    const operatorWroteAt = (topicId: number): number => (telegram?.getTopicHistory(topicId, 1000) ?? [])
+      .filter((e) => e.fromUser && !e.teamPhone && e.forwarded !== true)
+      .reduce((at, e) => Math.max(at, Date.parse(e.timestamp) || 0), 0);
     const recordOperatorStop = (topicId: number | null): void => {
       operatorStopTimes.record(topicId);
       if (topicId == null) globalOperatorStopAt = Date.now();
@@ -13650,11 +13653,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     // `recordOperatorStop` — is declared above the server-polling Telegram
     // adapter's construction: reaper-open-work-revival D1.5.)
     //
-    // D3: the shared operator-stop check reads only the in-memory stop records
-    // and the flag file, none of which depends on the queue, so it is assigned
+    // D3: the shared operator-stop check reads only the stop records and the
+    // flag file, none of which depends on the queue, so it is assigned
     // on EVERY agent — a disabled queue, or one switched off in config, included.
     // An unparseable `sinceIso` is read as 0, so any recorded stop holds.
-    const sharedOperatorStopSince = (topicId: number, sinceIso: string): boolean => {
+    const operatorStopInThisProcess = (topicId: number, sinceIso: string): boolean => {
       const parsedSince = Date.parse(sinceIso);
       const since = Number.isFinite(parsedSince) ? parsedSince : 0;
       const perTopic = operatorStopsByTopic.get(topicId) ?? 0;
@@ -13663,6 +13666,29 @@ export async function startServer(options: StartOptions): Promise<void> {
         flagAt = fs.statSync(path.join(_projectDir, '.instar', 'autonomous-emergency-stop')).mtimeMs;
       } catch { /* @silent-fallback-ok — no flag file means no flag-based stop */ }
       return Math.max(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt) > since;
+    };
+    // The saved stops as well: after a restart they are the only ones left. When they cannot be
+    // read, the stops of this process answer alone, as before; reported once, not at every tick.
+    let savedStopsUnreadableReported = false;
+    const sharedOperatorStopSince = (topicId: number, sinceIso: string): boolean => {
+      if (operatorStopInThisProcess(topicId, sinceIso)) return true;
+      // An app or Slack conversation: `operatorWroteAt` cannot see what lifts its saved stop.
+      if (topicId < 0) return false;
+      try {
+        return savedStopHolds({ lastStop: (id) => operatorStopTimes.lastStop(id), operatorWroteAt }, topicId, Date.parse(sinceIso) || 0);
+      } catch (err) {
+        if (!savedStopsUnreadableReported) {
+          savedStopsUnreadableReported = true;
+          DegradationReporter.getInstance().report({
+            feature: 'operator-stop.saved',
+            primary: 'read the saved stops before a conversation is started by itself',
+            fallback: 'use only the stops recorded since this server started',
+            reason: `the saved stops cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+            impact: 'A conversation stopped before the last server restart may be started again.',
+          });
+        }
+        return false;
+      }
     };
     _sharedOperatorStopSince = sharedOperatorStopSince;
     // D3: the part of the queue block built once, at the first successful
@@ -23278,9 +23304,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         return { paused: runPaused || project?.paused === true, closed: project?.closed === true };
       },
       lastStop: (topicId) => operatorStopTimes.lastStop(topicId),
-      operatorWroteAt: (topicId) => (telegram?.getTopicHistory(topicId, 200) ?? [])
-        .filter((e) => e.fromUser && !e.teamPhone && e.forwarded !== true)
-        .reduce((at, e) => Math.max(at, Date.parse(e.timestamp) || 0), 0),
+      operatorWroteAt,
       places: () => ({ max: sessionManager.getMaxSessions(), running: sessionManager.listRunningSessions().length }),
       start: () => _ordersBridge.startConversation,
       tellChief: (text) => {
@@ -33692,7 +33716,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 operatorStoppedSince: (conversationKey, sinceIso) => {
                   const t = topicOf(conversationKey);
-                  return t === null ? false : (_sharedOperatorStopSince ? _sharedOperatorStopSince(t, sinceIso) : true);
+                  if (t === null) return false;
+                  // The owner may resume a project from any conversation: a stop before that no longer holds.
+                  const goOn = _cosLoop?.ownerGoOnAt(conversationKey) ?? '';
+                  return _sharedOperatorStopSince ? _sharedOperatorStopSince(t, goOn > sinceIso ? goOn : sinceIso) : true;
                 },
                 // PR 3 derives the operator check-in lease from the replicated renewals; until the
                 // loop ships nothing claims, so the conservative answer is the right one.

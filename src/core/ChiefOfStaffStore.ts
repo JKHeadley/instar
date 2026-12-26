@@ -628,13 +628,23 @@ export function ownerDecisionView(d: Record<string, unknown>): Record<string, un
 
 /** When the owner last paused, resumed, closed or reopened a project, by tap, phone or word. '' when never. */
 export function lastOwnerDecisionTime(entries: UnionEntry[], conversationKey: string): string {
-  let last = '';
+  return lastOwnerDecision(entries, conversationKey).at;
+}
+
+function lastOwnerDecision(entries: UnionEntry[], conversationKey: string): { at: string; event: string } {
+  let last = { at: '', event: '' };
   for (const e of entries) {
     if (e.data.recordType !== 'binding-lifecycle' || e.data.conversationKey !== conversationKey) continue;
     const d = ownerDecisionView(e.data);
-    if (d.by === 'owner-tap' && ['owner-pause', 'owner-resume', 'closed', 'reopened'].includes(String(d.event)) && isIso(d.at) && d.at > last) last = d.at;
+    if (d.by === 'owner-tap' && ['owner-pause', 'owner-resume', 'closed', 'reopened'].includes(String(d.event)) && isIso(d.at) && d.at > last.at) last = { at: d.at, event: String(d.event) };
   }
   return last;
+}
+
+/** When the owner resumed or reopened a project, if that is their newest decision about it; else ''. */
+export function ownerGoOnTime(entries: UnionEntry[], conversationKey: string): string {
+  const last = lastOwnerDecision(entries, conversationKey);
+  return last.event === 'owner-resume' || last.event === 'reopened' ? last.at : '';
 }
 
 /** Whether this written word has decided already (one message or comment decides once, spec §3.2a). */

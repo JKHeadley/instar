@@ -74,8 +74,8 @@ function writeJson(file: string, value: unknown): void {
 }
 
 /**
- * When the operator last stopped a conversation, or everything (`all`). The stop record the
- * revival queue reads lives in memory and is gone after a server restart; this one is a file.
+ * When the operator last stopped a conversation, or everything (`all`). The stops kept in
+ * memory are gone after a server restart; this record is a file.
  *
  * A stop that could not be stored must not read as "never stopped" later. Renaming needs no
  * room on the disk, so the file is then set aside. As soon as it can be written again, a stop
@@ -116,6 +116,18 @@ export class OperatorStopTimes {
     writeJson(this.file, { ...Object.fromEntries(kept), ...(missed ? { all: at } : {}), [key]: at });
     if (missed) SafeFsExecutor.safeUnlinkSync(this.aside, { operation: 'OperatorStopTimes.write' });
   }
+}
+
+/**
+ * Does a saved stop still hold what began at `sinceMs`? It is lifted when the operator writes in
+ * that conversation again, otherwise it would hold for the 30 days it is kept. The last message
+ * is looked up only for a stop that would hold. Throws when the record cannot be read.
+ */
+export function savedStopHolds(
+  d: Pick<MessageWakerDeps, 'lastStop' | 'operatorWroteAt'>, topicId: number, sinceMs: number,
+): boolean {
+  const stop = d.lastStop(topicId);
+  return stop > sinceMs && !(d.operatorWroteAt(topicId) > stop + STOP_MESSAGE_MARGIN_MS);
 }
 
 interface Wake { topicId: number; at: number; firstMessageId?: string }

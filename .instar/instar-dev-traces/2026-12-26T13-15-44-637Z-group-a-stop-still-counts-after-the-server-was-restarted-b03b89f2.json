@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-stop-still-counts-after-the-server-was-restarted",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:15:44.637Z",
+  "artifactPath": "upgrades/side-effects/group-a-stop-still-counts-after-the-server-was-restarted.md",
+  "artifactSha256": "48d7155ca864354d405e97aa1b0066d3827b61b401a33c0c940e17ff09f05506",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/messaging/wakeForMessage.ts",
+    "src/server/routes.ts",
+    "tests/e2e/saved-stop-after-restart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether the server may start work by itself after a stop; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-stop-still-counts-after-the-server-was-restarted.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stop-still-counts-after-the-server-was-restarted.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87fbd0afab2aabbe618595b5d5be4f4218d86f95e60bc7859a781a0d30bf45e4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:15:45.028Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

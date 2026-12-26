@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-26T13:16:05.208Z",
+  "slug": "group-a-stop-still-counts-after-the-server-was-restarted",
+  "headCommit": "6c3d47eb53aeff55eed05e32242f70407993ca86",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/messaging/wakeForMessage.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 69,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87fbd0afab2aabbe618595b5d5be4f4218d86f95e60bc7859a781a0d30bf45e4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides whether the server may start work by itself after a stop; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T13-15-44-637Z-group-a-stop-still-counts-after-the-server-was-restarted-b03b89f2.json",
+      "hash": "40974a51dfeaf7e4f09900ba8e8dab59a66cd817",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-stop-still-counts-after-the-server-was-restarted.md",
+      "hash": "e8074b1c7d8c7da213e70302542e91da4920778d",
+      "stagedHash": "e8074b1c7d8c7da213e70302542e91da4920778d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 174
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 691
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 115
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 282
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 145
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 249
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 81
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 729
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 36,
+        "deleted": 9,
+        "baseBlob": "6a5ff15e590c255efa3e9de51d3d87c7507eda19",
+        "stagedBlob": "0d674a2e711643d4aa3d853353fa87f92e0b0442"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ce67896fa908d489e187a8c69c3bc33a83c18aa8",
+        "stagedBlob": "24fbcce81c16b0b48e1aa0c4b2298aa70df423c1"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "fae50e31a54dc4634b826edf892753c423cf6443",
+        "stagedBlob": "93d11db933c050d5e9544a87388f85a8250e19be"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "66ccfb63954138928060d60a6bbd35d73ed399eb",
+        "stagedBlob": "8130f1287fb9c17786676bfa88d9f3570b5c80dd"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "6a1800ec500b1e0882394f47e95629b6fb82a9ce",
+        "stagedBlob": "9f2acded6939d709a08c174e546f1a0ef66aac95"
+      }
+    ]
+  }
+}
