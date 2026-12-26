@@ -1,11 +1,12 @@
 ---
 name: Correction & Preference Learning Analyzer
-description: "Weekly scan of the correction ledger for recurring corrections + preferences. Groups strong same-kind paraphrases at analyze time, then runs the 3-pronged recurrence gate (support + distinct days + distinct sessions for preferences), routes each crossing learning (explicit-preference → preferences write the session-start hook injects; infra-gap → a human-approved /feedback proposal; policy-relaxation → Attention for one-tap approval), and runs the closed-loop verify step. Off by default; turns on with monitoring.correctionLearning.enabled. Tier-1 supervised (this haiku job wraps the deterministic /corrections/analyze endpoint and sanity-checks each routed learning against its evidence). SIGNAL-ONLY — never blocks or rewrites a message. Spec docs/specs/CORRECTION-PREFERENCE-LEARNING-SENTINEL-SPEC.md sections 3.5, 3.6, 3.7."
+description: "Weekly scan of the correction ledger for recurring corrections + preferences. Groups strong same-kind paraphrases at analyze time, then runs the 3-pronged recurrence gate (support + distinct days + distinct sessions for preferences), routes each crossing learning (explicit-preference → preferences write the session-start hook injects; infra-gap → a human-approved /feedback proposal; policy-relaxation → Attention for one-tap approval), and runs the closed-loop verify step. On for new agents; while monitoring.correctionLearning.enabled is off its gate starts no session. Tier-1 supervised (this haiku job wraps the deterministic /corrections/analyze endpoint and sanity-checks each routed learning against its evidence). SIGNAL-ONLY — never blocks or rewrites a message. Spec docs/specs/CORRECTION-PREFERENCE-LEARNING-SENTINEL-SPEC.md sections 3.5, 3.6, 3.7."
 schedule: "0 9 * * 3"
 priority: medium
 expectedDurationMinutes: 2
 model: haiku
-enabled: false
+enabled: true
+gate: "curl -sf -H \"Authorization: Bearer $INSTAR_AUTH_TOKEN\" -H \"X-Instar-AgentId: $INSTAR_AGENT_ID\" http://localhost:${INSTAR_PORT:-4042}/preferences/session-context >/dev/null 2>&1"
 tags:
   - cat:learning
   - correction-learning

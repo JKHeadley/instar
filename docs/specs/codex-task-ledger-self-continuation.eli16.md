@@ -17,4 +17,4 @@ There are four independent brakes:
 
 Every decision is recorded without storing the task text. If the audit record cannot be written, the system stops instead of continuing invisibly.
 
-The first rollout is dark by default and enabled only for the development agent. A real Codex test must prove all four important behaviors: it continues an open list, stops on an empty list, obeys an operator stop, and obeys both ceilings.
+It is on for every agent since December 2026. An update turns it on once where the shipped setting was never changed. A setting somebody changed stays as it is, and so does a later "off". The first rollout was for the development agent only. A real Codex test must prove all four important behaviors: it continues an open list, stops on an empty list, obeys an operator stop, and obeys both ceilings.

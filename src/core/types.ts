@@ -5922,7 +5922,7 @@ export interface InstarConfig {
     };
     /**
      * Bounded continuation of ordinary Codex interactive work from an explicit
-     * per-topic task ledger. Separate from autonomous jobs; ships dark.
+     * per-topic task ledger. Separate from autonomous jobs; on by default.
      */
     codexTaskContinuation?: {
       enabled?: boolean;
@@ -8262,7 +8262,7 @@ export interface MonitoringConfig {
   };
   /**
    * Correction & Preference Learning Sentinel
-   * (docs/specs/CORRECTION-PREFERENCE-LEARNING-SENTINEL-SPEC.md). Ships OFF.
+   * (docs/specs/CORRECTION-PREFERENCE-LEARNING-SENTINEL-SPEC.md). On for new agents.
    * Slice 1a wires only the preferences read-surface: when `enabled`, the
    * `GET /preferences/session-context` route serves the learned-preference
    * block (else 503) and the session-start hook injects it. SIGNAL-ONLY — it
@@ -8270,7 +8270,7 @@ export interface MonitoringConfig {
    * distill → ledger → recurrence-gate loop that writes via `recordPreference()`.
    */
   correctionLearning?: {
-    /** Preference-learning switch (default false). Failure callouts use their own switch. */
+    /** Preference-learning switch (default true; a written `false` stays). Failure callouts use their own switch. */
     enabled: boolean;
     /**
      * Self-Violation Signal extension (default: false). Ships DARK behind BOTH

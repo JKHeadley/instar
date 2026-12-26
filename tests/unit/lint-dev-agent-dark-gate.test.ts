@@ -337,7 +337,6 @@ describe('lint-dev-agent-dark-gate', () => {
       'monitoring.diskSteward.prune.enabled',
       'monitoring.mcpProcessReaper.enabled',
       'monitoring.agentSleep.enabled',
-      'monitoring.correctionLearning.enabled',
       'monitoring.apprenticeshipCycleSla.enabled',
       'monitoring.geminiCapacityEscalation.enabled',
       'threadline.a2aCheckIn.enabled',
@@ -356,7 +355,6 @@ describe('lint-dev-agent-dark-gate', () => {
       'multiMachine.sessionPool.holdForStability.enabled',
       'multiMachine.stateSync.sessionTranscripts.enabled',
       'multiMachine.stateSync.threadlinePairing.enabled',
-      'autonomousSessions.codexTaskContinuation.enabled',
       'cartographer.freshnessSweep.enabled',
       'subscriptionPool.assistedRelogin.enabled',
     ];
@@ -500,14 +498,12 @@ describe('lint-dev-agent-dark-gate', () => {
     }
   });
 
-  it('the 3 D4-held features are EXCLUSIONS with concrete categories (cost-bearing / action-bearing), NOT dev-gated', () => {
+  it('the 2 D4-held features are EXCLUSIONS (action-bearing), NOT dev-gated', () => {
     const gatedPaths = new Set(DEV_GATED_FEATURES.map((f) => f.configPath));
     const excl = new Map(DARK_GATE_EXCLUSIONS.map((e) => [e.configPath, e.category]));
-    expect(excl.get('monitoring.correctionLearning.enabled')).toBe('cost-bearing');
     expect(excl.get('monitoring.apprenticeshipCycleSla.enabled')).toBe('action-bearing');
     expect(excl.get('monitoring.geminiCapacityEscalation.enabled')).toBe('action-bearing');
     for (const p of [
-      'monitoring.correctionLearning.enabled',
       'monitoring.apprenticeshipCycleSla.enabled',
       'monitoring.geminiCapacityEscalation.enabled',
     ]) {

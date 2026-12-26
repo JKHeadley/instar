@@ -18,6 +18,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { initProject } from '../../src/commands/init.js';
+import { migrateConfigCodexTaskContinuation } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('init Claude-Code gating (PR 2 — codex-only zero-.claude/ guarantee)', () => {
@@ -69,6 +70,16 @@ describe('init Claude-Code gating (PR 2 — codex-only zero-.claude/ guarantee)'
     // Persisted choice readable by downstream consumers (migrator, sentinel).
     const cfg = JSON.parse(fs.readFileSync(path.join(agentDir, '.instar', 'config.json'), 'utf-8'));
     expect(cfg.enabledFrameworks).toEqual(['codex-cli']);
+  });
+
+  it('a new agent has both features on from its first start, and an "off" of its owner survives the next update', async () => {
+    await initProject({ name: 'features-on', standalone: true, port: 4096, framework: 'codex-cli', skipPrereqs: true });
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmpHome, '.instar', 'agents', 'features-on', '.instar', 'config.json'), 'utf-8'));
+    expect(cfg.monitoring.correctionLearning.enabled).toBe(true);
+    expect(cfg.autonomousSessions.codexTaskContinuation.enabled).toBe(true);
+    cfg.autonomousSessions.codexTaskContinuation.enabled = false;
+    expect(migrateConfigCodexTaskContinuation(cfg)).toBe('already');
+    expect(cfg.autonomousSessions.codexTaskContinuation.enabled).toBe(false);
   });
 
   it('default (no --framework) standalone init keeps historical behavior: CLAUDE.md + .claude/', async () => {

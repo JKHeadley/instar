@@ -721,7 +721,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       durableVaultSession: {},
     },
     correctionLearning: {
-      enabled: false,
+      // On for new agents. A `false` that is already written stays: it may be the owner's.
+      enabled: true,
       // Self-Violation Signal extension (ships DARK). Even when correctionLearning
       // is enabled, the outbound self-violation observe-only hook stays inert
       // unless this sub-flag is ALSO true. SIGNAL-ONLY — never blocks a message.
@@ -2025,11 +2026,11 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // and an operator's explicit value is never overwritten. The hook reads
   // `enabled` + `judgeTimeoutMs` at the chokepoint (no restart needed to toggle).
   autonomousSessions: {
-    // Bounded Codex continuation and its autonomous preparation carrier both
-    // ship dark. applyDefaults backfills these leaves without overriding an
-    // operator's explicit rollout choice.
+    // Bounded Codex continuation is on for every agent; its autonomous preparation carrier ships dark.
+    // applyDefaults never overrides a written value, so migrateConfigCodexTaskContinuation turns an
+    // untouched shipped block on once.
     codexTaskContinuation: {
-      enabled: false,
+      enabled: true,
       preparationCarrierEnabled: false,
       maxDurationSeconds: 14400,
       maxContinuations: 40,
@@ -2563,6 +2564,24 @@ export function getInitDefaults(agentType: AgentType): Record<string, unknown> {
     deepMerge(base, structuredClone(overrides));
   }
   return base;
+}
+
+/** The mark of the one-time update step that turns Codex task continuation on. */
+export const CODEX_CONTINUATION_MARK = 'codex-task-continuation-on';
+
+/**
+ * What a new agent needs in its first settings: `init` records its own version as migrated, so everything
+ * else here is added at the next update only. With the mark, a later "off" of the owner is never undone.
+ */
+export function withNewAgentFeatures<T extends object>(config: T): T {
+  const settings = config as Record<string, unknown>;
+  const shipped = getInitDefaults('standalone') as { autonomousSessions: Record<string, unknown>; monitoring: Record<string, unknown> };
+  applyDefaults(settings, {
+    autonomousSessions: { codexTaskContinuation: shipped.autonomousSessions.codexTaskContinuation },
+    monitoring: { correctionLearning: shipped.monitoring.correctionLearning },
+  });
+  settings._instar_migrations = [`${CODEX_CONTINUATION_MARK}-${new Date().toISOString()}`];
+  return config;
 }
 
 /**

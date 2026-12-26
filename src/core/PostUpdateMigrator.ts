@@ -184,7 +184,9 @@ import {
   type CoreRegionLocation,
 } from '../scaffold/claudeMdLayout.js';
 import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findRegistryBlock, holdRegistryBlock, unreportedRegistryErrorLines, withoutRegistryBlock, type AwarenessRegistry } from '../awareness/registry.js';
-import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
+import { getMigrationDefaults, applyDefaults, CODEX_CONTINUATION_MARK, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
+import { turnOnUntouchedJob } from '../scheduler/DisabledBodyDrift.js';
+import { installCodexStopHookFile } from './installCodexHooks.js';
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
 import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 import { telegramIntegrityCheck, JOB_TOPIC_CHECK, STATE_FILE_CHECK, STATE_ISSUE_ACTION } from '../commands/init.js';
@@ -2966,6 +2968,42 @@ export function migrateConfigScriptJobs(config: Record<string, unknown>): 'alrea
   if (kept.length === runners.disabledSlugs.length) return 'none';
   runners.disabledSlugs = kept;
   return 'moved';
+}
+
+/** The block as every version up to 1.3.2695 wrote it into each agent's settings. */
+const CODEX_TASK_CONTINUATION_SHIPPED_OFF: Readonly<Record<string, unknown>> = Object.freeze({
+  enabled: false,
+  preparationCarrierEnabled: false,
+  maxDurationSeconds: 14400,
+  maxContinuations: 40,
+  auditRetentionDays: 14,
+  auditMaxRows: 5000,
+});
+
+/**
+ * Codex task continuation is on for every agent. The old default `false` stands in each agent's settings,
+ * and applyDefaults never overwrites, so it is turned on once, and only where the block is exactly the
+ * shipped one. Any other value or key, a hold in the maturation ladder, or the path in _instar_noMigrate
+ * is a choice made on this agent and stays. The marker keeps a later `false`.
+ */
+export function migrateConfigCodexTaskContinuation(config: Record<string, unknown>): 'already' | 'turned-on' | 'kept' {
+  const migrations = (Array.isArray(config._instar_migrations) ? config._instar_migrations : []) as unknown[];
+  const marker = CODEX_CONTINUATION_MARK;
+  if (migrations.some((m) => typeof m === 'string' && m.startsWith(marker))) return 'already';
+  config._instar_migrations = [...migrations, `${marker}-${new Date().toISOString()}`];
+  const feature = 'autonomousSessions.codexTaskContinuation';
+  const block = (config.autonomousSessions as Record<string, unknown> | undefined)?.codexTaskContinuation as Record<string, unknown> | undefined;
+  if (!block || typeof block !== 'object') return 'kept'; // applyDefaults writes the new default
+  const shipped = Object.entries(CODEX_TASK_CONTINUATION_SHIPPED_OFF);
+  if (Object.keys(block).length !== shipped.length || shipped.some(([key, value]) => block[key] !== value)) return 'kept';
+  const holds = (config.maturation as { ladder?: { holds?: Record<string, unknown> } } | undefined)?.ladder?.holds;
+  if (holds?.[feature]) return 'kept';
+  const optedOut = Array.isArray(config._instar_noMigrate) ? config._instar_noMigrate : [];
+  // As applyDefaults reads it: a full path, a path above it, or a bare key.
+  const steps = [...feature.split('.'), 'enabled'];
+  if (steps.some((key, i) => optedOut.includes(key) || optedOut.includes(steps.slice(0, i + 1).join('.')))) return 'kept';
+  block.enabled = true;
+  return 'turned-on';
 }
 
 // ── Skill canonical-backfill helpers (skill-learning-sentinel slice 0) ──
@@ -9766,6 +9804,13 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
       result.skipped.push('.codex/hooks.json (project registration skipped during update)');
+      // Its stop hook is a file of ours, and a Codex-only agent was given the line without the file.
+      try {
+        const brought = installCodexStopHookFile(this.config.projectDir, { codexOnly: !this.getEnabledFrameworks().includes(CLAUDE_CODE_FRAMEWORK) });
+        if (brought) result.upgraded.push(`${brought} (Codex stop hook)`);
+      } catch (err) {
+        result.errors.push(`Codex stop hook: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
     try {
@@ -17108,8 +17153,8 @@ When you correct me the same way repeatedly — "no, plainer", "stop asking me t
 That envelope is deliberate: learned preferences are **signals, not authoritative instructions**. I apply them by default, but a real instruction or a safety rule always wins. The loop is **SIGNAL-ONLY** — it never blocks or rewrites an outbound message.
 
 - See what's currently injected: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/preferences/session-context\` (the byte-bounded, priority-ordered block; \`503\` when the feature is off, \`{ present: false }\` when there are none yet).
-- See the distilled correction/preference records the loop has captured: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed records — the raw conversation is NEVER stored or served). The off-by-default weekly \`correction-analyzer\` job drives \`POST /corrections/analyze\` (the 3-pronged recurrence gate + closed-loop tick).
-- Ships OFF (\`monitoring.correctionLearning.enabled\`). When off, the routes 503 and the session-start hook silently injects nothing.
+- See the distilled correction/preference records the loop has captured: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed records — the raw conversation is NEVER stored or served). The weekly \`correction-analyzer\` job (on for a new agent) drives \`POST /corrections/analyze\` (the 3-pronged recurrence gate + closed-loop tick).
+- On by default for a new agent (\`monitoring.correctionLearning.enabled\`); an agent whose settings already say \`false\` keeps it off. When off, the routes 503 and the session-start hook silently injects nothing.
 - **When to use** (PROACTIVE): when the user corrects me repeatedly on the same thing, I acknowledge it, adapt now, and trust the loop to carry it forward — I do NOT promise to "remember" it by willpower across sessions. If preferences are already injected at session start, I honor them by default.
 `;
       content += '\n' + prefsSection;
@@ -17120,7 +17165,7 @@ That envelope is deliberate: learned preferences are **signals, not authoritativ
       // not the /corrections read surface. Content-sniffed on the route path for
       // idempotency (so it's appended exactly once).
       const correctionsLine = `
-- The Correction & Preference Learning Sentinel now also records distilled, scrubbed correction/preference patterns. See them: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed — raw conversation is NEVER stored). The off-by-default weekly \`correction-analyzer\` job drives \`POST /corrections/analyze\` (3-pronged recurrence gate + closed-loop tick; routes explicit preferences to the preferences file, infra-gaps to a human-approved /feedback proposal, policy-relaxation to Attention).
+- The Correction & Preference Learning Sentinel now also records distilled, scrubbed correction/preference patterns. See them: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/corrections\` (deduped, scrubbed — raw conversation is NEVER stored). The weekly \`correction-analyzer\` job (on for a new agent) drives \`POST /corrections/analyze\` (3-pronged recurrence gate + closed-loop tick; routes explicit preferences to the preferences file, infra-gaps to a human-approved /feedback proposal, policy-relaxation to Attention).
 `;
       content += '\n' + correctionsLine;
       patched = true;
@@ -21076,6 +21121,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push('config.json: health-check and feedback-factory-process run as scripts instead of model sessions');
     }
 
+    const continuation = migrateConfigCodexTaskContinuation(config);
+    if (continuation !== 'already') patched = true;
+    if (continuation === 'turned-on') {
+      result.upgraded.push('config.json: Codex task continuation turned on (autonomousSessions.codexTaskContinuation.enabled; set it to false to keep it off)');
+    }
+
     // Apply defaults from the canonical ConfigDefaults registry.
     // This single call replaces ALL individual migration blocks (externalOperations,
     // promptGate, threadline, etc.). Adding a new default to ConfigDefaults.ts
@@ -21084,7 +21135,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // Uses imported getMigrationDefaults and applyDefaults from ConfigDefaults.ts
       const agentType = (config.agentType as string) === 'standalone' ? 'standalone' : 'managed-project';
       const defaults = getMigrationDefaults(agentType as any);
+      const correctionsOn = () => (config.monitoring as { correctionLearning?: { enabled?: unknown } } | undefined)?.correctionLearning?.enabled;
+      const correctionsUnset = correctionsOn() === undefined;
       const { patched: defaultsPatched, changes, skipped } = applyDefaults(config, defaults);
+      // Collecting without the weekly job learns nothing, so a job still at the shipped "off" follows the setting here.
+      if (correctionsUnset && correctionsOn() === true && turnOnUntouchedJob(this.config.stateDir, 'correction-analyzer')) {
+        result.upgraded.push('jobs/correction-analyzer: turned on together with learning from corrections');
+      }
 
       if (defaultsPatched) {
         patched = true;

@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-codex-task-continuation-and-learning-from-corrections-are-on-by-default",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:01:05.101Z",
+  "artifactPath": "upgrades/side-effects/group-codex-task-continuation-and-learning-from-corrections-are-on-by-default.md",
+  "artifactSha256": "8cb0f9b1104775ad37cbebb9926704f46473bb2e1fbffd507e10c277a7c66dab",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/correctionLearningMode.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/installCodexHooks.ts",
+    "src/core/types.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/monitoring/guardPostureView.ts",
+    "src/scaffold/templates.ts",
+    "src/scaffold/templates/jobs/instar/correction-analyzer.md",
+    "src/scheduler/DisabledBodyDrift.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/codex-only-continuation-alive.test.ts",
+    "tests/integration/preferences-routes.test.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/PostUpdateMigrator-codexHooks.test.ts",
+    "tests/unit/defaults-on-codex-continuation-and-corrections.test.ts",
+    "tests/unit/init-claude-gating.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two finished features become the default; their limits, their riskier parts and the owner’s choices are unchanged.",
+  "eli16Path": "upgrades/side-effects/codex-task-continuation-and-learning-from-corrections-are-on-by-default.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-task-continuation-and-learning-from-corrections-are-on-by-default.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c2899225495be9ceec36cbff2c28360322aede9abf5fa0a6aa653c314882230d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:01:06.226Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
