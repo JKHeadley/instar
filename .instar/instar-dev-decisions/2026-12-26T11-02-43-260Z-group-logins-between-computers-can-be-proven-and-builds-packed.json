@@ -1,0 +1,140 @@
+{
+  "ts": "2026-12-26T11:02:43.260Z",
+  "slug": "group-logins-between-computers-can-be-proven-and-builds-packed",
+  "headCommit": "7f85f14ca42493d74112f2d165924c3ba53bfada",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: scripts/development-release.mjs touches release script (fleet publish path)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 144,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/development-release.mjs",
+      "src/core/MutualSshHealthController.ts",
+      "src/core/MutualSshRuntime.ts",
+      "src/core/MutualSshVerifier.ts",
+      "src/core/PeerAuthorizedKeys.ts",
+      "src/core/SshBootstrapAdvert.ts",
+      "src/core/SshPeerAdmissionStore.ts"
+    ],
+    "addedLines": 113,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b916ea630f33d7e2a5fc99050b8ede40eaa87641dda424d7b046e19ee94c5cc6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/integration/mutual-ssh-pairing-number.test.ts",
+      "howCaught": "two machines with different pairing times that do not prove each other, or an old message, proof or key that counts after a new pairing or a restart, makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The number of a pairing comes from both sides, one script reads a version number from a better source, and one test waits for a button; no timer, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T11-01-57-570Z-group-logins-between-computers-can-be-proven-and-builds-packed-dfd5fc1b.json",
+      "hash": "93503e6958224239fd0f24c5603406fd3be39739",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-logins-between-computers-can-be-proven-and-builds-packed.md",
+      "hash": "8781762f051d6bf6ea669390fbd32a8e6a1c8d96",
+      "stagedHash": "8781762f051d6bf6ea669390fbd32a8e6a1c8d96"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 202
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/development-release.mjs",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "911bd667d671aa1a6f954837edb24a6030e0bf86",
+        "stagedBlob": "e6eacaba1f70be4bca24bbf81d89f46748c6f712"
+      },
+      {
+        "path": "src/core/MutualSshHealthController.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "db8e61357e37fb2c3996af27734bc854017db71e",
+        "stagedBlob": "5054af06cb61484bcba2eaa6e3d71ac1ab1f60f1"
+      },
+      {
+        "path": "src/core/MutualSshRuntime.ts",
+        "added": 58,
+        "deleted": 18,
+        "baseBlob": "66f4af572abf5a822fb4e25d2c994f12540eafee",
+        "stagedBlob": "3e6a34bdac881a334df4925bed3dca658452304b"
+      },
+      {
+        "path": "src/core/MutualSshVerifier.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "b729e04976e4082c9b8e6b624a9cf09da495fd82",
+        "stagedBlob": "67461f96b0aafca9418d52bfb909b3ad50c0da92"
+      },
+      {
+        "path": "src/core/PeerAuthorizedKeys.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "338a0080c361aa436a17443228f1dab321063884",
+        "stagedBlob": "e638a6a5162fc24fa6d5ed6c4c729e57ba7035e1"
+      },
+      {
+        "path": "src/core/SshBootstrapAdvert.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "946d7a344e3f4ca6a97e028fcd2f7a381b4bbdf9",
+        "stagedBlob": "5f97032cc11e30b3d2a2bcab29455df785e39d28"
+      },
+      {
+        "path": "src/core/SshPeerAdmissionStore.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "5e2e3935a728cfd88b01ba0ad0a7af23b09131e3",
+        "stagedBlob": "ece143c28b8a3ad7c8750f2fa2bf216230573a32"
+      }
+    ]
+  }
+}

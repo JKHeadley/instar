@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 
 describe('development release entry points', () => {
   it('exposes explicit pack/install commands and rejects missing target homes', () => {
@@ -44,6 +45,41 @@ describe('development release entry points', () => {
     expect(result.status).not.toBe(0);
     expect(result.error).toContain('clean source revision');
     expect(result.package).toBe('changed');
+  });
+
+  it.skipIf(process.platform === 'win32')('compares with the newest version npm holds, also while its label "latest" stays behind', { timeout: 60_000 }, () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-release-label-')));
+    try {
+      fs.mkdirSync(path.join(dir, 'repo', 'scripts'), { recursive: true });
+      fs.copyFileSync('scripts/development-release.mjs', path.join(dir, 'repo', 'scripts', 'development-release.mjs'));
+      fs.mkdirSync(path.join(dir, 'bin'));
+      // The answers have the form npm 10 gives: bare text for one field, an indented JSON list for `versions --json`,
+      // the signed candidates between the ordinary versions.
+      fs.writeFileSync(path.join(dir, 'bin', 'npm'), `#!${process.execPath}
+        const asked = process.argv.slice(2).join(' ');
+        if (asked === 'view instar version') console.log('1.3.9');
+        else if (asked === 'view instar versions --json') console.log(JSON.stringify(['1.3.2', '1.3.9', '1.3.10', '1.3.11-dev.48209103234001.123456789abc'], null, 2));
+        else { console.error('stand-in npm: ' + asked); process.exit(3); }
+      `, { mode: 0o755 });
+      const git = (...args: string[]) => SafeGitExecutor.execSync(args, { cwd: path.join(dir, 'repo'), stdio: 'pipe', operation: 'tests/unit/development-release-contract.test.ts:label' });
+      const pack = (version: string): string => {
+        const manifest = path.join(dir, 'repo', 'package.json');
+        fs.writeFileSync(manifest, JSON.stringify({ version }));
+        git('add', '.');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@instar.local', 'commit', '-m', version);
+        const result = spawnSync(process.execPath, [path.join(dir, 'repo', 'scripts', 'development-release.mjs'), 'pack', path.join(dir, 'out')],
+          { encoding: 'utf8', timeout: 20_000, // fixed-deadline-ok: the first start of a program this test has just written
+            env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}` } });
+        expect(result.status).not.toBe(0);
+        expect(JSON.parse(fs.readFileSync(manifest, 'utf8'))).toEqual({ version });
+        return result.stderr;
+      };
+      git('init');
+      expect(pack('1.3.10')).toContain('stand-in npm: run build'); // the check let it through to the build
+      expect(pack('1.3.9')).toContain('Source version must equal the published stable version');
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/development-release-contract.test.ts:label' });
+    }
   });
 
   it('publishes immutable prerelease assets with no npm account auth', () => {

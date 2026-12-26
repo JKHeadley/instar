@@ -639,6 +639,8 @@ describe('Conversations page', () => {
     await vi.waitFor(() => expect(doc.querySelector('.chat-title')?.textContent).toBe('Conversation'), { interval: 5 });
     // The list was answered 404 (not loaded yet): the header falls back.
     expect(doc.querySelector('.chat-title')?.textContent).toBe('Conversation');
+    // The header stands before that answer is recorded, so wait for the retry it brings.
+    await vi.waitFor(() => expect(doc.querySelector<HTMLButtonElement>('button.chat-list-retry')?.hidden).toBe(false), { timeout: 10_000, interval: 5 });
     // The list arrives later with the title.
     const g = globalThis as Record<string, unknown>;
     const prev = g.fetch as (u: string, i?: unknown) => Promise<Response>;
