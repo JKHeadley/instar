@@ -81,7 +81,7 @@
     },
     {
       "path": "src/templates/scripts/browser/x-drive.py",
-      "sha256": "9fcb321165f91a89d5f80105622116e96d110547d37ef53f9c7f9e12b82fb8bf",
+      "sha256": "f1fe7c0b8c69b43ff6a8543c390fd7eaf956bbafc13dab7cd2439dfd89f14737",
       "reason": "normal-chrome-linux: operator-invoked browser helper; refuses its own bad arguments or an unsafe moment on the invariant floors of docs/specs/normal-chrome-linux.md, and gates no message, session or other agent action"
     },
     {

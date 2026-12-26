@@ -821,6 +821,8 @@ class Driver:
         if chosen is None:
             raise Refuse(EXIT_REFUSED, 'ERR no-active-document: no page document in the bound window; a browser dialog may be open, so try key Escape')
         tabs = self.Atspi.Collection.get_matches(chosen, self._rule(roles=[self.Atspi.Role.PAGE_TAB]), self.Atspi.CollectionSortOrder.CANONICAL, 0, True)
+        # A page may draw tab controls of its own. Only one found inside a page document is left out; one of unknown place still counts.
+        tabs = [t for t in tabs if not any(self.inside(t, d) for d in documents)]
         showing = [d for d in documents if d.get_state_set().contains(self.Atspi.StateType.SHOWING)]
         if len(tabs) > 1 or len(showing) > 1:
             raise Refuse(EXIT_REFUSED, 'ERR multiple-tabs: this window has more than one tab; close and relaunch')

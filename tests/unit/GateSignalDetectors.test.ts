@@ -72,6 +72,22 @@ describe('GateSignalDetectors — B1–B7 detection (signals, not blocks)', () =
     expect(kinds('read process.env.PORT')).toContain('env-var');
   });
 
+  it('B7 skips only a complete delivery filename and still checks the surrounding text', () => {
+    const hex = 'ab12'.repeat(16);
+    const stem = 'orchid-' + hex + '-lantern';
+    const file = stem + '.zip';
+    for (const text of [file, 'Download ' + file, '(' + file + ').', 'Download `' + file + '` now', 'pebble-' + hex + '-meadow.zip']) {
+      expect(kinds(text)).not.toContain('cron-or-slug');
+    }
+    for (const text of [stem, file + '.bak', file + 'x', 'prefix-' + file, 'prefix.' + file,
+      'orchid-ab12-lantern.zip', 'act-155-skill.zip', 'CMT-1793.zip',
+      'orchid-' + hex.slice(1) + '-lantern.zip', 'orchid-' + hex + 'a-lantern.zip',
+      'orchid-' + hex.slice(1) + 'z-lantern.zip', 'orchid2-' + hex + '-lantern.zip',
+      file + ' CMT-1793', 'act-155-skill ' + file, file + ' 0 */6 * * *']) {
+      expect(kinds(text), text).toContain('cron-or-slug');
+    }
+  });
+
   it('B7 cron-or-slug: detects cron expressions and digit-bearing tracker ids/slugs', () => {
     expect(kinds('schedule 0 */6 * * * for the job')).toContain('cron-or-slug');
     expect(kinds('tracked as CMT-1793')).toContain('cron-or-slug');

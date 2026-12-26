@@ -83,7 +83,8 @@ describe('T6 launch and the row size cap', () => {
     h.recordCompletion({ runId: id, result: 'success', outputSummary: 'y'.repeat(250) });
     const stored = run(id);
     expect(stored.truncated).toBe(true);
-    for (const f of ['outputSummary', 'stateSnapshot', 'handoffNotes', 'reflection']) expect(stored[f], `${f} kept over launch`).toBeUndefined();
+    for (const f of ['outputSummary', 'stateSnapshot', 'reflection']) expect(stored[f], `${f} kept over launch`).toBeUndefined();
+    expect(String(stored.handoffNotes).length, 'the note was not cut for launch').toBeLessThan(250);
     expect(stored.launch, 'launch was shed before the other optional fields').toEqual(launch);
     expect(bytes(stored)).toBeLessThanOrEqual(CAP);
     expect(omit(stored, [...OPTIONAL, 'truncated', 'completedAt', 'durationSeconds', 'result']))

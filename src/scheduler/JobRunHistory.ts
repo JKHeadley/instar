@@ -208,14 +208,16 @@ let runCounter = 0;
 const ROW_SIZE_CAP_BYTES = 2 * 1024;
 const ERROR_OMISSION_MARKER_PREFIX = '\n...[omitted ';
 const ERROR_OMISSION_MARKER_SUFFIX = ' bytes to fit JobRunHistory row cap]...\n';
+const NOTE_CUT_MARKER = '\n[This note was cut here: only its start fits in the run record.]';
 
 /** Fields that are dropped first when a row exceeds the size cap.
  *  Ordered loosely by user-visibility: bulky outputs first, summaries last. */
 const TRUNCATABLE_FIELDS = [
   'outputSummary',
   'stateSnapshot',
-  'handoffNotes',
   'reflection',
+  // The next run waits for this one, so it is cut to what fits and not dropped.
+  'handoffNotes',
   // job-launch-intent-record D9: shed LAST among the optional fields, before any essential one.
   // A shed launch reads as "no launch record".
   'launch',
@@ -688,7 +690,8 @@ export class JobRunHistory {
 
   /**
    * Get the most recent handoff notes for a job slug.
-   * Returns notes from the last completed execution that left handoff data.
+   * Returns notes from the last completed execution that left handoff data, or
+   * null when nothing of that execution's note could be stored.
    * This is the primary continuity mechanism between job executions.
    *
    * Scans the raw JSONL in reverse (newest entries last) to correctly handle
@@ -701,7 +704,9 @@ export class JobRunHistory {
     // Reverse so we check most recently appended first
     for (let i = deduped.length - 1; i >= 0; i--) {
       const run = deduped[i];
-      if (run.slug === slug && run.handoffNotes && run.result !== 'pending') {
+      if (run.slug === slug && typeof run.handoffNotes === 'string' && run.result !== 'pending') {
+        // Empty: this run left a note, but nothing of it fitted. An older one would pass for the newest.
+        if (!run.handoffNotes) return null;
         return {
           handoffNotes: run.handoffNotes,
           stateSnapshot: run.stateSnapshot,
@@ -892,7 +897,8 @@ export class JobRunHistory {
   /**
    * Enforce the 2 KB per-row cap from spec §"Run-record observability".
    * If the serialized row exceeds the cap, non-essential fields are
-   * progressively dropped (longest first by TRUNCATABLE_FIELDS order).
+   * progressively dropped (longest first by TRUNCATABLE_FIELDS order); the note
+   * for the next run is cut instead.
    * Essential fields are always preserved. Successful budget enforcement is
    * recorded durably on the row (`truncated: true`) and in aggregate stats; it
    * is not a degradation because the bounded write path completed as designed.
@@ -912,7 +918,8 @@ export class JobRunHistory {
     const limited: JobRun = { ...row, ["truncated"]: true };
     for (const field of TRUNCATABLE_FIELDS) {
       if (limited[field] === undefined) continue;
-      delete (limited as unknown as Record<string, unknown>)[field];
+      if (field === 'handoffNotes') limited.handoffNotes = this.fitNoteToRowCap(limited);
+      else delete (limited as unknown as Record<string, unknown>)[field];
       if (Buffer.byteLength(JSON.stringify(limited), 'utf-8') <= ROW_SIZE_CAP_BYTES) {
         break;
       }
@@ -954,6 +961,28 @@ export class JobRunHistory {
       reason: `Capacity invariant failed for slug=${safeSlug}: essential row remained ${outcome.storedBytes}B after condensing (${outcome.originalBytes}B original)`,
       impact: 'This run-history transition was not persisted; the failure is explicit and operator-visible',
     });
+  }
+
+  /** The longest start of the note that fits, with a mark at its end; empty when nothing fits. */
+  private fitNoteToRowCap(row: JobRun): string {
+    const stored = row.handoffNotes ?? '';
+    // A note that was cut before is cut again when the row grows, and carries the mark once.
+    const note = stored.endsWith(NOTE_CUT_MARKER) ? stored.slice(0, -NOTE_CUT_MARKER.length) : stored;
+    let low = 1;
+    let high = note.length;
+    let best = '';
+    while (low <= high) {
+      const keep = Math.floor((low + high) / 2);
+      // Never half of a character that takes two units.
+      const candidate = note.slice(0, keep).replace(/[\uD800-\uDBFF]$/, '') + NOTE_CUT_MARKER;
+      if (Buffer.byteLength(JSON.stringify({ ...row, handoffNotes: candidate }), 'utf-8') <= ROW_SIZE_CAP_BYTES) {
+        best = candidate;
+        low = keep + 1;
+      } else {
+        high = keep - 1;
+      }
+    }
+    return best;
   }
 
   private fitStringFieldToRowCap(row: JobRun, field: 'error', value: string): string | null {

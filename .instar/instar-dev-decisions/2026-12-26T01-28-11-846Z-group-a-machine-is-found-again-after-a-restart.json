@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-26T01:28:11.846Z",
+  "slug": "group-a-machine-is-found-again-after-a-restart",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 96,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/server.ts",
+      "src/core/CapabilityMapper.ts",
+      "src/core/GateSignalDetectors.ts",
+      "src/core/MeshUrlAdvertiser.ts",
+      "src/scheduler/JobRunHistory.ts",
+      "src/templates/scripts/browser/x-drive.py"
+    ],
+    "addedLines": 85,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb854194a3bb23deb917cebd875c9d555030a2e960bc841c6131579a89d82298",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look every 30 seconds while an address of this computer is missing: it reads the list of networks of this computer only, never runs twice at a time, and the first find ends it for good."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of five gaps; no authority or route is added. One timer looks for a missing address and ends at the first find.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T01-27-48-043Z-group-a-machine-is-found-again-after-a-restart-17459f39.json",
+      "hash": "7b6aaff70575c8d4ef14836f5ba0624645c21a31",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-machine-is-found-again-after-a-restart.md",
+      "hash": "0dd403390f9b3050a1b8f45b57b340532345c487",
+      "stagedHash": "0dd403390f9b3050a1b8f45b57b340532345c487"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "656b87856551d155955dc0f700507e90771c7257",
+        "stagedBlob": "06f54e359d86a60c534b70880c9ed3f126528f10"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "25ac73a0aaf3a4e5a95d015fb3ec2ae0146a145f"
+      },
+      {
+        "path": "src/core/CapabilityMapper.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "5cd54a90f63244d6d9260b0092364a4fa39aab83",
+        "stagedBlob": "22dc307857fc9450e78b7ffe622fa4d6b251d193"
+      },
+      {
+        "path": "src/core/GateSignalDetectors.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "c684a723f8a26108c84fac0ac16e64aebd550d45",
+        "stagedBlob": "4c6c1b5bd5a2b04d1d271085cec234d2d1b43ff8"
+      },
+      {
+        "path": "src/core/MeshUrlAdvertiser.ts",
+        "added": 33,
+        "deleted": 1,
+        "baseBlob": "164820e5ff9c192f1dc68ce207e828b7e0f57069",
+        "stagedBlob": "c7410e7ea178c028c74bd11c6b1674247c51fdaa"
+      },
+      {
+        "path": "src/scheduler/JobRunHistory.ts",
+        "added": 34,
+        "deleted": 5,
+        "baseBlob": "6278cefabfca390b339405c096713ae708e3d7e3",
+        "stagedBlob": "0e6b1a1dc886ec7f4bf8c8a579e20722b9c682ca"
+      },
+      {
+        "path": "src/templates/scripts/browser/x-drive.py",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7efebf073178df12e47c345bd547568525692a9f",
+        "stagedBlob": "8156860020d5522dad477bac2d4cc966b8ca49e7"
+      }
+    ]
+  }
+}

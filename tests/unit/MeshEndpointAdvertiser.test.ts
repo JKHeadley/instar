@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   detectTailscaleIp,
   pickTailscaleIpFromInterfaces,
@@ -8,6 +8,8 @@ import {
   advertiseSelfMeshEndpoints,
   resolveTailscaleBin,
   resolveMeshBindHost,
+  announceAgainWhenAddressAppears,
+  MISSING_ADDRESS_LOOK_MS,
   type NetIfaces,
   type MeshUrlRecorder,
 } from '../../src/core/MeshUrlAdvertiser.js';
@@ -243,5 +245,51 @@ describe('resolveMeshBindHost (1.3.630 bind-inert regression)', () => {
   });
   it('explicit non-loopback host outranks bindHost override', () => {
     expect(resolveMeshBindHost({ configHost: '10.1.2.3', meshBindActive: true, meshBindHostOverride: '0.0.0.0' })).toBe('10.1.2.3');
+  });
+});
+
+describe('announceAgainWhenAddressAppears', () => {
+  const LAN: NetIfaces = { en0: [{ address: '192.168.1.5', family: 'IPv4', internal: false }] };
+  const BOTH: NetIfaces = { ...LAN, utun4: [{ address: '100.64.0.9', family: 'IPv4', internal: false }] };
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => {
+    announceAgainWhenAddressAppears({ missing: { tailscale: false, lan: false }, announce: () => {} });
+    vi.useRealTimers();
+  });
+
+  it('announces once when the Tailscale address appears after the start', () => {
+    let now = LAN;
+    const announce = vi.fn();
+    announceAgainWhenAddressAppears({ missing: { tailscale: true, lan: false }, announce, readIfaces: () => now });
+    vi.advanceTimersByTime(MISSING_ADDRESS_LOOK_MS * 40);
+    expect(announce).not.toHaveBeenCalled();
+    now = BOTH;
+    vi.advanceTimersByTime(MISSING_ADDRESS_LOOK_MS * 3);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces when the LAN address was the missing one', () => {
+    const announce = vi.fn();
+    announceAgainWhenAddressAppears({ missing: { tailscale: true, lan: true }, announce, readIfaces: () => LAN });
+    vi.advanceTimersByTime(MISSING_ADDRESS_LOOK_MS);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing when nothing was missing, and a complete announcement ends a pending look', () => {
+    const announce = vi.fn();
+    announceAgainWhenAddressAppears({ missing: { tailscale: true, lan: false }, announce, readIfaces: () => BOTH });
+    announceAgainWhenAddressAppears({ missing: { tailscale: false, lan: false }, announce, readIfaces: () => BOTH });
+    vi.advanceTimersByTime(MISSING_ADDRESS_LOOK_MS * 3);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a newer announcement replaces the pending look', () => {
+    const older = vi.fn();
+    const newer = vi.fn();
+    announceAgainWhenAddressAppears({ missing: { tailscale: true, lan: false }, announce: older, readIfaces: () => BOTH });
+    announceAgainWhenAddressAppears({ missing: { tailscale: true, lan: false }, announce: newer, readIfaces: () => BOTH });
+    vi.advanceTimersByTime(MISSING_ADDRESS_LOOK_MS);
+    expect(older).not.toHaveBeenCalled();
+    expect(newer).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-a-machine-is-found-again-after-a-restart",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T01:27:48.043Z",
+  "artifactPath": "upgrades/side-effects/group-a-machine-is-found-again-after-a-restart.md",
+  "artifactSha256": "cdfe078b2f5a40ca8ec9a6a9c789a0be8b2b24848b16eeff8c06221ead5a43db",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/server.ts",
+    "src/core/CapabilityMapper.ts",
+    "src/core/GateSignalDetectors.ts",
+    "src/core/MeshUrlAdvertiser.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/templates/scripts/browser/x-drive.py",
+    "tests/unit/GateSignalDetectors.test.ts",
+    "tests/unit/JobRunHistory-launch-cap.test.ts",
+    "tests/unit/JobRunHistory-note-cut.test.ts",
+    "tests/unit/MeshEndpointAdvertiser.test.ts",
+    "tests/unit/capability-mapper-same-hook-name.test.ts",
+    "tests/unit/mesh-url-advertisement-wiring.test.ts",
+    "tests/unit/normal-chrome-linux-tabs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of five gaps; no authority or route is added. One timer looks for a missing address and ends at the first find.",
+  "eli16Path": "upgrades/side-effects/a-machine-is-found-again-after-a-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-machine-is-found-again-after-a-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb854194a3bb23deb917cebd875c9d555030a2e960bc841c6131579a89d82298",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T01:27:48.831Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look every 30 seconds while an address of this computer is missing: it reads the list of networks of this computer only, never runs twice at a time, and the first find ends it for good."
+  }
+}
