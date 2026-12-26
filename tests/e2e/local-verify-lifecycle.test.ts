@@ -669,6 +669,77 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(built).toEqual({ service: null, reason: 'no-source-checkout' });
   });
 
+  // 26 Dec 2026: the reserve machine took the lead but had no source checkout, so it could neither
+  // test nor land anything. It leads only when it held the lead at server start; before that it is the helper it was.
+  describe('a machine without a source checkout that has test machines of its own', () => {
+    const PEERS = [{ machineId: 'm_tester', url: 'http://127.0.0.1:1' }];
+    async function build(leading: boolean, holdsLease: boolean) {
+      const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvlead-e2e-')));
+      dirs.push(home);
+      const stateDir = path.join(home, '.instar');
+      fs.mkdirSync(stateDir);
+      const lead = { leading, peers: PEERS };
+      const holder = holdsLease ? 'm_reserve' : 'm_coord';
+      const service = buildLocalVerifyService({
+        config: { enabled: true, peer: { enabled: true }, peers: PEERS }, expectedGhLogin: 'EchoOfDawn', lead,
+        repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_reserve', mainEntry: DIST_ENTRY,
+      }).service!;
+      const values: Record<string, unknown> = { 'monitoring.localVerify.peer.enabled': true };
+      wireLocalVerifyPeers(service, {
+        liveConfig: { get: <T,>(k: string, fb: T): T => (k in values ? (values[k] as T) : fb) },
+        authToken: 't', lease: { holdsLease: () => holdsLease, leaseEpoch: () => 3, holderMachineId: () => holder },
+      });
+      const posted: string[][] = [];
+      const gh: GhRunner = async (args) => {
+        if (args.includes('POST')) posted.push(args);
+        return { ok: false, status: 404, stderr: 'HTTP 404' }; // no readable head: a real verify child never starts here
+      };
+      const status = await buildStatusReconciler({
+        repo: 'JKHeadley/instar', repoPath: home, lead, stateDir, machineId: 'm_reserve', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: null,
+        service: service.isPeerOnly() ? null : service, localVerifyEnabled: () => true, postStatuses: () => true, configFloor: () => 'local', watcherRepo: () => 'JKHeadley/instar',
+        lease: { holdsLease: () => holdsLease, leaseEpoch: () => 3, leaseHolder: () => holder }, gh, floorExports: (await loadSafeMergeFloor())!,
+      });
+      await service.boot();
+      const app = serve({ ...ctx(stateDir, service, status.reconciler), coordinator: { holdsLease: () => holdsLease, getSyncStatus: () => ({ leaseHolder: holder, leaseEpoch: 3 }) } } as never);
+      return { service, status, app, posted };
+    }
+
+    it('not leading: the helper it is today; it answers as a helper and starts, reports and lands nothing of its own', async () => {
+      const { service, status, app, posted } = await build(false, false);
+      expect(service.isPeerOnly()).toBe(true);
+      expect(status.reason).toBe('no-source-checkout');
+      expect(await service.request(1)).toEqual({ ok: false, code: 'peer-only' });
+      const peer = await request(app).get('/local-verify/peer-status');
+      expect(peer.status).toBe(200);
+      expect(peer.body).toMatchObject({ enabled: true, inFlight: null });
+      expect(service.snapshot().inFlight).toBeNull();
+      expect(posted).toEqual([]);
+      service.shutdown();
+    });
+
+    it('leading at start: the verifier leads and answers its routes, and the status loop is built', async () => {
+      const { service, status, app } = await build(true, true);
+      expect(service.isPeerOnly()).toBe(false);
+      expect(status.reason).toBeNull();
+      // With the lead it goes on to ask GitHub for the open pull requests (unreadable here).
+      expect((await status.reconciler!.pass()).outcome).toBe('list-failed');
+      expect((await request(app).get('/local-verify')).status).toBe(200);
+      expect((await request(app).get('/local-verify/status')).status).toBe(200);
+      service.shutdown();
+    });
+
+    it('led at start but has lost the lead since: it takes no change and posts nothing', async () => {
+      const { service, status, app, posted } = await build(true, false);
+      expect((await status.reconciler!.pass()).outcome).toBe('not-holder'); // stopped by the lead, before any list of changes
+      expect(posted).toEqual([]);
+      const refused = await request(app).post('/local-verify').send({ pr: 1 });
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain('not-lease-holder');
+      expect(service.snapshot().inFlight).toBeNull();
+      service.shutdown();
+    });
+  });
+
   it('the live switches are wired through the production function: absent ⇒ on, false ⇒ off, read at each call', async () => {
     const { home, stateDir } = sourceCheckout();
     const built = buildLocalVerifyService({

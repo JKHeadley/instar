@@ -26,6 +26,9 @@ describe('evaluateAwakeBootIngress (§2.1 rule 3)', () => {
   it('the scheduler is always listed with its live gate', () => {
     expect(evaluateAwakeBootIngress(base).entries.find((e) => e.id === 'scheduler')).toMatchObject({ gated: true });
   });
+  it('the test line is listed with its live gate', () => {
+    expect(evaluateAwakeBootIngress(base).entries.find((e) => e.id === 'test-line-lead')).toMatchObject({ gated: true });
+  });
   it('every non-actor entry states why it is inert while fenced', () => {
     for (const e of AWAKE_BOOT_NON_ACTORS) expect(e.reason.length).toBeGreaterThan(20);
     for (const e of AWAKE_BOOT_INGRESS_GATED) expect(e.gate.length).toBeGreaterThan(10);
@@ -51,6 +54,16 @@ describe('awake-boot construction-site scan of src/commands/server.ts', () => {
     });
     expect(unmarked, 'add an `// awake-boot-ingress: <id>` marker and decide its gate in src/core/awakeBootIngress.ts').toEqual([]);
     expect(unknown).toEqual([]);
+  });
+
+  it('each part of the test line built on the boot role is given the live lead, asked at every call', () => {
+    const uses = lines.flatMap((line, i) => (/(safeMergePath, |lead: )testLineLead\b/.test(line) ? [i] : []));
+    expect(uses).toHaveLength(3); // merge watcher, test service, status loop
+    const live = /holdsLease: \(\) => (coordinator\.holdsLease\(\)|\(leaseCoordinatorRef \? leaseCoordinatorRef\.holdsLease\(\) : true\))/;
+    uses.forEach((at, n) => {
+      const block = lines.slice(at, Math.min(uses[n + 1] ?? at + 40, at + 120));
+      expect(block.some((line) => live.test(line)), `no live lead after server.ts line ${at + 1}`).toBe(true);
+    });
   });
 
   it('no boot-scope branch builds anything on holdsLease() (every read is evaluated per call)', () => {

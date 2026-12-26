@@ -13,6 +13,7 @@
 import { parseSmallPeerTrialPolicy } from './smallPeerMemory.js';
 import { identityKeyLookup, loadMachineSigner, type MachineKeyLookup, type MachineSigner } from '../core/AppRecordSignatures.js';
 import fs from 'node:fs';
+import { mayLeadTestLine, type LeadAtStart } from './leadEligibility.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -211,8 +212,10 @@ export interface LocalVerifyWiringOpts {
   /** `monitoring.localVerify.operatorGhLogin`, read live (no restart to apply a change). */
   liveOperatorGhLogin?: () => string | null;
   repo: string;
-  /** The server's working directory (the instar source checkout). */
+  /** The server's working directory (an instar source checkout, or not: see `lead`). */
   repoPath: string;
+  /** The lead at server start; lets a machine without a source checkout lead. Absent ⇒ only a checkout may. */
+  lead?: LeadAtStart;
   /** The agent's `.instar` directory. */
   stateDir: string;
   /** The agent home (`.worktrees/.verify/` lives under it). */
@@ -269,11 +272,11 @@ export function localVerifyFreeKiB(agentHome: string): number {
 
 export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerifyWiringResult {
   if (opts.config?.enabled !== true) return { service: null, reason: 'disabled' };
-  // A coordinator merges, so it must run from an instar source checkout. A machine without
-  // one may still run as a PEER (it never merges): a peer-only service (Part D).
-  const sourceCheckout = fs.existsSync(path.join(opts.repoPath, '.git')) && fs.existsSync(path.join(opts.repoPath, 'scripts', 'safe-merge.mjs'));
-  const peerOnly = !sourceCheckout && opts.config.peer?.enabled === true;
-  if (!sourceCheckout && !peerOnly) {
+  // A coordinator merges, so it must be a machine that may lead (leadEligibility.ts). Any other
+  // machine may still run as a PEER (it never merges): a peer-only service (Part D).
+  const mayLead = mayLeadTestLine(opts.repoPath, opts.lead);
+  const peerOnly = !mayLead && opts.config.peer?.enabled === true;
+  if (!mayLead && !peerOnly) {
     return { service: null, reason: 'no-source-checkout' };
   }
   const expected = (opts.expectedGhLogin ?? '').trim();
@@ -656,6 +659,7 @@ export async function loadSafeMergeFloor(safeMergePath: string = installedSafeMe
 export interface StatusReconcilerWiringOpts {
   repo: string;
   repoPath: string;
+  lead?: LeadAtStart;
   stateDir: string;
   machineId: string;
   /** The agent's own GitHub login (green-PR `expectedGhLogin`). */
@@ -707,7 +711,7 @@ export function installedChangeClassCheck(repo: string, stateDir: string, safeMe
 }
 
 export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): Promise<StatusReconcilerWiringResult> {
-  if (!fs.existsSync(path.join(opts.repoPath, '.git')) || !fs.existsSync(path.join(opts.repoPath, 'scripts', 'safe-merge.mjs'))) {
+  if (!mayLeadTestLine(opts.repoPath, opts.lead)) {
     return { reconciler: null, floorGate: null, reason: 'no-source-checkout' };
   }
   const login = (opts.expectedGhLogin ?? '').trim();

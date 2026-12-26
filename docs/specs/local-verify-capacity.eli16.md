@@ -26,6 +26,8 @@ A pull request that cannot be combined with the current main branch is that pull
 
 When an Instar update is waiting for a test run to finish, both machines wait instead of starting another run. This lets the update complete without another test holding it back.
 
+**When the Mini has to take over (added 26 December 2026).** If the Studio is away, the Mini becomes the machine in charge. Until now it could answer messages but could not test or merge, because the program asked for a folder that only the Studio has, and never used that folder. Now a machine without it may run the line when two things are true: it was in charge when its server started, and it has a list of test machines to hand work to. While the Studio is in charge, the Mini stays the plain helper it was. When the machine in charge changes, each server restarts once and picks up its new role. Before every merge a machine asks again whether it is in charge at that moment, so two machines never merge at once.
+
 **What this does not do.** It doesn't test several pull requests together in one run ("batching"). The review showed that, done simply, batching could let untested code onto main, and it would only speed things up by about 20% at today's pass rate.
 
 **Trust, stated plainly.** The Mini is treated like the Studio: if someone took over the Mini, they could fake a passing result, just as they could if they took over the Studio. That is the same trust that already covers all of the operator's machines.

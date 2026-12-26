@@ -31,6 +31,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { mayLeadTestLine, type LeadAtStart } from '../localVerify/leadEligibility.js';
 import {
   createAuthenticatedGhExec,
   createAuthenticatedGitHubCliRuntimeResolver,
@@ -170,8 +171,8 @@ export function reportUnknownGhJsonField(
 
 /**
  * The two paths the watcher is built from (ACT-150):
- *  - `repoPath` — the instar source checkout its git reads need (the server's
- *    working directory);
+ *  - `repoPath` — the server's working directory, looked at only for the
+ *    source-checkout marker (every read goes to GitHub);
  *  - `safeMergePath` — the INSTALLED safe-merge that ships with the running
  *    server, never the checkout's copy. The checkout can sit on any branch with
  *    uncommitted edits (2026-10-22: an old branch, 279 uncommitted changes and a
@@ -183,16 +184,14 @@ export function resolveGreenPrPaths(cwd: string, installed: () => string = insta
 }
 
 /**
- * The watcher runs only in an instar source checkout (its git reads need one;
- * `scripts/safe-merge.mjs` in the checkout is what marks it as instar) AND only
- * when the safe-merge it will run (the installed copy) exists. The checkout's
+ * The watcher runs only on a machine that may lead the test line (an instar source
+ * checkout, or the lead at start with test machines: localVerify/leadEligibility.ts)
+ * AND only when the safe-merge it will run (the installed copy) exists. The checkout's
  * own safe-merge is a marker here, never the script that runs.
  */
-export function isAnalyzableGreenPrRepo(repoPath: string, safeMergePath: string): boolean {
+export function isAnalyzableGreenPrRepo(repoPath: string, safeMergePath: string, lead?: LeadAtStart): boolean {
   try {
-    return fs.existsSync(path.join(repoPath, '.git'))
-      && fs.existsSync(path.join(repoPath, 'scripts', 'safe-merge.mjs'))
-      && fs.existsSync(safeMergePath);
+    return mayLeadTestLine(repoPath, lead) && fs.existsSync(safeMergePath);
   } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
     return false;
   }

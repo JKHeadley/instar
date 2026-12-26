@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-26T22:23:41.993Z",
+  "slug": "group-lead-without-checkout",
+  "headCommit": "21b08756b12bdfa276263c6f36f7082085ccb64a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/awakeBootIngress.ts",
+      "src/data/awareness/local-verify-lead-without-checkout.md",
+      "src/localVerify/leadEligibility.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 64,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b93956ea0d4a1cbbb181ac49cf86a910ec4c06f5ca6443ee3d90883913f6df8e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "claim-vs-evidence",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/e2e/local-verify-lifecycle.test.ts",
+      "howCaught": "The reserve was counted as able to take over although nothing had shown that it can test and land. The case \"leading at start: the verifier leads and answers its routes, and the status loop is built\" builds a machine without a source folder through the same functions as the server and fails if one of them builds only the helper."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing check moved into one function and widened by one case; what may land and who leads stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-23-16-461Z-group-lead-without-checkout-2a761ff5.json",
+      "hash": "9fef6818d7a2b556b77339597a96b9e7b81a0221",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lead-without-checkout.md",
+      "hash": "35147209c85681f793d9983077010be39d1c8081",
+      "stagedHash": "35147209c85681f793d9983077010be39d1c8081"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 313
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 124
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1090
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "c5651191355e6f37028ef566b3d0dcfca7173220",
+        "stagedBlob": "5d5edc686de5bf84df40d082d7acc90d2204bd57"
+      },
+      {
+        "path": "src/core/awakeBootIngress.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "37eeea02ae5d38f23d46995e79d5d75792fb3e0a",
+        "stagedBlob": "c3754856b3196263a2adcd4f493b0193f16be013"
+      },
+      {
+        "path": "src/data/awareness/local-verify-lead-without-checkout.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b5e4dcb088d49c41534a2983bd370563601ada02"
+      },
+      {
+        "path": "src/localVerify/leadEligibility.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "15ade298e1bf8f41b1efcc764b447759216811de"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 11,
+        "deleted": 7,
+        "baseBlob": "3f908b38673fb62a7ba7c3bd4d15b4c517ecfba4",
+        "stagedBlob": "cdd6d857d837a678ebddd40f646c43b72e291239"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 8,
+        "deleted": 9,
+        "baseBlob": "34e82e4af8c89358f607cacea748df620a305664",
+        "stagedBlob": "a166f1dfaeaf3045498694b6eeb40a2e5e977660"
+      }
+    ]
+  }
+}

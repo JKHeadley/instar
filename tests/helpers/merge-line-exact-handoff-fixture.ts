@@ -7,7 +7,7 @@ import { GreenPrAutoMerger } from '../../src/monitoring/GreenPrAutoMerger.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 /** Real production watcher/deps/routes; only GitHub and merge-process boundaries are replaced. */
-export function exactHandoffFixture(home: string) {
+export function exactHandoffFixture(home: string, lease: { holds(): boolean } = { holds: () => true }) {
   const stateDir = path.join(home, '.instar'); fs.mkdirSync(stateDir, { recursive: true });
   const calls: string[][] = [], attempts: Array<{ pr: number; headRefOid: string }> = [];
   let held = false, head = 'a'.repeat(40), lookupCount = 0;
@@ -31,7 +31,7 @@ export function exactHandoffFixture(home: string) {
   };
   const opts: GreenPrWiringOpts = { repoPath: home, safeMergePath: path.join(home, 'safe-merge.mjs'), stateDir, machineId: 'm_handoff',
     repo: 'JKHeadley/instar', agentNamespace: 'echo', expectedGhLogin: 'EchoOfDawn', mergeTimeoutMs: 1_500_000,
-    mergeKillGraceMs: 60_000, holdsLease: () => true, leaseEpoch: () => 1, postAttentionAggregate: async () => {},
+    mergeKillGraceMs: 60_000, holdsLease: () => lease.holds(), leaseEpoch: () => 1, postAttentionAggregate: async () => {},
     auditPath: path.join(home, 'logs/green-pr-automerge.jsonl'), ghExec };
   const latches = buildGuardLatchStore(opts), deps = buildGreenPrDeps(opts, latches);
   deps.runner = { probeContract: async () => ({ ok: true, version: 2 }), reapOrphan: async () => ({ reaped: false }),

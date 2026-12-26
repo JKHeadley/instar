@@ -17,6 +17,7 @@ import type { IngressGateSnapshot } from './roleFollowRestart.js';
 export const AWAKE_BOOT_INGRESS_GATED = [
   { id: 'scheduler', gate: "roleChange listener pauses the scheduler on demote (src/commands/server.ts)" },
   { id: 'telegram-poll', gate: 'lifeline-owned polling follows the published poll intent only while pollFollowsLease is live; server-owned polling has no role gate' },
+  { id: 'test-line-lead', gate: 'the test line, its status loop and the merge watcher read the live lease (holdsLease) before every act (src/localVerify/leadEligibility.ts)' },
 ] as const;
 
 /** Awake-boot sites that are not actors after boot, each with the reason it is inert while fenced. */
@@ -61,6 +62,7 @@ export function evaluateAwakeBootIngress(ctx: AwakeBootIngressContext): IngressG
   const entries = [
     { id: 'scheduler', gated: true, gate: AWAKE_BOOT_INGRESS_GATED[0].gate },
     { id: 'telegram-poll', gated: telegram.gated, gate: telegram.gate },
+    { id: 'test-line-lead', gated: true, gate: AWAKE_BOOT_INGRESS_GATED[2].gate },
   ];
   return { ok: entries.every((e) => e.gated), entries };
 }
