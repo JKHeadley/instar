@@ -101,7 +101,7 @@ function shortDate(iso) {
  */
 export function projectsView(data, now = Date.now()) {
   if (!data || !Array.isArray(data.projects)) return { ok: false };
-  const active = [], finished = [];
+  const active = [], finished = [], paused = [];
   for (const p of data.projects) {
     const state = String(p.state || 'unknown');
     const done = p.done && Number.isFinite(p.done.total) ? p.done : { items: [], met: 0, total: 0 };
@@ -121,16 +121,16 @@ export function projectsView(data, now = Date.now()) {
       chatHref: conversationHref(p.conversationKey || p.key),
       apps: appsView(p, now),
     };
-    (state === 'done' ? finished : active).push(row);
+    (state === 'done' ? finished : state === 'paused' ? paused : active).push(row);
   }
   const couldNot = Array.isArray(data.couldNotCheck) ? data.couldNotCheck.map(String) : [];
   const line = couldNot.length ? `Could not check ${couldNot.join(' and ')}, so this may not be everything.` : null;
   const loose = (data.notInProject || []).map(cardView);
   // Project tracking switched off is said as such, never as "no projects" (it was not checked).
   const cos = Array.isArray(data.sources) ? data.sources.find((x) => x && x.id === 'chiefOfStaff') : null;
-  const off = !!cos && cos.state === 'off' && !active.length && !finished.length;
-  const empty = !off && !active.length && !finished.length && !couldNot.length;
-  return { ok: true, active, finished, loose, line, empty, off, count: active.length + finished.length };
+  const off = !!cos && cos.state === 'off' && !active.length && !finished.length && !paused.length;
+  const empty = !off && !active.length && !finished.length && !paused.length && !couldNot.length;
+  return { ok: true, active, finished, paused, loose, line, empty, off, count: active.length + finished.length + paused.length };
 }
 
 // ── Project apps (docs/specs/project-apps.md §3.5) ──────────────────────────────────────────────

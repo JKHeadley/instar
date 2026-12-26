@@ -34,7 +34,7 @@ describe('the owner pause', () => {
   it('reads "Paused by you" ahead of the verdict, with the owner\'s own words', () => {
     expect(projectState({ lastVerdict: 'stalled', parked: true, pausedBy: pause })).toBe('paused');
     const a = composeProjects([proj({ lastVerdict: 'unknown', pausedBy: pause })], board([]));
-    expect(a.projects[0]).toMatchObject({ state: 'paused', stateWords: 'Paused by you', paused: { at: pause.at, quote: pause.quote } });
+    expect(a.projects[0]).toMatchObject({ state: 'paused', stateWords: 'Paused by you since Nov 13', paused: { at: pause.at, quote: pause.quote } });
   });
   it('without a pause record nothing reads as paused; a finished project stays Done', () => {
     expect(projectState({ lastVerdict: 'unknown', parked: false, pausedBy: null })).toBe('unknown');
@@ -241,9 +241,21 @@ describe('topics with an active registry project that nobody tracks', () => {
   it('a tracked topic stays exactly as it was and is not doubled', () => {
     expect(compose([record('142909', 'android')]).projects).toEqual(composeProjects([proj()], board([])).projects);
   });
-  it('a paused, finished or archived record, one without a topic, and the Chief of Staff topic give no row', () => {
-    const rows = [record('101', 'a', 'paused'), record('102', 'b', 'completed'), record('103', 'c', 'archived'), record(undefined, 'd'), record('', 'e'), record('900', 'f')];
+  it('a finished or archived record, one without a topic, and the Chief of Staff topic give no row', () => {
+    const rows = [record(undefined, 'a', 'paused'), record('900', 'a', 'paused'), record('102', 'b', 'completed'), record('103', 'c', 'archived'), record(undefined, 'd'), record('', 'e'), record('900', 'f')];
     expect(compose(rows).projects.map((p) => p.key)).toEqual([proj().conversationKey]);
+  });
+  it('a paused record of any kind is one row with the day of its pause; an active or tracked topic wins over it, a closed one stays away', () => {
+    const paused = (topic: unknown, title: string, over: Record<string, unknown> = {}) => ({ ...record(topic, title, 'paused', '2026-10-01T10:00:00.000Z'), ...over });
+    const read = (rows: unknown[], over: Partial<Sources> = {}) => composeProjects([proj()], board([]), { here: false, tickMs: 1, now: Date.parse('2026-11-19T16:00:00Z'), timeZone: 'America/Los_Angeles' }, readRegistryTopics(sources(rows, over)))
+      .projects.filter((p) => p.key !== proj().conversationKey).map((p) => [p.key, p.title, p.state, p.stateWords, p.why]);
+    const at = '2026-11-02T18:00:00.000Z';
+    expect(read([paused('101', 'lights', { pausedAt: at }), paused(101, 'older lights'), paused('102', 'balloons', { kind: 'task' })]).sort((x, y) => String(x[0]).localeCompare(String(y[0])))).toEqual([
+      ['telegram:101', '🌊 Harbour Lights', 'paused', 'Paused since Nov 2', null], ['telegram:102', '🎈 Balloon Post', 'paused', 'Pause date unknown', null]]);
+    expect(read([paused('101', 'lights', { pausedAt: 'soon' })])[0][3]).toBe('Pause date unknown');
+    expect(read([paused('101', 'lights'), record('101', 'lights again')]).map((r) => r[2])).toEqual(['unknown']);
+    expect(read([paused('142909', 'android')])).toEqual([]);
+    expect(read([paused('101', 'lights')], { closedProjects: () => new Map([['telegram:101', Date.parse(at)]]) })).toEqual([]);
   });
   it('it shows the purpose its active record gives; a paused record or a blank one adds none', () => {
     const goal = (...rows: unknown[]) => compose(rows).projects.find((p) => p.key === 'telegram:101')!.goal;
@@ -311,7 +323,7 @@ describe('topics with an active registry project that nobody tracks', () => {
   });
   it('a state that rests on the last message says so in the opened row; a tracked project does not', async () => {
     const { projectsView } = await import('../../dashboard/console/projects-model.js');
-    const why = 'Goes by the last message in its conversation; no done list is checked.';
+    const why = "This status uses the last message in the conversation. It doesn't confirm that work was completed.";
     const untracked = { key: 'telegram:101', title: '🌊 Harbour Lights', state: 'moving', stateWords: 'Moving', why };
     const rows = projectsView({ projects: [
       untracked, { ...untracked, key: 'telegram:102', state: 'quiet', stateWords: 'Quiet' }, { ...untracked, key: 'telegram:103', why: null },

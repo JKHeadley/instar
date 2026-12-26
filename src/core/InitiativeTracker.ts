@@ -274,6 +274,8 @@ export interface Initiative {
   skippedReason?: string;
   /** Recorded on skipped → outline reverse transition. */
   unskippedAt?: string;
+  /** When `status` became 'paused' (ISO); gone once it is anything else. Absent on a record paused before this was kept. */
+  pausedAt?: string;
   /** Default true at runtime; false marks infrastructure-of-tracker specs. */
   driftCheck?: boolean;
   /** Post-ship rollout track (ships-staged features). Present only when the
@@ -377,6 +379,8 @@ export interface InitiativeUpdateInput {
   skippedBy?: string | null;
   skippedReason?: string | null;
   unskippedAt?: string | null;
+  /** The known time of a pause that was not recorded when it happened; only while the record is paused. */
+  pausedAt?: string;
   driftCheck?: boolean;
   rollout?: RolloutInfo | null;
   rolloutAccounting?: RolloutAccountingInfo | null;
@@ -400,7 +404,7 @@ export interface InitiativeUpdateInput {
  * the compiler fail when a field is added to InitiativeUpdateInput but not here, or the reverse.
  */
 const INITIATIVE_UPDATE_FIELD_SET: Record<keyof InitiativeUpdateInput, true> = {
-  title: true, description: true, status: true, nextCheckAt: true, needsUser: true, needsUserReason: true, blockers: true, links: true, ifMatch: true, kind: true, parentProjectId: true, pipelineStage: true, specPath: true, prNumber: true, mergeCommitOid: true, ciCheckedAt: true, skippedAt: true, skippedBy: true, skippedReason: true, unskippedAt: true, driftCheck: true, rollout: true, rolloutAccounting: true, measurement: true, rounds: true, sourceDocs: true, autoAdvance: true, telegramTopicId: true, ownerMachineId: true, targetRepoPath: true, unacknowledgedAdvanceCount: true, firstLaunchAckAt: true, lastAckedRoundIndex: true, awaitingReconciliation: true, driftPromptTemplateVersion: true,
+  title: true, description: true, status: true, nextCheckAt: true, needsUser: true, needsUserReason: true, blockers: true, links: true, ifMatch: true, kind: true, parentProjectId: true, pipelineStage: true, specPath: true, prNumber: true, mergeCommitOid: true, ciCheckedAt: true, skippedAt: true, skippedBy: true, skippedReason: true, unskippedAt: true, pausedAt: true, driftCheck: true, rollout: true, rolloutAccounting: true, measurement: true, rounds: true, sourceDocs: true, autoAdvance: true, telegramTopicId: true, ownerMachineId: true, targetRepoPath: true, unacknowledgedAdvanceCount: true, firstLaunchAckAt: true, lastAckedRoundIndex: true, awaitingReconciliation: true, driftPromptTemplateVersion: true,
 };
 export const INITIATIVE_UPDATE_FIELDS: readonly string[] = Object.freeze(Object.keys(INITIATIVE_UPDATE_FIELD_SET));
 
@@ -1262,6 +1266,12 @@ export class InitiativeTracker {
     if (input.title !== undefined) next.title = input.title;
     if (input.description !== undefined) next.description = input.description;
     if (input.status !== undefined) next.status = input.status;
+    if (next.status !== 'paused') next.pausedAt = undefined;
+    else if (existing.status !== 'paused') next.pausedAt = now;
+    if (input.pausedAt !== undefined) {
+      if (next.status !== 'paused' || !(Date.parse(input.pausedAt) <= Date.parse(now))) throw new Error('pausedAt needs a paused record and a time that is not in the future');
+      next.pausedAt = new Date(input.pausedAt).toISOString();
+    }
     if (input.nextCheckAt !== undefined) {
       next.nextCheckAt = input.nextCheckAt === null ? undefined : input.nextCheckAt;
     }

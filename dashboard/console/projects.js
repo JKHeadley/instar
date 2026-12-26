@@ -15,8 +15,8 @@ const DONE_MARK = { pass: '✓', fail: '✗', unknown: '·', waiting: '○' };
 const STATE_MARK = { 'waiting-on-you': '!', 'stopped-retrying': '■', stalled: '×', drifting: '~', 'claims-done': '◐', moving: '→', quiet: '○', paused: '‖', done: '✓' };
 /** Rows the person opened stay open across the page's refresh and after a tap re-reads the projects. */
 const openRows = new Set();
-/** The Finished fold stays as the person left it across a refresh. */
-let finishedOpen = false;
+/** The Paused and Finished folds stay as the person left them across a refresh. */
+const foldOpen = { paused: false, finished: false };
 /** Ask for an update's answer per project, kept for a minute so a refresh does not wipe what the server said. */
 const asked = new Map();
 const ASK_KEEP_MS = 60_000;
@@ -245,7 +245,7 @@ let focusedFor = '';
 export function projectsSection(data, { openKey = null } = {}) {
   const v = projectsView(data);
   if (!openKey) focusedFor = '';
-  if (openKey && v.ok && [...v.active, ...v.finished].some((p) => p.key === openKey)) openRows.add(openKey);
+  if (openKey && v.ok && [...v.active, ...v.paused, ...v.finished].some((p) => p.key === openKey)) openRows.add(openKey);
   const wrap = el('section', { class: 'list-section projects-section', id: 'sec-projects' },
     el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Projects' }), v.ok ? el('span', { class: 'list-count', text: String(v.count) }) : null));
   if (!v.ok) { wrap.append(el('p', { class: 'need-sub', text: 'The projects could not be read, so this may not be everything.' })); return wrap; }
@@ -255,20 +255,21 @@ export function projectsSection(data, { openKey = null } = {}) {
   if (v.off) wrap.append(el('p', { class: 'empty-line', text: 'Project tracking (the Chief of Staff) is not switched on for this agent.' }));
   if (v.empty) wrap.append(el('p', { class: 'empty-line', text: 'No projects are being tracked yet.' }));
   for (const p of v.active) wrap.append(row(p));
-  if (v.finished.length) {
-    const fold = el('details', { class: 'projects-finished', open: finishedOpen });
-    fold.addEventListener('toggle', () => { finishedOpen = fold.open; });
+  for (const [name, words] of [['paused', 'Paused'], ['finished', 'Finished']]) {
+    if (!v[name].length) continue;
+    const fold = el('details', { class: `projects-fold projects-${name}`, open: foldOpen[name] });
+    fold.addEventListener('toggle', () => { foldOpen[name] = fold.open; });
     wrap.append(fold);
     fold.append(
-      el('summary', { class: 'eyebrow', text: `Finished (${v.finished.length})` }),
-      ...v.finished.map(row));
+      el('summary', { class: 'eyebrow' }, el('span', { text: `${words} (${v[name].length})` }), el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })),
+      ...v[name].map(row));
   }
   if (openKey && v.ok && focusedFor !== openKey) {
     // The operator tapped "Open project": open that row and move focus to it, once (a refresh never moves the page).
     const target = [...wrap.querySelectorAll('details.project-row')].find((d) => d.getAttribute('data-project') === openKey);
     if (target) {
       focusedFor = openKey;
-      const fin = target.closest('details.projects-finished');
+      const fin = target.closest('details.projects-fold');
       if (fin) fin.open = true;
       setTimeout(() => { const s = target.querySelector('summary'); if (s && s.isConnected && s.focus) s.focus(); }, 0);
     }

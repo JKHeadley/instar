@@ -354,3 +354,9 @@ A project the owner started again carries "Restarted by you, <day>" behind its
 state until it is paused or done; the day stands in `chiefOfStaff.restartProjects`.
 The line about cards that could not be handed to the agent leaves out quiet cards:
 those are held back on purpose.
+A paused registry record of any kind bound to a topic is a row too, in the state
+"Paused since <day>", unless the topic has an active project or is tracked. The
+record keeps the time of its pause (`pausedAt`) from the moment it is paused; for
+an older pause the row says "Pause date unknown" until the known time is entered
+with `PATCH /initiatives/:id`. The Work page shows all paused projects in one
+closed fold, "Paused (N)", after the others; on a phone the day stands under the name.

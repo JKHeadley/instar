@@ -32,6 +32,6 @@ describe('Threadline reap recovery production wiring', () => {
     expect(routes).toContain('isAuthenticatedThreadlineInbound(');
     expect(routes).toContain('{ listenerManager: ctx.listenerManager, threadLog: ctx.threadLog }');
     expect(routes).toContain('inReplyTo must name an authenticated inbound on this thread.');
-    expect(routes).toContain('if (res.statusCode >= 400) ctx.listenerManager?.releaseReplyClaim');
+    expect(routes).toContain('if (answerResult.status >= 400) ctx.listenerManager?.releaseReplyClaim');
   });
 });

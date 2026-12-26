@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T17:46:18.053Z",
+  "slug": "group-work-and-devices-pages-show-what-is-so",
+  "headCommit": "b59d669d99a29f1d9916a0fd40644a09d98d4b19",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 340,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard-pair/pair.js",
+      "dashboard/console/console.css",
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/core/InitiativeTracker.ts",
+      "src/core/workFrontDoorsGraph.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 202,
+    "deletedLines": 138
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "61c3f7525e9fc59b24ddcd1d7f203c8cc6a61fe1643b68dd865f008650119bd5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of two pages; no authority, timer or route is added, and one optional date is kept.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T17-45-40-938Z-group-work-and-devices-pages-show-what-is-so-b98db902.json",
+      "hash": "4fe9f7bfbd2e753354c3b6fb6deaa21f2d8e3b8b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-and-devices-pages-show-what-is-so.md",
+      "hash": "697ae817e7a590bd6b9fcd8ac2e7a7096c140551",
+      "stagedHash": "697ae817e7a590bd6b9fcd8ac2e7a7096c140551"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 100
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1433
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1960
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard-pair/pair.js",
+        "added": 26,
+        "deleted": 6,
+        "baseBlob": "25bc99cf07025d76508f0bff6e5f40f92ba5ceb4",
+        "stagedBlob": "51280c70b6427729d81322c9d69d302addee1ca8"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "65c903aebb7adb046440e99d51750f025b40c2fb",
+        "stagedBlob": "9b8c09ba48ca66589cc20c5a52f387daf85e59f4"
+      },
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "a992796b5ac837a6df4b319a2c019e85255b6da2",
+        "stagedBlob": "288205a31649411eff63a987aaa4fff23bc583e0"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 10,
+        "deleted": 9,
+        "baseBlob": "26e5f9404bca191e0ecd17f61f27a56efd5f04ef",
+        "stagedBlob": "d41aa77e507d157245427ced81406d0e55d05d0b"
+      },
+      {
+        "path": "src/core/InitiativeTracker.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "1d8b2dca203aeba88d3acc8a33f857ae61d690ec",
+        "stagedBlob": "125a1b847aefc345cb3e86a777c2b0020b033d2b"
+      },
+      {
+        "path": "src/core/workFrontDoorsGraph.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b359f86aa130c15e89510523d71448ffc22030cc",
+        "stagedBlob": "ce34edbf3bd0b809aba613ae3831642e7b4e5ba0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 114,
+        "deleted": 101,
+        "baseBlob": "19fbd82ce38f127583079a23102e496598dd0c14",
+        "stagedBlob": "661ab9e67893edbc0e218ecd679d691b14acd7f8"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 29,
+        "deleted": 13,
+        "baseBlob": "8c9dbcd7fbe4af7f6ded90a974e89f7595da7951",
+        "stagedBlob": "a5a689ed49811e7028b9f1c1b8d1843031c58f00"
+      }
+    ]
+  }
+}

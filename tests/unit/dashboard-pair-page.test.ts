@@ -23,7 +23,7 @@ interface Harness {
   deadlines: Array<() => void>; intervals: Array<() => void>; copied: string[]; clipboardFails: boolean; reqTimers: Array<() => void>;
 }
 
-function boot(hash = '', opts: { refused?: boolean; slowCheck?: boolean } = {}): Harness {
+function boot(hash = '', opts: { refused?: boolean; slowCheck?: boolean; confirmFn?: (question: string) => boolean } = {}): Harness {
   const dom = new JSDOM('<!doctype html><body><div id="pair-root"></div></body>', { url: `https://echo.example.dev/dashboard/pair${hash}` });
   const doc = dom.window.document;
   const h: Harness = { doc, calls: [], answers: {}, clock: { t: NOW }, deadlines: [], intervals: [], copied: [], clipboardFails: false, reqTimers: [] };
@@ -41,7 +41,7 @@ function boot(hash = '', opts: { refused?: boolean; slowCheck?: boolean } = {}):
     location: dom.window.location,
     now: () => h.clock.t,
     clipboard: { writeText: async (t: string) => { if (h.clipboardFails) throw new Error('denied'); h.copied.push(t); } },
-    confirmFn: () => true,
+    confirmFn: opts.confirmFn ?? (() => true),
     setTimer: (fn: () => void) => { h.intervals.push(fn); return h.intervals.length; },
     clearTimer: () => {},
     setDeadline: (fn: () => void) => { h.deadlines.push(fn); return h.deadlines.length; },
@@ -371,6 +371,85 @@ describe('the pairing code page', () => {
     await flush();
     const d = h.calls.find((c) => c.method === 'POST' && c.url.endsWith('/decline'))!;
     expect(d.headers['X-Instar-Operator-Session']).toBe('ops');
+  });
+
+  describe('removing a device says only what is confirmed', () => {
+    const REVOKE = 'POST /mobile/devices/dev-0/revoke';
+    const removeButton = (h: Harness) => [...h.doc.querySelectorAll('button')].find((b) => b.textContent === 'Remove');
+    const status = (h: Harness) => h.doc.querySelector('.pair-status')!.textContent;
+    const posts = (h: Harness) => h.calls.filter((c) => c.url.endsWith('/revoke')).length;
+    const lists = (state: string) => () => json(200, { devices: [{ id: 'dev-0', deviceName: 'Old phone', status: state, deviceKind: 'phone' }] });
+    async function removes(answer: () => Response, listAfter?: () => Response) {
+      const h = boot();
+      await unlock(h);
+      h.answers[REVOKE] = () => { if (listAfter) h.answers['GET /mobile/devices'] = listAfter; return answer(); };
+      removeButton(h)!.click();
+      await flush();
+      return h;
+    }
+
+    it('confirmed, and the fresh list shows that device as revoked: "Removed."', async () => {
+      const h = await removes(() => json(200, { revoked: true, machine: 'm' }), lists('revoked'));
+      expect(status(h)).toBe('Removed.');
+      expect(text(h)).not.toContain('Old phone');
+    });
+
+    it('no machine confirmed yet: the agent’s own words, and the button can be used again', async () => {
+      const h = await removes(() => json(202, { pending: true, detail: 'No machine holding this phone confirmed yet.' }));
+      expect(status(h)).toBe('No machine holding this phone confirmed yet.');
+      expect(removeButton(h)!.disabled).toBe(false);
+      removeButton(h)!.click();
+      await flush();
+      expect(posts(h)).toBe(2);
+    });
+
+    it('an unconfirmed answer without words gets a plain sentence', async () => {
+      const h = await removes(() => json(202, {}));
+      expect(status(h)).toBe('Not removed yet. That phone keeps working until the removal is confirmed.');
+    });
+
+    it('the owner was asked: the row says so and offers no second tap, also after the next read', async () => {
+      const h = await removes(() => json(202, { pending: 'pending-owner-confirm', detail: 'The owner confirms removing it in their private chat.' }));
+      expect(status(h)).toBe('The owner confirms removing it in their private chat.');
+      h.intervals.forEach((fn) => fn());
+      await flush();
+      expect(text(h)).toContain('Phone · Not removed yet. The owner was asked.');
+      expect(removeButton(h)).toBeUndefined();
+      // "Check again" only reads: the owner is not asked twice, and a removal confirmed since then shows.
+      h.answers['GET /mobile/devices'] = lists('revoked');
+      [...h.doc.querySelectorAll('button')].find((b) => b.textContent === 'Check again')!.click();
+      await flush();
+      expect(text(h)).not.toContain('Old phone');
+      expect(posts(h)).toBe(1);
+    });
+
+    it.each<[string, () => Response]>([
+      ['still shows it as active', lists('active')],
+      ['does not hold it', () => json(200, { devices: [] })],
+      ['cannot be read', () => json(500, {})],
+    ])('confirmed, but the fresh list %s: no "Removed."', async (_what, listAfter) => {
+      const h = await removes(() => json(200, { revoked: true }), listAfter);
+      expect(status(h)).toBe('The agent confirmed the removal, but its list does not show it yet. Check the list again before you rely on it.');
+    });
+
+    it('a refusal shows its own reason, and the button can be used again even when the page cannot be read anew', async () => {
+      const h = boot();
+      await unlock(h);
+      h.answers[REVOKE] = () => { h.answers['GET /mobile/pairing-approvals'] = () => json(500, {}); return json(409, { detail: 'That device is being set up right now.' }); };
+      removeButton(h)!.click();
+      await flush();
+      expect(status(h)).toBe('That device is being set up right now.');
+      expect(removeButton(h)!.disabled).toBe(false);
+    });
+
+    it('the question before it promises nothing that is not confirmed', async () => {
+      const asked: string[] = [];
+      const h = boot('', { confirmFn: (q) => { asked.push(q); return false; } });
+      await unlock(h);
+      removeButton(h)!.click();
+      expect(asked).toEqual(['Remove this phone? It stops reaching this agent once the removal is confirmed.']);
+      expect(posts(h)).toBe(0);
+    });
   });
 
   it('renders untrusted names as text, never HTML', async () => {

@@ -122,10 +122,10 @@ export interface ProjectRow {
  */
 export type UntrackedProjectRow = Omit<ProjectRow, 'latestReport' | 'waitingOnYou' | 'checks' | 'stopped' | 'bindingRef' | 'actions'>;
 /** Nothing checks such a project, so its state goes by the last message in its conversation; the opened row says so. */
-export const UNTRACKED_WHY = 'Goes by the last message in its conversation; no done list is checked.';
+export const UNTRACKED_WHY = "This status uses the last message in the conversation. It doesn't confirm that work was completed.";
 export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null; goal?: string; lastMessageAt?: string | null }>; couldNotCheck: string[] }
+export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[] }
 
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
@@ -381,18 +381,19 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   for (const c of b.cards) {
     const { projectKey, ...card } = c;
     if (projectKey && keys.has(projectKey)) (byKey.get(projectKey) ?? byKey.set(projectKey, []).get(projectKey)!).push(card);
-    // A finished card goes with its project: once that is closed or paused it is on the board's Done only. An open one stays in sight.
+    // A finished card goes with its project: once that is closed it is on the board's Done only. An open one stays in sight.
     else if (!projectKey || card.lane !== 'done' || cos === 'failed') notInProject.push(card);
   }
   const cardsOf = (key: string) => {
     const cards = byKey.get(key) ?? [];
     return { cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT) };
   };
+  const pausedWords = (at: string | null) => (at ? `Paused since ${dayWords(at, ctx.now, ctx.timeZone)}` : 'Pause date unknown');
   const untrackedState = (at: string | null | undefined) => (at && Number.isFinite(Date.parse(at)) ? movingOrQuiet(at, ctx)
     : { state: 'unknown' as const, stateWords: UNTRACKED_UNKNOWN_WORDS, stateSince: null });
-  const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({ ...t, ...untrackedState(t.lastMessageAt) })).map((t) => ({
+  const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({ ...t, ...(t.paused ? { state: 'paused' as const, stateWords: pausedWords(t.paused.at), stateSince: null } : untrackedState(t.lastMessageAt)) })).map((t) => ({
     key: t.conversationKey, title: t.title ?? '', goal: t.goal ?? '', state: t.state, stateWords: withRestart(t.stateWords, t.state, t.conversationKey, ctx), stateSince: t.stateSince, lastCheckAt: null,
-    waitFacet: null, paused: null, why: t.state === 'unknown' ? null : UNTRACKED_WHY, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
+    waitFacet: null, paused: null, why: t.state === 'unknown' || t.state === 'paused' ? null : UNTRACKED_WHY, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
     ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
   }));
   const trackedRows: ProjectRow[] = rows.map((r) => {
@@ -401,7 +402,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const { items, ...extras } = rowExtras(r, base, ctx);
     const { state, stateWords, stateSince } = settleState(r, base, items, ctx);
     return {
-      key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords: withRestart(stateWords, state, r.conversationKey, ctx), stateSince, lastCheckAt: r.lastCheckAt,
+      key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords: state === 'paused' && r.pausedBy ? `Paused by you since ${dayWords(r.pausedBy.at, ctx.now, ctx.timeZone)}` : withRestart(stateWords, state, r.conversationKey, ctx), stateSince, lastCheckAt: r.lastCheckAt,
       waitFacet: base === 'moving' && state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
       paused: state === 'paused' && r.pausedBy ? { at: r.pausedBy.at, quote: r.pausedBy.quote, via: r.pausedBy.messageRef.startsWith(APP_REF) ? 'app' as const : 'telegram' as const } : null,
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
@@ -422,7 +423,7 @@ const CLOSED_UNREAD = 'which projects are closed';
 
 /** What the server hands over to read the registry's topics. */
 export interface RegistryTopicSources {
-  tracker: { list: (f: { kind: 'project' }) => readonly RegistryProjectRow[]; readStatus: () => { loadError: string | null; dropped: number } } | null;
+  tracker: { list: (f: { kind?: 'project'; status?: 'paused' }) => readonly RegistryProjectRow[]; readStatus: () => { loadError: string | null; dropped: number } } | null;
   topicName: (topicId: number) => unknown;
   /** The newest message in the topic (null: not known on this computer). */
   lastMessageAt?: (topicId: number) => string | null; chiefOfStaffTopicId: number | null; otherMachine: () => boolean;
@@ -435,6 +436,7 @@ export interface RegistryTopicSources {
  * project title. The registry is this machine's own: an empty one next to another machine is not "no projects".
  * Closing a project ends its tracking but not its registry record, so a closed one is left out here; a record made
  * after the closing is a new start and is shown, and so is one without a readable date.
+ * A paused record of any kind is listed as paused, unless the topic has an active project.
  */
 export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   if (!src.tracker) return { topics: [], couldNotCheck: [REGISTRY_UNREAD] };
@@ -445,20 +447,34 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   let namesFailed = false;
   let closed: ReadonlyMap<string, number> = new Map();
   try { closed = src.closedProjects(); } catch { couldNotCheck.push(CLOSED_UNREAD); } // @silent-fallback-ok — named in couldNotCheck; every topic is shown
-  const open = rows.filter((row) => {
+  const notClosed = (row: RegistryProjectRow) => {
     const closedAt = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
     return closedAt === undefined || !(Date.parse(String(row.createdAt)) <= closedAt); // no readable date: shown
-  });
+  };
+  const open = rows.filter(notClosed);
   const purposes = new Map<number | null, string>(); // the last active record that has one
   for (const r of open) if (r.status === 'active' && typeof r.description === 'string' && r.description.trim()) purposes.set(registryTopicId(r.telegramTopicId), r.description.trim());
-  const topics = [...activeRegistryTopics(open, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
-    const conversationKey = `telegram:${topicId}`;
+  const active = activeRegistryTopics(open, src.chiefOfStaffTopicId);
+  const paused = new Map<number, RegistryProjectRow>(); // one row per topic: the newest record comes first
+  for (const r of src.tracker.list({ status: 'paused' }).filter(notClosed)) {
+    const id = registryTopicId(r.telegramTopicId);
+    if (r.status === 'paused' && id !== null && id > 1 && id !== src.chiefOfStaffTopicId && !active.has(id) && !paused.has(id) && typeof r.title === 'string' && r.title.trim()) paused.set(id, r);
+  }
+  const nameOf = (topicId: number, title: string) => {
     let stored: unknown = null;
+    try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in
+    return topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey: `telegram:${topicId}`, title }]));
+  };
+  const topics: RegistryTopics['topics'] = [...active].map(([topicId, titles]) => {
+    const conversationKey = `telegram:${topicId}`;
     let lastMessageAt: string | null = null;
     try { lastMessageAt = src.lastMessageAt?.(topicId) ?? null; } catch { /* @silent-fallback-ok: the row says that the last message is not known */ }
-    try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in
-    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])), goal: purposes.get(topicId) ?? '', lastMessageAt };
+    return { conversationKey, title: nameOf(topicId, titles[0]), goal: purposes.get(topicId) ?? '', lastMessageAt };
   });
+  for (const [topicId, r] of paused) {
+    const at = typeof r.pausedAt === 'string' && Number.isFinite(Date.parse(r.pausedAt)) ? r.pausedAt : null;
+    topics.push({ conversationKey: `telegram:${topicId}`, title: nameOf(topicId, String(r.title)), goal: typeof r.description === 'string' ? r.description.trim() : '', paused: { at } });
+  }
   return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
 

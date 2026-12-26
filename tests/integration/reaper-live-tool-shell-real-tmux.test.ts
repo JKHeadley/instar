@@ -83,10 +83,12 @@ describe.skipIf(!tmuxPath)('reaper live-tool-shell probes vs real tmux', () => {
     }, new StateManager(stateDir));
     // Wait until the panes have forked the children the cases below check (a fixed
     // sleep was late under load). A vanished pane throws here, never reads as ready.
+    // The child must BE sleep: a just-forked copy of the shell still shows the
+    // shell's own text, which also contains "sleep 60", and counts as a second shell.
     await waitFor(() => {
       const busy = toolShells(BUSY);
       return busy.length === 1
-        && descendants(busy[0].pid).some((p) => /\bsleep 60\b/.test(p.command))
+        && descendants(busy[0].pid).some((p) => /^(\S*\/)?sleep 60$/.test(p.command))
         && toolShells(BETWEEN).length === 1;
     }, 10_000);
   });

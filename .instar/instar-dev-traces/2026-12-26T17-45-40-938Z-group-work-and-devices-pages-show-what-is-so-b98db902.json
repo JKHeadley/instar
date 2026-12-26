@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-work-and-devices-pages-show-what-is-so",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T17:45:40.938Z",
+  "artifactPath": "upgrades/side-effects/group-work-and-devices-pages-show-what-is-so.md",
+  "artifactSha256": "c6671aab92652c63b151d2922a764e7d8185d2b96e7ec3830f290e882428b2db",
+  "coveredFiles": [
+    "dashboard-pair/pair.js",
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/core/InitiativeTracker.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/integration/reaper-live-tool-shell-real-tmux.test.ts",
+    "tests/integration/threadline-reap-recovery-wiring.test.ts",
+    "tests/integration/threadline-send-result-parity.test.ts",
+    "tests/unit/InitiativeTracker.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/dashboard-pair-page.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of two pages; no authority, timer or route is added, and one optional date is kept.",
+  "eli16Path": "upgrades/side-effects/work-and-devices-pages-show-what-is-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-and-devices-pages-show-what-is-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "61c3f7525e9fc59b24ddcd1d7f203c8cc6a61fe1643b68dd865f008650119bd5",
+    "excludedPaths": [],
+    "withheldPathCount": 15,
+    "checkedAt": "2026-12-26T17:45:42.752Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

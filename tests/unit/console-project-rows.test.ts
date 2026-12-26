@@ -24,7 +24,7 @@ const row = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   doneItems: { pr: 'pass' }, nextCheckAt: new Date(T0 + 24 * 60 * MIN).toISOString(), breakerTripped: false, restartsWithoutProgress: 0, ownerChecks: {}, bindingRef: '5.0.m_a',
   lastReport: { at: new Date(T0).toISOString(), note: 'every deterministic done item passes; judgment items pending', verdict: 'waiting-on-user' }, ...over,
 } as CosProjectRow);
-const viewOf = (r: CosProjectRow) => projectsView(composeProjects([r], null, ctxNow), ctxNow.now).active[0];
+const viewOf = (r: CosProjectRow) => { const v = projectsView(composeProjects([r], null, ctxNow), ctxNow.now); return [...v.active, ...(v.paused ?? [])][0]; };
 
 describe('a row that says something', () => {
   it('waiting on you: says why, marks the judged item as waiting (never failed), and points to the phone', () => {
@@ -267,5 +267,25 @@ describe('after Ask for an update the section refreshes', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect((document.querySelector('.projects-finished') as any).open).toBe(true);
     expect(document.querySelector('.project-check-status').textContent).toBe('Checked just now.');
+  });
+  it('paused projects stand in one closed fold at the end, named with their day; it opens for a link and stays open', async () => {
+    const p = (key: string, state: string, stateWords: string) => ({ key, title: `🪁 ${key}`, state, stateWords });
+    const data = { projects: [p('telegram:81', 'moving', 'Moving'), p('telegram:82', 'paused', 'Paused since Nov 2'), p('telegram:83', 'paused', 'Pause date unknown'), p('telegram:84', 'done', 'Done')], couldNotCheck: [] };
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const s = projectsSection(data);
+    expect(s.querySelector('.list-count').textContent).toBe('4');
+    const folds = [...s.querySelectorAll('.projects-fold')] as any[];
+    expect(folds.map((f) => [f.querySelector('summary').textContent, f.className, f.querySelectorAll('.project-row').length])).toEqual([
+      ['Paused (2)›', 'projects-fold projects-paused', 2], ['Finished (1)›', 'projects-fold projects-finished', 1]]);
+    expect(folds[0].open).toBe(false);
+    expect([...folds[0].querySelectorAll('.project-state')].map((x: any) => x.textContent)).toEqual(['Paused since Nov 2', 'Pause date unknown']);
+    const linked = projectsSection(data, { openKey: 'telegram:83' }).querySelector('.projects-paused') as any;
+    expect([linked.open, linked.querySelector('[data-project="telegram:83"]').open, linked.querySelector('[data-project="telegram:82"]').open]).toEqual([true, true, false]);
+    linked.dispatchEvent(new (window as any).Event('toggle'));
+    expect((projectsSection(data).querySelector('.projects-paused') as any).open).toBe(true);
+  });
+  it('on a phone the day stands under the name in the Paused fold', () => {
+    const css = readFileSync(path.join(CONSOLE, 'console.css'), 'utf8');
+    expect(css).toMatch(/@media \(max-width: 599px\) \{ \.projects-section \.projects-paused \.project-text > \.project-state \{ position: static; width: auto; height: auto;/);
   });
 });
