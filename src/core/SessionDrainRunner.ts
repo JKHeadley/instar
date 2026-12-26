@@ -427,6 +427,19 @@ export class SessionDrainRunner {
   }
 }
 
+/** The number under which `self` owns the conversation; 0 when another machine is named, which can carry the same number. */
+export function ownEpoch(rec: { ownerMachineId: string; ownershipEpoch: number } | null | undefined, self: string | null): number {
+  return rec && rec.ownerMachineId === self ? rec.ownershipEpoch : 0;
+}
+
+/** A hand-over without a waiting message is not sent: a target that keeps no such list would refuse it, and with it the move. */
+export function handOverOnlyWaiting<T extends { rowCount: number }>(
+  send: (target: string, sessionKey: string, sourceEpoch: number, transferEpoch: number, transfer: T) => Promise<{ ok: boolean; reason?: string }>,
+): typeof send {
+  return (target, sessionKey, sourceEpoch, transferEpoch, transfer) => transfer.rowCount === 0
+    ? Promise.resolve({ ok: true }) : send(target, sessionKey, sourceEpoch, transferEpoch, transfer);
+}
+
 /**
  * Terminate skips that mean there is no live local session left to retire, so
  * landing the target claim cannot create a second live copy. Every other skip

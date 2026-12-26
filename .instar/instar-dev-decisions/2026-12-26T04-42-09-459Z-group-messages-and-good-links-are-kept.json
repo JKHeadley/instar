@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-26T04:42:09.459Z",
+  "slug": "group-messages-and-good-links-are-kept",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 2087,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionDrainRunner.ts",
+      "src/core/SessionManager.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/server/routes.ts",
+      "src/lifeline/SlackLifeline.ts",
+      "src/monitoring/FrameworkParitySentinel.ts",
+      "src/remediation/NovelFailureReviewer.ts",
+      "src/remediation/PrimaryAggregatorLease.ts"
+    ],
+    "addedLines": 68,
+    "deletedLines": 2019
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "301259058765a9d1bd522646f955425bd28a067d3c7fdcafa3cea5e672d9ba16",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections and one removal of unused files; no authority, timer or route is added, one existing route can answer with try again in one more case.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-41-43-268Z-group-messages-and-good-links-are-kept-35041092.json",
+      "hash": "a387054a6a4b98aeffcc8e768067aaf493e37900",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-messages-and-good-links-are-kept.md",
+      "hash": "ec2f9e643c4b9ca4609af59e304003198b11c150",
+      "stagedHash": "ec2f9e643c4b9ca4609af59e304003198b11c150"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 64
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7e7abd3191531a0064ead284170a9f13e3030590",
+        "stagedBlob": "852f6e1b15d3e4cda27314dc28b5d0debf3d53b6"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "60e33a8765abdb78bb8d1c8bd04577cf1e113e28",
+        "stagedBlob": "b41862409a22f8962342de47783993fd70980240"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "770a45d08400521b6490a356b4a6cdbb5adc02cd",
+        "stagedBlob": "ec9cf1163be28b8925b5678f070f2ebcaafaa7d8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "cb3f617f678f36945e65f2e14febdf3692525421",
+        "stagedBlob": "4c2c6bab72a1989878265a26d952b5ecb0fd604a"
+      },
+      {
+        "path": "src/core/SessionDrainRunner.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "72b13038d47329099e890cc5c03dde3c6b8edda6",
+        "stagedBlob": "049df118ab54ed7bf105c841f1feba79a1d758de"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "76d70081ea41628342f40418857a1736bff829ad",
+        "stagedBlob": "21a6ee5f552a7d61946794972666672c48f6fe25"
+      },
+      {
+        "path": "src/lifeline/SlackLifeline.ts",
+        "added": 0,
+        "deleted": 280,
+        "baseBlob": "310a12a459eb14350f8aaea9acb960c9dbf8f8b6",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/FrameworkParitySentinel.ts",
+        "added": 0,
+        "deleted": 401,
+        "baseBlob": "7cc1ada23c00a55b7823d48bf96dddc5192adb7c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "1f2315b12fd78f2bd3411ff49be785798d0f84af",
+        "stagedBlob": "9ed1f85dcc8b98d08a4dd5c9d68b39d36927e1c7"
+      },
+      {
+        "path": "src/remediation/NovelFailureReviewer.ts",
+        "added": 0,
+        "deleted": 782,
+        "baseBlob": "32d26a74d4f177597a66df35de0acde25fd49d49",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/remediation/PrimaryAggregatorLease.ts",
+        "added": 0,
+        "deleted": 541,
+        "baseBlob": "ac02a666dcd5415f9ebae00c126930b0eec44e75",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "5259a9c485342b3663c1a5242ade536c53a01a99",
+        "stagedBlob": "88b4fef41fd24674711141b1dfbbc7b960ddaeb0"
+      }
+    ]
+  }
+}

@@ -13,9 +13,7 @@ Spec: `docs/specs/SELF-HEALING-REMEDIATOR-V2-SPEC.md`.
 - **`RemediatorBootstrap`** — handles the cold-start sequence so the remediator is up before any other subsystem starts emitting degradations it would want to handle.
 - **`RemediationContext`** — the per-incident envelope that flows through a remediation attempt. Holds the originating signal, the chosen runbook, intermediate state, and the verification results.
 - **`IntentJournal`** — a structured ledger of every remediation decision (degradation detected, runbook chosen, why, what happened). The journal is queryable and audit-tracked.
-- **`NovelFailureReviewer`** — **Written, not connected yet:** nothing starts it today. It is meant to run against degradations that don't match any known runbook and to write a one-line summary plus a candidate runbook draft for human review.
 - **`MachineLock`** — coordinates remediations across a multi-machine cluster. Only one machine attempts a given remediation at a time; others wait.
-- **`PrimaryAggregatorLease`** — **Written, not connected yet:** for clustered remediations where one machine acts as aggregator. Time-bounded lease prevents split-brain.
 - **`RemediationKeyVault`** — manages credentials remediations need (e.g. restarting a service that requires a secret).
 - **`TrustElevationSource`** — the source-of-truth for trust elevation events that some runbooks gate on.
 

@@ -12031,6 +12031,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * The first message of this Codex session is still to be typed, or typed here and its transcript
+   * not known yet. A row from before this session started was typed into an earlier one of the same name.
+   */
+  private codexStartUnderway(tmuxSession: string, conversationId: string, session: Session | undefined): boolean {
+    if (this.pendingInjects.hasReplayablePendingInject(tmuxSession)) return true;
+    const startedMs = Date.parse(session?.startedAt ?? '');
+    return Number.isFinite(startedMs) && (this.inboundDeliveries?.observableDeliveries(100) ?? []).some((row) => row.conversationId === conversationId
+      && row.incarnation === tmuxSession && row.transferState === 'local' && row.rolloutPath === null && row.createdAt >= startedMs);
+  }
+
+  /**
    * A message already typed on the machine this conversation moved from can
    * only be answered there: this machine starts a new Codex conversation. Left
    * open it would hold every later message until its observation deadline. It
@@ -13196,7 +13207,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // dispatch-failed delivery merely because it cannot yet authorize a
         // physical effect. The owning ingress sees `false`, retains its source
         // custody, and (for conversational routes) respawns the stale session.
-        if (!preRolloutBootstrap && (!transcriptPath || !rolloutId || baseline < 0)) {
+        // A session that is only just starting has no transcript yet, but it gets one with its first
+        // message: what arrives meanwhile waits as a row and is typed after it, instead of being lost.
+        const startUnderway = !preRolloutBootstrap && !immediateOnly && !rolloutId
+          && this.codexStartUnderway(tmuxSession, conversationId, match);
+        if (!preRolloutBootstrap && !startUnderway && (!transcriptPath || !rolloutId || baseline < 0)) {
           console.error(`[SessionManager] Refusing unverifiable Codex injection for ${tmuxSession}: rollout baseline unavailable`);
           // Not every ingress respawns on `false` (agent messages do not), so a
           // Codex incarnation that never started a conversation would refuse
@@ -13238,7 +13253,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             return true;
           }
           if (preRolloutBootstrap) this.closeMovedRowsBegunElsewhere(conversationId);
-          if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
+          if (!preRolloutBootstrap && (startUnderway || this.injectionSequencer().isBusy(tmuxSession)
             || this.hasEarlierDrainablePrepared(delivery))) {
             if (immediateOnly) {
               // The deferred drain cannot replay the reservation's evidence check.
@@ -13253,6 +13268,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             this.refreshLifecycleCompatibilityProjection();
             handedOff();
             this.queuedNotTyped.add(tmuxSession);
+            if (startUnderway && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;
           }

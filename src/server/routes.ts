@@ -30810,10 +30810,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // the owner's session, land the target's claim (the queue-barrier release).
     //   · drain ok → proceed to pin+journal exactly as today (the place/claim
     //     repair below sees active@target and correctly no-ops).
-    //   · aborted-emergency-stop / refused-close-failed → 409 failed-needs-retry,
+    //   · aborted-emergency-stop / refused-close-failed / refused-ledger-transfer → 409 failed-needs-retry,
     //     NO pin — an abort leaves nothing split (the topic stays whole on its
     //     current machine).
-    //   · refused-*/no-handler/timeout/no-flag → DEGRADE to today's pin path
+    //   · other refused-*/no-handler/timeout/no-flag → DEGRADE to today's pin path
     //     (recorded in the response; the reconciler + closeout converge it).
     // The capability gate means an old peer is never sent a doomed order.
     let drainLeg: { attempted: boolean; ok?: boolean; status?: string; reason?: string; claimLanded?: boolean } = { attempted: false };
@@ -30847,6 +30847,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (r.status === 'aborted-emergency-stop') {
           res.status(409).json({
             error: 'transfer aborted: emergency stop fired during the drain — the topic stays whole on its current machine',
+            failedNeedsRetry: true,
+            drain: drainLeg,
+          });
+          return;
+        }
+        // The other machine did not take over the messages still waiting here (it may not know the new
+        // state yet, seconds after an earlier try). With the pin set they would stay behind on this one,
+        // where nobody serves the conversation any more (seen 2026-12-25). Trying again is enough.
+        if (r.status === 'refused-ledger-transfer') {
+          res.status(409).json({
+            error: `transfer aborted: the other machine did not take over the waiting messages (${r.reason ?? 'refused'}) — the topic stays whole on its current machine`,
             failedNeedsRetry: true,
             drain: drainLeg,
           });

@@ -92,6 +92,46 @@ describe('memory-hygiene learning example', () => {
   });
 });
 
+describe('coherence audit on machines with different project paths', () => {
+  const prior = '- Flag any bindings pointing to missing directories.';
+  const removal = '- Fix what can be fixed automatically (e.g., refresh a stale map, remove broken bindings)';
+  const check = (text: string) => {
+    expect(text).toContain('ask the machine that owns the conversation');
+    expect(text).toContain('Never remove a binding just because its path is missing on this machine.');
+    expect(text).not.toContain('remove broken bindings');
+  };
+
+  it('installs report-only advice for locally missing directories', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-install-')); dirs.push(dir);
+    installBuiltinSkills(path.join(dir, '.claude', 'skills'), 4042);
+    for (const root of ['.instar', '.claude']) {
+      check(fs.readFileSync(path.join(dir, root, 'skills', 'coherence-audit', 'SKILL.md'), 'utf8'));
+    }
+  });
+
+  it('updates stock lines and matching stamps once while preserving custom advice', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-update-')); dirs.push(dir);
+    const old = `---\nname: coherence-audit\n---\n${prior}\nLocal note.\n${removal}\n`;
+    const files = ['.instar', '.claude', '.agents'].map(root => {
+      const file = path.join(dir, root, 'skills', 'coherence-audit', 'SKILL.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, root === '.instar' ? old : stamp(old, skillBodyHash(old)!));
+      return file;
+    });
+    expect(run(dir).errors).toEqual([]);
+    const updated = files.map(f => fs.readFileSync(f, 'utf8'));
+    for (const text of updated) {
+      check(text);
+      expect(text).toContain('Local note.');
+    }
+    for (const text of updated.slice(1)) expect(text).toContain(`x-instar-stamp: ${skillBodyHash(updated[0])}`);
+    const custom = old.replace(prior, prior + ' Consult the owner.').replace(removal, 'Report only.');
+    fs.writeFileSync(files[2], custom);
+    expect(run(dir).upgraded).toEqual([]);
+    expect(fs.readFileSync(files[2], 'utf8')).toBe(custom);
+  });
+});
+
 describe('bundled skills', () => {
   for (const entry of APPROVAL_WHERE_REQUIRED_SKILL_TEXT) {
     it(`${entry.skill}: every new sentence present, no old one left`, () => {

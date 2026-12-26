@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
+import { createInboundDeliveryTransferHandler, createInboundDeliveryTransferStep } from '../../src/core/CodexLifecycleProductionComposition.js';
 import { InboundDeliveryStore } from '../../src/core/InboundDeliveryStore.js';
 import type { PendingInjectStore } from '../../src/core/PendingInjectStore.js';
+import { handOverOnlyWaiting, ownEpoch } from '../../src/core/SessionDrainRunner.js';
 
 // Seen on 25 Dec 2026 in two moves out of two: a conversation moved while Codex was answering. The old
 // machine gave the answer after the ledger had gone over; on the new machine that message stayed "being
@@ -32,6 +34,9 @@ function oldMachine(begun: 'consumed' | 'unseen') {
     conversationId: C, deliveryId: id, incarnation: C, framework: 'codex-cli', envelope: `text of ${id}`,
     hmacKey: 'old-key', ownerMachineId: 'old', ownerEpoch: 1,
   });
+  // They came in before the session on the new machine starts.
+  (store as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): unknown } } }).db
+    .prepare('UPDATE inbound_delivery SET created_at = created_at - 60000').run();
   expect(store.bindRolloutBaseline(C, 'begun', '/tmp/old-rollout.jsonl', 'old-conversation', 0)).toBe(true);
   expect(store.transition(C, 'begun', 'prepared', 'dispatch-armed')).toBe(true);
   expect(store.transition(C, 'begun', 'dispatch-armed', 'dispatch-started')).toBe(true);
@@ -44,7 +49,7 @@ function oldMachine(begun: 'consumed' | 'unseen') {
 function moveToNewMachine(old: InboundDeliveryStore) {
   const fixture = codexFollowupFixture();
   cleanups.push(() => fixture.cleanup());
-  const session = { ...fixture.session, claudeSessionId: undefined, startedAt: new Date(Date.now() + 1_000).toISOString() };
+  const session = { ...fixture.session, claudeSessionId: undefined, startedAt: new Date().toISOString() };
   fixture.project.state.saveSession(session);
   const { manager, paste } = fixture.boot();
   const seam = manager as unknown as Seam;
@@ -58,8 +63,9 @@ function moveToNewMachine(old: InboundDeliveryStore) {
     authenticatedSourceMachineId: 'old', expectedTargetMachineId: 'local', expectedConversationId: C, expectedTransferEpoch: 2,
   }).imported).toBe(2);
   const typed = () => paste.mock.calls.map((call) => JSON.stringify(call));
+  const recordFirst = () => seam.pendingInjects.record({ tmuxSession: C, initialMessage: 'first message here', freshPreRolloutBootstrap: true });
   const startNewConversation = () => {
-    seam.pendingInjects.record({ tmuxSession: C, initialMessage: 'first message here', freshPreRolloutBootstrap: true });
+    recordFirst();
     expect(manager.sendInput(C, 'first message here')).toBe(true);
   };
   /** Codex answers the first message, so the session has a conversation of its own. */
@@ -78,7 +84,7 @@ function moveToNewMachine(old: InboundDeliveryStore) {
     seam.dispatchPreparedInboundDeliveries();
     expect(typed().some((t) => t.includes(text))).toBe(true);
   }, { timeout: 5_000 });
-  return { seam, store: seam.inboundDeliveries, typed, startNewConversation, answerFirst, drainUntilTyped };
+  return { manager, seam, store: seam.inboundDeliveries, typed, recordFirst, startNewConversation, answerFirst, drainUntilTyped };
 }
 
 it('(a) answered on the old machine after the handover: closed on the new one, and the waiting message goes on', async () => {
@@ -132,4 +138,68 @@ it('(c) moved back: the closed message does not travel again', async () => {
 it('before the new conversation starts, the moved message stays open as before', () => {
   const here = moveToNewMachine(oldMachine('consumed'));
   expect(here.store.get(C, 'begun')).toMatchObject({ transportState: 'dispatched', transferState: 'imported', eligibilityState: 'open' });
+});
+
+// Seen on 25 Dec 2026: a message sent one second after the move reached the new machine while its session was
+// still starting. It was refused, although the sender had been told "accepted", and nobody typed it later.
+it('a message that arrives while the session is starting waits, and is typed once after the first one', async () => {
+  const here = moveToNewMachine(oldMachine('consumed'));
+  here.recordFirst();
+  expect(here.manager.sendInput(C, 'text sent before the first')).toBe(true);
+  expect(here.typed()).toHaveLength(0);
+  here.startNewConversation();
+  expect(here.manager.sendInput(C, 'text sent behind the first')).toBe(true);
+  expect(here.typed().some((t) => t.includes('text sent'))).toBe(false);
+  await here.answerFirst();
+  await here.drainUntilTyped('text of waiting');
+  const waiting = () => here.store.observableDeliveries(100).filter((r) => r.transportState === 'dispatched');
+  for (const next of ['text sent before the first', 'text sent behind the first']) {
+    const row = waiting()[0]!;
+    expect(here.store.recordTranscriptConsumed(C, row.deliveryId, `turn before ${next}`, 30)).toBe(true);
+    expect(here.store.recordResponded(C, row.deliveryId, `turn before ${next}`, 40)).toBe(true);
+    await here.drainUntilTyped(next);
+  }
+  for (const t of ['first message here', 'text sent before the first', 'text sent behind the first']) {
+    expect(here.typed().filter((x) => x.includes(t)), t).toHaveLength(1);
+  }
+});
+
+it('a session with neither a first message to type nor one typed still refuses, so the sender keeps the message', () => {
+  const here = moveToNewMachine(oldMachine('consumed'));
+  expect(here.manager.sendInput(C, 'text nobody would type')).toBe(false);
+  expect(here.typed()).toHaveLength(0);
+});
+
+it('a machine that keeps no list of messages can take a conversation over when nothing waits, and only then', async () => {
+  const record = { ownerMachineId: 'old', status: 'transferring', ownershipEpoch: 2, transferTo: 'new' };
+  const withoutList = createInboundDeliveryTransferHandler({
+    selfMachineId: 'new', readOwnership: () => record, ownEncryptionPrivateKey: () => keys.privateKey, importTransfer: () => null,
+  });
+  const move = (old: InboundDeliveryStore) => createInboundDeliveryTransferStep({
+    selfMachineId: 'old', activationActive: () => true, targetEncryptionPublicKey: () => publicKey,
+    exportTransfer: (input) => old.exportLiveRows({ ...input, localHmacKey: 'old-key' }),
+    sendTransfer: handOverOnlyWaiting(async (_target, session, sourceEpoch, transferEpoch, transfer) => {
+      const answer = withoutList({ session, sourceEpoch, transferEpoch, transfer }, 'old');
+      return { ok: answer.accepted, ...('reason' in answer ? { reason: answer.reason } : {}) };
+    }),
+  })({ sessionKey: C, target: 'new', sourceEpoch: 1, transferEpoch: 2, activeEpoch: 3 });
+  const nothingWaits = InboundDeliveryStore.openMemory();
+  cleanups.push(() => nothingWaits.close());
+  expect(await move(nothingWaits)).toEqual({ ok: true });
+  expect(await move(oldMachine('unseen'))).toEqual({ ok: false, reason: 'delivery-ledger-unavailable' });
+});
+
+// A called-off move leaves a copy on the other machine under the very number the owner gets back.
+it('a machine never types a copy while the record names another machine as owner', async () => {
+  const here = moveToNewMachine(oldMachine('consumed'));
+  let owner = 'local';
+  here.seam.ownerEpochForConversation = () => ownEpoch({ ownerMachineId: owner, ownershipEpoch: 3 }, 'local');
+  here.startNewConversation();
+  await here.answerFirst();
+  owner = 'old';
+  here.seam.dispatchPreparedInboundDeliveries();
+  expect(here.typed().some((t) => t.includes('text of waiting'))).toBe(false);
+  owner = 'local';
+  await here.drainUntilTyped('text of waiting');
+  expect(ownEpoch(null, 'local')).toBe(0);
 });

@@ -4567,8 +4567,22 @@ export class PostUpdateMigrator {
         next: `-d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'`,
       }],
     };
-    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory]) {
-      const label = entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
+    // Match whole stock lines so a locally extended instruction survives.
+    const audit = {
+      skill: 'coherence-audit',
+      changes: [
+        {
+          prior: '\n- Flag any bindings pointing to missing directories.\n',
+          next: '\n- If a project directory is missing here, report it and ask the machine that owns the conversation to check the path.\n',
+        },
+        {
+          prior: '\n- Fix what can be fixed automatically (e.g., refresh a stale map, remove broken bindings)\n',
+          next: '\n- Refresh a stale map automatically. Never remove a binding just because its path is missing on this machine.\n',
+        },
+      ],
+    };
+    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory, audit]) {
+      const label = entry === audit ? 'audit' : entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
       const change = label === 'approval' ? 'approval only where required' : 'installed wording';
       const canonical = path.join(root, '.instar', 'skills', entry.skill, 'SKILL.md');
       const renderings = [

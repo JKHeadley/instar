@@ -56,4 +56,4 @@ The lifeline tracks restarts in per-minute and per-day buckets. If restarts exce
 
 ## Per-channel lifelines
 
-Telegram is the lifeline channel that runs today. The same supervisor pattern exists for Slack (`SlackLifeline`): **written, not connected yet**, so Slack messages are not queued by a lifeline while the server is down. Each channel is meant to have its own message queue, its own restart accounting, and its own first-boot greeting flow.
+Telegram is the lifeline channel that runs today. Slack has no lifeline: after a restart, the Slack connection looks in the channels where a session was running, answers the newest message written while the server was down, and keeps up to twenty messages from that time as context.

@@ -2441,7 +2441,7 @@ curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID"
 
 - Are all bindings still valid?
 - Do the project directories they point to actually exist on disk?
-- Flag any bindings pointing to missing directories.
+- If a project directory is missing here, report it and ask the machine that owns the conversation to check the path.
 
 ### 2. Project Map Freshness
 
@@ -2475,7 +2475,7 @@ curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID"
 ## On Issues Found
 
 - Log findings as evolution learnings: \\\`POST /evolution/learnings\\\`
-- Fix what can be fixed automatically (e.g., refresh a stale map, remove broken bindings)
+- Refresh a stale map automatically. Never remove a binding just because its path is missing on this machine.
 - Exit silently if everything is healthy — no output means no problems
 `,
     },

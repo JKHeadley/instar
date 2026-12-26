@@ -232,7 +232,7 @@
 
 | # | Feature | Description | Telegram | Slack | WhatsApp |
 |---|---------|-------------|----------|-------|----------|
-| 13.1 | Separate persistent process | Survives server crashes, maintains connection | Yes (TelegramLifeline) | No (SlackLifeline exists but limited) | - |
+| 13.1 | Separate persistent process | Survives server crashes, maintains connection | Yes (TelegramLifeline) | No | - |
 | 13.2 | Offline message queue | Queue messages to disk when server is down, replay on recovery | Yes | No | - |
 | 13.3 | Queue replay | Drain and replay queued messages with retry logic (max 3 failures) | Yes | No | - |
 | 13.4 | Server supervision | Monitor health, restart on crash, circuit breaker | Yes (ServerSupervisor) | No | - |

@@ -177,7 +177,6 @@
     "src/monitoring/DegradedTmuxGuard.ts",
     "src/monitoring/ExternalHogGuardStatus.ts",
     "src/monitoring/FeedbackAnomalyDetector.ts",
-    "src/monitoring/FrameworkParitySentinel.ts",
     "src/monitoring/GuardLatchStore.ts",
     "src/monitoring/GuardRegistry.ts",
     "src/monitoring/HelperWatchdog.ts",
