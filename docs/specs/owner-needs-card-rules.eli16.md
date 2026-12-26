@@ -6,4 +6,4 @@ When a request does need you, it gives you one action. You can decide on a speci
 
 The first release covers the Needs You list, the dashboard and native clients that display it, and the existing-agent setup that turns on the same check. The nine source policies explain where the work stays. Direct incident views and notification delivery have their own acceptance checks. Existing approval holds stay in place.
 
-This checkpoint is for review with disposable test requests. The feature remains off in production while the team verifies the nine source paths, supported clients, and upgrade behavior. The first pull request lets an agent opt in. A later update will turn it on by default after the team verifies supported devices, existing installations, and that genuine requests stay visible.
+At first an agent had to switch this on. Now it is on for every agent. Anything the check is not sure about stays in the list with its link, also when you have no paired phone. If you want the old list back, your agent can switch the check off and restart its server.

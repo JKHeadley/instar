@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-26T21:20:36.719Z",
+  "slug": "group-needs-you-shows-only-owner-questions",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-model.js",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a5c2cd34a2bbd094d8a01f6daa0cfbf830643e2d73bb5c1b9674fcf3959cb768",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One default and one condition for a row; no route, stored format or permission changes, and one setting turns it off.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T21-20-11-843Z-group-needs-you-shows-only-owner-questions-98d46ba1.json",
+      "hash": "5684e93ba271007629cb4531701723e9fa7b9488",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-needs-you-shows-only-owner-questions.md",
+      "hash": "356c05eb9dfc552fd4b6dbab2b0eb4f1657300dd",
+      "stagedHash": "356c05eb9dfc552fd4b6dbab2b0eb4f1657300dd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 147
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 179
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 155
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 160
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 305
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1919
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2054
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "5869a72a6adc148bc008a27cc43baa7194b4e3ff",
+        "stagedBlob": "2cb0b0698004d4f3b83e7c7233ea070d8f4c5903"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "24d747bd04f5902766a65a8acd668c4a1ca9046c",
+        "stagedBlob": "e320d2ccdf6685772723f42233a3ba7ab745e9b9"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "61397bbb89070257ecb69df1f73bbaa62663d8a2",
+        "stagedBlob": "ba727c29a061eda1a2dce423f6367929d0773173"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6981489d35861fed63a670376fbf0d6c7b6d33ca",
+        "stagedBlob": "9540ff790b9367551a2e03fe6e2f4d618e188043"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4ffe57d1ce5c4df57e9a8a3201bb908c47ed403a",
+        "stagedBlob": "92abbd2405184f50665d255a1de8e304892289e6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c2e740b5253c1c91e996527e2611ea377ddf05d1",
+        "stagedBlob": "ba0bd3a0597165a07fa06f8da6bbb1af3a3688c3"
+      }
+    ]
+  }
+}

@@ -66,6 +66,7 @@ describe('needs read: the owner', () => {
       } },
       '/subscription-relogin?scope=pool': { status: 200, body: {
         episodes: ids.map(accountId => ({ id: `repair-${accountId}`, accountId, machineId, state: 'suggested', mode: 'approval' })),
+        pool: { failed: [], configs: [{ machineId, mode: 'unattended' }] },
       } },
     };
     expect((await composer(reads).owner()).items.filter(item => item.source === 'accounts')).toHaveLength(2);

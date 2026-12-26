@@ -12,6 +12,7 @@ review-completed-at: "2026-11-25T21:41:40.708Z"
 review-report: "docs/specs/reports/owner-needs-card-rules-convergence.md"
 cross-model-review: "degraded-all-rounds"
 cross-model-review-reason: "Codex error, Gemini unauthenticated, independent Claude usage limit"
+related-work-review-sha256: ca8f246a02b5ac72abdf6fb603a5cf697eb647724a38aace5b6ac9f9716801db
 single-run-completable: true
 frontloaded-decisions: 4
 cheap-to-change-tags: 0
@@ -107,7 +108,7 @@ Unit tests exercise the three allowed actions, agent work, unknown custody, zero
 
 ## Release activation and migration
 
-Use `needsYou.ownerAdmission.enabled` as the runtime setting. On the first PR, an absent value keeps the legacy projection. On the subsequent fleet rollout, an absent value resolves to true on both startup paths. The existing-agent migration writes true only when the value is absent and is idempotent. Explicit false remains a rollback setting. In a mixed-version fleet, only the node that performs the final owner projection can certify the new contract. Never treat a legacy peer's displayed row as an owner action solely because it was displayed. A holder that cannot provide current authority contributes a generic unavailable source result.
+Use `needsYou.ownerAdmission.enabled` as the runtime setting. On the first PR, an absent value kept the legacy projection. Now an absent value counts as on for every agent, new or updated. Nothing is written into an agent's settings, so there is no migration. An explicit false remains the way back, with a restart. In a mixed-version fleet, only the node that performs the final owner projection can certify the new contract. Never treat a legacy peer's displayed row as an owner action solely because it was displayed. A holder that cannot provide current authority contributes a generic unavailable source result.
 
 Before the default-on release, run the disabled and enabled paths on disposable agents. Verify all nine sources, the upgraded and downgraded clients and a known pending approval. When a device needs pairing or enrollment, keep the real approval pending under its existing authority. A known owner receives a generic couldn't-check status until the device can act. Pairing or enrollment becomes a separate owner action only when its source supplies a verified, supported in-place step. The rollout proof must include the current Work Board policy decision waiting for a paired device. For an owner who has no accepted device, exercise existing local Mac device pairing and acceptance in Changes to approve, then reopen the exact pending proposal. Prove that the same request becomes actionable without a substitute consent or duplicate ask. If the owner has no usable authorized pairing path, keep activation held for that rollout. Unsupported clients receive the update-required status. Their source requests remain pending. Clients do not append pending approvals or FleetAsk rows to schemaVersion 2. They hydrate only the exact action reference already admitted by the server, and discard stale actionable cache before showing a fresh list. SchemaVersion 1 keeps the legacy behavior. The continuation token is opaque and bound to the caller and current projection. Each client encodes it in the request URL before signing. Keep new execution adapters off until they independently pass their own action tests.
 
@@ -121,8 +122,104 @@ The first-release check is an exact owner action that remains reachable on an el
 - **dev-agent-live:** Review the immutable dark checkpoint with the Dashboard and Apple clients. Exercise the same pending approval before and after accepted-device enrollment.
 - **fleet:** The release defaults the gate on after the supported clients, nine source providers, source retention and migration pass acceptance.
 - **graduation criterion:** In-place actions work for eligible callers while all nine agent-work cases stay with their source. Prove startup, migration, downgrade, incomplete reads and rollback.
-- **dark-window:** Reassess at the next release verification checkpoint. The prototype remains dark when any acceptance evidence is missing.
+- **dark-window:** over. The gate is on for every agent. A replay on one agent's real list left no row out without a reason, and a case with a server on which nothing is set keeps every real question in both list formats. Since the first version it hides only what a source itself marks as work of the agent; everything unknown stays an ordinary row with its link, also for an owner without a paired phone.
 - **ladder:** needsYou.ownerAdmission
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T20:40:48Z",
+  "paths": [
+    "dashboard/console/needs-model.js",
+    "src/server/needsRoutes.ts",
+    "src/server/ownerNeedsSources.ts",
+    "src/server/routes.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json"
+  ],
+  "keywords": [
+    "needs-you",
+    "owner-needs",
+    "ownerAdmission",
+    "needs-model"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The list of projects was searched by its whole text for the terms above. Two rows match.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "needs-you-only-real-asks",
+          "decision": "extend",
+          "reason": "This change is its step: the check that keeps work of the agent out of the list is on for every agent."
+        },
+        {
+          "ref": "dashboard-makeover",
+          "decision": "set-aside",
+          "reason": "It arranges the pages. What belongs in the list is decided here."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "The specifications were searched for ownerAdmission and for the name of this document.",
+      "locator": "repo:docs/specs/needs-you-owner-source-adapters.md",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "needs-you-owner-source-adapters",
+          "decision": "extend",
+          "reason": "It holds the sources and the row for sign-ins. Both documents say the same about the switch after this change."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "Both open pull requests were read by title and by changed file.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5349",
+          "decision": "set-aside",
+          "reason": "It changes routes.ts for orders between sessions, not the list."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "The commits of the last 14 days that changed the page, the route, the sources or the two documents were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "limit": "Titles, and not for routes.ts and types.ts, which nearly every change touches.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5183",
+          "decision": "reuse",
+          "reason": "It stopped questions that ask the owner for nothing. This change keeps that and lets no real question disappear."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The project registry was searched for the terms above.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "needs-you-only-real-asks",
+          "decision": "extend",
+          "reason": "The same project as above, found there too."
+        }
+      ]
+    }
+  }
+}
+```
 
 ## Open questions
 

@@ -52,7 +52,7 @@ export async function bootTrustAppServer(
   const config = {
     projectName: 'trust-app', projectDir: dir, stateDir, port: 0, authToken: 'tok', developmentAgent: true, dashboardPin: '424242',
     mobilePairing: { multiRoute: { enabled: false } },
-    ...(enableOwnerAdmission ? { needsYou: { ownerAdmission: { enabled: true } } } : {}),
+    needsYou: { ownerAdmission: { enabled: enableOwnerAdmission } },
     tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},

@@ -15,7 +15,8 @@ import { signInMatchLine } from '../../dashboard/console/needs-actions.js';
 /** The admission path, with the held switch opened for the test (production keeps it held, tested below). */
 const accountsSignInCandidate = (r: Parameters<typeof productionCandidate>[0], c: Parameters<typeof productionCandidate>[1], store?: Parameters<typeof productionCandidate>[2]) =>
   productionCandidate(r, c, store, { admitPhonePrompt: true });
-const POOL_OK = { failed: [], blockersUnknown: [], episodesUnknown: [] };
+/** The machine repairs sign-ins by itself, as its own setting says. */
+const POOL_OK = { failed: [], blockersUnknown: [], episodesUnknown: [], configs: [{ machineId: 'm1', mode: 'unattended' }] };
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
 const NOW = Date.parse('2026-11-30T15:00:00Z');
@@ -185,10 +186,9 @@ describe('adapter (c): an independent sign-in reason, and an incomplete pool vie
   });
 });
 
-// Main #3887: a pool repair episode describes operations, not an authenticated request to this owner. The console marks
-// every sign-in row `ownerAction: false`, and the composer floor hides it from the owner on both schemas, before any
-// provider runs. Adapter (c) above stays built and tested directly; while the console marks every row, no composed
-// row reaches it. Agents repair sign-ins; a step only the owner's phone can do needs its own route, not this list.
+// Main #3887: where a machine repairs sign-ins by itself, a repair episode describes operations, not a request to this
+// owner. The console marks such a row `ownerAction: false`, and the composer floor hides it on both schemas, before any
+// provider runs. On any other machine nobody else completes the sign-in, so the row reaches adapter (c) and stays.
 const SCENARIOS: Array<[string, () => Record<string, NeedsSelfRead>, number]> = [
   ['one phone wait', () => reads([ep()]), 1],
   ['two concurrent phone waits', () => reads([ep(), ep({ id: 'ep-sol-m1', accountId: 'sol' })], [acct('luna', 'luna@x.io'), acct('sol', 'sol@x.io')]), 2],
@@ -202,7 +202,36 @@ const SCENARIOS: Array<[string, () => Record<string, NeedsSelfRead>, number]> = 
     blockers: [], pool: { ...POOL_OK, blockersUnknown: ['m1'] } } } }), 1],
 ];
 
-describe('owner view: every sign-in repair row is agent work (main #3887), through the real composer', () => {
+describe('owner view: a machine that does not repair sign-ins by itself leaves them to the person', () => {
+  const LOST = { ...acct('luna', 'luna@x.io'), status: 'active', identityDrifted: true, identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-30) } };
+  const withConfigs = (episodes: Ep[], configs: unknown, accounts = [acct('luna', 'luna@x.io')]) => () => ({ ...reads(episodes, accounts),
+    [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: episodes.map((e) => ({ ...e, updatedAt: iso(-1), mode: 'approval' })), blockers: [],
+      pool: { failed: [], blockersUnknown: [], episodesUnknown: [], ...(configs === undefined ? {} : { configs }) } } } });
+  const cases: Array<[string, () => Record<string, NeedsSelfRead>]> = [
+    ['repair is off (an ordinary agent) and a login is gone', withConfigs([], [{ machineId: 'm1', mode: 'off' }], [LOST])],
+    ['repair only watches', withConfigs([ep({ failureClass: 'captcha' })], [{ machineId: 'm1', mode: 'observe' }])],
+    ['repair asks first and waits for the approval', withConfigs([ep({ state: 'suggested', failureClass: null })], [{ machineId: 'm1', mode: 'approval' }])],
+    ['the setting was not reported', withConfigs([ep()], undefined)],
+    ['only another machine repairs by itself', withConfigs([ep()], [{ machineId: 'm2', mode: 'unattended' }])],
+  ];
+  for (const [name, over] of cases) {
+    it(`${name}: the sign-in stays in the list on both schemas, with its link`, async () => {
+      const off = accountRows((await compose(over, null).serve()).items);
+      expect(off).toHaveLength(1);
+      expect(accountRows((await compose(over, 'v1', AGREES, true).serve()).items)).toEqual(off);
+      const v2 = accountRows((await compose(over, 'v2', AGREES, true).serve()).items);
+      expect(v2).toHaveLength(1);
+      expect(v2[0]).toMatchObject({ title: off[0].title, legacy: true, action: { kind: 'href', href: '#/capacity/accounts?s=needs' } });
+    });
+  }
+
+  it('a repair the machine is already driving is still not shown', async () => {
+    const over = withConfigs([ep({ state: 'browser-driving', failureClass: null })], [{ machineId: 'm1', mode: 'approval' }]);
+    for (const contract of ['v1', 'v2'] as const) expect(accountRows((await compose(over, contract, AGREES, true).serve()).items)).toEqual([]);
+  });
+});
+
+describe('owner view: a sign-in on a machine that repairs by itself is agent work (main #3887), through the real composer', () => {
   for (const [name, over, n] of SCENARIOS) {
     it(`${name}: the gate-off list shows it with its link; the owner view hides it on both schemas`, async () => {
       const off = accountRows((await compose(over, null).serve()).items);

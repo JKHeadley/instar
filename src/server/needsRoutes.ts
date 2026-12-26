@@ -415,7 +415,7 @@ type ComposeMode = 'legacy' | 'filtered' | 'strict';
 const STRICT_SOURCE_LABELS: Record<string, string> = { 'action-approvals': 'actions waiting for your approval' };
 /** Sources whose own row flag `ownerAction: false` already proves agent work (the composer floor, before any provider). */
 // accounts: a pool repair episode describes operations, not an authenticated request to this owner (#3887); the console
-// marks every sign-in row `ownerAction: false` and agents repair it.
+// marks a sign-in row `ownerAction: false` only for a machine that repairs sign-ins by itself.
 const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'health', 'accounts']);
 /** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
 // A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).

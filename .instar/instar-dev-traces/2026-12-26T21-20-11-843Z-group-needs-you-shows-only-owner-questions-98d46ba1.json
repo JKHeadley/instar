@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-needs-you-shows-only-owner-questions",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T21:20:11.843Z",
+  "artifactPath": "upgrades/side-effects/group-needs-you-shows-only-owner-questions.md",
+  "artifactSha256": "1f170baf2c953b9d86d978d1a0a6dd02c3a24adce676d943509f42c044bc6a7f",
+  "coveredFiles": [
+    "dashboard/console/needs-model.js",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/server/needsRoutes.ts",
+    "src/server/ownerNeedsSources.ts",
+    "src/server/routes.ts",
+    "tests/e2e/app-approval-disclosure-alive.test.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/helpers/trustAppServer.ts",
+    "tests/unit/needs-adapter-c.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts",
+    "tests/unit/needs-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One default and one condition for a row; no route, stored format or permission changes, and one setting turns it off.",
+  "eli16Path": "upgrades/side-effects/needs-you-shows-only-owner-questions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-needs-you-shows-only-owner-questions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a5c2cd34a2bbd094d8a01f6daa0cfbf830643e2d73bb5c1b9674fcf3959cb768",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T21:20:12.686Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

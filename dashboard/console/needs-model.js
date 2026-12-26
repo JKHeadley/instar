@@ -199,12 +199,16 @@ export const NEED_SOURCES = [
       // Whether this machine's blockers were read: unread blockers leave "no other reason to sign in" unknown (null).
       const rd = relogin.ok && relogin.data && typeof relogin.data === 'object' ? relogin.data : null;
       const unknownBlockers = rd && rd.pool && Array.isArray(rd.pool.blockersUnknown) ? new Set(rd.pool.blockersUnknown) : null;
+      // Machines that repair sign-ins by themselves, as their own setting says. Repair off, watching only or asking first, and
+      // a setting that was not read, all leave the sign-in to the person, so the row is not marked as agent work.
+      const configs = rd && rd.pool && Array.isArray(rd.pool.configs) ? rd.pool.configs : [];
+      const repairsItself = new Set(configs.filter((c) => c && c.mode === 'unattended').map((c) => c.machineId));
       const blockersRead = (machineId) => Boolean(rd && Array.isArray(rd.blockers) && (rd.scope !== 'pool' || (unknownBlockers && !unknownBlockers.has(machineId))));
       return page.needs.map((n) => ({ ...row(`account:${n.key}`, n.title, n.sub, '#/capacity/accounts?s=needs', [String(n.label || '').split(' · ').pop()].filter(Boolean)),
         relogin: { episodeId: n.episodeId ?? null, accountId: n.accountId, machineId: n.machineId, action: n.action, independent: n.independentSignIn === true ? true : n.independentSignIn === false && blockersRead(n.machineId) ? false : null,
           account: n.accountName ?? null, machine: n.machine ?? null },
-        // A pool repair episode describes operations, not an authenticated request to this owner (#3887).
-        ownerAction: false }));
+        // Where the machine repairs by itself, the row describes operations, not a request to this owner (#3887).
+        ...(repairsItself.has(n.machineId) ? { ownerAction: false } : {}) }));
     } },
   { id: 'agents', page: 'people/agents', reads: { pairing: '/threadline/pairing', invites: '/threadline/pairing/invites' },
     rows: ({ pairing, invites }, now) => waitingCards(pairingModel(pairing, invites, undefined, now), now)

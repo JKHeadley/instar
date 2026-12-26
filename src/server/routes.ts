@@ -3747,10 +3747,10 @@ export function createRoutes(ctx: RouteContext): Router {
       return { status: r.status, body: await r.json().catch(() => null) }; // @silent-fallback-ok — an unreadable body is a failed source, shown as "could not check"
     } catch { return { status: 0, body: null }; } // @silent-fallback-ok — no answer is a failed source, shown as "could not check"
   };
-  // The gated provider, built whatever the flag says: the live list uses it only when the flag is on; the read-only
+  // The gated provider, built whatever the flag says: the live list uses it unless `needsYou.ownerAdmission.enabled` is false; the read-only
   // replay (needs-you-owner-source-adapters §9) always does, with no request.
   const gatedNeedsProvider = ctx.ownerNeedsCandidate ?? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null);
-  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true ? gatedNeedsProvider : undefined);
+  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled !== false ? gatedNeedsProvider : undefined);
   // The canary (rule 43): a synthetic need through the real read every hour; two misses in a row raise one notice.
   // It runs whether the owner-admission gate is on or off; with the gate on it checks both list formats.
   const needsCanary = new NeedsCanary({
