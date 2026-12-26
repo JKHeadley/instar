@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -7,6 +7,8 @@ import { GitSyncManager, type GitSyncConfig } from '../../src/core/GitSync.js';
 import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 /**
  * Regression test for the commit-signing bug (verified live on a real
@@ -37,7 +39,7 @@ function sshKeygen(args: string[]): void {
 
 function mkDeps() {
   return {
-    identityManager: { loadRegistry: () => ({ machines: {} }), registryPath: '/tmp/r.json' } as any,
+    identityManager: { loadRegistry: () => ({ machines: {} }), loadIdentity: () => ({ signingPublicKey: 'made-up-public-key' }), registryPath: '/tmp/r.json' } as any,
     securityLog: { append: () => {}, query: () => [], getPath: () => '/tmp/s.jsonl' } as any,
   };
 }
@@ -47,15 +49,18 @@ describe('GitSync.configureCommitSigning — commits never break (signing regres
   let work: string;
 
   beforeEach(() => {
+    DegradationReporter.resetForTesting();
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'gitsign-'));
     work = path.join(root, 'work');
     fs.mkdirSync(path.join(work, '.instar', 'machine'), { recursive: true });
     git(root, ['init', '-b', 'main', work]);
     git(work, ['config', 'user.email', 'test@instar.local']);
     git(work, ['config', 'user.name', 'test']);
+    DegradationReporter.getInstance().configure({ stateDir: path.join(work, '.instar'), agentName: 'test', instarVersion: 'test' });
   });
 
   afterEach(() => {
+    DegradationReporter.resetForTesting();
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/git-sync-commit-signing.test.ts:afterEach' });
   });
 
@@ -161,5 +166,130 @@ describe('GitSync.configureCommitSigning — commits never break (signing regres
   it('missing signing key throws (operator must pair first)', () => {
     const mgr = manager();
     expect(() => mgr.configureCommitSigning()).toThrow(/signing key not found/i);
+  });
+
+  describe('a problem is told truthfully, once', () => {
+    const originalPath = process.env.PATH;
+    const FORMAT = /does not accept the format of the machine key; sync commits will be unsigned/;
+    const FAILED = /signing check failed; sync commits will be unsigned/;
+    let bin: string;
+
+    /** What the installed ssh-keygen answers. Which real one accepts which format differs per machine. */
+    const keygen = (answer: 'format' | 'denied' | 'works') => writeStandInScript(path.join(bin, 'ssh-keygen'), answer === 'works'
+      ? "#!/bin/sh\necho 'ssh-ed25519 AAAA'\n"
+      : `#!/bin/sh\necho 'Load key "/private/place/key": ${answer === 'format' ? 'invalid format' : 'Permission denied'}' >&2\nexit 255\n`);
+    const sshVersion = (version: string) => writeStandInScript(path.join(bin, 'ssh'), `#!/bin/sh\necho '${version}' >&2\n`);
+    const filed = (): Array<{ feature: string; reason: string }> => {
+      try { return JSON.parse(fs.readFileSync(path.join(work, '.instar', 'degradations.json'), 'utf8')); } catch { return []; }
+    };
+    const submitted: string[] = [], alerts: string[] = [];
+    /** One start of the server: a fresh reporter, the check, then the services that file and tell. */
+    const start = async () => {
+      DegradationReporter.resetForTesting();
+      DegradationReporter.getInstance().configure({ stateDir: path.join(work, '.instar'), agentName: 'test', instarVersion: 'test' });
+      const problem = manager().configureCommitSigning();
+      DegradationReporter.getInstance().connectDownstream({
+        feedbackSubmitter: async (item: { title: string }) => { submitted.push(item.title); },
+        telegramSender: async (_topic: number, text: string) => { alerts.push(text); },
+        alertTopicId: 1,
+        notifyUser: true,
+      } as never);
+      await vi.waitFor(() => expect(DegradationReporter.getInstance().getUnreportedEvents()).toEqual([]));
+      await vi.waitFor(() => expect(DegradationReporter.getInstance().getEvents().every((e) => e.alerted)).toBe(true));
+      return problem;
+    };
+
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      submitted.length = alerts.length = 0;
+      bin = path.join(root, 'bin');
+      fs.mkdirSync(bin);
+      process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+      sshVersion('OpenSSH_1');
+      fs.writeFileSync(path.join(work, '.instar', 'machine', 'signing-key.pem'), generateSigningKeyPair().privateKey, { mode: 0o600 });
+    });
+
+    afterEach(() => {
+      process.env.PATH = originalPath;
+      vi.restoreAllMocks();
+    });
+
+    it('names the format only when ssh-keygen itself does, without its raw words or paths', async () => {
+      keygen('format');
+      expect(await start()).toMatch(FORMAT);
+      expect(filed()).toHaveLength(1);
+      expect(filed()[0].reason).toMatch(FORMAT);
+      expect(JSON.stringify(filed())).not.toContain('/private/place');
+    });
+
+    it('says only that the check failed for another refusal, a missing tool and a refused write', async () => {
+      keygen('denied');
+      expect(await start()).toMatch(FAILED);
+
+      const only = path.join(root, 'only-git');
+      fs.mkdirSync(only);
+      writeStandInScript(path.join(only, 'git'), `#!/bin/sh\nPATH='${originalPath}' exec git "$@"\n`);
+      process.env.PATH = only;
+      expect(await start()).toMatch(FAILED);
+
+      process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+      keygen('works');
+      fs.symlinkSync(path.join(root, 'no-such-folder', 'key.pub'), path.join(work, '.instar', 'machine', 'signing-key.pem.pub'));
+      expect(await start()).toMatch(FAILED);
+      expect(git(work, ['config', '--get', 'commit.gpgsign'])).toBe('false');
+    });
+
+    it('files an unchanged problem once over several starts and keeps it visible', async () => {
+      keygen('format');
+      await start();
+      expect(await start()).toMatch(FORMAT);
+      expect(await start()).toMatch(FORMAT);
+      expect(filed()).toHaveLength(1);
+      expect(submitted).toHaveLength(1);
+      expect(alerts).toHaveLength(1);
+      const reporter = DegradationReporter.getInstance();
+      expect(reporter.getRecentEvents().map((e) => e.feature)).toEqual(['GitSync.commitSigning']);
+      expect(reporter.getUnreportedEvents()).toEqual([]);
+    });
+
+    it('tells it again for another tool version and for another reason', async () => {
+      keygen('format');
+      await start();
+      sshVersion('OpenSSH_2');
+      await start();
+      expect(filed()).toHaveLength(2);
+      keygen('denied');
+      await start();
+      expect(filed()).toHaveLength(3);
+    });
+
+    it('closes when signing works and tells a later problem as new', async () => {
+      keygen('format');
+      await start();
+      keygen('works');
+      expect(manager().configureCommitSigning()).toBeNull();
+      expect(DegradationReporter.getInstance().getRecentEvents()).toEqual([]);
+      expect(git(work, ['config', '--get', 'commit.gpgsign'])).toBe('true');
+      keygen('format');
+      await start();
+      expect(filed()).toHaveLength(2);
+    });
+
+    it('a real init prints what the check found', async () => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')); });
+      const { initProject } = await import('../../src/commands/init.js');
+      const cwd = process.cwd();
+      keygen('format');
+      process.chdir(root);
+      try { await initProject({ name: 'signing-init', skipPrereqs: true, interactive: false } as never); } finally { process.chdir(cwd); }
+      expect(lines.filter((l) => FORMAT.test(l))).toHaveLength(1);
+      expect(lines.join('\n')).not.toContain('Configured git commit signing');
+    }, 60_000);
+
+    it('the server start prints the same answer', () => {
+      const source = fs.readFileSync(new URL('../../src/commands/server.ts', import.meta.url), 'utf8');
+      expect(source).toMatch(/const problem = gitSync\.configureCommitSigning\(\);\s*console\.log\(problem \?/);
+    });
   });
 });

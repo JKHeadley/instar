@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-the-start-and-the-machine-page-tell-the-whole-truth",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T22:51:25.401Z",
+  "artifactPath": "upgrades/side-effects/group-the-start-and-the-machine-page-tell-the-whole-truth.md",
+  "artifactSha256": "2c182ccf4835260bceb58be143e5cb6a206363ff071fab07339f037b579f253b",
+  "coveredFiles": [
+    "dashboard/console/machines.js",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/GitSync.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "tests/unit/console-machine-parts.test.ts",
+    "tests/unit/git-sync-commit-signing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/the-start-and-the-machine-page-tell-the-whole-truth.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-start-and-the-machine-page-tell-the-whole-truth.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b9a64763cca9ae051e92087e46e2336a87d41b88d5cce1f50e9ceb7cbc0f43d",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-25T22:51:25.912Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

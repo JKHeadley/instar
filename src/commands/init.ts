@@ -651,8 +651,8 @@ node_modules/
         machineId: machineIdentity.machineId,
       });
       if (!gitSync.isSigningConfigured()) {
-        gitSync.configureCommitSigning();
-        console.log(`  ${pc.green('✓')} Configured git commit signing`);
+        const problem = gitSync.configureCommitSigning();
+        console.log(problem ? `  ${pc.yellow('!')} ${problem}` : `  ${pc.green('✓')} Configured git commit signing`);
       }
     } catch {
       // Non-fatal — signing can be configured later

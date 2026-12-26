@@ -11,7 +11,7 @@
  * Part of Phase 3 (state sync via git).
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineIdentityManager } from './MachineIdentity.js';
@@ -154,8 +154,9 @@ export class GitSyncManager {
   /**
    * Configure git commit signing with this machine's Ed25519 key.
    * Requires git >= 2.34 for SSH signing support.
+   * Returns null when signing works, else the sentence that says why it does not.
    */
-  configureCommitSigning(): void {
+  configureCommitSigning(): string | null {
     const machineDir = path.join(this.stateDir, 'machine');
     const canonicalKeyPath = path.join(machineDir, 'signing-key.pem');
     const legacyKeyPath = path.join(machineDir, 'signing-private.pem');
@@ -175,7 +176,7 @@ export class GitSyncManager {
     // fail, which stops cross-machine sync entirely.
     const pubPath = `${keyPath}.pub`;
     const probePath = path.join(machineDir, '.sign-probe');
-    let signingWorks = false;
+    let problem: string | null = 'The commit signing check failed; sync commits will be unsigned.';
     try {
       if (!fs.existsSync(pubPath)) {
         const publicKey = withSyncOp(() => execFileSync('ssh-keygen', ['-y', '-f', keyPath], {
@@ -189,11 +190,14 @@ export class GitSyncManager {
       withSyncOp(() => execFileSync('ssh-keygen', ['-Y', 'sign', '-n', 'git', '-f', keyPath, probePath], {
         stdio: ['pipe', 'pipe', 'pipe'],
       }));
-      signingWorks = true;
-    } catch {
+      problem = null;
+    } catch (error) {
       // @silent-fallback-ok — the explicit unsigned configuration below keeps
       // commits working and reports the degraded signing state.
-      signingWorks = false;
+      // Only ssh-keygen's own answer names the format; a missing tool or a refused write does not.
+      if (/invalid format/i.test(String((error as { stderr?: unknown })?.stderr ?? ''))) {
+        problem = 'The installed ssh-keygen does not accept the format of the machine key; sync commits will be unsigned.';
+      }
     } finally {
       SafeFsExecutor.safeRmSync(probePath, {
         force: true,
@@ -205,23 +209,53 @@ export class GitSyncManager {
       });
     }
 
-    if (signingWorks) {
+    if (!problem) {
       this.gitConfig('user.signingkey', keyPath);
       this.gitConfig('gpg.format', 'ssh');
       this.gitConfig('commit.gpgsign', 'true');
-      return;
+      DegradationReporter.getInstance().resolveFeature('GitSync.commitSigning');
+      SafeFsExecutor.safeRmSync(this.signingNoticePath(), { force: true, operation: 'src/core/GitSync.ts:configureCommitSigning' });
+      return null;
     }
 
     // A stale true value is as dangerous as setting one here, so turn signing
     // off explicitly when the live probe fails.
     this.gitConfig('commit.gpgsign', 'false');
-    DegradationReporter.getInstance().report({
+    this.noteSigningProblem(problem);
+    return problem;
+  }
+
+  /** Beside the machine key: never committed, so machines do not overwrite each other's note. */
+  private signingNoticePath(): string {
+    return path.join(this.stateDir, 'machine', 'commit-signing-notice.json');
+  }
+
+  /**
+   * Tell a signing problem once. The probe runs at every start, so an unchanged case (same public
+   * identity, tool version and reason) stays visible in health but is not filed as a new event.
+   */
+  private noteSigningProblem(problem: string): void {
+    const reporter = DegradationReporter.getInstance();
+    const event = {
       feature: 'GitSync.commitSigning',
       primary: 'Sign mesh commits with the machine SSH key',
       fallback: 'Commit unsigned while signature verification remains disabled',
-      reason: 'Why: ssh-keygen could not sign with the machine key',
+      reason: `Why: ${problem}`,
       impact: 'Mesh commits are unsigned until signing is repaired; cross-machine sync remains operational',
-    });
+    };
+    let identity = 'unknown';
+    try { identity = this.identityManager.loadIdentity().signingPublicKey; } catch { /* @silent-fallback-ok — an unreadable identity is a case of its own */ }
+    // ssh prints its version on stderr; ssh-keygen comes from the same package and has no version option.
+    const tool = withSyncOp(() => spawnSync('ssh', ['-V'], { encoding: 'utf-8', timeout: 5_000 })).stderr?.trim() || 'unknown';
+    const current = JSON.stringify({ identity, tool, problem });
+    let told = '';
+    try { told = fs.readFileSync(this.signingNoticePath(), 'utf-8'); } catch { /* @silent-fallback-ok — nothing told yet, or unreadable: tell it */ }
+    if (told === current) {
+      reporter.noteInMemory(event, true);
+      return;
+    }
+    reporter.report(event);
+    try { fs.writeFileSync(this.signingNoticePath(), current, { mode: 0o600 }); } catch { /* @silent-fallback-ok — not remembered, so the next start tells it again */ }
   }
 
   /**

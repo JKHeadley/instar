@@ -599,10 +599,11 @@ export class DegradationReporter {
    * its degradations.json write, could stall the whole server. The event is
    * served by GET /health/degradations and the dashboard like any other, and
    * the daily digest raises it as unreported; it is not kept across a restart.
+   * `alreadyTold`: an earlier start filed the same case, so connecting downstream does not file it again.
    */
-  noteInMemory(event: Omit<DegradationEvent, 'timestamp' | 'reported' | 'alerted'>): void {
+  noteInMemory(event: Omit<DegradationEvent, 'timestamp' | 'reported' | 'alerted'>, alreadyTold = false): void {
     if (this.isIgnored(event.feature)) return;
-    this.events.push({ ...event, timestamp: new Date().toISOString(), reported: false, alerted: false });
+    this.events.push({ ...event, timestamp: new Date().toISOString(), reported: alreadyTold, alerted: alreadyTold });
     if (this.events.length > DegradationReporter.MAX_EVENTS) {
       this.events.splice(0, this.events.length - DegradationReporter.MAX_EVENTS);
     }
