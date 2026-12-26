@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-26T05:32:30.113Z",
+  "slug": "group-quiet-work-and-open-message",
+  "headCommit": "fc71b2ffc56e1127ddb99de5114bbcd30d6b06af",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 184,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/LiveTailBuffer.ts",
+      "src/core/leaderTail.ts",
+      "src/messaging/MessageProcessingLedger.ts",
+      "src/monitoring/localTopicSessions.ts"
+    ],
+    "addedLines": 173,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "816d26b6cf32d971ca006309985538daa46dcac50269ace5b15cefd5b5b22a90",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/leaderTail.test.ts",
+      "howCaught": "a message that is taken over a second time on the same machine, or gets more than its one delivery, makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added. A message is taken over at most once on a machine.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T05-32-05-066Z-group-quiet-work-and-open-message-b2123269.json",
+      "hash": "7f4aae611f4bdbb254e94e3465ec7e7c9836d739",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-work-and-open-message.md",
+      "hash": "ba91cd71bc5100b3d43713cbdb98db0c6f8320ac",
+      "stagedHash": "ba91cd71bc5100b3d43713cbdb98db0c6f8320ac"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 53
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 137
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 19,
+        "deleted": 8,
+        "baseBlob": "5b6425549da949686563496503a2687a8a7d49ef",
+        "stagedBlob": "596baf6f58d508f51b1136c1db94c085415aeee6"
+      },
+      {
+        "path": "src/core/LiveTailBuffer.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "b9214c483727354b9a92150f62185559d3a59079",
+        "stagedBlob": "ac83263edd2d823aa1c6e3b2c60f4f03e103aa0b"
+      },
+      {
+        "path": "src/core/leaderTail.ts",
+        "added": 104,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e624d50639faad9446d37956282acda46f42bce5"
+      },
+      {
+        "path": "src/messaging/MessageProcessingLedger.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "277920b525acc88ad8eb5e9de3953762382a3aad",
+        "stagedBlob": "31b84ff1e94f7211628b5dcedf5d6af8b0643850"
+      },
+      {
+        "path": "src/monitoring/localTopicSessions.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "3a3f04b2a588ede5d5527c5599ef8ca69fd4dba5",
+        "stagedBlob": "ffd60da20eb9cbb938f6705f056dfeeee165e928"
+      }
+    ]
+  }
+}

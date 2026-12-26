@@ -194,6 +194,24 @@ export class MessageProcessingLedger {
     return this.beginProcessing(dedupeKey, epoch);
   }
 
+  /**
+   * A new leader takes over what a person wrote to the old one without an answer (leaderTail.ts). The row is as old as the newest message,
+   * so the next recovery pass looks at it, and has ONE run left. Its key is the one of the newest message itself (dedupeKeyFor): when
+   * Telegram hands that message out again, both share one row. Returns false when this machine already knows the message.
+   */
+  adoptUnanswered({ messageId, topic, input, newestText, receivedAt, sender }: {
+    messageId: number; topic: string; input: string; newestText: string; receivedAt: string; sender: SenderEnvelope | null;
+  }, runsLeftOf = 3): boolean {
+    const since = new Date(Date.parse(receivedAt) - 60_000).toISOString();
+    if (this.db.prepare('SELECT 1 FROM message_ledger WHERE topic = ? AND input_snapshot = ? AND received_at >= ?').get(topic, newestText, since)) return false;
+    return this.db
+      .prepare(
+        `INSERT OR IGNORE INTO message_ledger (dedupe_key, platform, topic, state, received_at, processing_started_at, input_snapshot, sender_envelope, attempts)
+         VALUES (?, 'telegram', ?, 'processing', ?, ?, ?, ?, ?)`,
+      )
+      .run(`telegram:${topic}:${messageId}`, topic, receivedAt, receivedAt, input, sender ? JSON.stringify(sender) : null, runsLeftOf - 1).changes === 1;
+  }
+
   /** Has this event already been acted on (reply committed, cursor advanced,
    *  terminally abandoned, or terminally REJECTED)? An 'abandoned' or 'rejected'
    *  entry is terminal — a provider redelivery of the SAME event is dropped (we
