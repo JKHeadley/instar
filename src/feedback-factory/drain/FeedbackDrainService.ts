@@ -39,6 +39,8 @@ export const FEEDBACK_DRAIN_SERVICE_STAGE = {
  * sorter for four days under the earlier three-strike rule.
  */
 export const READINESS_STALL_NOTICE_TICKS = 6;
+/** A refused serving account puts the due groups back for this long. */
+const ACCOUNT_REFUSED_RETRY_MS = 15 * 60 * 1000;
 /**
  * Least time left for a readiness call after the first. Live 2026-10-01 a call cost ~9 s of
  * start-up plus ~2.4 s per candidate, which the pace estimate (no start-up term) only covers
@@ -368,6 +370,9 @@ export class FeedbackDrainService {
         out.reason = 'readiness-authority-unavailable';
         // A pause that predates this process (or whose first alarm failed) is still told once.
         if (authority && !authority.revoked) await this.alarmIfPaused(authority);
+      } else if (this.lastReadinessAccount?.state === 'refused' && now - this.lastReadinessAccount.at < ACCOUNT_REFUSED_RETRY_MS) {
+        // Nothing is due only because the refusal put the groups back: not a healthy empty run.
+        out.reason = 'readiness-account-refused';
       }
 
       stopIfCancelled();
@@ -519,7 +524,7 @@ export class FeedbackDrainService {
       const admission = await this.admitReadinessAccount(authority, served, deadline);
       if (admission.kind === 'refused') {
         for (const row of pending) if (this.opts.store.getReadiness(row.clusterId)?.state === 'collecting') {
-          this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'readiness-account-refused', nextReviewAt: now + 15 * 60 * 1000 });
+          this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'readiness-account-refused', nextReviewAt: now + ACCOUNT_REFUSED_RETRY_MS });
         }
         this.opts.store.recordReadinessDiagnosis(out.runId, 'call-failed', {
           check: 'readiness-account-refused', message: admission.cause ? `${admission.reason} (${admission.cause}, ${admission.attempts ?? 1} attempt(s))` : admission.reason,

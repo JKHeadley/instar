@@ -6,16 +6,24 @@ import { topicNameMap } from './topic-names.js';
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`,
     'Content-Type': 'application/json', ...(operatorSession() ? { 'X-Instar-Operator-Session': operatorSession() } : {}) } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Notifications are unavailable. Try again.');
+  let data = null, readable = true;
+  try { data = await response.json(); } catch { readable = false; }
+  if (!response.ok) throw Object.assign(new Error(data?.error || 'Notifications are unavailable. Try again.'), { status: response.status });
+  if (!readable) throw new Error('The answer could not be read.');
   return data;
 }
-export function notificationsGlanceSpec(feed, activate = {}) {
-  return { headline: feed.unavailable?.length ? 'Some machines did not answer. Open notices to review what is available.'
+/** One of the page's two reads by itself: its data when the list is really there, else null and the reason. */
+const readList = (promise, list) => promise.then(
+  (data) => (Array.isArray(data?.[list]) ? { data } : { data: null, error: new Error('The answer had no list.') }),
+  (error) => ({ data: null, error }));
+const notRead = (what, error) => note(`Couldn’t read ${what}. ${error.message}${/[.!?]$/.test(error.message) ? '' : '.'}`);
+/** `feed` is null when the notices were not read, `choices` false when the choices were not: neither gets a tile. */
+export function notificationsGlanceSpec(feed, activate = {}, choices = true) {
+  return { headline: !feed ? 'The notices could not be read.' : feed.unavailable?.length ? 'Some machines did not answer. Open notices to review what is available.'
     : feed.unread > 0 ? 'Quiet reports are waiting for you to review.' : 'No unread reports from the machines that answered.',
     tiles: [
-      { key: 'notices', label: 'Unread notices', value: String(feed.unread), onActivate: activate.notices },
-      { key: 'preferences', label: 'Push choices', value: 'Review', onActivate: activate.preferences },
+      ...(feed ? [{ key: 'notices', label: 'Unread notices', value: String(feed.unread), onActivate: activate.notices }] : []),
+      ...(choices ? [{ key: 'preferences', label: 'Push choices', value: 'Review', onActivate: activate.preferences }] : []),
     ] };
 }
 /** Bound the first read without losing a notice's full, already-humanized text. */
@@ -43,10 +51,17 @@ export async function renderNotifications(main, ctx, view) {
   try {
     const query = new URLSearchParams({ scope: 'pool', unread: String(notificationView.unread) });
     if (notificationView.cursors) query.set('cursors', JSON.stringify(notificationView.cursors));
-    const [status, feed, topics, pool] = await Promise.all([request('/notifications/selectivity?scope=pool'), request('/notifications/quiet?' + query),
+    const [choicesRead, noticesRead, topics, pool] = await Promise.all([readList(request('/notifications/selectivity?scope=pool'), 'categories'), readList(request('/notifications/quiet?' + query), 'items'),
       // Names for the conversations and machines a notice mentions; a failed read only means the plain fallback words.
       request('/telegram/topics?scope=pool').then((data) => ({ ok: true, data }), () => null),
       request('/pool').then((data) => data, () => null)]);
+    const failed = [choicesRead, noticesRead].filter((read) => !read.data).map((read) => read.error);
+    // Signed out, or nothing arrived for one reason (switched off): that sentence alone.
+    const alone = failed.find((error) => error.status === 401 || error.status === 403)
+      || (failed.length === 2 && failed[0].message === failed[1].message ? failed[0] : null);
+    if (alone) throw alone;
+    // What arrived is shown even when the other half did not.
+    const status = choicesRead.data, feed = noticesRead.data;
     const topicNames = topicNameMap(topics);
     const machineNames = Object.fromEntries((Array.isArray(pool?.machines) ? pool.machines : [])
       .filter((m) => m && typeof m.machineId === 'string' && typeof m.nickname === 'string').map((m) => [m.machineId, m.nickname]));
@@ -60,16 +75,17 @@ export async function renderNotifications(main, ctx, view) {
     const filter = el('input', { type: 'checkbox', 'aria-label': 'Only unread notices' }); filter.checked = notificationView.unread;
     filter.addEventListener('change', () => renderNotifications(main, ctx, { unread: filter.checked, cursors: undefined }));
     root.append(el('label', { style: 'display:flex;align-items:center;gap:12px;min-height:48px' }, filter, 'Only unread notices'));
-    const notices = el('section', {}, el('h2', { text: `${feed.unread} unread notices` }));
+    const notices = el('section', {}, el('h2', { text: feed ? `${feed.unread} unread notices` : 'Notices' }));
     const glance = el('section', { class: 'glance-root' });
     root.append(glance, notices);
-    if (feed.unavailable?.length) notices.append(note('Some machines did not answer. Their notices are unknown until they return.'));
-    if (!feed.items.length) notices.append(note(notificationView.unread ? 'No unread notices from the machines that answered.' : 'No notices on this page.'));
+    if (!feed) notices.append(notRead('the notices', noticesRead.error));
+    if (feed?.unavailable?.length) notices.append(note('Some machines did not answer. Their notices are unknown until they return.'));
+    if (feed && !feed.items.length) notices.append(note(notificationView.unread ? 'No unread notices from the machines that answered.' : 'No notices on this page.'));
     const noticeCards = el('div', { class: 'detail-card-grid' });
     notices.append(noticeCards);
-    for (const item of feed.items) {
+    for (const item of feed?.items || []) {
       const row = el('article', { class: 'need-card' },
-        el('strong', { text: status.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
+        el('strong', { text: status?.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
         // Names, not ids: humanize once, then retain the same safe text in the disclosure.
         noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: `${item.count} occurrence${item.count === 1 ? '' : 's'} · ${new Date(item.updatedAt).toLocaleString()}` }));
       row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
@@ -78,15 +94,17 @@ export async function renderNotifications(main, ctx, view) {
       } }));
       noticeCards.append(row);
     }
-    if (feed.hasMore) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older notices', onclick: () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: feed.nextCursors }) }));
+    if (feed?.hasMore) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older notices', onclick: () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: feed.nextCursors }) }));
     if (notificationView.cursors) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Newest notices', onclick: refresh }));
-    if (status.preferences?.pending) notices.append(note(`Your preference is saved here. ${status.preferences.pending} update(s) are waiting for other machines.`));
+    if (status?.preferences?.pending) notices.append(note(`Your preference is saved here. ${status.preferences.pending} update(s) are waiting for other machines.`));
     const preferences = el('section', {}, el('h2', { text: 'Choose what reaches you' }), note('Replies and critical recovery notices remain automatic.'));
+    if (!status) preferences.append(notRead('your choices', choicesRead.error));
     root.append(preferences);
     renderGlance(document, glance, notificationsGlanceSpec(feed, {
       notices: () => arrivalScroll(notices, { key: `notifications-click:${++notificationClick}` }),
       preferences: () => arrivalScroll(preferences, { key: `notifications-click:${++notificationClick}` }),
-    }));
+    }, Boolean(status)));
+    if (!status) return; // no switches, and nothing said about the delivery mode: both come with the choices
     const choices = [
       ...status.categories.filter(category => category.configurable !== false).map(category => ({ label: category.description, push: category.push,
         route: `/notifications/categories/${encodeURIComponent(category.id)}/push`, done: on => `Routine ${category.description.toLowerCase()} ${on ? 'will be pushed to you' : 'will stay in the feed'}.` })),

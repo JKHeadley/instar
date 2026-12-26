@@ -74,7 +74,7 @@ function setup(admit: (call: number) => ReadinessAdmission, opts: { verified?: b
   const db = (store as unknown as { db: import('better-sqlite3').Database }).db;
   const usage = () => db.prepare(`SELECT committed_usd usd, decisions FROM authority_daily_usage`).get() as { usd: number; decisions: number } | undefined;
   const reasons = () => db.prepare(`SELECT reason_code FROM readiness ORDER BY cluster_id`).all() as Array<{ reason_code: string | null }>;
-  return { service, store, evaluateOptions, usage, reasons, admitCalls: () => admits };
+  return { service, store, evaluateOptions, usage, reasons, admitCalls: () => admits, advance: (ms: number) => { now += ms; } };
 }
 
 describe('readiness runs on the admitted account', () => {
@@ -109,6 +109,18 @@ describe('readiness runs on the admitted account', () => {
     expect(h.store.authorityPosture(authority.authorityId, authority.generation).mode).toBe('active');
     expect(h.store.readinessProgress(authority.authorityId, authority.generation).consecutiveFailedTicks).toBe(1);
     expect(h.service.stats().readinessAccount.last).toMatchObject({ state: 'refused', reason: 'pinned-account-saturated', pinned: true });
+  });
+
+  it('a retry that finds nothing due only because of the refusal is not a healthy empty run', async () => {
+    const h = setup((call) => call === 1 ? { kind: 'refused', reason: 'all-accounts-saturated', pinned: false } : { kind: 'account', account: GMAIL, pinned: false });
+    expect((await h.service.tick()).result).toBe('degraded');
+    h.advance(80_000);
+    expect(await h.service.tick()).toMatchObject({ result: 'degraded', reason: 'readiness-account-refused', reviewed: 0 });
+    expect(h.admitCalls()).toBe(1);
+    h.advance(15 * 60_000);
+    expect(await h.service.tick()).toMatchObject({ result: 'succeeded', reviewed: 4 });
+    h.advance(80_000);
+    expect((await h.service.tick()).result).toBe('no-op');
   });
 
   it('a shared admission calls the provider without an override, as before', async () => {

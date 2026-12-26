@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-pages-show-what-arrived-and-the-feedback-review-goes-on",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:10:30.064Z",
+  "artifactPath": "upgrades/side-effects/group-pages-show-what-arrived-and-the-feedback-review-goes-on.md",
+  "artifactSha256": "b2c23bdb10b923a954cc1306fd9a776a08f8d90dee47e104f564a6dd6bfbadb8",
+  "coveredFiles": [
+    "dashboard/console/documents.js",
+    "dashboard/console/notifications.js",
+    "dashboard/console/sessions.js",
+    "src/data/awareness/feedback-readiness-account.md",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/feedback-factory/drain/FeedbackDrainStore.ts",
+    "src/feedback-factory/drain/readinessAccountAdmission.ts",
+    "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "src/monitoring/QueuePaceTuner.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/integration/feedback-triage-routes.test.ts",
+    "tests/unit/console-documents.test.ts",
+    "tests/unit/console-notifications-partial.test.ts",
+    "tests/unit/console-session-attachment-race.test.ts",
+    "tests/unit/feedback-factory/drain-readiness-account.test.ts",
+    "tests/unit/feedback-factory/readiness-account-admission.test.ts",
+    "tests/unit/feedback-factory/triage-account-selector.test.ts",
+    "tests/unit/feedback-factory/triage-arbiter.test.ts",
+    "tests/unit/feedback-factory/triage-pace-rows.test.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/pages-show-what-arrived-and-the-feedback-review-goes-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pages-show-what-arrived-and-the-feedback-review-goes-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "400a0006be73a4605949dcd3ac5c52eb0df53a8c9d6b19a03a87b1cce6350e75",
+    "excludedPaths": [],
+    "withheldPathCount": 21,
+    "checkedAt": "2026-12-25T23:10:31.573Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

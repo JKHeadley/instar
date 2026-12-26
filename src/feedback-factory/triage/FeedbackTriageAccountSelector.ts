@@ -8,6 +8,9 @@ import type { SubscriptionAccount, SubscriptionPool } from '../../core/Subscript
 import type { CodexUsageSnapshot } from '../../providers/adapters/openai-codex/observability/codexRateLimitReader.js';
 import { readCodexSlotIdentity } from '../../providers/adapters/openai-codex/codexSlotIdentity.js';
 
+/** An account at or above this share of either usage window serves no feedback call (review or sorting). */
+export const QUOTA_PAUSE_PERCENT = 95;
+
 export interface VerifiedTriageAccount {
   accountId: string;
   configHome: string;
@@ -25,7 +28,7 @@ export type TriageAccountSelection =
 /**
  * One named account, verified the same way as a selection: it must be an active, local,
  * subscription-only codex-cli pool account whose credential identity holds across a fresh
- * live quota read below 75%. `missing` and `unverified` are distinct so an operator can tell
+ * live quota read below QUOTA_PAUSE_PERCENT. `missing` and `unverified` are distinct so an operator can tell
  * a wrong id from a signed-out or drifted login.
  */
 export type PinnedAccountSelection =
@@ -174,7 +177,7 @@ export class FeedbackTriageAccountSelector {
         if (!after || after.version !== before.version || after.loginAccountId !== before.loginAccountId) return null;
         const usedPercent = liveTriageUsedPercent(snapshot, this.now());
         if (usedPercent === null) return null;
-        if (usedPercent >= 75) { sawSaturated = true; return null; }
+        if (usedPercent >= QUOTA_PAUSE_PERCENT) { sawSaturated = true; return null; }
         return {
           accountId: account.id, configHome: path.resolve(account.configHome),
           credentialVersion: after.version, loginAccountId: after.loginAccountId,
@@ -242,7 +245,7 @@ export class FeedbackTriageAccountSelector {
       if (!RETRYABLE_CAUSES.has(cause)) break;
     }
     if (usedPercent === null) return { state: 'unreadable', cause, attempts };
-    if (usedPercent >= 75) return { state: 'saturated' };
+    if (usedPercent >= QUOTA_PAUSE_PERCENT) return { state: 'saturated' };
     // Every attempt re-checked that the identity still equals `before`, so `before` is the identity
     // the successful read ran under.
     const selected: VerifiedTriageAccount = { accountId: account.id, configHome: path.resolve(account.configHome),
@@ -265,7 +268,7 @@ export class FeedbackTriageAccountSelector {
     if (!after || after.version !== before.version || after.loginAccountId !== before.loginAccountId) return { state: 'unreadable' };
     const usedPercent = liveTriageUsedPercent(snapshot, this.now());
     if (usedPercent === null) return { state: 'unreadable' };
-    if (usedPercent >= 75) return { state: 'saturated' };
+    if (usedPercent >= QUOTA_PAUSE_PERCENT) return { state: 'saturated' };
     return { state: 'eligible', account: { accountId: account.id, configHome: path.resolve(account.configHome),
       credentialVersion: after.version, loginAccountId: after.loginAccountId, limitFamily: 'codex',
       usedPercent, acquiredAt: Date.parse(snapshot!.capturedAt!) } };

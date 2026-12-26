@@ -22,7 +22,7 @@ describe('triage → queue pace tick rows', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ source: 'triage', kind: 'tick', runId: result.runId, decided: result.decided, calls: result.calls, stopReason: result.reason ?? null });
     expect(rows[0].queueDepthAfter).toBe(Math.max(0, 2 - result.decided));
-    h.quota.value = 90;
+    h.quota.value = 95;
     h.now.value += 31_000;
     await h.service.tick();
     expect(rows[1]).toMatchObject({ kind: 'tick', stopReason: 'quota-pause', decided: 0 });
@@ -52,7 +52,7 @@ describe('triage → queue pace tick rows', () => {
   it('quotaStatus reads the live percentage; callsUsedToday reads the authority accounting', async () => {
     h = await createHarness();
     h.quota.value = 42;
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 42, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: 42, pauseThreshold: 95 });
     expect(h.service.callsUsedToday()).toBe(0);
     await h.addItem('a');
     const result = await h.service.tick();
@@ -62,7 +62,7 @@ describe('triage → queue pace tick rows', () => {
 
   it('no authority → quota unreadable and calls unknown', async () => {
     h = await createHarness({ approve: false });
-    expect(await h.service.quotaStatus()).toEqual({ usedPercent: null, pauseThreshold: 75 });
+    expect(await h.service.quotaStatus()).toEqual({ usedPercent: null, pauseThreshold: 95 });
     expect(h.service.callsUsedToday()).toBeNull();
   });
 });

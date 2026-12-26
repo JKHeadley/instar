@@ -269,7 +269,7 @@ describe('feedback triage — production account-selection wiring', () => {
       subscriptionPool: { list: () => homes, get: (id: string) => homes.find((account) => account.id === id) } as unknown as SubscriptionPool,
       codexLiveUsageReader: async ({ codexHome } = {}) => ({ source: 'codex-app-server', rolloutPath: '', threadId: null,
         capturedAt: new Date(now).toISOString(), model: null, planType: 'pro', rateLimitReachedType: null,
-        primary: window(codexHome === homes[0].configHome ? 88 : 10), secondary: null }),
+        primary: window(codexHome === homes[0].configHome ? 96 : 10), secondary: null }),
       feedbackTriageDeps: { listMergedPrs: async () => [], secondOpinion: () => null, clock: () => now },
     });
     try {

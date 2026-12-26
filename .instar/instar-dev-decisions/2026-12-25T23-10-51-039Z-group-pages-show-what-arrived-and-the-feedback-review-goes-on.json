@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-25T23:10:51.039Z",
+  "slug": "group-pages-show-what-arrived-and-the-feedback-review-goes-on",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 166,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/documents.js",
+      "dashboard/console/notifications.js",
+      "dashboard/console/sessions.js",
+      "src/data/awareness/feedback-readiness-account.md",
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/feedback-factory/drain/FeedbackDrainStore.ts",
+      "src/feedback-factory/drain/readinessAccountAdmission.ts",
+      "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+      "src/feedback-factory/triage/FeedbackTriageService.ts",
+      "src/monitoring/QueuePaceTuner.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 112,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "400a0006be73a4605949dcd3ac5c52eb0df53a8c9d6b19a03a87b1cce6350e75",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-25T23-10-30-064Z-group-pages-show-what-arrived-and-the-feedback-review-goes-on-406edf75.json",
+      "hash": "8e3000d76d052207e641df1e7b22bb9f3e67b11c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pages-show-what-arrived-and-the-feedback-review-goes-on.md",
+      "hash": "4967cbad2bb76ab8ea418d0e639721bb04ba33f7",
+      "stagedHash": "4967cbad2bb76ab8ea418d0e639721bb04ba33f7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 132
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2079
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2419
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/documents.js",
+        "added": 23,
+        "deleted": 12,
+        "baseBlob": "93d48bbf91ef5b7a15c2c96aaf74ae3c389b9e10",
+        "stagedBlob": "2ce503d8d9bebd405515ea777e757937eb614d34"
+      },
+      {
+        "path": "dashboard/console/notifications.js",
+        "added": 33,
+        "deleted": 15,
+        "baseBlob": "2bdbc4b6d43c69aff87e00aef8a973749ea7ed32",
+        "stagedBlob": "9aac19ac4ae7040a3ebc98f99cab10d03f47708a"
+      },
+      {
+        "path": "dashboard/console/sessions.js",
+        "added": 33,
+        "deleted": 13,
+        "baseBlob": "704a0d47614a38be76bfeca0288c95d55f0b01af",
+        "stagedBlob": "287d193b837cf786441159d7fb589b3a25e7c030"
+      },
+      {
+        "path": "src/data/awareness/feedback-readiness-account.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "12b29bc5f3d444bf803ffdd6d3fee7e29baa8577",
+        "stagedBlob": "f59aa1bf69712363bd129af212f1bb60f4f6adb2"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "f06a19cc988ee04cb1f966ba9fcd24cc78d6dfed",
+        "stagedBlob": "c6b61bf335abab2ba4db17b08eb186e709fac15b"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainStore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e2e46556cab51a63b622a5d8647388b30404319c",
+        "stagedBlob": "102e63019f33a4bdf50a9d15b4ccf86e849ad9e0"
+      },
+      {
+        "path": "src/feedback-factory/drain/readinessAccountAdmission.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2607270d7e81252394b2314ed17faa997b7eb343",
+        "stagedBlob": "a423a4250ae5214d4742fad471b637f2255b3152"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "69ba71bb951f7731d7f319b1297f3d558180556b",
+        "stagedBlob": "1bf59cac0c1165e7b8dda6cb68b127959b782414"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "9dc7611159c4a33f36276a9ced65e8ac1ceeb309",
+        "stagedBlob": "b2eb6471bc618abe7712a4f09ea178c354517566"
+      },
+      {
+        "path": "src/monitoring/QueuePaceTuner.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0cea6887088e07627095c76996a6303792ccd59d",
+        "stagedBlob": "73c7add40f9d0a868572740cbac800d1a1957bb6"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ab2a09b664ce56f103d8fe4aa2b38ca515fdd4bd",
+        "stagedBlob": "8c70044b3bef42bf8fb46a0b4ec74533e778edf9"
+      }
+    ]
+  }
+}

@@ -145,7 +145,7 @@ describe('feedback triage routes — owner', () => {
     const proposal = await request(app).get('/feedback-factory/triage/authority/proposal').set(H);
     expect(proposal.body).toMatchObject({
       status: 'none', approveAction: 'create', blockers: [],
-      limits: { route: 'subscription', callsPerDay: before.body.maxCallsPerDay, accountPausePercent: 75 },
+      limits: { route: 'subscription', callsPerDay: before.body.maxCallsPerDay, accountPausePercent: 95 },
     });
     expect((await request(app).post('/feedback-factory/triage/authority').set(HX).send({ action: 'create', useProposal: true, operatorDecisionRef: 'agent-self' })).status).toBe(403);
     const approved = await request(app).post('/feedback-factory/triage/authority').set(HX).send({ action: 'create', useProposal: true, pin: PIN, operatorDecisionRef: 'operator-dashboard-1' });
@@ -293,7 +293,7 @@ describe('feedback triage routes — non-owner posture', () => {
 });
 
 describe('feedback triage routes — verified Codex account admission', () => {
-  it('uses a live spare subscription on an HTTP tick while the first account is over 75%', async () => {
+  it('uses a live spare subscription on an HTTP tick while the first account is over 95%', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-triage-account-http-'));
     const clock = { now: Date.UTC(2026, 9, 31, 6, 0) };
     const accounts = ['ambient', 'spare'].map((id): SubscriptionAccount => {
@@ -313,7 +313,7 @@ describe('feedback triage routes — verified Codex account admission', () => {
       poolAccounts: accounts, accountSelectionMode: 'on', accountSeen,
       liveReader: async ({ codexHome } = {}) => ({ source: 'codex-app-server', rolloutPath: '', threadId: null,
         capturedAt: new Date(clock.now).toISOString(), model: null, planType: 'pro', rateLimitReachedType: null,
-        primary: window(codexHome === accounts[0].configHome ? 88 : 10), secondary: null }),
+        primary: window(codexHome === accounts[0].configHome ? 96 : 10), secondary: null }),
     });
     try {
       const app = server.getApp();
