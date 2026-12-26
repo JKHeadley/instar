@@ -97,12 +97,12 @@ function baseInput(over: Partial<DecisionRowInput> = {}): DecisionRowInput {
 }
 
 /** A real stop-check producer wired to a real provenance log and a real StopGateDb. */
-function producer(askJev: JevFirstDeps['askJev']) {
+function producer(askJev: JevFirstDeps['askJev'], stage: 'shadow' | 'live' = 'shadow') {
   const logDir = path.join(dir, 'jp');
   const log = new JudgmentProvenanceLog({ dir: logDir });
   const db = new StopGateDb({ db: new Database(':memory:') });
   const jev = buildStopCheckJevFirst({
-    stateDir: dir, developmentAgent: true, readConfig: () => undefined, readKey: () => 'k', askJev, provenance: () => log,
+    stateDir: dir, developmentAgent: true, readConfig: () => ({ stage }), readKey: () => 'k', askJev, provenance: () => log,
   });
   return { log, logDir, db, jev };
 }
@@ -173,9 +173,20 @@ describe('producer → writer → exact StopGateDb event', () => {
     expect(privateLink(row)).toBe(EVENT);
   });
 
-  it('a live config is still clamped to shadow (the gate is untouched)', () => {
-    const jev = buildStopCheckJevFirst({ stateDir: dir, developmentAgent: true, readConfig: () => ({ stage: 'live' }), readKey: () => 'k', askJev: ordered(F3), provenance: () => null });
-    expect(jev.getPoint().stage).toBe('shadow');
+  it('stores a linked live decision without inventing a second judgment', async () => {
+    const p = producer(ordered(F3, F3), 'live');
+    const result = await p.jev.gateway.decide({
+      point: { ...p.jev.getPoint(), auditRate: 0 }, state: 'Synthetic finished task',
+      fallback: async () => ({ answer: false, model: 'incumbent' }),
+      link: () => ({ producerCorrelationId: null, sessionName: null, stopGateEventId: EVENT }),
+    });
+    expect(result.source).toBe('jev');
+    await p.log.flush();
+    const [{ row }] = fullRows(p.logDir);
+    expect(privateLink(row)).toBe(EVENT);
+    expect(row.contextFull).toMatchObject({ stage: 'live', fallbackModel: null, jevProbability: 1 });
+    expect(row.contextFull).not.toHaveProperty('fallbackDetail');
+    expect(row.contextFull).toHaveProperty('jevOrders.1.choice.label', 'finished');
   });
 });
 

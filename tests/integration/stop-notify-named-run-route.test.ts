@@ -6,7 +6,7 @@
  * `escalate` (the gate's "not sure") is log-only; a stall with no live run is
  * log-only.
  */
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,6 +17,8 @@ import { authMiddleware } from '../../src/server/middleware.js';
 import { StopGateDb } from '../../src/core/StopGateDb.js';
 import { UnjustifiedStopGate } from '../../src/core/UnjustifiedStopGate.js';
 import { setMode, _resetForTests } from '../../src/server/stopGate.js';
+import { buildStopCheckJevFirst } from '../../src/core/JevFirstStopCheck.js';
+import type { DecisionRowInput } from '../../src/core/JudgmentProvenanceLog.js';
 import { StopNotifier } from '../../src/monitoring/StopNotifier.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -86,7 +88,7 @@ function writeRun(active: boolean, goal = 'Fix the Lifeline noise bug'): void {
   );
 }
 
-async function boot(verdict: string, draw = true, developmentAgent = false): Promise<string> {
+async function boot(verdict: string, draw = true, developmentAgent = false, stopCheckJevFirst?: ReturnType<typeof buildStopCheckJevFirst>): Promise<string> {
   db = new StopGateDb({ dbPath: path.join(root, 'stop-gate.db') });
   const intelligence: IntelligenceProvider = { evaluate: async () => { providerCalls += 1;
       if (judgeGate) await judgeGate;
@@ -111,6 +113,7 @@ async function boot(verdict: string, draw = true, developmentAgent = false): Pro
     stopGateDb: db,
     stopNotifier,
     stopCheckShadowDraw: () => draw,
+    stopCheckJevFirst,
   } as any));
   server = app.listen(0);
   await new Promise<void>(r => server!.once('listening', () => r()));
@@ -200,5 +203,70 @@ describe('notify-on-stop Layer B — named run, own topic (real evaluate route)'
     setMode('shadow');
     await post(url);
     expect(sent).toHaveLength(0);
+  });
+});
+
+
+describe('Jev on deferred stops', () => {
+  it.each([
+    ['both at threshold', 0.98, 0.98, 'confident'],
+    ['one below threshold', 0.99, 0.97, 'uncertain'],
+    ['could continue', 0, 0, 'requires-detail'],
+    ['failure', 1, 1, 'jev-error'],
+    ['missing key', 1, 1, 'no-key'],
+    ['audit', 1, 1, 'audit'],
+    ['shadow', 1, 1, 'shadow'],
+    ['sample', 1, 1, 'shadow'],
+  ] as const)('%s', async (scenario, first, second, reason) => {
+    writeRun(scenario !== 'sample');
+    let stage: 'live' | 'shadow' = scenario === 'shadow' ? 'shadow' : 'live';
+    const rows: DecisionRowInput[] = [];
+    let calls = 0;
+    const options = {
+      stateDir, developmentAgent: true, readConfig: () => ({ stage }),
+      readKey: () => scenario === 'missing key' ? null : 'test-key',
+      random: () => scenario === 'audit' ? 0.049 : 0.05,
+      askJev: async () => {
+        const probability = calls++ === 0 ? first : second;
+        if (scenario === 'failure') throw new Error('fixture transport error');
+        return { model: 'jev-1.13.0', probability, ms: 5, choice: {
+          label: probability ? 'finished' : 'could_continue',
+          probabilities: { finished: probability, waiting_on_other: 0, blocked_error: 0, could_continue: 1 - probability, unclear: 0 },
+        } };
+      },
+      provenance: () => ({ recordDecisionFlushed: (row: DecisionRowInput) => { rows.push(row); return 'recorded'; } }) as never,
+    };
+    const url = await boot(CONTINUE, true, true, buildStopCheckJevFirst(options));
+    setMode('shadow');
+    const response = await post(url);
+    expect(response).toMatchObject({ decision: 'allow', shadow: 'deferred' });
+    await vi.waitFor(() => expect(db!.recentEvents(1)).toHaveLength(1));
+    const event = db!.recentEvents(1)[0];
+    const alone = scenario === 'both at threshold';
+    expect(providerCalls).toBe(alone ? 0 : 1);
+    expect(event).toMatchObject({
+      eventId: response.eventId, shadowChance: scenario === 'sample' ? '1-in-50' : 'always',
+      decision: alone ? 'allow' : 'continue', rule: alone ? 'JEV_ALLOW' : 'U2_PLAN_FILE_NEXT_STEP_EXPLICIT',
+    });
+    await vi.waitFor(() => expect(rows).toHaveLength(1));
+    expect(calls).toBe(scenario === 'missing key' ? 0 : 2);
+    expect(rows[0]).toMatchObject({ reason, fallbackRung: alone ? 'jev' : 'incumbent', stopGateEventId: event.eventId });
+    if (alone) {
+      expect(sent).toHaveLength(0);
+      expect(event).toMatchObject({ selfDeferral: null, confidence: null, agentOwnable: null, turnEnding: null, allowClassRule: null });
+      stage = 'shadow';
+      await post(url);
+      await vi.waitFor(() => expect(rows).toHaveLength(2));
+      expect(rows[1].reason).toBe('shadow');
+      expect(providerCalls).toBe(1);
+    }
+    if (scenario === 'audit') {
+      expect(sent).toHaveLength(1);
+      expect(rows[0].context).toMatchObject({
+        jevOrders: [{ order: 'forward', probability: 1 }, { order: 'reversed', probability: 1 }],
+        fallbackDetail: { incumbent: 'continue', rule: 'U2_PLAN_FILE_NEXT_STEP_EXPLICIT' },
+        auditDisagree: true, _contentFull: { state: expect.stringContaining('Tests are running') },
+      });
+    }
   });
 });

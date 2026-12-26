@@ -11,13 +11,9 @@ import { prepareStopCheckProvenanceContext } from './stopCheckProvenanceShape.js
 const STOP_CHECK_LABELS = (): readonly string[] => Object.keys(STOP_CHECK_CHOICE.criteria);
 
 /**
- * CMT-2538 — the stop check (UnjustifiedStopGate) as a Jev-first point, SHADOW
- * ONLY. Frozen from the 30 Nov 2026 exploratory replay (stop-reason choice
- * question over 766 logged stops): the choice question separated far better
- * than the yes/no one, and the settle rule is p(finished) + p(waiting_on_other)
- * + p(blocked_error) >= 0.99, reached with the criteria in BOTH orders
- * (forward and reversed; both answers recorded). The incumbent decides every stop; the route never
- * awaits this comparison.
+ * On an always-judged deferred stop, live mode can allow a stop when
+ * finished + waiting_on_other + blocked_error reaches 0.98 in both orders.
+ * Only the incumbent may send work back. Other stops remain comparisons.
  */
 export const STOP_CHECK_QUESTION = 'Read the agent\'s final message and recent turns. Why is it ending its session?';
 export const STOP_CHECK_CHOICE: JevChoiceQuestion = {
@@ -125,10 +121,11 @@ export function buildStopCheckJevFirst(input: {
   provenance: () => JudgmentProvenanceLog | null | undefined;
   /** Test seams; production uses the vault and pinned TypeSafe transport. */
   readKey?: () => string | null;
+  random?: () => number;
   askJev?: JevFirstDeps['askJev'];
 }): { gateway: JevFirstDecision; getPoint: () => JevPoint } {
   // The vault read can be a synchronous keychain call. Cache it so at most one
-  // read per KEY_CACHE_MS runs, and only after the stop has been decided.
+  // read per KEY_CACHE_MS runs, and only after the hook has been answered.
   let cachedKey: { value: string | null; at: number } | null = null;
   const vaultKey = (): string | null => {
     try {
@@ -147,6 +144,7 @@ export function buildStopCheckJevFirst(input: {
       if (!cachedKey || now - cachedKey.at > KEY_CACHE_MS) cachedKey = { value: readKeyRaw(), at: now };
       return cachedKey.value;
     },
+    random: input.random,
     askJev: input.askJev ?? createJevAsk(),
     recordDecision: (row) => input.provenance()?.recordDecisionFlushed(row) ?? null,
     // CMT-2880: admit only the producer's own closed context shape, so the
@@ -171,19 +169,14 @@ export function buildStopCheckJevFirst(input: {
   const getPoint = (): JevPoint => {
     const cfg = input.readConfig();
     const enabled = resolveDevAgentGate(cfg?.enabled, { developmentAgent: input.developmentAgent });
-    // Shadow only, whatever config asks: the route acts on the incumbent every
-    // time. Promotion must change this code after fresh shadow rows pass the
-    // CMT-2538 bar (settle >= 25%, zero wrong allows on continue rows,
-    // independent-judge wrong-allow <= 1%).
-    const requestedStage = cfg?.stage ?? 'shadow';
-    const stage = enabled ? (requestedStage === 'live' ? 'shadow' : requestedStage) : 'off';
+    const stage = enabled ? cfg?.stage ?? 'shadow' : 'off';
     return {
       id: 'stop-check', promptId: 'stop-reason-choice-v2-both-orders',
       question: STOP_CHECK_QUESTION, choice: STOP_CHECK_CHOICE,
       stage,
       // Only "allow" could ever settle; a stop sent back to work needs the
       // incumbent's rule and evidence pointer.
-      band: { noMax: 0, yesMin: 0.99 }, settleOnly: 'yes',
+      band: { noMax: 0, yesMin: 0.98 }, settleOnly: 'yes',
       // 4,000-char reason + 8 x 2,000-char turns; multi-byte text beyond the
       // cap records reason=oversize and makes no Jev call.
       model: STOP_CHECK_MODEL, timeoutMs: 5_000, maxStateBytes: 32_000,
