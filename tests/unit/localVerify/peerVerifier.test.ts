@@ -5570,6 +5570,24 @@ describe('coordinator peer base retirement', () => {
     expect(cancelled()).toEqual(kept ? [] : [request.attemptId]);
   });
 
+  // 26 Dec, #5320: two landings 26 seconds apart made two releases, and the second one cut the run after seven minutes.
+  it.each([
+    ['two certified releases', true, {}],
+    ['a release, then one without its certificate', false, { releaseDelta: undefined }],
+    ['a release, then one that touches another path', false, { files: [{ filename: 'src/other.ts' }] }],
+    ['a release, then a commit that shares a file', false, { subject: 'fix: a landing (#2)', releaseDelta: undefined }],
+  ])('main moves by %s: the peer run is kept = %s', async (_name, kept, second) => {
+    const { c, cancelled, tick, move, request } = await active();
+    const release = { subject: 'chore: release v1.2.3 [skip ci]', files: [{ filename: 'package-lock.json' }], releaseDelta: '4'.repeat(64) };
+    c.seams.commitInfo = async head => ({ tree: head, ...(head === sha('d') ? { ...release, ...second, parents: [sha('7')] }
+      : head === sha('7') ? { ...release, parents: [sha('b')] } : { subject: 'parent', parents: [], files: [] }) }) as never;
+    c.seams.changedPaths = async () => ['src/own.ts'];
+    move();
+    await tick();
+    expect(cancelled()).toEqual(kept ? [] : [request.attemptId]);
+    expect(c.peer.runs()).toHaveLength(kept ? 1 : 2);
+  });
+
   it('checks completion after reading the protected head', async () => {
     const { c, cancelled, tick, move } = await active();
     let reads = 0;
