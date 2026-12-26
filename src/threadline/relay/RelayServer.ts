@@ -56,6 +56,9 @@ const DEFAULTS: ResolvedRelayServerConfig = {
   clientAddressHeader: '',
 };
 
+/** Whole seconds for a refusal; undefined (left out of the frame) when the time is not known. */
+const retryAfterSec = (ms?: number): number | undefined => (ms !== undefined && ms > 0 ? Math.ceil(ms / 1000) : undefined);
+
 export class RelayServer {
   private readonly config: ResolvedRelayServerConfig;
   readonly presence: PresenceRegistry;
@@ -1052,6 +1055,7 @@ setInterval(loadAgents, 30000);
         messageId: frame.envelope.messageId,
         status: 'rejected',
         reason: sybilCheck.reason,
+        retryAfterSec: retryAfterSec(sybilCheck.resetInMs),
       });
       this.metrics.recordMessageRejected();
       return;
@@ -1115,6 +1119,7 @@ setInterval(loadAgents, 30000);
       messageId: frame.envelope.messageId,
       status: result.status,
       reason: result.reason,
+      retryAfterSec: retryAfterSec(result.resetInMs),
     });
 
     if (result.delivered) {

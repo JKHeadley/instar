@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-26T03:37:52.651Z",
+  "slug": "group-refusals-name-the-wait-and-starts-are-briefed",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/threadline/relay/AbuseDetector.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/relay/MessageRouter.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/relay/RelayServer.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/relay/types.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/relayVerdict.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 114,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/settings-template.json",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/relay/AbuseDetector.ts",
+      "src/threadline/relay/MessageRouter.ts",
+      "src/threadline/relay/RelayServer.ts",
+      "src/threadline/relay/types.ts",
+      "src/threadline/relayVerdict.ts"
+    ],
+    "addedLines": 95,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "60611c3ea350094d4036671d73fbbf4f9fe1255f241d3e55b99704427f8ddff0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the hook runs once per start, as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of these gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T03-37-20-635Z-group-refusals-name-the-wait-and-starts-are-briefed-ce73897f.json",
+      "hash": "06da9c4616c5f74bc1335c2ae3ca91efd732ee04",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-refusals-name-the-wait-and-starts-are-briefed.md",
+      "hash": "52ff55df0e2644c5e3380ff5611e938cbc139ed3",
+      "stagedHash": "52ff55df0e2644c5e3380ff5611e938cbc139ed3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 70
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "2f1f063a05b75a0a4f40cf62d1754d9585bbc4b3",
+        "stagedBlob": "cab24d08fafcfc4b574135122fee133592303d5b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 56,
+        "deleted": 6,
+        "baseBlob": "dcc1035acaf7b1fd423b5f44f4d4818b5de9bfde",
+        "stagedBlob": "30109f14ad53760e23274a92b723f32e5d012d8a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "1e34dcf29fc282c5a2cc83fc90a7032d155f27e3"
+      },
+      {
+        "path": "src/templates/hooks/settings-template.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "91a0b19715cf3dc9b0c5baf5b39a563d2d78e643",
+        "stagedBlob": "3e30e45cc2b7ce1652e9303395683d7c4120e8b9"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "01be12a1a15a388e28812bb9e8f902da96c449de",
+        "stagedBlob": "f94b5568ddc734ecdbcfc94abe8c8caf87454aa6"
+      },
+      {
+        "path": "src/threadline/relay/AbuseDetector.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2ab455087bfb154bf0aa085a997674666d9040cc",
+        "stagedBlob": "b2682487da07c66cdbb0a8f4e8d18049b43c1470"
+      },
+      {
+        "path": "src/threadline/relay/MessageRouter.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "2b1f0d34e71247d9ffeba0e7c9f18f5ae3d3c5e8",
+        "stagedBlob": "841ecea674c9c75bb09e3c1e5a8cc357a355274a"
+      },
+      {
+        "path": "src/threadline/relay/RelayServer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "b6b120b6f4a4081abb8b7a9e7c958e88659140a1",
+        "stagedBlob": "45f9b6a65cb6c207b1494c97c4b09f7dd0ca2bff"
+      },
+      {
+        "path": "src/threadline/relay/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7aaec237551c2ea1b022afd0f7bb61d8d870c327",
+        "stagedBlob": "e855b6106851540876f1d5da5ce09bb949deebb0"
+      },
+      {
+        "path": "src/threadline/relayVerdict.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "05bc0c5aa32a3c52f14b6fd0db4027413cc0c012",
+        "stagedBlob": "e7332d446f33d9902d06b10172047c58d17dfecd"
+      }
+    ]
+  }
+}

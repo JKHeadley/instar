@@ -108,6 +108,8 @@ export interface AckFrame {
   reason?: string;
   /** TTL in seconds (included when status is 'queued') */
   ttl?: number;
+  /** Seconds until a rate limit lets this sender through again (only when refused for rate and the time is known) */
+  retryAfterSec?: number;
 }
 
 /** Agent → Relay: Presence announcement */

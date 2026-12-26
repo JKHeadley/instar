@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-refusals-name-the-wait-and-starts-are-briefed",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T03:37:20.635Z",
+  "artifactPath": "upgrades/side-effects/group-refusals-name-the-wait-and-starts-are-briefed.md",
+  "artifactSha256": "bb324e748c509df1edcac7986c2f7b335cbb91ff6c7d5b1e3f53a9edac20387f",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/routes.ts",
+    "src/templates/hooks/settings-template.json",
+    "src/threadline/client/ThreadlineClient.ts",
+    "src/threadline/relay/AbuseDetector.ts",
+    "src/threadline/relay/MessageRouter.ts",
+    "src/threadline/relay/RelayServer.ts",
+    "src/threadline/relay/types.ts",
+    "src/threadline/relayVerdict.ts",
+    "tests/integration/context-budget-claude-recovery-timeout.test.ts",
+    "tests/integration/threadline/relay-refusal-retry-time.test.ts",
+    "tests/unit/recovery-output-fit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of these gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/refusals-name-the-wait-and-starts-are-briefed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-refusals-name-the-wait-and-starts-are-briefed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "60611c3ea350094d4036671d73fbbf4f9fe1255f241d3e55b99704427f8ddff0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T03:37:21.415Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the hook runs once per start, as before."
+  }
+}

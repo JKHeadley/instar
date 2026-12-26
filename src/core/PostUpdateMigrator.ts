@@ -19995,7 +19995,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     const sessionStartHook = {
       type: 'command',
       command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/session-start.sh"',
-      timeout: 5,
+      timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS,
     };
 
     // Add SessionStart hooks if missing
@@ -20003,7 +20003,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       hooks.SessionStart = [
         { matcher: 'startup', hooks: [sessionStartHook] },
         { matcher: 'resume', hooks: [sessionStartHook] },
-        { matcher: 'compact', hooks: [{ ...sessionStartHook, timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS }] },
+        { matcher: 'compact', hooks: [sessionStartHook] },
       ];
       patched = true;
       result.upgraded.push('.claude/settings.json: added SessionStart hooks (startup/resume/compact)');
@@ -20012,12 +20012,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       this.migrateSettingsHookPaths(hooks.SessionStart as unknown[], result);
       const groups = hooks.SessionStart as Array<{ matcher?: string; hooks?: Array<{ command?: string; timeout?: number }> }>;
       for (const group of groups) {
-        if (group.matcher !== 'compact') continue;
+        if (!['startup', 'resume', 'compact'].includes(group.matcher ?? '')) continue;
         for (const hook of group.hooks ?? []) {
-          if (hook.command === sessionStartHook.command && hook.timeout === sessionStartHook.timeout) {
+          // Either spelling: older installs still carry the bare path, which is anchored further below.
+          if (hook.command?.includes('.instar/hooks/instar/session-start.sh') && hook.timeout === 5) {
             hook.timeout = COMPACT_SESSION_START_TIMEOUT_SECONDS;
             patched = true;
-            result.upgraded.push('.claude/settings.json: extended compaction recovery hook timeout');
+            result.upgraded.push('.claude/settings.json: extended session-start hook timeout');
           }
         }
       }
@@ -22754,7 +22755,13 @@ except Exception:
   fi
 fi
 
-# For startup/resume/clear — output a compact orientation
+# For startup/resume/clear — output a compact orientation. It is collected first and
+# fitted at the end (same 10,000-character limit as the compact branch above).
+SS_FULL=""
+if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [ -f "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" ] && command -v node >/dev/null 2>&1; then
+  SS_FULL=\$(mktemp 2>/dev/null)
+fi
+ss_briefing() {
 echo "=== SESSION START ==="
 
 # Auto-restart-on-MCP-inaccessible (DARK by default — config.mcpAutoRefresh.enabled).
@@ -23454,6 +23461,16 @@ if [ -f "\$GUIDE_FILE" ]; then
 fi
 
 echo "=== END SESSION START ==="
+}
+if [ -z "\$SS_FULL" ]; then
+  ss_briefing
+else
+  ss_briefing > "\$SS_FULL"
+  SS_ROOT="$INSTAR_DIR"
+  if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then SS_ROOT="\$INSTAR_AGENT_HOME/.instar"; fi
+  node "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" 9000 "\$SS_ROOT/state/context-layers/_recovery/start-\$\$-\$(date +%s).txt" startup < "\$SS_FULL" || cat "\$SS_FULL"
+  rm -f "\$SS_FULL"
+fi
 `;
   }
 
@@ -25082,6 +25099,39 @@ const headTail = (t, h, n) => {
   const keepTail = Math.max(0, n - h - 100);
   return t.slice(0, h) + note(t.length - h - keepTail) + '\n' + t.slice(t.length - keepTail);
 };
+// Startup/resume mode: the same limit, but other things must arrive. Sections are
+// looked for only AFTER the conversation, so a quoted message can never pose as one.
+if (process.argv[4] === 'startup') {
+  const c0 = lines.findIndex((l) => /^--- CONVERSATION CONTEXT/.test(l));
+  const c1 = c0 < 0 ? -1 : lines.findIndex((l, k) => k > c0 && /^--- END CONVERSATION CONTEXT ---/.test(l));
+  const take = (start, end, n) => {
+    const i = c0 >= 0 && c1 < 0 ? -1 : lines.findIndex((l, k) => k > c1 && start.test(l));
+    if (i < 0) return '';
+    const j = lines.findIndex((l, k) => k >= i && end.test(l));
+    if (j < 0) return '';
+    const t = lines.slice(i, j + 1).join('\n');
+    return t.length <= n ? t : head(t, n) + '\n' + lines[j].slice(-60);
+  };
+  const ptr = [
+    '--- STARTUP BRIEFING CONDENSED ---',
+    'The full briefing was ' + input.length + ' characters, over the size Claude Code passes to you.',
+    saved ? 'READ THE FULL BRIEFING with the Read tool before your first task: ' + dest : 'The full briefing could not be saved.',
+    'It also holds cross-session notes, organizational intent, self-knowledge, browser profiles, capabilities and any upgrade guide that needs action.',
+    '=== END SESSION START ===',
+  ].join('\n');
+  const must = [
+    take(/^<orders-for-this-conversation/, /<\/orders-for-this-conversation>/, 2000),
+    take(/^<topic-operator/, /<\/topic-operator>/, 700),
+    take(/^--- TELEGRAM SESSION/, /^--- END TELEGRAM SESSION ---/, 700),
+    take(/^<auto-learned-preference/, /<\/auto-learned-preference>/, 2400),
+  ].filter(Boolean);
+  const top = ['=== SESSION START ===', ...must, ptr].join('\n');
+  const room = limit - top.length - 120;
+  // No conversation (a job or a new session): the room goes to the start of the briefing.
+  const conv = room <= 800 ? '' : c1 > 0 ? headTail(lines.slice(c0, c1 + 1).join('\n'), 600, room) : head(lines.slice(1).join('\n').trim(), room);
+  process.stdout.write(['=== SESSION START ===', ...must, conv, ptr].filter(Boolean).join('\n') + '\n');
+  process.exit(0);
+}
 const MARKER = '=== IDENTITY RECOVERY (post-compaction) ===';
 const pointer = [
   '',

@@ -458,7 +458,7 @@ import { writeConfigAtomic, readSelfKnowledgeFlags } from '../core/BootSelfKnowl
 import { buildViewTunnelUrl } from './viewTunnelUrl.js';
 import { relayFollowMeAction, type FollowMeAction } from '../core/followMeAction.js';
 import { rateLimiter, OUTBOUND_GATE_REVIEW_BUDGET_MS, resolveFollowMeBudgets, FOLLOWME_SIMPLE_RELAY_FETCH_MS, bearerMatches, MOBILE_SESSION_ACTION_TIMEOUT_MS, MOBILE_SESSION_MOVE_TIMEOUT_MS } from './middleware.js';
-import { relayHoldHours } from '../threadline/relayVerdict.js';
+import { relayHoldHours, relayRetryHint } from '../threadline/relayVerdict.js';
 import {
   buildPeerDarkSentence,
   createPeerDarkAuditWriter,
@@ -52545,7 +52545,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // failed" and would block the retry forever.
         res.status(502).json({
           success: false,
-          error: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.`,
+          error: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.${relayRetryHint(verdict?.retryAfterSec)}`,
           accepted: false,
           delivered: false,
           messageId: relayMsgId,
@@ -52555,7 +52555,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           relayStatus: 'rejected',
           relayReasonCode: relayReasonCode ?? 'unmapped',
           retryLater: verdict?.retryLater ?? null,
-          deliveryOutcome: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.`,
+          retryAfterSec: verdict?.retryAfterSec,
+          deliveryOutcome: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.${relayRetryHint(verdict?.retryAfterSec)}`,
           topicLinkageStamped: resolvedOriginTopicId !== undefined,
         });
         return;

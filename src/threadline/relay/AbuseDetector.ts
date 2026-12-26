@@ -278,7 +278,7 @@ export class AbuseDetector {
    * Check if a new agent is within its progressive rate limits.
    * Returns { allowed, remaining, reason } indicating whether the message is allowed.
    */
-  checkSybilLimit(agentId: AgentFingerprint): { allowed: boolean; remaining: number; reason?: string } {
+  checkSybilLimit(agentId: AgentFingerprint): { allowed: boolean; remaining: number; reason?: string; resetInMs?: number } {
     const now = this.nowFn();
     let seen = this.firstSeen.get(agentId);
     if (!seen) {
@@ -304,6 +304,7 @@ export class AbuseDetector {
           allowed: false,
           remaining: 0,
           reason: `New agent rate limit: ${this.config.sybilFirstHourLimit} messages in first hour`,
+          resetInMs: 60 * 60 * 1000 - elapsed,
         };
       }
       counts.firstHour++;
@@ -318,6 +319,7 @@ export class AbuseDetector {
           allowed: false,
           remaining: 0,
           reason: `New agent rate limit: ${this.config.sybilSecondHourLimit} messages in second hour`,
+          resetInMs: 2 * 60 * 60 * 1000 - elapsed,
         };
       }
       counts.secondHour++;

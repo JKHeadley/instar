@@ -32,7 +32,7 @@ it('migrates the compact hook budget so slow local reads can finish before Claud
     const builtin = { type: 'command', command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/session-start.sh"', timeout: 5 };
     const custom = { type: 'command', command: 'bash custom-hook.sh', timeout: 5 };
     fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { SessionStart: [
-      { matcher: 'startup', hooks: [builtin] },
+      { matcher: 'startup', hooks: [builtin, custom] },
       { matcher: 'compact', hooks: [builtin, custom] },
     ] } }));
     const migrator = new PostUpdateMigrator({ projectDir, stateDir, port, hasTelegram: true, projectName: 'synthetic-compact' });
@@ -41,7 +41,10 @@ it('migrates the compact hook budget so slow local reads can finish before Claud
     const [compact, preservedCustom] = groups.find((group: { matcher: string }) => group.matcher === 'compact').hooks;
     expect(compact.timeout).toBeGreaterThan(5);
     expect(preservedCustom).toEqual(custom);
-    expect(groups.find((group: { matcher: string }) => group.matcher === 'startup').hooks[0].timeout).toBe(5);
+    // A start at the old 5 s limit was cut off and delivered nothing (6 of 32 on one machine).
+    const startup = groups.find((group: { matcher: string }) => group.matcher === 'startup').hooks;
+    expect(startup[0].timeout).toBe(compact.timeout);
+    expect(startup[1]).toEqual(custom);
 
     const output = await new Promise<string>((resolve, reject) => {
       const child = execFile('bash', [path.join(stateDir, 'hooks', 'instar', 'session-start.sh')], {
