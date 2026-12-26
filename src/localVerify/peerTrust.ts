@@ -221,21 +221,30 @@ export function matchingLocalMainReceipt(
 
 /**
  * When peers stop serving `main` here: `suspectMs` − 1.5 × p90 of the last 10 local main durations,
- * capped at 4 h, no floor. `null` = not enough measurements yet (main stays local). `<= 0` = peers
+ * capped at `capMs` (4 h), no floor. `null` = not enough measurements yet (main stays local). `<= 0` = peers
  * never serve main on this machine (its own runs leave no room inside the bound).
  */
-export function refreshAgeMs(durations: readonly number[], suspectMs: number): number | null {
+export function refreshAgeMs(durations: readonly number[], suspectMs: number, capMs: number = PEER_TRUST_LIMITS.refreshCapMs): number | null {
   const d = durations.filter((x) => Number.isFinite(x) && x >= 0).slice(-PEER_TRUST_LIMITS.durationsKept);
   if (d.length < PEER_TRUST_LIMITS.durationsKept) return null;
   const sorted = [...d].sort((a, b) => a - b);
   const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(0.9 * sorted.length) - 1)];
-  return Math.min(PEER_TRUST_LIMITS.refreshCapMs, suspectMs - 1.5 * p90);
+  return Math.min(capMs, suspectMs - 1.5 * p90);
+}
+
+/** The latest `hour` o'clock (this machine's local time) at or before `now`. */
+export function lastLocalHour(now: number, hour: number): number {
+  const d = new Date(now);
+  d.setHours(hour, 0, 0, 0);
+  // The hour is set again: on a day whose clock change skips it, the step back would keep the shifted hour.
+  if (d.getTime() > now) { d.setDate(d.getDate() - 1); d.setHours(hour, 0, 0, 0); }
+  return d.getTime();
 }
 
 /** May a `main` verify go to a peer right now (before the per-peer quarantine check)? */
-export function peerMainRoutingAllowed(s: PeerTrustState, now: number, suspectMs: number): { allowed: boolean; why: 'no-anchor' | 'unmeasured' | 'refresh-age' | 'too-slow' | null } {
+export function peerMainRoutingAllowed(s: PeerTrustState, now: number, suspectMs: number, capMs?: number): { allowed: boolean; why: 'no-anchor' | 'unmeasured' | 'refresh-age' | 'too-slow' | null } {
   if (!s.anchor) return { allowed: false, why: 'no-anchor' };
-  const age = refreshAgeMs(s.durations, suspectMs);
+  const age = refreshAgeMs(s.durations, suspectMs, capMs);
   if (age === null) return { allowed: false, why: 'unmeasured' };
   if (age <= 0) return { allowed: false, why: 'too-slow' };
   if (s.notLocallyVerifiedAt !== null && now - s.notLocallyVerifiedAt > age) return { allowed: false, why: 'refresh-age' };

@@ -95,6 +95,10 @@ export interface MainHealthSeams {
 export const MAIN_HEALTH_LIMITS = Object.freeze({
   /** A merge with no green `main` verify after it for this long enters main-suspect. */
   unverifiedSuspectMs: 6 * 60 * 60 * 1000,
+  /** The same limit where main is checked once a day (`mainCheckByClock`): a day, the check, one repeat and room. */
+  unverifiedSuspectDailyMs: 30 * 60 * 60 * 1000,
+  /** The local hour from which that daily check is due. */
+  dailyCheckHour: 2,
 });
 
 const MIN = 60_000;
@@ -495,10 +499,10 @@ export class MainHealth {
    * `main` has gone unverified (no green verify after a merge) for too long. `atLeast`: the time
    * given is a lower bound (the age is unknown), so `ageMs` reads "at least", never an exact age.
    */
-  noteUnverifiedAge(oldestUnverifiedAt: number | null, opts: { atLeast?: boolean } = {}): void {
+  noteUnverifiedAge(oldestUnverifiedAt: number | null, opts: { atLeast?: boolean; limitMs?: number } = {}): void {
     if (oldestUnverifiedAt === null) return;
     const age = this.seams.now() - oldestUnverifiedAt;
-    if (age <= MAIN_HEALTH_LIMITS.unverifiedSuspectMs) return;
+    if (age <= (opts.limitMs ?? MAIN_HEALTH_LIMITS.unverifiedSuspectMs)) return;
     if (this.snap.state === 'healthy') this.set({ ...this.snap, state: 'main-suspect', reason: 'unverified-too-long' });
     this.raise('local-verify:main-unverified', { ageMs: age, ...(opts.atLeast ? { atLeast: true } : {}) });
   }

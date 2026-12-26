@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-26T19:26:33.104Z",
+  "slug": "group-main-nightly",
+  "headCommit": "bdffebc163a946184b3fa4c9292a65ff8c625b6e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-main-check-by-clock.md",
+      "src/data/feature-ladders.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/peerTrust.ts"
+    ],
+    "addedLines": 60,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9428449567632698e34bc17da362bb4669edf8c5ef403008ae7bd9b45a330ba3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/mainHealth.test.ts",
+      "howCaught": "Steady state is bounded to one check a day: the case \"one check a day, due from 02:00 and not before\" fails if the clock orders a second one in the same day."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two numbers and the hour of an existing clock; what a check does and what a landing needs are unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T19-26-07-316Z-group-main-nightly-13c9116a.json",
+      "hash": "8ae1755fbb5150cb22b7e4c9fcb51725bbf8feca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-main-nightly.md",
+      "hash": "abcf5bb65c0a95898c7c012dab5ae8c883f2c78a",
+      "stagedHash": "abcf5bb65c0a95898c7c012dab5ae8c883f2c78a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 217
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 257
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 950
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-main-check-by-clock.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d630b7dbbcab5e45f859bfb68063554fadd81747",
+        "stagedBlob": "245e860a7240b2ad3055ac1d83f85af2da031afc"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "61397bbb89070257ecb69df1f73bbaa62663d8a2",
+        "stagedBlob": "0981a586cb42470175d45c7b5f99b66c8ea3f835"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 38,
+        "deleted": 12,
+        "baseBlob": "0c8dd512920386cd216b1b1481aa12c1ec51b3f4",
+        "stagedBlob": "e7e976cb75e853c613f5df4cbf406467582f94ce"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "f2265aff389605e0c064de1a114019192ef0af2a",
+        "stagedBlob": "2ec4dcc2a12aa7c436cdfeca7dcc15d4bf5bbe1b"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 14,
+        "deleted": 5,
+        "baseBlob": "d6386c38598080e0872ff1213fa9bc17739aa773",
+        "stagedBlob": "3cdc182ebdb0d337092017ded02b911a6100725a"
+      }
+    ]
+  }
+}
