@@ -3,7 +3,7 @@
 // write as any card made on the console: the dashboard PIN proves it; nothing is approved by making it.
 // SAFETY: every value goes through textContent via el().
 
-import { el, sheet, closeSheet, askPin } from './ui.js';
+import { el, sheet, closeSheet, askPin, note } from './ui.js';
 
 /** The conversation key a card's `source` uses, matching the Chief of Staff's keys ("telegram:<topic>", "app:<key>"). */
 export function sourceKeyFor(ref) {
@@ -24,9 +24,19 @@ const firstLine = (text, max) => {
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
 
-/** The prefilled form: a title from the message's first line, what is needed from the whole message. */
+const NEED_MAX = 4000; // the board's own limit for `need`
+
+/** The prefilled form: a title from the message's first line, what is needed from the whole message; `leftOut` counts what did not fit. */
 export function makeCardDraft(message) {
-  return { title: firstLine(message?.text, 80), need: String(message?.text || '').trim().slice(0, 4000), doneWhen: '' };
+  const text = String(message?.text || '').trim();
+  let end = Math.min(text.length, NEED_MAX);
+  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1; // never half an emoji
+  return { title: firstLine(text, 80), need: text.slice(0, end), leftOut: [...text.slice(end)].length, doneWhen: '' };
+}
+
+/** Said in the form, before anything is saved, when the message is longer than a card can hold. */
+function leftOutWords(n) {
+  return `This message is longer than a card can hold. ${n === 1 ? 'Its last character is' : `Its last ${n.toLocaleString('en-US')} characters are`} missing here; the message itself stays whole.`;
 }
 
 /**
@@ -43,7 +53,7 @@ export function makeCardBody(draft, ref, message) {
   if (!title) return { ok: false, reason: 'Give the card a title.' };
   if (!need) return { ok: false, reason: 'Say what is needed.' };
   if (!done) return { ok: false, reason: 'Say when it is done.' };
-  return { ok: true, body: { title: title.slice(0, 300), need: need.slice(0, 4000), doneWhen: [{ id: 'd1', text: done.slice(0, 500) }], outward: false, source: { conversationKey, messageId } } };
+  return { ok: true, body: { title: title.slice(0, 300), need: need.slice(0, NEED_MAX), doneWhen: [{ id: 'd1', text: done.slice(0, 500) }], outward: false, source: { conversationKey, messageId } } };
 }
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
@@ -52,7 +62,7 @@ function bearer() { try { return localStorage.getItem('instar_token') || ''; } c
 export function openMakeCard(message, ref, { onMade } = {}) {
   const draft = makeCardDraft(message);
   const title = el('input', { class: 'reason-input', type: 'text', maxlength: '300', 'aria-label': 'Card title', value: draft.title });
-  const need = el('textarea', { class: 'paste-text', maxlength: '4000', 'aria-label': 'What is needed' });
+  const need = el('textarea', { class: 'paste-text', maxlength: String(NEED_MAX), 'aria-label': 'What is needed' });
   need.value = draft.need;
   const done = el('input', { class: 'reason-input', type: 'text', maxlength: '500', 'aria-label': 'Done when', placeholder: 'For example: the date is chosen' });
   const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
@@ -82,7 +92,7 @@ export function openMakeCard(message, ref, { onMade } = {}) {
   sheet({ title: 'Make a card' },
     el('p', { class: 'need-sub', text: 'The card links back to this message.' }),
     el('label', { class: 'need-sub', text: 'Title' }), title,
-    el('label', { class: 'need-sub', text: 'What is needed' }), need,
+    el('label', { class: 'need-sub', text: 'What is needed' }), draft.leftOut ? note(leftOutWords(draft.leftOut)) : null, need,
     el('label', { class: 'need-sub', text: 'Done when' }), done,
     status, el('div', { class: 'confirm-row' }, cancel, go));
 }

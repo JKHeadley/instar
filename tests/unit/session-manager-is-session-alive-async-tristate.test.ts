@@ -354,6 +354,7 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
         ].join('\n') };
       },
       'display-message': (args) => {
+        if (args.includes(';')) return { ok: '' }; // the shared pane read, unanswered here
         const name = args[2].slice(1, -1);
         single.push(name);
         if (name === 'gone') return { reject: absentErr() };
@@ -369,6 +370,69 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(single.sort()).toEqual(['bare-shell', 'gone', 'other-window', 'pane-dead']);
     expect(names.filter((id) => state.getSession(id)!.status === 'running').sort())
       .toEqual(['live-a', 'live-b', 'other-window']);
+  });
+
+  /** Answers the shared alive question and the shared pane read; `single` gets what is asked per session. */
+  const sharedAnswers = (rowsOf: Record<string, string[]>, single: string[], shared: string[][], onRead = () => {}): typeof opHandlers => {
+    const names = Object.keys(rowsOf);
+    return {
+      'list-panes': (args) => {
+        if (args.includes('-a')) return { ok: names.map((n) => `${n}||110||claude||claude`).join('\n') };
+        single.push('list-panes');
+        return { ok: '4242' };
+      },
+      'display-message': (args) => {
+        if (!args.includes(';')) { single.push('display-message'); return { ok: '/work' }; }
+        shared.push(args);
+        onRead();
+        const mark = args[4].split(' ')[0];
+        // 100 rows of history exist, 80 of them are sent, and the pane is 2 rows high.
+        // Since 3.8 a busy tmux may leave the end of an answer empty and exit 0.
+        const head = (n: string) => (n === 'cut-short' ? '100   ||' : `100 2 1 4242 ${n}||/work`);
+        return { ok: names.map((n) => `${mark} ${head(n)}\n${rowsOf[n].join('\n')}\n`).join('') };
+      },
+      'capture-pane': () => { single.push('capture-pane'); return { ok: 'working\n' }; },
+    };
+  };
+  const saveRunning = (id: string): void => state.saveSession({
+    id, name: id, status: 'running', tmuxSession: id,
+    startedAt: new Date(Date.now() - 600_000).toISOString(), prompt: 'p',
+  } as Session);
+  const screen = (at: number, text: string): string[] => Array.from({ length: 82 }, (_, i) => (i === at ? text : `row ${i}`));
+
+  it('monitorTick reads all panes in one tmux start, each reader at its own depth', async () => {
+    (manager as unknown as { config: SessionManagerConfig }).config.completionPatterns = ['ALL DONE'];
+    // The completion check reads 30 rows of history and the pane itself: the last 32 of these 82 rows.
+    const rows = { 'just-too-old': screen(49, 'ALL DONE'), 'just-in-reach': screen(50, 'ALL DONE'), 'cut-short': screen(81, 'ALL DONE') };
+    for (const id of Object.keys(rows)) saveRunning(id);
+    const single: string[] = [];
+    const shared: string[][] = [];
+    opHandlers = sharedAnswers(rows, single, shared);
+    await maintenanceTicks.get(manager)!();
+
+    expect(shared).toHaveLength(1);
+    expect(shared[0].filter((a) => a === 'capture-pane')).toHaveLength(3);
+    expect(single).toEqual(['capture-pane', 'capture-pane']); // both for 'cut-short': completion check and screen
+    expect(state.getSession('cut-short')!.status).toBe('running');
+    expect(state.getSession('just-too-old')!.status).toBe('running');
+    expect(state.getSession('just-in-reach')!.status).not.toBe('running');
+  });
+
+  it('monitorTick reads a pane singly when the shared read is more than two seconds old', async () => {
+    const rows = { one: screen(81, 'x'), two: screen(81, 'x') };
+    for (const id of Object.keys(rows)) saveRunning(id);
+    const single: string[] = [];
+    const real = Date.now;
+    let late = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + late);
+    try {
+      opHandlers = sharedAnswers(rows, single, [], () => { late = 2500; });
+      await maintenanceTicks.get(manager)!();
+    } finally {
+      clock.mockRestore();
+    }
+    // The completion check and the screen, for each of the two sessions.
+    expect(single.filter((op) => op === 'capture-pane')).toHaveLength(4);
   });
 
   it('monitorTick checks every session singly when the shared question gets no answer', async () => {

@@ -471,6 +471,11 @@ export const RESUME_REOPEN_FAILED_NOTE =
 /** Lines captured per startup-tail sample — enough to show a menu/banner/error,
  *  small enough to be a negligible per-tick cost. */
 const STARTUP_TAIL_LINES = 15;
+/** Rows of history one shared pane read brings; every reader in the monitor beat wants this many or fewer. */
+const PANE_READ_ROWS = 80;
+/** Sessions per shared read. Below both limits even when every row is full: tmux takes 16 KB of
+ *  command (a session needs about 200 characters), a child process may answer with 1 MB. */
+const PANES_PER_READ = 20;
 
 const DEFAULT_MAX_DURATION_MINUTES = 240;
 
@@ -687,6 +692,9 @@ export interface SessionManagerEvents {
 }
 
 class StageBInactiveError extends Error {}
+
+/** One session as `readPanesTogether` saw it; `null` = too old by now, read it on its own. */
+interface PaneRead { cwd: string; panePid: () => string | null; rows: (lines: number) => string | null }
 
 /**
  * Tri-state outcome of a hot-path tmux call (tmux-event-loop-resilience §A).
@@ -5072,6 +5080,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       }
       const shownAlive = await this.sessionsShownAlive(running);
+      const readTogether = await this.readPanesTogether([...shownAlive]);
       for (const session of running) {
         let ageMs: number | undefined;
         if (session.startedAt) ageMs = Date.now() - new Date(session.startedAt).getTime();
@@ -5115,7 +5124,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
         if (alive === true && session.framework === CODEX_CLI_FRAMEWORK) liveCodexIds.add(session.id);
 
-        await this.recordBuildContextMaybeAsync(session.tmuxSession);
+        const seen = readTogether.get(session.tmuxSession);
+        await this.recordBuildContextMaybeAsync(session.tmuxSession, seen);
 
         // ── Rerouted-interactive completion branch (june15-headless-spawn-
         // reroute, PR2 O1) ──
@@ -5229,7 +5239,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // (catches sessions where Claude finished but tmux is still open)
         if (!this.config.protectedSessions.includes(session.tmuxSession) &&
             !this.isStandingSession(session.tmuxSession) &&
-            await this.detectCompletionMaybeAsync(session.tmuxSession)) {
+            await this.detectCompletionMaybeAsync(session.tmuxSession, seen)) {
           console.log(`[SessionManager] Session "${session.name}" completed (pattern detected). Cleaning up.`);
           // Emit beforeSessionKill so listeners (TopicResumeMap, SlackAdapter) can save resume UUIDs
           this.emit('beforeSessionKill', session);
@@ -5377,7 +5387,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (!this.config.protectedSessions.includes(session.tmuxSession) && !this.isReaping(session.id)) {
           // One 80-row capture feeds the 5-row tail below AND the resolver's non-blank
           // reads (second-pass review 2026-10-19: no second capture per tick).
-          const rawTail = await this.captureRawTailMaybeAsync(session.tmuxSession, 80);
+          const rawTail = seen?.rows(PANE_READ_ROWS) ?? await this.captureRawTailMaybeAsync(session.tmuxSession, PANE_READ_ROWS);
           const output = rawTail === null ? null : meaningfulTail(rawTail, 5);
 
           // ── Permission-Prompt Auto-Resolver (always-on safety floor) ──
@@ -5412,14 +5422,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
           // ── Prompt Gate: feed captured output to InputDetector ──
           if (this.promptDetector && output && !confinedSession) {
-            const fullOutput = await this.captureOutputMaybeAsync(session.tmuxSession, 50);
+            const fullOutput = seen?.rows(50) ?? await this.captureOutputMaybeAsync(session.tmuxSession, 50);
             if (fullOutput) {
               this.promptDetector.onCapture(session.tmuxSession, fullOutput);
             }
           }
 
           // Two conditions must BOTH be true for idle: prompt pattern + no active processes
-          const isActuallyIdle = isIdleAtPrompt && !(await this.hasActiveProcessesMaybeAsync(session.tmuxSession));
+          const isActuallyIdle = isIdleAtPrompt && !(await this.hasActiveProcessesMaybeAsync(session.tmuxSession, seen));
 
           if (isActuallyIdle) {
             const now = Date.now();
@@ -7999,6 +8009,41 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return shown;
   }
 
+  /**
+   * Folder, process number and last rows of many sessions from one tmux start, so a monitor beat does
+   * not start tmux up to four times per session. The rows are the exact text of a single
+   * `capture-pane -S -N`. A session that is not answered here, and any answer older than two seconds
+   * (the age the shared process table may have), is read on its own as before.
+   */
+  private async readPanesTogether(names: string[]): Promise<Map<string, PaneRead>> {
+    const read = new Map<string, PaneRead>();
+    if (names.length < 2) return read;
+    const mark = randomUUID(); // new each time: no pane can already show it
+    for (let i = 0; i < names.length; i += PANES_PER_READ) {
+      const at = Date.now();
+      const args = names.slice(i, i + PANES_PER_READ).flatMap((name) => [
+        'display-message', '-p', '-t', `=${name}:`, `${mark} #{history_size} #{pane_height} #{window_panes} #{pane_pid} #{session_name}||#{pane_current_path}`, ';',
+        'capture-pane', '-p', '-t', `=${name}:`, '-S', `-${PANE_READ_ROWS}`, ';',
+      ]);
+      const out = await this.tmuxExecCoalesced('read-together', String(i), args.slice(0, -1));
+      if (out.state !== 'success') continue;
+      for (const part of out.stdout.split(`${mark} `).slice(1)) {
+        const end = part.indexOf('\n');
+        const head = /^(\d+) (\d+) (\d+) (\d+) (.+?)\|\|(.*)$/.exec(part.slice(0, end));
+        if (!head) continue;
+        const [, history, height, panes, pid, name, cwd] = head;
+        const rows = part.slice(end + 1).split('\n').slice(0, -1);
+        const fresh = () => Date.now() - at <= 2000;
+        read.set(name, {
+          cwd,
+          panePid: () => (panes === '1' && fresh() ? pid : null),
+          rows: (lines) => (fresh() ? rows.slice(-(Math.min(Number(history), lines) + Number(height))).join('\n') + '\n' : null),
+        });
+      }
+    }
+    return read;
+  }
+
   /** Keep only failed panes long enough for the monitor to read
    * `pane_dead_status`. Clean exit (0) still follows tmux's normal teardown. */
   private retainFailedExitStatus(tmuxSession: string): void {
@@ -8328,9 +8373,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * to TRUE (assume active — never kill on an unprobeable process tree). The
    * pure tree-walk is the SAME `computeHasActiveProcesses` the sync path uses.
    */
-  private async hasActiveProcessesAsync(tmuxSession: string): Promise<boolean> {
+  private async hasActiveProcessesAsync(tmuxSession: string, seen?: PaneRead): Promise<boolean> {
     try {
-      const panes = await this.tmuxExecCoalesced('list-panes', tmuxSession, [
+      const knownPid = seen?.panePid();
+      const panes: TmuxOutcome = knownPid ? { state: 'success', stdout: knownPid } : await this.tmuxExecCoalesced('list-panes', tmuxSession, [
         'list-panes',
         '-t',
         `=${tmuxSession}:`,
@@ -8410,14 +8456,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ? this.captureMeaningfulTailAsync(tmuxSession, lines)
       : this.captureMeaningfulTail(tmuxSession, lines);
   }
-  private async hasActiveProcessesMaybeAsync(tmuxSession: string): Promise<boolean> {
+  private async hasActiveProcessesMaybeAsync(tmuxSession: string, seen?: PaneRead): Promise<boolean> {
     return this.tmuxAsyncEnabled
-      ? this.hasActiveProcessesAsync(tmuxSession)
+      ? this.hasActiveProcessesAsync(tmuxSession, seen)
       : this.hasActiveProcesses(tmuxSession);
   }
-  private async detectCompletionMaybeAsync(tmuxSession: string): Promise<boolean> {
+  private async detectCompletionMaybeAsync(tmuxSession: string, seen?: PaneRead): Promise<boolean> {
     return this.tmuxAsyncEnabled
-      ? this.detectCompletionAsync(tmuxSession)
+      ? this.detectCompletionAsync(tmuxSession, seen)
       : this.detectCompletion(tmuxSession);
   }
   private async detectSessionCompletionMaybeAsync(session: Session): Promise<boolean> {
@@ -8425,9 +8471,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ? this.detectSessionCompletionAsync(session)
       : this.detectSessionCompletion(session);
   }
-  private async recordBuildContextMaybeAsync(tmuxSession: string): Promise<void> {
+  private async recordBuildContextMaybeAsync(tmuxSession: string, seen?: PaneRead): Promise<void> {
     return this.tmuxAsyncEnabled
-      ? this.recordBuildContextAsync(tmuxSession)
+      ? this.recordBuildContextAsync(tmuxSession, seen)
       : void this.recordBuildContext(tmuxSession);
   }
   private async sendKeyMaybeAsync(tmuxSession: string, key: string): Promise<boolean> {
@@ -9180,9 +9226,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** Async twin of recordBuildContext — async cwd probe, SAME persistence. */
-  private async recordBuildContextAsync(tmuxSession: string): Promise<void> {
+  private async recordBuildContextAsync(tmuxSession: string, seen?: PaneRead): Promise<void> {
     if (!this.buildContextStore) return;
-    const currentCwd = await this.currentPaneCwdAsync(tmuxSession);
+    const currentCwd = seen?.cwd || await this.currentPaneCwdAsync(tmuxSession);
     if (!currentCwd) return;
     try {
       this.buildContextStore.record(tmuxSession, this.config.projectDir, currentCwd);
@@ -10195,8 +10241,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** Async twin of detectCompletion — bounded capture, identical pattern scan. */
-  private async detectCompletionAsync(tmuxSession: string): Promise<boolean> {
-    const output = await this.captureOutputAsync(tmuxSession, 30);
+  private async detectCompletionAsync(tmuxSession: string, seen?: PaneRead): Promise<boolean> {
+    const output = seen?.rows(30) ?? await this.captureOutputAsync(tmuxSession, 30);
     return this.matchesAnyPattern(output, this.config.completionPatterns);
   }
 
