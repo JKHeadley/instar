@@ -46,6 +46,11 @@ function mgr(config: Record<string, unknown> = { developmentAgent: true, monitor
   return new MachineCoherenceEpisodeManager(dir, resolveMachineCoherenceConfig(config));
 }
 
+function expectNoticeOnly(description: string) {
+  expect(description).toContain('Nothing was changed. If you want one of these changed, tell me which one and how, in your own words.');
+  expect(description).not.toMatch(/fix it|leave it|reply|tell me which way|tell me which model|I'll|I will|restart|failover|further nagging/i);
+}
+
 describe('open (§4.1) + raiser/live gating (§4.2)', () => {
   it('raiser + live: opens an episode, raises ONE item, persists durably', () => {
     const m = mgr();
@@ -279,7 +284,7 @@ describe('§4.2.1 pendingFix state machine', () => {
     expect(m.status().openEpisode?.pendingFix).toBeNull();
   });
 
-  it('a default-model row never auto-proposes (a tie could propose removing Opus) and asks which model to use', () => {
+  it('different default models stay a manual decision without a reply offer', () => {
     const m = mgr();
     // The lease holder (m_laptop) has nothing set — the holder tie-break would pick "account-default".
     const vc = { m_laptop: 'account-default', m_mini: 'claude-opus-5-5' };
@@ -291,20 +296,24 @@ describe('§4.2.1 pendingFix state machine', () => {
     if (raise?.kind === 'raise') {
       expect(raise.description).toContain('the default claude-code model for topics with no model pin');
       expect(raise.description).toContain('the laptop=account-default, the mini=claude-opus-5-5');
-      expect(raise.description).toContain('Tell me which model you want on all of them');
+      expectNoticeOnly(raise.description);
+      expect(raise.description).toContain("account-default means no model is set on that machine, so the login's own default runs");
       expect(raise.description).not.toContain('root switch');
       expect(raise.description).not.toContain('Reply **fix it**');
     }
   });
 
-  it('an EXCLUDED root class (developmentAgent) renders the manual decision block, no pendingFix', () => {
+  it('an excluded root setting explains its impact without offering a change', () => {
     const m = mgr();
     const devRow = { identity: skewRowIdentity('flag', 'developmentAgent', { m_laptop: 'true', m_mini: 'false' }), dimension: 'flag' as const, key: 'developmentAgent', participants: ['m_laptop', 'm_mini'], valueClasses: { m_laptop: 'true', m_mini: 'false' } };
     const eff = m.reconcile(input({ confirmedRows: [devRow] }));
     expect(m.status().openEpisode?.pendingFix).toBeNull();
     const raise = eff.find((e) => e.kind === 'raise');
-    expect(raise?.kind === 'raise' && raise.description).toContain('root switch');
-    expect(raise?.kind === 'raise' && raise.description).toContain("do nothing until you say");
+    expect(raise).toBeDefined();
+    expectNoticeOnly(raise!.description);
+    expect(raise!.description).toContain('developmentAgent');
+    expect(raise!.description).toContain('the laptop=true, the mini=false');
+    expect(raise!.description).toContain('Changing this root switch affects more than this setting');
   });
 
   it('Know Your Principal: approveFix from an UNVERIFIED sender is refused', () => {
@@ -394,34 +403,20 @@ describe('§4.2.1-v after a same-key shift (CMT-2635)', () => {
   });
 });
 
-describe('§4.2 verbatim body render', () => {
-  it('divergent == raiser (self): impact-first, fix-it/leave-it, failover named when holding the lease', () => {
-    const m = mgr();
-    // laptop=live, mini=dark → majority tie (2-machine) → lease holder (laptop, live) is target → mini is divergent.
-    // Make SELF the divergent machine: self=mini, raiser=mini, holder=mini(live side)…
-    // Simplest: self=laptop is holder+live; divergent=mini. So NOT self. Test the other-machine branch here,
-    // and the self branch below with self=mini.
-    const effects = m.reconcile(input());
-    const raise = effects.find((e) => e.kind === 'raise');
-    expect(raise?.kind === 'raise' && raise.summary).toContain('drifted apart');
-    expect(raise?.kind === 'raise' && raise.description).toContain('**fix it**');
-    expect(raise?.kind === 'raise' && raise.description).toContain('**leave it**');
-    // mini is the divergent machine, not self → the "from my own hands there" branch.
-    expect(raise?.kind === 'raise' && raise.description).toContain('from my own hands there');
-    expect(raise?.kind === 'raise' && raise.description).toContain('the mini');
-  });
-
-  it('divergent == self + holds lease: names the failover to the peer', () => {
-    const m = mgr();
-    // self = mini (the divergent side); mini holds the lease; target value = laptop's (majority tiebreak → holder).
-    // Force target toward laptop by making mini the lease holder? direction = holder value when no majority.
-    // With holder=m_mini, target = mini's value (dark) → divergent = laptop. That flips it. Instead set holder=laptop
-    // so target=live, divergent=mini=self.
-    const effects = m.reconcile(input({ selfMachineId: 'm_mini', raiserMachineId: 'm_mini', leaseHolderMachineId: 'm_laptop' }));
-    // Wait: holder=laptop → target=live → divergent=mini=self. self holds lease? leaseHolder=laptop≠self, so NO failover clause.
-    const raise = effects.find((e) => e.kind === 'raise');
-    expect(raise?.kind === 'raise' && raise.description).toContain('here on the mini');
-    expect(raise?.kind === 'raise' && raise.description).toContain('restart my own server');
+describe('machine settings notices', () => {
+  it.each([
+    ['local', 'm_mini'],
+    ['remote', 'm_laptop'],
+  ])('reports a %s difference and its impact without offering an action', (_, self) => {
+    // The laptop holds the lease. The mini differs from it in both cases.
+    const effects = mgr().reconcile(input({ selfMachineId: self, raiserMachineId: self }));
+    const raise = effects.find(e => e.kind === 'raise');
+    expect(raise).toBeDefined();
+    expectNoticeOnly(raise!.description);
+    expect(raise!.summary).toContain('cross-machine conversation-move');
+    expect(raise!.description).toContain(raise!.summary);
+    expect(raise!.description).toContain('seamlessness.ws13Reconcile');
+    expect(raise!.description).toContain('the laptop=live, the mini=dark');
   });
 });
 

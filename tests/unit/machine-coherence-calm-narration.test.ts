@@ -80,6 +80,7 @@ describe('M-P2 calm narration (manager semantics)', () => {
     expect(raise!.silent).toBe(true);
     expect(raise!.description).not.toContain('fix it'); // calm copy: no decision prompt
     expect(raise!.description).toContain('self-heal');
+    expect(raise!.description).not.toContain('decision prompt');
   });
 
   it('calmRaiseNotify:true restores a buzzing calm raise (rollback lever)', () => {
@@ -91,7 +92,7 @@ describe('M-P2 calm narration (manager semantics)', () => {
     expect(raise!.priority).toBe('NORMAL');
   });
 
-  it('a flag episode stays loud: HIGH, notifying, with the fix prompt machinery', () => {
+  it('a flag episode stays loud: HIGH and notifying', () => {
     const flagRow: SkewRow = {
       identity: 'flag|monitoring.burnDetection.enabled|m1=true,m2=false',
       dimension: 'flag', key: 'monitoring.burnDetection.enabled', participants: ['m1', 'm2'],

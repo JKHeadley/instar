@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-26T16:22:45.074Z",
+  "slug": "group-a-difference-notice-offers-no-empty-reply",
+  "headCommit": "b7c15f46a6b49921851f5cc71179bea56e910b10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 110,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/machineCoherenceEpisodeManager.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 32,
+    "deletedLines": 78
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "328ec921bacb2c4b3402ffe2bd91e842e833cd473efd005d11ddcb14d463f6ae",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three source files, words only: one notice and the instruction text about it. No decision, route, setting or stored form changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T16-22-10-473Z-group-a-difference-notice-offers-no-empty-reply-b33dbd4e.json",
+      "hash": "a0b736704521a7aad07af70b556406abe46d4c7d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-difference-notice-offers-no-empty-reply.md",
+      "hash": "333f2d4b7244d3a5659c1ffdc9472b196310e03e",
+      "stagedHash": "333f2d4b7244d3a5659c1ffdc9472b196310e03e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 44
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 513
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 165
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 171
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 201
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 122
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1133
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 12,
+        "baseBlob": "12a9fdf474b24b11100e7e0b4e0121d2a4281a19",
+        "stagedBlob": "bb1e58da8e926d1859830b88a20786dec6c2732e"
+      },
+      {
+        "path": "src/monitoring/machineCoherenceEpisodeManager.ts",
+        "added": 18,
+        "deleted": 65,
+        "baseBlob": "b282f9c5224f3e096f63bf1ef1bb01f3e2556865",
+        "stagedBlob": "234e2bb6e341858d1500d13931a4c2b810e63abe"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "90be327df04c14e163b667206896f1e45bd1a126",
+        "stagedBlob": "b39405c23098c41dac7e529bf1de824188cca74b"
+      }
+    ]
+  }
+}

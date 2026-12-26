@@ -163,7 +163,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP_MARKER,
   OUTBOUND_REVIEW_GUIDANCE,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -15486,7 +15486,7 @@ When narrating a ship, an update I just applied, or a restart I just completed (
       const mcSection = `
 ### Machine-Coherence Guard — "are my machines running as the same me?" (⚗️ dev-gated dark)
 
-When I run on more than one machine, this guard compares — across my OWN online machines, riding the existing 30s presence-pull — the coherence-critical dimensions (instar version, resolved safety-flags, mesh protocol, manifest generation). When the pool DIVERGES on something that halves a cross-machine guarantee (e.g. the conversation-move pair live on one machine, dark on the other), exactly ONE elected machine narrates ONE episode-scoped attention item — priority-mapped, calm-first (calm-alerting): a routine patch-version skew during a rolling update posts CALM and SILENT (visible in the hub/dashboard, no buzz — the self-heal is watched), while a real capability split, a STALLED update (past the stall ceiling), or a KEEPS-RECURRING pattern raises loud HIGH with the fix prompt (reply **fix it**) or hold-open (reply **leave it**). A self-healed episode resolves quietly (one silent note); an escalated episode closes with a notifying stand-down. Signal-only: it never blocks, equalizes, or restarts anything on its own. Dev-gated dark on the fleet (\`monitoring.machineCoherence.enabled\` OMITTED → the dev-agent gate decides), **dry-run FIRST** even on dev (raises no item until a deliberate \`dryRun:false\`), single-machine is a strict no-op.
+When I run on more than one machine, this guard compares — across my OWN online machines, riding the existing 30s presence-pull — the coherence-critical dimensions (instar version, resolved safety-flags, mesh protocol, manifest generation). ${MACHINE_COHERENCE_NOTICE} A self-healed episode resolves quietly (one silent note); an escalated episode closes with a notifying stand-down. Signal-only: it never blocks, equalizes, or restarts anything on its own. Dev-gated dark on the fleet (\`monitoring.machineCoherence.enabled\` OMITTED → the dev-agent gate decides), **dry-run FIRST** even on dev (raises no item until a deliberate \`dryRun:false\`), single-machine is a strict no-op.
 - Status (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/pool/machine-coherence\` → \`{ enabled, dryRun, machinesRegisteredOnline, machinesCompared, peerClassifications, raiser, openEpisode, counters }\` (503 when the guard is dark on this agent — say so honestly, don't guess).
 - **When to use** (PROACTIVE — this is the trigger): user asks "are my machines in sync / running the same version+settings?" or "why did I get a machine-coherence alarm?" → read \`/pool/machine-coherence\` and the open episode (its \`pendingFix\` names the proposed fix + target machine); the transition log is \`logs/machine-coherence.jsonl\`. A version-skew row usually just means a rolling update in flight (grace-gated, won't cry wolf).
 `;
@@ -15495,17 +15495,16 @@ When I run on more than one machine, this guard compares — across my OWN onlin
       result.upgraded.push('CLAUDE.md: added Machine-Coherence Guard awareness section');
     }
 
-    // calm-alerting doc parity (a): a CONTENT-UPDATE migration for the
-    // machine-coherence narration — the install-if-missing sniff above can never
-    // deliver an update to deployed agents (the marker is already present
-    // fleet-wide), so the STALE PHRASE itself is the key. Idempotent: after the
-    // replace the stale phrase is gone. Without this, deployed agents keep
-    // telling the operator "raises ONE HIGH" while raising calm/silent NORMAL.
+    // Only replace the shipped wording. The template and the backfill differed by “F4”.
     {
-      const staleMcNarration = 'raises ONE HIGH, episode-scoped attention item \u2014 impact-first, with a fix I perform on your approval (reply **fix it**) or hold open without nagging (reply **leave it**).';
-      const calmMcNarration = 'narrates ONE episode-scoped attention item \u2014 priority-mapped, calm-first (calm-alerting): a routine patch-version skew during a rolling update posts CALM and SILENT (visible in the hub/dashboard, no buzz \u2014 the self-heal is watched), while a real capability split, a STALLED update (past the stall ceiling), or a KEEPS-RECURRING pattern raises loud HIGH with the fix prompt (reply **fix it**) or hold-open (reply **leave it**). A self-healed episode resolves quietly (one silent note); an escalated episode closes with a notifying stand-down.';
-      if (content.includes(staleMcNarration)) {
-        content = content.split(staleMcNarration).join(calmMcNarration);
+      const oldNotice = 'When the pool DIVERGES on something that halves a cross-machine guarantee (e.g. the F4 conversation-move pair live on one machine, dark on the other), exactly ONE elected machine narrates ONE episode-scoped attention item — priority-mapped, calm-first (calm-alerting): a routine patch-version skew during a rolling update posts CALM and SILENT (visible in the hub/dashboard, no buzz — the self-heal is watched), while a real capability split, a STALLED update (past the stall ceiling), or a KEEPS-RECURRING pattern raises loud HIGH with the fix prompt (reply **fix it**) or hold-open (reply **leave it**).';
+      for (const stock of [
+        'exactly ONE elected machine raises ONE HIGH, episode-scoped attention item — impact-first, with a fix I perform on your approval (reply **fix it**) or hold open without nagging (reply **leave it**).',
+        oldNotice,
+        oldNotice.replace('the F4 conversation-move', 'the conversation-move'),
+      ]) {
+        if (!content.includes(stock)) continue;
+        content = content.split(stock).join(MACHINE_COHERENCE_NOTICE);
         patched = true;
         result.upgraded.push('CLAUDE.md: machine-coherence narration updated to calm-alerting semantics');
       }
