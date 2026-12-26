@@ -20,6 +20,11 @@
  * Many short calls freeze the loop as well as one long one, so every five minutes one `sum` line adds all of these calls up
  * per caller; of the calls under 1 ms, too many to name each, about one in 200 names its caller (`shortTop`). Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
  *
+ * Also timed (25 Dec 2026: 85 of 103 frozen seconds lay in no recorded call, and in half of them the main thread was stuck inside the
+ * system): the database calls in WRAPPED_SQL. better-sqlite3 answers in the calling thread, and every database of the process shares
+ * the same two prototypes. A line says `sqlRun` and who called, never the query, a value or the file.
+ * Unseen: opening a database (a constructor), and `iterate`, whose time is spread over the caller's loop.
+ *
  * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the program name
  * ONLY when it is in a fixed list of programs this code starts (else 'other'; every execSync shell
  * string is 'sh'), the duration, and the caller's function name, file basename and line. Never
@@ -54,7 +59,10 @@ const WRAPPED_FS = [
   'openSync', 'readdirSync', 'readFileSync', 'readSync', 'realpathSync', 'renameSync', 'statSync', 'unlinkSync', 'writeFileSync', 'writeSync',
 ] as const;
 type FsFnName = (typeof WRAPPED_FS)[number];
-type WrappedName = SyncFnName | 'spawn' | FsFnName;
+/** better-sqlite3's calls that work in the calling thread: on a statement, and on the database itself. */
+const WRAPPED_SQL = { statement: { run: 'sqlRun', get: 'sqlGet', all: 'sqlAll' }, database: { prepare: 'sqlPrepare', exec: 'sqlExec', pragma: 'sqlPragma', close: 'sqlClose' } } as const;
+type SqlFnName = 'sqlRun' | 'sqlGet' | 'sqlAll' | 'sqlPrepare' | 'sqlExec' | 'sqlPragma' | 'sqlClose';
+type WrappedName = SyncFnName | 'spawn' | FsFnName | SqlFnName;
 type AnyFn = (...a: unknown[]) => unknown;
 
 /** Calls of this and more are summed per caller; naming a caller takes some microseconds, so of the shorter ones about every SHORT_STEP-th is named. */
@@ -172,11 +180,11 @@ export function callerFrom(stack: string | undefined, label?: string): SyncCallR
 type Frame = NonNullable<SyncCallRecord['caller']>;
 const frameText = (f: Frame): string => `${f.fn} ${f.file}:${f.line}`;
 
-/** The frames outside this file and Node's internals, innermost first. */
+/** The frames outside this file, Node's internals and better-sqlite3's own files, innermost first. */
 function* appFrames(stack: string | undefined): Generator<Frame> {
   for (const raw of stack?.split('\n').slice(1) ?? []) {
     const line = raw.trim();
-    if (!line.startsWith('at ') || line.includes('node:')) continue;
+    if (!line.startsWith('at ') || line.includes('node:') || /[\\/]better-sqlite3[\\/]/.test(line)) continue; // its transaction() calls BEGIN and COMMIT itself
     const m = line.match(/^at (?:async )?(.*?) \((.*):(\d+):\d+\)$/) ?? line.match(/^at (?:async )?()(.*):(\d+):\d+$/);
     if (!m) continue;
     const file = (m[2] ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
@@ -278,6 +286,8 @@ export class SyncCallRecorder {
     // second startServer in one process never stacks wrappers or records each call twice.
     if (!target && registered()) return this;
     const req = createRequire(import.meta.url);
+    // First, so that loading the database module is not recorded and does not use up the first minute's lines.
+    if (!target) this.wrapSqlite(req);
     const cp = (target ?? req('node:child_process')) as Record<string, unknown>;
     const program = (name: SyncFnName) => (args: unknown[]) => commandBasename(name, args[0]);
     for (const name of WRAPPED) this.replace(cp, name, name, program(name));
@@ -292,6 +302,18 @@ export class SyncCallRecorder {
       try { (req('node:module') as { syncBuiltinESMExports?: () => void }).syncBuiltinESMExports?.(); } catch { this.faults += 1; } // @silent-fallback-ok: without the sync only CommonJS callers are measured; never stops the server
     }
     return this;
+  }
+
+  /** One empty database in memory is opened to reach the prototype all statements share, and closed again. */
+  private wrapSqlite(req: ReturnType<typeof createRequire>): void {
+    try {
+      const Database = req('better-sqlite3') as { new (file: string): { prepare(sql: string): object; close(): void }; prototype: Record<string, unknown> };
+      const db = new Database(':memory:');
+      let statement: Record<string, unknown>;
+      try { statement = Object.getPrototypeOf(db.prepare('SELECT 1')) as Record<string, unknown>; } finally { db.close(); }
+      for (const [key, name] of Object.entries(WRAPPED_SQL.statement)) this.replace(statement, key, name, () => 'sql');
+      for (const [key, name] of Object.entries(WRAPPED_SQL.database)) this.replace(Database.prototype, key, name, () => 'sql');
+    } catch { this.faults += 1; } // @silent-fallback-ok: counted on every record; without the module only the other calls are measured, never stops the server
   }
 
   /** Restore the originals (tests). */

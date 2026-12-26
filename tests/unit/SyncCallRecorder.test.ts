@@ -8,6 +8,7 @@ import fs, { lstatSync as esmLstatSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import cpModule from 'node:child_process';
+import Database from 'better-sqlite3';
 import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SyncCallRecorder, commandBasename, callerFrom, sumCallerFrom, installSyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
@@ -183,6 +184,54 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     const own = out.map((l) => JSON.parse(l) as SyncCallRecord).filter((r) => r.caller?.file === 'SyncCallRecorder.test.ts');
     expect(own.map((r) => [r.fn, r.cmd])).toEqual([['lstatSync', 'fs'], ['lstatSync', 'fs'], ['spawn', 'other']]);
     expect(out.join('')).not.toMatch(/no-such-private-name|private-argument/);
+  });
+
+  it('names who made a database call, the BEGIN and COMMIT of a transaction too, and never the query or a value', () => {
+    const out: string[] = [];
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', thresholdMs: 0, maxRecordsPerMinute: 10_000, write: (l) => out.push(l) }).install();
+    const db = new Database(':memory:');
+    try {
+      function makesTable() { db.exec('CREATE TABLE secret_table (v TEXT UNIQUE)'); }
+      makesTable();
+      const insert = db.prepare('INSERT INTO secret_table VALUES (?)');
+      function savesOne() { return insert.run('secret-value'); }
+      function savesTwo() { db.transaction(() => { insert.run('b'); insert.run('c'); })(); }
+      function readsOne() { return db.prepare('SELECT v FROM secret_table WHERE v = ?').get('b'); }
+      function readsAll() { return db.prepare('SELECT v FROM secret_table ORDER BY v').all(); }
+      function asksPragma() { return db.pragma('user_version', { simple: true }); }
+      expect(savesOne()).toMatchObject({ changes: 1 });
+      savesTwo();
+      expect(readsOne()).toEqual({ v: 'b' });
+      expect(readsAll()).toEqual([{ v: 'b' }, { v: 'c' }, { v: 'secret-value' }]);
+      expect(asksPragma()).toBe(0);
+      expect(savesOne).toThrow(/UNIQUE constraint failed/); // the call's own error stands
+    } finally { closesIt(); rec.uninstall(); }
+    function closesIt() { db.close(); }
+    const sql = out.map((l) => JSON.parse(l) as SyncCallRecord).filter((r) => r.fn.startsWith('sql'));
+    expect(sql.every((r) => r.cmd === 'sql' && r.caller?.file === 'SyncCallRecorder.test.ts')).toBe(true);
+    const by = (name: string) => sql.filter((r) => r.caller?.fn === name).map((r) => r.fn);
+    expect(by('makesTable')).toEqual(['sqlExec']);
+    expect(by('savesOne')).toEqual(['sqlRun', 'sqlRun']);
+    expect(by('savesTwo')).toEqual(['sqlRun', 'sqlRun']); // BEGIN and COMMIT; the two rows belong to the function inside
+    expect(by('readsOne')).toEqual(['sqlPrepare', 'sqlGet']);
+    expect(by('readsAll')).toEqual(['sqlPrepare', 'sqlAll']);
+    expect(by('asksPragma')).toEqual(['sqlPragma']); // once, not also the read inside it
+    expect(by('closesIt')).toEqual(['sqlClose']);
+    expect(out.join('\n')).not.toMatch(/secret|INSERT|SELECT|user_version/);
+  });
+
+  it('gives the database functions back when it is taken out', () => {
+    const db = new Database(':memory:');
+    try {
+      const statement = Object.getPrototypeOf(db.prepare('SELECT 1')) as Record<string, unknown>;
+      const all = () => [statement.run, statement.get, statement.all, ...(['prepare', 'exec', 'pragma', 'close'] as const).map((k) => Database.prototype[k])];
+      const before = all();
+      const rec = new SyncCallRecorder({ projectDir: '/tmp/x', write: () => {} }).install();
+      const during = all();
+      rec.uninstall();
+      expect(during.every((fn, i) => fn !== before[i])).toBe(true);
+      expect(all()).toEqual(before);
+    } finally { db.close(); }
   });
 
   it('adds up many short calls per caller, one line every five minutes', () => {

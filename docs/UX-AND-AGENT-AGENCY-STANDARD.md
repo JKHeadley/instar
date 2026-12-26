@@ -145,8 +145,13 @@ the most distinct and critical information in plain language:
 
 1. **What happened** — in the person's terms, naming the real thing (the
    machine's name, the conversation, the setting they chose).
-2. **What it means for them** — the consequence, stated once.
-3. **What they need to do, if anything** — or nothing at all, if nothing is needed.
+2. **What they need to do, if anything** — or that they need do nothing. This
+   stands on the first line, together with what happened.
+3. **What it means for them** — the consequence, stated once, after the first line.
+
+If a check could change the answer, say who is checking and what to do
+meanwhile; an open check is never an all-clear. Required links and the closing
+list of asks stay. `DS-WORDS-6` in `docs/DESIGN-STANDARD.md` holds the full rule.
 
 The test has two sides, and a message can fail either one:
 
@@ -164,16 +169,16 @@ Whether a message should be sent at all is decided first, by **Near-Silent
 Notifications** and **Conservative Outbound** in the Standards Registry; this rule
 governs how a message that does go out is written.
 
-**Before and after** (real messages):
+**Before and after** (the messages on the left were really sent; the right shows the wording to aim for):
 
 | Before | Fails | After |
 |---|---|---|
-| "This conversation moved machines mid-task (drain bound (30000ms) reached — final turn may be partial). Work resumes on the new machine — the final turn before the move may be partial." | Too technical: a raw internal reason, a millisecond count, "final turn"; says the same thing twice; does not name the machine. | "I moved this conversation to the Mac Studio before I'd finished my last step, so that step may be incomplete. The conversation carries on there. If that step matters, ask me to check it." |
-| "Session respawned." | Too vague and too technical at once: "respawned" is internal, and it says nothing about what it means. | After a restart already announced for your message: nothing, because the reply confirms it. Otherwise: "I've restarted my session for this conversation and I'm ready." |
-| "🔄 Session restarting — message queued." | Too vague: why, and will the message be answered? | "🔄 My session for this conversation had stopped, so I'm starting a new one. Your message is saved and I'll answer it once I'm back." |
-| "this topic's pinned profile wasn't applied before my last restart — applying it now (the session will briefly restart when idle) [#1]" | Too technical: "pinned profile", a "[#1]" counter. | "The model settings you chose for this conversation didn't take effect when I last restarted. I'm applying them now, which means a brief restart once I'm idle." |
-| "The session has stopped. Send a new message to start a fresh session with full conversation context." | Too vague: does not say why it stopped or whether anything was lost. | Say the cause and the consequence: "My session for this conversation stopped because it ran out of room. Nothing you sent is lost — send a message and I'll carry on in a fresh session that has our conversation so far." (only the parts that are true for that stop) |
-| "You asked me to … but it looks like that setting reverted. Config topic.model = "gpt-6-sol", expected "Opus 5.5"" | Too technical: a config path and a raw model id. | "You asked me to switch this conversation to Opus 5.5, but it's running GPT-6 Sol again. I'm switching it back now; tell me if you meant to change it." |
+| "This conversation moved machines mid-task (drain bound (30000ms) reached — final turn may be partial). Work resumes on the new machine — the final turn before the move may be partial." | Too technical: a raw internal reason, a millisecond count, "final turn"; says the same thing twice; does not name the machine. | "This conversation now runs on the Mac Studio; if my last step matters to you, ask me to check it. I moved before I'd finished it, so it may be incomplete." |
+| "Session respawned." | Too vague and too technical at once: "respawned" is internal, and it says nothing about what it means. | After a restart already announced for your message: nothing, because the reply confirms it. Otherwise: "I've restarted my session for this conversation and I'm ready. No action needed." |
+| "🔄 Session restarting — message queued." | Too vague: why, and will the message be answered? | "🔄 I'm starting a new session for this conversation; you don't need to send your message again. The old one had stopped. Your message is saved and I'll answer it once I'm back." |
+| "this topic's pinned profile wasn't applied before my last restart — applying it now (the session will briefly restart when idle) [#1]" | Too technical: "pinned profile", a "[#1]" counter. | "I'm applying the model settings you chose for this conversation now. No action needed. They didn't take effect when I last restarted, so there will be a brief restart once I'm idle." |
+| "The session has stopped. Send a new message to start a fresh session with full conversation context." | Too vague: does not say why it stopped or whether anything was lost. | Say the cause and the consequence: "My session for this conversation stopped; send a message and I'll carry on in a fresh one. It ran out of room. Nothing you sent is lost, and the fresh session has our conversation so far." (only the parts that are true for that stop) |
+| "You asked me to … but it looks like that setting reverted. Config topic.model = "gpt-6-sol", expected "Opus 5.5"" | Too technical: a config path and a raw model id. | "This conversation is running GPT-6 Sol again and I'm switching it back to Opus 5.5; tell me if you meant to change it. You had asked me for Opus 5.5." |
 
 **How it holds.** Notices the server writes itself go out on deterministic
 paths that skip the LLM tone gate on purpose, because an alarm must arrive
@@ -200,8 +205,9 @@ Sacred*). So their wording is held at build and test time, not at send time:
   standard both of those enforce.
 
 **Test**: Read the message as the person would, with no knowledge of Instar's
-internals. Can they tell what happened, what it means for them and what to do,
-on one read, without meeting a word they would have to look up?
+internals. Can they tell from the first line what happened and whether they need
+to do something, and from the rest what it means for them, on one read, without
+meeting a word they would have to look up?
 
 ## Applying the Standard
 
@@ -215,7 +221,7 @@ Before implementation, every feature spec must include:
 4. **Recovery path audit** — Every auth/verification flow has a recovery mechanism for the most common failure
 5. **Default audit** — Defaults match the common case, not the most cautious case
 6. **Identity audit** — Every person-facing name is bound to its ID; missing names never fall back to IDs
-7. **Wording audit** — Every message the feature sends a person passes Rule 8: what happened, what it means, what to do; no internal detail; fixed server notices live in `src/messaging/userNotices.ts`
+7. **Wording audit** — Every message the feature sends a person passes Rule 8: what happened and what to do on the first line, then what it means; no internal detail; fixed server notices live in `src/messaging/userNotices.ts`
 
 ### For Existing Features
 
