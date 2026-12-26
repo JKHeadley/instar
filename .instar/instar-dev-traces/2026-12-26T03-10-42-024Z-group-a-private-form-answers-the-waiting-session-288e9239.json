@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-a-private-form-answers-the-waiting-session",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T03:10:42.024Z",
+  "artifactPath": "upgrades/side-effects/group-a-private-form-answers-the-waiting-session.md",
+  "artifactSha256": "23f9a9995be5db079b0726a064cd2b882c1c930a616f655c38005fa0b5c7535a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/poolRouteGet.ts",
+    "src/data/state-coherence-registry.json",
+    "src/ecosystem/EcosystemIdeaService.ts",
+    "src/ecosystem/buildEcosystemIdeas.ts",
+    "src/ecosystem/sourceSearch.ts",
+    "src/memory/SemanticMemory.ts",
+    "src/monitoring/UsageLedger.ts",
+    "src/monitoring/localTopicSessions.ts",
+    "src/server/routes.ts",
+    "tests/e2e/autonomous-liveness-reconciler-lifecycle.test.ts",
+    "tests/integration/ecosystem-idea-service.test.ts",
+    "tests/integration/hybrid-search.test.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/integration/secret-drop-self-mint-hardening.test.ts",
+    "tests/unit/UsageLedger.slice4.test.ts",
+    "tests/unit/localTopicSessions.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-private-form-answers-the-waiting-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-private-form-answers-the-waiting-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cda44b1110463c395f2441ed29099a8e604854a26de4325c8ba5a2b642e7aa87",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T03:10:43.170Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

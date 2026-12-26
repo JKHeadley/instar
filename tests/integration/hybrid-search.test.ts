@@ -15,7 +15,7 @@
  * 9. rememberWithEmbedding() makes embedding immediately searchable
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -299,12 +299,20 @@ describe('Hybrid Search Integration', () => {
 
       expect(memory.stats().embeddingCount).toBe(0);
 
+      // One text for each turn of the event loop: a server must be able to answer in between.
+      let turn = 0;
+      const turns: number[] = [];
+      const ticking = setInterval(() => { turn++; }, 0);
+      const embed = vi.spyOn(sharedProvider, 'embed').mockImplementation(async () => { turns.push(turn); return new Float32Array(384).fill(0.1); });
       const progress: { done: number; total: number }[] = [];
       const embedded = await memory.embedAllEntities((done, total) => {
         progress.push({ done, total });
       });
 
+      clearInterval(ticking);
+      embed.mockRestore();
       expect(embedded).toBe(3);
+      expect(new Set(turns).size).toBe(3);
       expect(memory.stats().embeddingCount).toBe(3);
       expect(progress.length).toBeGreaterThan(0);
       expect(progress[progress.length - 1].done).toBe(3);

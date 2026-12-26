@@ -104,12 +104,12 @@ on quoted text. A wrong merge is corrected by splitting, and the event log keeps
 
 ### 5. Gap check
 
-Trusted code holds fresh checkouts of the agent's configured source roots, recording each commit. `ecosystemIdeas.sourceRoots` defaults on an Instar
+Trusted code makes fresh bare copies of the agent's configured source roots for each run, one commit deep, in a scratch folder outside the agent home, and records each commit. They are removed after the run. (An agent home may itself be a checkout of Instar, where the source guard rightly refuses a clone.) `ecosystemIdeas.sourceRoots` defaults on an Instar
 maintainer agent to `origin/main` of Instar and of `JKHeadley/instar-2`, and any agent developing its own project can name its own. With none configured
 the service answers 503 `no-source`.
 
 1. A model proposes search terms for the claim.
-2. Trusted code retrieves by meaning and by word, from its own rebuildable index: a dedicated `SemanticMemory` database at `.instar/state/ecosystem/index.db`, never the server's shared `state/semantic.db`, so nothing here can reach session recall or private memories. A small indexer feeds it chunks of the specs, standards and ledger, with the embedding provider wired in. Literal search over code uses those terms as fixed strings. Results are bounded, and a truncated result says so. If vector search is unavailable the search is recorded as `word-only`, and that idea cannot reach Now, because a word search alone misses a differently named feature, which is the usual way a gap claim is false.
+2. Trusted code retrieves by meaning and by word, from its own rebuildable index: a dedicated `SemanticMemory` database beside the checkouts, never the server's shared `state/semantic.db`, so nothing here can reach session recall or private memories. A small indexer feeds it chunks of the specs, standards and ledger, with the embedding provider wired in. Literal search over code uses those terms as fixed strings. Results are bounded, and a truncated result says so. If vector search is unavailable the search is recorded as `word-only`, and that idea cannot reach Now, because a word search alone misses a differently named feature, which is the usual way a gap claim is false.
 3. The model classifies: `gap`, `partial` (and how), `have-it` (and where), or `not-for-us` (and why), citing results.
 
 **A second read from another model family repeats steps 1 to 3 blind:** it never sees the first verdict or its search terms, and it sees
@@ -222,8 +222,8 @@ Posture: `unified`.
 - **Ledger:** a replicated store on the WS2 foundation, following `src/core/EvolutionActionsReplicatedStore.ts`. Identity is a stable idea id. Every field is clamped on receipt and peer rows are quoted data. Registered in the state-coherence registry with retention and in `WriteDomainRegistry`.
 - **Reviews and writes:** the serving lease holder only, epoch-fenced. After a lease move, the new holder resumes from the replicated cursor. A project may be re-read once, and repeats merge. `GET /ecosystem-ideas` answers from the local replica with its staleness.
 - **Clones** are a disposable cache, deleted after each run and read by no other machine, so they are not a state surface.
-- **Search index** (`.instar/state/ecosystem/index.db`): rebuildable from the source roots and the ledger on each machine that needs it, so it is a derived cache, not state to unify. Excluded from git sync.
-- **Storage:** the replicated store's files and the index go under `.instar/state/ecosystem/`, which git sync already excludes, in line with the WS2 rule, so no `.gitignore` migration is needed.
+- **Search index:** built from the source roots and the ledger for each run, in the same scratch folder, and removed with it, so it is not state to unify. Its texts are embedded one at a time with a pause as long as the work, because an embedding holds the server's main thread.
+- **Storage:** the replicated store's files go under `.instar/state/ecosystem/`, which git sync already excludes, in line with the WS2 rule, so no `.gitignore` migration is needed.
 - **Notices:** only the holder raises them, so one voice.
 
 ## Verifying the state, not its symbol

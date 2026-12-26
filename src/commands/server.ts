@@ -288,6 +288,7 @@ import { AccountSwitcher } from '../monitoring/AccountSwitcher.js';
 import { QuotaNotifier } from '../monitoring/QuotaNotifier.js';
 import { QuotaManager } from '../monitoring/QuotaManager.js';
 import { classifySessionDeath } from '../monitoring/QuotaExhaustionDetector.js';
+import { resolveLocalTopicSessions } from '../monitoring/localTopicSessions.js';
 import { createContextCompactionAttempt } from '../monitoring/ContextCompactionControl.js';
 import { SessionWatchdog } from '../monitoring/SessionWatchdog.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
@@ -14109,6 +14110,16 @@ export async function startServer(options: StartOptions): Promise<void> {
               return null;
             }
           })();
+          const localTopicSessions = () => {
+            const records = sessionManager.listRunningSessions();
+            const sessions = resolveLocalTopicSessions(
+              records,
+              (sessionName) => telegram?.getTopicForSession(sessionName) ?? null,
+              (topicId) => telegram?.getSessionForTopic(topicId) ?? null,
+              (topicId, sessionName) => telegram?.registerTopicSession(topicId, sessionName),
+            );
+            return { records, sessions };
+          };
           const reconciler = new AutonomousLivenessReconciler(
             {
               now: () => Date.now(),
@@ -14136,18 +14147,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               },
               cosStandDown: (topicId) => _cosStandDownFor(topicId),
               liveTopicSnapshot: () => {
-                const set = new Set<number>();
-                for (const s of sessionManager.listRunningSessions()) {
-                  const t = resolveTopicForTmux(s.tmuxSession);
-                  if (t != null) set.add(t);
-                }
-                return set;
+                return new Set(localTopicSessions().sessions.sessions.keys());
               },
               idleTopicSnapshot: () => {
                 const idle = new Map<number, string>();
-                for (const s of sessionManager.listRunningSessions()) {
-                  const topicId = resolveTopicForTmux(s.tmuxSession);
-                  if (topicId == null) continue;
+                const { records, sessions } = localTopicSessions();
+                for (const [topicId, sessionName] of sessions.sessions) {
+                  const s = records.find((record) => record.tmuxSession === sessionName);
+                  if (!s) continue;
                   const frame = sessionManager.captureOutput(s.tmuxSession, 60);
                   if (frame && SessionReaper.isPositivelyIdle(s.framework, frame)) idle.set(topicId, s.tmuxSession);
                 }
@@ -14218,10 +14225,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // Consistent across the resume map + the running-session list: a
                 // topic resolving to >1 distinct live session is ambiguous.
                 try {
-                  const live = sessionManager
-                    .listRunningSessions()
-                    .filter((s) => resolveTopicForTmux(s.tmuxSession) === topicId);
-                  return live.length <= 1; // 0 (orphaned, expected) or 1 → unambiguous
+                  const { sessions } = localTopicSessions();
+                  return !sessions.ambiguousTopics.has(topicId);
                 } catch {
                   // @silent-fallback-ok — can't resolve the binding → treat as
                   // AMBIGUOUS (false), which routes to attention, never an

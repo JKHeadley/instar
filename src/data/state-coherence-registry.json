@@ -3288,7 +3288,7 @@
     },
     {
       "category": "ecosystem-ideas",
-      "description": "The ecosystem idea pipeline (docs/specs/ecosystem-idea-pipeline.md): an append-only event ledger that replicates as the ecosystemIdeas store, a per-machine framework admission record and notice dedupe. Source mirrors and index.db in the same directory are a rebuildable cache.",
+      "description": "The ecosystem idea pipeline (docs/specs/ecosystem-idea-pipeline.md): an append-only event ledger that replicates as the ecosystemIdeas store, a per-machine framework admission record and notice dedupe. The copies of our own sources and their search index live in a scratch folder for one run and are not state.",
       "scope": "must-be-coherent",
       "freshness": "eventual",
       "conflictShape": "append-only",

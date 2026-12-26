@@ -410,7 +410,8 @@ export function normalizeFramework(f: string | null | undefined): UsageFramework
 export const SERVED_COLS = ['served_slot', 'served_account_id', 'served_identity', 'served_basis'] as const;
 
 const PAGE_ROWS = 5_000;
-const PAGE_BYTES = 5 * 1024 * 1024;
+// A page travels as one signed answer of at most 4 MiB (POOL_ROUTE_GET_MAX_BYTES), wrapping included.
+const PAGE_BYTES = 3 * 1024 * 1024;
 const EXPORT_TABLES = ['rollup_hour', 'rollup_day', 'rollup_session_day', 'session_bindings'] as const;
 const POOL_TABLE: Record<string, string> = {
   rollup_hour: 'pool_rollup_hour', rollup_day: 'pool_rollup_day', rollup_session_day: 'pool_rollup_session_day', session_bindings: 'pool_bindings',

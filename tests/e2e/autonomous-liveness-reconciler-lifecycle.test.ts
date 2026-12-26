@@ -166,6 +166,57 @@ describe('AutonomousLivenessReconciler lifecycle (e2e)', () => {
     expect(res.body.respawnTotal).toBeGreaterThanOrEqual(1);
   });
 
+  it('live replacement session stays healthy across three rounds', async () => {
+    const k = buildKnobs(); const t = { v: 1_500_000 };
+    const r = liveReconciler(k, t);
+    k.runs = [run({ topicId: 63 })];
+    const { resolveLocalTopicSessions } = await import('../../src/monitoring/localTopicSessions.js');
+    let registered = 'old-session';
+    const replacement = resolveLocalTopicSessions(
+      [{ tmuxSession: 'demo-topic-63', telegramTopicId: 63 }],
+      () => null,
+      () => registered,
+      (_topic, session) => { registered = session; },
+    );
+    k.liveTopics = new Set(replacement.sessions.keys());
+    for (let i = 0; i < 3; i++) {
+      await r.tick();
+      t.v += 61_000;
+    }
+    expect(registered).toBe('demo-topic-63');
+    expect(k.respawned).toEqual([]);
+  });
+
+  it('old file-only lookup respawns the same replacement case', async () => {
+    const k = buildKnobs(); const t = { v: 1_550_000 };
+    const r = liveReconciler(k, t);
+    k.runs = [run({ topicId: 65 })];
+    // The pre-repair lookup sees only the old file name, not the running replacement.
+    k.liveTopics = new Set();
+    await r.tick();
+    t.v += 61_000;
+    await r.tick();
+    expect(k.respawned).toEqual([65]);
+  });
+
+  it('server wiring uses the shared resolver for all three liveness checks', () => {
+    const source = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+    expect(source.match(/localTopicSessions\(\)/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(source).toContain('liveTopicSnapshot');
+    expect(source).toContain('idleTopicSnapshot');
+    expect(source).toContain('bindingUnambiguous');
+  });
+
+  it('still respawns when no local session exists', async () => {
+    const k = buildKnobs(); const t = { v: 1_600_000 };
+    const r = liveReconciler(k, t);
+    k.runs = [run({ topicId: 64 })];
+    await r.tick();
+    t.v += 61_000;
+    await r.tick();
+    expect(k.respawned).toEqual([64]);
+  });
+
   it('active run at a completed turn → canonical idle recovery after debounce', async () => {
     const k = buildKnobs(); const t = { v: 2_000_000 };
     const r = liveReconciler(k, t);

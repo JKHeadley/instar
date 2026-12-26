@@ -21,7 +21,8 @@ A smaller number says what something costs and nothing about what it buys.
 So every idea has to get through four checks:
 
 1. **Do we already have it?** Code searches our source, our specs and the Instar 2.0 documents for it. A second AI from
-   another company repeats the check without seeing the first answer.
+   another company repeats the check without seeing the first answer. For this check the program makes a
+   fresh copy of our sources outside the agent's own folder and removes it when the review is over.
 2. **Does it fit our goals?** Does it help or harm an agent being coherent, trustworthy and unhindered? A new limit must name
    the rule that requires it, or it's rejected. It also has to weigh what we lose by not adopting.
 3. **How risky is it?** A new report that is off by default needs ordinary review. Something that changes behaviour needs a

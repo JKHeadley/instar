@@ -16,8 +16,11 @@ import { MeshRpcDispatcher } from '../../src/core/MeshRpc.js';
 import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
-import { installPoolRouteGet, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { installPoolRouteGet, poolPeerFetch, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.js';
+import { UsageLedger } from '../../src/monitoring/UsageLedger.js';
+import { UsagePoolPuller } from '../../src/monitoring/UsagePoolPuller.js';
+import { peerAuthRefusals } from '../../src/core/peerAuthRefusals.js';
 
 const ASKER = 'm_asker';
 const PEER = 'm_peer';
@@ -25,6 +28,7 @@ const ASKER_TOKEN = 'asker-token-value';
 const PEER_TOKEN = 'peer-token-value';
 const key = generateSigningKeyPair();
 const cleanup: Array<() => void | Promise<void>> = [];
+let peerUsage: UsageLedger | null = null;
 afterEach(async () => {
   installPoolRouteGet(null);
   while (cleanup.length) await cleanup.pop()!();
@@ -72,6 +76,7 @@ async function peerMachine(standDownOff = false) {
     res.json({ entries: [{ sessionName: 'peer-session', topicId: 7, state: 'quiescing' }], liveTopics: [7] });
   });
   app.get('/completion-claim/audit', (_req, res) => { res.json({ records: [{ day: '2026-12-24', claimShapeId: 'shape-1', count: 3, message: 'never crosses' }] }); });
+  app.get('/usage/rollup', (req, res) => { res.json(peerUsage!.exportPage(Number(req.query.after))); });
   for (const v of SHOW_ONLY) app.get(v.sent.split('?')[0], (_req, res) => { res.json(v.body); });
   const dir = tempDir();
   app.use(createRoutes({ config: { authToken: PEER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: PEER } as never));
@@ -207,6 +212,41 @@ describe('pool views between machines with different tokens', () => {
     askingMachine(peer.url, true);
     expect((await signedPoolRouteGet(PEER, '/standdown'))?.status).toBe(503);
     expect(peer.hits).toEqual(['own /standdown']);
+  });
+
+  it('the usage pull reads the other machine signed: its numbers arrive and nobody reports broken credentials', async () => {
+    const usage = (machineId: string) => {
+      const l = new UsageLedger({ dbPath: ':memory:', machineId, agentId: 'echo', agentHomes: ['/nonexistent-home'] });
+      cleanup.push(() => l.close());
+      return l;
+    };
+    peerUsage = usage(PEER);
+    peerUsage.enqueueInvocation({ feature: 'ToneGate', framework: 'claude-code', model: 'm', startedAt: Date.now() - 1000, endedAt: Date.now(), outcome: 'ok', jobSlug: null, runId: null, usage: { input: 42, cacheRead: 0, cacheWrite: 0, output: 0 } });
+    peerUsage.flushInvocations();
+    const peer = await peerMachine();
+    const holder = usage(ASKER);
+    // As AgentServer builds it: the pull goes through poolPeerFetch with this machine's own token.
+    const pull = async () => {
+      const puller = new UsagePoolPuller({
+        ledger: holder, peers: () => [{ machineId: PEER }], isHolder: () => true,
+        fetchPeer: async (machineId, route) => {
+          const r = await poolPeerFetch(undefined, { machineId, url: peer.url, kind: 'lan' }, route, { headers: { Authorization: `Bearer ${ASKER_TOKEN}` } });
+          if (r.status !== 200) throw new Error(`the machine answered HTTP ${r.status}`);
+          return r.json();
+        },
+      });
+      await puller.pullPeer(PEER);
+      return puller.peerStatus()[0];
+    };
+    askingMachine(peer.url, false);
+    expect(await pull()).toMatchObject({ lastError: 'the machine answered HTTP 403' }); // CONTROL: without the signed mesh
+    expect(peerAuthRefusals.get(PEER)).not.toBeNull();
+    peerAuthRefusals.recordAccepted(PEER);
+    askingMachine(peer.url, true);
+    expect(await pull()).toMatchObject({ state: 'ok', lastError: null });
+    expect(holder.peerCursors()).toEqual([expect.objectContaining({ machineId: PEER, lastSeq: peerUsage.exportPage(0).lastSeq })]);
+    expect(peerAuthRefusals.get(PEER)).toBeNull();
+    expect(peer.hits).toEqual(['foreign /usage/rollup?after=0', 'own /usage/rollup?after=0']);
   });
 
   it('the muzzle check in server.ts reads the other machine signed, before any read with its own token', () => {

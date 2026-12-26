@@ -26,6 +26,8 @@ const CALLER_PATHS = [
   '/maturation/board?part=coverage',
   '/maturation/board?scope=local&part=owners',
   '/maturation/board?scope=local&part=review',
+  '/usage/rollup?after=0',
+  '/usage/rollup?after=1010203',
   '/telegram/topics',
   '/telegram/topics/154261/messages?limit=50',
   '/telegram/topics/-1001234/messages?limit=50&before=1765800000000&beforeMessageId=77&includeOrigin=1',
