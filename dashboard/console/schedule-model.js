@@ -455,7 +455,8 @@ export function saveRefusalWords(status, data) {
 // ── run history ────────────────────────────────────────────────────────────
 /**
  * Marks for the strip and the dated list, newest first: runs from GET /jobs/:slug/history
- * merged with skips from GET /skip-ledger?slug= (each with its recorded reason).
+ * merged with skips from GET /skip-ledger?slug= (each with its recorded reason): the newest
+ * HISTORY_LIMIT, and the last finished run also when it is older. A note says what is left out.
  * { ok, reason, marks, strip, notes, total }
  */
 export function buildHistory(histRes, skipRes, now = Date.now()) {
@@ -477,6 +478,11 @@ export function buildHistory(histRes, skipRes, now = Date.now()) {
   } else if (skipRes && !skipRes.ok) notes.push(`Couldn't read its skips: ${skipRes.reason}.`);
   marks.sort((a, b) => b.at - a.at);
   const all = marks.slice(0, HISTORY_LIMIT);
+  // However many skips came after it, the last finished run stays: the sheet reads its result and duration here.
+  const finished = marks.find((m) => m.kind !== 'skipped' && m.kind !== 'pending');
+  const older = finished && !all.includes(finished);
+  if (older) all.push(finished);
+  if (marks.length > all.length || Number(histRes.data.total) > runs.length) notes.push(`Only the newest ${HISTORY_LIMIT} entries ${older ? 'and the last finished run ' : ''}are listed.`);
   for (const m of all) m.day = dayLabel(m.at, now);
   return { ok: true, reason: null, marks: all, strip: all.slice(0, STRIP_LIMIT), notes, total: Number(histRes.data.total) || runs.length };
 }
