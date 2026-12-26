@@ -13,7 +13,12 @@ export interface RoutineCodexPlacementConfig {
   /** Required finite expiry. Removing/disabling the block restores ordinary future placement. */
   expiresAt?: string;
 }
-export interface RoutineCodexPlacementContext { routine?: boolean; model?: string | null }
+export interface RoutineCodexPlacementContext {
+  routine?: boolean;
+  model?: string | null;
+  /** The account a session just ended on at its usage limit: another account with room is chosen first. Never a ban. */
+  avoidAccountId?: string | null;
+}
 export type RoutineCodexPlacement =
   | { kind: 'inactive' }
   | { kind: 'refused'; reason: string }

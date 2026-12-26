@@ -58,6 +58,21 @@ export function movedMachinesResumingNotice(targetMachineName: string | null | u
 export const SESSION_RESTARTING_NOTICE =
   `🔄 Starting a new session for this conversation. Your message is saved and I'll answer it once I'm back.`;
 
+/** The session ended at its usage limit and every connected account reads full, so none was started.
+ *  Nothing answers this message later by itself, so it says so and asks for it again. `when` = the
+ *  next known reset, with its time zone. */
+export function allAccountsFullNotice(when: string | null): string {
+  return `I can't answer here right now: every subscription account I can use has reached its usage limit. `
+    + (when
+      ? `The next limit should reset at about ${when}. I won't come back to this message by myself, so please send it again after that.`
+      : `I don't know yet when the next limit resets. I won't come back to this message by myself, so please send it again later.`);
+}
+
+/** The session ended at its usage limit, and nothing says whether that limit still holds. Sent once:
+ *  the next message starts a session anyway, so nobody is locked out by a limit that has passed. */
+export const LIMIT_MAY_STILL_HOLD_NOTICE =
+  `I got your message, but I haven't started on it. My last session here ended at a usage limit, and I can't tell whether it still holds. Send me any message and I'll try.`;
+
 /** The replacement session is up and no message was waiting (e.g. a stuck session was
  *  replaced). With a message waiting nothing is sent: the reply is the confirmation. */
 export const SESSION_BACK_NOTICE = `I've restarted my session for this conversation and I'm ready.`;
@@ -192,6 +207,9 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'moved-machines-resuming:unnamed', render: () => movedMachinesResumingNotice(null) },
   { id: 'session-restarting', render: () => SESSION_RESTARTING_NOTICE },
   { id: 'session-back', render: () => SESSION_BACK_NOTICE },
+  { id: 'all-accounts-full', render: () => allAccountsFullNotice('Tue 3:40 PM PST') },
+  { id: 'all-accounts-full:unknown', render: () => allAccountsFullNotice(null) },
+  { id: 'limit-may-still-hold', render: () => LIMIT_MAY_STILL_HOLD_NOTICE },
   { id: 'session-limited-access', render: () => SESSION_LIMITED_ACCESS_NOTICE },
   { id: 'profile-reapply', render: () => PROFILE_REAPPLY_NOTICE },
   { id: 'document-too-large', render: () => DOCUMENT_TOO_LARGE },

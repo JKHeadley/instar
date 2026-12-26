@@ -492,6 +492,45 @@ describe('UsageWallRescue.spawnAccount (tagging + walled-default guard)', () => 
     expect(none.rescue.spawnAccount()).toBeNull();
   });
 
+  // A session ended at its usage limit while its account's last reading still shows the most room.
+  it('prefers another account than the one a session just ended on, whatever that one reads', () => {
+    const { rescue } = makeRescue({ accounts: [acct('ended', 10), acct('other', 47)] });
+    expect(rescue.spawnAccount()?.accountId).toBe('ended');
+    expect(rescue.spawnAccount({ avoidAccountId: 'ended' })?.accountId).toBe('other');
+    // Only that one start: the account stays open for every other one.
+    expect(rescue.spawnAccount()?.accountId).toBe('ended');
+  });
+
+  it('uses the ended account again when no other one has room: a preference, not a ban', () => {
+    const { rescue } = makeRescue({ accounts: [acct('ended', 10), acct('full', 100)] });
+    expect(rescue.spawnAccount({ avoidAccountId: 'ended' })?.accountId).toBe('ended');
+    // One connected account and a false sign of a limit: the default login, exactly as before.
+    expect(makeRescue({ accounts: [acct('ended', 10)] }).rescue.spawnAccount({ avoidAccountId: 'ended' })).toBeNull();
+  });
+
+  it('allAccountsFull: only when every account reads full, with the next known reset', async () => {
+    const full = (id: string, resetsAt: string) => acct(id, 100, { lastQuota: { sevenDay: { utilizationPct: 100, resetsAt }, measuredAt: new Date(NOW - 5 * 60_000).toISOString() } });
+    const both = [full('a', '2026-11-06T00:00:00Z'), full('b', '2026-11-05T09:00:00Z')];
+    const ask = async (accounts: SubscriptionAccount[], defaultLogin: string | null = 'a', pinSessionsToPool?: boolean) => {
+      const { rescue } = makeRescue({ accounts, resolveDefaultAccountId: async () => defaultLogin, ...(pinSessionsToPool === undefined ? {} : { cfg: { pinSessionsToPool } }) });
+      await rescue.refreshDefaultAccount();
+      return rescue.allAccountsFull('claude-code');
+    };
+    expect(await ask(both)).toEqual({ nextResetMs: Date.parse('2026-11-05T09:00:00Z') });
+    expect(await ask([full('a', '')])).toEqual({ nextResetMs: null });
+    // Room, a missing reading or no account at all is never "full".
+    expect(await ask([...both, acct('roomy', 10)])).toBeNull();
+    expect(await ask([...both, acct('unread', null)])).toBeNull();
+    expect(await ask([])).toBeNull();
+    // A start can land on the machine's own login; one that is not connected here may have room.
+    expect(await ask(both, null)).toBeNull();
+    // With starts pinned to the connected accounts, that login is not meant to be used: full is full.
+    expect(await ask(both, null, true)).toEqual({ nextResetMs: Date.parse('2026-11-05T09:00:00Z') });
+    expect(await ask([...both, acct('roomy', 10)], null, true)).toBeNull();
+    // The accounts of another engine say nothing about this one.
+    expect(makeRescue({ accounts: both }).rescue.allAccountsFull('codex-cli')).toBeNull();
+  });
+
   it('leaves the default login alone with 0 or 1 usable accounts', () => {
     expect(makeRescue({ accounts: [acct('only', 10)] }).rescue.spawnAccount()).toBeNull();
     expect(makeRescue({ accounts: [] }).rescue.spawnAccount()).toBeNull();

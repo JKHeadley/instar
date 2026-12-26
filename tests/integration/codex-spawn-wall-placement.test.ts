@@ -104,6 +104,22 @@ describe('codex spawn placement at the wall (integration)', () => {
   };
   const newSessionCalls = () => vi.mocked(execFileSync).mock.calls.filter((c) => Array.isArray(c[1]) && (c[1] as string[])[0] === 'new-session');
 
+  it('a Codex conversation that ended at a usage limit continues on the other account with its history', async () => {
+    const thread = '01a1ec19-77d5-7870-8e3c-e20adced3374';
+    const ended = add('ended', 10);
+    const other = add('other', 47);
+    wire();
+    const rel = path.join('sessions', '2026', '11', '17', `rollout-example-${thread}.jsonl`);
+    fs.mkdirSync(path.dirname(path.join(ended, rel)), { recursive: true });
+    fs.writeFileSync(path.join(ended, rel), JSON.stringify({ type: 'session_meta', payload: { id: thread } }) + '\n');
+    manager.setCodexAccountHomesResolver(() => [ended, other]);
+    vi.mocked(execFileSync).mockClear();
+    const tmux = await manager.spawnInteractiveSession(undefined, 'garden-plan', { framework: 'codex-cli', resumeSessionId: thread, avoidAccountId: 'ended' });
+    expect(state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.subscriptionAccountId).toBe('other');
+    expect(envArg('CODEX_HOME')).toBe(`CODEX_HOME=${other}`);
+    expect(fs.readFileSync(path.join(other, rel), 'utf8')).toBe(fs.readFileSync(path.join(ended, rel), 'utf8'));
+  });
+
   it('the real create-session HTTP path pins an interactive Codex session to the earliest weekly reset', async () => {
     manager.stopMonitoring();
     manager = new SessionManager({ ...config, framework: 'codex-cli' }, state);

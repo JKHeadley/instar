@@ -20,6 +20,7 @@ Four separate gaps lined up:
 - New sessions get labelled with a good account when they start, so they are never invisible to the move logic again.
 - The standby message understands the new screen layout. It only says "being moved, nothing to do" when a move will really happen. If no account has room, the conversation gets one plain message saying every account is at its limit and the session will carry on when the limit resets.
 - A new session never starts on an account the agent knows is full.
+- If a session already ended because its account was used up, your next message starts the conversation again on another account. When every account is full, nothing starts: you are told when the next limit should reset if that is known, and to send the message again then, because nothing comes back to it by itself. When there is only one login, or nothing is known about the accounts, you are told once that the limit may still hold. Any further message then starts a new session anyway.
 
 ## Safeguards
 

@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-message-after-a-usage-limit-starts-again",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:39:30.443Z",
+  "artifactPath": "upgrades/side-effects/group-message-after-a-usage-limit-starts-again.md",
+  "artifactSha256": "83efb87074095948ab5301cdfe3ba3c38e218ce84387e2d032133bd9f10f03b2",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/core/routineCodexPlacement.ts",
+    "src/core/windowAwarePlacement.ts",
+    "src/messaging/userNotices.ts",
+    "tests/integration/codex-spawn-wall-placement.test.ts",
+    "tests/integration/resume-follows-account-spawn.test.ts",
+    "tests/unit/always-available-token.test.ts",
+    "tests/unit/codex-spawn-wall-placement.test.ts",
+    "tests/unit/interactive-session-pin.test.ts",
+    "tests/unit/quota-death-restart.test.ts",
+    "tests/unit/resume-follows-account-dead-pane.test.ts",
+    "tests/unit/usage-wall-rescue.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One branch in the message handler and an order of preference in two choosers: no route, no stored field, no new loop; undone by a revert. It starts sessions, so it is published alone.",
+  "eli16Path": "upgrades/side-effects/message-after-a-usage-limit-starts-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-message-after-a-usage-limit-starts-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d2ffd2f16a2f13561fb89972425d388d9db4d4409cad1c08f1f8b6b5c05d50ff",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:39:31.163Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

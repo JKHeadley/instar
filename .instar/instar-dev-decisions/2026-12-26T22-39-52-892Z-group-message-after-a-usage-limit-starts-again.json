@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T22:39:52.892Z",
+  "slug": "group-message-after-a-usage-limit-starts-again",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 176,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/routineCodexPlacement.ts",
+      "src/core/windowAwarePlacement.ts",
+      "src/messaging/userNotices.ts"
+    ],
+    "addedLines": 151,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d2ffd2f16a2f13561fb89972425d388d9db4d4409cad1c08f1f8b6b5c05d50ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One branch in the message handler and an order of preference in two choosers: no route, no stored field, no new loop; undone by a revert. It starts sessions, so it is published alone.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-39-30-443Z-group-message-after-a-usage-limit-starts-again-c0b5c812.json",
+      "hash": "30a81a83e5bcc339cb3f785bfeeb6bc61803f76d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-message-after-a-usage-limit-starts-again.md",
+      "hash": "49fe9eaa90146d64b39c38cdd5d99a3b51dc618f",
+      "stagedHash": "49fe9eaa90146d64b39c38cdd5d99a3b51dc618f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 173
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 318
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 130
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 332
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 315
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 157
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1982
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 54,
+        "deleted": 10,
+        "baseBlob": "601902457a152c9e9198bf83ae8613d875823f85",
+        "stagedBlob": "bc72a490791b46cee0b10d980a4fd413f72a849b"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "7e85516d5d154379466458f39bed5544193bac5a",
+        "stagedBlob": "2e6b4d8bee798b255ae53cd85e60875f9ada00fe"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 36,
+        "deleted": 13,
+        "baseBlob": "18f512b2f1ff9ff844ead772c5d5f8ec5017963a",
+        "stagedBlob": "fd69252a6fa6f32f8da40b031e33f0b634bf20a5"
+      },
+      {
+        "path": "src/core/routineCodexPlacement.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "6cae2aca6e3b927dcaa7d2db5074218e0429d19f",
+        "stagedBlob": "cb55bca3c184ff4ef19892b3d169df78d4312401"
+      },
+      {
+        "path": "src/core/windowAwarePlacement.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "afcc969ecfd8ed6d626709a8e8cd7039a5201554",
+        "stagedBlob": "cc60488150b917793888b9d35f2dcd55bca50692"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "b32fd5b45dfecaae35d3e2bab963be626b484a78",
+        "stagedBlob": "0aad8de8189e9ea3243426828ba09a161ac16ef0"
+      }
+    ]
+  }
+}

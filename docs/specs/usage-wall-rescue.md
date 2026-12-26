@@ -162,6 +162,36 @@ action. The default-login identity used here is cached and refreshed every 60
 seconds (a stale positive can steer one spawn to another healthy account,
 which is harmless).
 
+### (e) A message to a session that already ended at the limit
+
+The next message to such a conversation starts it again when the start would land
+on another connected account than the ended one. The start prefers
+another usable account with room over the one the session ended on, even when
+that account's last reading still shows room. This is a preference for this one
+start, not a ban: with no other account to use, the ended one is judged by its
+own reading as always, and it is not marked full for anyone else. If the saved
+conversation cannot be opened there, the fresh start keeps the same preference. When
+every account of the session's framework reads full (≥ 100 on a reading that is
+fresh or whose window has not reset yet), nothing is started; the person is told
+when the next limit should reset if that is known, and that nothing answers the
+message by itself, so to send it again then. A missing reading is never "full". Pinning
+switches, excluded accounts, the Always available sign-in and local Codex
+models keep their existing rules, and a Claude default login that is not a
+connected account counts as "may have room", because a start can land on it. With
+starts pinned to the connected accounts (`pinSessionsToPool: true`) that login is
+not meant to be used, so there full accounts are full.
+
+In every other case nothing says whether the limit still holds: one login without
+a reading, a start that would land on the ended account or on the machine's own
+login, or accounts that cannot be read. The person is then told so once, and
+nothing is started. The next message starts a session anyway, so a limit that has
+passed never locks a conversation. If that session ends at the limit too, the
+person is told again first. This memory is kept while the server runs; after a
+restart of the server the person may be told once more. When the server gives an
+unanswered message in again by itself, that is not the person's next message: once
+told, only their own message starts a session. If they were not told yet, the repeat
+tells them.
+
 ### The single switch
 
 `subscriptionPool.wallRescue.enabled`, default `true` in `ConfigDefaults`
