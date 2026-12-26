@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-held-claim-about-the-past-names-where-to-look",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:39:33.118Z",
+  "artifactPath": "upgrades/side-effects/group-held-claim-about-the-past-names-where-to-look.md",
+  "artifactSha256": "88a9901262d7d3757c57a9920a4cd78e8456d4f2368ba78099d4adf73c48a635",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "tests/e2e/history-scope-advisory-alive.test.ts",
+    "tests/integration/telegram-reply-history-scope.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One fixed sentence in one answer: no new route, no new authority, no stored data, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/held-claim-about-the-past-names-where-to-look.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-held-claim-about-the-past-names-where-to-look.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0946d76a4f5de93fd1321be637395eb4fac92e06ccdb26ac88bc482a8baa430b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T12:39:33.406Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

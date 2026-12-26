@@ -5519,6 +5519,11 @@ export function createRoutes(ctx: RouteContext): Router {
    */
   const TONE_ADVISORY_REASON_MIN = 8;
 
+  /** Where to look before a claim that something never happened. Fixed text: the model names no route. */
+  const HISTORY_SCOPE_WHERE_TO_LOOK =
+    'Search 2-3 keywords first: GET /mobile/conversations/search?q=WORDS&scope=pool, then GET /work-board. ' +
+    'If it says partial, failedMachines or unsearched, say what was not searched.';
+
   /**
    * Record how the agent REACTED to an advisory nudge — the tone gate's first
    * real evidence source (`tone-agent-override-v1` / `tone-agent-complied-v1`).
@@ -6398,6 +6403,11 @@ export function createRoutes(ctx: RouteContext): Router {
             if (siblingHintedTopics.size > 200) siblingHintedTopics.delete(siblingHintedTopics.keys().next().value as number);
           }
         }
+      }
+
+      // B27 holds an absolute claim about the past. Say where to look, in front of what the model says.
+      if (!result.pass && result.rule === 'B27_HISTORY_SCOPE') {
+        result = { ...result, suggestion: `${HISTORY_SCOPE_WHERE_TO_LOOK}${result.suggestion ? ` ${result.suggestion}` : ''}` };
       }
 
       // Structured observability: log every decision the authority made. This is
