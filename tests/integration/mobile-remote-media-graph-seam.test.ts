@@ -79,7 +79,7 @@ async function machine(id: string, routingKey: string, channel: string, peers: (
     getChannelMessages: () => [], getBotUserId: () => 'UBOT', getLogPath: () => logPath, logMessage: () => undefined,
     sendToChannel: async () => '1793615401.000001', getSessionForChannel: () => 'sess-slack', isAuthorized: (u) => u === OWNER,
   };
-  const real = buildMobileSlackBridge({ adapter, registry, dispatch: () => async () => 'delivered', killAllSessions: () => true, sendEscape: () => undefined, holdsLease: () => true });
+  const real = buildMobileSlackBridge({ adapter, registry, dispatch: () => async () => 'delivered', stopConversation: () => true, sendEscape: () => undefined, holdsLease: () => true });
   const bridge = { ...real, resolve: (n: number) => { const c = real.resolve(n === ALIAS ? minted : n); return c ? { ...c, id: n } : c; } };
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));

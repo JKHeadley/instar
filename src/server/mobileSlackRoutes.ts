@@ -120,8 +120,8 @@ export interface MobileSlackBridge {
   uploadFile?(conv: SlackAppConversation, filePath: string, opts: { filename: string; initialComment?: string }): Promise<void>;
   /** The app message's copy in slack-messages.jsonl (carries the store eventId). */
   logAppMessage(conv: SlackAppConversation, row: { messageId: string; text: string; senderName: string; ownerUserId: string; eventId: string; deviceId: string }): void;
-  /** Emergency stop (every session, as a Slack stop does) and pause (Escape to this conversation's session). */
-  emergencyStop(): { stopped: boolean };
+  /** Emergency stop (ends this conversation's session, as a Slack stop does) and pause (Escape to it). */
+  emergencyStop(conv: SlackAppConversation): { stopped: boolean };
   pause(conv: SlackAppConversation): boolean;
   /** Whether a Slack user id is authorized on this agent's Slack adapter. */
   isAuthorized(userId: string): boolean;
@@ -518,7 +518,7 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
     };
 
     if (exactStop) {
-      const stop = bridge.emergencyStop();
+      const stop = bridge.emergencyStop(conv);
       delivery('intercepted');
       finish(200, { ok: true, outcome: 'sentinel-kill', stopped: stop.stopped, conversationId: id, eventId, messageId, deliveryState: 'intercepted', ...extras });
       return;
@@ -529,7 +529,7 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       try {
         const d = await deps.sentinel.decideInboundDisposition(classifiedText, id, `app-slack:${id}:${messageId}`);
         if (d.disposition === 'kill' || d.disposition === 'pause') {
-          const out = d.disposition === 'kill' ? { outcome: 'sentinel-kill', stopped: bridge.emergencyStop().stopped } : { outcome: 'sentinel-pause', paused: bridge.pause(conv) };
+          const out = d.disposition === 'kill' ? { outcome: 'sentinel-kill', stopped: bridge.emergencyStop(conv).stopped } : { outcome: 'sentinel-pause', paused: bridge.pause(conv) };
           delivery('intercepted');
           finish(200, { ok: true, ...out, conversationId: id, eventId, messageId, deliveryState: 'intercepted', ...extras });
           return;
@@ -581,6 +581,8 @@ export interface SlackAdapterLike {
   /** Slack's v2 file upload (FileHandler.uploadFile), with the bot token the adapter already holds. */
   uploadFile?(channelId: string, filePath: string, title?: string, options?: { threadTs?: string; initialComment?: string; filename?: string }): Promise<void>;
   getSessionForChannel(routingKey: string): string | null;
+  /** The key a delivery uses: the channel itself where threads have no session of their own. */
+  resolveRoutingKey?(channelId: string, threadTs?: string): string;
   isAuthorized(userId: string): boolean;
   /** message-origin-all-platforms §3: the origin ledger every Slack send writes to first. */
   originLedger?: Pick<SlackOriginLedger, 'lookup'>;
@@ -607,8 +609,8 @@ export interface MobileSlackBridgeDeps {
   registry: SlackRegistryLike;
   /** The server's Slack inbound dispatch (set when Slack starts); null until then. */
   dispatch: () => SlackInboundDispatchFn | null;
-  /** Emergency stop: every running session (what a Slack stop does). */
-  killAllSessions: () => boolean;
+  /** Emergency stop: ends the session of this one conversation (what a Slack stop does). */
+  stopConversation: (routingKey: string) => boolean;
   /** Pause: Escape into one session. */
   sendEscape: (session: string) => void;
   holdsLease: () => boolean;
@@ -766,7 +768,7 @@ export function buildMobileSlackBridge(d: MobileSlackBridgeDeps): MobileSlackBri
       d.adapter.logMessage({ messageId: row.messageId, channelId: conv.channelId, threadTs: conv.threadTs, text: row.text, fromUser: true, senderName: row.senderName, platformUserId: row.ownerUserId, eventId: row.eventId, deviceId: row.deviceId });
       activityCache = null;
     },
-    emergencyStop() { return { stopped: d.killAllSessions() }; },
+    emergencyStop(conv) { return { stopped: d.stopConversation(d.adapter.resolveRoutingKey?.(conv.channelId, conv.threadTs ?? undefined) ?? routingKeyOf(conv.channelId, conv.threadTs)) }; },
     pause(conv) {
       const session = d.adapter.getSessionForChannel(routingKeyOf(conv.channelId, conv.threadTs));
       if (!session) return false;

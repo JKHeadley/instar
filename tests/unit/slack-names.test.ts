@@ -56,7 +56,7 @@ function stub(names: Record<string, string>, channelNames: Record<string, string
     list: () => [{ key: 'slack:T0CEF50NAR1:C0CG1C62HUL', entry: { id: -126660833, channelId: 'C0CG1C62HUL', threadTs: null, origin: 'minted-probed', mintedAt: '2026-11-08T18:24:18.000Z' } }],
     resolve: (id: number) => (id === -126660833 ? { platform: 'slack', id, key: 'slack:T0CEF50NAR1:C0CG1C62HUL', channelId: 'C0CG1C62HUL', threadTs: null, origin: 'minted-probed' } : null),
   };
-  return buildMobileSlackBridge({ adapter, registry, dispatch: () => null, killAllSessions: () => false, sendEscape: () => undefined, holdsLease: () => true });
+  return buildMobileSlackBridge({ adapter, registry, dispatch: () => null, stopConversation: () => false, sendEscape: () => undefined, holdsLease: () => true });
 }
 
 describe('the Slack bridge shows names and channel titles', () => {

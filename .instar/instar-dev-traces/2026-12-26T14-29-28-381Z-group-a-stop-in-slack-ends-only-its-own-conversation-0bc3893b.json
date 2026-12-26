@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-a-stop-in-slack-ends-only-its-own-conversation",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:29:28.381Z",
+  "artifactPath": "upgrades/side-effects/group-a-stop-in-slack-ends-only-its-own-conversation.md",
+  "artifactSha256": "d0d8377cd313db099e09712a0793a8da3b176dc249e4b3741af9fa7cff746541",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SlackRefusedHold.ts",
+    "src/core/slackConversationStop.ts",
+    "src/recommended/setupState.ts",
+    "src/server/AgentServer.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "tests/e2e/slack-stop-one-conversation.test.ts",
+    "tests/integration/conversation-graph-source-inventory.test.ts",
+    "tests/integration/conversation-pins.test.ts",
+    "tests/integration/message-origin-all-platforms.test.ts",
+    "tests/integration/mobile-media-to-platform.test.ts",
+    "tests/integration/mobile-remote-media-graph-seam.test.ts",
+    "tests/integration/mobile-slack-from-app.test.ts",
+    "tests/integration/mobile-slack-holder-proxy.test.ts",
+    "tests/integration/recommended-services-setup.test.ts",
+    "tests/integration/slack-platform-media.test.ts",
+    "tests/unit/mobile-slack-from-app.test.ts",
+    "tests/unit/slack-names.test.ts",
+    "tests/unit/slack-refused-hold.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides which sessions a stop ends, in the start file of the server; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-stop-in-slack-ends-only-its-own-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stop-in-slack-ends-only-its-own-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51a6ba8c25f802b268fa4d36b00ca54c6ce840f1a1dad1ea5df0dc73b0e8558f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T14:29:29.225Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

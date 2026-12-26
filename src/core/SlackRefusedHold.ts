@@ -128,12 +128,12 @@ export class SlackRefusedHold {
     this.ensureTimer();
   }
 
-  /** An emergency stop means nothing held may start anything later. Those people are told. */
-  dropAll(reason: string): void {
-    const dropped = this.state.conversations;
+  /** After an emergency stop nothing held for that conversation may start it later. The person is told. */
+  dropConversation(routingKey: string, reason: string): void {
+    const dropped = this.state.conversations.filter((c) => c.routingKey === routingKey);
     if (dropped.length === 0) return;
-    this.logger.warn(`[SlackRefusedHold] dropping ${dropped.length} held conversation(s): ${reason}`);
-    this.state = initialState();
+    this.logger.warn(`[SlackRefusedHold] dropping the held messages of ${routingKey}: ${reason}`);
+    this.state.conversations = this.state.conversations.filter((c) => c.routingKey !== routingKey);
     this.save();
     this.ensureTimer();
     void (async () => {

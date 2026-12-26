@@ -89,11 +89,11 @@ async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?
   };
   const dispatched: Message[] = [];
   const outcomes: Array<SlackDispatchOutcome | Error> = [];
-  let killed = 0;
+  const stoppedKeys: string[] = [];
   const bridge = buildMobileSlackBridge({
     adapter, registry,
     dispatch: () => async (m) => { dispatched.push(m); const o = outcomes.shift(); if (o instanceof Error) throw o; return o ?? 'delivered'; },
-    killAllSessions: () => { killed++; return true; }, sendEscape: () => undefined, holdsLease: () => opts.holdsLease ?? true,
+    stopConversation: (key) => { stoppedKeys.push(key); return true; }, sendEscape: () => undefined, holdsLease: () => opts.holdsLease ?? true,
   });
   const app = express();
   const originDisplay = { enabled: true, machine: true, harness: true, model: true };
@@ -111,7 +111,7 @@ async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
   if (!c.ok) throw new Error('setup');
   const code = pairing.confirm.issue(c.device.id, Date.now() + 60_000);
-  const e = { app, dir, svc, config, dev, deviceId: c.device.id, dispatched, outcomes, posted, mirrorFailures, logPath, channelId, threadId, kills: () => killed, registry, originDisplay };
+  const e = { app, dir, svc, config, dev, deviceId: c.device.id, dispatched, outcomes, posted, mirrorFailures, logPath, channelId, threadId, kills: () => stoppedKeys.length, stoppedKeys, registry, originDisplay };
   const confirmed = await signed(e, 'POST', '/mobile/device/confirm', { code });
   expect(confirmed.body.status).toBe('active');
   return e;
@@ -400,6 +400,7 @@ describe('Slack from the app — send', () => {
     expect(stop.status).toBe(200);
     expect(stop.body).toMatchObject({ outcome: 'sentinel-kill', deliveryState: 'intercepted', stopped: true });
     expect(e.kills()).toBe(1);
+    expect(e.stoppedKeys).toEqual([e.registry.list().find((c) => c.entry.id === e.channelId)!.entry.channelId]);
   });
 
   it('a pairing invite is removed and the message reads "redacted"', async () => {

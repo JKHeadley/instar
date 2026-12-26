@@ -13,7 +13,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable, type CatalogRow } from '../../src/recommended/catalog.js';
 import { SETUP_RECIPES, catalogWithProving } from '../../src/recommended/recipes.js';
-import { holdAllSetups, holdSetupForSession, readSetupStates, updateSetupState } from '../../src/recommended/setupState.js';
+import { holdSetupForSession, readSetupStates, updateSetupState } from '../../src/recommended/setupState.js';
 import { registerRecommendedServiceRoutes } from '../../src/server/recommendedServiceRoutes.js';
 import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
 
@@ -458,16 +458,6 @@ describe('recommended services setup', () => {
       await vi.waitFor(() => expect(readSetupStates(dir).jev.attempts).toBe(1));
     });
 
-    it('stopping everything holds a setup waiting to restart, but leaves a passed one alone', async () => {
-      await say(app(), 'yes');
-      await started();
-      running = [];
-      updateSetupState(dir, 'other', { verified: { at: 'x', result: 'pass', detail: 'ok' } });
-      holdAllSetups(dir);
-      expect(readSetupStates(dir).jev.held).toBe(true);
-      expect(readSetupStates(dir).other.held).toBeUndefined();
-    });
-
     it('a pass clears a hold, with or without an open promise', async () => {
       await say(app(), 'yes');
       await started();
@@ -490,11 +480,12 @@ describe('recommended services setup', () => {
       const kill = telegramStop.search(/sessionManager\.killSession(?:ByTmuxName)?\(/);
       expect(hold).toBeGreaterThan(-1);
       expect(kill).toBeGreaterThan(hold);
-      const slack = server.indexOf("'🛑 Emergency stop — all sessions killed.'");
-      expect(slack).toBeGreaterThan(0);
-      expect(server.slice(server.lastIndexOf("decision.disposition === 'kill'", slack), slack)).toContain('holdAllSetups');
-      const agentServer = source('src/server/AgentServer.ts');
-      expect(agentServer.slice(agentServer.indexOf('killAllSessions: () => {'), agentServer.indexOf('killAllSessions: () => {') + 200)).toContain('holdAllSetups');
+      // Both Slack ways in use one function, which holds the setup before it ends the session.
+      expect(server).toContain('stopSlackConversation(routingKey, {');
+      expect(source('src/server/AgentServer.ts')).toContain('stopSlackConversation(routingKey, {');
+      const slackStop = source('src/core/slackConversationStop.ts');
+      expect(slackStop.indexOf('holdSetupForSession(d.stateDir')).toBeGreaterThan(-1);
+      expect(slackStop.indexOf('d.killSession(session)')).toBeGreaterThan(slackStop.indexOf('holdSetupForSession(d.stateDir'));
       const routes = source('src/server/routes.ts');
       const del = routes.indexOf("router.delete('/sessions/:id'");
       expect(routes.slice(del, routes.indexOf('Remote Session Close', del))).toContain('holdSetupForSession');

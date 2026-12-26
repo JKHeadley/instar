@@ -32,7 +32,7 @@ import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.j
 import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
-import { activeSlackRefusedHold } from '../core/SlackRefusedHold.js';
+import { stopSlackConversation } from '../core/slackConversationStop.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 const stampNotification = notificationStamper('src/server/AgentServer.ts');
 const stampSpendNotification = notificationStamper('src/server/AgentServer.ts', 'spend-alert-dispatcher');
@@ -51,7 +51,6 @@ import { readMeasurementTargets } from './measurementCoverageRead.js';
  */
 
 import { computeOwnLastingEndpoints } from '../core/MeshUrlAdvertiser.js';
-import { holdAllSetups } from '../recommended/setupState.js';
 import { currentAgentDisplay } from '../messaging/messageOrigin.js';
 import { resolveSessionPlatform } from './sessionPlatform.js';
 import express, { type Express, type Request, type Response } from 'express';
@@ -1925,6 +1924,8 @@ export class AgentServer {
      * (mobile-native-conversations §4.9). A getter: it is assigned after the server is built.
      */
     slackInboundDispatch?: () => import('./mobileSlackRoutes.js').SlackInboundDispatchFn | null;
+    /** Drops the messages of one conversation that wait in the inbound queue (a Slack stop from the app). */
+    dropWaitingMessages?: (sessionKey: string) => void;
     imessage?: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter;
     whatsappBusinessBackend?: import('../messaging/backends/BusinessApiBackend.js').BusinessApiBackend;
     messageBridge?: import('../messaging/shared/MessageBridge.js').MessageBridge;
@@ -8646,13 +8647,14 @@ export class AgentServer {
         adapter: options.slack,
         registry: routeCtx.conversationRegistry,
         dispatch: () => options.slackInboundDispatch?.() ?? null,
-        killAllSessions: () => {
-          try { holdAllSetups(options.config.stateDir); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
-          try { activeSlackRefusedHold()?.dropAll('emergency stop'); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
-          let any = false;
-          for (const sess of options.sessionManager.listRunningSessions()) { try { options.sessionManager.killSession(sess.id); any = true; } catch { /* @silent-fallback-ok — already gone */ } }
-          return any;
-        },
+        stopConversation: (routingKey) => stopSlackConversation(routingKey, {
+          stateDir: options.config.stateDir,
+          sessionFor: (key) => options.slack!.getSessionForChannel(key),
+          isAlive: (name) => options.sessionManager.isSessionAlive(name),
+          killSession: (name) => options.sessionManager.killSessionByTmuxName(name),
+          recordStop: (topicId) => options.operatorStopRecorder?.(topicId),
+          dropWaiting: (key) => options.dropWaitingMessages?.(key),
+        }).stopped,
         sendEscape: (session) => { options.sessionManager.sendKey(session, 'Escape'); },
         holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
       })

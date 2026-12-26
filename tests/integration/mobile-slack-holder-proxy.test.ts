@@ -90,7 +90,7 @@ async function machine(id: string, channel: string, text: string, peers: () => P
   };
   const real = buildMobileSlackBridge({
     adapter, registry, dispatch: () => async (m) => { dispatched.push(String(m.content)); return 'delivered'; },
-    killAllSessions: () => true, sendEscape: () => undefined, holdsLease: () => true,
+    stopConversation: () => true, sendEscape: () => undefined, holdsLease: () => true,
   });
   const bridge = { ...real, resolve: (n: number) => { const c = real.resolve(n === SHARED_ALIAS ? minted : n); return c ? { ...c, id: n } : c; } };
   const app = express();

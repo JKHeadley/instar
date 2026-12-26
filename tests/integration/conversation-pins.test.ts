@@ -77,7 +77,7 @@ async function setup(opts: { pinsOff?: boolean; serving?: boolean; telegramRefus
     pinMessage: async (ch, ts) => { slackPins.push(`pin ${ch} ${ts}`); },
     unpinMessage: async (ch, ts) => { slackPins.push(`unpin ${ch} ${ts}`); },
   };
-  const bridge = buildMobileSlackBridge({ adapter, registry, dispatch: () => null, killAllSessions: () => true, sendEscape: () => undefined, holdsLease: () => true });
+  const bridge = buildMobileSlackBridge({ adapter, registry, dispatch: () => null, stopConversation: () => true, sendEscape: () => undefined, holdsLease: () => true });
 
   // Telegram: a stub bridge that records pin calls.
   const tgPins: string[] = [];
