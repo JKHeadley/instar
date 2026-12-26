@@ -4,12 +4,17 @@
  * Pins the delivery semantics that make Option-B safe:
  *   - delete-AFTER-durable-commit ordering (crash window re-delivers, never loses)
  *   - at-least-once + feedbackId dedup ⇒ idempotent end-to-end
- *   - poison objects are QUARANTINED (preserved + cleared), never wedge the loop
+ *   - poison objects are QUARANTINED (reason recorded + cleared), never wedge the loop
  *   - one failing blob never aborts the pass; a list-level failure leaves blobs queued
  *   - pagination drains beyond one page
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { FeedbackManager } from '../../../src/core/FeedbackManager.js';
 import { InboxDrainer, parseInboxItem } from '../../../src/feedback-factory/inbox/InboxDrainer.js';
 import type { BlobInboxClient, BlobEntry } from '../../../src/feedback-factory/inbox/BlobInboxClient.js';
 import { InMemoryFeedbackStore } from '../../../src/feedback-factory/store/FeedbackStore.js';
@@ -74,6 +79,41 @@ function mk(opts: { pageSize?: number } = {}) {
 }
 
 describe('InboxDrainer — drain semantics', () => {
+  it('keeps the full sender record while receiving only a summary', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-report-'));
+    try {
+      const sender = new FeedbackManager({ enabled: false, webhookUrl: '', feedbackFile: path.join(dir, 'feedback.json') });
+      const local = await sender.submit({ type: 'bug', title: 'Example issue', description: 'Example details',
+        context: 'Example notes', agentName: 'sample', instarVersion: '1.0.0', nodeVersion: 'v20', os: 'sample' });
+      const { client, store, drainer } = mk();
+      const write = vi.spyOn(store, 'addFeedback');
+      client.seed('inbox/report.json', JSON.stringify({ ...local, feedbackId: local.id }));
+      await drainer.drainOnce();
+      expect(sender.get(local.id)).toMatchObject({ title: 'Example issue', description: 'Example details', context: 'Example notes' });
+      expect(write.mock.calls[0][0].title).toBe('[REPORT] Instar');
+      expect(store.getUnprocessedFeedback()).toEqual([]);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'local report fixture' });
+    }
+  });
+
+  it('reduces legacy rows and accepts a second pass without adding fields', async () => {
+    const { client, store, drainer } = mk();
+    const receivedAt = new Date(0).toISOString();
+    const input = { feedbackId: 'fb-sample', title: '[DEGRADATION] JobScheduler.refreshJobs: example',
+      type: 'bug', description: 'example', context: 'example', extra: 'example', sourceIp: '192.0.2.1',
+      receivedAt, verified: true, instarVersion: '1.2.3', status: 'completed' };
+    const write = vi.spyOn(store, 'addFeedback');
+    client.seed('inbox/sample.json', JSON.stringify(input));
+    await drainer.drainOnce();
+    const saved = write.mock.calls[0][0];
+    expect(store.getUnprocessedFeedback()).toEqual([]);
+    expect(saved).toEqual({ feedbackId: input.feedbackId, type: 'bug', title: '[DEGRADATION] JobScheduler',
+      description: 'One report recorded locally.', agentName: 'automatic', os: 'unknown',
+      status: 'processed', receivedAt, verified: true, instarVersion: '1.2.3' });
+    expect(parseInboxItem(JSON.stringify(saved))).toEqual(saved);
+  });
+
   it('drains an inbox blob into the store, then deletes it (delete AFTER commit)', async () => {
     const { client, store, drainer } = mk();
     const url = client.seed('inbox/fb-1-abc.json', report('fb-1'));
@@ -96,10 +136,11 @@ describe('InboxDrainer — drain semantics', () => {
 
     const pass = await drainer.drainOnce();
     expect(pass).toMatchObject({ drained: 0, duplicates: 1 });
+    expect(store.getUnprocessedFeedback()[0].title).toBe('t');
     expect(client.store.has(url)).toBe(false); // inbox cleared, store untouched
   });
 
-  it('quarantines a poison blob (preserved under quarantine/, cleared from inbox) and keeps draining', async () => {
+  it('quarantines a poison blob (reason only under quarantine/, cleared from inbox) and keeps draining', async () => {
     const { client, store, drainer } = mk();
     client.seed('inbox/aaa-poison.json', 'not json at all');
     client.seed('inbox/bbb-good.json', report('fb-2'));
@@ -107,10 +148,11 @@ describe('InboxDrainer — drain semantics', () => {
     const pass = await drainer.drainOnce();
     expect(pass).toMatchObject({ drained: 1, quarantined: 1, errors: 0 });
     expect(store.hasFeedback('fb-2')).toBe(true);
-    // Preserved, not destroyed:
+    // Keep only a fixed diagnostic.
     const quarantined = [...client.store.keys()].filter((u) => u.includes('quarantine/'));
     expect(quarantined).toHaveLength(1);
-    expect(client.store.get(quarantined[0])).toBe('not json at all');
+    expect(quarantined[0]).not.toContain('aaa-poison');
+    expect(JSON.parse(client.store.get(quarantined[0])!)).toEqual({ reason: 'invalid-inbox-record' });
     // Inbox itself is fully cleared.
     expect([...client.store.keys()].filter((u) => u.includes('/inbox/'))).toHaveLength(0);
   });
@@ -144,7 +186,7 @@ describe('InboxDrainer — drain semantics', () => {
     const pass = await drainer.drainOnce();
     expect(pass.errors).toBe(1);
     expect(client.store.size).toBe(1);
-    expect(drainer.status().lastError).toContain('list boom');
+    expect(drainer.status().lastError).toBe('Inbox listing failed');
   });
 
   it('paginates: drains past one page in a single pass', async () => {

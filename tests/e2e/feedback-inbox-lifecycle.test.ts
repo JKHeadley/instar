@@ -153,7 +153,7 @@ describe('feedback-inbox E2E — alive when enabled (production init path + real
     // The REAL durable artifact — not a counter, the row itself, at the production default path.
     expect(content).toContain('fb-e2e-1');
     const row = JSON.parse(content.trim().split('\n').find((l) => l.includes('fb-e2e-1'))!);
-    expect(row).toMatchObject({ feedbackId: 'fb-e2e-1', title: 'e2e title', status: 'unprocessed' });
+    expect(row).toMatchObject({ feedbackId: 'fb-e2e-1', title: '[REPORT] Instar', status: 'processed' });
 
     // Inbox cleared after the durable commit; counters agree.
     expect(blob.count('inbox/')).toBe(0);

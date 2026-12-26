@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-incoming-counts-stay-apart",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T18:52:46.947Z",
+  "artifactPath": "upgrades/side-effects/group-incoming-counts-stay-apart.md",
+  "artifactSha256": "28d635bf2af3aa618d3be9fdb0261774002c5fc0cbc227a55c2fbaf53a4c8b31",
+  "coveredFiles": [
+    "src/core/feedbackPayload.ts",
+    "src/feedback-factory/inbox/InboxDrainer.ts",
+    "tests/e2e/feedback-execute-lifecycle.test.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/e2e/feedback-inbox-lifecycle.test.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/integration/feedback-inbox-pipeline.test.ts",
+    "tests/unit/feedback-factory/inbox-drainer.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function that builds an entry from an inbox object. It takes over fewer fields and marks the entry as processed. No new page, route, setting or timer.",
+  "eli16Path": "upgrades/side-effects/incoming-counts-stay-apart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-incoming-counts-stay-apart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8ac781b8bb30355630fde1d6a4aa9ba19113a385f2ba761322d7a8b64348545d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T18:52:47.311Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the existing round over the inbox stays as it is"
+  }
+}
