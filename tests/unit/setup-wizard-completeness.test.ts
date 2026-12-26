@@ -143,7 +143,7 @@ describe('Setup Wizard Completeness', () => {
 
     it('adds only the missing settings, before the greeting and the start', () => {
       expect(flow).not.toContain('init --standalone');
-      const settings = flow.indexOf('[ -f "$TARGET/.instar/config.json" ] || npx instar init --dir "$TARGET"');
+      const settings = flow.indexOf('[ -f "$TARGET/.instar/config.json" ] && [ -f "$TARGET/CLAUDE.md" ] || npx instar init --dir "$TARGET"');
       expect(settings).toBeGreaterThan(-1);
       expect(settings).toBeLessThan(flow.indexOf('Welcome back!'));
       expect(settings).toBeLessThan(flow.indexOf('config.sessions.tmuxPath'));
@@ -158,7 +158,7 @@ describe('Setup Wizard Completeness', () => {
 
     it('a copy of the inside of .instar is told apart by its files and not called useless', () => {
       expect(flow).toContain('by its files and never by the repository');
-      expect(flow).toMatch(/`AGENT\.md` at the top and no `\.instar`\*\*: a state-only copy\.[^\n]*identity was found in it[^\n]*cannot put such a copy in place yet[^\n]*do not offer a fresh start/);
+      expect(flow).toMatch(/`AGENT\.md` at the top and no `\.instar`\*\*: a state-only copy\.[^\n]*put it there as a whole, with its Git history/);
     });
   });
 

@@ -65,6 +65,7 @@ import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR
 import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
+import { KEY_MATERIAL_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
 import { OrgPolicyGateHooks } from '../core/OrgPolicyGateHooks.js';
 import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
 import { normalizeSkillFrontmatter } from '../core/skillCanonicalFrontmatter.js';
@@ -771,6 +772,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
   const stateDir = path.join(projectDir, '.instar');
   // An existing agent stays out of offers until its first list, so only a blank home counts as new.
   if (isBlankAgentHome(stateDir)) markNewAgent(stateDir);
+  const hadIdentity = fs.existsSync(path.join(stateDir, 'AGENT.md'));
   ensureStateDir(stateDir);
   console.log(pc.green('  Created:') + ' .instar/');
 
@@ -1004,6 +1006,16 @@ async function initExistingProject(options: InitOptions): Promise<void> {
   }
   // Add multi-machine gitignore entries (private keys, secrets, pairing)
   ensureGitignore(projectDir);
+  // A restored state copy is a Git repository of its own and does not read the list above.
+  if (fs.existsSync(path.join(stateDir, '.git'))) {
+    const ownIgnore = path.join(stateDir, '.gitignore');
+    const lines = fs.existsSync(ownIgnore) ? fs.readFileSync(ownIgnore, 'utf-8').split(/\r?\n/) : [];
+    const missing = KEY_MATERIAL_GITIGNORE_STATE.filter((entry) => !lines.includes(entry));
+    if (missing.length > 0) {
+      fs.appendFileSync(ownIgnore, `\n# Keys of this machine\n${missing.join('\n')}\n`);
+      console.log(pc.green('  Updated:') + ' .instar/.gitignore');
+    }
+  }
 
   // Generate machine identity if it doesn't exist
   const machineIdentityManager = new MachineIdentityManager(stateDir);
@@ -1023,6 +1035,13 @@ async function initExistingProject(options: InitOptions): Promise<void> {
       fs.appendFileSync(claudeMdPath, getAgencyPrinciples(projectName, undefined));
       console.log(pc.green('  Updated:') + ' CLAUDE.md (added agency principles)');
     }
+  } else if (hadIdentity && claudeEnabled) {
+    // A state-only backup has the identity but no instructions, and no update makes a missing file.
+    // Settings that were there before keep their own port.
+    const agentPort: number = JSON.parse(fs.readFileSync(configPath, 'utf-8')).port ?? port;
+    fs.writeFileSync(claudeMdPath, generateClaudeMd(projectName, projectName, agentPort, false));
+    applyClaudeMdReferenceLayout(projectDir, stateDir, agentPort, projectName);
+    console.log(pc.green('  Created:') + ' CLAUDE.md');
   }
 
   // Generate self-knowledge tree if it doesn't exist

@@ -260,15 +260,32 @@ Triggered when the user selects an existing agent from the GitHub scan results. 
    ```bash
    ls "$TARGET/AGENT.md" "$TARGET/MEMORY.md" 2>/dev/null; ls -d "$TARGET/.instar" 2>/dev/null
    ```
-   - **`AGENT.md` at the top and no `.instar`**: a state-only copy. It holds the inside of `.instar`. Tell the user that the agent's identity was found in it, that this wizard cannot put such a copy in place yet, that nothing was changed, and to keep the old machine and the backup. Leave the clone as it is, do not offer a fresh start under this name, and stop the restore here.
+   - **`AGENT.md` at the top and no `.instar`**: a state-only copy. It holds the inside of `.instar`, so put it there as a whole, with its Git history:
+     ```bash
+     # The backup adds "-state" to the agent's name. An agent whose own name ends that way keeps it.
+     NAME="$AGENT_NAME"
+     OWN=$(sed -n 's/^# *//p' "$TARGET/AGENT.md" | head -1 | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')
+     [ "$OWN" = "$NAME" ] || NAME="${NAME%-state}"
+     DEST="$HOME/.instar/agents/$NAME"
+     COPY="$TARGET.copy-$$"
+     mv "$TARGET" "$COPY"
+     if mkdir "$DEST" 2>/dev/null; then
+       mv "$COPY" "$DEST/.instar" && echo "PLACED: $DEST"
+     else
+       mv "$COPY" "$TARGET" && echo "TAKEN: $DEST"
+     fi
+     ```
+     `PLACED`: from here on `$TARGET` is the folder it names; go on with step 3.
+     `TAKEN`: an agent of that name is already on this machine. Nothing was changed. Ask the user for another name and run the lines again with it as `NAME`, without the two lines that work it out. Never move or replace the agent that is there.
    - **Anything else**: tell the user what's missing and offer to start fresh instead, under another name.
 
 3. **Make the settings if they are missing.** A copy from GitHub normally has no `.instar/config.json`:
    ```bash
    # Adds only what is missing: settings with a new key and a free port. Identity, memory, jobs and people stay as they are.
-   [ -f "$TARGET/.instar/config.json" ] || npx instar init --dir "$TARGET"
+   [ -f "$TARGET/.instar/config.json" ] && [ -f "$TARGET/CLAUDE.md" ] || npx instar init --dir "$TARGET"
    ```
    Use exactly this form. The form that creates a new agent by name would start a new identity, and it refuses a restored folder.
+   If there is no `CLAUDE.md`, as in a state-only copy, it writes the ordinary one. Tell the user: anything they added to the old one is only on the old machine.
    If `config.json` is still missing afterwards, tell the user and stop here: without it the server runs without a key.
 
 4. **Read the agent's identity** from `.instar/AGENT.md` and greet the user:

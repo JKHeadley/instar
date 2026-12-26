@@ -480,9 +480,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
   const head = (pr: number) => String(pr).repeat(40);
 
   /** Changes 1..5 wait, and main really moves: each hand-off that acts lands its change as one new commit. */
-  async function lane(opts: { second?: string | null; files?: Record<number, string[] | undefined>; prs?: number[]; stateDir?: string } = {}) {
+  async function lane(opts: { second?: string | null; files?: Record<number, string[] | undefined>; prs?: number[]; stateDir?: string; pair?: boolean } = {}) {
     const second = opts.second === undefined ? 'coord' : opts.second;
-    const c = coordinator({ peerIds: ['peer1', 'peer2'], watermark: { lastGreenHead: START, lastGreenAt: '2026-10-21T12:00:00.000Z' }, ...(opts.stateDir ? { stateDir: opts.stateDir } : {}) });
+    const c = coordinator({ peerIds: ['peer1', 'peer2'], watermark: { lastGreenHead: START, lastGreenAt: '2026-10-21T12:00:00.000Z' }, ...(opts.stateDir ? { stateDir: opts.stateDir } : {}), ...(opts.pair ? { pair: true } : {}) });
     const policy: Record<string, unknown> = { ...base, ...(second ? { secondLaneMachineId: second } : {}) };
     const files = (pr: number) => (opts.files && pr in opts.files ? opts.files[pr] : [`src/part${pr}.ts`]);
     for (const pr of [1, 2, 3, 4, 5]) c.views[pr] = view({ headRefOid: head(pr), title: `change ${pr}`, body: '', ...(files(pr) ? { files: files(pr)!.map((f) => ({ path: f })) } : {}) });
@@ -559,7 +559,23 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       await c.settle();
       expect(c.peerRuns()).toEqual([1]);
       expect(c.local()).toEqual([]);
+      expect(c.events('second-lane-idle').at(-1)).toMatchObject({ reason: opts.prs ? 'fewer-than-three-waiting' : 'no-independent-change', machineId: 'coord' });
     } finally { c.svc.shutdown(); }
+  });
+
+  it('says once in the log why it starts nothing while an old pair state is loaded, and nothing when it is off or runs', async () => {
+    const reasons = (c: Awaited<ReturnType<typeof lane>>) => c.events('second-lane-idle').map((e) => e.reason);
+    const held = await lane({ pair: true });
+    const off = await lane({ second: null });
+    const runs = await lane();
+    try {
+      for (const c of [held, off, runs]) { await c.settle(); await c.settle(); }
+      expect(held.local()).toEqual([]);
+      expect(reasons(held)).toEqual(['pair-credit-loaded']);
+      expect(reasons(off)).toEqual([]);
+      expect(runs.local()).toEqual([2]);
+      expect(reasons(runs)).not.toContain('no-independent-change');
+    } finally { for (const c of [held, off, runs]) c.svc.shutdown(); }
   });
 
   it('lands its green only between two runs, and refuses or repeats no run of the preferred peer', async () => {
