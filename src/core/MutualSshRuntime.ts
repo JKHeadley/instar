@@ -26,6 +26,12 @@ export interface MutualSshPeer {
   endpoints: string[];
 }
 
+/** The written list of machines SSH may connect, both ends included. Undefined when there is none or it is broken. */
+export function sshMachineList(listed: unknown): readonly string[] | undefined {
+  // One blank id or stray space makes the whole list broken: a slip must not read as an exclusion.
+  return Array.isArray(listed) && listed.every(id => typeof id === 'string' && /^\S+$/.test(id)) ? listed : undefined;
+}
+
 export interface MutualSshRuntimeDeps {
   stateDir: string;
   agentId: string;
@@ -41,6 +47,10 @@ export interface MutualSshRuntimeDeps {
   freshnessMs?: number;
   cadenceMs?: number;
   concurrency?: number;
+  /** From `sshMachineList`. This machine and the other one must both be on it; without a list no pair is formed. */
+  machineIds: readonly string[] | undefined;
+  /** Machines the registry names as revoked: the only unpairing that takes a login key away. */
+  revokedMachineIds?(): string[];
   listPeers(): MutualSshPeer[];
   send(machineId: string, command: MutualSshWireCommand): Promise<unknown>;
   sign(payload: string): string;
@@ -89,6 +99,8 @@ export interface MutualSshRuntimeStatus {
   blockedReasons: string[];
   directions: MutualSshPairHealth[];
   pairs: Array<{ machines: string[]; mutual: boolean; standingKeyInstalled: boolean; standingReachable: boolean }>;
+  /** Machines off the list that still hold a login key from before; never counted as proof. */
+  retainedAccess?: string[];
   /** Present only when caught bootstrap errors exist, preserving healthy/single-machine output. */
   bootstrapFailures?: MutualSshBootstrapFailureStatus[];
 }
@@ -120,7 +132,13 @@ export class MutualSshRuntime {
   private readonly standingVerifier = new StandingSshVerifier();
   private readonly standingEvidence = new Map<string, { deadline: number; targetDigest: string }>();
 
-  constructor(private readonly d: MutualSshRuntimeDeps) {
+  private readonly d: MutualSshRuntimeDeps;
+  private readonly pairedPeers: () => MutualSshPeer[];
+
+  constructor(deps: MutualSshRuntimeDeps) {
+    const listed = deps.machineIds ?? [];
+    this.pairedPeers = () => deps.listPeers().filter(peer => peer.machineId !== deps.selfMachineId);
+    const d = this.d = { ...deps, listPeers: () => listed.includes(deps.selfMachineId) ? deps.listPeers().filter(peer => listed.includes(peer.machineId)) : [] };
     const freshness = d.freshnessMs ?? 300_000;
     const concurrency = d.concurrency ?? 4;
     MutualSshHealthController.validateCapacity(d.listPeers().length + 1, concurrency, 8_000, freshness);
@@ -147,12 +165,6 @@ export class MutualSshRuntime {
 
   async start(): Promise<void> {
     this.identity = this.identityManager.ensure();
-    if (this.peerAuthorizedKeys) {
-      // A process restart invalidates proof authority. Remove all grants first;
-      // current-boot mutual proof may reinstall them.
-      const result = new PeerAuthorizedKeys(this.d.peerExecution!.agentHome, false).revokeUnknown(this.d.agentId, new Set());
-      if (result.changed) this.audit({ type: 'peer-authorized-key-stale-reconciled', dryRun: result.dryRun });
-    }
     if (!this.d.dryRun) await this.ensureEndpoint();
     // The server's start must not wait here: a round asks the other machines one after the other, and a busy one
     // can take many seconds. Until the first round is through, status() shows the state as not proven yet.
@@ -172,6 +184,7 @@ export class MutualSshRuntime {
     if (this.running || this.stopped) return;
     this.running = true;
     try {
+      this.withdrawKeys();
       if (!this.d.dryRun && !this.endpoint) await this.ensureEndpoint();
       const checkedIdentity = this.identityManager.ensure();
       if (checkedIdentity.clientGeneration !== this.identity.clientGeneration || checkedIdentity.hostGeneration !== this.identity.hostGeneration) {
@@ -293,15 +306,21 @@ export class MutualSshRuntime {
       };
     });
     const peerCount = this.d.listPeers().filter(peer => peer.machineId !== this.d.selfMachineId).length;
+    const noneListed = peerCount === 0 && this.pairedPeers().length > 0;
     const proofReady = peerCount === 0 || (pairs.length === peerCount && pairs.every(pair => pair.mutual));
     const readinessRequired = this.d.requiredForReadiness === true && !this.stopped;
     const standingRequired = this.d.peerExecution?.requiredForReadiness === true && !this.d.peerExecution.dryRun;
     const standingReady = !standingRequired || pairs.every(pair => pair.mutual && pair.standingKeyInstalled && pair.standingReachable);
     const combinedReadinessRequired = readinessRequired || standingRequired;
-    const ready = !combinedReadinessRequired || (proofReady && standingReady);
+    const ready = !noneListed && (!combinedReadinessRequired || (proofReady && standingReady));
     const blockedReasons = [...this.bootstrapFailures.values()].map(failure => failure.reason);
+    if (noneListed) blockedReasons.push('no-machines-listed');
+    const listedIds = new Set(this.d.listPeers().map(peer => peer.machineId));
+    let retainedAccess: string[] = [];
+    try { retainedAccess = this.peerAuthorizedKeys?.machines(this.d.agentId).filter(id => !listedIds.has(id)) ?? []; }
+    catch { blockedReasons.push('standing-key-store-unreadable'); /* @silent-fallback-ok — shown as a named blocked reason */ }
     if (standingRequired) for (const pair of pairs) if (!pair.mutual || !pair.standingKeyInstalled || !pair.standingReachable) blockedReasons.push(`standing-key-unreachable:${pair.machines[1]}`);
-    const enrollmentState = this.stopped || peerCount === 0 ? 'ready' : this.bootstrapFailures.size > 0 || (combinedReadinessRequired && !standingReady) ? 'ssh-bootstrap-blocked' : this.d.dryRun || this.adverts.size < peerCount || !this.endpoint ? 'ssh-bootstrap' : proofReady ? 'ready' : 'ssh-proving';
+    const enrollmentState = noneListed ? 'ssh-bootstrap-blocked' : this.stopped || peerCount === 0 ? 'ready' : this.bootstrapFailures.size > 0 || (combinedReadinessRequired && !standingReady) ? 'ssh-bootstrap-blocked' : this.d.dryRun || this.adverts.size < peerCount || !this.endpoint ? 'ssh-bootstrap' : proofReady ? 'ready' : 'ssh-proving';
     const capturedFailures = [...this.bootstrapFailures.entries()]
       .flatMap(([machineId, failure]) => 'detail' in failure ? [{ machineId, ...failure }] : [])
       .sort((a, b) => a.machineId.localeCompare(b.machineId) || a.reason.localeCompare(b.reason));
@@ -315,13 +334,35 @@ export class MutualSshRuntime {
       blockedReasons: [...new Set(blockedReasons)].sort(),
       directions,
       pairs,
+      ...(retainedAccess.length > 0 ? { retainedAccess } : {}),
       ...(capturedFailures.length > 0 ? { bootstrapFailures: capturedFailures } : {}),
     };
   }
 
   revoke(machineId: string): void {
-    this.clearPeerEvidence(machineId);
+    this.clearPeerEvidence(machineId, false);
     this.knownPeers.delete(machineId);
+    this.withdrawKeys();
+  }
+
+  /**
+   * A proven key outlives a stop: the login is needed most when a server is down. Each round
+   * compares the keys held now with the written list and the revoked machines, and only those
+   * two take one away. A missing list or machine registry names nobody; practice writes nothing.
+   */
+  private withdrawKeys(): void {
+    const keys = this.peerAuthorizedKeys;
+    if (!keys || this.d.peerExecution!.dryRun) return;
+    try {
+      const listed = this.d.machineIds;
+      const revoked = this.d.revokedMachineIds?.() ?? [];
+      const gone = keys.machines(this.d.agentId).filter(id =>
+        revoked.includes(id) || (listed !== undefined && !(listed.includes(this.d.selfMachineId) && listed.includes(id))));
+      if (keys.withdraw(this.d.agentId, gone).changed) this.audit({ type: 'peer-authorized-key-withdrawn', machines: gone });
+    } catch (error) {
+      // @silent-fallback-ok — tried again next round; status() names an unreadable key store.
+      this.audit({ type: 'peer-authorized-key-withdraw-failed', error: String(error) });
+    }
   }
 
   async rollback(): Promise<void> {
@@ -333,10 +374,7 @@ export class MutualSshRuntime {
     await Promise.race([this.endpoint?.close() ?? Promise.resolve(), new Promise<void>(resolve => setTimeout(resolve, 10_000))]);
     this.endpoint = null;
     this.listen = null;
-    for (const peer of this.d.listPeers()) {
-      this.admissionStore.revoke(peer.machineId);
-      this.peerAuthorizedKeys?.revoke(this.d.agentId, peer.machineId);
-    }
+    for (const peer of this.d.listPeers()) this.admissionStore.revoke(peer.machineId);
   }
 
   private async startEndpoint(): Promise<void> {
@@ -472,8 +510,8 @@ export class MutualSshRuntime {
     this.audit({ type: 'host-key-promoted', machineId, generation });
   }
 
-  private clearPeerEvidence(machineId: string): void {
-    const revoked = this.peerAuthorizedKeys?.revoke(this.d.agentId, machineId);
+  private clearPeerEvidence(machineId: string, takeKey = true): void {
+    const revoked = takeKey ? this.peerAuthorizedKeys?.revoke(this.d.agentId, machineId) : undefined;
     this.standingEvidence.delete(machineId);
     if (revoked?.changed) this.audit({ type: 'peer-authorized-key-revoked', machineId, dryRun: revoked.dryRun });
     this.admissionStore.revoke(machineId);

@@ -138,5 +138,11 @@ describe('on real compiler output', () => {
     };
     expect(changed(/\n( {4}(?:async )?performStuckInputKeyEffect\([^\n]*\{)\n/, '\n$1\n        void 0;\n')).not.toBe(part);
     expect(changed(/\n( {4}stopMonitoring\(\) \{)\n/, '\n$1\n        void 0;\n')).toBe(part);
+    // The regular look at all sessions changes often; only its pass over the deliveries counts.
+    expect(changed(/\n( {4}async #monitorTick\(\) \{)\n/, '\n$1\n        void 0;\n')).toBe(part);
+    expect(changed('this.codexDeliveryObserver.sweep()', 'this.codexDeliveryObserver.sweep(1)')).not.toBe(part);
+    // The comparison no longer sees where that pass is called, so its place is fixed here for every build: once, last in the look.
+    expect(built.split('this.#observeDeliveries()').length).toBe(2);
+    expect(built).toMatch(/\n {12}this\.#observeDeliveries\(\);\n {8}\}\n {8}finally \{\n {12}this\.monitoringInProgress = false;\n/);
   });
 });

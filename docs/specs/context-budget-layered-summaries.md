@@ -574,6 +574,9 @@ archives, and neither does an entry bound to a message of the operator, unless
 a newer word of the operator replaced or withdrew it; age is the last rung. The
 full packet stays near 40,000 characters all the same: rows that do not fit whole
 are one line each (message number and first words), and beyond that counted.
+When the operator's lasting messages do not fit whole, H3 makes room for them: whole
+paragraphs go, the oldest behind its opening first, never below 4,000 characters, and
+a line says how much is missing and where the whole view is stored.
 The recorder's same call also marks whether a message of the operator still holds
 once it is answered (`u-lasting`, local). In the short text the framing and the
 newest three messages come first, then lasting ones whatever their age, then

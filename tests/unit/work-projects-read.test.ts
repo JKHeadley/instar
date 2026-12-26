@@ -210,13 +210,14 @@ describe('Project Momentum wait facet on a row (s12 §1)', () => {
 });
 
 describe('topics with an active registry project that nobody tracks', () => {
-  const record = (telegramTopicId: unknown, title: string, status = 'active') => ({ kind: 'project', status, title, telegramTopicId });
+  const record = (telegramTopicId: unknown, title: string, status = 'active', createdAt?: string) => ({ kind: 'project', status, title, telegramTopicId, ...(createdAt ? { createdAt } : {}) });
   const names: Record<number, string> = { 101: '🌊 Harbour Lights', 102: '🎈 Balloon Post', 142909: '🤖 Android app' };
-  const sources = (rows: unknown[], over: Partial<RegistryTopicSources> = {}): RegistryTopicSources => ({
+  type Sources = RegistryTopicSources & { closedProjects: () => ReadonlyMap<string, number> };
+  const sources = (rows: unknown[], over: Partial<Sources> = {}): Sources => ({
     tracker: { list: () => rows as never, readStatus: () => ({ loadError: null, dropped: 0 }) },
-    topicName: (id) => names[id] ?? null, chiefOfStaffTopicId: 900, otherMachine: () => false, ...over,
+    topicName: (id) => names[id] ?? null, chiefOfStaffTopicId: 900, otherMachine: () => false, closedProjects: () => new Map(), ...over,
   });
-  const compose = (rows: unknown[], cos: Parameters<typeof composeProjects>[0] = [proj()], over: Partial<RegistryTopicSources> = {}, cards = board([])) =>
+  const compose = (rows: unknown[], cos: Parameters<typeof composeProjects>[0] = [proj()], over: Partial<Sources> = {}, cards = board([])) =>
     composeProjects(cos, cards, undefined, readRegistryTopics(sources(rows, over)));
 
   it('one appears once, under its topic name, as recorded and not checked, with nothing to press', () => {
@@ -255,6 +256,20 @@ describe('topics with an active registry project that nobody tracks', () => {
     const noNames = compose([record('101', 'harbour-lights')], [proj()], { topicName: () => { throw new Error('closed'); } });
     expect(noNames).toMatchObject({ complete: false, couldNotCheck: ['the topic names'] });
     expect(noNames.projects.find((p) => p.key === 'telegram:101')!.title).toBe('harbour-lights');
+  });
+  it('a closed project does not come back; a record made after the closing does, and others stay', () => {
+    const closedAt = Date.parse('2026-11-04T10:00:00.000Z');
+    const rows = [record('101', 'lights', 'active', '2026-10-01T10:00:00.000Z'), record(101, 'lights again', 'active', '2026-11-04T10:00:00.000Z'), record('102', 'balloons', 'active', '2026-10-01T10:00:00.000Z')];
+    const closed = { closedProjects: () => new Map([['telegram:101', closedAt]]) };
+    expect(compose(rows, [], closed)).toMatchObject({ complete: true, projects: [{ key: 'telegram:102' }] });
+    // Without a readable date nobody can say that it is the closed one: shown.
+    expect(compose([record('101', 'no date')], [], closed).projects.map((p) => p.key)).toEqual(['telegram:101']);
+    const anew = compose([...rows, record('101', 'lights 2', 'active', '2026-11-05T10:00:00.000Z')], [], closed);
+    expect(anew.projects.map((p) => p.key).sort()).toEqual(['telegram:101', 'telegram:102']);
+  });
+  it('when the closings cannot be read, every topic is shown and the gap is named', () => {
+    const a = compose([record('101', 'lights')], [], { closedProjects: () => { throw new Error('locked'); } });
+    expect(a).toMatchObject({ complete: false, couldNotCheck: ['which projects are closed'], projects: [{ key: 'telegram:101' }] });
   });
   it('an empty registry next to another machine is not "no projects"; on a single machine it is simply empty', () => {
     expect(compose([], [proj()], { otherMachine: () => true })).toMatchObject({ complete: false, couldNotCheck: ['the project records of your other machines'] });

@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-closed-stays-closed-and-the-ways-back-hold",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T10:08:12.546Z",
+  "artifactPath": "upgrades/side-effects/group-closed-stays-closed-and-the-ways-back-hold.md",
+  "artifactSha256": "063b525489cbb07bfcea994e51e43081e7d445eee075bacba110a3b8c0a36ea7",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/MachineIdentity.ts",
+    "src/core/MutualSshRuntime.ts",
+    "src/core/PeerAuthorizedKeys.ts",
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/cos-owner-word.test.ts",
+    "tests/unit/delivery-reader-comparison.test.ts",
+    "tests/unit/mutual-ssh-hardening.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/closed-stays-closed-and-the-ways-back-hold.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-closed-stays-closed-and-the-ways-back-hold.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b94082de83c209de5162d9f00b61feed7d05cd0053d99a5cebeb755823c24b7a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T10:08:13.732Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

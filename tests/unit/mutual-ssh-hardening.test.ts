@@ -9,12 +9,14 @@ import { SshHostKeyLifecycle, type SignedHostKeyProposal } from '../../src/core/
 import { SshPeerAdmissionStore } from '../../src/core/SshPeerAdmissionStore.js';
 import { MutualSshVerifier, type DirectionalSshProof } from '../../src/core/MutualSshVerifier.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { MutualSshRuntime, type MutualSshPeer } from '../../src/core/MutualSshRuntime.js';
+import { MutualSshRuntime, sshMachineList, type MutualSshPeer } from '../../src/core/MutualSshRuntime.js';
 import { canonicalSshBootstrapAdvert, type SshBootstrapAdvert } from '../../src/core/SshBootstrapAdvert.js';
 import { canonicalDirectionalSshProof } from '../../src/core/MutualSshVerifier.js';
 import { captureMutualSshFailure, classifyMutualSshFailure } from '../../src/core/MutualSshHealthController.js';
 import { MachineSshIdentity } from '../../src/core/MachineSshIdentity.js';
 import { MachineSshEndpoint } from '../../src/core/MachineSshEndpoint.js';
+import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { PeerAuthorizedKeys } from '../../src/core/PeerAuthorizedKeys.js';
 import { waitFor } from '../helpers/setup.js';
 
 const roots: string[] = [];
@@ -140,6 +142,7 @@ describe('mutual SSH hardened lifecycle', () => {
     const deps = (boot: string) => ({
       stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'self-fp',
       observerBootId: boot, bindHost: '127.0.0.1', bindPort: 0, dryRun: true, requiredForReadiness: true,
+      machineIds: ['self', 'target', 'source'],
       listPeers: () => peers,
       send: async () => ({}), sign: (payload: string) => signature(selfKeys.privateKey, payload),
       verify: (machineId: string, payload: string, sig: string) => {
@@ -227,6 +230,7 @@ describe('mutual SSH hardened lifecycle', () => {
       bindPort: 0,
       dryRun: false,
       requiredForReadiness: true,
+      machineIds: ['self', 'peer'],
       listPeers: () => [{ machineId: 'peer', pairingEpoch: 1, machineFingerprint: 'peer-fp', endpoints: [] }],
       send: async () => ({}),
       sign: () => 'x'.repeat(64),
@@ -275,7 +279,7 @@ describe('mutual SSH hardened lifecycle', () => {
     const admissions = new SshPeerAdmissionStore(stateDir);
     const endpoint = new MachineSshEndpoint({ hostPrivateKeyPath: identity.hostPrivateKeyPath, admissionStore: admissions, machineId: 'self', machineFingerprint: 'fp', hostGeneration: 1, respond: () => { throw new Error('unused'); } });
     await expect(endpoint.listen('100.10.20.30', 42000)).rejects.toThrow('ssh-public-bind-refused');
-    const runtime = new MutualSshRuntime({ stateDir, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'fp', observerBootId: 'self-boot', bindHost: '127.0.0.1', bindPort: 0, dryRun: true, listPeers: () => [], send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true });
+    const runtime = new MutualSshRuntime({ stateDir, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'fp', observerBootId: 'self-boot', bindHost: '127.0.0.1', bindPort: 0, dryRun: true, machineIds: ['self'], listPeers: () => [], send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true });
     await runtime.start();
     await runtime.rollback();
     for (const [name, bytes] of Object.entries(before)) expect(fs.readFileSync(path.join(personal, name))).toEqual(bytes);
@@ -289,7 +293,7 @@ describe('mutual SSH hardened lifecycle', () => {
     let giveUp: () => void = () => {};
     const runtime = new MutualSshRuntime({
       stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'self-fp', observerBootId: 'self-boot',
-      bindHost: '127.0.0.1', bindPort: 0, dryRun: true,
+      bindHost: '127.0.0.1', bindPort: 0, dryRun: true, machineIds: ['self', 'silent', 'next'],
       listPeers: () => ['silent', 'next'].map(machineId => ({ machineId, pairingEpoch: 1, machineFingerprint: `${machineId}-fp`, endpoints: [] })),
       send: (machineId) => {
         asked.push(machineId);
@@ -322,7 +326,7 @@ describe('mutual SSH hardened lifecycle', () => {
     let broken = false;
     const runtime = new MutualSshRuntime({
       stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'self-fp', observerBootId: 'self-boot',
-      bindHost: '127.0.0.1', bindPort: 0, dryRun: true,
+      bindHost: '127.0.0.1', bindPort: 0, dryRun: true, machineIds: ['self'],
       listPeers: () => { if (broken) throw new Error('machine list unreadable'); return []; },
       send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true, audit: event => { rows.push(event); },
     });
@@ -335,6 +339,180 @@ describe('mutual SSH hardened lifecycle', () => {
     await runtime.rollback();
   }, 20_000);
 
+  it('takes only a well-formed machine list', () => {
+    expect(sshMachineList(['a', 'b'])).toEqual(['a', 'b']);
+    expect(sshMachineList([])).toEqual([]);
+    for (const broken of [undefined, null, 'a', {}, ['a', 1], ['self ', 'listed'], [' a'], ['']]) expect(sshMachineList(broken)).toBeUndefined();
+  });
+
+  const listRuntime = (machineIds: string[] | undefined, extra: { asked?: string[]; dryRun?: boolean; keysDryRun?: boolean; peers?: string[] | (() => string[]); home?: string; revoked?: string[] } = {}) => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-list-'));
+    roots.push(stateDir);
+    return new MutualSshRuntime({
+      stateDir, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'fp', observerBootId: 'self-boot', bindHost: '127.0.0.1', bindPort: 0,
+      dryRun: extra.dryRun ?? true, machineIds, revokedMachineIds: () => extra.revoked ?? [],
+      ...(extra.home ? { peerExecution: { agentHome: extra.home, dryRun: extra.keysDryRun ?? false, requiredForReadiness: false } } : {}),
+      listPeers: () => (typeof extra.peers === 'function' ? extra.peers() : extra.peers ?? ['listed', 'other']).map(machineId => ({ machineId, pairingEpoch: 1, machineFingerprint: `${machineId}-fp`, endpoints: [] })),
+      send: async id => { extra.asked?.push(id); return {}; }, sign: () => 'x'.repeat(64), verify: () => true,
+    });
+  };
+
+  /** Starts, then waits until the first round, which runs beside the start, is through. */
+  const begin = async (runtime: MutualSshRuntime) => {
+    await runtime.start();
+    await waitFor(() => !(runtime as unknown as { running: boolean }).running, 8_000, 5);
+  };
+
+  it('a machine off the list is not asked, not answered and not shown', async () => {
+    const now = Date.now();
+    const asked: string[] = [];
+    const advert = (machineId: string): SshBootstrapAdvert => ({
+      machineId, agentId: 'agent', pairingEpoch: 1, observerBootId: `${machineId}-boot`, clientKeyGeneration: 1, hostKeyGeneration: 1,
+      clientPublicKey: publicKey(machineId), sshHostPublicKeys: [publicKey(`h${machineId}`)], endpoints: [],
+      issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(), machineSignature: 'x'.repeat(64),
+    });
+    const runtime = listRuntime(['self', 'listed'], { asked });
+    await begin(runtime);
+    expect(asked).toEqual(['listed']);
+    expect(runtime.status().pairs.map(pair => pair.machines[1])).toEqual(['listed']);
+    expect(runtime.handleAdvert(advert('listed'), 'listed').advert.machineId).toBe('self');
+    expect(() => runtime.handleAdvert(advert('other'), 'other')).toThrow('ssh-advert-epoch-mismatch');
+    await runtime.rollback();
+  });
+
+  it.each([['no list', undefined], ['an empty list', []], ['a list without this machine', ['listed', 'other']], ['only this machine', ['self']]])('%s reaches nobody and is never ready', async (_name, machineIds) => {
+    const asked: string[] = [];
+    const runtime = listRuntime(machineIds, { asked });
+    await begin(runtime);
+    expect(asked).toEqual([]);
+    expect(runtime.status()).toMatchObject({ ready: false, enrollmentState: 'ssh-bootstrap-blocked', blockedReasons: ['no-machines-listed'], pairs: [] });
+    await runtime.rollback();
+  });
+
+  it('an agent with a single machine stays ready without a list', async () => {
+    const runtime = listRuntime([], { peers: [] });
+    await begin(runtime);
+    expect(runtime.status()).toMatchObject({ ready: true, enrollmentState: 'ready', blockedReasons: [] });
+    await runtime.rollback();
+  });
+
+  describe('login keys across start and stop', () => {
+    const operatorLine = 'ssh-ed25519 b3BlcmF0b3I= operator';
+    const held = () => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-keys-'));
+      roots.push(home);
+      const store = new PeerAuthorizedKeys(home, false);
+      fs.mkdirSync(path.dirname(store.file), { recursive: true });
+      fs.writeFileSync(store.file, `${operatorLine}\n`);
+      for (const machineId of ['listed', 'other', 'revoked']) store.reconcile({ agentId: 'agent', machineId, pairingEpoch: 1, clientKeyGeneration: 1, publicKey: publicKey(machineId) });
+      // A blank line and no line end: any needless rewrite would show.
+      fs.writeFileSync(store.file, `\n${fs.readFileSync(store.file, 'utf8').trimEnd()}`);
+      return { home, store, read: () => fs.readFileSync(store.file, 'utf8') };
+    };
+
+    it('practice leaves the file byte for byte, at start and at stop', async () => {
+      const { home, read } = held();
+      const before = read();
+      const runtime = listRuntime(['self', 'listed'], { home, keysDryRun: true, revoked: ['revoked'] });
+      await begin(runtime);
+      expect(runtime.status().retainedAccess).toEqual(['other', 'revoked']);
+      await runtime.rollback();
+      expect(read()).toBe(before);
+    });
+
+    it('a proven key outlives stop and restart; written off the list or revoked, it goes', async () => {
+      const { home, store, read } = held();
+      for (let boot = 0; boot < 2; boot += 1) {
+        const runtime = listRuntime(['self', 'listed'], { home, revoked: ['revoked'] });
+        await begin(runtime);
+        expect(store.machines('agent')).toEqual(['listed']);
+        expect(runtime.status()).not.toHaveProperty('retainedAccess');
+        await runtime.rollback();
+        expect(store.machines('agent')).toEqual(['listed']);
+      }
+      expect(read()).toContain(operatorLine);
+      const excluded = listRuntime(['self'], { home });
+      await begin(excluded);
+      await excluded.rollback();
+      expect(read()).toBe(`${operatorLine}\n`);
+    });
+
+    it.each([['no list', undefined], ['a number in it', ['self', 7]], ['a stray space', ['self ', 'listed']], ['a blank id', ['']]])('%s is not an exclusion', async (_name, written) => {
+      const { home, read } = held();
+      const before = read();
+      const runtime = listRuntime(sshMachineList(written) as string[] | undefined, { home });
+      await begin(runtime);
+      expect(runtime.status()).toMatchObject({ pairs: [], ready: false, retainedAccess: ['listed', 'other', 'revoked'] });
+      await runtime.rollback();
+      expect(read()).toBe(before);
+    });
+
+    it('a registry that disappears between two rounds takes no key; a revocation does', async () => {
+      const { home, store } = held();
+      let peers = ['listed'];
+      const revoked: string[] = [];
+      const runtime = listRuntime(['self', 'listed'], { home, peers: () => peers, revoked });
+      await begin(runtime);
+      peers = [];
+      await runtime.tick();
+      expect(store.machines('agent')).toEqual(['listed']);
+      expect(runtime.status().retainedAccess).toEqual(['listed']);
+      // The registry comes back with this machine already revoked: no round saw it active again.
+      revoked.push('listed');
+      await runtime.tick();
+      expect(store.machines('agent')).not.toContain('listed');
+      await runtime.rollback();
+    });
+
+    it('a registry missing at boot that comes back: a revoked machine loses its key, a listed one keeps it', async () => {
+      const { home, store } = held();
+      let peers: string[] = [];
+      const revoked: string[] = [];
+      const runtime = listRuntime(['self', 'listed', 'revoked', 'other'], { home, peers: () => peers, revoked });
+      await begin(runtime);
+      expect(store.machines('agent')).toEqual(['listed', 'other', 'revoked']);
+      peers = ['listed', 'other'];
+      revoked.push('revoked');
+      await runtime.tick();
+      expect(store.machines('agent')).toEqual(['listed', 'other']);
+      await runtime.rollback();
+    });
+
+    it('a listed machine that turns up between two reads of the registry keeps its key', async () => {
+      const { home, store } = held();
+      let reads = 0;
+      const runtime = listRuntime(['self', 'listed'], { home, peers: () => (reads++ % 2 === 0 ? [] : ['listed', 'other']) });
+      await begin(runtime);
+      await runtime.tick();
+      expect(store.machines('agent')).toEqual(['listed']);
+      await runtime.rollback();
+    });
+
+    it('a missing machine registry removes no key, at either start', async () => {
+      const { home, store, read } = held();
+      const before = read();
+      const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-no-registry-'));
+      roots.push(empty);
+      const machines = new MachineIdentityManager(empty);
+      const runtime = listRuntime(['self', 'listed', 'other', 'revoked'], { home, peers: machines.getActiveMachines().map(row => row.machineId), revoked: machines.revokedMachineIds() });
+      await begin(runtime);
+      await runtime.rollback();
+      expect(store.withdraw('agent', machines.revokedMachineIds()).changed).toBe(false);
+      expect(read()).toBe(before);
+    });
+
+    it('a server without the feature withdraws revoked machines, and every key when it is switched off in writing', () => {
+      const { store } = held();
+      store.withdraw('agent', ['revoked']);
+      expect(store.machines('agent')).toEqual(['listed', 'other']);
+      const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+      expect(server).toContain('if (config.multiMachine?.peerExecution?.enabled === false) peerKeys.revokeUnknown(config.projectName, new Set());');
+      expect(server).toContain('else peerKeys.withdraw(config.projectName, meshIdMgr.revokedMachineIds());');
+      expect(server).toContain('machineIds: sshMod.sshMachineList(config.multiMachine?.mutualSsh?.machineIds)');
+      expect(server).toContain('revokedMachineIds: () => meshIdMgr.revokedMachineIds()');
+    });
+  });
+
   it('surfaces a port collision as blocked and recovers on the next reconcile', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-port-recovery-'));
     roots.push(root);
@@ -342,7 +520,7 @@ describe('mutual SSH hardened lifecycle', () => {
     await new Promise<void>((resolve, reject) => blocker.once('error', reject).listen(0, '127.0.0.1', resolve));
     const address = blocker.address();
     if (!address || typeof address === 'string') throw new Error('test-listener-address-missing');
-    const runtime = new MutualSshRuntime({ stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'fp', observerBootId: 'self-boot', bindHost: '127.0.0.1', bindPort: address.port, dryRun: false, listPeers: () => [], send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true });
+    const runtime = new MutualSshRuntime({ stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'fp', observerBootId: 'self-boot', bindHost: '127.0.0.1', bindPort: address.port, dryRun: false, machineIds: ['self'], listPeers: () => [], send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true });
     await runtime.start();
     expect(runtime.status().blockedReasons).toContain('port-collision');
     await new Promise<void>(resolve => blocker.close(() => resolve()));

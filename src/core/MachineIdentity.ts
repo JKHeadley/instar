@@ -892,6 +892,13 @@ export class MachineIdentityManager {
       .map(([machineId, entry]) => ({ machineId, entry }));
   }
 
+  /** Machines the registry says were revoked. A missing registry names none. */
+  revokedMachineIds(): string[] {
+    return Object.entries(this.loadRegistry().machines)
+      .filter(([, entry]) => entry.status === 'revoked' || entry.revokedAt)
+      .map(([machineId]) => machineId);
+  }
+
   /**
    * Check if a machine is active (not revoked).
    */

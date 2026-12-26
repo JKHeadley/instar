@@ -34613,7 +34613,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (!peerExecutionEnabled) {
             try {
               const { PeerAuthorizedKeys } = await import('../core/PeerAuthorizedKeys.js');
-              new PeerAuthorizedKeys(os.homedir(), false).revokeUnknown(config.projectName, new Set());
+              const peerKeys = new PeerAuthorizedKeys(os.homedir(), false);
+              // Switched off in writing withdraws every peer key; merely not switched on, only those of revoked machines.
+              if (config.multiMachine?.peerExecution?.enabled === false) peerKeys.revokeUnknown(config.projectName, new Set());
+              else peerKeys.withdraw(config.projectName, meshIdMgr.revokedMachineIds());
             } catch (error) {
               // @silent-fallback-ok — disabled-feature cleanup failure is loud;
               // no runtime starts and no readiness success can mask stale access.
@@ -34682,6 +34685,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 freshnessMs: config.multiMachine?.mutualSsh?.freshnessMs,
                 cadenceMs: config.multiMachine?.mutualSsh?.cadenceMs,
                 concurrency: config.multiMachine?.mutualSsh?.concurrency,
+                machineIds: sshMod.sshMachineList(config.multiMachine?.mutualSsh?.machineIds),
+                revokedMachineIds: () => meshIdMgr.revokedMachineIds(),
                 listPeers: peers,
                 send: async (machineId, command) => {
                   const url = peerUrl(machineId);

@@ -21,7 +21,7 @@ import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/cont
 import {
   assembleStandingPacket, verifyStandingPacket, renderKeepInstructions, StandingPacketStager,
   readStandingPacketPointer, clearStagedStandingPackets, fullPacketPathFor, standingPacketDir,
-  STANDING_PACKET_FULL_TARGET_CHARS, STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
+  LONG_VIEW_MIN_CHARS, STANDING_PACKET_FULL_TARGET_CHARS, STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
 } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { readKeepInstructionsPointer, writeKeepInstructions } from '../../src/monitoring/keepInstructions.js';
 import { packetRowSource } from '../../src/monitoring/contextLayers/standingPacketBoot.js';
@@ -287,6 +287,42 @@ describe('the agent\'s last reply and unsafe characters', () => {
     expect(p.delivered).not.toContain('quoted above');
     expect(p.delivered).not.toContain('0123456789abcdef');
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('in the full packet the long-term view gives way to what the operator said to last: older paragraphs go, its opening, its end and a floor stay', () => {
+    const paragraph = (name: string) => `${name} ${'history '.repeat(110)}ends here.`;
+    const story = [paragraph('OPENING'), ...Array.from({ length: 18 }, (_, i) => paragraph(`PART-${i + 1}`)), paragraph('LATEST')];
+    const full = (lasting: number, o: { marked?: boolean; summary?: string; newest?: string } = {}) => {
+      const t = topic();
+      opRow(t, 1, 'Build the context budget.');
+      anchor(t, [1]);
+      const last = lasting + 41;
+      for (let i = 2; i <= last; i++) {
+        opRow(t, i, i === last && o.newest ? o.newest : `Message ${i}: ${'some words of the operator; '.repeat(12)}`.trim());
+        if (o.marked !== false) t.store.writeDerived(T, 'u-lasting', `m-${i}`, { lasting: i <= lasting + 1, quoteSha256: rowRefFor(i, t.rows.get(i)!.text).sha256 }, meta());
+      }
+      layers(t, { chunks: 2 });
+      t.store.writeDerived(T, 'h3', 'current', { summary: o.summary ?? story.join('\n\n'), disclosure: 'read 3 chunks' }, { ...meta(), status: 'live' });
+      const p = build(t);
+      expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+      const ids = new Set(p.fullSpans.map((s) => s.messageId));
+      return { size: p.full.length, view: p.full.slice(p.full.indexOf(SECTION.h3), p.full.indexOf(SECTION.chunks)), whole: Array.from({ length: lasting }, (_, i) => i + 2).filter((i) => ids.has(i)).length };
+    };
+    const some = full(45);
+    expect(some.whole).toBe(45);
+    expect(some.size).toBeLessThanOrEqual(STANDING_PACKET_FULL_TARGET_CHARS);
+    for (const kept of [story[0], story[18], story[19]]) expect(some.view).toContain(kept);
+    expect(some.view).not.toContain('PART-1 ');
+    expect(some.view).toMatch(/\(\d+ older characters of this view left out, so that the operator's own words fit; whole in \.instar\/state\/context-layers\/141133\/h3\/current\.json\)/);
+    // More of them than fit: the view keeps its floor, with its opening and its end.
+    const many = full(150);
+    expect(many.whole).toBeGreaterThan(45);
+    expect(many.view.length).toBeGreaterThan(LONG_VIEW_MIN_CHARS);
+    expect(many.view.length).toBeLessThan(LONG_VIEW_MIN_CHARS + 1_300);
+    expect(many.view).toContain(story[0]);
+    expect(many.view).toContain(story[19]);
+    // Untouched: nothing marked as lasting, also when the newest message alone fills the text; and a view near the floor.
+    for (const o of [{ marked: false }, { marked: false, newest: `Long: ${'one more detail; '.repeat(2_800)}`.trim() }, { summary: story.slice(0, 4).join('\n\n') }]) expect(full(45, o).view).not.toContain('left out');
   });
 
   /** Every live decision rests on the framing, so its line in the list only points there. */

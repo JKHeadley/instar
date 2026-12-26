@@ -3786,6 +3786,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return readRegistryTopics({
         tracker: ctx.initiativeTracker, topicName: (id) => ctx.telegram?.getTopicName(id) ?? null,
         chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
+        closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map(),
       });
     },
     // Every card, no lane cut: a card past the board page's cut must still appear under its project.
