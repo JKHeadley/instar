@@ -89,6 +89,7 @@ function productionInit(
     ownershipStore?: LocalSessionOwnershipStore;
     raiseAttention?: (item: { id: string; title: string; body: string }) => void;
     inventoryComplete?: boolean;
+    resolveTopicForSession?: (sessionId: string) => number | null;
   } = {},
 ): WriteAdmission | null {
   if (!resolveWriteAdmissionGate(config as never).enabled) return null;
@@ -102,6 +103,7 @@ function productionInit(
       dryRun: waCfg?.dryRun ?? true,
       refusalAggregateThreshold: waCfg?.refusalAggregateThreshold ?? 5,
       raiseAttention: opts.raiseAttention,
+      resolveTopicForSession: opts.resolveTopicForSession,
       logDir: path.join(stateDir, 'logs'),
       disableTimers: true, // test seam: synchronous log visibility, no dangling timers
       ...(opts.inventoryComplete !== undefined ? { inventoryComplete: opts.inventoryComplete } : {}),
@@ -152,6 +154,36 @@ describe('standby-write reconciliation — E2E lifecycle (feature is alive)', ()
     expect(body.enabled).toBe(true);
     expect(body.dryRun).toBe(true); // FD-7: dry-run FIRST even on dev
     expect(body.mode).toBe('dry-run');
+  });
+
+  it('a session save under a stale owner record on disk goes through and leaves no would-refuse row, while would-admit rows and the status route stay', async () => {
+    const stateDir = path.join(tmp(), '.instar');
+    const ownershipDir = path.join(stateDir, 'ownership', 'local');
+    fs.mkdirSync(ownershipDir, { recursive: true });
+    fs.writeFileSync(path.join(ownershipDir, '7.json'), JSON.stringify({
+      sessionKey: '7', ownerMachineId: PEER, ownershipEpoch: 3, status: 'active',
+      nonce: 'n1', timestamp: 1, updatedAt: new Date(1).toISOString(),
+    }));
+    const state = new StateManager(stateDir);
+    const wa = productionInit({ developmentAgent: true }, state, stateDir, {
+      ownershipStore: new LocalSessionOwnershipStore({ dir: ownershipDir }),
+      resolveTopicForSession: () => 7,
+    })!;
+    state.setSessionPoolActive(true);
+    state.saveSession({ id: 's1', name: 's1', status: 'running', tmuxSession: 'tmux-1', startedAt: new Date(1).toISOString() });
+    expect(state.getSession('s1')?.status).toBe('running');
+    state.setReadOnly(true);
+    expect(() => state.set(sessionBuildContextKeyFor(SELF), { a: 1 })).toThrow(/StateManager is read-only/);
+    wa.flushLog();
+    const log = fs.readFileSync(path.join(stateDir, 'logs', 'write-admission.jsonl'), 'utf-8');
+    expect(log).toContain('"verdict":"would-admit"');
+    expect(log).not.toContain('would-refuse');
+
+    const server = await listen(appWith(stateDir, wa));
+    servers.push(server);
+    const body = await (await fetch(`${server.url}/write-admission`)).json() as { domains: Array<{ domain: string; wouldRefuse: number }>; eventLoop: object };
+    expect(body.domains.find((d) => d.domain === 'session-scoped')!.wouldRefuse).toBe(0);
+    expect(body.eventLoop).toHaveProperty('p99');
   });
 
   it('the §9.14 DOUBLE LATCH holds at the production constant: config dryRun:false alone grants NO refusal authority', () => {

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-one-answer-one-practice-log-and-one-restart-say-what-is-true",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T18:32:19.137Z",
+  "artifactPath": "upgrades/side-effects/group-one-answer-one-practice-log-and-one-restart-say-what-is-true.md",
+  "artifactSha256": "7672a9875071d8b6a39abac3c43def3beeea5044feaade2934c4c4a2761135d9",
+  "coveredFiles": [
+    "site/src/content/docs/reference/maintenance-observability-routes.md",
+    "src/core/SessionRefresh.ts",
+    "src/core/WriteAdmission.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/shared/AuthGate.ts",
+    "tests/e2e/write-admission-lifecycle.test.ts",
+    "tests/unit/SessionRefresh.test.ts",
+    "tests/unit/messaging-shared/AuthGate.test.ts",
+    "tests/unit/session-manager-terminate.test.ts",
+    "tests/unit/state-manager-write-admission.test.ts",
+    "tests/unit/telegram-invite-only-answer.test.ts",
+    "tests/unit/write-admission.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/one-answer-one-practice-log-and-one-restart-say-what-is-true.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-answer-one-practice-log-and-one-restart-say-what-is-true.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b60ccebed4bc169bb8a2ac3ff1f0e20f282ae958e1f63472e5ffda998008148",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T18:32:19.905Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

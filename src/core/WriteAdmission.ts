@@ -516,6 +516,9 @@ export class WriteAdmission {
   private recordDryRun(seam: 'store' | 'route', surface: string, domain: WriteDomain, verdict: AdmitVerdict, legacyThrows: boolean, scope?: WriteScope): void {
     const c = this.counters.get(domain)!;
     if (!verdict.admit && !legacyThrows) {
+      // A machine may save the record of its own running session even when the ownership record is stale,
+      // so dry-run does not propose that refusal. Nor is it an agreement: neither counter rises.
+      if (seam === 'store' && surface === 'saveSession') return;
       c.wouldRefuse++;
       this.log({ seam, surface, domain, scope, verdict: 'would-refuse', code: verdict.refusal.code, owner: verdict.refusal.owner?.machineId ?? null });
     } else if (verdict.admit && legacyThrows) {

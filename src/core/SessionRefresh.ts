@@ -839,10 +839,9 @@ export class SessionRefresh {
       // claudeSessionId as second arg; without it, the mtime fallback was
       // removed deliberately and the call returns null).
       const killed = this.deps.sessionManager.killSession(stateSession.id);
-      // For unbound sessions and Codex moves, a kill that did not happen leaves the old pane under the
-      // same name, and the spawn below would reuse it and report a move that
-      // never took place, leaving the session at its limit.
-      if ((unbound || codexMove) && killed === false) {
+      // A kill that did not happen leaves the old pane under the same name: the spawn below would
+      // type into it and report a restart that never took place.
+      if (killed === false) {
         if (carried) moves!.remove(topicId!);
         return {
           ok: false,

@@ -6,7 +6,7 @@ description: Seven read routes that report what the server's background maintena
 These routes answer "what is this instrument doing right now?" for background maintenance and safety features. All of them require the Bearer token. All except `POST /sessions/claude-binary/prune` are read-only.
 
 - `GET /rate-limit/status` shows the RateLimitSentinel's active recoveries from server throttling: session name, status, attempts and the next backoff. The end-to-end "feature is alive" check reads this route.
-- `GET /write-admission` shows the write-admission posture: the mode, per-domain admitted, refused and would-refuse counters, recent typed refusals, ownership-index stats and the event-loop lag gauge. It returns 503 when the development gate is dark.
+- `GET /write-admission` shows the write-admission posture: the mode, per-domain admitted, refused and would-refuse counters, recent typed refusals, ownership-index stats and the event-loop lag gauge. Only dry-run `saveSession` refusals that the existing guard would allow are omitted from the log and counters. It returns 503 when the development gate is dark.
 - `GET /load-assessment/summary` summarises the machine-load assessment log: labels, who decided, the conflicts that triggered a decision, the outcome 15 minutes later, and whether each call was right. Rows carry no message content. It returns 503 when the assessor is not running on this agent.
 - `GET /sessions/claude-binary` reports the Claude binary retainer: whether it is on, whether the last resolution used the original path and why, which versions are retained, and what the last prune did.
 - `POST /sessions/claude-binary/prune` runs one prune pass. It never removes a version that a live process has mapped.

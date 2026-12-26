@@ -78,6 +78,11 @@ refused save touches nothing (no half-created items, no wasted AI calls).
   writes anything has been inventoried and classified — does it take over.
   Both dev machines flip together. Single-machine setups notice nothing at
   all.
+- **One rule was found wrong, so watch-only mode stopped suggesting it.** A
+  machine saving notes about a session it is running right now is in the right,
+  even when the owner list is out of date. Those cases no longer appear in the
+  log. A quiet log therefore says nothing about that rule. It has to be replaced
+  before the new system may refuse anything.
 
 ## Where this stands
 

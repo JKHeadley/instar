@@ -95,6 +95,11 @@ export interface RefusedClassification {
  * is the structural latch: WriteAdmission treats live mode as unreachable
  * while it is false, no matter what config says. Flipped by the wave-2 PR
  * that lands the reviewed inventory — never by config.
+ *
+ * Dry-run reporting omits saveSession refusal disagreements, so an empty log
+ * proves nothing about them. The ownership rule for saveSession was found wrong
+ * and must be replaced before live refusals are enabled. Verify stale and
+ * unresolved ownership first.
  */
 export const WRITE_SURFACE_INVENTORY_COMPLETE = false;
 
