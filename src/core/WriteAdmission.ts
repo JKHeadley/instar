@@ -266,7 +266,9 @@ export class WriteAdmission {
       this.histogram.enable();
       this.stopGcWatch = watchGarbageCollection();
       this.stopFreezeWatch = watchFreezes();
-      this.gaugeTimer = setInterval(() => this.sampleGauge(), 5000);
+      // Read after this round of timers, not in it: after a freeze the histogram's own timer may come later in the
+      // same round, and the reset would drop the freeze before it is entered.
+      this.gaugeTimer = setInterval(() => setImmediate(() => this.sampleGauge()), 5000);
       this.gaugeTimer.unref?.();
       this.flushTimer = setInterval(() => this.flushLog(), 2000);
       this.flushTimer.unref?.();

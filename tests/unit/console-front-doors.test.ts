@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { DOORS, doorHref, doorOf, resolveRoute, startDoor, NATIVE_PATHS, NATIVE_PAGES, GROUPS, PHONE_PAGE_ALIASES, PHONE_ONLY_PAGES, FLEET_TILES, allTabIds, tabHref } from '../../dashboard/console/nav-model.js';
-import { stripModel } from '../../dashboard/console/needs-strip.js';
+import { compactLine, stripModel } from '../../dashboard/console/needs-strip.js';
 import { NEED_SOURCES, NEED_EXEMPT } from '../../dashboard/console/needs-model.js';
 import { SURFACE_REFERRAL_CLAUDEMD_SECTION, SURFACE_REFERRAL_OLD_NEEDS_WORDING, SURFACE_REFERRAL_NEW_NEEDS_WORDING } from '../../src/core/PostUpdateMigrator.js';
 
@@ -193,6 +193,19 @@ describe('the Needs-you strip', () => {
     expect(m.incomplete).toBe(true);
     expect(m.badge).toBe('0+');
     expect(m.line).toBe('Could not check the work board and accounts and sign-ins.');
+  });
+
+  it('a zero with a source it could not check says so open and closed, never that nothing was found', () => {
+    const m = stripModel(answer({ complete: false, couldNotCheck: ['the garden list'] }));
+    expect(m.title).toBe('Some checks are incomplete');
+    expect(compactLine(m)).toEqual({ label: 'Needs you · ?', first: 'Some checks are incomplete', tone: 'unknown' });
+  });
+
+  it('a complete zero stays hidden, and a count above zero keeps its words when a source is missing', () => {
+    expect(stripModel(answer({})).show).toBe(false);
+    const m = stripModel(answer({ count: 1, complete: false, couldNotCheck: ['the garden list'], items: [item('Water the beans')] }));
+    expect(m.title).toBe('Needs you');
+    expect(compactLine(m)).toEqual({ label: 'Needs you · 1+', first: 'Water the beans', tone: 'attn' });
   });
 
   it('shows the first rows, the rest as a count, and an urgent one turns the strip red', () => {

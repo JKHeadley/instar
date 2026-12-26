@@ -11,6 +11,8 @@ export const STRIP_REFRESH_MS = 45000;
 // warning-path: row
 const TONE_DOT = { bad: 'dot bad', attn: 'dot attn', unknown: 'dot unknown' };
 
+// A zero from a list that some place did not answer: say that, not "nothing".
+const INCOMPLETE = 'Some checks are incomplete';
 const list = (words) => (words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 
 /**
@@ -56,7 +58,7 @@ export function stripModel(res, { expanded = false } = {}) {
     // "12+" when some place could not be checked: at least that many (the line under it names what was missed).
     badge: `${count}${complete ? '' : '+'}`,
     incomplete: !complete,
-    title: count > 0 ? 'Needs you' : 'Nothing found so far',
+    title: count > 0 ? 'Needs you' : complete ? 'Nothing found so far' : INCOMPLETE,
     rows,
     more: Math.max(0, items.length - rows.length),
     truncated,
@@ -95,7 +97,7 @@ export function compactLine(m) {
   if (m.state === 'loading') return { label: 'Checking what needs you…', first: '', tone: 'unknown' };
   const count = Number.parseInt(String(m.badge), 10);
   if (!Number.isFinite(count)) return { label: 'Could not check what needs you', first: '', tone: 'unknown' };
-  if (count === 0) return { label: 'Needs you · ?', first: m.incomplete ? 'Nothing found so far' : '', tone: 'unknown' };
+  if (count === 0) return { label: 'Needs you · ?', first: m.incomplete ? INCOMPLETE : '', tone: 'unknown' };
   const first = m.rows && m.rows[0] ? String(m.rows[0].title || '') : '';
   // warning-path: row
   return { label: `Needs you · ${count}${m.incomplete ? '+' : ''}`, first, tone: m.state === 'bad' ? 'bad' : 'attn' };

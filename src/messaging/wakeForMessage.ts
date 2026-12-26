@@ -186,7 +186,8 @@ export class MessageWaker {
 
   private decide(envelope: MessageEnvelope): string | null {
     const m = envelope.message;
-    if (m.report === true || m.type === 'delivery-notice') return null;
+    if (m.type === 'delivery-notice') return null;
+    if (m.report === true) return 'This message is marked as a report. Reports do not request a conversation start. If it asks for work, omit report:true.';
     const start = this.d.start();
     if (!start || this.d.serverUptimeMs() < QUIET_AFTER_SERVER_START_MS) return null;
     const sessions = this.d.sessions();

@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T12:46:06.369Z",
+  "slug": "group-four-places-say-what-was-left-out",
+  "headCommit": "1654329a5f2803035559d1a8901874d1fda482cf",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-strip.js",
+      "src/core/SubscriptionReloginOrchestrator.ts",
+      "src/core/SubscriptionReloginStore.ts",
+      "src/core/WriteAdmission.ts",
+      "src/messaging/wakeForMessage.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "348b079c2609fcc2cb386f617ea7b2517a2596d70b9e3ee4fc7675b3d6107ed6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One answer gets a sentence, one record a reason, one reading happens a moment later, and one line on the page changes its words; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T12-45-42-247Z-group-four-places-say-what-was-left-out-57e6a721.json",
+      "hash": "35ae46627f5849267456dd90057c28948dd4600d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-four-places-say-what-was-left-out.md",
+      "hash": "00cd82e662a56be6266b834d567bd547a5274ca8",
+      "stagedHash": "00cd82e662a56be6266b834d567bd547a5274ca8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 118
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1022
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1232
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "0eeaa4e985488b9c7581184d12189ca2d5de7d0a",
+        "stagedBlob": "056d910e5bfc398ea22d9ad0a224bab909ed6366"
+      },
+      {
+        "path": "src/core/SubscriptionReloginOrchestrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e3298ea5b5fcc064304e74f9123432d1c398ad4a",
+        "stagedBlob": "e4a9ac1ee378f7585eaa5d52d22b0f178bd78bff"
+      },
+      {
+        "path": "src/core/SubscriptionReloginStore.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "9ef6b6f1db34f09fd74ae1bf23fdb913b39dbc31",
+        "stagedBlob": "619cdb2acd959b6ad94ba817ccf61c3625a4d466"
+      },
+      {
+        "path": "src/core/WriteAdmission.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "784c003eee8328468de6603d38691d2b116e1e61",
+        "stagedBlob": "3fc27760b97bc09a86049533a604d75596bf2671"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "66ccfb63954138928060d60a6bbd35d73ed399eb",
+        "stagedBlob": "e9762013ff1eb790e9fda4e10f25c43a6d4dd7d5"
+      }
+    ]
+  }
+}

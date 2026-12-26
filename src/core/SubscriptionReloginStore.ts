@@ -777,6 +777,9 @@ export class SubscriptionReloginStore {
 function normalizeId(value: string, field: string): string {
   const v = String(value ?? '').trim(); if (!ID_RE.test(v)) throw new Error(`invalid-${field}-id`); return v;
 }
+/** Why a stored backup code was not used: the two names the program itself writes. */
+const BACKUP_CODE_REFUSALS: readonly string[] = ['unattended-backup-code-forbidden', 'unattended-backup-code-shared-binding'];
+
 /**
  * A repair reason is recorded only as a short machine token from the code's own error names
  * (`chrome-launch-timeout`, `plain-browser-apple-event-error--1743`, `relogin-profile-in-use`, ...).
@@ -785,6 +788,7 @@ function normalizeId(value: string, field: string): string {
  */
 export function reloginReasonToken(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'string' && (FAILURES.includes(value) || BACKUP_CODE_REFUSALS.includes(value))) return value;
   const v = String(value).trim().toLowerCase();
   return /^(chrome|plain-browser|relogin|browser|cdp|agent|drive|hold|consent|navigat)[a-z0-9-]{0,70}$/.test(v) ? v : 'unclassified';
 }

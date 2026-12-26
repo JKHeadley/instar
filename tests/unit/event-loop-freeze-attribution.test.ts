@@ -51,6 +51,28 @@ describe('event-loop freeze attribution', () => {
     takeFreezeDetail();
   });
 
+  it('a freeze entered late in the round of timers that reads the gauge is not lost', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); // setImmediate stays real
+    const wa = makeGaugedWA();
+    try {
+      // The histogram after a freeze: what its own timer has not entered yet, a reset drops.
+      let pending = 2_000e6;
+      const gauge = { max: 0, percentile: () => 0, reset() { this.max = 0; pending = 0; }, disable() {} };
+      const real = (wa as unknown as { histogram: { disable(): void } }).histogram;
+      real.disable();
+      (wa as unknown as { histogram: unknown }).histogram = gauge;
+      const entry = setInterval(() => { gauge.max = Math.max(gauge.max, pending); }, 5000); // later in the same round
+      vi.advanceTimersByTime(5000);
+      clearInterval(entry);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(wa.recentFreezes().map((f) => f.maxMs)).toEqual([2000]);
+    } finally {
+      wa.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('a 1.2 s block inside a named tick is logged once and kept in recentFreezes', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const wa = makeGaugedWA();
