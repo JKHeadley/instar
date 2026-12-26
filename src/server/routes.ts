@@ -433,7 +433,7 @@ import { planTransferByNickname } from '../core/TransferByNickname.js';
 import type { JobScheduler } from '../scheduler/JobScheduler.js';
 import { averageMeasuredJobSuccessRates } from '../scheduler/JobRunHistory.js';
 import { setManifestEnabled } from '../scheduler/DisabledBodyDrift.js';
-import type { InstarConfig, JobPriority, Session } from '../core/types.js';
+import type { InstarConfig, JobDefinition, JobPriority, Session } from '../core/types.js';
 import { IntelligenceRouter } from '../core/IntelligenceRouter.js';
 import { QUOTA_PAUSE_PERCENT } from '../feedback-factory/triage/FeedbackTriageService.js';
 import { brakePlainWords, buildReadinessAuthorityProposal, READINESS_ARBITER_ROUTING, READINESS_AUTHORITY_ID, type ReadinessEnvelope } from '../feedback-factory/drain/readinessAuthorityProposal.js';
@@ -22648,6 +22648,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   const JOBS_POOL_CACHE_TTL_MS = 3_000;
   const JOBS_PEER_TIMEOUT_MS = 5_000;
 
+  function jobRunner(sched: JobScheduler, job: JobDefinition) {
+    if (!sched.isScriptRunnerJob?.(job)) return 'session';
+    if (sched.scriptRunnersActiveFor(job.slug)) return 'script';
+    if (sched.scriptRunnerConfiguredFor(job.slug) && sched.scriptCensusUnavailable()) return 'census-unavailable';
+    return job.slug === 'script-job-supervisor' ? 'inactive' : 'session-rollback';
+  }
+
   // Build THIS machine's local job list — the same shape the plain GET /jobs
   // returns (so a peer's GET /jobs reply merges in identically).
   function buildLocalJobs(): Array<Record<string, unknown>> {
@@ -22681,20 +22688,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // user-fork-shadows-a-converted-default flag.
       // (Optional-called: test doubles of the scheduler predate these methods.)
       const sched = ctx.scheduler!;
-      const isScriptRunner = sched.isScriptRunnerJob?.(job) ?? false;
+      const runner = jobRunner(sched, job);
       return {
         ...job,
         state: mergedState,
         runsOnThisMachine: sched.isJobLocal(job.slug),
         hasUserFork,
-        runner: isScriptRunner
-          ? (sched.scriptRunnersActiveFor(job.slug) ? 'script'
-            : sched.scriptRunnerConfiguredFor(job.slug) && sched.scriptCensusUnavailable()
-              ? 'census-unavailable'
-              : job.slug === 'script-job-supervisor' ? 'inactive' : 'session-rollback')
-          : 'session',
+        runner,
         lockTrust: job.lockTrust ?? null,
-        ...(isScriptRunner ? { recentOutputs: sched.recentScriptOutputs(job.slug, 3) } : {}),
+        ...(runner !== 'session' ? { recentOutputs: sched.recentScriptOutputs(job.slug, 3) } : {}),
         shadowsConvertedDefault: sched.shadowsConvertedDefault?.(job, hasUserFork, convertedDefaults) ?? false,
       };
     });
@@ -23090,6 +23092,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         model: job.model,
         schedule: job.schedule,
         tags: job.tags,
+        runner: jobRunner(ctx.scheduler!, job),
         state: {
           lastRun: jobState?.lastRun,
           lastResult: jobState?.lastResult,
@@ -23122,8 +23125,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     });
 
     // Compute summary
-    const healthy = jobReports.filter(j => j.state.consecutiveFailures === 0 && j.enabled).length;
-    const failing = jobReports.filter(j => j.state.consecutiveFailures > 0).length;
+    const healthy = jobReports.filter(j => j.enabled && j.state.consecutiveFailures === 0
+      && j.runner !== 'inactive' && j.runner !== 'census-unavailable').length;
+    const failing = jobReports.filter(j => j.runner !== 'census-unavailable' && j.state.consecutiveFailures > 0).length;
     const skipping = jobReports.filter(j => j.skips.total > 0).length;
     const disabled = jobReports.filter(j => !j.enabled).length;
     const totalRuns = jobReports.reduce((sum, j) => sum + (j.stats?.totalRuns ?? 0), 0);

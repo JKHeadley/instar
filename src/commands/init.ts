@@ -3449,26 +3449,34 @@ A 503 means the pass is dark on this agent; a 409 means another machine holds th
         type: 'prompt',
         value: `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"
 
-# Read recent activity logs to understand what happened in last 4 hours
-RECENT_LOGS=$(ls -t .instar/logs/activity-*.jsonl 2>/dev/null | head -1)
-if [ -z "$RECENT_LOGS" ]; then
-  RECENT_LOGS=".instar/logs/activity-$(date +%Y-%m-%d).jsonl"
-fi
-
-# Extract recent session activity and key events (filter out noise, keep significant events)
+# Read one bounded sample across the UTC log rotation.
 echo "=== RECENT ACTIVITY (Last 4 Hours) ==="
-tail -500 "$RECENT_LOGS" 2>/dev/null | python3 -c '
-import sys, json, collections
+python3 -c '
+import sys, json, collections, subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+now = datetime.now(timezone.utc)
+since = now - timedelta(hours=4)
+lines = []
+for day in sorted({since.date(), now.date()}, reverse=True):
+    log = Path(".instar/logs/activity-%s.jsonl" % day)
+    if len(lines) < 500 and log.is_file():
+        lines[:0] = subprocess.check_output(["tail", "-n", str(500 - len(lines)), str(log)]).splitlines()
 noise, events = ("job_triggered", "job_gate_skip", "job_skipped"), []
-for line in sys.stdin.buffer:
-    try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
-    except (ValueError, TypeError): pass
+parsed = False
+for line in lines:
+    try:
+        e = json.loads(line.decode("utf-8", "replace"))
+        at = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00"))
+        if since <= at <= now: events.append(e)
+        parsed = True
+    except (ValueError, TypeError, KeyError, AttributeError): pass
 for e in [e for e in events if e.get("type") not in noise][-100:]:
     meta = e.get("metadata") if isinstance(e.get("metadata"), dict) else {}
     print(e.get("timestamp"), "[%s]" % e.get("type"), e.get("summary") or meta.get("slug") or "")
 print("--- volume summary (noise types excluded above) ---")
 for t, n in collections.Counter(str(e.get("type")) for e in events).most_common(): print(n, t)
-if not events: sys.exit("no activity events parsed")
+if not parsed: sys.exit("no activity events parsed")
 ' || echo "WARNING: activity log could not be read; do not treat this as a quiet period"
 
 echo ""

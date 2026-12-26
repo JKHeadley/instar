@@ -9226,7 +9226,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       // Recognize an unedited prior command by the checksum of its text, with the configured port as PORT.
       // The old text itself stays out of this file: it reads the token the way no script here may.
       const digest = (value: string) => crypto.createHash('sha256').update(value.replaceAll(`:-${port}}`, ':-PORT}')).digest('hex');
-      const previous = new Map([
+      const previous = new Map<string, string | string[]>([
+        ['reflection-trigger', [
+          '33d31092537ba93e70fc6c0c550a95d54829673b7fbce832c55013ae5f8e5d45',
+          'ed8ab6983895509bc0126425f2e466edb9427011ad2e111d58950109234abd14',
+        ]],
         ['templates-drift-verifier', digest(OLD_TEMPLATES_DRIFT_COMMAND)],
         ['memory-export', 'cd74926127c62a2bdefcb06707cc158ec99a316d04bf4a64eaf623bb74181031'],
         ['feedback-retry', 'c1a1f627c33bd646ae3246a2dbb86ae213a579821fc9b1282be264fc9f5231d0'],
@@ -9236,10 +9240,10 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       const repaired: string[] = [];
       for (const job of jobs) {
         const old = previous.get(job.slug);
-        if (!old || job.execute?.type !== 'script' || typeof job.execute.value !== 'string') continue;
-        if (digest(job.execute.value) !== old) continue;
+        if (!old || typeof job.execute?.value !== 'string') continue;
+        if (!(Array.isArray(old) ? old : [old]).includes(digest(job.execute.value))) continue;
         const replacement = defaults.find(d => d.slug === job.slug)?.execute;
-        if (replacement?.type !== 'script') continue;
+        if (!replacement || replacement.type !== job.execute.type) continue;
         job.execute.value = replacement.value;
         repaired.push(job.slug);
       }

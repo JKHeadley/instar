@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-26T02:26:03.889Z",
+  "slug": "group-a-review-after-midnight-sees-the-evening",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 111,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/HeldInServiceCopy.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 68,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "62a0d0a251a92fb08a4befbdbe9d2f07b23c4f14a62a1d68409cf11bfced6e6c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T02-25-40-094Z-group-a-review-after-midnight-sees-the-evening-08949a02.json",
+      "hash": "15337f4292a72abed12fc73c9c99bdbdf90704b2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-review-after-midnight-sees-the-evening.md",
+      "hash": "a7dc2aa119c9d4449a235d23b90eb844e6ec66fe",
+      "stagedHash": "a7dc2aa119c9d4449a235d23b90eb844e6ec66fe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 75
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 21,
+        "deleted": 13,
+        "baseBlob": "2f1f063a05b75a0a4f40cf62d1754d9585bbc4b3",
+        "stagedBlob": "e258c79f3df41a95aca82e5a9d4d9db656186a8a"
+      },
+      {
+        "path": "src/core/HeldInServiceCopy.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "6f9befc11a0ea0673dd800894b2e94cb43446ee1",
+        "stagedBlob": "782a12550623fc867b98147ce12f35ea99cf86c7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "dcc1035acaf7b1fd423b5f44f4d4818b5de9bfde",
+        "stagedBlob": "3b1b1a13463648a941820b92e4510852d6a1864a"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+        "added": 21,
+        "deleted": 13,
+        "baseBlob": "5ffe0a3947e32cdaa149aff964eaf537e630d300",
+        "stagedBlob": "ea30722e2bbe85d262baa7448910d429dc7086d0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 11,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "43e782b0b7fcd89e97b8a9d5bb0ad380521c5841"
+      }
+    ]
+  }
+}
