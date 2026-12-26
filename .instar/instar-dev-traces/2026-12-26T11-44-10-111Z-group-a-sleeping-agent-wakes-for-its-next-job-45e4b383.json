@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-sleeping-agent-wakes-for-its-next-job",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:44:10.111Z",
+  "artifactPath": "upgrades/side-effects/group-a-sleeping-agent-wakes-for-its-next-job.md",
+  "artifactSha256": "2585f952408b14679d1a836f77b522a7b11f77ab8b73b2822d753c4461a79959",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/monitoring/SleepController.ts",
+    "tests/integration/sleep-controller-routes.test.ts",
+    "tests/unit/ServerSupervisor-sleep-wake.test.ts",
+    "tests/unit/SleepController.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three source files, no new part, setting or route. The function is off by default and only watches where it is switched on for watching.",
+  "eli16Path": "upgrades/side-effects/a-sleeping-agent-wakes-for-its-next-job.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-sleeping-agent-wakes-for-its-next-job.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b99d6b5c5c8fa2470ce5f665eb4ad819d344cf07f454538e585c17eff18198b6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:44:10.590Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
