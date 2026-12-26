@@ -193,6 +193,13 @@ export interface WhatsAppStatus {
 
 // ── Adapter implementation ──────────────────────────────────
 
+/**
+ * The two automated notices of handleStallEvent, word for word. Another agent linked to the same
+ * number receives them like a message of the owner. Nobody waits for an answer to one: counting it
+ * would make the other agent send its own notice, and so on.
+ */
+const STALL_NOTICE = /^(?:No response after \d+ minutes\. Session "[^"\n]*" is (?:running but not responding|no longer running)\.\n\nUse \/new to start a fresh session\.|The agent promised to follow up but hasn't responded in \d+ minutes\.\n\nSession "[^"\n]*" may need a reset\. Use \/new if needed\.)$/;
+
 export class WhatsAppAdapter implements MessagingAdapter {
   readonly platform = 'whatsapp';
 
@@ -676,6 +683,8 @@ export class WhatsAppAdapter implements MessagingAdapter {
       platformUserId: normalizedPhone,
     });
 
+    if (STALL_NOTICE.test(text.trim())) return; // kept in the log above, and nothing more
+
     // UX signals: ack reaction + typing indicator (after auth, before processing)
     const ackEmoji = this.config.ackReactionEmoji;
     if (ackEmoji !== false && this.capabilities?.sendReaction) {
@@ -806,7 +815,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
       }
     }
 
-    if (!shouldActivate) return;
+    if (!shouldActivate || STALL_NOTICE.test(text.trim())) return;
 
     // UX signals
     if (this.config.sendReadReceipts !== false && this.capabilities?.sendReadReceipt) {

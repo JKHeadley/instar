@@ -23,7 +23,7 @@ const tmuxEnv = vi.hoisted(() => ({
 vi.mock('node:child_process', () => {
   const handle = (args?: string[]) => {
     if (!args) return '';
-    if (args[0] === 'show-environment') {
+    if (args[0] === 'show-environment' && args[3] === 'CLAUDE_CONFIG_DIR') {
       const target = args[2]?.replace(/^=/, '') ?? '';
       tmuxEnv.showEnvironmentCalls.push(target);
       const home = tmuxEnv.configHomeBySession.get(target);

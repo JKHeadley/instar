@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import type { Router, Request, Response, NextFunction } from 'express';
 import type { MachineKeyLookup } from '../../core/AppRecordSignatures.js';
 import { verifyMachineSignature } from '../../core/AppRecordSignatures.js';
+import { compareSemver } from '../../core/MigratorStepEngine.js';
 import { mayBeLocalArrival } from '../../core/requestArrival.js';
 import type { ResolvedSelfHealConfig } from './config.js';
 import { FENCE_LABEL_RE, parseClearsWhen, type FenceClearsWhen, type FencePrincipal, type FenceStore } from './fenceStore.js';
@@ -244,7 +245,10 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
       // On a peer the target must equal the lead's verified advertised running version, or the version already installed.
       const lead = d.leadRunningVersion();
       const installed = d.installedVersion();
-      if (version !== lead && version !== installed) {
+      // `aheadOfLead: true` = the installer has stopped the lead to start it on this version and installs both at the
+      // same time. Upwards only: newer than what is installed here and than what the lead last said it runs.
+      const ahead = body.aheadOfLead === true && !!installed && [lead, installed].every((v) => !v || compareSemver(version, v) > 0);
+      if (version !== lead && version !== installed && !ahead) {
         res.status(409).json({ ok: false, reason: 'target-not-lead-version', leadRunningVersion: lead, installedVersion: installed });
         return;
       }

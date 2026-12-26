@@ -13045,8 +13045,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           // never forwarded.
           if (sentinel) {
             try {
-              const classification = await sentinel.classify(message.content);
-              if (classification.category === 'emergency-stop') {
+              const decision = await sentinel.decideInboundDisposition(message.content);
+              if (decision.disposition === 'kill') {
                 // Kill all sessions
                 try { holdAllSetups(config.stateDir); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
                 const sessions = sessionManager.listRunningSessions();
@@ -13056,7 +13056,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 _slackRefusedHold?.dropAll('emergency stop');
                 slackAdapter!.sendToChannel(channelId, '🛑 Emergency stop — all sessions killed.').catch(() => {});
                 return;
-              } else if (classification.category === 'pause') {
+              } else if (decision.disposition === 'pause') {
                 const existingSession = slackAdapter!.getSessionForChannel(routingKey);
                 if (existingSession) {
                   sessionManager.sendKey(existingSession, 'Escape');

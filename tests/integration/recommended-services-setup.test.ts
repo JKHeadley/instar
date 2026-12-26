@@ -492,7 +492,7 @@ describe('recommended services setup', () => {
       expect(kill).toBeGreaterThan(hold);
       const slack = server.indexOf("'🛑 Emergency stop — all sessions killed.'");
       expect(slack).toBeGreaterThan(0);
-      expect(server.slice(server.lastIndexOf("classification.category === 'emergency-stop'", slack), slack)).toContain('holdAllSetups');
+      expect(server.slice(server.lastIndexOf("decision.disposition === 'kill'", slack), slack)).toContain('holdAllSetups');
       const agentServer = source('src/server/AgentServer.ts');
       expect(agentServer.slice(agentServer.indexOf('killAllSessions: () => {'), agentServer.indexOf('killAllSessions: () => {') + 200)).toContain('holdAllSetups');
       const routes = source('src/server/routes.ts');
