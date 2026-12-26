@@ -3,8 +3,8 @@
  *
  * Proves the wiring the unit tiers cannot: the caller is resolved from the
  * session header through the server's own session registry, the switch gates
- * every route, a dated handoff sent through POST /messages/send is recorded as
- * an unconfirmed order, and the pass reaches a running assignee through the
+ * every route, a letter sent with `orderDueAt` is recorded as one order (and a
+ * time in its text alone is not), and the pass reaches a running assignee through the
  * real pool session listing and the real message router seam.
  */
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
@@ -20,6 +20,7 @@ import { authMiddleware } from '../../src/server/middleware.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import type { OrderService } from '../../src/orders/OrderService.js';
 
 const AUTH = 'test-orders-routes';
 const auth = { Authorization: `Bearer ${AUTH}` };
@@ -148,36 +149,112 @@ describe('order routes', () => {
     expect((await request(app).post(`/orders/${body.orderId}/bogus`).set(auth).send({})).status).toBe(404);
   });
 
-  it('a dated handoff sent between two sessions is recorded as an unconfirmed order', async () => {
-    // The deadline reader only accepts a time up to 36 hours ahead, so "11:59 PM tomorrow"
-    // is in range only after midday. Pin the clock and the zone so the case runs the same at
-    // every hour on every machine: 18:00 UTC makes the deadline 30 hours away. Only Date is
-    // faked; timers stay real for the HTTP round trips.
+  const letter = (app: express.Express, body: string, extra: Record<string, unknown> = {}, to = 'echo-assignee') => request(app).post('/messages/send').set(auth).send({
+    from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
+    to: { agent: 'test', session: to, machine: 'local' },
+    type: 'handoff', priority: 'medium', subject: 'bench refresh', body, ...extra,
+  });
+  const allOrders = async (app: express.Express) => (await request(app).get('/orders').set(auth)).body.orders as Array<Record<string, unknown>>;
+
+  it('a time in the text of a letter files no order', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-07T18:00:00Z'));
     onTestFinished(() => { vi.useRealTimers(); });
-    const { app } = await boot({ enabled: true, timeZone: 'UTC' });
-    const res = await request(app).post('/messages/send').set(auth).send({
-      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
-      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
-      type: 'handoff', priority: 'medium', subject: 'bench refresh',
-      body: 'Please have the bench refresh merged by 11:59 PM tomorrow.',
-    });
+    const { app, tracker } = await boot({ enabled: true, timeZone: 'UTC' });
+    const res = await letter(app, 'Please have the bench refresh merged by 11:59 PM tomorrow.');
+    expect(res.status).toBe(201);
+    expect(res.body).not.toHaveProperty('orderRecorded');
+    expect(res.body).not.toHaveProperty('orderNotRecorded');
+    expect(routed).toHaveLength(1);
+    expect(await allOrders(app)).toEqual([]);
+    expect(tracker.getAll()).toEqual([]);
+  });
+
+  it('a letter with orderDueAt is one order: given on purpose, owed by the receiver, its sender not proven', async () => {
+    const { app, tracker } = await boot({ enabled: true });
+    const due = later(4);
+    const text = `Made-up first line. ${'x'.repeat(600)}`;
+    const res = await letter(app, text, { orderDueAt: due });
     expect(res.status).toBe(201);
     expect(res.body.orderRecorded).toMatch(/^ord_[0-9a-f]{20}$/);
-    const list = await request(app).get('/orders?state=unconfirmed').set(auth);
-    expect(list.body.orders).toHaveLength(1);
-    expect(list.body.orders[0].assignee).toBe('telegram:202');
+    expect(res.body).not.toHaveProperty('orderNotRecorded');
+    const [order, ...rest] = await allOrders(app);
+    expect(rest).toEqual([]);
+    expect(order).toMatchObject({ orderId: res.body.orderRecorded, state: 'open', assignee: 'telegram:202', dueAt: due, expectedResult: 'bench refresh', issuer: { conversationKey: 'telegram:101', verified: false } });
+    expect((await request(app).get('/orders?state=unconfirmed').set(auth)).body.orders).toEqual([]);
+    const block = tracker.getAll().find((c) => c.order)!.order!;
+    // The letter can be gone when the order falls due: its beginning stays with the order.
+    expect(block.body).toBe(text.slice(0, 500));
+    expect(block.sourceMessageId).toBe('msg-1');
+    // The notice says which letter it belongs to.
+    await request(app).post('/follow-through/pass').set(auth).send({});
+    const notices = routed.filter((m) => m.subject.includes(res.body.orderRecorded));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].body).toContain('It belongs to a letter you were sent: GET /messages/msg-1.');
+    expect(notices[0].body).toContain('Made-up first line.');
+  });
 
-    const info = await request(app).post('/messages/send').set(auth).send({
-      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
-      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
-      type: 'info', priority: 'low', subject: 'fyi', body: 'Done by 11 PM tomorrow.',
-    });
-    expect(info.body.orderRecorded).toBeUndefined();
+  it('the same letter sent again stays one order; the same letter to a second session is a second order', async () => {
+    sessions.push({ id: 'sid-c', name: 'third', tmuxSession: 'echo-third', status: 'running', telegramTopicId: 303, startedAt: new Date().toISOString() });
+    onTestFinished(() => { sessions.pop(); });
+    const { app } = await boot({ enabled: true });
+    const orderDueAt = later(4);
+    const first = await letter(app, 'A made-up task.', { orderDueAt });
+    const again = await letter(app, 'A made-up task.', { orderDueAt });
+    const other = await letter(app, 'A made-up task.', { orderDueAt }, 'echo-third');
+    expect(first.body.orderRecorded).toMatch(/^ord_/);
+    expect(again.body.orderRecorded).toBe(first.body.orderRecorded);
+    expect(other.body.orderRecorded).toMatch(/^ord_/);
+    expect((await allOrders(app)).map((o) => o.assignee).sort()).toEqual(['telegram:202', 'telegram:303']);
+  });
 
-    const proposal = list.body.orders[0];
-    vi.setSystemTime(new Date(Date.parse(proposal.dueAt) + 60_000));
+  it('a wrong orderDueAt is refused before anything is sent or stored', async () => {
+    const { app, tracker } = await boot({ enabled: true });
+    const wrong: Array<[Record<string, unknown>, RegExp]> = [
+      [{ orderDueAt: 'tomorrow' }, /ISO time with a zone/],
+      [{ orderDueAt: later(4).replace('Z', '') }, /ISO time with a zone/],
+      [{ orderDueAt: Date.now() + 60_000 }, /ISO time with a zone/],
+      [{ orderDueAt: null }, /ISO time with a zone/],
+      [{ orderDueAt: later(-1) }, /in the future/],
+      [{ orderDueAt: later(4), report: true }, /a report asks nothing/],
+    ];
+    for (const [extra, said] of wrong) {
+      const res = await letter(app, 'A made-up task.', extra);
+      expect(res.status, JSON.stringify(extra)).toBe(400);
+      expect(res.body.error).toMatch(said);
+    }
+    expect(routed).toEqual([]);
+    expect(tracker.getAll()).toEqual([]);
+  });
+
+  it('a letter whose order cannot be recorded is sent, and the answer says why there is no order', async () => {
+    const { app } = await boot({ enabled: true });
+    const unknown = await letter(app, 'A made-up task.', { orderDueAt: later(4) }, 'echo-nobody');
+    expect(unknown.status).toBe(201);
+    expect(unknown.body.orderNotRecorded).toMatch(/no conversation was found for the receiving session/);
+    expect(unknown.body).not.toHaveProperty('orderRecorded');
+    const own = await letter(app, 'A made-up task.', { orderDueAt: later(4) }, 'echo-issuer');
+    expect(own.body.orderNotRecorded).toMatch(/another session/);
+    expect(routed).toHaveLength(2);
+    expect(await allOrders(app)).toEqual([]);
+  });
+
+  it('with orders switched off a letter with orderDueAt is sent and says that there is no order', async () => {
+    const { app } = await boot({ enabled: false });
+    const res = await letter(app, 'A made-up task.', { orderDueAt: later(4) });
+    expect(res.status).toBe(201);
+    expect(res.body.orderNotRecorded).toMatch(/switched off/);
+    expect(routed).toHaveLength(1);
+  });
+
+  it('a row an older version read out of a letter keeps its confirm, and shows no deadline until then', async () => {
+    const { app, ctx } = await boot({ enabled: true, timeZone: 'UTC' });
+    const svc = (ctx as { orderRuntime?: { service: OrderService } }).orderRuntime!.service;
+    const dueAt = new Date(Date.now() - 60_000).toISOString();
+    const { block: proposal } = await svc.create(
+      { assignee: 'telegram:202', softDeadlineAt: dueAt, expectedResult: 'bench refresh', kind: 'routine', retryId: 'old-row' },
+      { session: 'echo-issuer', conversationKey: 'telegram:101', verified: false }, { unconfirmed: true, localOnly: true },
+    );
     for (const scope of ['', '&scope=mesh']) {
       const commitments = await request(app).get(`/commitments?status=active${scope}`).set(auth);
       const stored = commitments.body.commitments.find((c: { order?: { orderId: string } }) => c.order?.orderId === proposal.orderId);
@@ -187,7 +264,6 @@ describe('order routes', () => {
     const pending = await request(app).get('/orders?state=unconfirmed').set(auth);
     expect(pending.body.orders).toEqual([expect.objectContaining({ orderId: proposal.orderId, dueAt: proposal.dueAt })]);
     expect((await request(app).get('/orders?state=overdue').set(auth)).body.orders).toEqual([]);
-
     const confirmed = await request(app).post(`/orders/${proposal.orderId}/confirm`).set(auth)
       .set('X-Instar-Session', 'echo-issuer').send({ expectedResult: 'bench refresh merged', kind: 'routine' });
     expect(confirmed.status).toBe(200);
@@ -195,47 +271,13 @@ describe('order routes', () => {
     expect(overdue.body.orders).toEqual([expect.objectContaining({ orderId: proposal.orderId })]);
     const commitments = await request(app).get('/commitments?status=active').set(auth);
     expect(commitments.body.commitments).toEqual([expect.objectContaining({ softDeadlineAt: proposal.dueAt })]);
-
   });
 
-  it('B14: a report, the sender\'s own promise and a quoted deadline are not recorded as orders; an ask still is', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-07T18:00:00Z'));
-    onTestFinished(() => { vi.useRealTimers(); });
+  it('a non-boolean report is refused with 400 and nothing is sent', async () => {
     const { app } = await boot({ enabled: true, timeZone: 'UTC' });
-    const send = (body: string, extra: Record<string, unknown> = {}) => request(app).post('/messages/send').set(auth).send({
-      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
-      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
-      type: 'handoff', priority: 'medium', subject: 'status', body, ...extra,
-    });
-    const marked = await send('Please have the bench refresh merged by 11:59 PM tomorrow.', { report: true });
-    expect(marked.status).toBe(201);
-    expect(marked.body.orderRecorded).toBeUndefined();
-    const promise = await send("I'll have the bench refresh merged by 11:59 PM tomorrow.");
-    expect(promise.body.orderRecorded).toBeUndefined();
-    const quoted = await send('The Chief ruled that the group lands by 11:59 PM tomorrow.');
-    expect(quoted.body.orderRecorded).toBeUndefined();
-    let list = await request(app).get('/orders?state=unconfirmed').set(auth);
-    expect(list.body.orders).toHaveLength(0);
-    // A status line ahead of a real ask never hides the ask: every dated sentence is judged.
-    const mixed = await send("I'll have part 2 merged by 11 PM tomorrow. Please screen part 1 by 11:59 PM tomorrow.");
-    expect(mixed.body.orderRecorded).toMatch(/^ord_[0-9a-f]{20}$/);
-    list = await request(app).get('/orders?state=unconfirmed').set(auth);
-    expect(list.body.orders).toHaveLength(1);
-    const ask = await send('Please have the bench refresh merged by 11:59 PM tomorrow.');
-    expect(ask.body.orderRecorded).toMatch(/^ord_[0-9a-f]{20}$/);
-    list = await request(app).get('/orders?state=unconfirmed').set(auth);
-    expect(list.body.orders).toHaveLength(2);
-  });
-
-  it('B14: a non-boolean report is refused with 400 and nothing is sent', async () => {
-    const { app } = await boot({ enabled: true, timeZone: 'UTC' });
-    const res = await request(app).post('/messages/send').set(auth).send({
-      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
-      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
-      type: 'handoff', priority: 'medium', subject: 's', body: 'b', report: 'yes',
-    });
+    const res = await letter(app, 'b', { report: 'yes' });
     expect(res.status).toBe(400);
+    expect(routed).toEqual([]);
   });
 
   it('the pass sends the creation notice to the running assignee as an inter-session message', async () => {

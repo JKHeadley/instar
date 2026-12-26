@@ -20,15 +20,14 @@ jobs:
   publish:
     name: Publish instar-witness
     runs-on: ubuntu-latest
+    # Only main can deploy to this environment (repo setting); npm's trusted publisher names it too.
+    environment: npm-publish
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          # RELEASE_TOKEN is a PAT that can bypass branch protection for version bump commits.
-          token: ${{ secrets.RELEASE_TOKEN }}
 
       - uses: actions/setup-node@v4
         with:
@@ -48,8 +47,11 @@ jobs:
         working-directory: packages/witness
         run: |
           LOCAL=$(node -p "require('./package.json').version")
-          REMOTE=$(npm view instar-witness version 2>/dev/null || echo "0.0.0")
-          if [ "$LOCAL" = "$REMOTE" ]; then
+          REMOTE=$(npm view instar-witness version)
+          # Main's number is only a floor, and being behind npm is normal: the job counts on from npm's
+          # number. For a minor or major release, raise main's number above npm's by hand.
+          if [ "$(printf '%s\n' "$LOCAL" "$REMOTE" | sort -V | tail -n 1)" = "$REMOTE" ]; then
+            npm version "$REMOTE" --no-git-tag-version --allow-same-version
             npm version patch --no-git-tag-version
             NEW=$(node -p "require('./package.json').version")
             echo "bumped=true" >> "$GITHUB_OUTPUT"
@@ -61,6 +63,10 @@ jobs:
             echo "Already at $LOCAL (remote: $REMOTE)"
           fi
 
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or later; NPM_TOKEN stays as the fallback.
+      - name: Use an npm that supports trusted publishing
+        run: npm install -g npm@^11.5.1
+
       # First publish of a scoped package: if NPM_TOKEN's user cannot publish to the
       # @instar scope this step fails with 403/404 and nothing is published (the
       # fallback is an unscoped name; see the PR).
@@ -69,14 +75,3 @@ jobs:
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Commit version bump
-        if: steps.check.outputs.bumped == 'true'
-        env:
-          HUSKY: '0'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add packages/witness/package.json
-          git commit -m "chore: release instar-witness v${{ steps.check.outputs.version }} [skip ci]"
-          git push origin main

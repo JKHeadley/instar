@@ -121,17 +121,21 @@ export function deriveOrderId(issuerConversationKey: string, retryId: string): s
 }
 
 /**
- * The retry id of an order captured from a sent message: the message's content, not its
- * per-recipient message id. Harm it prevents: one instruction sent to eleven sessions
- * became eleven open orders (2026-12-08 triage: 363 order rows held ~57 messages). With
- * this id every copy derives the same order id, and the store's existing same-id
- * dedupe keeps one order (owed by the first recipient).
+ * The retry id of the order a letter carries: a digest of the letter, its date and its
+ * receiver. The same letter sent again stays one order; one letter to two sessions is two.
  */
-export function captureRetryId(subject: string, sentence: string, dueAtIso: string): string {
+export function captureRetryId(subject: string, text: string, dueAtIso: string, assigneeKey: string): string {
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  // Minute precision: "in 30 minutes" read 100 ms apart for each recipient is the same due time.
-  const h = crypto.createHash('sha256').update(`${norm(subject)}\u0000${norm(sentence)}\u0000${dueAtIso.slice(0, 16)}`).digest('hex');
+  const h = crypto.createHash('sha256').update([norm(subject), norm(text), dueAtIso.slice(0, 16), normalizeConversationKey(assigneeKey)].join('\u0000')).digest('hex');
   return `cap_${h.slice(0, 32)}`;
+}
+
+/** A letter's `orderDueAt`: an ISO time with a zone that is still ahead, or what is wrong with it. */
+export function readOrderDueAt(raw: unknown, nowMs: number): { dueAt: string } | { error: string } {
+  const due = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(raw) ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(due)) return { error: '"orderDueAt" must be an ISO time with a zone, for example 2030-01-31T18:00:00Z' };
+  if (due <= nowMs) return { error: '"orderDueAt" must be in the future' };
+  return { dueAt: new Date(due).toISOString() };
 }
 
 export function orderExternalKey(orderId: string): string {
@@ -528,21 +532,18 @@ export interface IssuerDigest {
   overdue: Array<{ orderId: string; assigneeKey: string; dueAt: string; daysOverdue: number; expectedResult: string; kind: OrderKind; moves: number }>;
   movedOften: Array<{ orderId: string; assigneeKey: string; dueAt: string; moves: number }>;
   actedOnByOthers: Array<{ orderId: string; kind: OrderEventKind; by: string; reason?: string; at: string }>;
-  unrecorded: Array<{ orderId: string; assigneeKey: string; dueAt: string; createdAt: string }>;
-  expiredUnconfirmed: Array<{ orderId: string; assigneeKey: string }>;
   pickupNotes: Array<{ orderId: string; note: string }>;
   coverage: { complete: boolean; unreadable: string[] };
 }
 
 export function isEmptyDigest(d: IssuerDigest): boolean {
-  return d.overdue.length + d.movedOften.length + d.actedOnByOthers.length + d.unrecorded.length
-    + d.expiredUnconfirmed.length + d.pickupNotes.length === 0;
+  return d.overdue.length + d.movedOften.length + d.actedOnByOthers.length + d.pickupNotes.length === 0;
 }
 
 /**
  * Build one issuer's digest from the orders it gave. `sinceMs` bounds the
- * "acted on by someone else" and "expired" sections to the last day so a line
- * is listed once, while overdue orders are listed every day until closed.
+ * "acted on by someone else" section to the last day so a line is listed once,
+ * while overdue orders are listed every day until closed.
  */
 export function buildIssuerDigest(input: {
   conversationKey: string;
@@ -554,11 +555,13 @@ export function buildIssuerDigest(input: {
 }): IssuerDigest {
   const d: IssuerDigest = {
     conversationKey: input.conversationKey,
-    overdue: [], movedOften: [], actedOnByOthers: [], unrecorded: [], expiredUnconfirmed: [], pickupNotes: [],
+    overdue: [], movedOften: [], actedOnByOthers: [], pickupNotes: [],
     coverage: { complete: (input.unreadable ?? []).length === 0, unreadable: [...(input.unreadable ?? [])] },
   };
   for (const { block, view } of input.orders) {
     if (block.issuer.conversationKey !== input.conversationKey || block.adoptedBy) continue;
+    // A row an older version read out of a letter and nobody confirmed was never given as an order.
+    if (block.unconfirmed && !block.history.some((e) => e.kind === 'confirm')) continue;
     if (isOverdue(view, input.nowMs)) {
       d.overdue.push({
         orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt,
@@ -566,12 +569,6 @@ export function buildIssuerDigest(input: {
       });
     } else if (view.state === 'open' && !view.unconfirmed && view.moves >= ORDER_MOVES_LISTED) {
       d.movedOften.push({ orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt, moves: view.moves });
-    }
-    if (view.state === 'open' && view.unconfirmed) {
-      d.unrecorded.push({ orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt, createdAt: block.createdAt });
-    }
-    if (view.state === 'expired-unconfirmed' && view.closedAt && Date.parse(view.closedAt) >= input.sinceMs) {
-      d.expiredUnconfirmed.push({ orderId: block.orderId, assigneeKey: view.assigneeKey });
     }
     for (const ev of block.history) {
       if (Date.parse(ev.at) < input.sinceMs) continue;
@@ -611,14 +608,6 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
     push('Acted on by someone else:');
     for (const a of d.actedOnByOthers) push(`- ${a.orderId}: ${a.kind} by ${a.by}${a.reason ? `, reason ${fenceUntrusted('order.reason', a.reason)}` : ''}`);
   }
-  if (d.unrecorded.length) {
-    push('Orders you sent without recording (confirm with POST /orders/:id/confirm or dismiss with a reason):');
-    for (const u of d.unrecorded) push(`- ${u.orderId} to ${u.assigneeKey}: due ${u.dueAt}`);
-  }
-  if (d.expiredUnconfirmed.length) {
-    push('Closed unconfirmed after seven days:');
-    for (const e of d.expiredUnconfirmed) push(`- ${e.orderId} to ${e.assigneeKey}`);
-  }
   if (d.pickupNotes.length) {
     push('Restarts for overdue orders:');
     for (const p of d.pickupNotes) push(`- ${p.orderId}: ${p.note}`);
@@ -650,6 +639,7 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
     `Expected result: ${fenceUntrusted('order.expectedResult', block.expectedResult)}`,
   ];
   if (block.doneCheck) parts.push(`Done check: ${fenceUntrusted('order.doneCheck', block.doneCheck)}`);
+  if (block.sourceMessageId) parts.push(`It belongs to a letter you were sent: GET /messages/${block.sourceMessageId}.`);
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
   parts.push(`Close it: POST /orders/${block.orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask the issuer to withdraw it.`);
   return parts.join('\n');

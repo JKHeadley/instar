@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-marked-orders-and-publish-jobs-without-write-back",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:20:21.056Z",
+  "artifactPath": "upgrades/side-effects/group-marked-orders-and-publish-jobs-without-write-back.md",
+  "artifactSha256": "e4dc23400eadf56f461bef00d5708fa3f1c1235e9cd1c099e075089340cb45d8",
+  "coveredFiles": [
+    ".github/workflows/publish-threadline-core.yml",
+    ".github/workflows/publish-witness.yml",
+    "src/data/awareness/orders-come-back.md",
+    "src/messaging/MessageFormatter.ts",
+    "src/orders/FollowThroughPass.ts",
+    "src/orders/OrderService.ts",
+    "src/orders/orderModel.ts",
+    "src/server/orderCaptureSpeech.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/order-capture-speech.test.ts",
+    "tests/unit/orders-capture-one-per-instruction.test.ts",
+    "tests/unit/orders-pass.test.ts",
+    "tests/unit/threadline-core-publish-version.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/marked-orders-and-publish-jobs-without-write-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-marked-orders-and-publish-jobs-without-write-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf338cb492072b3909090d5e13843cac135fb8228eeeef2b9eefaa0bb0a7855d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T20:20:22.019Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
