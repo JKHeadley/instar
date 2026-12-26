@@ -56,6 +56,8 @@ vi.mock('node:child_process', () => {
 import { SessionManager, type SessionTerminateAuthority } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { ReapGuard, type ReapGuardDeps } from '../../src/core/ReapGuard.js';
+import { WriteAdmission } from '../../src/core/WriteAdmission.js';
+import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 
 describe('SessionManager.terminateSession (single-writer CAS)', () => {
@@ -505,6 +507,26 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     expect(saved.status).toBe('running');
     expect(blocked).toContain('not-lease-holder');
     expect(beforeKill).toBe(0);
+    expect(mockTmuxSessions.has(saved.tmuxSession)).toBe(true);
+  });
+
+  it('a pure standby with the dry-run write admission attached refuses the age check and the process survives', async () => {
+    manager.setReapGuard(guardWith({ hasActiveProcesses: () => false }));
+    manager.setAwakeChecker(() => false);
+    state.attachWriteAdmission(new WriteAdmission({
+      thisMachineId: 'm_self', isReadOnly: () => state.readOnly, isPoolActive: () => state.sessionPoolActive,
+      registry: buildWriteDomainRegistry({ machineId: 'm_self' }), dryRun: true,
+      resolveTopicForSession: () => 7, disableTimers: true,
+    }, { all: () => [{
+      sessionKey: '7', ownerMachineId: 'm_peer', ownershipEpoch: 1, status: 'active',
+      nonce: 'n-7', timestamp: 1, updatedAt: new Date(1).toISOString(),
+    }] }));
+    const { id, blocked } = await runLocalExpiredMonitorTick('local-age-dry-run-standby', () => {
+      state.setReadOnly(true); // pool-active intentionally remains false
+    });
+    const saved = state.getSession(id)!;
+    expect(saved.status).toBe('running');
+    expect(blocked).toContain('not-lease-holder');
     expect(mockTmuxSessions.has(saved.tmuxSession)).toBe(true);
   });
 

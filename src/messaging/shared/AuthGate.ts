@@ -53,6 +53,17 @@ export interface AuthGateCallbacks {
   startOnboarding?: (userId: string, displayName: string, username?: string) => Promise<void>;
 }
 
+/**
+ * What a person without access reads under the invite-only policy. A code is asked for
+ * only when something can check it; otherwise every code would get the same request again.
+ */
+export function inviteOnlyMessage(person: string, agent: string, codesAreChecked: boolean, contactHint?: string): string {
+  const message = codesAreChecked
+    ? `Hi ${person}! ${agent} requires an invite code to join. Please reply with your invite code.`
+    : `Hi ${person}! ${agent} is open by invitation only. Its owner decides who is added.`;
+  return contactHint ? `${message}\n\n${contactHint}` : message;
+}
+
 export class AuthGate {
   private authorizedUsers: Set<string>;
   private allowAll: boolean;
@@ -155,11 +166,7 @@ export class AuthGate {
             }
           }
 
-          let message = `Hi ${userInfo.displayName}! ${displayName} requires an invite code to join. Please reply with your invite code.`;
-          if (this.policy.contactHint) {
-            message += `\n\n${this.policy.contactHint}`;
-          }
-          await callbacks.sendResponse(message);
+          await callbacks.sendResponse(inviteOnlyMessage(userInfo.displayName, displayName, !!callbacks.validateInviteCode, this.policy.contactHint));
           return true;
         }
 

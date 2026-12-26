@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-26T18:32:43.066Z",
+  "slug": "group-one-answer-one-practice-log-and-one-restart-say-what-is-true",
+  "headCommit": "b59d669d99a29f1d9916a0fd40644a09d98d4b19",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 42,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionRefresh.ts",
+      "src/core/WriteAdmission.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/shared/AuthGate.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b60ccebed4bc169bb8a2ac3ff1f0e20f282ae958e1f63472e5ffda998008148",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T18-32-19-137Z-group-one-answer-one-practice-log-and-one-restart-say-what-is-true-86fe4720.json",
+      "hash": "b1eea9cd7019f1e24a5d71dcc52004b472c31a3f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-answer-one-practice-log-and-one-restart-say-what-is-true.md",
+      "hash": "5b127b97a44ce8d5c012b7739bdd456796d709da",
+      "stagedHash": "5b127b97a44ce8d5c012b7739bdd456796d709da"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 166
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "05da03b7e4c8f1c1e211e88b786c70c61249f584",
+        "stagedBlob": "e741d21566c465139cc50490d74035239a717081"
+      },
+      {
+        "path": "src/core/WriteAdmission.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "3fc27760b97bc09a86049533a604d75596bf2671",
+        "stagedBlob": "1ace9af15596bd04dac7b427faaaaac4b9282217"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "d44da724978c55ea3338cf294b7c16d9de6d1664",
+        "stagedBlob": "d8717e4116b87143ef651358e41f4ce6d1f268c9"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 3,
+        "deleted": 7,
+        "baseBlob": "5592ddcfb8fc5575af2718d629df72d748dcbca3",
+        "stagedBlob": "07f17eda1fb339a7a0a662b0ef017c94e35cde57"
+      },
+      {
+        "path": "src/messaging/shared/AuthGate.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "9b487a44986a218434d5b76ee938cf5bbfe96193",
+        "stagedBlob": "a9de3f355ba49629aabc82b0bf3d61da40b492c3"
+      }
+    ]
+  }
+}

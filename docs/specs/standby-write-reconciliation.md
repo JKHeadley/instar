@@ -18,6 +18,7 @@ review-completed-at: "2026-07-03T03:17:01.983Z"
 review-report: "docs/specs/reports/standby-write-reconciliation-round3-findings.md"
 cross-model-review: "gemini-cli:gemini-2.5-pro (degraded: codex CLI not installed on this machine — GPT-tier pass unavailable all rounds; gemini-2.5-pro ran rounds 1-3)"
 cross-model-review-reason: "External posture: gemini-2.5-pro reviewed every round (round-3 verdict CONVERGE); codex/GPT-tier honestly unavailable on this machine"
+related-work-review-sha256: 5bd5e7e3ef41450f003dc7a00174b08ff5f8c3811d46ab32d9a4a90e3021d89f
 ---
 
 # Standby-Write Reconciliation + Typed Refusal
@@ -673,7 +674,11 @@ Contract clauses:
   verdict, code, owner, leaseHolder`) — bounded + rotated. The dryRun rows are
   the graduation evidence (§7): `wouldRefuse` on a write that today SUCCEEDS =
   a false positive to fix before `dryRun:false`; `wouldAdmit` on a write that
-  today THROWS read-only = the fix landing.
+  today THROWS read-only = the fix landing. Only dry-run
+  `saveSession` refusals that the existing guard would allow are omitted from
+  the log and counters, because that ownership rule was found wrong for stale
+  records. An empty log proves nothing about the rule, which must be replaced
+  before live refusals are enabled.
 - **Event-loop-lag gauge** (`perf_hooks.monitorEventLoopDelay`, ~zero cost) —
   exported on `/write-admission` and on the **AUTHED extension of `/health`
   ONLY** (the same posture as `multiMachine.syncStatus.ropeHealth`): the
@@ -728,7 +733,9 @@ Ladder (mutation-bearing → full ladder):
    mutating route/op/key present in the registry (TODO-classify rows
    permitted; absent rows refuse the flip);
    (b) ≥3 days with zero `wouldRefuse`-was-wrong rows (legitimate write
-   refused);
+   refused). Silence proves nothing for `saveSession` refusals that the
+   existing guard would allow: they are omitted (§6), so that ownership rule
+   must first be replaced and proven separately;
    (c) zero admitted-write fork incidents (WS2.x conflict surfaces stay
    clean);
    (d) the §8 live-proof green.
@@ -972,3 +979,116 @@ rejected.
 | L3 (re-key machine-id source + null fallback unnamed) | Adopted — coordinator/mesh identity (NOT the caller-less `StateManager.setMachineId`); fallback literal `local` on identity-less installs | §3.3 |
 | L4 (admission-error should join the §6 aggregate; external r2 #2) | Adopted — named (route, code, direction) aggregate rows + the same deduped attention-item discipline, both fail directions | §6 |
 | L5 (named follow-ups <!-- tracked: topic-29836/close-the-loop-registrations --> lack durable trackers) | Adopted — approval-time registration of the four named follow-ups <!-- tracked: topic-29836/close-the-loop-registrations --> as evolution actions/commitments; approval incomplete without them | §7 Close the Loop |
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T16:34:05Z",
+  "paths": [
+    "src/core/WriteAdmission.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/writeAdmissionGate.ts",
+    "src/core/StateManager.ts",
+    "docs/specs/standby-write-reconciliation.md"
+  ],
+  "keywords": [
+    "write admission",
+    "standby",
+    "stale owner",
+    "session ownership"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The live work list and the project list were searched by text. No row matches.",
+      "locator": "evidence:work-projects-read-20261226",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Searched by the class and route name in the tree at 709b12b5a7. A specification that describes the idea in other words may be missing.",
+      "evidence": "Specifications that name write admission were read at the lines that name it. Those that use its verdict or its load reading are listed. A fifth one, on the restart of a machine's role after its lease lapsed, takes only the load reading, which stays; it is described here because the wording check reads part of its file name as postponed work.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "conversation-effort-hierarchy-v3",
+          "decision": "reuse",
+          "reason": "Its shared graph takes the verdict for shared writes, which this change does not touch."
+        },
+        {
+          "ref": "conversations-owned-custody-redesign",
+          "decision": "reuse",
+          "reason": "It builds the same class for a single machine. Construction and verdict stay as they are."
+        },
+        {
+          "ref": "trustworthy-machine-load-and-mesh-floor",
+          "decision": "reuse",
+          "reason": "It takes only the load reading, which stays."
+        },
+        {
+          "ref": "slack-followthrough-generalization",
+          "decision": "set-aside",
+          "reason": "It relies on the refusal of shared writes on another machine, not on session saves."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "Both open pull requests were read by title and by changed file. Neither changes a listed file.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Five commits of the last 14 days changed a listed file.",
+      "locator": "repo:709b12b5a7",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "#5314",
+          "decision": "set-aside",
+          "reason": "It moves the moment of the load reading and does not touch the recorded verdicts."
+        },
+        {
+          "ref": "#5109",
+          "decision": "set-aside",
+          "reason": "It adds detail to the load reading only."
+        },
+        {
+          "ref": "#5035",
+          "decision": "set-aside",
+          "reason": "It adds memory cleaning to the load reading only."
+        },
+        {
+          "ref": "#4896",
+          "decision": "set-aside",
+          "reason": "It registers one route of the job scheduler."
+        },
+        {
+          "ref": "#4658",
+          "decision": "set-aside",
+          "reason": "It registers one route of the boot census."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The initiative list was searched by the terms above. Other rows on standby machines concern message delivery. One concerns the ownership record itself.",
+      "locator": "evidence:initiatives-read-20261226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "session-ownership-equal-epoch-tie-break",
+          "decision": "set-aside",
+          "reason": "It would correct how an owner is chosen. This change only stops proposing a refusal from a record that may be out of date."
+        }
+      ]
+    }
+  }
+}
+```

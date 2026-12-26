@@ -128,6 +128,29 @@ describe('StateManager ⇄ WriteAdmission store seam', () => {
       state.setSessionPoolActive(true);
       expect(() => state.saveSession(session('s1', 'tmux-1'))).not.toThrow();
     });
+
+    it('a save under a stale owner record is written, and neither it nor the check before it proposes a refusal', () => {
+      state.setSessionPoolActive(true);
+      state.attachWriteAdmission(makeAdmission(state, {
+        dryRun: true, binding: () => 7, records: [rec('7', PEER, 'active')],
+      }));
+      const s = session('s1', 'tmux-1');
+      state.assertSessionWriteAllowed(s);
+      state.saveSession(s);
+      expect(state.getSession('s1')).toMatchObject({ id: 's1', status: 'running' });
+      expect(state.writeAdmission!.status().domains.find((d) => d.domain === 'session-scoped')).toMatchObject({
+        wouldRefuse: 0, admitted: 0,
+      });
+    });
+
+    it('a pure standby still refuses the save and the check before it', () => {
+      state.attachWriteAdmission(makeAdmission(state, { dryRun: true, binding: () => 7, records: [rec('7', PEER, 'active')] }));
+      state.setReadOnly(true);
+      const s = session('s1', 'tmux-1');
+      expect(() => state.assertSessionWriteAllowed(s)).toThrow(/StateManager is read-only/);
+      expect(() => state.saveSession(s)).toThrow(/StateManager is read-only/);
+      expect(state.getSession('s1')).toBeNull();
+    });
   });
 
   describe('live: ownership-scoped verdicts at the store seam', () => {

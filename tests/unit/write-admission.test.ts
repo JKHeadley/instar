@@ -275,11 +275,32 @@ describe('WriteAdmission — store seam (guardStoreWrite)', () => {
     expect(s.mode).toBe('dry-run');
   });
 
-  it('dry-run: a write the new layer would REFUSE while today succeeds counts wouldRefuse (the false-positive evidence, §6)', () => {
-    const wa = makeWA({ dryRun: true, readOnly: false, records: [rec('7', PEER, 'active')] });
+  it.each([
+    ['not-owner', rec('7', PEER, 'active')],
+    ['ownership-unresolved', { ...rec('7', PEER, 'active'), ownerMachineId: 42 }],
+  ])('dry-run: saveSession proposes no refusal and claims no agreement (%s); the verdict itself is unchanged', (code, record) => {
+    const wa = makeWA({ dryRun: true, readOnly: false, records: [record] });
+    const verdict = wa.evaluate('session-scoped', { topicId: 7 });
+    expect(verdict.admit === false && verdict.refusal.code).toBe(code);
     expect(wa.guardStoreWrite('saveSession', { scope: { topicId: 7 }, legacySessionScoped: true })).toEqual({ enforce: 'legacy' });
+    expect(wa.status().domains.find((d) => d.domain === 'session-scoped')).toEqual({
+      domain: 'session-scoped', admitted: 0, refused: 0, wouldRefuse: 0, wouldAdmitChanged: 0,
+    });
+  });
+
+  it('dry-run: another write the new layer would REFUSE while today succeeds still counts wouldRefuse (the false-positive evidence, §6)', () => {
+    const wa = makeWA({ dryRun: true, readOnly: false, records: [rec('7', PEER, 'active')] });
+    expect(wa.guardStoreWrite('removeSession', { scope: { topicId: 7 }, legacySessionScoped: true })).toEqual({ enforce: 'legacy' });
     const ss = wa.status().domains.find((d) => d.domain === 'session-scoped')!;
     expect(ss.wouldRefuse).toBe(1);
+  });
+
+  it('dry-run: the shared conversation graph write keeps its own verdict, whoever owns the topic', () => {
+    for (const readOnly of [false, true]) {
+      const wa = makeWA({ dryRun: true, readOnly, records: [rec('7', PEER, 'active')] });
+      expect(wa.guardStoreWrite('conversationGraph.append')).toEqual({ enforce: 'legacy' });
+      expect(wa.evaluate('cluster-shared').admit).toBe(!readOnly);
+    }
   });
 
   it('live: machine-local kv admits on a read-only standby; cluster-shared refuses with the typed refusal', () => {

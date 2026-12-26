@@ -453,6 +453,18 @@ describe('SessionRefresh', () => {
   });
 
   describe('failure modes', () => {
+    it.each([false, true])('an ordinary conversation whose old session could not be stopped is not reported as restarted (fresh: %s)', async (fresh) => {
+      const { refresh, respawner, sessionManager, topicResumeMap } = makeDeps();
+      (sessionManager.killSession as ReturnType<typeof vi.fn>).mockReturnValue(false);
+      expect(await refresh.refreshSession({ sessionName: 'echo-qalatra', fresh })).toMatchObject({ ok: false, code: 'refresh_in_progress' });
+      expect(respawner).not.toHaveBeenCalled();
+      expect(topicResumeMap.remove).not.toHaveBeenCalled();
+      // The next try, once the old session can be stopped, goes through.
+      (sessionManager.killSession as ReturnType<typeof vi.fn>).mockReturnValue(true);
+      expect(await refresh.refreshSession({ sessionName: 'echo-qalatra', fresh })).toMatchObject({ ok: true });
+      expect(respawner).toHaveBeenCalledTimes(1);
+    });
+
     it('returns not_telegram_bound when session has no topic binding (no disk fallback available)', async () => {
       const { refresh, respawner, sessionManager } = makeDeps({ topicId: null });
       const result = await refresh.refreshSession({ sessionName: 'orphan-session' });

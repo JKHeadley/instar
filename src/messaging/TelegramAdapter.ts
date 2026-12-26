@@ -53,7 +53,7 @@ import { SessionChannelRegistry } from './shared/SessionChannelRegistry.js';
 import { StallDetector, type StallEvent } from './shared/StallDetector.js';
 import { CommandRouter } from './shared/CommandRouter.js';
 import { conversationsPointer } from './shared/conversationGraphChat.js';
-import { AuthGate } from './shared/AuthGate.js';
+import { AuthGate, inviteOnlyMessage } from './shared/AuthGate.js';
 import { MessagingEventBus } from './shared/MessagingEventBus.js';
 import { CallbackRegistry, isAllowedButtonKey } from '../core/CallbackRegistry.js';
 import type { DetectedPrompt } from '../monitoring/PromptGate.js';
@@ -3580,7 +3580,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * Handle a message from an unknown/unauthorized Telegram user.
    * Checks the registration policy and responds appropriately:
    * - admin-only: Gated message + notify admin
-   * - invite-only: Ask for invite code
+   * - invite-only: Ask for an invite code if one can be checked, otherwise say who decides
    * - open: Start mini-onboarding (rate limited)
    *
    * Rate-limited to prevent spam from the same unknown user.
@@ -3670,11 +3670,7 @@ export class TelegramAdapter implements MessagingAdapter {
             }
           }
 
-          // Default invite-only prompt
-          let inviteMessage = `Hi ${firstName}! ${displayName} requires an invite code to join. Please reply with your invite code.`;
-          if (contactHint) {
-            inviteMessage += `\n\n${contactHint}`;
-          }
+          const inviteMessage = inviteOnlyMessage(firstName, displayName, !!this.onValidateInviteCode, contactHint);
           await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(GENERAL_TOPIC_ID, inviteMessage)).catch(() => {});
           break;
         }

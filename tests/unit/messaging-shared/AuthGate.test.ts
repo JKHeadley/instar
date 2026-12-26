@@ -203,15 +203,32 @@ describe('AuthGate', () => {
   // ── handleUnauthorized — invite-only ──────────────────
 
   describe('handleUnauthorized — invite-only', () => {
-    it('prompts for invite code when no code provided', async () => {
+    it('asks for no code when nothing can check one, also on the second message', async () => {
       const gate = new AuthGate({
         authorizedUsers: [],
         registrationPolicy: { policy: 'invite-only', agentName: 'InviteBot' },
       });
       const callbacks = makeCallbacks();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        await gate.handleUnauthorized(makeUserInfo({ messageText: 'hello' }), callbacks);
+        clock.mockReturnValue(1_060_000);
+        await gate.handleUnauthorized(makeUserInfo({ messageText: 'SAMPLE-CODE' }), callbacks);
+      } finally {
+        clock.mockRestore();
+      }
+      const answer = 'Hi Test User! InviteBot is open by invitation only. Its owner decides who is added.';
+      expect(callbacks.sent).toEqual([answer, answer]);
+    });
+
+    it('asks for a code, word for word as before, when codes are checked and this one is refused without a reason', async () => {
+      const gate = new AuthGate({
+        authorizedUsers: [],
+        registrationPolicy: { policy: 'invite-only', agentName: 'InviteBot', contactHint: 'Ask the front desk.' },
+      });
+      const callbacks = makeCallbacks({ validateInviteCode: vi.fn().mockResolvedValue({ valid: false }) });
       await gate.handleUnauthorized(makeUserInfo({ messageText: 'hello' }), callbacks);
-      // Without validateInviteCode callback, just shows the prompt
-      expect(callbacks.sent[0]).toContain('requires an invite code');
+      expect(callbacks.sent).toEqual(['Hi Test User! InviteBot requires an invite code to join. Please reply with your invite code.\n\nAsk the front desk.']);
     });
 
     it('accepts valid invite code and starts onboarding', async () => {
