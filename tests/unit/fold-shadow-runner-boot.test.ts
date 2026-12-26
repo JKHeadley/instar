@@ -1,11 +1,16 @@
 /**
  * Unit — the shadow runner's trigger wiring (context-budget-layered-summaries
- * §16 Phase 2; slice P2-4b). A topic session's `Stop` event triggers one run;
+ * §16 Phase 2; slice P2-4b). A rest after a topic session's `Stop` event triggers one run;
  * the handoff turn's own `Stop` is routed to the waiting runner (never a second
  * fold); one fold per machine at a time; switch off ⇒ nothing; a non-topic or
  * non-Claude session ⇒ nothing.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { projectNativeHookEvent } from '../../src/monitoring/NativeHookEvents.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const runs: Array<{ topicKey: string }> = [];
 let release: (() => void) | null = null;
@@ -20,9 +25,9 @@ vi.mock('../../src/monitoring/foldShadowRunner.js', () => ({
   },
 }));
 
-import { startShadowFoldRunner, type ShadowRunnerBootDeps } from '../../src/monitoring/foldShadowRunnerBoot.js';
+import { startShadowFoldRunner, RUNNER_REST_MS, type ShadowRunnerBootDeps } from '../../src/monitoring/foldShadowRunnerBoot.js';
 
-function harness(o: { enabled?: boolean } = {}) {
+function harness(o: { enabled?: boolean; transcript?: string; restMs?: number; sessionsThrow?: () => boolean } = {}) {
   let cb: ((p: Record<string, unknown>) => void) | null = null;
   const sessions = [
     { id: 'live-a', tmuxSession: 'echo-1', telegramTopicId: 1, claudeSessionId: 'c-a', framework: 'claude-code' },
@@ -31,7 +36,7 @@ function harness(o: { enabled?: boolean } = {}) {
     { id: 'job-d', tmuxSession: 'job-4', claudeSessionId: 'c-d', framework: 'claude-code' },
   ];
   const d = {
-    stateDir: '/tmp/none', enabled: () => o.enabled ?? true, sessions: () => sessions, transcriptPath: () => null,
+    stateDir: '/tmp/none', enabled: () => o.enabled ?? true, sessions: () => { if (o.sessionsThrow?.()) throw new RangeError('no free file handle'); return sessions; }, transcriptPath: () => o.transcript ?? null, restMs: o.restMs ?? 0,
     onStop: (f: (p: Record<string, unknown>) => void) => { cb = f; return () => { cb = null; }; },
     base: {} as ShadowRunnerBootDeps['base'],
   } as unknown as ShadowRunnerBootDeps;
@@ -85,5 +90,88 @@ describe('startShadowFoldRunner', () => {
     await tick();
     expect(awaitedReply).toBeNull();
     expect(unsubscribed()).toBe(true);
+  });
+});
+
+describe('the handoff as the real turn end delivers it', () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const x of dirs.splice(0)) SafeFsExecutor.safeRmSync(x, { recursive: true, force: true, operation: 'tests/unit/fold-shadow-runner-boot.test.ts' }); });
+  const answer = JSON.stringify({ schema: 'fold-handoff/1', finished: [], stillNeeded: [{ text: 'Keep the blue boat ready. '.repeat(40), origin: 'user' }], openThreads: [], nextStep: 'Paint it.', background: 'none', decisions: [] });
+  const entry = (text: string, at = Date.now()) => `${JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { content: [{ type: 'text', text }] } })}\n`;
+  const file = () => { const x = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-reply-')); dirs.push(x); const f = path.join(x, 't.jsonl'); fs.writeFileSync(f, ''); return f; };
+  /** What the server's hook route makes of a Stop event. */
+  const delivered = (text: string) => projectNativeHookEvent({ hook_event_name: 'Stop', session_id: 'c-a', last_assistant_message: text }, { instarSessionId: 'live-a' }).event!.last_assistant_message as string;
+
+  it('the event carries only the end of the answer; the runner gets the whole answer from the transcript', async () => {
+    const f = file();
+    const { stop } = harness({ transcript: f });
+    stop('live-a'); await tick();
+    fs.appendFileSync(f, entry(answer, Date.now() - 3_600_000).replace('blue boat', 'old boat')); // an earlier fold's answer never counts
+    fs.appendFileSync(f, entry(answer));
+    fs.appendFileSync(f, entry('The note is written.'));
+    expect(delivered(answer).length).toBe(200);
+    stop('live-a', delivered(answer));
+    await vi.waitFor(() => expect(awaitedReply).toBe(answer));
+  });
+
+  it('an answer that reaches the transcript a moment after the turn end is still read', async () => {
+    const f = file();
+    const { stop } = harness({ transcript: f });
+    stop('live-a'); await tick();
+    stop('live-a', delivered(answer));
+    await tick(); await tick();
+    fs.appendFileSync(f, entry(answer));
+    await vi.waitFor(() => expect(awaitedReply).toBe(answer), { timeout: 10_000 });
+  }, 20_000);
+
+  it('no handoff in the transcript: the event text goes to the parser, which refuses it', async () => {
+    const f = file();
+    const { stop } = harness({ transcript: f });
+    stop('live-a'); await tick();
+    fs.appendFileSync(f, entry('I would rather not.'));
+    stop('live-a', 'I would rather not.');
+    await vi.waitFor(() => expect(awaitedReply).toBe('I would rather not.'), { timeout: 10_000 });
+  }, 20_000);
+});
+
+describe('the rest before the runner looks', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('looks 75 seconds after the last turn end; each new turn end starts the rest anew', async () => {
+    vi.useFakeTimers();
+    const { stop } = harness({ restMs: RUNNER_REST_MS });
+    stop('live-a');
+    await vi.advanceTimersByTimeAsync(60_000);
+    stop('live-a');
+    await vi.advanceTimersByTimeAsync(74_000);
+    expect(runs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(RUNNER_REST_MS).toBe(75_000);
+    expect(runs).toEqual([{ topicKey: '1' }]);
+  });
+
+  it('stop() ends a rest that is under way', async () => {
+    vi.useFakeTimers();
+    const { h, stop } = harness({ restMs: RUNNER_REST_MS });
+    stop('live-a');
+    h.stop();
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(runs).toEqual([]);
+  });
+
+  it('an error when the rest is over is one warning, and the next turn end is looked at again', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let broken = true;
+    const { stop } = harness({ restMs: RUNNER_REST_MS, sessionsThrow: () => broken });
+    stop('live-a');
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(warn.mock.calls).toEqual([['[fold-shadow] Stop trigger failed: RangeError']]);
+    expect(runs).toEqual([]);
+    broken = false;
+    stop('live-a');
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(runs).toEqual([{ topicKey: '1' }]);
+    warn.mockRestore();
   });
 });

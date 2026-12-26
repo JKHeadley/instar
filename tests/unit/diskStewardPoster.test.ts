@@ -22,15 +22,18 @@ describe('renderPost', () => {
     expect(text).toContain('reaches the danger line (5%) in about 3 days');
     expect(text).toContain('I cleared 9.0 GiB just now: npm cache 9.0 GiB.');
     expect(text).not.toContain('clear disk on');
-    expect(text).toContain('switched off on Mac Studio, and I can turn it on if you ask');
+    expect(text).toContain('Finished worktrees: 1 (0.4 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.\n');
     expect(text).toContain('`.instar/lanes` 151 GiB');
     expect(text).toContain('sized 2 h ago');
   });
-  it('offers manual cleanup from half a GiB when automatic cleanup is off or in preview', () => {
+  it('says from half a GiB what can be cleared when automatic cleanup is off or in preview, and asks for nothing', () => {
     const post = { ...base, pruneEnabled: false, cleared: [], cacheReclaimableBytes: 0.5 * GiB };
-    expect(renderPost(post, NOW)).toContain('reply "clear disk on Mac Studio"');
+    const text = renderPost(post, NOW);
+    expect(text).toContain('0.5 GiB of npm cache and Xcode build files can be cleared; automatic cleanup on Mac Studio is off or only in preview. Ask me here if you want to know more.');
+    expect(text).not.toMatch(/reply|clear disk on|if you ask/i);
     const below = renderPost({ ...post, cacheReclaimableBytes: 0.5 * GiB - 1 }, NOW);
-    expect(below).not.toContain('clear disk on');
+    expect(below).not.toContain('can be cleared');
+    expect(below).not.toContain('from this conversation');
     expect(below).toContain('Nothing here is safe for me to clear automatically; the folders above are where the space is.');
   });
   it('says that cleaning is not enough, never that it is paused', () => {

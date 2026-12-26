@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DiskSteward, type DiskStewardDeps, type DuePost, type PeerHandle } from '../../src/monitoring/DiskSteward.js';
+import { makeDiskStewardSender } from '../../src/monitoring/DiskStewardPoster.js';
+import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { PruneRunner } from '../../src/monitoring/diskSteward/pruneRunner.js';
 import { realPruneSeams } from '../../src/monitoring/diskSteward/pruneCategories.js';
 import { parseArgs, runPruneChild, type PruneChildResult } from '../../src/monitoring/diskStewardMain.js';
@@ -145,6 +147,78 @@ describe('DiskSteward', () => {
     s1.adoptRecoveredResult(done);
     const after = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8')).samples.reduce((a: number, x: { recovered?: number }) => a + (x.recovered ?? 0), 0);
     expect(after).toBe(9 * GiB);
+  });
+
+  /** The real steward and the real sender; only the cleanup child and Telegram are stand-ins. */
+  function noticeHarness(o: { prune: boolean; preview?: boolean; cleaner: boolean; freeAfterPrune?: number }) {
+    const h = harness({ prune: o.prune, freeAfterPrune: o.freeAfterPrune });
+    const start = h.deps.runner.start;
+    h.deps.runner.start = (req) => {
+      const run = start(req);
+      return run && { ...run, done: run.done.then((r) => r && { ...r, worktrees: { reclaimable: 2, reclaimableBytes: 3 * GiB, kept: {} } }) };
+    };
+    h.deps.pruneDryRun = () => o.preview === true;
+    h.deps.reaperArmed = () => o.cleaner;
+    const texts: string[] = [];
+    h.deps.send = makeDiskStewardSender({ resolveTopicId: async () => 42, sendToTopic: async (_topic, text) => { texts.push(text); return {}; }, log: () => {} });
+    return { ...h, texts };
+  }
+  const CLEANUP_OFF = '9.0 GiB of npm cache and Xcode build files can be cleared; automatic cleanup on Mac Studio is off or only in preview. Ask me here if you want to know more.';
+  const CLEANER_OFF = 'Finished worktrees: 2 (3.0 GiB) the worktree cleaner can remove; it is off or only in preview on Mac Studio.';
+  const CLEANER_ON = 'Finished worktrees: 2 (3.0 GiB); the worktree cleaner removes them on its next pass.';
+
+  it.each([
+    { prune: false, cleaner: false }, { prune: false, cleaner: true },
+    { prune: true, cleaner: false }, { prune: true, cleaner: true },
+  ])('a low-disk notice states the facts and asks for nothing (cleanup $prune, worktree cleaner $cleaner)', async ({ prune, cleaner }) => {
+    const h = noticeHarness({ prune, cleaner, freeAfterPrune: 120 * GiB });
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); h.advance(15 * MIN);
+    await h.tickAll(s);
+    expect(h.texts).toHaveLength(1);
+    const lines = h.texts[0].split('\n');
+    expect(lines[0]).toContain('Mac Studio: 120 GiB free of 926 GiB (13%)');
+    expect(lines).toContain(prune ? 'I cleared 9.0 GiB just now: npm cache 9.0 GiB.' : CLEANUP_OFF);
+    expect(lines).toContain(cleaner ? CLEANER_ON : CLEANER_OFF);
+    expect(h.texts[0].includes('Ask me here')).toBe(!prune);
+    expect(h.texts[0]).not.toMatch(/reply|clear disk on|if you ask/i);
+  });
+
+  it('a worktree cleaner that is on in preview is not called switched off (real switch reading)', async () => {
+    const reaper = { enabled: true, dryRun: true };
+    const wired = createDiskSteward({
+      readConfig: () => ({ diskSteward: {}, developmentAgent: false, reaper }),
+      stateDir: path.join(dir, '.instar'), agentHome: dir, agentName: 'test', machineId: 'm_self', machineName: () => 'Self',
+      isHolder: () => true, authToken: '', peers: () => [],
+      getTopicId: () => null, setTopicId: () => {}, canCreateTopic: () => false,
+    });
+    const realSwitch = (wired.steward as unknown as { deps: DiskStewardDeps }).deps.reaperArmed;
+    const h = noticeHarness({ prune: true, cleaner: false, freeAfterPrune: 120 * GiB });
+    h.deps.reaperArmed = realSwitch;
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); h.advance(15 * MIN);
+    await h.tickAll(s);
+    expect(h.texts[0].split('\n')).toContain(CLEANER_OFF);
+    expect(h.texts[0]).not.toContain('switched off');
+    reaper.dryRun = false;
+    expect(realSwitch()).toBe(true);
+  });
+
+  it('in preview at the critical line the warning still goes out, with the truth about cleanup and no request', async () => {
+    const h = noticeHarness({ prune: true, preview: true, cleaner: false });
+    const s = h.make();
+    await s.tick();
+    h.setFree(40); h.advance(15 * MIN);
+    await h.tickAll(s);
+    expect(h.runs.every((r) => r.dryRun)).toBe(true);
+    expect(h.texts).toHaveLength(1);
+    const lines = h.texts[0].split('\n');
+    expect(lines[0]).toContain('This is at or near the point where uploads are refused (5% free).');
+    expect(lines).toContain(CLEANUP_OFF);
+    expect(lines).toContain(CLEANER_OFF);
+    expect(h.texts[0]).not.toMatch(/reply|clear disk on|if you ask/i);
   });
 
   it('still low after the cleanup: posts what was cleared', async () => {
