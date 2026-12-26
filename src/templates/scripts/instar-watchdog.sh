@@ -292,45 +292,59 @@ reset_fail_counter() {
   rm -f "$HEAL_STATE_DIR/$label.bind-fail-conflict" 2>/dev/null || true
 }
 
-# Escalate via a healthy peer agent's /attention endpoint.
-# The dead agent has no Telegram bot connection by definition; SOME peer's
-# server has to make the actual Telegram call. We discover a peer by scanning
-# launchctl labels for ai.instar.* and probing /health on each agent's port.
-#
-# The payload uses category="degradation" which triggers the isHealthAlert
-# branch in routes.ts → MessagingToneGate with B12-B14 ruleset. If the gate
-# blocks our message it falls back to SAFE_HEALTH_ALERT_TEMPLATE — either way
-# the user gets a clean Telegram alert.
-escalate_via_peer() {
-  local dead_label="$1"
-  local fail_count="$2"
-  local minutes_down=$((fail_count * 5))
-
-  # Strip ai.instar. prefix for the user-facing name
-  local dead_name="${dead_label#ai.instar.}"
-
-  # If the BIND-FAIL path stashed a conflicting-project hint, use it to build
-  # a more specific summary. Falls back to the generic "offline" copy.
-  local conflict_file="$HEAL_STATE_DIR/$dead_label.bind-fail-conflict"
-  local conflict_name=""
-  if [ -r "$conflict_file" ]; then
-    conflict_name=$(cat "$conflict_file" 2>/dev/null || true)
+# Whether launcher $1 with folder $2 runs an agent's own server. Many launchers are helper jobs: some
+# name no agent's folder at all, others the folder of an agent, and then the port looked at is that
+# agent's. They are looked after like the rest, but an outage is told for the server only, once.
+# An agent's own launcher is always ai.instar.<projectName>. What cannot be told apart counts as a server.
+launches_server() {
+  local label="$1" dir="$2" name="" node_bin own
+  if [ -z "$dir" ] || { [ -d "$dir" ] && [ ! -e "$dir/.instar" ]; }; then return 1; fi
+  node_bin=$(resolve_node || true)
+  if [ -n "$node_bin" ]; then
+    name=$("$node_bin" -e "const c=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof c.projectName==='string'?c.projectName:'')" "$dir/.instar/config.json" 2>/dev/null || true)
   fi
-  local summary_text
-  if [ -n "$conflict_name" ] && [ "$conflict_name" != "$dead_name" ]; then
-    summary_text="${dead_name} hasn't been able to start its server because ${conflict_name} is using its port. My repair attempts haven't fixed it."
-  else
-    summary_text="${dead_name} has been offline for about ${minutes_down} minutes and my repair attempts aren't working."
-  fi
+  own="$LAUNCH_AGENTS_DIR/ai.instar.$name.plist"
+  if [ -z "$name" ] || [ "$label" = "ai.instar.$name" ] || [ ! -f "$own" ]; then return 0; fi
+  [ "$(get_project_dir "$own")" != "$dir" ]
+}
 
-  # Find a healthy peer
-  local peer_plist peer_label peer_dir peer_port peer_auth health_code
-  for peer_plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
+# ── One outage, one notice; one more when the server is back ─────────────────
+# Two small files per agent, fields separated by a space, the neighbour last:
+#   $label.outage         start known told since neighbour
+#       written at the first failed look, removed by the first healthy one. "known" is 0 when the
+#       failing began before this file existed. "told" is no, pending, sent or stored.
+#   $label.recovery-owed  start known told back neighbour [next]
+#       the outage is over and the person who heard of it has not heard that yet. "next" is there
+#       after a refusal: not before then is it tried again.
+# The daily clearing below leaves both alone: an outage can last longer than a day.
+note_outage_start() {
+  local file="$HEAL_STATE_DIR/$1.outage" known=1
+  if $DRY_RUN || [ -e "$file" ] || ! launches_server "$1" "$2"; then return 0; fi
+  if [ -e "$HEAL_STATE_DIR/$1.consecutive-heal-fails" ]; then known=0; fi
+  echo "$(date +%s) $known no 0 -" > "$file"
+}
+
+# "14:10 PST", and the day where it was not today. Always the recorded time, never a reckoned one.
+clock_text() {
+  local day=""
+  if [ "$(date -r "$1" +%F)" != "$(date +%F)" ]; then day=" on $(LC_ALL=C date -r "$1" '+%-d %B')"; fi
+  echo "$(LC_ALL=C date -r "$1" '+%H:%M %Z')$day"
+}
+
+# Find a healthy neighbour to speak for $1. Sets PEER_LABEL, PEER_PORT, PEER_AUTH, PEER_ID.
+# $2 is the neighbour that already holds the notice, $3 since when. For one hour only that one is
+# asked, so nobody hears a thing twice; after that, or when it is uninstalled, any healthy one.
+find_healthy_peer() {
+  local dead_label="$1" prefer="${2:--}" since="${3:-0}" only=false
+  local peer_plist peer_dir peer_meta peer_rest node_bin health_code
+  if [ -f "$LAUNCH_AGENTS_DIR/$prefer.plist" ] && [ $(( $(date +%s) - since )) -lt 3600 ]; then only=true; fi
+  for peer_plist in "$LAUNCH_AGENTS_DIR/$prefer.plist" "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
     [ -f "$peer_plist" ] || continue
     case "$peer_plist" in *.DISABLED) continue ;; esac
-    peer_label=$(basename "$peer_plist" .plist)
-    [ "$peer_label" = "$dead_label" ] && continue
-    [ "$peer_label" = "ai.instar.watchdog" ] && continue
+    PEER_LABEL=$(basename "$peer_plist" .plist)
+    if $only && [ "$PEER_LABEL" != "$prefer" ]; then return 1; fi
+    [ "$PEER_LABEL" = "$dead_label" ] && continue
+    [ "$PEER_LABEL" = "ai.instar.watchdog" ] && continue
 
     peer_dir=$(get_project_dir "$peer_plist")
     [ -z "$peer_dir" ] && continue
@@ -339,96 +353,268 @@ escalate_via_peer() {
     # Read peer port + auth via node. Pass config path as argv (process.argv[1])
     # rather than interpolating into the source string — defends against any
     # weird character ever appearing in HOME or project paths.
-    local node_bin
     node_bin=$(resolve_node || true)
     [ -z "$node_bin" ] && continue
-    local peer_meta
     # The string-type guard on authToken protects against the { secret: true }
     # placeholder that SecretMigrator writes after externalizing the auth token:
     # `c.authToken || ''` would otherwise return the object itself (truthy)
     # which serializes to "[object Object]" — never a valid Bearer.
     peer_meta=$("$node_bin" -e "const c=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const t=typeof c.authToken==='string'?c.authToken:'';process.stdout.write((c.port||'')+'\t'+t+'\t'+(c.projectName||''))" "$peer_dir/.instar/config.json" 2>/dev/null || true)
-    peer_port="${peer_meta%%	*}"
+    PEER_PORT="${peer_meta%%	*}"
     peer_rest="${peer_meta#*	}"
-    peer_auth="${peer_rest%%	*}"
-    peer_agent_id="${peer_rest#*	}"
-    [ -z "$peer_port" ] && continue
+    PEER_AUTH="${peer_rest%%	*}"
+    PEER_ID="${peer_rest#*	}"
+    [ -z "$PEER_PORT" ] && continue
 
-    health_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${peer_port}/health" 2>/dev/null || echo "000")
-    if [ "$health_code" = "200" ]; then
-      log "ESCALATE: $dead_label — via peer $peer_label (port $peer_port)"
-      if ! $DRY_RUN; then
-        # First attempt: our specific payload. If the tone gate (B12-B14)
-        # blocks it (422), createAttentionItem is NOT called — no Telegram
-        # topic, no user alert. We MUST retry with the canonical safe
-        # template to guarantee the user is paged.
-        local payload safe_payload resp_code
-        payload=$(cat <<JSONEOF
+    health_code=$(curl -s --max-time 5 -o /dev/null -w "%{http_code}" "http://localhost:${PEER_PORT}/health" 2>/dev/null || echo "000")
+    if [ "$health_code" = "200" ]; then return 0; fi
+  done
+  return 1
+}
+
+# One request to the neighbour found above. Sets PEER_CODE and PEER_BODY; 000 = no answer.
+peer_request() {
+  local out
+  out=$(curl -s --max-time 30 -w '\n%{http_code}' \
+    -X "$1" "http://localhost:${PEER_PORT}$2" \
+    -H "Authorization: Bearer $PEER_AUTH" \
+    -H "X-Instar-AgentId: $PEER_ID" \
+    -H "Content-Type: application/json" \
+    -H "X-Instar-Request: 1" \
+    ${3:+-d "$3"} 2>/dev/null) || out=$'\n000'
+  PEER_CODE="${out##*$'\n'}"
+  PEER_BODY="${out%$'\n'*}"
+}
+
+# Whether the neighbour found above has been running since before $1 (seconds since 1970).
+peer_up_since() {
+  local up
+  up=$(curl -s --max-time 5 "http://localhost:${PEER_PORT}/health" 2>/dev/null || true)
+  case "$up" in *'"uptime":'[0-9]*) ;; *) return 1 ;; esac
+  up="${up#*'"uptime":'}"
+  up="${up%%[!0-9]*}"
+  [ $(( $(date +%s) - up / 1000 )) -lt "$1" ]
+}
+
+# Whether a name can stand in the fixed texts: the form NAME in src/messaging/fixedHealthAlerts.ts.
+fits_text() {
+  local LC_ALL=C
+  [ "${#1}" -le 64 ] || return 1
+  case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+# Post one notice through the neighbour found above; $1 label, $2 id, $3 title, $4 summary,
+# $5 description, $6 and $7 title and summary of the substitute, $8 priority.
+# Sets NOTICE: sent, stored, pending (not known to be sent) or refused.
+# Every text here stands word for word in src/messaging/fixedHealthAlerts.ts, and the neighbour sends
+# only those to the person. A name that does not fit them is left out: the substitute goes. A neighbour that
+# has not updated yet knows none of these texts and refuses an alert without a question, so an outage
+# is then told once more in the words that version takes.
+post_notice() {
+  local payload
+  payload=$(cat <<JSONEOF
 {
-  "id": "fleet-watchdog-heal-fail-${dead_label}-${fail_count}",
-  "title": "${dead_name} is offline",
-  "summary": "${summary_text}",
-  "description": "Want me to dig in?",
+  "id": "$2",
+  "title": "$3",
+  "summary": "$4",
+  "description": "$5",
   "category": "degradation",
-  "priority": "HIGH"
+  "sourceContext": "fleet-watchdog",
+  "priority": "$8"
 }
 JSONEOF
 )
-        resp_code=$(curl -s -o /dev/null -w "%{http_code}" \
-          -X POST "http://localhost:${peer_port}/attention" \
-          -H "Authorization: Bearer $peer_auth" \
-          -H "X-Instar-AgentId: $peer_agent_id" \
-          -H "Content-Type: application/json" \
-          -H "X-Instar-Request: 1" \
-          -d "$payload" 2>/dev/null || echo "000")
-        log "ESCALATE-RESULT: $dead_label — peer responded $resp_code"
-
-        if [ "$resp_code" = "201" ]; then
-          reset_fail_counter "$dead_label"
-          return 0
-        fi
-
-        if [ "$resp_code" = "422" ]; then
-          # Tone gate blocked our specific copy. Retry with canonical safe
-          # template — same wording as the in-process DegradationReporter
-          # fallback so it MUST pass the gate (or the gate itself is broken).
-          log "ESCALATE-RETRY: $dead_label — retrying with safe template"
-          safe_payload=$(cat <<JSONEOF
+  PEER_CODE=422
+  if fits_text "${1#ai.instar.}"; then peer_request POST /attention "$payload"; fi
+  log "ESCALATE-RESULT: $1 — peer responded $PEER_CODE"
+  if [ "$PEER_CODE" = "422" ]; then
+    log "ESCALATE-RETRY: $1 — retrying with safe template"
+    payload=$(cat <<JSONEOF
 {
-  "id": "fleet-watchdog-heal-fail-${dead_label}-${fail_count}-safe",
+  "id": "$2-safe",
+  "title": "$6",
+  "summary": "$7",
+  "category": "degradation",
+  "sourceContext": "fleet-watchdog",
+  "priority": "$8"
+}
+JSONEOF
+)
+    peer_request POST /attention "$payload"
+    log "ESCALATE-RETRY-RESULT: $1 — peer responded $PEER_CODE"
+    if [ "$PEER_CODE" = "422" ] && [ "$8" = HIGH ]; then
+      payload=$(cat <<JSONEOF
+{
+  "id": "$2-safe",
   "title": "Something stopped working",
   "summary": "Something on my end stopped working and I haven't been able to fix it on my own.",
   "description": "Want me to dig in?",
   "category": "degradation",
-  "priority": "HIGH"
+  "priority": "$8"
 }
 JSONEOF
 )
-          resp_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -X POST "http://localhost:${peer_port}/attention" \
-            -H "Authorization: Bearer $peer_auth" \
-            -H "X-Instar-AgentId: $peer_agent_id" \
-            -H "Content-Type: application/json" \
-            -H "X-Instar-Request: 1" \
-            -d "$safe_payload" 2>/dev/null || echo "000")
-          log "ESCALATE-RETRY-RESULT: $dead_label — peer responded $resp_code"
-          if [ "$resp_code" = "201" ]; then
-            reset_fail_counter "$dead_label"
-            return 0
-          fi
-        fi
-
-        # Any other response: counter STAYS. We will retry next cycle.
-        log "ESCALATE-INCOMPLETE: $dead_label — counter preserved for next cycle"
-        return 1
-      else
-        log "DRY-RUN: Would POST attention to $peer_label for $dead_label"
-        return 0
-      fi
+      peer_request POST /attention "$payload"
+      log "ESCALATE-OLDER-WORDS-RESULT: $1 — peer responded $PEER_CODE"
     fi
-  done
-  log "ESCALATE-FAIL: $dead_label — no healthy peer found to relay alert"
+  fi
+  case "$PEER_CODE" in
+    201)
+      # A neighbour of an older version names no delivery: its 201 counts, as it always did.
+      case "$PEER_BODY" in
+        *'"delivery":"pending"'*|*'"delivery":"unknown"'*) NOTICE=pending ;;
+        *'"delivery":"stored"'*) NOTICE=stored ;;
+        *) NOTICE=sent ;;
+      esac ;;
+    000) NOTICE=pending ;;
+    *) NOTICE=refused ;;
+  esac
+}
+
+# Escalate via a healthy peer agent's /attention endpoint.
+# The dead agent has no Telegram bot connection by definition; SOME peer's
+# server has to make the actual Telegram call. We discover a peer by scanning
+# the LaunchAgents plists for ai.instar.* and probing /health on each agent's port.
+#
+# $3 is the agent's folder, by default the one its launcher names. The agent is looked at once more right before sending, and nothing is sent
+# when its rule was paused on purpose, its server answers after all, or it is a helper job without one.
+escalate_via_peer() {
+  local dead_label="$1"
+  local fail_count="$2"
+  local project_dir="${3-$(get_project_dir "$LAUNCH_AGENTS_DIR/$1.plist")}"
+  local outage_file="$HEAL_STATE_DIR/$dead_label.outage"
+  local start known=0 told=no since=0 neighbour=-
+  start=$(date +%s)
+  if [ -r "$outage_file" ]; then read -r start known told since neighbour < "$outage_file" || true; fi
+
+  # Told already: the repair rounds go on, the message does not come again.
+  if [ "$told" = sent ] || [ "$told" = stored ]; then return 0; fi
+  if ! launches_server "$dead_label" "$project_dir"; then
+    log "ESCALATE-SKIP: $dead_label — a helper job, it runs no agent's server"
+    return 0
+  fi
+  if recovery_rule_held "$project_dir" "$dead_label"; then return 0; fi
+  if server_answers "$project_dir" "$dead_label"; then
+    log "ESCALATE-SKIP: $dead_label — its server answers again"
+    return 0
+  fi
+
+  # Strip ai.instar. prefix for the user-facing name
+  local dead_name="${dead_label#ai.instar.}"
+
+  # If the BIND-FAIL path stashed a conflicting-project hint, name the agent
+  # that is using the port.
+  local conflict_file="$HEAL_STATE_DIR/$dead_label.bind-fail-conflict"
+  local conflict_name=""
+  if [ -r "$conflict_file" ]; then
+    conflict_name=$(cat "$conflict_file" 2>/dev/null || true)
+  fi
+  local summary_text="${dead_name}'s server is down."
+  if fits_text "$conflict_name" && [ "$conflict_name" != "$dead_name" ]; then
+    summary_text="${summary_text} ${conflict_name} is using its port."
+  fi
+  if [ "$known" = 1 ]; then
+    summary_text="${summary_text} I first detected the outage at $(clock_text "$start")."
+  else
+    summary_text="${summary_text} I do not know since when."
+  fi
+  summary_text="${summary_text} It does not answer messages until it is back."
+
+  if ! find_healthy_peer "$dead_label" "$neighbour" "$since"; then
+    log "ESCALATE-FAIL: $dead_label — no healthy peer found to relay alert"
+    return 1
+  fi
+  log "ESCALATE: $dead_label — via peer $PEER_LABEL (port $PEER_PORT)"
+  if $DRY_RUN; then
+    log "DRY-RUN: Would POST attention to $PEER_LABEL for $dead_label"
+    return 0
+  fi
+  post_notice "$dead_label" "fleet-watchdog-heal-fail-${dead_label}-${start}" \
+    "${dead_name}'s server is down" "$summary_text" \
+    "I looked ${fail_count} times for something I could repair and did not get it running. I keep trying and will tell you when it is back." \
+    "An agent's server is down" \
+    "The server of one of the agents on this computer stopped working, and I have not been able to repair it." HIGH
+
+  case "$NOTICE" in
+    sent|stored)
+      echo "$start $known $NOTICE $(date +%s) $PEER_LABEL" > "$outage_file"
+      # An older "it is back" still owed would now be wrong.
+      rm -f "$HEAL_STATE_DIR/$dead_label.recovery-owed" 2>/dev/null || true
+      reset_fail_counter "$dead_label"
+      return 0 ;;
+    pending)
+      # Not known to be sent: the same neighbour is asked again in the next round.
+      [ "$PEER_LABEL" = "$neighbour" ] || since=$(date +%s)
+      echo "$start $known pending $since $PEER_LABEL" > "$outage_file" ;;
+  esac
+  # Counter STAYS. We will retry next cycle.
+  log "ESCALATE-INCOMPLETE: $dead_label — counter preserved for next cycle"
   return 1
+}
+
+# A healthy look ends the outage at once, whatever becomes of the notice about it, so the next
+# outage is always a new one. What was told, or may have been, is still owed a word that it is over.
+end_outage() {
+  local file="$HEAL_STATE_DIR/$1.outage" start known told since neighbour
+  if $DRY_RUN || [ ! -r "$file" ]; then return 0; fi
+  read -r start known told since neighbour < "$file" || true
+  if [ "$told" = sent ] || [ "$told" = pending ]; then
+    echo "$start $known $told $(date +%s) $neighbour" > "$HEAL_STATE_DIR/$1.recovery-owed"
+  fi
+  rm -f "$file"
+}
+
+# Tell the person that the server is back. Called on healthy looks only.
+tell_recovery() {
+  local label="$1" owed="$HEAL_STATE_DIR/$1.recovery-owed" name="${1#ai.instar.}"
+  local start known told back neighbour next=0 id summary_text item
+  if $DRY_RUN || [ ! -r "$owed" ]; then return 0; fi
+  read -r start known told back neighbour next < "$owed" || true
+  if [ $(( $(date +%s) - back )) -gt 86400 ]; then
+    log "RECOVERY-DROPPED: $label — nobody could pass on for a day that it is back"
+    rm -f "$owed"
+    return 0
+  fi
+  if [ "$(date +%s)" -lt "${next:-0}" ]; then return 0; fi
+  find_healthy_peer "$label" "$neighbour" "$back" || return 0
+  id="fleet-watchdog-heal-fail-${label}-${start}"
+  if [ "$told" = pending ]; then
+    # Did the word of the outage go out after all? If surely not, there is nothing to take back.
+    for item in "$id" "$id-safe"; do
+      peer_request GET "/attention/$item"
+      case "$PEER_BODY" in *'"delivery":"sent"'*|*'"delivery":"unknown"'*) told=sent ;; *'"delivery":"stored"'*) [ "$told" = sent ] || told=stored ;; esac
+    done
+    # A server forgets at its restart what it has sent. Then nobody knows, and the word that it is back is said.
+    if [ "$told" = pending ] && { [ "$PEER_LABEL" != "$neighbour" ] || ! peer_up_since "$start"; }; then told=sent; fi
+  fi
+  # Close the open item, so it neither stays on the list nor goes out late.
+  for item in "$id" "$id-safe"; do
+    peer_request POST /attention/clear "{\"id\":\"$item\",\"resolution\":\"the server is running again\"}"
+  done
+  if [ "$told" != sent ]; then rm -f "$owed"; return 0; fi
+
+  summary_text="${name}'s server is running again. I confirmed the recovery at $(clock_text "$back")."
+  if [ "$known" = 1 ]; then summary_text="${summary_text} I first detected the outage at $(clock_text "$start")."; fi
+  id="fleet-watchdog-recovered-${label}-${start}"
+  post_notice "$label" "$id" "${name}'s server is back" "$summary_text" "" \
+    "The agent's server is back" "The agent's server that had stopped is running again." NORMAL
+  case "$NOTICE" in
+    sent|stored)
+      rm -f "$owed"
+      for item in "$id" "$id-safe"; do
+        peer_request POST /attention/clear "{\"id\":\"$item\",\"resolution\":\"nothing to do\"}"
+      done ;;
+    pending) echo "$start $known sent $back $PEER_LABEL" > "$owed" ;;
+    refused) echo "$start $known sent $back $neighbour $(( $(date +%s) + 1800 ))" > "$owed" ;;
+  esac
+  return 0
+}
+
+# Whether the agent's own server answers. No port, no config or no node is not an answer.
+server_answers() {
+  local out rc=0
+  out=$(probe_server_identity "$1" "$2") || rc=$?
+  [ "$rc" -eq 0 ] && [ "$out" = "answers" ]
 }
 
 # Probe whether an agent's lifeline-managed server actually owns its configured
@@ -448,7 +634,7 @@ JSONEOF
 #
 # Side-effects: writes a log line on BIND-FAIL. Stdout (single line):
 #   "<kind>\t<conflicting-project-or-empty>"  on BIND-FAIL.
-#   Empty otherwise.
+#   "answers"  when the agent's own server answered. Empty when there was nothing to ask.
 probe_server_identity() {
   local project_dir="$1"
   local label="$2"
@@ -510,6 +696,7 @@ probe_server_identity() {
   if [ -z "$project_field" ]; then
     # Server is responding but doesn't expose its project — can't verify.
     # Treat as healthy (don't false-alarm); old instar versions don't return this field.
+    echo answers
     return 0
   fi
 
@@ -519,6 +706,7 @@ probe_server_identity() {
     return 2
   fi
 
+  echo answers
   return 0
 }
 
@@ -556,6 +744,7 @@ handle_bind_fail() {
   conflict="${conflict%$'\n'}"
 
   if recovery_rule_held "$project_dir" "$label"; then return 0; fi
+  note_outage_start "$label" "$project_dir"
   if ! should_attempt_heal "$label"; then
     $VERBOSE && log "BIND-FAIL: $label — heal attempted recently, waiting"
     return 0
@@ -592,7 +781,7 @@ handle_bind_fail() {
     if [ -n "$conflict" ]; then
       echo "$conflict" > "$HEAL_STATE_DIR/$label.bind-fail-conflict"
     fi
-    escalate_via_peer "$label" "$fail_count" || true
+    escalate_via_peer "$label" "$fail_count" "$project_dir" || true
   else
     $VERBOSE && log "FAIL-COUNT: $label — ${fail_count}/${ESCALATE_AFTER_FAILS}"
   fi
@@ -838,6 +1027,12 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
         rm -f "$HEAL_STATE_DIR/$label.last-heal" 2>/dev/null || true
         rm -f "$HEAL_STATE_DIR/$label.bind-fail-conflict" 2>/dev/null || true
         reset_fail_counter "$label"
+        # Back is only what answered. Where nothing could be asked (no readable settings, no port),
+        # nobody is told that the server runs again.
+        if [ "$probe_out" = answers ]; then
+          end_outage "$label"
+          tell_recovery "$label"
+        fi
         $VERBOSE && log "OK: $label (PID $pid)"
       else
         BIND_RELOADED=false
@@ -847,6 +1042,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
     elif [ -n "$exit_status" ] && [ "$exit_status" != "0" ]; then
       log "CRASH-LOOP: $label (exit $exit_status, no PID)"
       failing=$((failing + 1))
+      note_outage_start "$label" "$project_dir"
 
       if should_attempt_heal "$label"; then
         project_dir=$(get_project_dir "$plist")
@@ -874,7 +1070,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
           mark_heal_attempt "$label"
           fail_count=$(bump_fail_counter "$label")
           if [ "$fail_count" -ge "$ESCALATE_AFTER_FAILS" ]; then
-            escalate_via_peer "$label" "$fail_count" || true
+            escalate_via_peer "$label" "$fail_count" "$project_dir" || true
           else
             $VERBOSE && log "FAIL-COUNT: $label — ${fail_count}/${ESCALATE_AFTER_FAILS}"
           fi
@@ -928,3 +1124,10 @@ fi
 # *.last-heal, *.consecutive-heal-fails, *.bind-fail-conflict — so state from
 # uninstalled agents doesn't accumulate indefinitely.
 find "$HEAL_STATE_DIR" \( -name "*.last-heal" -o -name "*.consecutive-heal-fails" -o -name "*.bind-fail-conflict" \) -mmin +1440 -delete 2>/dev/null || true
+
+# An agent that was switched off or uninstalled is not down: forget its outage, tell nobody.
+for mark in "$HEAL_STATE_DIR"/*.outage "$HEAL_STATE_DIR"/*.recovery-owed; do
+  [ -e "$mark" ] || continue
+  label=$(basename "$mark"); label="${label%.outage}"; label="${label%.recovery-owed}"
+  [ -f "$LAUNCH_AGENTS_DIR/$label.plist" ] || rm -f "$mark"
+done

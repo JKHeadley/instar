@@ -1,0 +1,168 @@
+{
+  "ts": "2026-12-26T22:29:38.651Z",
+  "slug": "group-server-outage-notice-reaches-the-person",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 622,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/data/stageBCertifiedSet.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/attentionHubPolicy.ts",
+      "src/messaging/fixedHealthAlerts.ts",
+      "src/monitoring/DegradationReporter.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/instar-watchdog.sh"
+    ],
+    "addedLines": 499,
+    "deletedLines": 123
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b26516720098b47c15c90054f869abf1b43d3400f72ae0b1bba537da5d5588ee",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A fault repair in one path: no authority, no setting, no new route; an exact comparison with fixed words; undone by a revert, and the next update replaces the script.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-29-13-616Z-group-server-outage-notice-reaches-the-person-d30c05c4.json",
+      "hash": "282bfb11830349ac7409e5b586879a3ef3e7c46f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-server-outage-notice-reaches-the-person.md",
+      "hash": "8dd8205069e80a3f519d5ffce0fd1a557d734b32",
+      "stagedHash": "8dd8205069e80a3f519d5ffce0fd1a557d734b32"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 129
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 223
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 200
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 580
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 299
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 212
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3183
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a54ce4c2dace1467958a7799f6a3034395be17e8",
+        "stagedBlob": "a5d6501179fc57e13f02c73c611911375587ee68"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f9249e49b2193201a62b567935052ab5373af1e9",
+        "stagedBlob": "3d9d49d62f3e1da7cbbdeced8d1afda11e8690d3"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "075d2a827fa289d4b26f45c58e84c3044aef1dfd",
+        "stagedBlob": "375e16df11de9cd4ecebdf0278a02316aa02b92d"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 48,
+        "deleted": 6,
+        "baseBlob": "b88bb75a3164beb29f78106f01095d0e4354a171",
+        "stagedBlob": "25dd6174b8fa036af7b0a3ab8cf0fd544fad1945"
+      },
+      {
+        "path": "src/messaging/attentionHubPolicy.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "d3b0214c3d4356c464a7c25a4461286b29645577",
+        "stagedBlob": "3152102c2dca7d82375b0d1e6e8a57209f072840"
+      },
+      {
+        "path": "src/messaging/fixedHealthAlerts.ts",
+        "added": 96,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1ae1ddb75d0048367c402799ef84020f92718e3a"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "1900036253985d9c5d94ed61bb3c8d906735c39a",
+        "stagedBlob": "08eebf411cc74f30ff132370dcd32387caacf67c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 6,
+        "baseBlob": "c2e740b5253c1c91e996527e2611ea377ddf05d1",
+        "stagedBlob": "fd65b5a7e8bab143675c52aa56ab2cd02096c20f"
+      },
+      {
+        "path": "src/templates/scripts/instar-watchdog.sh",
+        "added": 306,
+        "deleted": 103,
+        "baseBlob": "6d2a20dba1a78462283feefba2de0aa2c407acb9",
+        "stagedBlob": "fa69ed7496d42b64550e84e0ef4e7f1a2969621d"
+      }
+    ]
+  }
+}

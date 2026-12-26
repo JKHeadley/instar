@@ -568,6 +568,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Confirmed Telegram notification preference replication, reached through the notification gate; it cannot change Codex composer admission, inbound delivery observation, or recovery acknowledgment certified by Stage-B."
     },
     {
+      "file": "src/messaging/fixedHealthAlerts.ts",
+      "reason": "The fixed words of a few outbound health alerts, reached through the excluded DegradationReporter. Plain text and one pure comparison, no I/O and no state; it has no part in the certified Codex Stage-B delivery path."
+    },
+    {
       "file": "src/messaging/NotificationSelectivityGate.ts",
       "reason": "Outbound Telegram notification routing only, reached through excluded TelegramAdapter; it does not admit, observe, or acknowledge inbound Codex composer deliveries covered by the Stage-B canary."
     },

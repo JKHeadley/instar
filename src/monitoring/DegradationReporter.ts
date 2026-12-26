@@ -38,6 +38,7 @@ import { featureEvidence } from './FeatureEvidenceLog.js';
 import { healthChoiceStoreFor } from './healthChoices.js';
 import { ErrorCodeExtractor, type ErrorProvenance } from './ErrorCodeExtractor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { HELD_ALERT_NOT_REPAIRED, HELD_ALERT_REPAIR_FAILED } from '../messaging/fixedHealthAlerts.js';
 
 export interface DegradationEvent {
   /** Which feature degraded */
@@ -143,11 +144,12 @@ type TelegramSender = (topicId: number, text: string) => Promise<unknown>;
  */
 export type SelfHealer = (event: DegradationEvent) => Promise<boolean>;
 /**
- * Safe fallback template used when the tone gate blocks the candidate
- * health-alert message. Plain English, ends with a yes/no the user can
- * answer in one word.
+ * What the person hears when the tone gate refuses the alert itself. A repair is claimed only when one
+ * was tried. It ends in no question: nothing here can take the answer.
  */
-const SAFE_HEALTH_ALERT_TEMPLATE = 'Something on my end stopped working and I haven\'t been able to fix it on my own. Want me to dig in?';
+function heldAlertText(heal: { attempted: boolean }): string {
+  return heal.attempted ? HELD_ALERT_REPAIR_FAILED : HELD_ALERT_NOT_REPAIRED;
+}
 type FeedbackSubmitter = (item: {
   type: 'bug';
   title: string;
@@ -1029,7 +1031,7 @@ export class DegradationReporter {
     // Refusing to gate-within-a-gate breaks the cycle regardless of which framework
     // degrades — the inner alert falls back to the safe template instead of recursing.
     if (!this.toneGate || this._gatingHealthAlert) {
-      return this._gatingHealthAlert ? SAFE_HEALTH_ALERT_TEMPLATE : candidate;
+      return this._gatingHealthAlert ? heldAlertText(healSignal) : candidate;
     }
     this._gatingHealthAlert = true;
     try {
@@ -1046,7 +1048,7 @@ export class DegradationReporter {
         if (result.pass) {
           return candidate;
         }
-        return SAFE_HEALTH_ALERT_TEMPLATE;
+        return heldAlertText(healSignal);
       } catch {
         // Fail-open on unexpected gate errors — at least the user hears
         // SOMETHING about the degradation.

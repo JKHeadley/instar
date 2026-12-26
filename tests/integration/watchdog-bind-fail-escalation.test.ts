@@ -206,7 +206,7 @@ describe('watchdog — bind-fail → handle_bind_fail → escalate_via_peer pipe
     expect(payload.summary).toMatch(/ai-guy/);
     expect(payload.summary).toMatch(/codex-server-smoke/);
     expect(payload.summary).toMatch(/using its port/);
-    expect(payload.description).toBe('Want me to dig in?');
+    expect(payload.description).toMatch(/^I looked 3 times for something I could repair/);
 
     // No B12 jargon in the summary
     const lower = (payload.summary as string).toLowerCase();
@@ -239,7 +239,7 @@ describe('watchdog — bind-fail → handle_bind_fail → escalate_via_peer pipe
     expect(posts.length).toBe(1);
     const payload = JSON.parse(posts[0].body);
     // Generic copy, no port-conflict language
-    expect(payload.summary).toMatch(/offline for about/);
+    expect(payload.summary).toMatch(/server is down\. I do not know since when\./);
     expect(payload.summary).not.toMatch(/using its port/);
     expect(r.stdout).toContain('EXIT=0');
   });
