@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-finished-one-time-job",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:09:02.877Z",
+  "artifactPath": "upgrades/side-effects/group-a-finished-one-time-job.md",
+  "artifactSha256": "15802695156b96693e7db2307852bc359428e58338ef5c06dbe73733965d523b",
+  "coveredFiles": [
+    "dashboard/console/schedule-model.js",
+    "src/server/mobileOpsRoutes.ts",
+    "tests/e2e/mobile-native-ops-screens-alive.test.ts",
+    "tests/unit/console-schedule.test.ts",
+    "tests/unit/mobile-native-ops-screens.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Words on one page of the dashboard and one line for the phone app, no new route and no stored data; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-finished-one-time-job.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-finished-one-time-job.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "77d11419598253ec4e642e736a63d502efb4dfee47be9f8ab552993ed23af39c",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T05:09:03.562Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -12,7 +12,7 @@ A paired phone proves who it is on every request with a key that never leaves th
 
 Three new read-only questions the phone can ask: "show me the schedule", "show me the promises" and "show me the machines". Each one answers with a cut-down summary built for the phone: job names, their schedules in plain words ("Every 5 minutes"), when each last ran and whether it worked, when it runs next, and whether it is late or failing; each promise's text, whether it is still open, when it is due and whether it is waiting on Justin; each machine's name, a plain status line ("unreachable, last heard 20 minutes ago"), how busy it is and which Instar version it runs. The health half reuses the health answer the phone can already read.
 
-Late or failing jobs are listed first. Open promises are listed first, overdue ones at the top. Machines that are not answering are listed first.
+Late or failing jobs are listed first. A job that was planned for one moment only, and ran then with success, says "Finished, runs only once", because it has no next run to wait for. Open promises are listed first, overdue ones at the top. Machines that are not answering are listed first.
 
 ## The safeguards, plainly
 

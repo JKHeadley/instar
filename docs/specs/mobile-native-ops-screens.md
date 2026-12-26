@@ -92,7 +92,7 @@ Three SwiftUI screens in `apps/instar-ios` (agent-home repo, separate commit), r
 
 No detector, gate on agent behaviour, or LLM judgment is added. The display states are symbols the owner reads:
 
-- `late`: symbol = recorded `nextScheduled` more than 10 minutes past, not `pending`. State claimed = the job did not run when expected. Corroboration = `lastRun` / `lastResult` shown beside it (the console uses the same rule and wording "past its next-run time", never "missed"). Unmeasurable: no recorded next run → `next-unknown`, never `ok` or `late`.
+- `late`: symbol = recorded `nextScheduled` more than 10 minutes past, not `pending`. State claimed = the job did not run when expected. Corroboration = `lastRun` / `lastResult` shown beside it (the console uses the same rule and wording "past its next-run time", never "missed"). Unmeasurable: no recorded next run → `next-unknown`, never `ok` or `late`. One exception: a job planned for one moment (a full timestamp with its time zone) that ran with success at or after it, with no repeat waiting, is `ok` with the line "Finished, runs only once".
 - Machine `state`: symbol = the server's liveness block (already corroborated by direct contact age and source, trustworthy-machine-load A2). Without it, `online` is labelled "estimated". Unmeasurable → `unknown` ("No evidence yet").
 - Promise `overdue`: symbol = `hardDeadlineAt` in the past while `pending`. Unmeasurable: no hard deadline → not overdue; `dueAt` is null only when all four candidate times (hard deadline, check-in, next update, soft deadline) are absent or invalid.
 

@@ -118,6 +118,56 @@ describe('late — only for a job that is on and runs on that machine', () => {
   });
 });
 
+describe('a job planned for one moment', () => {
+  const AT = '2026-10-23T16:38:00Z';
+  const afterwards = '2026-10-23T16:38:01.000Z';
+  const once = (st: J = {}, over: J = {}) => entry(withState({ slug: 'one-time', name: 'One time', schedule: AT, ...over }, { lastRun: afterwards, nextScheduled: null, ...st }));
+
+  it('is finished after its successful run, and nothing about it is unknown', () => {
+    const e = once();
+    const st = entryStatus(e, NOW);
+    expect(st).toMatchObject({ kind: 'finished', words: 'finished, runs only once', tone: null });
+    expect(jobRow([e], NOW)).toMatchObject({ kind: 'finished', end: 'finished', needsLook: false, nextAt: null });
+    expect(storySentence(e, st, NOW)).toMatch(/^Runs once on .+ Last run 2 d ago succeeded\. It is finished and does not run again by itself\.$/);
+    expect(storyLines(e, st, NOW).find((l: { label: string }) => l.label === 'Next run')!.text).toBe('none, it runs only once');
+  });
+  it('a finished one stands with the healthy ones, not above them', () => {
+    const daily = entry(withState({ slug: 'daily', name: 'Daily' }, {}));
+    const missing = entry(withState({ slug: 'missing', name: 'Missing' }, { nextScheduled: null }));
+    const rows = sortRows([[once()], [daily], [missing]].map((e) => jobRow(e, NOW)));
+    expect(rows.map((r: { slug: string }) => r.slug)).toEqual(['missing', 'daily', 'one-time']);
+  });
+  it('its moment is said in words; without a time zone the text stays as it is', () => {
+    const day = new Date(AT).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+    const time = new Date(AT).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    expect(scheduleWords('2026-10-23T16:38:00')).toBe('2026-10-23T16:38:00');
+    expect(scheduleWords(AT)).toBe(`Once on ${day} at ${time}`);
+  });
+  it('each machine says its own: finished here, unknown where it never ran', () => {
+    const there = { ...once({ lastRun: undefined, lastResult: undefined }), remote: true, machineId: 'm2', machine: 'Mac Mini' };
+    const row = jobRow([once(), there], NOW);
+    expect(row.statuses.map((x: { status: { kind: string } }) => x.status.kind)).toEqual(['finished', 'next-unknown']);
+    expect(row.end).toBe('next unknown');
+  });
+  it.each<[string, J, J, string]>([
+    ['recurring without a next time', {}, { schedule: '0 */4 * * *' }, 'next-unknown'],
+    ['still in the future', { lastRun: undefined, lastResult: undefined, nextScheduled: minsAhead(60) }, { schedule: minsAhead(60) }, 'ok'],
+    ['started early by hand', { nextScheduled: minsAhead(60) }, { schedule: minsAhead(60) }, 'ok'],
+    ['started early by hand, no next time', { lastRun: '2026-10-23T16:37:59.000Z' }, {}, 'next-unknown'],
+    ['failed', { lastResult: 'failure', consecutiveFailures: 1 }, {}, 'failing'],
+    ['failed without a count', { lastResult: 'failure' }, {}, 'next-unknown'],
+    ['still running', { lastResult: 'pending', lastRun: minsAgo(1) }, {}, 'running'],
+    ['a repeat is waiting', { pendingRetry: { dueAt: NOW + 60000, attempt: 1, reason: 'made up' } }, {}, 'next-unknown'],
+    ['never ran', { lastRun: undefined, lastResult: undefined }, {}, 'next-unknown'],
+    ['switched off', {}, { enabled: false }, 'off'],
+    ['on another machine', {}, { runsOnThisMachine: false }, 'elsewhere'],
+    ['no time zone', {}, { schedule: '2026-10-23T16:38:00' }, 'next-unknown'],
+    ['not a real date', {}, { schedule: '2026-13-23T16:38:00Z' }, 'next-unknown'],
+  ])('stays as it was: %s', (_name, state, over, kind) => {
+    expect(entryStatus(once(state, over), NOW).kind).toBe(kind);
+  });
+});
+
 describe('failing, running and running long', () => {
   it('failing: the failure count, and late is added to it when both hold', () => {
     const st = entryStatus(entry(withState({}, { lastResult: 'failure', consecutiveFailures: 2, nextScheduled: minsAgo(30) })), NOW);

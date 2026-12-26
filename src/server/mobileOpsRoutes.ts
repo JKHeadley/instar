@@ -138,6 +138,13 @@ export interface MobileJob {
 
 interface JobEntry { job: Rec; state: Rec; local: boolean; machine: string | null }
 
+/** The console's rule (dashboard/console/schedule-model.js): planned for one moment with its time zone, a success at or after it, nothing to come. */
+function finishedOnce(job: Rec, s: Rec): boolean {
+  const schedule = String(job.schedule ?? '');
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(schedule)
+    && s.lastResult === 'success' && Date.parse(String(s.lastRun ?? '')) >= Date.parse(schedule) && !s.nextScheduled && !s.pendingRetry;
+}
+
 function entryStatus(e: JobEntry, now: number): { status: MobileJobStatus; line: string; next: number | null } {
   const s = e.state;
   const failures = num(s.consecutiveFailures) ?? 0;
@@ -158,6 +165,7 @@ function entryStatus(e: JobEntry, now: number): { status: MobileJobStatus; line:
   const late = next !== null && now - next > LATE_GRACE_MS;
   const lateWords = late ? `past its next-run time by ${spell(now - (next as number))}` : null;
   if (failures) return { status: 'failing', line: [failWords, lateWords].filter(Boolean).join(' · '), next };
+  if (finishedOnce(e.job, s)) return { status: 'ok', line: 'Finished, runs only once', next: null };
   if (next === null) return { status: 'next-unknown', line: 'Next run unknown', next };
   if (late) return { status: 'late', line: `Late: ${lateWords}, not running`, next };
   return { status: 'ok', line: next > now ? `Next run in ${spell(next - now)}` : 'Due now', next };
