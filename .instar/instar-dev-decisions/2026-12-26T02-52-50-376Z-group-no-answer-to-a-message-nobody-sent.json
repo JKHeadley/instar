@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-26T02:52:50.376Z",
+  "slug": "group-no-answer-to-a-message-nobody-sent",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/shared/telegramRelayPrompt.ts matches relay / delivery path"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 123,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/shared/telegramRelayPrompt.ts",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "08a4043a472c8f66b4e4d0c9da22bf6db3f819fe451303662742e23976948107",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T02-52-29-917Z-group-no-answer-to-a-message-nobody-sent-e8c06e42.json",
+      "hash": "785d929dff9973829623f1e9d3445c75e626e859",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-answer-to-a-message-nobody-sent.md",
+      "hash": "55bfad856b373840ea8e0e5422aeefa31be39b8b",
+      "stagedHash": "55bfad856b373840ea8e0e5422aeefa31be39b8b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 28
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "9131571b4d1bac03afcfc80b0585cb2809fceb61"
+      },
+      {
+        "path": "src/messaging/shared/telegramRelayPrompt.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "e4560178ee56213d948ba2bbe0f5d309bcfcfe33",
+        "stagedBlob": "e1938f5df072ac9be1e41b08864f227ef9741d6f"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 64,
+        "deleted": 29,
+        "baseBlob": "f3e9129f56290253886559c990e61879a13dfe67",
+        "stagedBlob": "8bf5ceebda815fa08d7b37ab5f2ec6557fa7b0e3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 12,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "2d73eb0fd51b919f45ab943ba9207f8a747db672"
+      }
+    ]
+  }
+}

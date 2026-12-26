@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-no-answer-to-a-message-nobody-sent",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T02:52:29.917Z",
+  "artifactPath": "upgrades/side-effects/group-no-answer-to-a-message-nobody-sent.md",
+  "artifactSha256": "8fd11d00f4acd5689adf2351350ca037b05c43d30d9ad4d92552c67af5d3e830",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/shared/telegramRelayPrompt.ts",
+    "src/messaging/slack/SlackAdapter.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-placement-transfer-routes.test.ts",
+    "tests/unit/idle-start-asks-for-no-ack.test.ts",
+    "tests/unit/slack-missed-during-outage.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/no-answer-to-a-message-nobody-sent.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-answer-to-a-message-nobody-sent.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "08a4043a472c8f66b4e4d0c9da22bf6db3f819fe451303662742e23976948107",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T02:52:30.376Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

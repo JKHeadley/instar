@@ -240,6 +240,45 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
     expect(g.body.pinnedTo).toBe(PEER);
   });
 
+  it('ordinary transfer does not claim operator or agent provenance for the new pin', async () => {
+    routeCtx.topicOperatorStore = { getOperator: () => ({ uid: 'operator-1', platform: 'telegram' }) };
+    const t = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 205, to: 'Laptop' }) });
+    expect(t.status).toBe(200);
+    expect(pinStore.get('205')).toMatchObject({ preferredMachine: PEER, pinned: true });
+    expect(pinStore.get('205')).not.toHaveProperty('pinnedBy');
+    const placement = await api('/pool/placement?topic=205');
+    expect(placement.body.pinnedTo).toBe(PEER);
+    expect(placement.body).not.toHaveProperty('pinnedBy');
+  });
+
+  it('forwarded transfer writes an un-attributed pin in the real holder route', async () => {
+    const holderPinStore = new TopicPlacementPinStore({ filePath: path.join(dir, 'holder-topic-pins.json') });
+    const holderCtx = { ...routeCtx, topicPinStore: holderPinStore, resolveRouterUrl: () => null, topicOperatorStore: { getOperator: () => ({ uid: 'operator-2', platform: 'telegram' }) } };
+    const holderApp = express();
+    holderApp.use(express.json());
+    holderApp.use(createRoutes(holderCtx));
+    const holder = await listen(holderApp);
+    routeCtx.resolveRouterUrl = () => holder.url;
+    try {
+      const t = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 206, to: 'Laptop' }) });
+      expect(t.status).toBe(200);
+      expect(holderPinStore.get('206')).toMatchObject({ preferredMachine: PEER, pinned: true });
+      expect(holderPinStore.get('206')).not.toHaveProperty('pinnedBy');
+    } finally {
+      await holder.close();
+      routeCtx.resolveRouterUrl = () => null;
+    }
+  });
+
+  it('emitter failure falls back to the same un-attributed local pin', async () => {
+    routeCtx.topicOperatorStore = { getOperator: () => ({ uid: 'operator-1', platform: 'telegram' }) };
+    routeCtx.replicatedRecordEmitter = { emit: () => { throw new Error('synthetic emitter failure'); } };
+    const t = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 207, to: 'Laptop' }) });
+    expect(t.status).toBe(200);
+    expect(pinStore.get('207')).toMatchObject({ preferredMachine: PEER, pinned: true });
+    expect(pinStore.get('207')).not.toHaveProperty('pinnedBy');
+  });
+
   it('transfers by raw machineId too (not only nickname)', async () => {
     const t = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 201, to: PEER }) });
     expect(t.status).toBe(200);

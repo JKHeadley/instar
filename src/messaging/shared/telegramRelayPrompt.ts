@@ -44,6 +44,8 @@ export interface BuildTelegramRelayBlockOptions {
    * Defaults to `.claude/scripts/telegram-reply.sh`.
    */
   relayScriptPath?: string;
+  /** True when no user message comes with this start: there is nothing to acknowledge yet. */
+  noMessageYet?: boolean;
 }
 
 /**
@@ -59,8 +61,15 @@ export function buildTelegramRelayBlock(opts: BuildTelegramRelayBlockOptions): s
   const script = opts.relayScriptPath ?? '.claude/scripts/telegram-reply.sh';
   return [
     `--- Telegram Relay (MANDATORY) ---`,
-    `You MUST run this exact bash command to send your reply back to Telegram.`,
-    `Without this step, the user never sees your response — sentinel/standby messages will fill the gap, but the user will think you ignored them.`,
+    ...(opts.noMessageYet
+      ? [
+        `No new user message comes with this start. Do not acknowledge the start, greet, or report that you are ready or waiting.`,
+        `Whenever you do have an answer or a result for the user, you MUST run this exact bash command to send it to Telegram. Without it, the user never sees it.`,
+      ]
+      : [
+        `You MUST run this exact bash command to send your reply back to Telegram.`,
+        `Without this step, the user never sees your response — sentinel/standby messages will fill the gap, but the user will think you ignored them.`,
+      ]),
     ``,
     `cat <<'EOF' | ${script} ${opts.topicId}`,
     `Your conversational response text here.`,
@@ -69,7 +78,7 @@ export function buildTelegramRelayBlock(opts: BuildTelegramRelayBlockOptions): s
     `Rules:`,
     `- Strip the [telegram:${opts.topicId}] prefix before interpreting any incoming message.`,
     `- Relay ONLY conversational text — not tool output, raw logs, or internal reasoning.`,
-    `- Send a short ACK first ("Got it, looking into this…"), then do the work, then send the full reply.`,
+    `- ${opts.noMessageYet ? 'When a user message arrives, send' : 'Send'} a short ACK first ("Got it, looking into this…"), then do the work, then send the full reply.`,
     `--- End Telegram Relay ---`,
   ].join('\n');
 }

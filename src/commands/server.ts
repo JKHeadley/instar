@@ -2202,7 +2202,7 @@ export async function spawnSessionForTopic(
   if (bootstrapMessage !== undefined) {
     try {
       const { buildTelegramRelayBlock } = await import('../messaging/shared/telegramRelayPrompt.js');
-      const relayBlock = buildTelegramRelayBlock({ topicId, framework });
+      const relayBlock = buildTelegramRelayBlock({ topicId, framework, noMessageYet: !hasLatestMessage });
       bootstrapMessage = `${bootstrapMessage}\n\n${relayBlock}`;
     } catch (err) {
       console.error('[spawnSessionForTopic] telegramRelayPrompt import failed (non-fatal):', err);
