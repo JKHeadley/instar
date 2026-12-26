@@ -210,7 +210,7 @@ import { FailureAttributionEngine } from '../monitoring/FailureAttributionEngine
 import { CiFailurePoller } from '../monitoring/CiFailurePoller.js';
 import { RevertDetector } from '../monitoring/RevertDetector.js';
 import { LandedFixRecorder } from '../monitoring/LandedFixRecorder.js';
-import { CorrectionLedger } from '../monitoring/CorrectionLedger.js';
+import { CorrectionLedger, resolveFailureInvestigationNotice } from '../monitoring/CorrectionLedger.js';
 import { ClassReviewStore } from '../monitoring/ClassReviewStore.js';
 import { CorrectionClassReview } from '../monitoring/CorrectionClassReview.js';
 import { CompletionClaimVerifier, buildCompletionClaimFrameworkResolver } from '../monitoring/CompletionClaimVerifier.js';
@@ -5915,6 +5915,8 @@ export class AgentServer {
           dbPath: path.join(options.config.stateDir, 'correction-ledger.db'),
         });
         if (options.replicatedRecordEmitter) this.correctionLedger.setFailureReplicationEmitter(failureReplicationEmitter(options.replicatedRecordEmitter));
+        const cases = this.correctionLedger;
+        options.telegram?.registerAttentionConditionResolver?.('failure-investigation', (item) => resolveFailureInvestigationNotice(item, (id) => cases.get(id)));
       }
     } catch (err) {
       console.warn('[instar] correction-learning ledger init failed (non-fatal):', err);

@@ -229,19 +229,15 @@ def scan(s, depth, groups, start=0, closer=False, exact_spans=None):
         flush_word()
         if exact_spans is not None and not opens and not after_pipe and cur['w']:
             raw = s[command_start:i].strip(' \t')
-            targets = cur['w'][2:]
             # One plain SSH invocation only. No other remote options, shell syntax or extra operands.
             remote = re.fullmatch(
                 r'ssh(?:[ \t]+-o[ \t]+(?:ConnectTimeout=[0-9]+|BatchMode=yes))*[ \t]+'
                 r'[A-Za-z0-9_][-A-Za-z0-9_.@]*[ \t]+rm -rf (/Users/[-\w.]+/\.instar/agents/[-\w.]+/[-\w.+@/]+)', raw)
             if remote and raw == s.strip(' \t') and deep_exact(remote[1]) and not re.search(r'//|/agents/[^/]+/+$', remote[1]):
                 exact_spans.append((command_start, i))
-            elif (len(targets) == 1 and re.fullmatch(r'rm -rf \.[A-Za-z0-9_-]+(?:/[-A-Za-z0-9_.+@]+)+', raw)
-                  and not {'.', '..'}.intersection(targets[0].split('/')) and not target_kind(targets[0])):
-                exact_spans.append((command_start, i))
-            elif (targets and raw.split() == cur['w']
-                    and re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_.+@/]+)+', raw)
-                    and all(deep_exact(p) for p in targets)):
+            # Plain written names only. A low priority in front and a muted error output change no target.
+            names = re.fullmatch(r'((?:nice -n [0-9]+ )?rm -rf((?:[ \t]+[-A-Za-z0-9_.+@/]+)+))(?:[ \t]+2>/dev/null)?', raw)
+            if names and names[1].split() == cur['w'] and all(deep_exact(p) or near_exact(p) for p in names[2].split()):
                 exact_spans.append((command_start, i))
         if cur['w']: after_pipe = False
         flush_cmd(False)
@@ -535,7 +531,18 @@ def collect(source, depth, exact_spans=None):
                 for word in words:
                     if re.search(r'[ \t\n;|&]', word): collect(word, depth + 1)
 
+KEPT = {'.git', '.instar', '.claude', '.ssh', '.config'}
+
+def whole_kept(t):
+    # One of the folders that hold everything, as a whole, wherever it lies and in any letter case.
+    # A named folder inside one of them is not meant. A variable may be empty.
+    parts = [p for p in t.split('/') if p]
+    while parts and re.match(r'^[*?.{},!\[\]]*$', parts[-1].replace(UNKNOWN, '')) and parts[-1] != '..': parts.pop()
+    last = posixpath.normpath('/'.join(parts)).rsplit('/', 1)[-1]
+    return last.replace(UNKNOWN, '').lower() in KEPT
+
 def target_kind(target):
+    if whole_kept(target): return 'here'
     # A target that opens with an unknown value says nothing about where it points. Elsewhere an
     # unknown value is read twice: as empty (it may be unset, so "/$X" is the root) and as one
     # ordinary folder name (so "/tmp/$X" is a folder under /tmp).
@@ -557,9 +564,14 @@ def deep_exact(p):
     if low == '/system/volumes/data' or low.startswith('/system/volumes/data/'): return False
     return True
 
+def near_exact(p):
+    # One literal relative path below the current folder, with no . or .. part after a leading ./
+    parts = [x for x in (p[2:] if p.startswith('./') else p).split('/') if x]
+    return p[:1] not in ('/', '-') and bool(parts) and '.' not in parts and '..' not in parts and target_kind(p) is None
+
 def place(t, wide):
     # 'root' = the root (wide: or a top-level folder of it), 'home' = the home folder,
-    # 'here' = the current folder, its parent or its .git. None = a path under one of them.
+    # 'here' = the current folder or its parent. None = a path under one of them.
     home = os.environ.get('HOME', '').rstrip('/')
     if home and (t == home or t.startswith(home + '/')): t = '~' + t[len(home):]
     parts = [p for p in t.split('/') if p]
@@ -581,7 +593,7 @@ def place(t, wide):
         return None
     if not parts: return 'here'
     path = posixpath.normpath('/'.join(parts))
-    if path in ('.', '.git', '.instar', '.claude') or all(p == '..' for p in path.split('/')): return 'here'
+    if path == '.' or all(p == '..' for p in path.split('/')): return 'here'
     return None
 
 def rm_hits(words, kind):
