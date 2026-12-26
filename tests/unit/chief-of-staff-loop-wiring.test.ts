@@ -20,6 +20,10 @@ describe('Chief of Staff loop wiring', () => {
       expect(server, s).toContain(s);
     }
   });
+  it('reads the restart list live and the last message from the conversation log', () => {
+    expect(server).toContain("restartProjects: liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined),");
+    expect(server).toContain('return owner === null || owner === meshSelfId ? telegram?.latestTopicEntries([topic]).get(topic)?.timestamp ?? null : null;');
+  });
   it('wires the project roster daily record to the loop, reading its switch live and the shared local read', () => {
     expect(server).toContain('rosterDaily: { due: () => rosterJournal?.due() ?? false, record: () => rosterJournal?.record() },');
     expect(server).toContain("liveConfig.get<boolean | undefined>('chiefOfStaff.rosterInventoryJournal', undefined) === true");

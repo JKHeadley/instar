@@ -93,18 +93,40 @@ describe('settleState: a verdict the judge could not call', () => {
   });
   it('leaves every other state as it was, and dates the judge\'s own stalled', () => {
     for (const [verdict, state] of [['moving', 'moving'], ['waiting-on-user', 'waiting-on-you'], ['claims-done', 'claims-done'], ['drifting', 'drifting'], ['done-verified', 'done']] as const) {
-      expect(row(proj({ lastVerdict: verdict }))).toMatchObject({ state, stateWords: PROJECT_STATE_WORDS[state], stateSince: null });
+      // The newest check found something new (a `moving` without that is settled below).
+      expect(row(proj({ lastVerdict: verdict, lastEvidenceChangeAt: iso(1 * H) }))).toMatchObject({ state, stateWords: PROJECT_STATE_WORDS[state], stateSince: null });
     }
     expect(row(proj({ lastVerdict: 'unknown', pausedBy: { who: 'owner', at: iso(H), quote: 'hold it', messageRef: 'telegram:1:2' } })).state).toBe('paused');
     expect(row(proj({ lastVerdict: 'unknown', parked: true })).state).toBe('stopped-retrying');
     expect(row(proj({ lastVerdict: 'stalled' }))).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
     expect(settleState(proj({ lastVerdict: 'stalled', lastEvidenceChangeAt: null }), 'stalled', [], ctx).stateWords).toBe('Stalled');
   });
+  it('moving needs evidence: a verdict only carried forward reads Quiet since …, then Stalled since …', () => {
+    const moving = (over: Partial<CosProjectRow>) => row(proj({ lastVerdict: 'moving', ...over }));
+    expect(moving({ lastEvidenceChangeAt: iso(1 * H) }).stateWords).toBe('Moving'); // the newest check itself saw it
+    expect(moving({ lastEvidenceChangeAt: iso(30 * H) })).toMatchObject({ state: 'quiet', stateWords: 'Quiet since yesterday' });
+    expect(moving({ lastEvidenceChangeAt: iso(48 * H) }).state).toBe('stalled');
+    expect(moving({ lastEvidenceChangeAt: iso(30 * H), lastMessageAt: iso(H / 2) }).stateWords).toBe('Moving'); // a message newer than the check: not judged yet
+    // What says something of its own keeps its words, and so does an older loop.
+    const old = iso(30 * H);
+    expect(moving({ lastEvidenceChangeAt: old, lastWaitFacet: 'all-held' }).stateWords).toBe('All steps waiting');
+    expect(moving({ lastEvidenceChangeAt: old, agentWait: { itemId: 'a', until: iso(-72 * H), reason: 'the tests run first' } }).stateWords).toMatch(/^Waiting on us until /);
+    const measured = [{ id: 'j', state: 'measuring', moved: true, condition: 'c', why: 'w', deadline: null, report: null, designatedAt: old, designatedBy: 'agent', reviewedIn: 'r', noticeDelivered: true }] as unknown as CosProjectRow['measured'];
+    expect(moving({ lastEvidenceChangeAt: old, measured, doneDefinition: [{ id: 'j', text: 'Feels right', kind: 'judgment', certify: 'owner-confirms' }], doneItems: {} }).stateWords).toBe('Moving');
+    expect(moving({ lastEvidenceChangeAt: undefined }).stateWords).toBe('Moving');
+  });
+  it('names the day of the last message in its conversation; what the checks saw still decides quiet or stalled', () => {
+    const message = iso(6 * 24 * H);
+    expect(row(proj({ lastEvidenceChangeAt: iso(3 * H), lastProgressAt: iso(3 * H), lastMessageAt: message }))).toMatchObject({ state: 'quiet', stateWords: 'Quiet since Nov 13', stateSince: message });
+    expect(row(proj({ lastEvidenceChangeAt: iso(72 * H), lastMessageAt: message }))).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
+    expect(row(proj({ lastEvidenceChangeAt: iso(72 * H), lastMessageAt: iso(30 * H) }))).toMatchObject({ state: 'quiet', stateWords: 'Quiet since yesterday' });
+    expect(row(proj({ lastVerdict: 'stalled', lastEvidenceChangeAt: iso(3 * H), lastMessageAt: message })).stateWords).toBe('Stalled since Nov 13');
+  });
   it('sorts quiet after moving and before unknown', () => {
     const a = composeProjects([
       proj({ conversationKey: 'telegram:1', title: 'U', lastCheckUnreadable: true }),
       proj({ conversationKey: 'telegram:2', title: 'Q', lastEvidenceChangeAt: iso(H) }),
-      proj({ conversationKey: 'telegram:3', title: 'M', lastVerdict: 'moving' }),
+      proj({ conversationKey: 'telegram:3', title: 'M', lastVerdict: 'moving', lastEvidenceChangeAt: iso(H) }),
       proj({ conversationKey: 'telegram:4', title: 'S' }),
     ], null, ctx);
     expect(a.projects.map((p) => p.state)).toEqual(['stalled', 'moving', 'quiet', 'unknown']);
@@ -113,7 +135,7 @@ describe('settleState: a verdict the judge could not call', () => {
 
 describe('projectsOverview feeds the settled state (real loop, in-memory journal)', () => {
   const CK = 'telegram:138345';
-  function setup() {
+  function setup(lastMessageAt?: ChiefOfStaffLoopDeps['lastMessageAt']) {
     const entries: UnionEntry[] = []; let clock = 1;
     const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
       const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_self' };
@@ -124,7 +146,7 @@ describe('projectsOverview feeds the settled state (real loop, in-memory journal
     };
     const cfg = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS });
     const loop = new ChiefOfStaffLoop({
-      now: () => NOW, machineId: 'm_self', enabled: () => true, holdsLease: () => true, config: () => cfg,
+      ...(lastMessageAt ? { lastMessageAt } : {}), now: () => NOW, machineId: 'm_self', enabled: () => true, holdsLease: () => true, config: () => cfg,
       journal: { emit, loadUnion: () => entries.slice(), awaitDurable: async () => {} }, verifyRenewal: () => true,
       gather: async () => { throw new Error('not used'); }, judge: async () => null,
       protocol: {} as ChiefOfStaffLoopDeps['protocol'], mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3, sign: (c) => `sig:${c.length}`,
@@ -141,6 +163,13 @@ describe('projectsOverview feeds the settled state (real loop, in-memory journal
     expect(o[0]).toMatchObject({ lastEvidenceChangeAt: iso(6 * 24 * H), lastCheckUnreadable: false, lastProgressAt: null, cadenceHours: 24 });
     const p = composeProjects(o, null, ctx).projects[0]!;
     expect(p).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13', stateSince: iso(6 * 24 * H) });
+  });
+  it('the loop hands the last message on; a lookup that knows none or throws changes nothing', () => {
+    for (const [lookup, words] of [[(k: string) => (k === CK ? iso(6 * 24 * H) : null), 'Quiet since Nov 13'], [() => null, 'Quiet since yesterday'], [() => { throw new Error('log'); }, 'Quiet since yesterday']] as const) {
+      const { loop, check } = setup(lookup);
+      check(24 * H, 'b'.repeat(64), 'judged'); check(H, 'b'.repeat(64), 'no new evidence');
+      expect(composeProjects(loop.projectsOverview()!, null, ctx).projects[0]!.stateWords).toBe(words);
+    }
   });
   it('new evidence yesterday reads Quiet since yesterday', () => {
     const { loop, check } = setup();

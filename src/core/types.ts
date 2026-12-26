@@ -3997,6 +3997,8 @@ export interface InstarConfig {
     noteTime?: string;
     maxRestartsWithoutProgress?: number;
     breakerRestartsPerWeek?: number;
+    /** The projects whose work the loop may start again by itself (`telegram:<topic>`). Not set: every tracked project. */
+    restartProjects?: string[];
     immediateMessagesPerDay?: number;
     judgeDailyCents?: number;
     excludedAuthors?: string[];

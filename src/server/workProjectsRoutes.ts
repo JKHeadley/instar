@@ -70,6 +70,8 @@ export interface CosProjectRow {
   checkRequested?: boolean;
   // ── project-state-quiet-stalled (optional: an older loop leaves them out, and the row keeps the old "Not known yet") ──
   lastProgressAt?: string | null; lastEvidenceChangeAt?: string | null; lastCheckUnreadable?: boolean; cadenceHours?: number;
+  /** The newest message in the project's own conversation (absent: not known): the date the words name. */
+  lastMessageAt?: string;
   /** s12 §1 (optional: an older loop leaves it out): the Momentum wait facet the newest check recorded. */
   lastWaitFacet?: string | null;
   /** The agents must finish something before the owner can judge this item (absent: no such entry counts now). */
@@ -201,10 +203,15 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
  * The state a person sees (pure). A verdict the judge could not call ("unknown") is settled from what the checks
  * did read: "Quiet since …" when nothing has happened lately, "Stalled since …" when nothing has happened for
  * stalledAfterMs while the done list is still open, and "unknown" only when the newest check could not read the
- * project's evidence (or none has run yet), with the reason in the words. Display only: no verdict changes.
+ * project's evidence (or none has run yet), with the reason in the words. "Moving" needs evidence too: when the newest
+ * check found nothing new, it is settled the same way. The words name the day of the last message in the project's
+ * conversation where that is known. Display only: no verdict changes.
  */
 export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null } {
-  const since = [r.lastEvidenceChangeAt, r.lastProgressAt].filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
+  const newest = (...xs: Array<string | null | undefined>) => xs.filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
+  const seen = newest(r.lastEvidenceChangeAt, r.lastProgressAt);
+  const since = r.lastMessageAt ?? seen;
+  const happened = newest(seen, r.lastMessageAt);
   if (base === 'moving' && r.agentWait) return { state: base, stateWords: agentWaitWords(r.agentWait, ctx), stateSince: null };
   // s12 §1: a `moving` check that recorded a wait facet is rendered as the facet, never as progress.
   if (base === 'moving' && isWaitFacet(r.lastWaitFacet)) return { state: base, stateWords: WAIT_FACET_WORDS[r.lastWaitFacet], stateSince: null };
@@ -212,7 +219,10 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   const judged = items.filter((i) => i.kind !== 'check');
   if (base === 'moving' && judged.length > 0 && judged.every((i) => measuredMet(i)) && items.every((i) => i.kind !== 'check' || i.state === 'pass')) return { state: base, stateWords: 'Complete by measurement · Open', stateSince: null };
   if (base === 'stalled') return { state: base, stateWords: since ? `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}` : PROJECT_STATE_WORDS.stalled, stateSince: since };
-  if (base !== 'unknown') return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
+  // A `moving` that was only carried forward (the newest check found nothing new) is settled like an unknown one.
+  const measuring = items.some((i) => i.measured?.moved);
+  const carried = base === 'moving' && !measuring && !!r.lastEvidenceChangeAt && !!r.lastCheckAt && !!happened && happened < r.lastCheckAt;
+  if (base !== 'unknown' && !carried) return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
   // An older loop does not send what settles it: keep the old words rather than guess.
   if (r.lastEvidenceChangeAt === undefined) return { state: 'unknown', stateWords: PROJECT_STATE_WORDS.unknown, stateSince: null };
   if (!r.lastCheckAt) return { state: 'unknown', stateWords: 'Not checked yet: the first check runs on the next round', stateSince: null };
@@ -220,10 +230,10 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   // Checks stopped landing (a gather that fails writes no check record): what the old checks read is no longer news.
   const lastCheck = Date.parse(r.lastCheckAt);
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
-  if (!since) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
+  if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
   const open = items.some((i) => i.state !== 'pass' && !i.checkedByYou && !measuredMet(i));
   const when = dayWords(since, ctx.now, ctx.timeZone);
-  if (open && ctx.now - Date.parse(since) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${when}`, stateSince: since };
+  if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${when}`, stateSince: since };
   return { state: 'quiet', stateWords: `Quiet since ${when}`, stateSince: since };
 }
 

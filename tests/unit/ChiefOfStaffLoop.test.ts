@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome, buildNoteSent, deliveredNoteCount } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome, buildNoteSent, deliveredNoteCount, buildLifecycleEvent, buildOwnerPauseEvent } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, applyVerdictFloors, detectProgress, planDue, composeNote, boundProjects, evidenceHash, type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type NoteItem, outcomeStarted, rejectionReason } from '../../src/core/ChiefOfStaffLoop.js';
 
 import { resolveOwnerNeedsWaitIdentity } from '../../src/core/ChiefOfStaffWaitCards.js';
@@ -222,6 +222,9 @@ describe('clampLoopConfig', () => {
   it('applies the floors and the breaker upper bound', () => {
     const c = clampLoopConfig({ tickMinutes: 1, minCadenceHours: 0.1, breakerRestartsPerWeek: 9999, maxRunHours: 0, noteTime: 'bogus' });
     expect(c.tickMinutes).toBe(5); expect(c.minCadenceHours).toBe(1); expect(c.breakerRestartsPerWeek).toBe(Math.floor((7 * 24 * 60) / 5 / 10)); expect(c.maxRunHours).toBe(0.25); expect(c.noteTime).toBe('08:00');
+    // Not set, or not a list: every project, as before. A list keeps only its text entries.
+    expect(c.restartProjects).toBeNull(); expect(clampLoopConfig({ restartProjects: 'all' as never }).restartProjects).toBeNull();
+    expect(clampLoopConfig({ restartProjects: ['telegram:1', 5 as never] }).restartProjects).toEqual(['telegram:1']);
   });
 });
 
@@ -304,6 +307,31 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
   it('drifting ⇒ redirect carrying the goal, the remaining items and the cited evidence ids — never the judge\'s free text (§2.6)', async () => {
     const w = live({ judge: { verdict: 'drifting', citedIds: ['run'], reason: 'working on docs instead' } }); await loop(w).tick();
     expect(w.claims[0].action).toBe('redirect'); expect(w.claims[0].text).toContain('Ship the thing'); expect(w.claims[0].text).toContain('run'); expect(w.claims[0].text).not.toContain('working on docs instead');
+  });
+  it('restartProjects names the projects whose work may start again: the others are judged as before, nothing is started and nobody is asked', async () => {
+    for (const verdict of ['stalled', 'drifting', 'claims-done'] as const) {
+      const judge = { verdict, citedIds: ['run'], reason: 'quiet' };
+      const outside = live({ judge }); const l = loop(outside, { restartProjects: ['telegram:1'] }); await l.tick();
+      outside.now += 25 * H; await l.tick(); // the second check is where a refuted "done" used to go to the owner
+      expect(outside.claims, verdict).toEqual([]); expect(checks(outside)).toEqual([verdict, verdict]); expect(outside.notes.join('\n')).not.toMatch(/Needs you/);
+      const named = live({ judge }); await loop(named, { restartProjects: [CK] }).tick();
+      expect(named.claims, verdict).toHaveLength(1);
+      const unset = live({ judge }); await loop(unset).tick();
+      expect(unset.claims, verdict).toHaveLength(1);
+    }
+  });
+  it('an owner who resumes or reopens a project needs no entry in restartProjects; a pause alone opens nothing', async () => {
+    const judge: JudgeOutput = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
+    const at = new Date(T0 - H).toISOString(); const rec = { who: 'owner:1', at, quote: 'please go on', messageRef: 'telegram:1:2' };
+    const claimsAfter = async (act: (w: World, hlc: HlcTimestamp) => void) => {
+      const w = live({ judge }); act(w, boundProjects(w.j.entries)[0]!.binding.bindingHlc!);
+      await loop(w, { restartProjects: [] }).tick(); return w.claims.length;
+    };
+    const pause = (w: World, h: HlcTimestamp) => w.j.emit('m_a')('lc:1', buildOwnerPauseEvent(CK, 'owner-pause', h, rec, 'a'.repeat(16)));
+    expect(await claimsAfter(() => {})).toBe(0);
+    expect(await claimsAfter(pause)).toBe(0);
+    expect(await claimsAfter((w, h) => { pause(w, h); w.j.emit('m_a')('lc:2', buildOwnerPauseEvent(CK, 'owner-resume', h, rec, 'b'.repeat(16))); })).toBe(1);
+    expect(await claimsAfter((w, h) => { w.j.emit('m_a')('lc:1', buildLifecycleEvent(CK, 'closed', h, 'owner-tap', at)); w.j.emit('m_a')('lc:2', buildLifecycleEvent(CK, 'reopened', h, 'owner-tap', at)); })).toBe(1);
   });
   it('moving ⇒ no claim, check recorded', async () => {
     const w = live({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'pr opened' } }); await loop(w).tick();
@@ -503,6 +531,21 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
     w.judge = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
     await loop(w).tick(); // a brand-new instance: no pendingNote from the tick that parked it
     expect(w.notes).toHaveLength(1); expect(w.notes[0]).toContain('parked'); expect(w.notes[0]).toContain('Unpark');
+  });
+  it('a project outside restartProjects is not offered as parked in the note; the summary keeps the fact', async () => {
+    for (const [restartProjects, asked] of [[['telegram:1'], false], [[CK], true], [null, true]] as const) {
+      const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);
+      for (let s = 1; s <= 3; s++) {
+        w.j.emit('m_a')(`${CK}:1:${s}`, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: new Date(T0 - (4 - s) * H).toISOString(), machine: 'm_a', holderSignature: 's' }));
+        w.j.emit('m_a')(`${CK}:1:${s}:outcome:executing`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'executing', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString() }));
+        w.j.emit('m_a')(`${CK}:1:${s}:outcome:started`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'started', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString(), runId: `r${s}` }));
+      }
+      w.judge = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
+      const l = loop(w, { restartProjects: restartProjects ? [...restartProjects] : null }); await l.tick();
+      expect(w.claims).toEqual([]); expect(/Unpark/.test(w.notes.join('\n'))).toBe(asked);
+      expect(l.projectsSummary()[0]!.parked).toBe(true); // Project Momentum brakes on this one
+      expect(l.projectsOverview()![0]!.parked).toBe(asked);
+    }
   });
   it('the note cadence is read from `note` records: a note another instance sent this cadence suppresses a second one', async () => {
     const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);

@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-26T11:50:55.171Z",
+  "slug": "group-project-moves-only-by-its-own-work",
+  "headCommit": "87fadd05cfb964b94bc3e19516dcb182f7521541",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffEvidence.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/types.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 70,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f90f93a0ffa648c8fcce9a706b6b527e3aeef885bb37c347150f3cc5a708ed7d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five source files, one optional setting that is not written by the update. The loop can only start less than before, never more; verdicts and stored records are unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T11-50-26-624Z-group-project-moves-only-by-its-own-work-9c5298d8.json",
+      "hash": "06dd303fcc2f292e46c3a9b2c10bae30bcb42659",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-moves-only-by-its-own-work.md",
+      "hash": "66d77af357fa1837af902b2bc84a8e6542f8311c",
+      "stagedHash": "66d77af357fa1837af902b2bc84a8e6542f8311c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 138
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 70
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 150
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 66
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 140
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 198
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 183
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1361
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "745c08ebb90b952abc3d7f1635798362e8f8fd98",
+        "stagedBlob": "115e6743eb883d5b53ebd57edbe83c1359b881a2"
+      },
+      {
+        "path": "src/core/ChiefOfStaffEvidence.ts",
+        "added": 18,
+        "deleted": 13,
+        "baseBlob": "80c04a872d9a1c6f8359f77a794856eefa6d0a5c",
+        "stagedBlob": "5d7a332e8dc1647a83c99f2437a6f8c09cd77aaf"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "ce9ec70391b386964d06914bb6abace764620863",
+        "stagedBlob": "d90a08144f82825721dc30c01d1f8a82a145ad7d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0ae1648767a41d946edd69d0870cc515dea229ee",
+        "stagedBlob": "35d9b4be80c59ea07b5c28b5ab5811ae9b361011"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "a1837b8bd56aa3fc153aa4451344e6355ca6b005",
+        "stagedBlob": "c8db2b67dcc1ac5dbfd08b7e42e5961c757cb420"
+      }
+    ]
+  }
+}

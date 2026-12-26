@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildGather, buildJudge, buildJudgePrompt, parseJudgeOutput, type GatherDeps, type JudgeDeps } from '../../src/core/ChiefOfStaffEvidence.js';
-import type { BoundProject, JudgeInput } from '../../src/core/ChiefOfStaffLoop.js';
+import { detectProgress, type BoundProject, type JudgeInput } from '../../src/core/ChiefOfStaffLoop.js';
 
 const project: BoundProject = {
   conversationKey: 'telegram:141014', goal: 'Ship it',
@@ -61,11 +61,36 @@ describe('buildGather', () => {
     expect(d.ghCalls.filter((a) => a[0] === 'pr')).toHaveLength(1);
     expect(d.ghCalls.filter((a) => a[0] === 'api' && a[1].includes('/compare/'))).toHaveLength(1);
   });
+  it('a repo linked without a branch gives no merges and no item: what others merge there is not this project\'s progress', async () => {
+    const d = deps();
+    const b = await buildGather(d)({ ...project, linked: { ...project.linked, branches: [] } }, { lastCheckAt: '2026-11-05T00:00:00Z' } as never);
+    expect(b.mergedPrsSinceLastCheck).toBeNull(); expect(b.mergedPrNumbers).toBeUndefined();
+    expect(b.items.some((i) => i.source === 'prs')).toBe(false);
+    expect(b.items.filter((i) => i.unknown)).toHaveLength(0); // no "could not check" either
+    expect(d.ghCalls.filter((a) => a[0] === 'pr')).toHaveLength(0);
+    expect(detectProgress(b, null, 20, null).progress).toBe(false);
+  });
+  it('asks for the merges of the linked branch, so an own merge is found however many others landed after it', async () => {
+    const others = Array.from({ length: 60 }, (_, n) => ({ number: 100 + n, mergedAt: '2026-11-10T02:00:00Z', head: 'elsewhere' }));
+    const all = [...others, { number: 7, mergedAt: '2026-11-10T01:00:00Z', head: 'feat' }]; // newest first, as GitHub lists them
+    const gh: GatherDeps['gh'] = async (args) => {
+      if (args[0] !== 'pr') return { code: 0, stdout: '[]', stderr: '' };
+      const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null;
+      return { code: 0, stdout: JSON.stringify(all.filter((p) => !head || p.head === head).slice(0, Number(args[args.indexOf('--limit') + 1]))), stderr: '' };
+    };
+    const b = await buildGather(deps({ gh }))(project, { lastCheckAt: '2026-11-05T00:00:00Z' } as never);
+    expect(b.mergedPrNumbers).toEqual([7]); expect(b.mergedPrsSinceLastCheck).toBe(1);
+    expect(detectProgress(b, null, 20, null).progress).toBe(true);
+  });
+  it('a pull request named in the done list still counts without a linked branch, through its done item', async () => {
+    const b = await buildGather(deps({ evaluateDoneItem: async () => 'pass' }))({ ...project, linked: { ...project.linked, branches: [] } }, null);
+    expect(detectProgress(b, null, 20, { pr: 'fail' }).progress).toBe(true);
+  });
   it('an unreadable source is an unknown item, never a zero', async () => {
     const d = deps({ gh: null, topicHistory: () => null, runState: () => { throw new Error('registry down'); } });
     const b = await buildGather(d)(project, null);
     expect(b.mergedPrsSinceLastCheck).toBeNull(); expect(b.netDiffLines).toBeNull();
-    expect(b.items.find((i) => i.id === 'prs:o/r')?.unknown).toBe(true);
+    expect(b.items.find((i) => i.id === 'prs:o/r:feat')?.unknown).toBe(true);
     expect(b.items.find((i) => i.id === 'run')?.unknown).toBe(true);
     expect(b.items.find((i) => i.id === 'owner-last')?.unknown).toBe(true);
   });

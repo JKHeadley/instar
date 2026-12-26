@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-project-moves-only-by-its-own-work",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:50:26.624Z",
+  "artifactPath": "upgrades/side-effects/group-project-moves-only-by-its-own-work.md",
+  "artifactSha256": "960409d49cb86a14235fbefcc3a06cc03a351481ef9079ec6b0aba678598073f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffEvidence.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/types.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/work-door-project-rows-alive.test.ts",
+    "tests/unit/ChiefOfStaffEvidence.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/chief-of-staff-loop-wiring.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Five source files, one optional setting that is not written by the update. The loop can only start less than before, never more; verdicts and stored records are unchanged.",
+  "eli16Path": "upgrades/side-effects/project-moves-only-by-its-own-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-moves-only-by-its-own-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f90f93a0ffa648c8fcce9a706b6b527e3aeef885bb37c347150f3cc5a708ed7d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:50:28.090Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
