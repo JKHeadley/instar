@@ -219,9 +219,9 @@ describe('request bodies match the routes', () => {
     expect(FLOOR_ACTIONS).toEqual(['money-movement', 'prod-deploy', 'credential-access', 'destructive-data', 'external-send', 'grant-authority']);
     expect(GRANT_DURATIONS.map((d) => d.minutes)).toEqual([15, 60, 240, 1440]);
   });
-  it('approve carries only the PIN; decline needs a reason (the server’s rule)', () => {
+  it('decline accepts the PIN alone and includes a reason when supplied', () => {
     expect(approveRequest('9')).toEqual({ pin: '9' });
-    expect(denyRequest('9', ' ')).toMatchObject({ ok: false });
+    expect(denyRequest('9', ' ')).toEqual({ ok: true, body: { pin: '9' } });
     expect(denyRequest('9', 'not now')).toEqual({ ok: true, body: { pin: '9', denyReason: 'not now' } });
   });
   it('the server’s answer in words: wrong PIN, too many tries, no PIN configured, engine off, a 400 reason, success per action', () => {

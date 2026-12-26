@@ -48,7 +48,10 @@ type R = { status: number; stdout: string; stderr: string };
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k];
+  // These two come from tests/vitest-setup.ts and keep git's background maintenance off: it would
+  // work in .git/objects while beforeEach copies the fixture, and the copy fails (ENOENT).
+  const quiet = new Set(['GIT_TEMPLATE_DIR', 'GIT_TEST_MAINT_AUTO_DETACH']);
+  for (const k of Object.keys(env)) if (k.startsWith('GIT_') && !quiet.has(k)) delete env[k];
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_CONFIG_GLOBAL = '/dev/null';
   env.GIT_AUTHOR_NAME = env.GIT_COMMITTER_NAME = 't';
@@ -114,6 +117,10 @@ describe('release-local push + ref refresh (real git)', () => {
 
   afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('the copied repos start no background maintenance', () => {
+    for (const repo of [bare, clone, other]) expect(g(repo, 'config', '--get', 'maintenance.auto')).toBe('false');
   });
 
   it('pushes commit and tag together on the first attempt', () => {

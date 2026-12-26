@@ -393,7 +393,7 @@ Operator authorization requests: an agent proposes a time-boxed floor-action gra
 - `GET /authorization-requests` — list requests (`?status=`), each with its server-written card
 - `GET /authorization-requests/:id` — one request
 - `POST /authorization-requests/:id/approve` — PIN-gated approval; issues the signed grant mandate
-- `POST /authorization-requests/:id/deny` — PIN-gated decline (`denyReason` required)
+- `POST /authorization-requests/:id/deny` — PIN-gated decline (`denyReason` optional)
 - `POST /authorization-requests/:id/withdraw` — the proposing agent withdraws its pending request
 
 ## /autonomous

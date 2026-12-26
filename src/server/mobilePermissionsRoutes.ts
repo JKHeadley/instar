@@ -7,7 +7,7 @@
  *   GET  /mobile/permissions/features               — this machine's feature switches, trimmed
  *   POST /mobile/permissions/challenge              — a single-use challenge bound to one exact action
  *   POST /mobile/permissions/requests/:id/approve   — approve a waiting request held here
- *   POST /mobile/permissions/requests/:id/decline   — decline it, with a reason
+ *   POST /mobile/permissions/requests/:id/decline   — decline it, optionally with a reason
  *   POST /mobile/permissions/features/:id           — set a switch on or off
  *   POST /mobile/secrets/requests                   — ask someone for a password or key (docs/specs/mobile-native-secrets-writes.md)
  *   POST /mobile/secrets/requests/:key/cancel       — cancel a waiting request held here
@@ -328,9 +328,11 @@ export function buildAction(kind: unknown, target: unknown, extra: { closeAs?: u
     return { ok: true, action: { kind, target, proposalHash: extra.proposalHash } };
   }
   if (kind === 'decline-request') {
-    if (typeof extra.reason !== 'string' || extra.reason.trim().length === 0) return { ok: false, error: 'reason-required' };
-    if (extra.reason.length > MAX_REASON_CHARS) return { ok: false, error: 'reason-too-long' };
-    return { ok: true, action: { kind, target, reason: extra.reason } };
+    // Challenge and submission bind the exact same bytes. Only omission defaults to empty.
+    const reason = extra.reason === undefined ? '' : extra.reason;
+    if (typeof reason !== 'string') return { ok: false, error: 'bad-reason' };
+    if (reason.length > MAX_REASON_CHARS) return { ok: false, error: 'reason-too-long' };
+    return { ok: true, action: { kind, target, reason } };
   }
   if (kind === 'set-feature') {
     if (extra.value !== 'enabled' && extra.value !== 'disabled') return { ok: false, error: 'bad-value' };

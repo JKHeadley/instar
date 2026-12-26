@@ -1515,7 +1515,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /authorization-requests?status=pending — list (each row carries the server-rendered headline + createdOnMachine)',
         'GET /authorization-requests/:id — one request with its server-rendered display',
         'POST /authorization-requests/:id/approve — PIN-GATED (operator only): issues the grant via the signed MandateStore path; point operators at the dashboard Mandates tab "Approvals waiting for you" card, never a terminal',
-        'POST /authorization-requests/:id/deny — PIN-GATED (operator only); denyReason required',
+        'POST /authorization-requests/:id/deny — PIN-GATED (operator only); denyReason optional',
         'POST /authorization-requests/:id/withdraw — the proposing agent withdraws its own pending request',
       ],
     }),

@@ -102,12 +102,9 @@ function approvalCard(r, deps) {
 }
 
 function declineSheet(r, cardStatus, deps) {
-  const why = el('textarea', { class: 'reason-input', rows: '2', placeholder: 'Why you are declining (needed)', 'aria-label': 'Why you are declining' });
-  const status = el('p', { class: 'action-status', role: 'status' });
+  const why = el('textarea', { class: 'reason-input', rows: '2', placeholder: 'Why you are declining (optional)', 'aria-label': 'Why you are declining (optional)' });
   const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Decline with PIN' });
   go.addEventListener('click', async () => {
-    const req = denyRequest('', why.value);
-    if (!req.ok) { status.textContent = req.problems.join(' '); why.focus(); return; }
     const pin = await askPin({ title: 'Decline this request', explain: 'Declining needs your PIN too — that is the server’s rule, so an agent can never answer for you. It goes in this one request and is not kept.', adapter: 'body' });
     if (!pin) return;
     const body = denyRequest(pin.pin, why.value).body; pin.pin = '';
@@ -119,7 +116,7 @@ function declineSheet(r, cardStatus, deps) {
     cardStatus.textContent = w.text;
     if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 900);
   });
-  sheet({ title: 'Decline this request?' }, el('p', { class: 'confirm-text', text: r.headline }), why, el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go), status);
+  sheet({ title: 'Decline this request?' }, el('p', { class: 'confirm-text', text: r.headline }), why, el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go));
   setTimeout(() => why.focus(), 50);
 }
 

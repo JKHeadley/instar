@@ -19537,11 +19537,11 @@ export function createRoutes(ctx: RouteContext): Router {
     res.status(r.status).json(r.body);
   });
 
-  // Operator DECLINES — PIN-GATED. denyReason REQUIRED.
+  // Operator DECLINES — PIN-GATED. The explanation is optional.
   router.post('/authorization-requests/:id/deny', (req, res) => {
     if (authReqUnavailable(res)) return;
     if (!checkMandatePin(req, res)) return;
-    const reason = typeof (req.body ?? {}).denyReason === 'string' ? req.body.denyReason : '';
+    const reason = req.body?.denyReason;
     const r = denyAuthorizationRequest(req.params.id, reason, { kind: 'pin' });
     res.status(r.status).json(r.body);
   });

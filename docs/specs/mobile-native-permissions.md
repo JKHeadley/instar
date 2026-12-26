@@ -1,4 +1,5 @@
 ---
+related-work-review-sha256: c3e25304c24321a31073a20076513907b52cc05c56bed22e5f95e149cf62a432
 title: "Native Permission slips and What I'm allowed to do screens, with Face ID-confirmed writes, for the Instar iPhone app"
 slug: "mobile-native-permissions"
 author: "echo"
@@ -29,7 +30,7 @@ Both are writes that the console gates on a fresh operator action (the dashboard
 
 ## 2. What exists (instar main 837349296)
 
-- **Approvals (console).** `dashboard/console/mandates.js` reads `GET /mandate`, `GET /mandate/audit`, `GET /authorization-requests?status=pending`. Each waiting request is a card with the server-rendered `headline` (`renderAuthorizationCard`: "Let <person> <action> for <duration>.") and the agent's reason as a secondary note. Approve and Decline put the **dashboard PIN in that one request's body** (`checkMandatePin`: 503 when no `dashboardPin` is configured, 403 missing/incorrect PIN, 429 after 5 failures per IP in 5 minutes, durable via `PinAttemptStore`). Decline needs a reason (`denyReason`, `AuthorizationRequestStore.deny` refuses an empty one). A request asked on another machine (`heldOnThisMachine: false`) shows "open that machine's console" and no buttons. Approve runs `store.approve(id, { execute })`, which re-checks the allowlist (`PROPOSABLE_FLOOR_ACTIONS`) and the grantee registry, issues a carrier mandate with the grant (`author: 'system'`, `authorizedBy: ar.ownerDisplay`), records a `coordination.audit` row (`grant-floor:<action>`, allow, "approved via authorization-request, authorizedBy …"), and sets `resolvedBy: 'operator'`. Both routes record `featureEvidence('monitoring.authorizationRequests', …)`. The bearer alone can never approve (an agent holds the bearer).
+- **Approvals (console).** `dashboard/console/mandates.js` reads `GET /mandate`, `GET /mandate/audit`, `GET /authorization-requests?status=pending`. Each waiting request is a card with the server-rendered `headline` (`renderAuthorizationCard`: "Let <person> <action> for <duration>.") and the agent's reason as a secondary note. Approve and Decline put the **dashboard PIN in that one request's body** (`checkMandatePin`: 503 when no `dashboardPin` is configured, 403 missing/incorrect PIN, 429 after 5 failures per IP in 5 minutes, durable via `PinAttemptStore`). Decline accepts an optional explanation under [FD-10](OPERATOR-AUTHORIZATION-REQUEST-SPEC.md). A request asked on another machine (`heldOnThisMachine: false`) shows "open that machine's console" and no buttons. Approve runs `store.approve(id, { execute })`, which re-checks the allowlist (`PROPOSABLE_FLOOR_ACTIONS`) and the grantee registry, issues a carrier mandate with the grant (`author: 'system'`, `authorizedBy: ar.ownerDisplay`), records a `coordination.audit` row (`grant-floor:<action>`, allow, "approved via authorization-request, authorizedBy …"), and sets `resolvedBy: 'operator'`. Both routes record `featureEvidence('monitoring.authorizationRequests', …)`. The bearer alone can never approve (an agent holds the bearer).
 - **Slips (console).** Active slips as cards (scope, the two agents, grants, expiry, authorship check), ended slips collapsed, the decision history, revoke/grant/hand-issue (each PIN-in-body). Out of this change's scope: revoke, grant and issue stay console-only.
 - **Feature switches (console).** `dashboard/console/allowed.js` reads `GET /features` and posts `POST /features/:id/transition { to: 'enabled'|'disabled', trigger: 'explicit-ask', context }`. When the page holds a dashboard **operator session** (minted by the PIN unlock, `DashboardOperatorSessionStore`, 15-minute TTL, reusable, cleared when the PIN changes) it sends `X-Instar-Operator-Session`; the route then calls `featureRegistry.operatorSet(id, userId, to, { context })` (the operator's switch: consent recorded as `explicit-written` for consent tiers, discovery event `trigger: 'operator-switch'`), then `applyFeatureSetting` sends the feature's own enable/disable action to this server over loopback, serialized per feature. Without the session the agent path runs (state machine + consent checks). Non-switchable features answer `409 FEATURE_NOT_SWITCHABLE`. The PIN unlock that mints the session is refused when direct desktop access is on and the request did not arrive over local TLS (`dashboardUnlockRefused`, exposed to routes as `ctx.pinEntryRefusedHere`).
 - **Owner presence proof (PR #2702, `src/server/mobileConsoleTicket.ts`).** A second Secure Enclave P-256 key on the phone (`PresenceKey.swift`, access control `.privateKeyUsage + .userPresence`, so every signature needs Face ID, Touch ID or the passcode unless the app hands in a still-authenticated `LAContext`). Enrolled once per device with proof of possession (`POST /mobile/device/presence-key`; replacing it needs re-pairing). A challenge is a 32-byte single-use secret bound to the device and the Host, 60 s TTL, at most 4 live per device and 64 in total, only its SHA-256 kept (`BoundSecretStore`). Signatures are strict low-S DER ECDSA-P256-SHA256 (`verifyPresenceSignature`). `activeOwnerPhone(svc, id)` checks registry status `active`, the device-key ledger, and the resolved person's role `owner`. Audit rows go to `state/mobile-console-tickets.jsonl` (metadata only).
@@ -66,7 +67,7 @@ Four device-only POST routes in the same module:
 |---|---|---|
 | `POST /mobile/permissions/challenge` | `{ action, target, value?, reason?, proposalHash?, disclosureHash? }` (the same fields the action post will carry; the challenge is bound to the line they build) | issues a single-use challenge bound to this device, this Host and the exact action line |
 | `POST /mobile/permissions/requests/:id/approve` | `{ proposalHash, challenge, presenceSig }` | approves the waiting request `:id`, only if its proposal still hashes to `proposalHash` |
-| `POST /mobile/permissions/requests/:id/decline` | `{ challenge, presenceSig, reason }` | declines it with the reason |
+| `POST /mobile/permissions/requests/:id/decline` | `{ challenge, presenceSig, reason? }` | declines it with an optional explanation |
 | `POST /mobile/permissions/features/:id` | `{ to, disclosureHash, challenge, presenceSig }` | sets the switch `:id` to `to` (`enabled` or `disabled`) |
 
 **The action line** names exactly one action and its target:
@@ -75,7 +76,9 @@ Four device-only POST routes in the same module:
 - `decline-request <id> <sha256hex(reason)>`
 - `set-feature <id> <enabled|disabled> <disclosureHash | none>`
 
-`<id>` matches `^[a-z0-9._:-]{1,128}$` (anything else is `400 bad-target`). `proposalHash` is 64 lowercase hex characters (`400 bad-proposal-hash`). The reason hash is SHA-256 over the reason's exact UTF-8 bytes as sent, with no trimming or normalisation (Swift and JavaScript trim different whitespace sets, so neither side trims before hashing); the reason must be at most 500 characters and not blank after trimming (`400 reason-required` / `400 reason-too-long`), and the store trims it when it records it.
+`<id>` matches `^[a-z0-9._:-]{1,128}$` (anything else is `400 bad-target`). `proposalHash` is 64 lowercase hex characters (`400 bad-proposal-hash`). The reason hash is SHA-256 over the reason's exact UTF-8 bytes as sent, with no trimming or normalisation (Swift and JavaScript trim different whitespace sets, so neither side trims before hashing). Both the challenge and the decline treat an omitted `reason` as the empty string. A supplied nonstring, including null, returns `400 bad-reason`. The raw limit is 500 UTF-16 code units including whitespace (`400 reason-too-long`). Spaces and empty text produce distinct action lines. Only after verification does the store trim the reason and omit it if blank.
+
+An older client that supplies a reason continues to work. An older server may reject an empty reason at either step. Show the decline as incomplete if refused. Never invent a reason or retry with different text. Confirm success only on HTTP 200 with `denied: true`, a matching `request.id` and `request.status` equal to `denied`.
 
 **Binding a switch-on to the consent shown.** Turning on a consent-tier feature carries the `disclosureHash` the phone was sent and showed; every other switch carries `none`. The app sends that hash (or omits it, meaning `none`) in both the challenge and the action post, so both build the same line. The action route recomputes the expected value from the registry definition (`consentDisclosure`) and answers `409 disclosure-changed` on a mismatch, before anything changes (the app then re-reads the list and shows the new disclosure), so the consent record `operatorSet` stores is always for the disclosure the owner saw. Ids match `^[a-z0-9._:-]{1,128}$` (request ids `authreq-…` and feature ids are lower-case; the allowlist pattern is the same).
 
@@ -141,7 +144,7 @@ New SwiftUI files in `apps/instar-ios` (its own git repository): `PermissionsDat
 
 - **Permission slips**: "Waiting for you" (each card: headline, the agent's reason in smaller text, asked and expires times; Approve and Decline when `here` and `actions.state == available`; else a plain note), "Active slips" (title, summary, expiry, a "signature doesn't check out" line when `invalid`), and the ended count. Revoke, grants and writing a slip by hand are named as console-only in one line.
 - **What I'm allowed to do**: each feature with its state words and a switch; a read-only feature shows its reason and no switch; a `notice` shows the server's sentence.
-- **Confirm, then Face ID.** Approve, Decline and every switch first show a confirmation dialog naming the exact action ("Approve: Let Sam deploy to production for 1 hour."; "Turn on <name>?"). Decline asks for the reason first. On confirm the app asks for a challenge, then signs with the presence key using a **new** `LAContext` (never the app lock's recent context), whose `localizedReason` names the action, so iOS shows its own Face ID / passcode prompt for every action. It then posts the action. If the key is not enrolled yet (`presenceKey: false` or `409 presence-key-missing`), the app enrols it once (the console-ticket enrolment call and the same `presenceEnrolled.<deviceId>` flag), then continues. A `401 challenge-invalid` gets one fresh challenge (a slow prompt can outlive 60 s).
+- **Confirm, then Face ID.** Approve, Decline and every switch first show a confirmation dialog naming the exact action ("Approve: Let Sam deploy to production for 1 hour."; "Turn on <name>?"). Decline allows an optional reason before confirmation. On confirm the app asks for a challenge, then signs with the presence key using a **new** `LAContext` (never the app lock's recent context), whose `localizedReason` names the action, so iOS shows its own Face ID / passcode prompt for every action. It then posts the action. If the key is not enrolled yet (`presenceKey: false` or `409 presence-key-missing`), the app enrols it once (the console-ticket enrolment call and the same `presenceEnrolled.<deviceId>` flag), then continues. A `401 challenge-invalid` gets one fresh challenge (a slow prompt can outlive 60 s).
 - **Lost answers.** A write whose answer never arrives (timeout, dropped connection, or a switch that cut the phone's own route) is shown as "The agent may have made this change; the answer didn't arrive." The app never repeats the write on its own; it re-reads the list when it can reach the agent, and when it cannot it says to check from another connection or the console. A repeat by the owner needs a new challenge and a new Face ID check, and the server's own idempotency covers it (approving an approved request answers `alreadyApproved`; declining a declined one is a no-op; setting a switch to its current value records it again).
 - **Read-only fallbacks.** `actions.state == console-only`, a token (non-device) agent in the app, or a phone without a passcode: lists only, with "To change this, open the console." and the specific reason (no PIN set; this connection can't be used for changes; turned off on this agent; this phone needs pairing again). An MSP phone gets neither list (`403 owner-phone-required`): "Only the owner's phone can see this."
 - **Confirmation text** comes only from rows held here (`here: true`): Approve and Decline both use the row's headline; only Approve needs `proposalHash` (a row without it, whose person is unnamed or unregistered, can still be declined); a switch's confirmation shows its `offWarning` when turning it off, and, when turning on a feature with `consent`, the description (the feature's name when it has none), each "Your data" item with where it goes, how to undo, and, when there is at least one data item, the console's sentence "Turning this on records that you agreed to what is listed under Your data." A disclosure that changed is found when the action is posted, after its challenge is used, so the owner looks again and confirms with a second Face ID prompt.
@@ -198,7 +201,7 @@ The writes ride `mobilePairing.permissionActions.enabled`, resolved through `res
 6. Feature switches use the operator path (`operatorSet`), the same path the PIN-unlocked console uses; the agent consent path is never reachable from the phone.
 7. The bearer may read the two lists (it already reads the raw routes) but can never write through these routes.
 8. The writes are dev-gated (live on the development agent, dark on the fleet), with a live switch either way.
-9. Decline reason: required, 1–500 characters, its hash bound into the signature.
+9. The decline reason is optional. Its hash, even for empty text, is bound into the signature.
 10. Row caps: 100 approvals and 100 active slips with `total` (including rows peers counted but did not return) and `truncated` (the latest-expiring rows are the ones cut, and the app says "Showing N of M; the rest are in the console."); features uncapped.
 11. Approvals, slips and feature switches are proxied-on-read across online peers (read-only rows naming their machine); only this machine's rows carry actions.
 12. Switching off `cloudflare-tunnel` (which can cut the phone's own route) and the safety checks `external-operation-gate`, `input-guard` and `response-review` stays allowed (the console allows it), with a fixed `offWarning` sentence shown in the confirmation. The rule for the list: a switch whose turning off can cut the phone's own route, or removes a safety check on what the agent does. Other consequences are in each feature's own "how to undo" note.
@@ -243,3 +246,84 @@ The writes ride `mobilePairing.permissionActions.enabled`, resolved through `res
 ## 8. Rollback
 
 Set `mobilePairing.permissionActions.enabled: false` to stop the writes at once without a release, or revert the commit. A revert removes the routes; the app then shows the lists as "update the agent". Approvals, declines and switch changes already made stay made, exactly as if done in the console: an approval is ended by revoking its slip, a switch by switching it back, and a decline stays recorded (the agent asks again with a new request under the existing re-proposal rules).
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T15:30:53.371Z",
+  "paths": [
+    "src/core/AuthorizationRequestStore.ts",
+    "src/server/mobilePermissionsRoutes.ts",
+    "dashboard/console/mandates.js"
+  ],
+  "keywords": [
+    "denyReason",
+    "decline-request"
+  ],
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:S1412-order",
+      "evidence": "Reviewed the joint server and app order.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "S1412",
+          "decision": "extend",
+          "reason": "Ship server support before clients allow an empty explanation."
+        }
+      ],
+      "limit": "Scoped to this decision."
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "locator": "repo:docs/specs",
+      "evidence": "Searched both field and action names.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "docs/specs/OPERATOR-AUTHORIZATION-REQUEST-SPEC.md",
+          "decision": "extend",
+          "reason": "Keep the phone proof and the stored decision consistent."
+        },
+        {
+          "ref": "docs/specs/mobile-native-permissions.md",
+          "decision": "extend",
+          "reason": "Keep the phone proof and the stored decision consistent."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "locator": "evidence:S1412-lines",
+      "evidence": "Checked locally available draft diffs for the denial paths.",
+      "matchCount": 0,
+      "matches": [],
+      "limit": "Does not cover unpublished or remote-only work."
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "locator": "repo:244c56cbc2",
+      "evidence": "Reviewed seven days of history on the listed paths.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5274",
+          "decision": "reuse",
+          "reason": "Close only the sheet that submitted the decision."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:S1412-answers",
+      "evidence": "Searched the local registry for the field and action names.",
+      "matchCount": 0,
+      "matches": [],
+      "limit": "Names may differ between projects."
+    }
+  }
+}
+```

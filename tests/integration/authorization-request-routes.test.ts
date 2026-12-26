@@ -78,6 +78,23 @@ describe('Operator Authorization Request routes', () => {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/authorization-request-routes.test.ts' });
   });
 
+  it('rejects malformed denial reasons and accepts whitespace without storing it', async () => {
+    await start();
+    const res = await propose(server.url, { createdByAgent: 'echo', proposal: { floorAction: 'prod-deploy', grantedToSlackUserId: MIA, durationMs: 3_600_000 } });
+    expect(res.status).toBe(201);
+    const { id } = await res.json() as { id: string };
+    const deny = (denyReason: unknown) => fetch(`${server.url}/authorization-requests/${id}/deny`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: PIN, denyReason }),
+    });
+    for (const bad of [null, false, 1, {}]) expect((await deny(bad)).status).toBe(400);
+    const denied = await deny('   ');
+    expect(denied.status).toBe(200);
+    const body = await denied.json() as { request: { status: string; denyReason?: string } };
+    expect(body.request.status).toBe('denied');
+    expect(body.request).not.toHaveProperty('denyReason');
+    expect(mandateStore.list()).toHaveLength(0);
+  });
+
   it('503s when the feature is disabled', async () => {
     await start(false);
     const res = await propose(server.url, { proposal: { floorAction: 'prod-deploy', grantedToSlackUserId: MIA, durationMs: 3_600_000 } });

@@ -372,11 +372,9 @@ export function grantRequest(m, form, pin, now = Date.now()) {
 }
 
 export function approveRequest(pin) { return { pin }; }
-/** POST /authorization-requests/:id/deny: denyReason is required by the server. */
-export function denyRequest(pin, reason) {
-  const r = String(reason || '').trim();
-  if (!r) return { ok: false, problems: ['A short reason is needed to decline.'] };
-  return { ok: true, body: { pin, denyReason: r } };
+export function denyRequest(pin, reason = '') {
+  const denyReason = reason.trim();
+  return { ok: true, body: denyReason ? { pin, denyReason } : { pin } };
 }
 
 /** The server's answer in words, per status. `kind` names the action for the success line. */
