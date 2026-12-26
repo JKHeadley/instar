@@ -144,7 +144,14 @@ describe('machine maintenance acts only through the restart actuator', () => {
     // stopped, and only when wedgeRestart.gentleResume is 'on'.
     const gentleResume = "resumeStopped: (pid) => { try { process.kill(pid, 'SIGCONT'); return true; } catch { return false; } },";
     expect(block.split(gentleResume)).toHaveLength(2);
-    const rest = block.replace(canaryEnd, '').replace(gentleResume, '');
+    // The third, pinned the same way: browser care asks a finished browser to quit (SIGTERM, never
+    // SIGKILL). The sweep passes only the pid it has just matched, by profile folder and start time,
+    // to an entry of this agent's own browser ledger (S856).
+    const browserQuit = "askToQuit: (pid) => { try { process.kill(pid, 'SIGTERM'); return true; } catch { return false; } },";
+    expect(block.split(browserQuit)).toHaveLength(2);
+    // Only a development agent may close; on every other agent the sweep only notes.
+    expect(block).toContain("normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.ownerParts)");
+    const rest = block.replace(canaryEnd, '').replace(gentleResume, '').replace(browserQuit, '');
     expect(rest).not.toMatch(/process\.kill|\.kill\(/);
     expect(rest).not.toMatch(/\.(kill\w*|stop\w*|cancel\w*|enqueue|pause|refresh\w*|restart\w*|sendInput|injectMessage|shutdown)\(/);
     expect(rest).not.toMatch(/setAdmissionGate|canRunJob/);

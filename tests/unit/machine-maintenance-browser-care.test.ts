@@ -1,8 +1,7 @@
 /**
- * Browser care, watch-only (docs/specs/machine-self-maintenance.md, Part B): ownership, the three
- * close grounds on both sides, the keep checks, ledger reconciliation and the audit. Every reading
- * is a stub in a temp home: no real browser, process table or tmux is touched, and nothing can be
- * closed because the sweep has no close path.
+ * Browser care (docs/specs/machine-self-maintenance.md, Part B): ownership, the three close grounds
+ * on both sides, the keep checks, the one ask to quit, ledger reconciliation and the audit. Every
+ * reading and the ask itself are stubs in a temp home: no real browser, process table or tmux is touched.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -51,8 +50,11 @@ describe('parseChromeProcesses', () => {
 });
 
 describe('normalizeBrowserCare', () => {
-  it('is always dry-run in this build and clamps nonsense', () => {
-    expect(normalizeBrowserCare({ dryRun: false, maxPerAgent: -1, keepProfiles: ['a', 3] })).toMatchObject({ dryRun: true, maxPerAgent: 4, keepProfiles: ['a'] });
+  it('only notes unless the agent may close, and there too with dryRun:true; clamps nonsense', () => {
+    expect(normalizeBrowserCare({ dryRun: false }).dryRun).toBe(true);
+    expect(normalizeBrowserCare({}, true).dryRun).toBe(false);
+    expect(normalizeBrowserCare({ dryRun: true }, true).dryRun).toBe(true);
+    expect(normalizeBrowserCare({ maxPerAgent: -1, keepProfiles: ['a', 3] })).toMatchObject({ dryRun: true, maxPerAgent: 4, keepProfiles: ['a'] });
     expect(normalizeBrowserCare(undefined)).toMatchObject({ enabled: true, dryRun: true, idleMinutes: 30, ttlMinutes: 120 });
     expect(normalizeBrowserCare({ enabled: false }).enabled).toBe(false);
   });
@@ -61,6 +63,8 @@ describe('normalizeBrowserCare', () => {
 describe('closeGround — each ground on both sides', () => {
   it('completion signal', () => {
     expect(closeGround(entry({ completedAt: iso(NOW) }), NOW, 30, true)).toMatchObject({ verdict: 'would-close', ground: 'completed' });
+    // Used again after it was called finished: the signal is spent.
+    expect(closeGround(entry({ completedAt: iso(NOW - 6 * MIN) }), NOW, 30, true)).toMatchObject({ verdict: 'keep', reason: 'in-use' });
   });
   it('declared lifetime: kept while running even with the owner gone, eligible once over', () => {
     expect(closeGround(entry({ ttlDeclared: true, lastUsedAt: iso(NOW - 90 * MIN) }), NOW, 30, false)).toMatchObject({ verdict: 'keep', reason: 'declared-lifetime-running' });
@@ -92,12 +96,13 @@ describe('BrowserCareSweep', () => {
   let download: boolean | null;
   let tabs: TabCheck[] | 'unreadable';
   let tabChecks: number;
+  let quit: number[];
 
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-care-'));
     profiles = path.join(home, '.instar', 'state', 'playwright-profiles');
     operatorChrome = path.join(home, 'Library', 'Application Support', 'Google', 'Chrome');
-    procs = []; tmux = ['echo-topic-1']; idleMs = 60 * MIN; repair = false; download = false; tabs = ['no']; tabChecks = 0;
+    procs = []; tmux = ['echo-topic-1']; idleMs = 60 * MIN; repair = false; download = false; tabs = ['no']; tabChecks = 0; quit = [];
   });
   afterEach(() => SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/machine-maintenance-browser-care.test.ts' }));
 
@@ -106,10 +111,11 @@ describe('BrowserCareSweep', () => {
       agentName: 'echo', agentHome: home, operatorChromeDir: operatorChrome,
       ledgerDir: path.join(home, '.instar', 'state', 'browser-instances'),
       logPath: path.join(home, 'logs', 'browser-care.jsonl'),
-      settings: () => normalizeBrowserCare({}),
+      settings: () => normalizeBrowserCare({}, true),
       listChrome: async () => procs, tmuxSessions: async () => tmux, inputIdleMs: async () => idleMs,
       signInRepairOpen: () => repair, downloadActive: async () => download,
       checkTabs: async () => { tabChecks++; return tabs; },
+      askToQuit: (pid) => { quit.push(pid); return true; },
       now: () => now, ...over,
     });
   }
@@ -139,7 +145,7 @@ describe('BrowserCareSweep', () => {
     const s = sweep();
     await s.sweep();
     const st = s.status();
-    expect(st).toMatchObject({ dryRun: true, canClose: false, owned: 1, adopted: 1, hostTotal: 2 });
+    expect(st).toMatchObject({ dryRun: false, canClose: true, owned: 1, adopted: 1, hostTotal: 2 });
     expect(st.instances[0]).toMatchObject({ profile: '.instar/state/playwright-profiles/a', purpose: 'adopted', verdict: 'keep', reason: 'in-use' });
     expect(ledger(s)).toHaveLength(1);
     expect(audit().map((r) => r.event)).toEqual(['adopted', 'keep']);
@@ -159,17 +165,54 @@ describe('BrowserCareSweep', () => {
     expect(byDir.has(c)).toBe(false);
   });
 
-  it('would close a browser whose session is gone and which passes every check, and closes nothing', async () => {
+  it('with dryRun:true a browser that passes every check is only noted', async () => {
     const a = path.join(profiles, 'a');
     writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1', lastUsedAt: iso(NOW - 45 * MIN) }));
     procs = [{ pid: 1, startTime: 's1', userDataDir: a }];
     tmux = ['something-else'];
-    const s = sweep();
+    const s = sweep({ settings: () => normalizeBrowserCare({ dryRun: true }, true) });
     await s.sweep();
+    expect(quit).toEqual([]);
     expect(s.status()).toMatchObject({ wouldClose: 1, canClose: false });
     expect(s.status().instances[0]).toMatchObject({ verdict: 'would-close', ground: 'owner-absent' });
     expect(audit().find((r) => r.event === 'would-close')).toMatchObject({ dryRun: true, ground: 'owner-absent', profile: '.instar/state/playwright-profiles/a' });
     expect(ledger(s)).toHaveLength(1);
+  });
+
+  it('asks a finished browser to quit once, and never again if it stays open', async () => {
+    const a = path.join(profiles, 'a');
+    writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1', completedAt: iso(NOW - MIN) }));
+    procs = [{ pid: 1, startTime: 's1', userDataDir: a }, { pid: 2, startTime: 's2', userDataDir: operatorChrome }];
+    const s = sweep();
+    await s.sweep();
+    expect(quit).toEqual([1]);
+    expect(s.status().instances[0]).toMatchObject({ verdict: 'asked-to-quit', ground: 'completed' });
+    expect(audit().at(-1)).toMatchObject({ event: 'asked-to-quit', dryRun: false, ground: 'completed' });
+    await s.sweep();
+    expect(quit).toEqual([1]);
+    expect(s.status().instances[0]).toMatchObject({ verdict: 'keep', reason: 'asked-did-not-quit' });
+  });
+
+  it('never asks a browser nobody recorded opening; it only notes it', async () => {
+    const a = path.join(profiles, 'a');
+    writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1', purpose: 'adopted', sessionName: null, leaseUntil: iso(NOW - MIN) }));
+    procs = [{ pid: 1, startTime: 's1', userDataDir: a }];
+    const s = sweep();
+    await s.sweep();
+    expect(quit).toEqual([]);
+    expect(s.status().instances[0]).toMatchObject({ verdict: 'would-close', ground: 'adopted-lease-expired' });
+  });
+
+  it.each([
+    ['another process took the profile', (a: string) => { procs = [{ pid: 7, startTime: 's7', userDataDir: a }]; }],
+    ['somebody used it', (a: string) => { writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1', completedAt: iso(NOW - MIN), lastUsedAt: iso(NOW) })); }],
+  ])('does not ask when %s while the tabs were being read', async (_what, meanwhile) => {
+    const a = path.join(profiles, 'a');
+    writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1', completedAt: iso(NOW - MIN) }));
+    procs = [{ pid: 1, startTime: 's1', userDataDir: a }];
+    const s = sweep({ checkTabs: async () => { meanwhile(a); return ['no']; } });
+    await s.sweep();
+    expect(quit).toEqual([]);
   });
 
   it.each([
@@ -190,6 +233,7 @@ describe('BrowserCareSweep', () => {
     const s = sweep();
     await s.sweep();
     expect(s.status().instances[0]).toMatchObject({ verdict: 'keep', ground: 'completed', reason });
+    expect(quit).toEqual([]);
   });
 
   it('never checks tabs of a browser still in use, and never picks an allowlisted profile', async () => {
@@ -197,9 +241,10 @@ describe('BrowserCareSweep', () => {
     writeEntry(entry({ userDataDir: a, pid: 1, processStartTime: 's1' }));
     writeEntry(entry({ userDataDir: k, pid: 2, processStartTime: 's2', completedAt: iso(NOW) }));
     procs = [{ pid: 1, startTime: 's1', userDataDir: a }, { pid: 2, startTime: 's2', userDataDir: k }];
-    const s = sweep({ settings: () => normalizeBrowserCare({ keepProfiles: ['keepme'] }) });
+    const s = sweep({ settings: () => normalizeBrowserCare({ keepProfiles: ['keepme'] }, true) });
     await s.sweep();
     expect(tabChecks).toBe(0);
+    expect(quit).toEqual([]);
     expect(s.status().instances.map((i) => i.reason).sort()).toEqual(['allowlisted', 'in-use']);
   });
 

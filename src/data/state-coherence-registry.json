@@ -1367,7 +1367,7 @@
     },
     {
       "category": "audit-browser-care",
-      "description": "Browser care audit (docs/specs/machine-self-maintenance.md, Part B): what the watch-only sweep and chrome-close.sh would close or keep, and why. Profile paths relative to the agent home, never page content. Machine-local observability; never authority, never replicated.",
+      "description": "Browser care audit (docs/specs/machine-self-maintenance.md, Part B): what the sweep asked to quit or would close, what it and chrome-close.sh keep, and why. Profile paths relative to the agent home, never page content. Machine-local observability; never authority, never replicated.",
       "scope": "machine-local",
       "freshness": "n/a",
       "conflictShape": "append-only",

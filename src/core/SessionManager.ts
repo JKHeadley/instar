@@ -588,6 +588,10 @@ const MAX_ERROR_NUDGES_PER_SESSION = 50;
  *  Same 32 MiB ceiling as ProcessFootprintMonitor's process-table read. */
 const PS_TABLE_MAX_BUFFER = 32 * 1024 * 1024;
 
+/** What every whole-table `ps` reads. A probe that needs no processor time gets the same rows without it,
+ *  so a pass over the sessions blocks for one `ps`, not one per question. */
+const PS_TABLE_COLUMNS = 'pid,ppid,time,command';
+
 /**
  * Pure gate for the post-API-error nudge (the 2026-05-29 re-arm fix). A session is
  * nudged only when it has NOT already been nudged in the CURRENT idle episode
@@ -8506,7 +8510,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       )).trim();
       if (!panePid || !/^\d+$/.test(panePid)) return 0;
 
-      const psOutput = this.psTableSync('pid,ppid,time,command');
+      const psOutput = this.psTableSync(PS_TABLE_COLUMNS);
       const procs = new Map<string, { ppid: string; time: string; command: string }>();
       for (const line of psOutput.split('\n').slice(1)) {
         const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
@@ -8643,15 +8647,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return this.psSnapshotShared.promise;
     }
     this.psSnapshotForkCount += 1;
-    const promise = execFileAsync('ps', ['-eo', 'pid,ppid,command'], {
+    const promise = execFileAsync('ps', ['-eo', PS_TABLE_COLUMNS], {
       timeout: 5000,
       killSignal: 'SIGKILL' as const,
       maxBuffer: PS_TABLE_MAX_BUFFER,
     })
       .then(({ stdout }) => {
         // The sync probes ask for the same table; without this each starts its own `ps` and blocks for it.
-        this.psTableSyncCache.set('pid,ppid,command', { atMs: now, out: stdout });
-        return stdout;
+        return this.rememberPsTable(now, stdout);
       })
       .catch(() => null);
     this.psSnapshotShared = { atMs: now, promise };
@@ -8659,7 +8662,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** Sync twin of the shared snapshot, for the synchronous per-session probes:
-   *  one `ps` per column list per TTL instead of one per session per probe (a
+   *  one `ps` per TTL instead of one per session per probe (a
    *  40-session reaper pass read the whole process table 80 times on the main
    *  thread). A failed `ps` throws and is NOT remembered, so each probe keeps
    *  its own failure answer and the next call retries. */
@@ -8669,12 +8672,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const now = Date.now();
     const hit = this.psTableSyncCache.get(columns);
     if (!fresh && hit && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
+    const readColumns = columns === 'pid,ppid,command' ? PS_TABLE_COLUMNS : columns;
     const out = withSyncOp(() => execFileSync(
-      'ps', ['-eo', columns],
+      'ps', ['-eo', readColumns],
       { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER },
     ));
-    this.psTableSyncCache.set(columns, { atMs: now, out });
-    return out;
+    if (readColumns !== PS_TABLE_COLUMNS) {
+      this.psTableSyncCache.set(columns, { atMs: now, out });
+      return out;
+    }
+    const withoutTime = this.rememberPsTable(now, out);
+    return columns === PS_TABLE_COLUMNS ? out : withoutTime;
+  }
+
+  /** One read answers both questions: the rows with the processor time, and the same rows without it (returned). */
+  private rememberPsTable(atMs: number, table: string): string {
+    const withoutTime = table.replace(/^(\s*\d+\s+\d+)\s+(?:\d+-)?\d+:\d\d(?::\d\d)?(?:\.\d+)?(?=\s)/gm, '$1');
+    this.psTableSyncCache.set(PS_TABLE_COLUMNS, { atMs, out: table });
+    this.psTableSyncCache.set('pid,ppid,command', { atMs, out: withoutTime });
+    return withoutTime;
   }
 
   /**

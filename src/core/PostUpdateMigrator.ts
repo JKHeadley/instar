@@ -2202,16 +2202,15 @@ Long-running machines collect stuck state, and a planned restart with work pause
 
 /**
  * Browser care and honest lock reading (machine-self-maintenance spec, Parts A and B), one
- * definition for fresh agents and updated ones. Describes the watch-only build only: nothing is
- * closed. Sniff key: `/machine-maintenance/lock-state`.
+ * definition for fresh agents and updated ones. Sniff key: `/machine-maintenance/lock-state`.
  */
 export function MACHINE_BROWSER_CARE_CLAUDEMD_SECTION(port: number | string): string {
   return `
-### Browsers I opened, and is that Mac really locked? (watch-only)
+### Browsers I opened, and is that Mac really locked?
 
 - **Is the screen really locked?** Read it, never guess from one flag: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/machine-maintenance/lock-state\` → \`{ lockState, row, reason, inputs }\`. \`lockState\` is \`unlocked\`, \`locked\` (only when the session flag, the lock shield on screen and an immediate password requirement all agree), \`screensaver-or-display-sleep\` (a keypress wakes it, no password), \`unknown\` or \`not-applicable\` (Linux). **\`unknown\` means unknown: never tell the operator a machine is locked unless it says \`locked\`**; quote the \`reason\`.
-- **Browsers I opened:** \`chrome-launch.sh\` records each normal Chrome in a ledger (\`--purpose <words>\` says what for; \`--ttl-minutes <n>\` declares how long its contents matter). When the task ends, run \`.instar/scripts/browser/chrome-close.sh <profile>\` (\`--when-free\` if you cannot close it yourself). **In this release it closes nothing:** it records that you are finished, runs the unsaved-input and download checks, and says what a close would do. \`chrome-renew.sh <profile>\` keeps a long-running browser marked in use.
-- A sweep every 15 minutes records which of my browsers it WOULD close (finished, declared lifetime over, or its session gone) and why it keeps the rest (unsaved input, a download, the operator at the machine, a sign-in repair). It never touches the operator's own Chrome. Profiles listed in \`machineMaintenance.browserCare.keepProfiles\` are never picked. Status: \`GET /machine-maintenance\` → \`browserCare\`; audit: \`logs/browser-care.jsonl\`.
+- **Browsers I opened:** \`chrome-launch.sh\` records each normal Chrome in a ledger (\`--purpose <words>\` says what for; \`--ttl-minutes <n>\` declares how long its contents matter). When the task ends, run \`.instar/scripts/browser/chrome-close.sh <profile>\` (\`--when-free\` if you cannot close it yourself). It records that you are finished and runs the unsaved-input and download checks; the sweep below does the rest. \`chrome-renew.sh <profile>\` keeps a long-running browser marked in use.
+- A sweep every 15 minutes notes which of my browsers are finished (reported finished, declared lifetime over, or its session gone) and why it keeps the rest (unsaved input, a download, the operator at the machine, a sign-in repair). Where the status says \`canClose: true\` (a development agent) it also asks a finished one to quit, once and never by force; a browser nobody recorded opening is only noted. \`machineMaintenance.browserCare.dryRun: true\` makes it only note. It never touches the operator's own Chrome. Profiles listed in \`machineMaintenance.browserCare.keepProfiles\` are never picked. Status: \`GET /machine-maintenance\` → \`browserCare\`; audit: \`logs/browser-care.jsonl\`.
 - **When to use** (PROACTIVE): the operator says a machine is "littered with browsers" or asks "which browsers did you leave open?" → read \`browserCare.instances\`; "is the Mac locked?" → read \`lock-state\` first.
 `;
 }
@@ -2231,6 +2230,13 @@ export const MACHINE_WEDGE_CURRENT_F1_TEXT = 'F1 the GUI path (a no-op launch; o
  */
 export const MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES: ReadonlyArray<readonly [string, string]> = [
   ['every night, on a development agent, a paper drain records', 'every night, on every agent, a paper drain records'],
+  // Browser care now closes (S856).
+  ['Browsers I opened, and is that Mac really locked? (watch-only)',
+    'Browsers I opened, and is that Mac really locked?'],
+  ['**In this release it closes nothing:** it records that you are finished, runs the unsaved-input and download checks, and says what a close would do.',
+    'It records that you are finished and runs the unsaved-input and download checks; the sweep below does the rest.'],
+  ['A sweep every 15 minutes records which of my browsers it WOULD close (finished, declared lifetime over, or its session gone) and why it keeps the rest (unsaved input, a download, the operator at the machine, a sign-in repair).',
+    'A sweep every 15 minutes notes which of my browsers are finished (reported finished, declared lifetime over, or its session gone) and why it keeps the rest (unsaved input, a download, the operator at the machine, a sign-in repair). Where the status says \`canClose: true\` (a development agent) it also asks a finished one to quit, once and never by force; a browser nobody recorded opening is only noted. `machineMaintenance.browserCare.dryRun: true` makes it only note.'],
   ['503 means it is dark on this agent; that says nothing about the machine.', '503 means it is switched off on this agent (`machineMaintenance.enabled: false`); that says nothing about the machine.'],
 ];
 
