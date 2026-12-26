@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-after-a-compaction-the-agent-sees-each-lasting-wish-at-once",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:03:31.626Z",
+  "artifactPath": "upgrades/side-effects/group-after-a-compaction-the-agent-sees-each-lasting-wish-at-once.md",
+  "artifactSha256": "39fad6f9ce13d49c1f40840fce9e557525e7844f2dcd3be9f3d540858eb04138",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TopicIntentCapture.ts",
+    "src/core/TopicIntentExtractor.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "src/templates/hooks/settings-template.json",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/context-layer-user-corpus.test.ts",
+    "tests/unit/recovery-output-fit.test.ts",
+    "tests/unit/referent-stub-contract.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more short text beside an existing one, from marks that exist; the recorder names the words in its existing call. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/after-a-compaction-the-agent-sees-each-lasting-wish-at-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-after-a-compaction-the-agent-sees-each-lasting-wish-at-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c8faa2d376dcac96e9a7b3d05eec460a6898eaacbe6b297434133d8c4bb90511",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:03:32.618Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt, schedule or call is added."
+  }
+}

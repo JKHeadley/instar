@@ -20,7 +20,7 @@ import path from 'node:path';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { LayerStore, rowRefMatches } from '../../src/monitoring/contextLayers/LayerStore.js';
 import {
-  UserCorpus, classifyRow, validateReferentStub, stubContainsQuote, measureUserCorpus, userCorpusView, lastingMarks, stubFor,
+  UserCorpus, classifyRow, validateReferentStub, stubContainsQuote, measureUserCorpus, userCorpusView, lastingMarks, lastingWordsOf, stubFor,
   senderKeyOf, MAX_STUB_CHARS, PASTED_ARTIFACT_CHARS, REFRESH_ROWS,
 } from '../../src/monitoring/contextLayers/userCorpus.js';
 import {
@@ -451,6 +451,29 @@ describe('U — the protected user corpus', () => {
       expect(s.uc.acceptLasting(T, 12, 'Block this one.', null)).toBe(false);
     });
 
+    it('the words chosen for a lasting message are kept only when they stand in it, and are always cut from the message itself', async () => {
+      const s = await setup();
+      const store = new TopicIntentStore(s.sd);
+      const fn = awarenessOnly(store);
+      const extractor = new TopicIntentExtractor(store, async (i) => ({ ...(await fn(i)), lasting: true, lastingWords: ['Never restart the lamp by hand', 'unless it is dark.'] }));
+      const text = 'Hello there.\nNever restart the lamp by hand, unless it is dark. Thanks!';
+      s.row(10, 'Shall I restart it?', { fromUser: false, telegramUserId: undefined });
+      s.row(11, text);
+      await captureTurn({ extractor, store, userCorpus: s.uc }, { messageId: 11, topicId: T, text, fromUser: true });
+      expect(lastingWordsOf(s.store, String(T), 11, text)).toEqual(['Never restart the lamp by hand', 'unless it is dark.']);
+      expect(lastingWordsOf(s.store, String(T), 11, text + ' Edited.')).toBeNull();
+      // Not his words, too many, too long, or no lasting message: the mark stays, no words are kept.
+      const long = 'a'.repeat(301);
+      s.row(12, `${text} ${long}`);
+      await captureTurn({ extractor, store, userCorpus: s.uc }, { messageId: 12, topicId: T, text: `${text} ${long}`, fromUser: true });
+      for (const words of [['Never restart a lamp'], ['Hello', 'there', 'Never', 'dark'], [long], []]) {
+        expect(s.uc.acceptLasting(T, 12, `${text} ${long}`, true, words)).toBe(true);
+        expect(lastingWordsOf(s.store, String(T), 12, `${text} ${long}`)).toBeNull();
+      }
+      expect(s.uc.acceptLasting(T, 12, `${text} ${long}`, false, ['Hello there.'])).toBe(true);
+      expect(lastingWordsOf(s.store, String(T), 12, `${text} ${long}`)).toBeNull();
+    });
+
     it('an operator row skipped by a brake is counted by reason', async () => {
       const s = await setup();
       const store = new TopicIntentStore(s.sd);
@@ -520,7 +543,7 @@ describe('U — the protected user corpus', () => {
     it('the parse ignores a stub nobody asked for', () => {
       const raw = JSON.stringify({ signals: [], awareness: null, referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' } });
       expect(parseExtractorAnalysis(raw)).toEqual({ signals: [] });
-      expect(parseExtractorAnalysis(raw, { referentStub: true })).toEqual({ signals: [], referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' }, lasting: null });
+      expect(parseExtractorAnalysis(raw, { referentStub: true })).toEqual({ signals: [], referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' }, lasting: null, lastingWords: null });
     });
 
     it('the lasting mark is read only as true or false, and only when it was asked for', () => {

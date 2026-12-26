@@ -67,7 +67,7 @@ import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
 import { KEY_MATERIAL_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
 import { OrgPolicyGateHooks } from '../core/OrgPolicyGateHooks.js';
-import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, LASTING_WORDS_SETTINGS_HOOK, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
 import { normalizeSkillFrontmatter } from '../core/skillCanonicalFrontmatter.js';
 import { findCoreRegion, REFERENCE_DIR_REL as CLAUDE_MD_REFERENCE_DIR_REL } from '../scaffold/claudeMdLayout.js';
 import { ProjectMapper } from '../core/ProjectMapper.js';
@@ -5449,6 +5449,7 @@ if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
   fs.writeFileSync(path.join(hooksDir, 'compaction-recovery.sh'), migrator.getHookContent('compaction-recovery'), { mode: 0o755 });
   // The recovery-output fitter the session-start hook pipes the block through (§9.1: hook output over 10,000 chars reaches the model only as a preview).
   fs.writeFileSync(path.join(hooksDir, 'fit-recovery-output.mjs'), PostUpdateMigrator.getFitRecoveryOutput(), { mode: 0o755 });
+  fs.writeFileSync(path.join(hooksDir, 'lasting-words.mjs'), PostUpdateMigrator.getLastingWordsHook(), { mode: 0o755 });
 
 
   // Deferral detector, post-action reflection, external communication guard
@@ -6294,6 +6295,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
       { matcher: 'resume', hooks: [sessionStartHook] },
       { matcher: 'compact', hooks: [sessionStartHook] },
       { matcher: 'clear', hooks: [{ ...CLEAR_SEED_SETTINGS_HOOK }] },
+      { matcher: 'compact', hooks: [{ ...LASTING_WORDS_SETTINGS_HOOK }] },
     ];
   } else {
     // Merge: ensure all matchers are covered
@@ -6305,6 +6307,9 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     }
     if (!sessionStart.some(e => (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('clear-seed.sh')))) {
       sessionStart.push({ matcher: 'clear', hooks: [{ ...CLEAR_SEED_SETTINGS_HOOK }] });
+    }
+    if (!sessionStart.some(e => (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('lasting-words.mjs')))) {
+      sessionStart.push({ matcher: 'compact', hooks: [{ ...LASTING_WORDS_SETTINGS_HOOK }] });
     }
   }
 

@@ -565,7 +565,7 @@ describe('StandingPacketStager', () => {
     const stager = new StandingPacketStager({ stateDir: t.stateDir, store: t.store, rows: t.src, sessionsForTopic: () => ['sess-live'] });
     stager.stageNow(T);
     writeKeepInstructions(t.stateDir, { instarSessionId: 'sess-fold', text: 'fold keep', source: `fold:${T}:f1` });
-    expect(clearStagedStandingPackets(t.stateDir)).toBe(2);
+    expect(clearStagedStandingPackets(t.stateDir)).toBe(3); // the text, the lasting words beside it, the pointer
     expect(readStandingPacketPointer(t.stateDir, T)).toBeNull();
     expect(readKeepInstructionsPointer(t.stateDir, 'sess-live')).toBeNull();
     expect(readKeepInstructionsPointer(t.stateDir, 'sess-fold')).not.toBeNull();

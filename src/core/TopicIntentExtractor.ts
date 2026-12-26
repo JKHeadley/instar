@@ -84,6 +84,12 @@ export type ReferentStubKind = typeof REFERENT_STUB_KINDS[number];
  */
 export const LASTING_RULE = `true when the message says something that should still guide the agent weeks later: how the operator wants things done in general, a standing permission, limit, priority or goal, or an ongoing request ("always", "never", "from now on", "in general", "regularly", or the same meaning without such words). false for everything that is over once it is done or answered: a question, a single order, a yes or no to one item, a status remark, a reaction. When one message holds both, true.`;
 
+/** Which of his words stand for a lasting message where there is no room for all of it. One wording for every place that asks. */
+export const LASTING_WORDS_RULE = `when "lasting" is true, one to three passages copied word for word from the message (the operator's own words, never text they pasted), together at most 300 characters, so that a reader who sees ONLY these passages weeks later acts exactly as the operator meant: what it is about, and every condition, exception and time limit, must be in. null when the message does not say all of that by itself, and when "lasting" is false.`;
+
+/** The model's own check of these words, in the same call. Words it finds wanting are not kept. */
+export const LASTING_WORDS_MISSING_RULE = `after choosing "lastingWords", compare them with the whole message as an agent would who sees ONLY these passages: name in a few words what is missing that would change what this agent does or to whom or what it applies it (a condition, exception, time limit, place, machine, person, step, or what "this", "it" or "them" stands for). null only when nothing of that kind is missing, or when "lastingWords" is null.`;
+
 /** An agent message a stub may name: its TopicMemory message id and its text. */
 export interface ReferentCandidate { messageId: number; text: string }
 
@@ -127,6 +133,8 @@ export interface ExtractorAnalysis {
   referentStub?: ReferentStubProposal | null;
   /** Asked for with the stub: does the operator's message still hold once it is answered? null when the model did not say. */
   lasting?: boolean | null;
+  /** Asked for with it: the passages that carry a lasting message; null when the model gave none or named something they leave out. */
+  lastingWords?: string[] | null;
 }
 
 /** Legacy array results remain accepted for injected tests and rolling upgrades. */
@@ -150,6 +158,8 @@ export interface ExtractorResult {
   referentStub?: ReferentStubProposal | null;
   /** The model's lasting mark, asked for with the stub. */
   lasting?: boolean | null;
+  /** The passages the model chose for a lasting message; checked against the message before they are kept. */
+  lastingWords?: string[] | null;
 }
 
 export class TopicIntentExtractor {
@@ -231,7 +241,7 @@ export class TopicIntentExtractor {
       arcTransitioned,
       awarenessStaleIgnored,
       awarenessAnchorCorrected,
-      ...(wantsReferentStub(input) ? { referentStub: Array.isArray(raw) ? null : (raw.referentStub ?? null), lasting: Array.isArray(raw) ? null : (raw.lasting ?? null) } : {}),
+      ...(wantsReferentStub(input) ? { referentStub: Array.isArray(raw) ? null : (raw.referentStub ?? null), lasting: Array.isArray(raw) ? null : (raw.lasting ?? null), lastingWords: Array.isArray(raw) ? null : (raw.lastingWords ?? null) } : {}),
     };
   }
 
@@ -351,7 +361,9 @@ REFERENT STUB: this new message is the operator's own. In the SAME JSON object, 
 - refersTo: one of the candidate messageIds listed under "Agent messages this one may respond to".
 - If the message responds to none of them, set "referentStub":null.
 
-LASTING: also add a top-level field "lasting": true or false. ${LASTING_RULE}`;
+LASTING: also add a top-level field "lasting": true or false. ${LASTING_RULE}
+LASTING WORDS: also add a top-level field "lastingWords": an array of strings or null: ${LASTING_WORDS_RULE}
+Then add a top-level field "lastingWordsMissing", a string or null: ${LASTING_WORDS_MISSING_RULE}`;
 
   const refsBlock = input.existingRefs.length === 0
     ? '(no existing refs tracked yet)'
@@ -378,7 +390,7 @@ Return the JSON object with signals + all three awareness levels.`;
     .map((c) => `- messageId=${c.messageId} text=${FENCE}\n${truncate(c.text, MAX_REFERENT_CANDIDATE_CHARS)}\n${FENCE_END}`).join('\n');
   return {
     systemPrompt: systemPrompt + stubSystem,
-    userPrompt: `${userPrompt}\n\nAgent messages this one may respond to (oldest first):\n${candidatesBlock}\n\nAlso include "referentStub" (or null) and "lasting" in the same JSON object.`,
+    userPrompt: `${userPrompt}\n\nAgent messages this one may respond to (oldest first):\n${candidatesBlock}\n\nAlso include "referentStub" (or null), "lasting", "lastingWords" (or null) and "lastingWordsMissing" (or null) in the same JSON object.`,
   };
 }
 
@@ -434,7 +446,7 @@ export function parseExtractorAnalysis(raw: string, opts: { referentStub?: boole
         signals,
         ...(awareness ? { awareness } : {}),
         // Only an input that asked for a stub reads one: with the layers off the parse is unchanged.
-        ...(opts.referentStub ? { referentStub: pickReferentStub(parsed.referentStub), lasting: typeof parsed.lasting === 'boolean' ? parsed.lasting : null } : {}),
+        ...(opts.referentStub ? { referentStub: pickReferentStub(parsed.referentStub), lasting: typeof parsed.lasting === 'boolean' ? parsed.lasting : null, lastingWords: Array.isArray(parsed.lastingWords) && (parsed.lastingWordsMissing === null || parsed.lastingWordsMissing === '') ? parsed.lastingWords.filter((w): w is string => typeof w === 'string') : null } : {}),
       };
     } catch {
       // @silent-fallback-ok — malformed v2 model output is converted into the
