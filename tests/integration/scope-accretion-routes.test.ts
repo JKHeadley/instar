@@ -14,7 +14,7 @@
  * authority → parseStopSignals whitelist (forged blocking fields dropped).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { execFileSync } from 'node:child_process';
@@ -88,13 +88,18 @@ interface AppBundle {
   prompts: string[];
 }
 
-function makeApp(opts: { reply?: string; breakerK?: number } = {}): AppBundle {
+function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<string, number> } = {}): AppBundle {
   const telegram = fakeTelegram();
   const { provider, prompts } = capturingProvider(opts.reply);
   const ctx = {
     completionEvaluator: new CompletionEvaluator({ intelligence: provider }),
     telegram,
     topicOperatorStore: null,
+    hookEventReceiver: { receive: () => true },
+    sessionManager: {
+      getSessionById: (id: string) => (opts.sessions && id in opts.sessions ? { id, claudeSessionId: `tool-${id}`, telegramTopicId: opts.sessions[id] } : undefined),
+      setClaudeSessionId: () => {},
+    },
     featureMetricsLedger: null,
     config: {
       authToken: 'test',
@@ -220,6 +225,38 @@ describe('the deterministic pre-judge gate (R25) — Bash-heredoc evasion shape'
     // Terminal: a fresh registration for the topic now succeeds (no 409).
     const again = await register(app);
     expect(again.status).toBe(200);
+  });
+});
+
+describe('files of another conversation (report 542b63b0)', () => {
+  /** A file made with the Write tool; the session's hook reports it, as in a real session. */
+  async function toolWrite(app: express.Express, session: string, name: string) {
+    fs.writeFileSync(path.join(repo, 'docs', 'specs', `${name}.md`), 'made up\n');
+    const res = await request(app).post(`/hooks/events?instar_sid=${session}`)
+      .send({ event: 'PostToolUse', session_id: `tool-${session}`, tool_name: 'Write', cwd: repo, file_path: `docs/specs/${name}.md` });
+    expect(res.status).toBe(200);
+  }
+  const done = (app: express.Express, runId: string) => request(app).post('/autonomous/evaluate-completion').send({
+    condition: 'the feature is verifiably shipped', transcriptTail: 'shipped', topicId: '9984', runId,
+  });
+
+  it('do not hold the run; its own file and one of an unknown session do', async () => {
+    const { app } = makeApp({ sessions: { 'made-up-own': 9984, 'made-up-other': 9985 } });
+    // Any write starts the record, here before the run begins.
+    await toolWrite(app, 'made-up-other', 'earlier');
+    fs.rmSync(path.join(repo, 'docs', 'specs', 'earlier.md'));
+    const before = Date.now();
+    const reg = await register(app, '9984', { startedAt: new Date(before + 1).toISOString() });
+    await vi.waitUntil(() => Date.now() > before);
+    await toolWrite(app, 'made-up-other', 'theirs');
+    await toolWrite(app, 'made-up-own', 'own');
+    await toolWrite(app, 'made-up-stranger', 'stranger');
+    const held = await done(app, reg.body.runId);
+    expect(held.body.met).toBe(false);
+    expect([...held.body.scopeAccretion.unbuilt].sort()).toEqual(['docs/specs/own.md', 'docs/specs/stranger.md']);
+    fs.rmSync(path.join(repo, 'docs', 'specs', 'own.md'));
+    fs.rmSync(path.join(repo, 'docs', 'specs', 'stranger.md'));
+    expect((await done(app, reg.body.runId)).body.met).toBe(true);
   });
 });
 

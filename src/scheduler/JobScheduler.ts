@@ -4740,8 +4740,8 @@ export class JobScheduler {
     if (this.catchUpAlertsInFlight.has(key)) return;
     const summary = `Job ${slug} has a missed or uncertain occurrence after a lease takeover. Review it before choosing a manual run.`;
     const send = this.telegram
-      ? () => this.telegram!.createAttentionItemConfirmed({ id: `promotion-catch-up-${promotionId}-${slug}`,
-          conditionKey: `promotion-catch-up-${promotionId}-${slug}`, title: `Review missed job: ${slug}`,
+      ? () => this.telegram!.createAttentionItemConfirmed({ id: `promotion-catch-up-${slug}`,
+          conditionKey: `promotion-catch-up-${slug}`, title: `Review missed job: ${slug}`,
           summary, description: summary, category: 'job', priority: 'HIGH', sourceContext: 'promotion-catch-up' }).catch(error => {
             // @silent-fallback-ok — the filter kept the row and intentionally withheld only the hub post.
             if (error instanceof Error && error.message === 'attention-hub-filter-held') return { hubHeld: true };
@@ -4781,6 +4781,8 @@ export class JobScheduler {
           this.noticeMissedPromotionJob(job.slug, row.promotionId);
         } else {
           this.state.delete(`promotion-catch-up-alert-${job.slug}`);
+          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${job.slug}` },
+            'Job completed successfully');
           this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${row.promotionId}-${job.slug}` },
             'Job completed successfully');
         }

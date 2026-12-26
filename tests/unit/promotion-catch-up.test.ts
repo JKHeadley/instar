@@ -97,6 +97,43 @@ describe('promotion catch-up policy', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('refreshes one review item for repeated takeovers of the same job', async () => {
+    const jobsFile = createSampleJobsFile(project.stateDir, [job('needs-review')]);
+    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
+      quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
+      mockSM as any, project.state, project.stateDir);
+    scheduler.refreshJobs();
+    const send = vi.fn().mockResolvedValue(undefined);
+    scheduler.setTelegram({ createAttentionItemConfirmed: send } as any);
+
+    (scheduler as any).noticeMissedPromotionJob('needs-review', 'promotion-one');
+    await new Promise(resolve => setImmediate(resolve));
+    (scheduler as any).noticeMissedPromotionJob('needs-review', 'promotion-two');
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0]).toMatchObject({ id: 'promotion-catch-up-needs-review', conditionKey: 'promotion-catch-up-needs-review' });
+    expect(send.mock.calls[1][0]).toMatchObject({ id: 'promotion-catch-up-needs-review', conditionKey: 'promotion-catch-up-needs-review' });
+    expect(project.state.get<{ promotionId: string }>('promotion-catch-up-alert-needs-review')?.promotionId).toBe('promotion-two');
+  });
+
+  it('clears both the stable and legacy review condition after success', async () => {
+    const jobsFile = createSampleJobsFile(project.stateDir, [job('needs-review')]);
+    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
+      quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
+      mockSM as any, project.state, project.stateDir);
+    scheduler.start();
+    const clear = vi.fn();
+    scheduler.setTelegram({ clearAttentionCondition: clear } as any);
+    const now = new Date();
+    (scheduler as any).promotionCatchUpStore.record('promotion-two', 'needs-review', 'ask');
+    project.state.saveJobState({ slug: 'needs-review', consecutiveFailures: 0, lastResult: 'success', lastRun: new Date(now.getTime() + 1000).toISOString() });
+
+    (scheduler as any).retryUnresolvedCatchUpNotices();
+    expect(clear).toHaveBeenCalledWith({ conditionKey: 'promotion-catch-up-needs-review' }, 'Job completed successfully');
+    expect(clear).toHaveBeenCalledWith({ conditionKey: 'promotion-catch-up-promotion-two-needs-review' }, 'Job completed successfully');
+  });
+
   it('retries an undelivered ask and keeps it from auto-running on a later normal boot', async () => {
     const jobs = [job('needs-review')];
     const jobsFile = createSampleJobsFile(project.stateDir, jobs);
