@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-slow-machine-does-not-hold-the-start",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:21:11.335Z",
+  "artifactPath": "upgrades/side-effects/group-a-slow-machine-does-not-hold-the-start.md",
+  "artifactSha256": "97cd89c3fd1b1e5a4e77d214dee809c9ac267af66acf2ef48bb21ef260bb8a56",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MachineIdentityActivationGate.ts",
+    "tests/e2e/machine-identity-activation-boot-order.test.ts",
+    "tests/unit/MachineIdentityActivationGate.test.ts",
+    "tests/unit/machine-self-assertion-production-wiring.test.ts",
+    "tests/unit/peer-presence-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time limit at one line of the start, no new route and no new stored field; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-slow-machine-does-not-hold-the-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-slow-machine-does-not-hold-the-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9c9b48fd3f9d166ed837577f56f67eb74fd674735ab42a1b684c891d4eb42ba2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:21:11.739Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

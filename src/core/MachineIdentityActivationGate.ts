@@ -146,3 +146,26 @@ export async function activateMachineIdentityAfterAuthenticatedPull(input: {
   }
   return verdict;
 }
+
+/** The longest a server start waits for the first answers of the other machines. */
+export const ACTIVATION_START_WAIT_MS = 3_000;
+
+/**
+ * Waits for the first activation, but never longer than `waitMs`: a slow machine must not hold the start of this one.
+ * The activation itself is not stopped; its answer counts whenever it comes. An error within the wait is thrown as
+ * before, a later one goes to `onLateError`. Resolves true if the activation finished in time.
+ */
+export function waitForActivationAtStart(
+  activation: Promise<unknown>,
+  onLateError: (err: unknown) => void,
+  waitMs: number = ACTIVATION_START_WAIT_MS,
+): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    let startWentOn = false;
+    const timer = setTimeout(() => { startWentOn = true; resolve(false); }, waitMs);
+    activation.then(
+      () => { clearTimeout(timer); resolve(true); },
+      (err: unknown) => { clearTimeout(timer); if (startWentOn) onLateError(err); else reject(err); },
+    );
+  });
+}

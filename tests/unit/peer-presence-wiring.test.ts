@@ -37,8 +37,9 @@ describe('server-boot wiring: PeerPresencePuller (HTTP presence transport)', () 
   it('actually STARTS it: an immediate pullOnce() + a recurring unref-ed timer', () => {
     // Identity-mutating modes gate the presence pull through authenticated
     // pool coherence before any recovery runtime can go live. The wrapper
-    // still calls pullOnce() and is awaited once during boot.
-    expect(src).toContain('await reconcileIdentityActivation()');
+    // still calls pullOnce(), and the boot waits for it once, for a short time only.
+    expect(src).toContain('await activationGateMod.waitForActivationAtStart(reconcileIdentityActivation(), activationFailedLater)');
+    expect(src).not.toContain('await reconcileIdentityActivation()');
     const reconcileIdx = src.indexOf('const reconcileIdentityActivation = ()');
     expect(reconcileIdx).toBeGreaterThan(0);
     expect(src.slice(reconcileIdx, reconcileIdx + 900)).toContain('await peerPresencePuller.pullOnce()');

@@ -26,7 +26,7 @@ describe('machine self-assertion production wiring integrity', () => {
 
   it('starts pinned-continuity recovery before the first held activation pull', () => {
     const bootstrap = source.indexOf('identityReannounceClaimant.openContinuityRecovery()');
-    const activation = source.indexOf('await reconcileIdentityActivation();');
+    const activation = source.indexOf('waitForActivationAtStart(reconcileIdentityActivation()');
     expect(bootstrap).toBeGreaterThan(0);
     expect(activation).toBeGreaterThan(bootstrap);
     expect(source).toContain('resolveContinuityBootstrapBearer({');
