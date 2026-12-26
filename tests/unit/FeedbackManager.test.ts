@@ -1,3 +1,8 @@
+vi.mock('../../src/core/canonicalFeedback.js', async (original) => ({
+  ...await original<typeof import('../../src/core/canonicalFeedback.js')>(),
+  CANONICAL_FEEDBACK_URL: 'https://example.com/feedback',
+}));
+
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +20,10 @@ describe('FeedbackManager', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-feedback-test-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
     config = {
       enabled: true,
       webhookUrl: 'https://example.com/feedback',

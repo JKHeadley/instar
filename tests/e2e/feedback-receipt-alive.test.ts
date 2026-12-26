@@ -5,7 +5,11 @@
  * the report number and the running version together, and stores the same two values on disk.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { vi, describe, it, expect, beforeAll, afterAll } from 'vitest';
+vi.mock('../../src/core/canonicalFeedback.js', async (original) => ({
+  ...await original<typeof import('../../src/core/canonicalFeedback.js')>(),
+  CANONICAL_FEEDBACK_URL: 'https://example.com/feedback',
+}));
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,9 +34,10 @@ describe('feedback receipt E2E', () => {
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
-    feedbackFile = path.join(stateDir, 'feedback.json');
-    // Forwarding off: nothing leaves the test.
-    const feedbackConfig = { enabled: false, webhookUrl: '', feedbackFile };
+    feedbackFile = path.join(tmpDir, 'feedback.json');
+    // Keep the queue outside the agent state directory to exercise the owner record binding.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}')));
+    const feedbackConfig = { enabled: true, webhookUrl: 'https://example.com/feedback', feedbackFile };
     ProcessIntegrity.initialize('1.3.1944', null);
     server = new AgentServer({
       config: {
@@ -44,12 +49,13 @@ describe('feedback receipt E2E', () => {
       } as unknown as InstarConfig,
       sessionManager: { listRunningSessions: () => [], getSession: () => null, getRunningSessionPanePids: () => [] } as never,
       state: new StateManager(stateDir),
-      feedback: new FeedbackManager(feedbackConfig),
+      feedback: new FeedbackManager(feedbackConfig, stateDir),
     });
     await server.start();
   });
 
   afterAll(async () => {
+    vi.unstubAllGlobals();
     await server.stop();
     ProcessIntegrity.reset();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/feedback-receipt-alive.test.ts' });
@@ -64,5 +70,16 @@ describe('feedback receipt E2E', () => {
     expect(res.body.message).toMatch(/^Report fb-[0-9a-f-]+, filed on Instar 1\.3\.1944\./);
     const stored = JSON.parse(fs.readFileSync(feedbackFile, 'utf-8')) as Array<{ id: string; instarVersion: string }>;
     expect(stored.find((f) => f.id === res.body.id)?.instarVersion).toBe('1.3.1944');
+  });
+
+  it('uses the agent decision for a relocated queue and ignores caller labels', async () => {
+    const post = (title: string) => request(server.getApp()).post('/feedback')
+      .set({ Authorization: 'Bearer '+AUTH }).send({
+        type: 'bug', title, description: 'A sample observation for the route.', source: { kind: 'agent' },
+      });
+    expect((await post('First local observation')).body.forwarded).toBe(false);
+    fs.writeFileSync(path.join(tmpDir, '.instar', 'state', 'feedback-consent.json'),
+      JSON.stringify({ version: 1, decision: 'yes', decidedAt: new Date().toISOString() }));
+    expect((await post('Second local observation')).body.forwarded).toBe(true);
   });
 });

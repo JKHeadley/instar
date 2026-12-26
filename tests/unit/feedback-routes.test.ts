@@ -1,3 +1,8 @@
+vi.mock('../../src/core/canonicalFeedback.js', async (original) => ({
+  ...await original<typeof import('../../src/core/canonicalFeedback.js')>(),
+  CANONICAL_FEEDBACK_URL: 'https://example.com/feedback',
+}));
+
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -18,13 +23,14 @@ describe('Feedback Routes', () => {
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
 
-  const fakeConfig: InstarConfig = {
+  const fakeConfig: InstarConfig & { feedback: NonNullable<InstarConfig['feedback']> } = {
     projectName: 'test-project',
     projectDir: '/tmp/test',
     stateDir: '/tmp/test/.instar',
     port: 0,
     version: '0.1.9',
     sessions: {
+      projectName: 'test-project',
       tmuxPath: '/usr/bin/tmux',
       claudePath: '/usr/bin/claude',
       projectDir: '/tmp/test',
@@ -68,6 +74,10 @@ describe('Feedback Routes', () => {
 
     // Point feedback file to temp dir
     fakeConfig.feedback.feedbackFile = path.join(project.stateDir, 'feedback.json');
+    fs.mkdirSync(path.join(project.stateDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
 
     feedback = new FeedbackManager(fakeConfig.feedback);
     updateChecker = new UpdateChecker(project.stateDir);

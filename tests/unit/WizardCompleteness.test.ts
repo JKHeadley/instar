@@ -91,8 +91,8 @@ describe('Privacy & Security', () => {
     expect(skillContent).toMatch(/locally|local/i);
   });
 
-  it('privacy disclosure mentions no telemetry', () => {
-    expect(skillContent).toMatch(/telemetry/i);
+  it('privacy disclosure explains summary delivery and permission', () => {
+    expect(skillContent).toContain('short summary to the Instar maintainers only with your permission');
   });
 
   it('mentions UNTRUSTED data handling', () => {

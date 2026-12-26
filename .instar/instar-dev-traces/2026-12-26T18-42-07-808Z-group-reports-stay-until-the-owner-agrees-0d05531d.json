@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-reports-stay-until-the-owner-agrees",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T18:42:07.808Z",
+  "artifactPath": "upgrades/side-effects/group-reports-stay-until-the-owner-agrees.md",
+  "artifactSha256": "72897a7dd792926c9a53ca7fb82b0ad4cbd190420b4e34e81393dcee8e4844f9",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "src/commands/server.ts",
+    "src/commands/setup-wizard/state-machine.ts",
+    "src/core/FeedbackManager.ts",
+    "src/core/feedbackPayload.ts",
+    "tests/e2e/feedback-receipt-alive.test.ts",
+    "tests/unit/FeedbackManager.test.ts",
+    "tests/unit/WizardCompleteness.test.ts",
+    "tests/unit/feedback-auto-retry.test.ts",
+    "tests/unit/feedback-routes.test.ts",
+    "tests/unit/feedback-security.test.ts",
+    "tests/unit/feedback-webhook-validation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sender reads one decision before each attempt, and the text it sends gets shorter. No new page, route, setting or timer. Without a decision, or when it cannot be read, nothing is sent.",
+  "eli16Path": "upgrades/side-effects/reports-stay-until-the-owner-agrees.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reports-stay-until-the-owner-agrees.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01391d69cd0ae82ec15b60ca9d0cc6646cb2c98cc5ce18fc89ded3bdc3683dd7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T18:42:08.458Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the existing retry skips a report that may not be sent"
+  }
+}
