@@ -25,6 +25,8 @@ export interface LiveTailFlush {
   /** Bytes (for the cap); defaults to content length. */
   bytes?: number;
   receivedAtMs?: number;
+  /** The machine that sent it: each sender counts its own flushes. */
+  from?: string;
 }
 
 export interface LiveTailBufferConfig {
@@ -39,6 +41,10 @@ interface TopicState {
   applied: LiveTailFlush[];
   held: Map<number, LiveTailFlush & { heldAtMs: number }>;
   bytes: number;
+  from?: string;
+  /** What this count began with, to tell a restarted sender's flush 1 from a redelivered one. */
+  first?: string;
+  changedAtMs: number;
 }
 
 export interface ApplyResult {
@@ -64,7 +70,7 @@ export class LiveTailBuffer {
   private topic(id: string): TopicState {
     let t = this.topics.get(id);
     if (!t) {
-      t = { lastAppliedSeq: 0, applied: [], held: new Map(), bytes: 0 };
+      t = { lastAppliedSeq: 0, applied: [], held: new Map(), bytes: 0, changedAtMs: 0 };
       this.topics.set(id, t);
     }
     return t;
@@ -78,6 +84,15 @@ export class LiveTailBuffer {
   applyFlush(flush: LiveTailFlush): ApplyResult {
     const t = this.topic(flush.topic);
     const seq = flush.seq;
+
+    // A new count: another machine leads now, or the leader was restarted and begins at 1 again. Without
+    // this its flushes read as repeats of the old count and the copy stands still.
+    if (flush.from !== t.from || (seq === 1 && t.lastAppliedSeq > 0 && flush.content !== t.first)) {
+      t.from = flush.from;
+      t.first = undefined;
+      t.held.clear();
+      t.lastAppliedSeq = seq - 1;
+    }
 
     if (seq <= t.lastAppliedSeq) {
       return { applied: false, reason: 'duplicate' };
@@ -138,6 +153,8 @@ export class LiveTailBuffer {
     t.applied.push({ ...flush });
     t.bytes += bytes;
     t.lastAppliedSeq = flush.seq;
+    if (flush.seq === 1) t.first = flush.content;
+    t.changedAtMs = this.now();
     // Enforce the per-topic byte cap (drop-oldest).
     while (t.bytes > this.cfg.maxBytesPerTopic && t.applied.length > 1) {
       const dropped = t.applied.shift()!;
@@ -150,6 +167,11 @@ export class LiveTailBuffer {
     const t = this.topics.get(topic);
     if (!t) return { lastAppliedSeq: 0, content: '' };
     return { lastAppliedSeq: t.lastAppliedSeq, content: t.applied.map((f) => f.content).join('') };
+  }
+
+  /** Topics whose copy changed within the last `ageMs`. */
+  topicsChangedWithin(ageMs: number): string[] {
+    return [...this.topics].filter(([, t]) => t.changedAtMs > 0 && this.now() - t.changedAtMs <= ageMs).map(([id]) => id);
   }
 
   getLastAppliedSeq(topic: string): number {

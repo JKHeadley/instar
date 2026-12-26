@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-quiet-work-and-open-message",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:32:05.066Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-work-and-open-message.md",
+  "artifactSha256": "1936cbe787c951c7e1427de0ba7adfd844d29bf68fb28650c29e9e808920cc80",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/LiveTailBuffer.ts",
+    "src/core/leaderTail.ts",
+    "src/messaging/MessageProcessingLedger.ts",
+    "src/monitoring/localTopicSessions.ts",
+    "tests/e2e/new-leader-unanswered-message.test.ts",
+    "tests/unit/LiveTailBuffer.test.ts",
+    "tests/unit/leaderTail.test.ts",
+    "tests/unit/session-topic-binding-fallback.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added. A message is taken over at most once on a machine.",
+  "eli16Path": "upgrades/side-effects/quiet-work-and-open-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-work-and-open-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "816d26b6cf32d971ca006309985538daa46dcac50269ace5b15cefd5b5b22a90",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T05:32:05.633Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/leaderTail.test.ts",
+      "howCaught": "a message that is taken over a second time on the same machine, or gets more than its one delivery, makes a test fail"
+    }
+  }
+}

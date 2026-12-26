@@ -30,6 +30,27 @@ describe('LiveTailBuffer — sequence dedup', () => {
     expect(b.getTail(T).content).toBe('ab'); // not 'abb'
   });
 
+  it('follows a leader that was restarted, or another leader, instead of reading it as repeats', () => {
+    const b = new LiveTailBuffer({ outOfOrderTimeoutMs: 60_000, maxBytesPerTopic: 1_000_000 });
+    b.applyFlush({ ...flush(1, 'a'), from: 'A' });
+    b.applyFlush({ ...flush(2, 'b'), from: 'A' });
+    expect(b.applyFlush({ ...flush(1, 'a'), from: 'A' }).reason).toBe('duplicate'); // the same flush again
+    expect(b.applyFlush({ ...flush(1, 'abc'), from: 'A' }).reason).toBe('applied'); // a restarted A sends all it has
+    expect(b.applyFlush({ ...flush(2, 'd'), from: 'A' }).reason).toBe('applied');
+    expect(b.applyFlush({ ...flush(9, 'e'), from: 'B' }).reason).toBe('applied'); // B leads and counts its own
+    expect(b.applyFlush({ ...flush(9, 'e'), from: 'B' }).reason).toBe('duplicate');
+    expect(b.getTail(T).content).toBe('ababcde');
+  });
+
+  it('names the topics whose copy changed lately', () => {
+    let now = 1_000;
+    const b = new LiveTailBuffer({ outOfOrderTimeoutMs: 5_000, maxBytesPerTopic: 1_000_000, now: () => now });
+    b.applyFlush(flush(1, 'a'));
+    expect(b.topicsChangedWithin(500)).toEqual([T]);
+    now += 501;
+    expect(b.topicsChangedWithin(500)).toEqual([]);
+  });
+
   it('holds an out-of-order flush then drains when the gap fills', () => {
     const b = new LiveTailBuffer({ outOfOrderTimeoutMs: 60_000, maxBytesPerTopic: 1_000_000 });
     b.applyFlush(flush(1, 'a'));

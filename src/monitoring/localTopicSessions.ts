@@ -9,6 +9,14 @@ export interface LocalTopicSessions {
   ambiguousTopics: Set<number>;
 }
 
+/** The conversation number an interactive session carries itself; never a job's. Callers ask the registry first. */
+export function resolveTopicFromSessionRecord(
+  record: { telegramTopicId?: number; jobSlug?: string } | undefined,
+): number | null {
+  if (!record || record.jobSlug || !Number.isFinite(record.telegramTopicId)) return null;
+  return record.telegramTopicId as number;
+}
+
 /** Resolve local sessions from the file binding first, repairing only a stale named binding. */
 export function resolveLocalTopicSessions(
   records: readonly LocalTopicSessionRecord[],
@@ -19,8 +27,7 @@ export function resolveLocalTopicSessions(
   const runningNames = new Set(records.map((record) => record.tmuxSession));
   const byTopic = new Map<number, LocalTopicSessionRecord[]>();
   for (const record of records) {
-    const topicIdValue = topicForSession(record.tmuxSession)
-      ?? (!record.jobSlug && Number.isFinite(record.telegramTopicId) ? record.telegramTopicId : null);
+    const topicIdValue = topicForSession(record.tmuxSession) ?? resolveTopicFromSessionRecord(record);
     if (typeof topicIdValue !== 'number' || !Number.isFinite(topicIdValue)) continue;
     const topicId = topicIdValue;
     const matches = byTopic.get(topicId) ?? [];

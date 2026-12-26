@@ -288,7 +288,7 @@ import { AccountSwitcher } from '../monitoring/AccountSwitcher.js';
 import { QuotaNotifier } from '../monitoring/QuotaNotifier.js';
 import { QuotaManager } from '../monitoring/QuotaManager.js';
 import { classifySessionDeath } from '../monitoring/QuotaExhaustionDetector.js';
-import { resolveLocalTopicSessions } from '../monitoring/localTopicSessions.js';
+import { resolveLocalTopicSessions, resolveTopicFromSessionRecord } from '../monitoring/localTopicSessions.js';
 import { createContextCompactionAttempt } from '../monitoring/ContextCompactionControl.js';
 import { SessionWatchdog } from '../monitoring/SessionWatchdog.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
@@ -364,6 +364,7 @@ import { PeerEndpointRecorder } from '../core/PeerEndpointRecorder.js';
 import { HttpLiveTailTransport } from '../core/HttpLiveTailTransport.js';
 import { LiveTailBuffer } from '../core/LiveTailBuffer.js';
 import { LiveTailSource } from '../core/LiveTailSource.js';
+import { formatTailRow, readTailRows, takeOverUnanswered, tailAsHistory, MAX_TAIL_AGE_MS } from '../core/leaderTail.js';
 import { HandoffWireTransport } from '../core/HandoffWireTransport.js';
 import { createHandoffReceiverWiring } from '../core/handoffReceiverWiring.js';
 import { createHandoffSentinelBootWiring } from '../core/handoffSentinelBootWiring.js';
@@ -8268,10 +8269,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Decrypt with THIS machine's X25519 private key, then apply
           // (sequence-deduped). Throws on a bad payload → the route returns 400.
           const ownEncryptionKey = createPrivateKey(idMgr.loadEncryptionKey());
-          liveTailReceiver = (flush) => {
+          liveTailReceiver = (flush, from) => {
             const decrypted = decryptFromSync(flush.enc as any, ownEncryptionKey) as { content?: unknown };
             const content = typeof decrypted.content === 'string' ? decrypted.content : '';
-            return liveTailBufferRef.applyFlush({ topic: flush.topic, seq: flush.seq, content });
+            return liveTailBufferRef.applyFlush({ topic: flush.topic, seq: flush.seq, content, from });
           };
           console.log(pc.dim('  Live-tail receiver active (standby decrypts + sequence-dedups holder stream)'));
 
@@ -13262,7 +13263,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const sender = imessageAdapter.getSenderForSession(tmuxSession);
         if (sender != null) return sender;
       }
-      return null;
+      return resolveTopicFromSessionRecord(state.findSessionByTmux(tmuxSession));
     });
 
     // Initialize SemanticMemory — the knowledge graph that unifies all memory systems.
@@ -27588,9 +27589,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _os = await import('node:os');
     const _resolveTopic = (tmuxSession: string): number | null => {
       const t = telegram?.getTopicForSession(tmuxSession);
-      if (t == null) return null;
-      const n = typeof t === 'number' ? t : Number(t);
-      return Number.isFinite(n) ? n : null;
+      if (t != null) {
+        const n = typeof t === 'number' ? t : Number(t);
+        if (Number.isFinite(n)) return n;
+      }
+      return resolveTopicFromSessionRecord(state.findSessionByTmux(tmuxSession));
     };
     // Shared stateless KEEP-guard deps (UNIFIED-SESSION-LIFECYCLE §P2). Built
     // once here and used to back BOTH the SessionReaper and the ReapAuthority's
@@ -28811,7 +28814,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // standby buffer dedups by seq + caps by bytes — correct, just occasional.)
         getTopicContent: (topic) => {
           const entries = telegram.getTopicHistory(Number(topic), 500);
-          return entries.map((e) => `[${e.timestamp}] ${e.text}`).join('\n') + (entries.length ? '\n' : '');
+          return entries.map(formatTailRow).join('');
         },
         activeTopics: () => telegram.getKnownTopicIds().map((id) => String(id)),
         // Cheap per-topic change signal — lets the source skip serializing
@@ -40736,6 +40739,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           const ownerChanged = new Set<string>();
           if (sessionOwnershipRegistry || _sessionPoolStage() !== 'dark') {
             const placementReader = new CoherenceJournalReader({ stateDir: config.stateDir });
+            const tailOf = (topic: string) => readTailRows(liveTailBuffer?.getTail(topic).content ?? '');
+            takeOverUnanswered({
+              ledger: ledgerForRecovery, rowsOf: tailOf,
+              topics: liveTailBuffer?.topicsChangedWithin(MAX_TAIL_AGE_MS) ?? [],
+              placements: topic => placementReader.query({ topic: Number(topic), kind: 'topic-placement', limit: 100 }),
+              log: (topic, what) => console.log(pc.yellow(`  [stuck-recovery] ${topicRef(topic)}: ${what}`)),
+            });
             const entries = ledgerForRecovery.reclaimStuck(seamlessness.maxProcessingMs);
             const topics = [...new Set(entries.map(e => e.topic).filter((t): t is string => !!t))];
             await Promise.all(topics.map(async topic => {
@@ -40755,6 +40765,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   failed = !Array.isArray(j.messages) || !Array.isArray(j.pool?.queried);
                 }
               } catch { /* missing peer evidence remains unknown */ }
+              history = [...history, ...tailAsHistory(tailOf(topic))]; // the last leader's answers, which nobody can be asked for now
               let priorOwners: string[] = [];
               let placed: Parameters<typeof ownerChangedSince>[0] = [];
               try {
