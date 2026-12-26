@@ -173,6 +173,17 @@ describe('the reminder text is a fixed template over quoted data', () => {
     expect(text).toContain('Nothing here says the work happened');
   });
 
+  it('keeps a quoted question intact without asking for a reply', () => {
+    const text = buildCheckInReminderText({
+      userRequest: 'Tell me when the report is ready?',
+      checkInAt: '2026-07-31T09:00:00.000Z',
+    });
+    const quote = '“Tell me when the report is ready?”';
+    expect(text).toContain(quote);
+    expect(text.replace(quote, '')).not.toMatch(/tell me|[?]/i);
+    expect(text).toMatch(/This is still open on my list[.] No reply is needed[.]$/);
+  });
+
   it('clamps a hostile / enormous promise instead of relaying it whole', () => {
     const text = buildCheckInReminderText({
       userRequest: 'x'.repeat(5000),

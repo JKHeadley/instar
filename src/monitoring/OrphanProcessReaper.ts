@@ -310,7 +310,7 @@ export class OrphanProcessReaper extends EventEmitter {
       const breakdown = Array.from(byFramework.entries())
         .map(([f, n]) => `${n} ${displayNames.get(f) ?? f}`)
         .join(', ');
-      const msg = `Found ${totalExternal} agent-CLI ${processWord} running outside your agent (${breakdown}; using ${totalMemMB}MB of memory). This is usually from VS Code or a terminal session you have open — no action needed if that's the case.\n\nIf you're not actively using these elsewhere, reply "clean processes" to free up the memory.`;
+      const msg = `Found ${totalExternal} agent-CLI ${processWord} running outside your agent (${breakdown}; using ${totalMemMB}MB of memory). This is usually from VS Code or a terminal session you have open. No action needed.`;
 
       try {
         await alertCallback(msg);

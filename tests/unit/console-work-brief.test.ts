@@ -5,8 +5,8 @@
  * conversation as a chat, and tiles with one main button.
  */
 // @ts-nocheck — the console modules are browser-native ESM (.js), no types.
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { composeWaitCard } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
@@ -192,19 +192,21 @@ describe('the page', () => {
     expect(document.querySelector('.wc-decide')).toBeTruthy();
   });
 
-  it('project directions give all three answers equal weight and keep the delay beside Not yet', async () => {
-    const c = confirmation();
+  it('a yes-or-no card has Yes as its main button, Not yet second, and no sentence its buttons already say', async () => {
+    const c = confirmation({ projectKey: 'telegram:7' });
     const { main } = await render(c);
     main.querySelector('.work-open').click();
     const decide = document.querySelector('.wc-decide');
     expect(decide.textContent).not.toContain('Recommended');
-    expect(decide.textContent).toContain(c.recommendation);
+    expect(decide.textContent).not.toContain(c.recommendation);
+    const ask = document.querySelector('.wc-ask a');
+    expect([ask.textContent, ask.getAttribute('href'), ask.title]).toEqual([oneOpen.ask, '#/work/board?project=telegram%3A7', 'View this item in the project checklist']);
     const answers = [...decide.querySelectorAll('.work-actions:not(.wc-quiet-actions) button')];
-    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Not yet', 'Yes', 'Not important']);
-    expect(answers.every(b => b.className === 'btn-quiet btn-inline')).toBe(true);
-    expect(answers[0].querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
-    answers[0].click();
-    expect(document.querySelector('.story').textContent).not.toContain('The agent recommends');
+    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Yes', 'Not yet', 'Not important']);
+    expect(answers.map(b => b.className)).toEqual(['btn-primary btn-inline', 'btn-quiet btn-inline', 'btn-quiet btn-inline']);
+    expect(answers.map(b => b.querySelector('.wc-return')?.textContent)).toEqual(['Clears this question. The project stays open.', 'Asks again in 14 days', undefined]);
+    answers[1].click();
+    expect(document.querySelector('.story').textContent).not.toMatch(/The agent recommends|How to reply/);
     expect(document.querySelector('.story').textContent).toContain('Your answerNot yet');
     expect(tapBody(c, 'answer', { answer: 'Not yet' }).body.answer).toBe('Not yet');
   });
@@ -214,7 +216,7 @@ describe('the page', () => {
       const c = confirmation({ question: { id: 'q1', text: `${text} If not, tap "Not yet": this leaves your list and is asked again in 14 days.`, options: ['Not yet'] } });
       const { main } = await render(c);
       main.querySelector('.work-open').click();
-      [...document.querySelectorAll('.wc-decide button')].find(b => b.textContent === 'Yes').click();
+      [...document.querySelectorAll('.wc-decide button')].find(b => b.firstChild.textContent === 'Yes').click();
       expect(document.querySelector('textarea')).toBeNull();
       expect(document.querySelector('.story').textContent).toContain('Your answerYes');
       expect(tapBody(c, 'close-done', { note: 'Yes' }).body).toMatchObject({ action: 'archive', closeAs: 'done', note: 'Yes' });
@@ -233,29 +235,47 @@ describe('the page', () => {
     ]) {
       const { main } = await render(c);
       main.querySelector('.work-open').click();
-      [...document.querySelectorAll('.wc-decide button')].find(b => b.textContent === 'Done').click();
+      [...document.querySelectorAll('.wc-decide button')].find(b => b.firstChild.textContent === 'Done').click();
       expect(document.querySelector('textarea')).toBeTruthy();
       expect(pinExplain(c, 'close-done')).toMatch(/^Close as done: /);
     }
   });
 
-  it('checks both server messages and shows the Confirm done directions without recommending an answer', async () => {
-    const source = readFileSync(path.resolve(__dirname, '../../src/core/ChiefOfStaffWaitCards.ts'), 'utf8');
-    const second = "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
-    for (const text of [confirmation().recommendation, second]) {
-      expect(source).toContain(`'${text.replaceAll("'", "\\'")}'`);
+  it('shows what the server writes today, and what older servers wrote, without recommending an answer', async () => {
+    const project = { conversationKey: 'telegram:7', title: 'Weekly report', goal: 'A useful report', doneDefinition: [{ id: 'a', kind: 'deterministic', text: 'The report arrives.' }, { id: 'b', kind: 'judgment', text: 'The owner finds the report useful.' }] };
+    const now = composeWaitCard(project, 'confirm', { a: 'pass' }, null, '2026-12-20T00:00:00Z', 'r').recommendation;
+    const older = "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
+    expect(now).not.toMatch(/Confirm done|project's page/);
+    const two = { ...oneOpen, checks: [...oneOpen.checks, { text: 'The owner likes the layout.', status: 'needs-you' }] };
+    for (const text of [now, confirmation().recommendation, older]) {
+      const { main } = await render(confirmation({ recommendation: text, brief: two }));
+      main.querySelector('.work-open').click();
+      const decide = document.querySelector('.wc-decide');
+      expect(decide.textContent).toContain(text);
+      expect(decide.textContent).not.toContain('Recommended');
+      expect(decide.querySelector('.btn-primary')).toBeNull();
+      expect(decide.querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
     }
-    const { main } = await render(confirmation({ recommendation: second }));
+  });
+
+  it('the way to the project conversation stands under the directions, and the button says what it leaves open', async () => {
+    const two = { ...oneOpen, checks: [...oneOpen.checks, { text: 'The owner likes the layout.', status: 'needs-you' }] };
+    for (const [over, label] of [[{}, 'Yes'], [{ brief: two }, 'Done']]) {
+      const { main } = await render(confirmation({ projectKey: 'telegram:7', ...over }));
+      main.querySelector('.work-open').click();
+      const decide = document.querySelector('.wc-decide');
+      const link = decide.querySelector('a');
+      expect([link.textContent, link.getAttribute('href')]).toEqual(['Open the project conversation', '#/work/chats?c=telegram%3A7']);
+      const button = [...decide.querySelectorAll('button')].find((b) => b.firstChild.textContent === label);
+      expect(button.querySelector('.wc-return').textContent).toBe('Clears this question. The project stays open.');
+    }
+    const { main } = await render(card({ status: 'waiting-on-person', projectKey: 'telegram:7', serverOwned: false }));
     main.querySelector('.work-open').click();
-    const decide = document.querySelector('.wc-decide');
-    expect(decide.textContent).toContain(second);
-    expect(decide.textContent).not.toContain('Recommended');
-    expect(decide.querySelector('.btn-primary')).toBeNull();
-    expect(decide.querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
+    expect(document.querySelector('.wc-decide a')).toBeNull();
   });
 
   it('a project with no recommendation still explains the wait and has no filled answer', async () => {
-    const { main } = await render(confirmation({ recommendation: null }));
+    const { main } = await render(confirmation({ recommendation: null, brief: { ...oneOpen, checks: [...oneOpen.checks, { text: 'The owner likes the layout.', status: 'needs-you' }] } }));
     main.querySelector('.work-open').click();
     expect(document.querySelector('.wc-decide .btn-primary')).toBeNull();
     expect(document.querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
