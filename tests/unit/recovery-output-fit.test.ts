@@ -56,6 +56,19 @@ describe('fit-recovery-output', () => {
     expect(fs.existsSync(dest)).toBe(false);
   });
 
+  it('identity lines that stand in the project\'s CLAUDE.md are not said a second time; the others are', () => {
+    const d = tmp();
+    const block = bigBlock().replace('# Agent: Echo', '# Agent: Echo\nI am the one who waters the plants.\nA line of the project file.');
+    const run = () => spawnSync('node', [fitter(d), '9000', path.join(d, 'saved', 's1.txt')], { input: block, encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d } }).stdout;
+    expect(run()).toContain('A line of the project file.');
+    fs.writeFileSync(path.join(d, 'CLAUDE.md'), '# Project\n  A line of the project file.\n');
+    const out = run();
+    expect(out).toContain('I am the one who waters the plants.');
+    expect(out).toContain('--- Your Identity');
+    expect(out).not.toContain('A line of the project file.');
+    expect(fs.readFileSync(path.join(d, 'saved', 's1.txt'), 'utf-8')).toContain('A line of the project file.');
+  });
+
   it('over the limit: saves the whole block 0600, prints ≤ limit with the marker, the newest conversation, Telegram, and a Read instruction', () => {
     const d = tmp();
     const dest = path.join(d, 'state', 'context-layers', '_recovery', 'sid-1.txt');

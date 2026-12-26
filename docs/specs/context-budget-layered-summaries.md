@@ -580,7 +580,14 @@ a line says how much is missing and where the whole view is stored.
 The recorder's same call also marks whether a message of the operator still holds
 once it is answered (`u-lasting`, local). In the short text the framing and the
 newest three messages come first, then lasting ones whatever their age, then
-unmarked ones, and single orders and questions last. The mark only orders. G replicates **per entry** (14), so this floor
+unmarked ones, and single orders and questions last. The mark only orders.
+The same call also chooses the words that carry a lasting message on their own, at
+most 300 characters; the store keeps only where they stand in it, so they are always
+cut from the message itself. The model then names what the words leave out; if that
+would change what an agent does, they are not kept. What the short text has no room for follows as a second
+text of at most 8,000 characters from its own SessionStart hook (`lasting-words.mjs`,
+compaction only): one line each, newest first, those words or the whole message when
+it is short; the rest is counted. G replicates **per entry** (14), so this floor
 is never cut by a record cap. Archived entries stay retrievable with their
 quotes.
 

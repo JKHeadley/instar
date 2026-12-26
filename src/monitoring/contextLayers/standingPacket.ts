@@ -58,7 +58,7 @@ import { contextLayersRoot } from '../clearSeedPointer.js';
 import { keepInstructionsDir, readKeepInstructionsPointer, removeKeepInstructions, writeKeepInstructions, KEEP_INSTRUCTIONS_MAX_CHARS } from '../keepInstructions.js';
 import { rowRefMatches, type LayerStore, type RowRef, type StoredRecord } from './LayerStore.js';
 import { ANCHOR_KEY, RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
-import { lastingMarks, stubFor } from './userCorpus.js';
+import { LASTING_WORDS_MAX_CHARS, entryKeyFor, lastingMarks, lastingWordsOf, stubFor } from './userCorpus.js';
 import { layerFreshness } from './layerProjection.js';
 import { H3_KEY, renderH3 } from './h3Builder.js';
 
@@ -96,6 +96,8 @@ export const DERIVED_FIELD_MAX_CHARS = 600;
 export const CHUNK_POINTERS_MAX = 12;
 /** A staged packet older than this is not delivered by the hook. */
 export const STANDING_PACKET_MAX_AGE_MS = 7 * 86_400_000;
+/** The second text a session sees at once after a compaction: the operator's lasting decisions the short text has no room for. */
+export const LASTING_TEXT_MAX_CHARS = 8_000;
 /** The feature id (the layers' maturation-ladder entry). */
 export const STANDING_PACKET_SOURCE = 'standing-packet';
 
@@ -217,7 +219,7 @@ function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'],
 }
 
 /** Build the packet's parts from the layers. Reads only; never throws on a missing layer (it is disclosed). */
-export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[] };
+export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[]; lastingMessages: number[] };
 export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): BuiltParts {
   const topicId = Number(topicKey);
   const parts: Part[] = [];
@@ -386,7 +388,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   const group = (g: number) => rest.filter((id) => groupOf(id) === g);
   const byAge = (a: string, b: string) => ageOf(a) - ageOf(b);
   const protectedPriority = [...anchorIds, ...group(0).sort(byAge), ...group(1).sort(byAge), ...group(2), ...group(3)];
-  return { parts, notes, missingRows, protectedPriority, lastingIds: group(1) };
+  return { parts, notes, missingRows, protectedPriority, lastingIds: group(1), lastingMessages: allOps.map((u) => u.rows![0].messageId).filter((m) => lasting.get(m) === true && !over.has(m)).reverse() };
 }
 
 const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'proposals', 'omitted'];
@@ -706,6 +708,8 @@ export interface StandingPacketPointer {
   fullPath: string | null;
   protectedRows: number;
   omitted: number;
+  /** sha256 of the staged second text (`<topic>.lasting.md`), or null when there is nothing to add. */
+  lastingSha256?: string | null;
 }
 
 export function standingPacketDir(stateDir: string): string { return path.join(contextLayersRoot(stateDir), '_standing'); }
@@ -738,7 +742,7 @@ function pruneRecovery(dir: string, now: number): void {
 export function unstageStandingPacket(stateDir: string, topicKey: string): void {
   if (!SAFE_TOPIC.test(topicKey)) return;
   const dir = standingPacketDir(stateDir);
-  for (const f of [path.join(dir, `${topicKey}.json`), path.join(dir, `${topicKey}.md`)]) {
+  for (const f of [path.join(dir, `${topicKey}.json`), path.join(dir, `${topicKey}.md`), path.join(dir, `${topicKey}.lasting.md`)]) {
     if (fs.existsSync(f)) SafeFsExecutor.safeRmSync(f, { force: true, operation: 'src/monitoring/contextLayers/standingPacket.ts:unstage' });
   }
 }
@@ -775,8 +779,34 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
   }
 }
 
+/**
+ * The operator's lasting decisions that the short text does not show, newest first, one line each: the words chosen
+ * when the message was recorded, or the whole message when it is short. The rest is counted, never shortened by rule.
+ * Empty when there is nothing to add.
+ */
+export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], maxChars: number = LASTING_TEXT_MAX_CHARS): string {
+  const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
+  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts) ===';
+  const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} before you decide something he may have settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
+  const room = maxChars - head.length - tail(lastingMessages.length).length - 2;
+  const lines: string[] = [];
+  let used = 0, left = 0;
+  for (const m of lastingMessages) {
+    if (shown.has(m)) continue;
+    const row = rows.getRow(Number(p.topicKey), m);
+    const u = store.read(p.topicKey, 'u', entryKeyFor(m));
+    // Only the text that was marked, and no pasted artifact: its words may be somebody else's.
+    const his = row && u?.rows?.[0] && u.data.pastedArtifact !== true && rowRefMatches(u.rows[0], row.text) ? row.text : '';
+    const said = lastingWordsOf(store, p.topicKey, m, his)?.join(' // ') ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
+    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}: ${said}`;
+    if (!said || used + line.length + 1 > room) { left++; continue; }
+    lines.push(line); used += line.length + 1;
+  }
+  return lines.length + left === 0 ? '' : [head, ...lines, tail(left)].join('\n');
+}
+
 /** Write a VERIFIED packet: full file first (when reduced), then the delivered text, then the pointer. */
-export function stageStandingPacket(stateDir: string, p: StandingPacket, now: number = Date.now()): StandingPacketPointer {
+export function stageStandingPacket(stateDir: string, p: StandingPacket, now: number = Date.now(), lastingText = ''): StandingPacketPointer {
   if (!SAFE_TOPIC.test(p.topicKey)) throw new Error('unsafe topic key');
   for (const d of [contextLayersRoot(stateDir), standingPacketDir(stateDir), recoveryDir(stateDir)]) ensureDir(d);
   const fullPath = fullPacketPathFor(stateDir, p.topicKey);
@@ -792,7 +822,10 @@ export function stageStandingPacket(stateDir: string, p: StandingPacket, now: nu
     sha256: crypto.createHash('sha256').update(body).digest('hex'),
     chars: p.delivered.length, builtAt: p.builtAt, verified: true, reduced: p.reduced,
     fullPath: p.reduced ? fullPath : null, protectedRows: p.protectedRows, omitted: p.omitted.length,
+    lastingSha256: lastingText ? crypto.createHash('sha256').update(lastingText).digest('hex') : null,
   };
+  // The pointer names its hash, so a text without its pointer is never shown.
+  writeAtomic(path.join(dir, `${p.topicKey}.lasting.md`), lastingText);
   writeAtomic(path.join(dir, `${p.topicKey}.json`), JSON.stringify(pointer));
   return pointer;
 }
@@ -902,7 +935,7 @@ export class StandingPacketStager {
     }
     let pointer: StandingPacketPointer;
     try {
-      pointer = stageStandingPacket(this.d.stateDir, packet, this.now());
+      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingText(this.d.store, this.d.rows, packet, built.lastingMessages));
     } catch (e) {
       this.st.stageErrors++;
       this.unstage(topicKey);

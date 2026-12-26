@@ -209,6 +209,24 @@ export function lastingMarks(store: LayerStore, topicKey: string, us: readonly S
   return out;
 }
 
+export const LASTING_WORDS_MAX_CHARS = 300;
+
+/** Where the chosen passages stand in the message, as [start, length] pairs; null when one is not in it word for word or they are too long. */
+export function lastingWordSpans(text: string, words: readonly string[] | null | undefined): number[][] | null {
+  const chosen = (words ?? []).map((w) => w.trim()).filter(Boolean);
+  if (chosen.length === 0 || chosen.length > 3 || chosen.reduce((n, w) => n + w.length, 0) > LASTING_WORDS_MAX_CHARS) return null;
+  const spans = chosen.map((w) => [text.indexOf(w), w.length]);
+  return spans.some(([start]) => start < 0) ? null : spans;
+}
+
+/** The operator's chosen words of a lasting message, cut from the message itself; null when none are kept for this exact text. */
+export function lastingWordsOf(store: LayerStore, topicKey: string, messageId: number, text: string): string[] | null {
+  const m = store.read(topicKey, 'u-lasting', entryKeyFor(messageId))?.data;
+  if (!Array.isArray(m?.words) || m.quoteSha256 !== rowRefFor(messageId, text).sha256) return null;
+  const out = (m.words as number[][]).map((s) => (Array.isArray(s) ? text.slice(s[0], s[0] + s[1]).replace(/\s+/g, ' ').trim() : ''));
+  return out.length > 0 && out.every(Boolean) ? out : null;
+}
+
 export interface UserCorpusMeasure {
   topicKey: string;
   /** Rows listed in U, by label: messages and estimated tokens (chars/4). */
@@ -507,12 +525,13 @@ export class UserCorpus {
   }
 
   /** Store the recorder's lasting mark beside the operator's message it was given for. Never throws. */
-  acceptLasting(topicId: number, messageId: number, userText: string, lasting: boolean | null): boolean {
+  acceptLasting(topicId: number, messageId: number, userText: string, lasting: boolean | null, words: string[] | null = null): boolean {
     if (lasting === null) return false;
     const rec = this.o.store.read(String(topicId), 'u', entryKeyFor(messageId));
     const r0 = rec?.rows?.[0];
     if (rec?.data.label !== 'operator' || !r0 || rowRefFor(messageId, userText).sha256 !== r0.sha256) return false;
-    return this.o.store.writeDerived(String(topicId), 'u-lasting', entryKeyFor(messageId), { lasting, quoteSha256: r0.sha256 }, this.meta(messageId, this.now(), 'derived', 'derived')).written;
+    const spans = lasting ? lastingWordSpans(userText, words) : null;
+    return this.o.store.writeDerived(String(topicId), 'u-lasting', entryKeyFor(messageId), { lasting, quoteSha256: r0.sha256, ...(spans ? { words: spans } : {}) }, this.meta(messageId, this.now(), 'derived', 'derived')).written;
   }
 
   status(): { operatorBinding: 'wired' | 'unavailable'; backfilling: number[]; counters: UserCorpusCounters } {

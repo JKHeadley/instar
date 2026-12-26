@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { deriveRejectedForms, type PromptContract } from '../../src/core/promptContract.js';
 import {
-  REFERENT_STUB_KINDS, buildExtractorPrompt, parseExtractorAnalysis, type ExtractorInput,
+  LASTING_WORDS_MISSING_RULE, LASTING_WORDS_RULE, REFERENT_STUB_KINDS, buildExtractorPrompt, parseExtractorAnalysis, type ExtractorInput,
 } from '../../src/core/TopicIntentExtractor.js';
 import { validateReferentStub } from '../../src/monitoring/contextLayers/userCorpus.js';
 
@@ -61,5 +61,20 @@ describe('referent-stub prompt↔parser contract', () => {
 
   it('no hazard shape appears in the rendered prompt', () => {
     for (const h of contract.hazardPatterns) expect(full).not.toMatch(h);
+  });
+
+  it('the same call is asked for the words of a lasting message, and only strings are read back', () => {
+    const p = buildExtractorPrompt(input);
+    expect(p.systemPrompt).toContain(LASTING_WORDS_RULE);
+    expect(p.userPrompt).toContain('"lastingWords" (or null)');
+    const read = (lastingWords: unknown, opts = { referentStub: true }, missing: unknown = null) => (parseExtractorAnalysis(JSON.stringify({ signals: [], lasting: true, lastingWords, lastingWordsMissing: missing }), opts) as { lastingWords?: unknown }).lastingWords;
+    expect(read(['Block.', 7, null])).toEqual(['Block.']);
+    expect(read('Block.')).toBeNull();
+    expect(read(undefined)).toBeNull();
+    expect(read(['Block.'], { referentStub: false })).toBeUndefined();
+    // Words the model itself finds wanting are not kept, nor words it did not check.
+    expect(p.systemPrompt).toContain(LASTING_WORDS_MISSING_RULE);
+    expect(read(['Block.'], { referentStub: true }, 'only until Friday')).toBeNull();
+    expect((parseExtractorAnalysis(JSON.stringify({ signals: [], lasting: true, lastingWords: ['Block.'] }), { referentStub: true }) as { lastingWords?: unknown }).lastingWords).toBeNull();
   });
 });

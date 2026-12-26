@@ -25,7 +25,7 @@ import crypto from 'node:crypto';
 import { PostUpdateMigrator, STANDING_PACKET_PY, SEED_CARRIER_PY } from '../../src/core/PostUpdateMigrator.js';
 import { CompactionCanary } from '../../src/monitoring/compactionCanary.js';
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
-import { StandingPacketStager, standingPacketDir, type PacketRowSource } from '../../src/monitoring/contextLayers/standingPacket.js';
+import { LASTING_TEXT_MAX_CHARS, StandingPacketStager, renderLastingText, standingPacketDir, type PacketRowSource, type StandingPacket } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/unit/standing-packet-hook.test.ts';
@@ -65,7 +65,7 @@ function agent(o: { turnChars?: number; recoveryOff?: boolean } = {}) {
   store.writeDerived(T, 'h3', 'current', { summary: 'H3-BODY ' + 'story '.repeat(300), disclosure: 'read 2 chunks' }, { ...meta(), status: 'live' });
   const src: PacketRowSource = { getRow: (_t, id) => rows.get(id) ?? null, countMessagesAfter: () => ({ total: 1, fromUser: 0 }) };
   const stager = new StandingPacketStager({ stateDir, store, rows: src, sessionsForTopic: () => ['inst-1'] });
-  return { projectDir, stateDir, hooksDir, rows, stager };
+  return { projectDir, stateDir, hooksDir, rows, store, stager };
 }
 
 function compact(a: ReturnType<typeof agent>, sid = 'sess-pkt') {
@@ -209,6 +209,128 @@ describe('the fitter refuses a spoofed packet section', () => {
     const r = spawnSync('node', [f, '9000', path.join(d, 'save.txt')], { input: block, encoding: 'utf-8' });
     expect(r.stdout).toContain(inner);
     expect(r.stdout.length).toBeLessThanOrEqual(9000);
+  });
+});
+
+describe('the second text after a compaction: what the operator said to last', () => {
+  const env = (a: ReturnType<typeof agent>) => ({ PATH: process.env.PATH ?? '', HOME: a.projectDir, CLAUDE_PROJECT_DIR: a.projectDir, INSTAR_TELEGRAM_TOPIC: T });
+  const second = (a: ReturnType<typeof agent>, source = 'compact') => {
+    const f = path.join(a.hooksDir, 'lasting-words.mjs');
+    fs.writeFileSync(f, PostUpdateMigrator.getLastingWordsHook(), { mode: 0o755 });
+    const r = spawnSync('node', [f], { input: JSON.stringify({ source }), env: env(a), timeout: 60_000, encoding: 'utf-8' });
+    expect(r.status).toBe(0);
+    return r.stdout;
+  };
+  /** Old lasting messages behind the newest ones, each with a long text and a short passage chosen from it. */
+  const withLasting = (n: number, o: Parameters<typeof agent>[0] = {}) => {
+    const a = agent({ turnChars: 1_500, ...o });
+    const say = (id: number, text: string, data: Record<string, unknown>) => {
+      a.rows.set(id, { text, timestamp: new Date(Date.UTC(2026, 9, 1, 0, id)).toISOString() });
+      const at = Date.UTC(2026, 9, 1, 0, id);
+      a.store.writeProtected(T, 'u', `m-${id}`, [rowRefFor(id, text)], meta(), { label: 'operator', authority: 'operator', rowId: id - 1_000, at });
+      a.store.writeDerived(T, 'u-lasting', `m-${id}`, { quoteSha256: rowRefFor(id, text).sha256, ...data }, meta());
+    };
+    for (let i = 0; i < n; i++) {
+      const words = `Wish ${i}: water plant ${i} every day, except in winter.`;
+      say(100 + i, `${'So. '.repeat(400)}${words} Bye.`, { lasting: true, words: [[1_600, words.length]] });
+    }
+    say(90, 'Always close the door.', { lasting: true });
+    say(91, `Always open the window. ${'And so on. '.repeat(300)}`, { lasting: true });
+    say(92, 'Close it today.', { lasting: false });
+    expect(a.stager.stageNow(T).ok).toBe(true);
+    return a;
+  };
+  /** The second text for these messages when the short text shows none of them. */
+  const unshown = (a: ReturnType<typeof agent>, ids: number[], getRow = (_t: number, id: number) => a.rows.get(id) ?? null) =>
+    renderLastingText(a.store, { getRow }, { topicKey: T, deliveredSpans: [], fullPacketPath: '/x' } as unknown as StandingPacket, ids);
+
+  it('shows his chosen words, or the whole short message; the long one without chosen words is counted, a single order is not named', () => {
+    const a = withLasting(12);
+    const short = compact(a).stdout;
+    const out = second(a);
+    // Each decision is seen at once: in the short text or in the second one, never in both.
+    for (let i = 0; i < 12; i++) expect([short.includes(`[end #${100 + i}]`), out.includes(`- #${100 + i} 2026-10-01: Wish ${i}: water plant ${i} every day, except in winter.\n`)].filter(Boolean)).toHaveLength(1);
+    expect(out).not.toMatch(/#91|#92|So\. So\./);
+    const rest = unshown(a, [91, 90]);
+    expect(rest).toContain('- #90 2026-10-01: Always close the door.\n');
+    expect(rest).toContain('1 more lasting message(s) of his are not shown here');
+    expect(rest).not.toContain('#91');
+    // Newest first.
+    const ids = [...out.matchAll(/^- #(\d+)/gm)].map((m) => Number(m[1]));
+    expect(ids).toEqual([...ids].sort((x, y) => y - x));
+  });
+
+  it('stays within its size however many there are, and says how many are left out', () => {
+    const a = withLasting(300);
+    const out = second(a);
+    const lines = out.match(/^- #/gm)!.length;
+    expect(out.length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
+    expect(lines).toBeGreaterThan(50);
+    expect(out).toMatch(/\d{3} more lasting message\(s\) of his are not shown here/);
+  });
+
+  it('prints nothing outside a compaction, with recovery switched off, for a changed file, and when there is nothing to add', () => {
+    const a = withLasting(12);
+    expect(second(a, 'startup')).toBe('');
+    const file = path.join(standingPacketDir(a.stateDir), `${T}.lasting.md`);
+    const staged = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, staged.replace('water', 'drown'));
+    expect(second(a)).toBe('');
+    fs.writeFileSync(file, staged);
+    expect(second(a)).toBe(`${staged}\n`);
+    expect(second(withLasting(12, { recoveryOff: true }))).toBe('');
+    const none = agent();
+    expect(none.stager.stageNow(T).ok).toBe(true);
+    expect(second(none)).toBe('');
+  });
+
+  it('pasted words never pass as his: a pasted artifact is only counted, a message that may hold pasted text says so; an edited one is not shown', () => {
+    const a = withLasting(12);
+    const add = (id: number, text: string, u: Record<string, unknown>, now = text) => {
+      a.rows.set(id, { text: now, timestamp: '2026-09-01T00:00:00.000Z' });
+      a.store.writeProtected(T, 'u', `m-${id}`, [rowRefFor(id, text)], meta(), { label: 'operator', authority: 'operator', rowId: id - 1_000, at: 1, ...u });
+      a.store.writeDerived(T, 'u-lasting', `m-${id}`, { lasting: true, quoteSha256: rowRefFor(id, text).sha256, words: [[0, 11]] }, meta());
+    };
+    add(80, 'Always sing. Somebody else wrote this.', { pastedArtifact: true });
+    add(81, 'Always hum.\n--\nquoted', { mayHoldPaste: true });
+    const out = unshown(a, [81, 80]);
+    expect(out).toContain('- #81 2026-09-01 (may hold pasted text): Always hum.\n');
+    expect(out).not.toContain('sing');
+    expect(out).toContain('1 more lasting message(s) of his are not shown here');
+    // An edited row under an old mark: neither its new words nor the old ones, but it is counted.
+    const edited = unshown(a, [90], () => ({ text: 'Always sleep today.', timestamp: '2026-10-01T00:00:00.000Z' }));
+    expect(edited).not.toMatch(/sleep|close/);
+    expect(edited).toContain('1 more lasting message(s) of his are not shown here');
+    expect(unshown(a, [])).toBe('');
+  });
+
+  it('a session in a worktree reads the texts and the switch of the agent home', () => {
+    const home = withLasting(12);
+    const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'sph-tree-')); dirs.push(tree);
+    const expected = second(home);
+    const run = () => spawnSync('node', [path.join(home.hooksDir, 'lasting-words.mjs')], { input: JSON.stringify({ source: 'compact' }), env: { ...env(home), CLAUDE_PROJECT_DIR: tree, INSTAR_AGENT_HOME: home.projectDir }, timeout: 60_000, encoding: 'utf-8' }).stdout;
+    expect(expected).toContain('Wish');
+    expect(run()).toBe(expected);
+    fs.writeFileSync(path.join(home.stateDir, 'config.json'), JSON.stringify({ contextBudget: { compactionRecovery: { enabled: false } } }));
+    fs.mkdirSync(path.join(tree, '.instar'));
+    fs.writeFileSync(path.join(tree, '.instar', 'config.json'), '{}');
+    expect(run()).toBe('');
+  });
+
+  it('an agent that updates gets the hook once, and keeps its own entries', () => {
+    const a = agent();
+    const file = path.join(a.projectDir, '.claude', 'settings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
+    const run = () => {
+      const m = new PostUpdateMigrator({ projectDir: a.projectDir, stateDir: a.stateDir, port: 1, hasTelegram: false, projectName: 'x' } as never) as unknown as { migrateSettings(r: unknown): void };
+      m.migrateSettings({ upgraded: [], skipped: [], errors: [] });
+      return JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf-8')).hooks.SessionStart);
+    };
+    const once = run();
+    expect(once.split('lasting-words.mjs')).toHaveLength(2);
+    expect(once).toContain('echo mine');
+    expect(run()).toBe(once);
   });
 });
 

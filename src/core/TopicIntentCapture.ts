@@ -237,7 +237,7 @@ export interface CaptureLoopDeps {
     /** null = not a protected operator row; [] = an operator row with no agent message to name. */
     stubCandidates(topicId: number, messageId: number): ReferentCandidate[] | null;
     acceptStub(topicId: number, messageId: number, userText: string, proposal: ReferentStubProposal | null | undefined): unknown;
-    acceptLasting(topicId: number, messageId: number, userText: string, lasting: boolean | null): unknown;
+    acceptLasting(topicId: number, messageId: number, userText: string, lasting: boolean | null, words?: string[] | null): unknown;
     /** An operator row that got no stub, and why (coverage stays interpretable). */
     noteNoStub(reason: NoStubReason): void;
   };
@@ -493,7 +493,7 @@ async function captureTurnInner(
     stubOnDegrade = null;
     if (input.referentCandidates && deps.userCorpus) {
       try { deps.userCorpus.acceptStub(topicId, Number(entry.messageId), entry.text ?? '', result.referentStub ?? null); } catch { /* @silent-fallback-ok — a stub is a derived signal; its validator counts its own rejections and the message is unaffected */ }
-      try { deps.userCorpus.acceptLasting(topicId, Number(entry.messageId), entry.text ?? '', result.lasting ?? null); } catch { /* @silent-fallback-ok — without the mark the message keeps its ordinary place in the short text */ }
+      try { deps.userCorpus.acceptLasting(topicId, Number(entry.messageId), entry.text ?? '', result.lasting ?? null, result.lastingWords ?? null); } catch { /* @silent-fallback-ok — without the mark the message keeps its ordinary place in the short text */ }
     }
     if (result.awarenessUpdated) {
       try { deps.onCaptured?.(topicId, entry); } catch { /* @silent-fallback-ok — the projection hook never affects capture; it counts its own failures */ }

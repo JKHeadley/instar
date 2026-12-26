@@ -127,6 +127,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PreCompact": [
