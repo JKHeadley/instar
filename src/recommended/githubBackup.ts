@@ -71,6 +71,23 @@ async function gh<T>(token: string, method: string, pathname: string, body?: unk
   }
 }
 
+/** Who can see a repository right now, asked without a token at GitHub's own address. Anything but a clear answer is 'unknown'; a 404 is no proof of private. */
+export async function repoVisibility(fullName: string, doFetch: typeof fetch = fetch): Promise<'public' | 'private' | 'unknown'> {
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(fullName)) return 'unknown';
+  try {
+    const res = await doFetch(`${API}/repos/${fullName}`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'instar-recommended-services' },
+      redirect: 'manual', signal: AbortSignal.timeout(20_000),
+    });
+    const repo = res.status === 200 ? (await res.json()) as { full_name?: unknown; private?: unknown } : null;
+    if (typeof repo?.full_name !== 'string' || repo.full_name.toLowerCase() !== fullName.toLowerCase() || typeof repo.private !== 'boolean') return 'unknown';
+    return repo.private ? 'private' : 'public';
+  } catch {
+    // @silent-fallback-ok: no answer is "unknown", which the caller says in its message
+    return 'unknown';
+  }
+}
+
 function toInfo(r: { full_name?: unknown; private?: unknown; html_url?: unknown; clone_url?: unknown }): GitHubRepoInfo | null {
   if (typeof r.full_name !== 'string' || typeof r.private !== 'boolean' || typeof r.html_url !== 'string' || typeof r.clone_url !== 'string') return null;
   return { fullName: r.full_name, private: r.private, htmlUrl: r.html_url, cloneUrl: r.clone_url };

@@ -1,0 +1,163 @@
+{
+  "ts": "2026-12-26T04:49:39.014Z",
+  "slug": "group-two-checks-say-what-is-so",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 435,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/earlierBackup.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/recommended/githubBackup.ts",
+      "src/server/AgentServer.ts",
+      "src/server/teamPeople.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/users/ReachablePeople.ts"
+    ],
+    "addedLines": 409,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "37ef2b9caf10c704578eb8608f86c14f98d6fd8281de8749494290751c7b58a4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new timer: the look runs in the existing hourly pass and a finished look is not made again."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-49-15-184Z-group-two-checks-say-what-is-so-ece8db6e.json",
+      "hash": "2aa405c0fac3b1aed268f09bfb04748fd2a99715",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-checks-say-what-is-so.md",
+      "hash": "30c0414c042991346bbb228f41ae65337a3cd1a0",
+      "stagedHash": "30c0414c042991346bbb228f41ae65337a3cd1a0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 62
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 132
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 7,
+        "deleted": 8,
+        "baseBlob": "60e33a8765abdb78bb8d1c8bd04577cf1e113e28",
+        "stagedBlob": "c281736a4d918a01be92eb8768a8a01bb8538ec9"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "cfd2b4237e2e85a08df59a04ba741571874a20d9",
+        "stagedBlob": "eb21a9a687ce9a2d91ebc93ff079899066fe2658"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "cb3f617f678f36945e65f2e14febdf3692525421",
+        "stagedBlob": "9c1e59d1c4977525880bfabac8143debe62f873a"
+      },
+      {
+        "path": "src/core/earlierBackup.ts",
+        "added": 283,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "efce95b5c523f408069379dd12be03d65397ccb6"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "612504b9d25f59deddb5a4999d762c573c17392b",
+        "stagedBlob": "7a808e2a41edc8835432634d12b3088a294b8cb3"
+      },
+      {
+        "path": "src/recommended/githubBackup.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "849ec5ccc2f39525d3f8c6452c9088323459cfd7",
+        "stagedBlob": "cc4a1a976c6c579b7446367335b0022ba72db63a"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 29,
+        "deleted": 12,
+        "baseBlob": "474981466091ff93c251a138f3bebfdb8de69efe",
+        "stagedBlob": "ed21a2b445d93ab9690809b73a3788b950d4d740"
+      },
+      {
+        "path": "src/server/teamPeople.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "06bbf87eba10d95fd05313fdb801df0528a49077",
+        "stagedBlob": "cd846abda7fba3bc35b2df87f4162a52c59fc3a2"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "aa09f61de36615a4a22f737e396b6c3f535352d3",
+        "stagedBlob": "bc0cb2a1b42514b9afa03717e3599f9404ccbb57"
+      },
+      {
+        "path": "src/users/ReachablePeople.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "1e2c41d040d7adc81157d49d38676b33babfc8d6",
+        "stagedBlob": "2131c6739bb4a7ac5b91ce5e628a0f9b67922187"
+      }
+    ]
+  }
+}

@@ -1827,6 +1827,11 @@ export function canonicalSkillsRootFor(skillsDir: string): string | null {
   return path.join(path.dirname(path.dirname(resolved)), '.instar', 'skills');
 }
 
+export const STATE_FILE_CHECK = `### 3. State File Bloat
+
+Large archives, databases, logs with their own limits, browser caches, binaries and models are expected. Size alone is insufficient. Report only evidence of growth without a limit. Never prune files during this check.`;
+export const STATE_ISSUE_ACTION = '- Delete only an orphaned active-job.json as described in step 1.';
+
 export const JOB_TOPIC_CHECK = 'Skip this step unless Telegram is enabled and .instar/state/job-topic-mappings.json exists. Check each mapping against the local registry. A failed lookup or missing entry does not prove a topic was deleted.';
 
 export function telegramIntegrityCheck(port: number): string {
@@ -2589,13 +2594,7 @@ curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID"
 
 If topics have been deleted, the mapping is stale — flag it.
 
-### 3. State File Bloat
-
-Check sizes of all state files. Any file over 1MB is a bloat signal. Common culprits:
-- \\\`degradation-events.json\\\` growing unbounded
-- Activity logs accumulating
-
-Report bloated files and prune where safe.
+${STATE_FILE_CHECK}
 
 ${telegramIntegrityCheck(port)}
 
@@ -2606,7 +2605,7 @@ Check \\\`.instar/state/job-handoff-*.md\\\` files. If any are older than 7 days
 ## On Issues Found
 
 - Submit feedback for each issue found
-- Fix what you can automatically (delete orphaned active-job.json, prune bloated files)
+${STATE_ISSUE_ACTION}
 - Exit silently if everything checks out — no output means no problems
 `,
     },

@@ -128,11 +128,18 @@ export async function readTeamPeople(deps: TeamPeopleReadDeps, scope: 'local' | 
   };
 }
 
+/** What the other machines of this agent say they have found and raised. */
+export async function peerHolds(deps: TeamPeopleReadDeps): Promise<Array<Record<string, unknown>>> {
+  return (await askPeers(deps)).holds;
+}
+
 export interface ReachNoticeDeps extends TeamPeopleReadDeps {
   /** One voice: only the lease holder raises. */
   holdsLease: () => boolean;
   /** Puts the item where the owner sees it. False means it did not land, so the next pass retries. */
   raise: (notice: ReachNotice) => Promise<boolean>;
+  /** Gets what the peers answered, so that nobody has to ask them again. */
+  onHolds?: (holds: Array<Record<string, unknown>>) => void;
 }
 
 /**
@@ -144,6 +151,7 @@ export async function runReachNotices(deps: ReachNoticeDeps): Promise<ReachNotic
   try {
     if (!deps.holdsLease()) return raised;
     const { keys, holds } = await askPeers(deps);
+    deps.onHolds?.(holds);
     for (const hold of holds) deps.people.adoptHold(hold);
     /* @self-action-controller: reach-second-person-notice */
     const second = deps.people.warning(keys);

@@ -34,6 +34,7 @@ import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, he
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
 import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS, SENT_MAX_REFUSALS as ORDER_SENT_MAX_REFUSALS, SENT_FAILURE_WAIT_BASE_MS as ORDER_WAIT_BASE_MS, SENT_FAILURE_WAIT_MAX_MS as ORDER_WAIT_MAX_MS } from '../orders/SentLedger.js';
+import { dueBackups, noteTold, type BackupHold } from '../core/earlierBackup.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
 import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
@@ -548,6 +549,32 @@ const reachSecondPersonNotice: SelfActionController = {
         if (!reachNoticeDue(steadyCount, heldAt)) return;
         sink.emit({ verb: 'notify', target: 'team:second-person' });
         heldAt = steadyCount;
+      },
+    };
+  },
+};
+
+/** earlier-git-backup-notice: the finding never goes away, so every hourly pass sees it. It is marked as told
+ * on disk once the owner was reached: under sustained pressure one notice per backup, never repeated. */
+const earlierGitBackupNotice: SelfActionController = {
+  id: 'earlier-git-backup-notice',
+  actionVerb: 'notify',
+  models: 'src/core/earlierBackup.ts (dueBackups, used by EarlierBackupCheck.pass — one notice per backup and degree, told marks saved)',
+  modelsPath: 'src/core/earlierBackup.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The told keys are on disk in earlier-backup.json, so a restart or lease move cannot reset them.' },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 24 * 30,
+  tickMs: 60 * 60_000,
+  makeUnderPressure(_f, sink) {
+    const mine: BackupHold = { sent: [{ key: 'a'.repeat(64), kinds: ['settings'], visibility: 'unknown' }], told: [] };
+    return {
+      tick() {
+        sink.considered += 1;
+        for (const s of dueBackups(mine)) {
+          sink.emit({ verb: 'notify', target: 'owner:earlier-git-backup' });
+          noteTold(mine, s);
+        }
       },
     };
   },
@@ -7760,6 +7787,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   activityDigestScan,
   messageHolderRedelivery,
   reachSecondPersonNotice,
+  earlierGitBackupNotice,
   ownerRecordFenceNotice,
   presenceUsageNotice,
 
