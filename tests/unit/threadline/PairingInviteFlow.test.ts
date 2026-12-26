@@ -30,7 +30,7 @@ class Net {
 
 interface Agent { name: string; fp: string; pub: string; dir: string; trust: AgentTrustManager; store: PairingInviteStore; flow: PairingInviteFlow; events: InviteEvent[]; id: { fp: string; publicKeyHex: string; privateKey: Buffer } }
 
-function makeAgent(net: Net, name: string, opts: { dir?: string; kp?: { publicKey: Buffer; privateKey: Buffer }; now?: () => Date } = {}): Agent {
+function makeAgent(net: Net, name: string, opts: { dir?: string; kp?: { publicKey: Buffer; privateKey: Buffer }; now?: () => Date; failSend?: boolean } = {}): Agent {
   const kp = opts.kp ?? generateIdentityKeyPair();
   const pub = kp.publicKey.toString('hex');
   const fp = pub.slice(0, 32);
@@ -42,7 +42,7 @@ function makeAgent(net: Net, name: string, opts: { dir?: string; kp?: { publicKe
   const flow = new PairingInviteFlow({
     store, trust, identity: () => id,
     relayKeyFor: async (f) => net.relayKeys.get(f) ?? null,
-    sendPlaintext: (to, op, payload) => net.queue.push({ from: fp, to, op, payload, encrypted: false }),
+    sendPlaintext: (to, op, payload) => { if (opts.failSend) throw new Error('peer unavailable'); net.queue.push({ from: fp, to, op, payload, encrypted: false }); },
     sendToKey: (to, _key, op, payload) => net.queue.push({ from: fp, to, op, payload, encrypted: true }),
     notify: (e) => events.push(e),
     ownName: () => ({ owner: `${name}-owner`, agent: name }),
@@ -68,6 +68,20 @@ async function acceptAndDeliver(net: Net, B: Agent, message: string) {
   await net.pump();
   return (r as { iid: string }).iid;
 }
+
+describe('invite flow: failed acceptance send', () => {
+  it('real PairingInviteFlow reports the narrow acceptance-send failure', async () => {
+    const net = new Net();
+    const A = makeAgent(net, 'scout');
+    const B = makeAgent(net, 'carl', { failSend: true });
+    const { message } = await invite(net, A);
+    const received = await B.flow.receiveInvite(message) as { ok: true; iid: string };
+    const result = B.flow.approveAccept(received.iid);
+    expect(result.ok).toBe(false);
+    expect((result as { ok: false; reason: string }).reason).toMatch(/^could not send the accept \(/);
+    expect(B.flow.listPendingAccepts()).toHaveLength(1);
+  });
+});
 
 describe('invite flow: happy path', () => {
   it('invite → accept → finish → ack: both sides mutual-verified and credential-eligible', async () => {

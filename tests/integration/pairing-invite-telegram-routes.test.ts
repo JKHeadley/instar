@@ -32,6 +32,7 @@ const AUTH_TOKEN = 'test-auth-token-invite-telegram';
 const SERVER_VERSION = '1.3.500';
 const OWNER = 777001;
 const IID = 'cd'.repeat(16);
+const INVITE_ENDS = new Date(Date.now() + 3600_000).toISOString();
 const INVITE = inviteMessage(createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'), owner: 'Justin', agent: 'Scout' }));
 
 interface Effects {
@@ -63,6 +64,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
       fx.flow.push('receive');
       return b.receiveFails ? { ok: false, reason: 'this invite has expired' } : { ok: true, iid: IID, claimedAgent: 'Scout', claimedOwner: 'Justin', checkCode: 'K7Q2' };
     },
+    listPendingAccepts: () => [{ iid: IID, exp: INVITE_ENDS, checkCode: 'K7Q2' }],
     approveAccept: (iid: string) => { fx.flow.push(`approve:${iid}`); return { ok: true }; },
     declineAccept: (iid: string) => { fx.flow.push(`decline:${iid}`); return { ok: true }; },
     approveFinish: (iid: string) => { fx.flow.push(`finish:${iid}`); return { ok: true }; },

@@ -574,6 +574,9 @@ export class PairingHandshake {
     return r;
   }
 
+  /** Invites still waiting for this agent's owner (the engine's own list). */
+  listPendingAccepts(): ReturnType<HandshakeFlow['listPendingAccepts']> { return this.engine().listPendingAccepts(); }
+
   /** The inviter's owner says this open invite is for one of their own agents (§11.6). Operator act only. */
   preauthorizeFinish(iid: string): HandshakeResult {
     const id = lower(iid);
