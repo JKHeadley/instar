@@ -254,9 +254,49 @@ describe('the sweep', () => {
   });
 });
 
+describe('only a promise that answers a message gets a card', () => {
+  const OWN = { sourceConversationKey: 'telegram:42' };
+  const DAY = 86_400_000;
+  it('a promise that names no message is recorded without a card, and no later pass makes one, here or for another machine', () => {
+    const t = rig(); const c = t.commitment(OWN);
+    expect(t.gate.onRecorded(c)).toMatchObject({ written: false, reason: 'no-request-message' });
+    expect(t.annotations.at(-1)).toEqual({ id: c.id, patch: { cardPending: false, cardReason: 'no-request-message' } });
+    t.commitment({ ...OWN, id: 'CMT-900', originMachineId: 'm_b' });
+    t.gate.sweep();
+    expect(t.svc.cardIds()).toEqual([]);
+    expect(t.gate.needsCard()).toEqual([]);
+    expect(t.gate.onDeliver(c, {})).toMatchObject({ cardId: null, refusal: 'no-request-message' });
+  });
+  it('outward work without a message keeps its card, because it waits for a yes; so does a named message that cannot be checked here', () => {
+    const t = rig();
+    expect(t.gate.onRecorded(t.commitment({ ...OWN, outward: true }))!.written).toBe(true);
+    expect(t.gate.onRecorded(t.commitment({ ...OWN, sourceMessageId: '404', sourceVerified: false, sourceUnverifiedReason: 'not-found' } as never))!.written).toBe(true);
+  });
+  it('a promise from a card\'s own conversation still links to that card', () => {
+    const t = rig(); const first = t.gate.onRecorded(t.commitment({ ...OWN, sourceMessageId: '1' }))!;
+    const ck = t.svc.view(first.cardId)!.card.conversationKey;
+    const c = t.commitment({ sourceConversationKey: ck });
+    expect(t.gate.lacksRequestMessage(c)).toBe(false);
+    expect(t.gate.onRecorded(c)).toMatchObject({ cardId: first.cardId, linked: true });
+  });
+  it('newestRequest names the newest message of a person: agent and relayed rows are passed over, an old one is not offered, a secret is not quoted', () => {
+    const at = (t: ReturnType<typeof rig>, ago: number) => new Date(t.now() - ago).toISOString();
+    let list: Array<{ messageId: string; at: string }> = [];
+    const t = rig({ newestMessages: () => list });
+    t.telegramRows.set('42:1', native()); t.telegramRows.set('42:2', native({ rowOrigin: 'a2a' })); t.telegramRows.set('42:3', native({ text: 'use sk-ant-abcdefghijklmnop' }));
+    list = [{ messageId: '2', at: at(t, 1000) }, { messageId: '1', at: at(t, 2000) }];
+    expect(t.gate.newestRequest('telegram:42', t.now())).toEqual({ messageId: '1', at: at(t, 2000), text: TEXT });
+    list = [{ messageId: '3', at: at(t, 1000) }];
+    expect(t.gate.newestRequest('telegram:42', t.now())).toEqual({ messageId: '3', at: at(t, 1000), text: null });
+    list = [{ messageId: '1', at: at(t, 8 * DAY) }];
+    expect(t.gate.newestRequest('telegram:42', t.now())).toBeNull();
+    expect(rig().gate.newestRequest('telegram:42', t.now())).toBeNull();
+  });
+});
+
 describe('a finished promise takes its never-started card with it', () => {
   const swept = (t: ReturnType<typeof rig>) => t.gate.sweep().archived ?? 0;
-  const KEY = { sourceConversationKey: 'telegram:42' };
+  const KEY = { sourceConversationKey: 'telegram:42', sourceMessageId: '1' };
   const carded = (t: ReturnType<typeof rig>, over: Partial<GateCommitmentRow> = {}) => { const c = t.commitment({ ...KEY, ...over }); return { c, id: t.gate.onRecorded(c)!.cardId }; };
 
   it('delivered and withdrawn promises archive their card with that reason, and the card can be put back and then stays', () => {

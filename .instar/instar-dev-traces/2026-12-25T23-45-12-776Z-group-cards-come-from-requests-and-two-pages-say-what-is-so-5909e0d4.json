@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-cards-come-from-requests-and-two-pages-say-what-is-so",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:45:12.776Z",
+  "artifactPath": "upgrades/side-effects/group-cards-come-from-requests-and-two-pages-say-what-is-so.md",
+  "artifactSha256": "8e67d161af459a657aba130018c7468b61990c2f18fa99040e508d7c8b923d99",
+  "coveredFiles": [
+    "dashboard/console/machine-care-model.js",
+    "dashboard/console/messages.js",
+    "src/core/WorkBoardRequestGate.ts",
+    "src/core/WorkBoardService.ts",
+    "src/data/awareness/agent-work-cards.md",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/integration/agent-work-cards-routes.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts",
+    "tests/unit/console-footer-save.test.ts",
+    "tests/unit/console-machine-care.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/cards-come-from-requests-and-two-pages-say-what-is-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cards-come-from-requests-and-two-pages-say-what-is-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e48d79e6481cdfa66b09987780600770b55f513cdda80de5cc9cb5adf7d0fe63",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-25T23:45:13.653Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

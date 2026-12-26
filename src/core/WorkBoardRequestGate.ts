@@ -83,6 +83,8 @@ export interface RequestGateDeps {
   telegramRow?: (topicId: number, messageId: number) => TelegramRowLookup;
   /** The app conversation store's message event by id. Absent ⇒ unreadable. */
   appRow?: (conversationKey: string, messageId: string) => AppRow | null;
+  /** The newest messages of a conversation that a person may have written, newest first. Absent ⇒ no message can be named. */
+  newestMessages?: (conversationKey: string) => Array<{ messageId: string; at: string }>;
   /** Slack's stored row (the weakest arm). Absent ⇒ `unproven-provenance`, which the verdict states. */
   slackRow?: (channel: string, thread: string | null, messageId: string) => { text: string; user: string; bot: boolean } | null;
   /** The device record held on THIS machine (physical-credential locality); absent elsewhere. */
@@ -116,6 +118,10 @@ export interface GateOutcome { cardId: string; written: boolean; reason?: string
 
 /** Over by its own record. `expired` is NOT here: it only says nobody touched the promise, so a person decides. */
 const OVER_STATUSES: ReadonlySet<string> = new Set(['delivered', 'withdrawn']);
+/** The message is a person's, but its text cannot serve as the request (§3): it is named without its text. */
+const PERSONS_BUT_NOT_QUOTABLE: ReadonlySet<string> = new Set(['request-too-long', 'credential-shaped', 'unproven-provenance']);
+/** A message older than this is not offered as the one a new promise answers. */
+const NEWEST_MESSAGE_MAX_AGE_MS = 7 * 86_400_000;
 const OPEN_STATUSES: ReadonlySet<string> = new Set(['pending', 'verified', 'violated']);
 
 /** `telegram:<topic>` → the numeric topic, else null. */
@@ -230,13 +236,34 @@ export class WorkBoardRequestGate {
   }
 
   /** Is this commitment one the gate carries at all (source, conversation)? */
-  private eligible(c: GateCommitmentRow): { ok: true; conversationKey: string; projectKey: string | null } | { ok: false; reason: 'not-operator-conversation' | 'not-a-request' } {
+  private eligible(c: Pick<GateCommitmentRow, 'source' | 'sourceConversationKey' | 'topicId'>): { ok: true; conversationKey: string; projectKey: string | null } | { ok: false; reason: 'not-operator-conversation' | 'not-a-request' } {
     if (c.source !== 'agent' && c.source !== 'manual') return { ok: false, reason: 'not-a-request' };
     const key = conversationKeyOf(c);
     if (!key) return { ok: false, reason: 'not-operator-conversation' };
     const op = this.d.operatorConversation(key);
     if (!op.ok) return { ok: false, reason: 'not-operator-conversation' };
     return { ok: true, conversationKey: key, projectKey: op.projectKey };
+  }
+
+  /**
+   * A promise that names no message of a person is the agent's own work and gets no card of its own. Outward work is the
+   * exception: it waits for a person's yes, and that needs the card. A promise from a card's own conversation links there.
+   */
+  lacksRequestMessage(c: Pick<GateCommitmentRow, 'source' | 'sourceConversationKey' | 'topicId' | 'sourceMessageId' | 'outward'>): boolean {
+    if (!this.d.settings().requestCards.enabled || c.sourceMessageId || c.outward === true) return false;
+    const el = this.eligible(c);
+    return el.ok && !this.d.svc.cardIdForConversation(el.conversationKey);
+  }
+
+  /** The newest recent message of a person in this conversation, to be named when a promise names none. Never assigned by itself. */
+  newestRequest(conversationKey: string, nowMs: number): { messageId: string; at: string; text: string | null } | null {
+    for (const m of (this.d.newestMessages?.(conversationKey) ?? []).slice(0, 3)) {
+      if (!(nowMs - Date.parse(m.at) <= NEWEST_MESSAGE_MAX_AGE_MS)) return null;
+      const v = this.verifySource(conversationKey, m.messageId);
+      if (v.sourceVerified) return { ...m, text: cutAtWord(v.requestText, 200) };
+      if (PERSONS_BUT_NOT_QUOTABLE.has(v.sourceUnverifiedReason)) return { ...m, text: null };
+    }
+    return null;
   }
 
   /**
@@ -267,6 +294,11 @@ export class WorkBoardRequestGate {
         if (opts.own) this.d.commitments.annotate(c.id, { cardId: parent, cardWritten: true, cardPending: false, cardReason: 'card-exists-linked', cardRefused: null });
         return { cardId: parent, written: false, linked };
       }
+    }
+    if (this.lacksRequestMessage(c)) {
+      if (opts.own) this.d.commitments.annotate(c.id, { cardPending: false, cardReason: 'no-request-message' });
+      else this.skipped.add(`${c.originMachineId}:${c.id}`);
+      return { cardId, written: false, reason: 'no-request-message' };
     }
     const L = this.d.settings().limits;
     const verified = c.sourceVerified === true && typeof c.requestText === 'string' && typeof c.requestTextHash === 'string' && typeof c.requesterPersonKey === 'string';

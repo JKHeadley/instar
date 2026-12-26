@@ -172,7 +172,7 @@ export interface CardView {
 }
 
 /** Why the holder did not write a requested card yet (agent-work-cards-default §3): terminal reasons leave the needs-card set; retryable ones stay. */
-export const TERMINAL_CARD_REASONS: ReadonlySet<string> = new Set(['not-operator-conversation', 'backfill-skipped-stale', 'card-exists-linked', 'invalid-record', 'over-limit', 'credential-refused', 'done-item-required']);
+export const TERMINAL_CARD_REASONS: ReadonlySet<string> = new Set(['not-operator-conversation', 'no-request-message', 'backfill-skipped-stale', 'card-exists-linked', 'invalid-record', 'over-limit', 'credential-refused', 'done-item-required']);
 /** agent-withdraw-own-card: the route's cap on an agent withdrawal's reason (the store accepts up to SCHEMA_MAX.reason). */
 export const AGENT_WITHDRAW_REASON_MAX = 500;
 /** agent-withdraw-own-card: whether every peer runs the reader that accepts an agent archive (the writer's gate, from each machine's own capability report). */

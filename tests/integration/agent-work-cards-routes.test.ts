@@ -27,6 +27,7 @@ const OWNER_TEXT = 'Please fix the venue list before Friday.';
 describe('agent work cards over HTTP', () => {
   let project: TempProject; let server: AgentServer; let app: ReturnType<AgentServer['getApp']>; let rt: WorkBoardRuntime; let tracker: CommitmentTracker;
   const telegramRows = new Map<string, TelegramRow>();
+  const newest = new Map<string, Array<{ messageId: string; at: string }>>();
   const noteEvents = new Map<string, Array<{ eventId: string; text: string; at: string }>>();
   const withdrawn: string[] = [];
   const proposals: unknown[] = [];
@@ -54,6 +55,7 @@ describe('agent work cards over HTTP', () => {
     rt.attachRequestGate({
       operatorConversation: (k) => (k.startsWith('telegram:') ? { ok: true, projectKey: null } : { ok: false }),
       telegramRow: (topic, mid) => ({ entry: telegramRows.get(`${topic}:${mid}`) ?? null }),
+      newestMessages: (k) => newest.get(k) ?? [],
       deviceRecord: () => null, telegramOwnerId: () => 777, teamPersonForTelegramId: (id) => (id === 888 ? 'adriana' : null),
       commitments: {
         list: () => tracker.getAll().map((c) => ({ ...c, originMachineId: c.originMachineId ?? 'm1' })) as never,
@@ -110,6 +112,31 @@ describe('agent work cards over HTTP', () => {
     expect(again.body.id).toBe(r.body.id);
     await rt.controller.tick();
     expect(rt.svc.cardIds()).toHaveLength(1);
+  });
+
+  it('a promise without a message is refused once, naming the newest message; named it gets its card, as own work it is recorded without one', async () => {
+    telegramRows.set('77:5005', { text: 'Please sort the photos', fromUser: true, forwarded: false, telegramUserId: 777 });
+    const at = new Date().toISOString(); newest.set('telegram:77', [{ messageId: '5005', at }]);
+    const body = { type: 'one-time-action', userRequest: 'sort the photos', agentResponse: 'I will sort them', topicId: 77, source: 'agent', followThroughOptOutReason: 'tracked on the work board' };
+    const post = (extra: Record<string, unknown> = {}) => request(app).post('/commitments').set(auth()).send({ ...body, ...extra });
+    const had = tracker.getAll().length;
+    const asked = await post();
+    expect(asked.status, JSON.stringify(asked.body)).toBe(400);
+    expect(asked.body).toMatchObject({ error: 'request-message-needed', newestMessage: { messageId: '5005', at, text: 'Please sort the photos' } });
+    expect(tracker.getAll()).toHaveLength(had);
+    expect((await post({ ownWork: 'yes' })).status).toBe(400);
+    const own = await post({ ownWork: true });
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    expect(own.body.cardReason).toBe('no-request-message');
+    expect(own.body.cardId).toBeUndefined();
+    const named = await post({ sourceMessageId: '5005' });
+    expect(named.body).toMatchObject({ cardId: requestCardId('m1', named.body.id), cardPending: true, requesterIsOwner: true });
+    await waitFor(() => rt.svc.cardIds().includes(named.body.cardId));
+    expect(rt.svc.cardIds()).not.toContain(requestCardId('m1', own.body.id));
+    // Where no recent message of a person exists nothing is asked, and the answer still says that there is no card.
+    const quiet = await post({ topicId: 78 });
+    expect(quiet.status).toBe(201);
+    expect(quiet.body).toMatchObject({ cardReason: 'no-request-message' });
   });
 
   it('a member\'s request is an actual owner approval; its PIN control starts it; a chosen cardId is refused', async () => {

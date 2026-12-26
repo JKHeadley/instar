@@ -76,6 +76,8 @@ export function careRow(state, { self = false, name = 'This machine', now = Date
     name,
     self,
     sentence: parts.join(' '),
+    // Whether it is signed up is known: where care is switched off nothing restarts, signed up or not.
+    known: s.enabled === false || Boolean(enrol),
     window: win || null,
     ownWindow: Boolean(s.controls && s.controls.window),
     skipped,
@@ -110,8 +112,10 @@ export function buildMachineCarePage(res, { now = Date.now() } = {}) {
   const failed = d.pool && Array.isArray(d.pool.failed) ? d.pool.failed : [];
   const missing = failed.map((f) => `${f.machineNickname || 'A machine with no name yet'}: can’t tell, ${FAILED[f.reason] || 'no answer'}.`);
   const enrolledCount = rows.filter((r) => /practising|Restarts about weekly/.test(r.sentence)).length;
-  const headline = enrolledCount === 0 ? 'No machine is signed up for restarts yet'
-    : `${enrolledCount} ${enrolledCount === 1 ? 'machine is' : 'machines are'} signed up`;
+  // A machine that says care is not turned on there is an answer; every other silence is a gap, and so is a row that can't tell.
+  const gap = rows.some((r) => !r.known) || failed.some((f) => f.reason !== 'not-enabled');
+  const headline = enrolledCount === 0 ? (gap ? 'I can’t tell whether any machine is signed up for restarts' : 'No machine is signed up for restarts yet')
+    : `${gap ? 'At least ' : ''}${enrolledCount} ${enrolledCount === 1 ? 'machine is' : 'machines are'} signed up`;
   return { ok: true, headline, rows, missing };
 }
 
