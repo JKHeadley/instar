@@ -40,7 +40,6 @@ let deps: QueueDrainLoopDeps & {
   forceReplaceResult: boolean | 'rejected' | 'local';
   forceReplaceCalls: DrainMessage[];
   verdicts: Map<string, 'hold' | 'failover' | 'deliver'>;
-  stopped: Set<string>;
   lease: { holds: boolean };
 };
 let loop: QueueDrainLoop;
@@ -61,10 +60,8 @@ function makeDeps(): typeof deps {
     forceReplaceResult: true,
     forceReplaceCalls: [] as DrainMessage[],
     verdicts: new Map(),
-    stopped: new Set<string>(),
     lease: { holds: true },
     holdsLease: () => d.lease.holds,
-    isStopped: (sk: string) => d.stopped.has(sk),
     dispatchInbound: async (msg: DrainMessage, h: DrainHandover): Promise<DrainDispatchResult> => {
       d.dispatchCalls.push(msg);
       const r = d.dispatchResults.get(msg.messageId) ?? d.dispatchResults.get('*');
@@ -343,16 +340,14 @@ describe('stop fence interleavings (§3.6)', () => {
     let injected = false;
     deps.dispatchResults.set('m', async (h: DrainHandover) => {
       expect(h.commitReceipt()).toBe(true);
-      deps.stopped.add('s'); // stop lands between receipt and inject
+      loop.onOperatorStop('s'); // stop lands between receipt and inject
       if (h.stopRecheck()) return { kind: 'stopped-before-inject' };
       injected = true;
       return { kind: 'local-delivered' };
     });
     await loop.runDrainPass('test');
     expect(injected).toBe(false);
-    // The row settles operator-stop (the dispatch settles it when the stop's
-    // own transition hadn't run — here isStopped was flipped without
-    // onOperatorStop, the TOCTOU-iest variant).
+    // The row settles operator-stop.
     expect(store.getRow(seq)?.state).toBe('expired');
     expect(store.getRow(seq)?.terminal_reason).toBe('operator-stop');
   });

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-stop-covers-the-waiting-messages-before-it-and-none-after-it",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T15:47:40.419Z",
+  "artifactPath": "upgrades/side-effects/group-a-stop-covers-the-waiting-messages-before-it-and-none-after-it.md",
+  "artifactSha256": "cce3574bc9a3b143b7d16d4f68596ae6a0af7ab56a87fb335f96f56fc19f185e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QueueDrainLoop.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/inbound-queue-lifecycle.test.ts",
+    "tests/e2e/message-after-a-stop.test.ts",
+    "tests/e2e/waiting-message-owner-cannot-take.test.ts",
+    "tests/integration/inbound-queue-route.test.ts",
+    "tests/unit/app-pool-bringback-queue.test.ts",
+    "tests/unit/queue-drain-loop.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether a message of a person is delivered or dropped after a stop; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-stop-covers-the-waiting-messages-before-it-and-none-after-it.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stop-covers-the-waiting-messages-before-it-and-none-after-it.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7714311e30175e33f562602b543ca7385d2a215da016249ea2e00ea4f5e00a36",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T15:47:41.012Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -1924,7 +1924,7 @@ export class AgentServer {
      * (mobile-native-conversations §4.9). A getter: it is assigned after the server is built.
      */
     slackInboundDispatch?: () => import('./mobileSlackRoutes.js').SlackInboundDispatchFn | null;
-    /** Drops the messages of one conversation that wait in the inbound queue (a Slack stop from the app). */
+    /** Drops the messages of one conversation that wait in the inbound queue (a stop). */
     dropWaitingMessages?: (sessionKey: string) => void;
     imessage?: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter;
     whatsappBusinessBackend?: import('../messaging/backends/BusinessApiBackend.js').BusinessApiBackend;
@@ -7671,6 +7671,7 @@ export class AgentServer {
       autonomousThroughputFloor: options.autonomousThroughputFloor ?? (globalThis as { __instarAutonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor }).__instarAutonomousThroughputFloor ?? null,
       enforcedTerminationStatus: options.enforcedTerminationStatus ?? null,
       operatorStopRecorder: options.operatorStopRecorder ?? null,
+      dropWaitingMessages: options.dropWaitingMessages ?? null,
       stopAllRecorder: options.stopAllRecorder ?? null,
       sleepWakeDetector: options.sleepWakeDetector ?? null,
       telegramBridgeConfig: options.telegramBridgeConfig ?? null,

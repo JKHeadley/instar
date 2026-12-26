@@ -173,7 +173,6 @@ describe('an agent without Telegram delivers a queued app message, end to end th
       hcfg: { ...DEFAULT_HOLD_FOR_STABILITY_CONFIG, enabled: true },
       selfMachineId: SELF,
       holdsLease: () => true,
-      isStopped: () => false,
       dispatchInbound,
       forceReplace: async () => false,
       holdVerdict: () => 'deliver',

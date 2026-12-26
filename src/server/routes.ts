@@ -2338,6 +2338,8 @@ export interface RouteContext {
    *  drainer's R2.6 operator-stop validation can see stops that post-date an
    *  entry's enqueue. Wired by the boot block alongside the queue. */
   operatorStopRecorder?: ((topicId: number | null) => void) | null;
+  /** Drops the messages of one conversation that wait in the inbound queue. */
+  dropWaitingMessages?: ((sessionKey: string) => void) | null;
   /** Records the time of an `/autonomous/stop-all` in memory (reaper-open-work-revival-cmt2813 D1.3). */
   stopAllRecorder?: (() => void) | null;
   /** AgentWorktreeReaper — reclaims stale CLI worktrees. Null when not wired.
@@ -35439,6 +35441,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   fallback: 'Keep the stop outcome; queued revivals are still cancelled where custody is known',
                   reason: 'The stop recorder failed.',
                   impact: 'A revival queued before the stop may not be held at drain time.',
+                  internalOnly: true,
+                }, error); }
+                try { ctx.dropWaitingMessages?.(String(stopTopic)); }
+                catch (error) { emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.waiting-messages',
+                  primary: 'Drop the messages of this conversation that still wait in the queue',
+                  fallback: 'Keep the stop outcome; the queue checks each waiting message again before it is delivered',
+                  reason: 'The inbound queue could not be changed.',
+                  impact: 'A message written before the stop may still wait in the queue.',
                   internalOnly: true,
                 }, error); }
               }

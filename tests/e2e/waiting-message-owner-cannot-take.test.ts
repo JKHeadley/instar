@@ -74,7 +74,6 @@ describe('a message waiting on an owner that cannot take it — lifecycle (E2E)'
       store, qcfg, hcfg: { ...DEFAULT_HOLD_FOR_STABILITY_CONFIG, enabled: false },
       selfMachineId: SELF,
       holdsLease: () => true,
-      isStopped: () => false,
       // As server.ts: route first; queued → un-routable; handled here → inject.
       dispatchInbound: async (msg, handover) => {
         const out = await router.route({ sessionKey: msg.sessionKey, messageId: msg.messageId, payload: msg.payload });

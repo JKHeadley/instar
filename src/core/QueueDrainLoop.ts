@@ -109,8 +109,6 @@ export interface QueueDrainLoopDeps {
   holdsLease(): boolean;
   /** Handoff-in-progress flips the enqueue gate to refused (§3.5 ordered handoff). */
   handoffInProgress?(): boolean;
-  /** Per-topic operator-stop state (§3.6) — stop-scoped, never pause. */
-  isStopped(sessionKey: string): boolean;
   /** The §3.1 dispatch seam (via:'drain'). Bounded by dispatchDeadlineMs here. */
   dispatchInbound(msg: DrainMessage, handover: DrainHandover): Promise<DrainDispatchResult>;
   /** maxAttempts escape hatch — ONE forced re-place bypassing hold/deliver
@@ -164,6 +162,8 @@ export class QueueDrainLoop {
   /** Held-set cache (§3.2) — seqs currently excluded from selection. The
    *  first_held_at COLUMN is authoritative; this is a boot-rebuilt cache. */
   private heldSeqs = new Set<number>();
+  /** When a conversation was last stopped (ms), in this process. The rows a stop ended are ended in the store. */
+  private readonly stoppedAt = new Map<string, number>();
   /** Refusal negative cache keyed on the canonical id (§1). */
   private refusalCache = new Map<string, number>();
   private evidenceAt = -Infinity;
@@ -704,9 +704,9 @@ export class QueueDrainLoop {
         // Hold verdicts BEFORE claiming (§3.2, pure in-memory).
         const dispatchable: PendingInboundRow[] = [];
         for (const row of heads) {
-          if (this.d.isStopped(row.session_key)) {
+          if (this.stoppedSinceEnqueued(row)) {
             summary.skippedStopped += 1;
-            this.onOperatorStop(row.session_key); // settle custody now
+            this.expireStopped(row.session_key); // settle custody now
             continue;
           }
           const verdict = this.d.holdVerdict(row.session_key);
@@ -903,7 +903,7 @@ export class QueueDrainLoop {
     // The §3.4 handover contract, bound to THIS row.
     const handover: DrainHandover = {
       commitReceipt: () => this.d.store.writeReceiptIfClaimed(row.enqueue_seq, row.session_key, row.message_id, new Date(this.d.now()).toISOString()),
-      stopRecheck: () => this.d.isStopped(row.session_key),
+      stopRecheck: () => this.stoppedSinceEnqueued(row),
     };
 
     // Per-dispatch deadline (§3.4 round-3) — deadline-exceeded = failed attempt.
@@ -1042,8 +1042,19 @@ export class QueueDrainLoop {
    * makes any in-flight conditional receipt write fail atomically.
    */
   onOperatorStop(sessionKey: string): void {
+    this.stoppedAt.set(sessionKey, this.d.now());
+    this.expireStopped(sessionKey);
+  }
+
+  /** A stop covers the messages that were here when it came, never one written after it. */
+  private stoppedSinceEnqueued(row: PendingInboundRow): boolean {
+    const stop = this.stoppedAt.get(row.session_key);
+    return stop !== undefined && Date.parse(row.enqueued_at) <= stop;
+  }
+
+  private expireStopped(sessionKey: string): void {
     const nowIso = new Date(this.d.now()).toISOString();
-    const rows = this.d.store.listNonTerminal().filter((r) => r.session_key === sessionKey);
+    const rows = this.d.store.listNonTerminal().filter((r) => r.session_key === sessionKey && this.stoppedSinceEnqueued(r));
     const dropped: LossItem[] = [];
     for (const row of rows) {
       const prior = row.state as 'queued' | 'claimed';
