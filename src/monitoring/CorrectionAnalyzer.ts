@@ -80,7 +80,7 @@ export interface GateVerdict {
   /** Every open record whose key contributed evidence to this verdict. */
   clusterRecords: CorrectionRecord[];
   clusterDedupeKeys: string[];
-  /** Set when the group crosses only by its first mention: the one member that was judged, whose sentence is stored. */
+  /** Set when the wish mentioned last was judged lasting: the member whose sentence is stored, at once. */
   judged?: CorrectionRecord;
   crosses: boolean;
   /** Why it did/didn't cross — for audit + the Tier-1 supervisor. */
@@ -241,9 +241,15 @@ export class CorrectionAnalyzer {
           : `below preference gate (support ${counts.qualifyingOccurrences}/${this.gates.minSupport}, or ${spreadSupport} across ${counts.distinctTopics}/${spreadTopics} topics; days ${counts.distinctDays}/${this.gates.minDistinctDaysPreference}, sessions ${counts.distinctSessions}/${this.gates.minDistinctSessionsPreference}, keys ${clusterRecords.length})`;
         // A group that also holds a sentence loosening a rule keeps the recurrence gate: one new wish must not put an
         // approval question about an older one before the owner.
-        if (!crosses && this.gates.firstMention && !clusterRecords.some((member) => matchesPolicyRelaxation(member.learning))) {
-          judged = [...clusterRecords].reverse().find((member) => member.firstMention?.qualifies === true && member.deterministicWeight >= threshold);
-          if (judged) { crosses = true; reason = 'preference judged lasting at its first mention'; }
+        // Only the wish mentioned last counts: an earlier one may be the opposite of it. A record whose sentence was
+        // replaced keeps its count, so the recurrence gate may be crossed already; it is still stored at once.
+        if (this.gates.firstMention && !clusterRecords.some((member) => matchesPolicyRelaxation(member.learning))) {
+          const last = clusterRecords.reduce((a, b) => (b.detectedAt >= a.detectedAt ? b : a));
+          if (last.firstMention?.qualifies === true && last.deterministicWeight >= threshold) {
+            judged = last;
+            if (!crosses) reason = 'preference judged lasting at its first mention';
+            crosses = true;
+          }
         }
       } else {
         // infra-gap: minSupport AND minDistinctDays. The SECOND orthogonal prong

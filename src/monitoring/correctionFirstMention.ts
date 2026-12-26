@@ -6,6 +6,7 @@
  * only for "lasting" a second model is asked about the original AND the stored sentence. Everything this file cannot
  * read or is not sure of answers "no", and "no" means the recurrence gate as before.
  */
+import { matchesPolicyRelaxation } from './CorrectionLoopDriver.js';
 import { scrubSecrets } from './scrubSecrets.js';
 
 export type MentionDuration = 'lasting' | 'limited' | 'once';
@@ -101,6 +102,8 @@ export async function judgeFirstMention(
   if (!original || original.length > MAX_ORIGINAL) return no('message-too-long');
   if (input.stored.length > MAX_STORED) return no('sentence-too-long');
   if (input.end || namesAnEnd(original) || namesAnEnd(input.stored)) return no('names-an-end');
+  // A sentence that loosens a rule must never take the place, and the count, of the one that holds it.
+  if (matchesPolicyRelaxation(input.stored)) return no('loosens-a-rule');
   let answer: Awaited<ReturnType<FirstMentionJudge>>;
   try {
     answer = await judge(buildFirstMentionPrompt(original, input.stored));

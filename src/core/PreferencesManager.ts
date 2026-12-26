@@ -158,7 +158,7 @@ export function formatPreferencesForSessionStart(
   if (active.length === 0) return '';
 
   const header = "<auto-learned-preference src='correction-loop'>";
-  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win. Where two disagree, the newer one holds; the newest stands first.';
+  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win. The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one.';
   const footer = '</auto-learned-preference>';
 
   // Greedily include the highest-priority preferences until we'd exceed maxBytes.

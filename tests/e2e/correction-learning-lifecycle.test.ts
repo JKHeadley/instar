@@ -194,16 +194,26 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
         monitoring: { correctionLearning: { enabled: true, ...(firstMention ? { firstMention } : {}) } },
       } as InstarConfig, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
       try {
-        const ledger = new CorrectionLedger({ dbPath: path.join(dir, '.instar', 'correction-ledger.db'), machineId: 'e2e' });
-        ledger.record({ kind: 'user-preference', learning: 'Write recipes in grams.', scrubbedSummary: 's', deterministicWeight: 3, topicId: 7,
-          ...{ firstMention: { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 41, at: new Date().toISOString() } } });
-        ledger.close();
+        const wish = (learning: string) => {
+          const ledger = new CorrectionLedger({ dbPath: path.join(dir, '.instar', 'correction-ledger.db'), machineId: 'e2e' });
+          ledger.record({ kind: 'user-preference', learning, scrubbedSummary: 's', deterministicWeight: 3, topicId: 7,
+            ...{ firstMention: { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 41, at: new Date().toISOString() } } });
+          ledger.close();
+        };
+        wish('Write recipes in grams.');
         const run = await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
         expect(run.status).toBe(200);
         expect(run.body.routed.toPreferences).toBe(count);
         const start = await request(server.getApp()).get('/preferences/session-context').set(auth());
         expect(start.status).toBe(200);
         expect(String(start.body.block ?? '').includes('Write recipes in grams.')).toBe(count === 1);
+        if (!firstMention) return;
+        // The opposite has the same key: it takes the place of the kept wish.
+        wish("Don't write recipes in grams.");
+        await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
+        const later = String((await request(server.getApp()).get('/preferences/session-context').set(auth())).body.block);
+        expect(later).toContain("Don't write recipes in grams.");
+        expect(later).not.toContain('Write recipes in grams.');
       } finally {
         await server.stop();
         SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2b' });

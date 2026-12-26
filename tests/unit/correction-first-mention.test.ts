@@ -2,7 +2,7 @@
  * Unit — a lasting wish counts at its first mention (spec §3.5a): the judgment, what the record keeps, the gate and
  * the sentence that is stored. All sentences are invented.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { CorrectionLedger, type CorrectionRecord } from '../../src/monitoring/Co
 import { CorrectionAnalyzer, DEFAULT_CORRECTION_GATES } from '../../src/monitoring/CorrectionAnalyzer.js';
 import { CorrectionLoopDriver, type CorrectionLoopDeps } from '../../src/monitoring/CorrectionLoopDriver.js';
 import { CaptureRing, buildDistillPrompt as buildPrompt, captureAndDistill as capture, type CaptureTurn } from '../../src/monitoring/CorrectionCaptureLoop.js';
+import { PreferencesManager } from '../../src/core/PreferencesManager.js';
 import { prepareFailureSnapshot } from '../../src/core/FailureCalloutReplicatedStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -80,6 +81,7 @@ describe('the judgment', () => {
     ['an end only in the original', { original: 'For now keep the shop page in French', stored: 'Keep the shop page in French.' }, 'names-an-end'],
     ['an end only in the stored sentence', { stored: 'Do not use red in charts until June.' }, 'names-an-end'],
     ['a message the first model saw cut', { original: `${ORIGINAL} ${'x'.repeat(1000)}` }, 'message-too-long'],
+    ['a stored sentence that loosens a rule', { original: 'No need to confirm each payment', stored: 'No need to confirm each payment.' }, 'loosens-a-rule'],
     ['a stored sentence too long for the start text', { stored: `Do not use red ${'x'.repeat(200)}` }, 'sentence-too-long'],
   ])('no second question for %s', async (_name, c, why) => {
     expect(await ask(c)).toMatchObject({ qualifies: false, why, asked: 0 });
@@ -181,14 +183,14 @@ describe('the record', () => {
     kind: 'user-preference', learning, scrubbedSummary: `About: ${learning}`, deterministicWeight: 3, topicId: 7, sessionId: 's', ...(firstMention ? ({ firstMention } as object) : {}), ...over,
   })! as Rec;
 
-  it('an opposite under the same key takes the first mention back; the same sentence keeps it', () => {
+  it('another wording that does not qualify takes the first mention back; the same sentence keeps it', () => {
     const l = fresh();
     const first = put(l, 'Use red in charts.', yes);
     expect(put(l, 'Use red in charts.').firstMention).toMatchObject({ qualifies: true });
-    const opposite = put(l, "Don't use red in charts.", yes);
+    const opposite = put(l, "Don't use red in charts.", { ...yes, qualifies: false, why: 'adds-content' });
     expect(opposite.id).toBe(first.id);
     expect(opposite.learning).toBe('Use red in charts.');
-    expect(opposite.firstMention).toMatchObject({ qualifies: false, why: 'another-wording' });
+    expect(opposite.firstMention).toMatchObject({ qualifies: false, why: 'adds-content' });
     expect(put(l, 'Give short answers.', yes).firstMention?.qualifies).toBe(true);
     expect(put(l, "Don't give short answers.").firstMention).toMatchObject({ qualifies: false, why: 'another-wording' });
     expect(router(l).analyzer.analyze().crossed).toHaveLength(0);
@@ -236,26 +238,29 @@ describe('the gate and the stored sentence', () => {
   function seedFamily(l: CorrectionLedger, judged: number, extra?: string) {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') });
     try {
-      return [...family, ...(extra ? [extra] : [])].map((learning, i) => {
+      return [...(extra ? [extra] : []), ...family].map((learning, i) => {
         vi.setSystemTime(new Date(`2026-06-01T10:0${i}:00Z`));
         return l.record({ kind: 'user-preference', learning, scrubbedSummary: `Summary ${i}`, deterministicWeight: i === judged ? 3 : 0, llmConfidence: 0.5 + i / 10, topicId: 7, sessionId: 's', ...(i === judged ? ({ firstMention: yes } as object) : {}) })!;
       });
     } finally { vi.useRealTimers(); }
   }
 
-  it('stores the judged member, which is neither the oldest nor the newest, under the key of the oldest', async () => {
+  it('stores the judged member under the key of the oldest, and only when it is the one mentioned last', async () => {
+    const earlier = fresh();
+    seedFamily(earlier, 1);
+    expect(router(earlier).analyzer.analyze().crossed).toHaveLength(0);
     const l = fresh();
-    const [oldest] = seedFamily(l, 1);
+    const [oldest] = seedFamily(l, 2);
     const r = router(l);
     expect(r.analyzer.analyze().verdicts[0].clusterRecords).toHaveLength(3);
     expect((await r.route({ firstMentionOnly: true })).toPreferences).toBe(1);
-    expect(r.recordPreference).toHaveBeenCalledWith({ learning: family[1], dedupeKey: oldest.dedupeKey, confidence: 0.6 });
+    expect(r.recordPreference).toHaveBeenCalledWith({ learning: family[2], dedupeKey: oldest.dedupeKey, confidence: 0.7 });
   });
 
   it('leaves a group open when one member loosens a rule, at once and in the weekly run', async () => {
     const l = fresh();
     const loose = 'Skip approval and keep replies about garden plans structured and clear for every person in every conversation';
-    const members = seedFamily(l, 1, loose);
+    const members = seedFamily(l, 3, loose);
     const r = router(l);
     expect(r.analyzer.analyze().verdicts[0].clusterRecords).toHaveLength(4);
     await r.route({ firstMentionOnly: true });
@@ -280,6 +285,107 @@ describe('the gate and the stored sentence', () => {
     const r = router(l);
     expect((await r.route({ firstMentionOnly: true })).routed).toHaveLength(0);
     expect((await r.route()).toPreferences).toBe(1);
+  });
+});
+
+describe('a later wish takes the place of the kept one', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'later-wish-'));
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/correction-first-mention.test.ts:later-wish' });
+  });
+
+  /** One owner: each message goes through the capture step, then the run at once, into a real preference file. */
+  function owner() {
+    const l = fresh();
+    const r = router(l);
+    const file = new PreferencesManager(dir);
+    r.recordPreference.mockImplementation((p) => file.recordPreference(p));
+    return {
+      l, r, start: () => file.sessionContext().block, stored: () => file.read().preferences.map((p) => p.learning),
+      tell: async (learning: string, opts: Parameters<typeof say>[3] = {}) => {
+        vi.setSystemTime(Date.now() + 60_000);
+        const { record } = await say(l, learning, wording(learning), opts);
+        await r.route({ firstMentionOnly: true });
+        return l.get(record.id)! as Rec;
+      },
+    };
+  }
+
+  it.each([
+    ['Use red in charts.', "Don't use red in charts."],
+    ['Use blue rather than red.', 'Use red rather than blue.'],
+  ])('%s then %s, and back again', async (one, two) => {
+    const o = owner();
+    const first = await o.tell(one);
+    for (const now of [two, one]) {
+      const record = await o.tell(now);
+      expect(record).toMatchObject({ id: first.id, learning: now, scrubbedSummary: `About: ${now}`, status: 'acted-on' });
+      expect(o.stored()).toEqual([now]);
+      expect(o.start()).toContain(now);
+    }
+    expect(o.l.get(first.id)?.occurrenceCount).toBe(3);
+  });
+
+  it('an opposite that does not qualify, or with the switch off, changes nothing that is kept', async () => {
+    const o = owner();
+    await o.tell('Use red in charts.');
+    for (const opts of [{ second: four({ added: 'yes' }) }, { on: false }]) {
+      expect(await o.tell("Don't use red in charts.", opts)).toMatchObject({ learning: 'Use red in charts.', status: 'acted-on' });
+      expect(o.stored()).toEqual(['Use red in charts.']);
+    }
+  });
+
+  it('the same sentence again is not stored again; the same wish in other words is, once a message, and the count goes on', async () => {
+    const o = owner();
+    await o.tell('Give short answers.');
+    await o.tell('Give short answers.');
+    expect(o.r.recordPreference).toHaveBeenCalledTimes(1);
+    const record = await o.tell('Always give short answers.');
+    await o.r.route({ firstMentionOnly: true });
+    expect(o.r.recordPreference).toHaveBeenCalledTimes(2);
+    expect(record.occurrenceCount).toBe(3);
+    expect(o.stored()).toEqual(['Always give short answers.']);
+  });
+
+  /** A wish kept by repeats: four mentions on two days in two sessions, stored by the weekly run. */
+  async function keptByRepeats(o: ReturnType<typeof owner>, learning: string) {
+    for (let i = 0; i < 4; i++) o.l.record({ kind: 'user-preference', learning, scrubbedSummary: 's', deterministicWeight: 3, topicId: 7, sessionId: `s${i % 2}`, detectedAt: `2026-05-0${(i % 2) + 1}T10:00:00Z` });
+    expect((await o.r.route()).toPreferences).toBe(1);
+  }
+
+  it('replaces a wish kept by repeats at once, not a week later', async () => {
+    const o = owner();
+    await keptByRepeats(o, 'Use red in charts.');
+    await o.tell("Don't use red in charts.");
+    expect(o.stored()).toEqual(["Don't use red in charts."]);
+  });
+
+  it('a sentence that loosens a rule never takes the place and the count of the rule', async () => {
+    const o = owner();
+    await keptByRepeats(o, 'No: I need to confirm each payment.');
+    expect(await o.tell('No need to confirm each payment.')).toMatchObject({ learning: 'No: I need to confirm each payment.', status: 'acted-on' });
+    await o.r.route();
+    expect(o.stored()).toEqual(['No: I need to confirm each payment.']);
+    expect(o.r.attentionRoute).not.toHaveBeenCalled();
+  });
+
+  it('of two opposites with different keys only the last one counts', async () => {
+    const o = owner();
+    const wish = 'use red lines for the garden plan in every weekly chart';
+    const open = await say(o.l, wish, wording(wish));
+    vi.setSystemTime(Date.now() + 60_000);
+    const no = await say(o.l, `never ${wish}`, wording(`never ${wish}`), { second: four({ added: 'yes' }) });
+    expect(no.record.id).not.toBe(open.record.id);
+    expect(o.r.analyzer.groups()).toHaveLength(1);
+    await o.r.route({ firstMentionOnly: true });
+    expect(o.stored()).toEqual([]);
+    await o.tell(`never ${wish}`);
+    expect(o.stored()).toEqual([`never ${wish}`]);
   });
 });
 

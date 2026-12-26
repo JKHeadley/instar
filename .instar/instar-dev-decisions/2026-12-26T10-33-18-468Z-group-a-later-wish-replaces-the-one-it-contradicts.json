@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-26T10:33:18.468Z",
+  "slug": "group-a-later-wish-replaces-the-one-it-contradicts",
+  "headCommit": "6aee19a25d86fe3d8da412db753c4e8f683502c0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 31,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PreferencesManager.ts",
+      "src/monitoring/CorrectionAnalyzer.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/monitoring/correctionFirstMention.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0e6e2d31ee4b5fc2b6bd8940f5cef68765aa0fb6c68e32e115ac7a1095c68a99",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Advice only, behind a switch that is off; the one part that always works is a clearer sentence. Undone by the switch or a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T10-32-56-785Z-group-a-later-wish-replaces-the-one-it-contradicts-62c907e1.json",
+      "hash": "e14130bac90b12762b168777327b19fec1486f3a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-later-wish-replaces-the-one-it-contradicts.md",
+      "hash": "c3d6940e2d277276f5ca50fc7675cabd41fa1fb0",
+      "stagedHash": "c3d6940e2d277276f5ca50fc7675cabd41fa1fb0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 103
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 101
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 124
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 174
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 522
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 171
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 303
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 102
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1332
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PreferencesManager.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4601e48679dc724fab1376d01a802c78a7bbbedf",
+        "stagedBlob": "9839a2989f7aa4005a209c63469eb2ae477d3eea"
+      },
+      {
+        "path": "src/monitoring/CorrectionAnalyzer.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "d79f7938be2b4cd80d996a7ebd0b920685b99367",
+        "stagedBlob": "001473cdb7de0c471c785da38224f1d4475c2bf5"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "5bd7ae8dafc0cb3697bfb2f24ac814eb5cc9a329",
+        "stagedBlob": "739fb90daf8dbab93c97035e10526e83f364183f"
+      },
+      {
+        "path": "src/monitoring/correctionFirstMention.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "949580d7b37867e54dfc38eb4dd457db6b9cc92b",
+        "stagedBlob": "22251ac88aa6278f3f29b37af3631e7055075f29"
+      }
+    ]
+  }
+}
