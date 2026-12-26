@@ -872,7 +872,8 @@ export class TelegramAdapter implements MessagingAdapter {
 
   // Session management callbacks (wired by server.ts)
   public onInterruptSession: ((sessionName: string) => Promise<boolean>) | null = null;
-  public onRestartSession: ((sessionName: string, topicId: number) => Promise<void>) | null = null;
+  /** Resolves to null when the session was restarted, else to the sentence for the person. */
+  public onRestartSession: ((sessionName: string, topicId: number) => Promise<string | null>) | null = null;
   public onListSessions: (() => Array<{ name: string; tmuxSession: string; status: string; alive: boolean }>) | null = null;
   public onIsSessionAlive: ((tmuxSession: string) => boolean) | null = null;
   public onIsSessionActive: ((tmuxSession: string) => Promise<boolean>) | null = null;
@@ -1821,8 +1822,8 @@ export class TelegramAdapter implements MessagingAdapter {
       this.clearStallForTopic(topicId);
       await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, `Restarting "${sessionName}"...`)).catch(() => {});
       try {
-        await this.onRestartSession(sessionName, topicId);
-        await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, 'Session restarted.')).catch(() => {});
+        const refusal = await this.onRestartSession(sessionName, topicId);
+        await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, refusal ?? 'Session restarted.')).catch(() => {});
       } catch (err) {
         console.error(`[telegram] Restart failed:`, err);
         await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, 'Restart didn\'t work. The session may need to be recreated — try sending a new message.')).catch(() => {});
@@ -4885,8 +4886,8 @@ export class TelegramAdapter implements MessagingAdapter {
       this.clearStallForTopic(topicId);
       await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, `Restarting "${sessionName}"...`)).catch(() => {});
       try {
-        await this.onRestartSession(sessionName, topicId);
-        await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, 'Session restarted.')).catch(() => {});
+        const refusal = await this.onRestartSession(sessionName, topicId);
+        await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, refusal ?? 'Session restarted.')).catch(() => {});
       } catch (err) {
         console.error(`[telegram] Restart failed:`, err);
         await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, 'Restart didn\'t work. The session may need to be recreated — try sending a new message.')).catch(() => {});
