@@ -179,6 +179,9 @@ const AFFIRMATIVE_APPROVER_REASONS = new Set([
   'owned-identity', 'tagged-vault-entry',
 ]);
 
+/** Reasons that only say "this could not be read". They are recorded, and end with a complete later read. */
+const UNREAD_LOGIN_REASONS = new Set(['agent-github-login-unreadable', 'agent-github-accounts-unreadable']);
+
 export interface ExecutorAvailability {
   available: boolean;
   reason: UnavailableReason | 'ok';
@@ -384,14 +387,18 @@ export class FeedbackExecutorService {
     const current = approverIndependence(approver.login, facts);
     // Sticky: once the agent was seen able to act as this approver, removing the evidence (e.g. a
     // Bearer-only edit of the profile registry) does not make it independent again. Only the
-    // PIN-bound acceptance of the full recorded set lets the executor run.
+    // PIN-bound acceptance of the exact set that counts lets the executor run.
     const stickyKey = `exec:approver_dependence:${approver.login.toLowerCase()}`;
     const sticky = this.metaJson<string[]>(stickyKey) ?? [];
     const union = [...new Set([...sticky, ...current.reasons])].sort();
     if (union.length !== sticky.length) this.setMeta(this.opts.ownerEpoch(), stickyKey, union);
-    const independence = { independent: union.length === 0, reasons: union };
+    // A read that failed once is no such finding: it stops counting when login AND list are read now.
+    const readNow = !current.reasons.some((reason) => UNREAD_LOGIN_REASONS.has(reason));
+    const reasons = readNow ? union.filter((reason) => !UNREAD_LOGIN_REASONS.has(reason)) : union;
+    const independence = { independent: reasons.length === 0, reasons };
     const acceptance = this.approverAcceptance();
-    const accepted = !independence.independent && acceptance !== null && acceptance.approver.toLowerCase() === approver.login.toLowerCase()
+    // A failed read refuses whatever was accepted, also a set that names the failed read.
+    const accepted = readNow && !independence.independent && acceptance !== null && acceptance.approver.toLowerCase() === approver.login.toLowerCase()
       && JSON.stringify([...independence.reasons].sort()) === JSON.stringify(acceptance.reasons);
     const extra = { slug: remote.slug, approver: approver.login, independence: { ...independence, accepted }, publisher: facts.agentGithubLogin };
     if (!independence.independent && !accepted) return out('approver-not-independent', extra);

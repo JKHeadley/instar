@@ -18,6 +18,7 @@
 //     it is never a release inventory.
 
 import { ago } from './home-model.js';
+import { executorStateSentence } from '../feedback-triage.js';
 
 export const DEV_TOOLS_KEY = 'instar_console_dev_tools';   // per-browser "show developer tools" switch
 export const WATCHER_CADENCE_MS = 600000;                  // GreenPrAutoMerger tickIntervalMs default (10 min)
@@ -642,7 +643,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
       authorityWords: summary ? `Triage is ${AUTHORITY_WORDS[summary.authority] || summary.authority || 'in an unknown state'}.` : null,
       calls: summary ? `${summary.callsUsedToday || 0} of ${summary.maxCallsPerDay || 0} model calls used today.` : null },
     ignoreLive: summary ? Boolean(summary.ignoreLive) : null, ignoreLiveRecommended: Boolean(summary && summary.ignoreLiveRecommended && !summary.ignoreLive),
-    executor: exec ? `The fix worker is ${executorWords}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
+    executor: exec ? executorStateSentence(exec) || `The fix worker is ${executorWords}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
   };
   const dd = states.drain === 'ok' ? (res.drain.data || {}) : null;
   const technical = dd ? {

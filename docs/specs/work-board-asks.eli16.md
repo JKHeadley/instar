@@ -22,7 +22,7 @@ Each card has its own chat, and that chat is a real Instar conversation. When yo
 
 These are built into the code, not left to the agent to remember:
 
-1. **Only a person can approve.** The agent can propose a card but can never approve it, and nothing typed in a card's chat counts as an approval. An approval comes from you, proven by your dashboard PIN or by Face ID on your phone.
+1. **Only a person can approve.** The agent can propose a card but can never record an approval on it. An approval on the card comes from you, proven by your dashboard PIN or by Face ID on your phone. If a card only asks you something and you answer in the conversation in your own words, that is your decision: the agent takes its card back, names your message, and does what you said. It does not ask for a tap as well. A tap is still needed for spending, keys and sign-ins, pairing a phone or another agent, more rights for an agent, and anything else the server only does after a tap.
 2. **Approval follows who wrote the card.** If the agent wrote any important part of a card, it waits for your approval before it starts. If you wrote the whole card yourself, that was the instruction, and it starts. Work that sends something outside the team or spends money always needs its own approval.
 3. **Your tap covers exactly what you saw.** The approval is tied to the card's wording, checklist, links and the question on screen. If any of that changes afterwards, the approval no longer counts and the card comes back to you. Fixing a typo in a part that does not matter does not ask again.
 4. **You can always stop.** Hold, withdraw approval, reopen and archive are never refused, even if the card changed a second ago or another machine is behind.

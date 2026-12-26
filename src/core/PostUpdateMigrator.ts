@@ -245,6 +245,7 @@ import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from '
 import { IMPORTED_HISTORY_PROJECT_PATH, IMPORTED_HISTORY_STATE_PATH } from './importedHistoryPaths.js';
 import { RESUME_QUEUE_TOPIC_STOP_REWRITES } from './resumeQueueTopicStopText.js';
 import { DASHBOARD_PIN_REWRITES } from './dashboardPinSentenceText.js';
+import { CARD_ANSWER_REWRITES } from './cardAnswerSentenceText.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -18983,7 +18984,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * content-sniffed step replaces each exact old string with its new text in
    * CLAUDE.md, AGENTS.md and GEMINI.md where they exist. Idempotent: a file
    * with none of the old strings is untouched. The sentences about the dashboard
-   * PIN (dashboardPinSentenceText.ts) are replaced in the same pass.
+   * PIN (dashboardPinSentenceText.ts) and about answers to cards (cardAnswerSentenceText.ts) are replaced in the same pass.
    */
   private migrateResumeQueueTopicStopText(result: MigrationResult): void {
     for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
@@ -18998,7 +18999,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       let next = content;
       let replaced = 0;
-      for (const [oldText, newText] of [...RESUME_QUEUE_TOPIC_STOP_REWRITES, ...DASHBOARD_PIN_REWRITES]) {
+      for (const [oldText, newText] of [...RESUME_QUEUE_TOPIC_STOP_REWRITES, ...DASHBOARD_PIN_REWRITES, ...CARD_ANSWER_REWRITES]) {
         if (!next.includes(oldText)) continue;
         next = next.split(oldText).join(newText);
         replaced++;
@@ -19009,7 +19010,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       try {
         fs.writeFileSync(filePath, next);
-        result.upgraded.push(`${name}: rewrote ${replaced} outdated instruction line(s) (emergency stop, revival queue, dashboard PIN)`);
+        result.upgraded.push(`${name}: rewrote ${replaced} outdated instruction line(s) (emergency stop, revival queue, dashboard PIN, answers to cards)`);
       } catch (err) {
         result.errors.push(`${name}: resume-queue topic-stop text write failed: ${err instanceof Error ? err.message : String(err)}`);
       }

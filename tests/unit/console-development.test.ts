@@ -297,6 +297,19 @@ describe('Feedback', () => {
     expect(f.todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
     expect(f.settings.executor).toContain('paused while its approval settings are checked');
   });
+  it('ready with a limit of zero says that nothing starts, and asks nothing', () => {
+    const f = (maxStartsPerDay: number) => buildFeedback(feedbackOk({ execute: ok({ reason: 'ok', needsApproverAcceptance: false, attempts: [], limits: { maxStartsPerDay } }) }), NOW);
+    expect(f(0).settings.executor).toBe('The fix worker is ready, but its limit is zero starts a day, so it starts nothing.');
+    expect(f(0).todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
+    expect(f(1).settings.executor).toBe('The fix worker is ready to work on the top items.');
+  });
+  it.each(['agent-github-login-unreadable', 'agent-github-accounts-unreadable'])('says that the latest check could not read (%s), only while it is so', (reason) => {
+    const exec = (reasons: string[]) => buildFeedback(feedbackOk({
+      execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: false, attempts: [], availability: { independence: { reasons } } }),
+    }), NOW).settings.executor;
+    expect(exec([reason])).toBe('The latest check could not verify the GitHub sign-in or account list. The fixer will stay paused until both checks succeed.');
+    expect(exec(['vault-names-unreadable'])).toContain('paused while its approval settings are checked');
+  });
   it('any failed read that feeds the to-do list makes the headline "can’t tell", never "Nothing needs you"', () => {
     const f = buildFeedback(feedbackOk({ triageSummary: fail('no answer within 5 seconds') }), NOW);
     expect(f.state).toBe('cant-tell');

@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-feedback-fixer-and-written-answers",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:48:39.712Z",
+  "artifactPath": "upgrades/side-effects/group-feedback-fixer-and-written-answers.md",
+  "artifactSha256": "90a8a8083432c9b25233699cb67a3dc99c38a7d8c4aefcb03b833ecf2d656bab",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "dashboard/feedback-triage.js",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/cardAnswerSentenceText.ts",
+    "src/data/awareness/document-decisions.md",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/reviewGate.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/card-answer-sentences.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "tests/unit/feedback-triage-ui.test.ts",
+    "tests/unit/work-board-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/feedback-fixer-and-written-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-feedback-fixer-and-written-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2fef5d158d0851af72336bab105fc77baf42c95351965bd0e88e6311470fefe8",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T20:48:40.868Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

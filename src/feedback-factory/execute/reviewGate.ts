@@ -46,8 +46,10 @@ export function approverIndependence(approver: string, facts: AgentIdentityFacts
   if (facts.agentGithubLogin === null) reasons.push('agent-github-login-unreadable');
   else if (facts.agentGithubLogin.toLowerCase() === a) reasons.push('agent-github-login');
   // Any account gh can switch to is an account the agent can act as, active or not.
-  if (facts.agentGithubAccounts === null) reasons.push('agent-github-accounts-unreadable');
-  else if (facts.agentGithubAccounts.some((login) => login.toLowerCase() === a)) reasons.push('agent-github-account');
+  // An empty list, or one without the current login, is no complete read and proves nothing.
+  const listed = facts.agentGithubAccounts?.map((login) => login.toLowerCase()) ?? [];
+  if (listed.length === 0 || (facts.agentGithubLogin !== null && !listed.includes(facts.agentGithubLogin.toLowerCase()))) reasons.push('agent-github-accounts-unreadable');
+  if (listed.includes(a)) reasons.push('agent-github-account');
   if ((facts.unreadableSources ?? []).length > 0) reasons.push('identity-registry-unreadable');
   // The vault's key names are part of the evidence: an unreadable vault proves nothing.
   if (facts.vaultNames === null) reasons.push('vault-names-unreadable');

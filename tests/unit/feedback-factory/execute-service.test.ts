@@ -53,15 +53,86 @@ describe('availability and refusal', () => {
     const acceptance = h.exec.summary().approverAcceptance;
     h.repo.viewer = null;
     expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
-    h.repo.viewer = 'Publisher';
-    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    h.repo.viewer = 'agent-bot';
+    expect((await h.exec.refreshAvailability()).reason).toBe('ok');
     expect(h.exec.summary()).toMatchObject({ needsApproverAcceptance: false, approverAcceptance: acceptance });
     expect(h.exec.actionItems().some((item) => item.metaKey.startsWith('action_list:exec:approver:'))).toBe(false);
+  });
+
+  const reasonsNow = async () => { const a = await h.exec.refreshAvailability(); return [a.reason, a.independence?.reasons]; };
+
+  it('a failed read of the sign-in or the account list refuses, and the next complete read frees it', async () => {
+    h = await createExecHarness();
+    expect(await reasonsNow()).toEqual(['ok', []]);
+    h.repo.viewer = null;
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['agent-github-login-unreadable']]);
+    h.repo.viewer = 'agent-bot';
+    expect(await reasonsNow()).toEqual(['ok', []]);
+    h.repo.accounts = null;
+    // The new failure refuses, and the record of the first one was kept.
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['agent-github-accounts-unreadable', 'agent-github-login-unreadable']]);
+    h.repo.accounts = ['Agent-Bot'];
+    expect(await reasonsNow()).toEqual(['ok', []]);
+  });
+
+  it.each([['an empty list', [] as string[]], ['a list without this login', ['another-bot']]])('%s proves nothing: it refuses from the first check, frees and refuses again', async (_name, accounts) => {
+    h = await createExecHarness();
+    for (let round = 0; round < 2; round++) {
+      h.repo.accounts = accounts;
+      expect(await reasonsNow()).toEqual(['approver-not-independent', ['agent-github-accounts-unreadable']]);
+      h.repo.accounts = ['agent-bot'];
+      expect(await reasonsNow()).toEqual(['ok', []]);
+    }
+  });
+
+  it('a seen reason stays through failed and complete reads; its acceptance fits again, and only that one', async () => {
+    h = await createExecHarness();
+    h.identity.profileAccounts = [{ service: 'github', identity: 'Owner', vaultRefs: [] }];
+    await h.exec.refreshAvailability();
+    h.exec.setApproverAcceptance('Owner', ['browser-profile-account'], 'dashboard-pin:made-up');
+    expect((await h.exec.refreshAvailability()).reason).toBe('ok');
+    h.repo.viewer = null;
+    expect((await h.exec.refreshAvailability()).available).toBe(false);
+    h.repo.viewer = 'agent-bot';
+    h.identity.profileAccounts = []; // the evidence is gone, the reason is not
+    expect(await reasonsNow()).toEqual(['ok', ['browser-profile-account']]);
+    h.identity.ownedIdentities = [{ service: 'github', identity: 'owner' }];
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['browser-profile-account', 'owned-identity']]);
+    h.exec.setApproverAcceptance('Owner', ['owned-identity'], 'dashboard-pin:made-up-2');
+    expect((await h.exec.refreshAvailability()).available).toBe(false);
+  });
+
+  it('a failed read refuses even with an acceptance that names exactly this failure', async () => {
+    h = await createExecHarness();
+    h.exec.setApproverAcceptance('Owner', ['agent-github-login-unreadable'], 'dashboard-pin:made-up');
+    h.repo.viewer = null;
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['agent-github-login-unreadable']]);
+    h.repo.viewer = 'agent-bot';
+    expect(await reasonsNow()).toEqual(['ok', []]);
+  });
+
+  it('another unreadable source is not covered by a good read of the sign-in', async () => {
+    h = await createExecHarness();
+    let unreadableSources = ['playwright-profiles'];
+    (h.exec as unknown as { opts: { identityFacts: () => unknown } }).opts.identityFacts = () => ({ ...h.identity, unreadableSources });
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['identity-registry-unreadable']]);
+    unreadableSources = [];
+    expect(await reasonsNow()).toEqual(['approver-not-independent', ['identity-registry-unreadable']]);
+  });
+
+  it('zero starts a day: an accepted decision starts nothing', async () => {
+    h = await createExecHarness({ config: { maxStartsPerDay: 0, dryRun: false } });
+    h.identity.profileAccounts = [{ service: 'github', identity: 'Owner', vaultRefs: [] }];
+    h.exec.setApproverAcceptance('Owner', ['browser-profile-account'], 'dashboard-pin:made-up');
+    const { initiativeId } = await startOne();
+    expect(h.exec.summary()).toMatchObject({ reason: 'ok', needsApproverAcceptance: false, startsToday: 0 });
+    expect(h.execStore.latestFor(initiativeId)).toBeNull();
   });
 
   it('refuses to run when the agent itself could act as the approver; a PIN-bound acceptance lets it run', async () => {
     h = await createExecHarness();
     h.repo.viewer = 'owner'; // the agent's own GitHub login IS the repository owner (case-insensitive)
+    h.repo.accounts = ['owner'];
     const refused = await h.exec.refreshAvailability();
     expect(refused).toMatchObject({ available: false, reason: 'approver-not-independent', approver: 'Owner' });
     expect(refused.independence?.reasons).toContain('agent-github-login');
@@ -78,7 +149,7 @@ describe('availability and refusal', () => {
     h.identity.profileAccounts = [];
     const sticky = await h.exec.refreshAvailability();
     expect(sticky.reason).toBe('approver-not-independent');
-    expect(sticky.independence?.reasons).toEqual(['agent-github-login', 'browser-profile-account']);
+    expect(sticky.independence?.reasons).toEqual(['agent-github-account', 'agent-github-login', 'browser-profile-account']);
     const plan2 = h.exec.planApproverAcceptance();
     if (!plan2.ok) throw new Error('expected a plan');
     h.exec.setApproverAcceptance('Owner', plan2.reasons, 'dashboard-pin:test-2');
