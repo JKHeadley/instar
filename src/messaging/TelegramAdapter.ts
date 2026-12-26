@@ -29,7 +29,7 @@ import { recordTelegramEditRejection, takeTelegramEditRejection } from './Telegr
  * No external dependencies — uses native fetch for Telegram API calls.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity.js';
 import { LogLineCounter } from './shared/LogLineCounter.js';
@@ -75,7 +75,7 @@ import { AspAuthorshipJoin, type MessageAuthorship } from '../core/AspAuthorship
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
 import { anonymousAdminTopic, anonymousAdminNotice } from './anonymousTelegramAdmin.js';
 import { normalizeInboundThread, inboundTopicId, toWireParams, isIssuesTopicId, ISSUES_TOPIC_OFFSET } from './telegramTopicSpace.js';
-import { admitItemToHub, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
+import { admitItemToHub, isFleetWatchdogNotice, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
 import { topicRef } from './shared/topicRef.js';
 import { composeInboundPayload, escapeTypedPathTags, historyTextFor, toWireMedia, type InboundMediaLocal } from '../core/inboundMedia.js';
 import { displayName as mediaDisplayName } from '../core/appMediaTypes.js';
@@ -804,6 +804,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private attentionHubFilterMode!: AttentionHubFilterMode;
   /** Last hub post time per item id — an upserted item is reposted at most every 6 h. */
   private attentionHubLastPost: Map<string, { at: number; priority: AttentionItem['priority'] }> = new Map();
+  /** Items whose post may have arrived, or may still: the send failed without proof that Telegram did not take it. */
+  private attentionHubMaybePosted: Set<string> = new Set();
   // ── Lifecycle (attention-lifecycle-close-on-cause) ──
   /** alias id → canonical row id, rebuilt on load. */
   private attentionAliasIndex: Map<string, string> = new Map();
@@ -5782,7 +5784,7 @@ export class TelegramAdapter implements MessagingAdapter {
       this.saveAttentionItems();
       return attention;
     }
-    if (this.selectivity?.holdsCategory(categoryForAttention(item.sourceContext, item.lane))) {
+    if (!this.outageNoticeMayGoOut(item) && this.selectivity?.holdsCategory(categoryForAttention(item.sourceContext, item.lane))) {
       const attention = admitted.item;
       this.attentionItems.set(attention.id, attention);
       attention.hubHeld = true; attention.coalesced = true;
@@ -5809,7 +5811,10 @@ export class TelegramAdapter implements MessagingAdapter {
       }
       const actionableTransition = healthLane && admitted.item.hubHeld === true
         && isOpenAttentionStatus(admitted.item.status);
-      if ((admitted.repost || actionableTransition)
+      // The watchdog repeats a notice only while it was not sent (over the owner's limit, or Telegram was slow).
+      const unsent = isFleetWatchdogNotice(item) && isOpenAttentionStatus(admitted.item.status)
+        && ['pending', 'unknown'].includes(this.attentionDelivery(admitted.item.id));
+      if (unsent || (admitted.repost || actionableTransition)
         && (routing?.hubOnly || this.attentionRoutingMode === 'single-topic' || healthLane)) {
         const hubTopicId = healthLane && this.agentHealthLaneCfg.enabled
           ? await this.routeToAgentHealthLane(admitted.item)
@@ -5959,6 +5964,32 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     return attention;
+  }
+
+  /**
+   * What became of an item's notice: "sent" once Telegram took it, "stored" when it is only kept on
+   * the list, "unknown" when a send failed and the message may have arrived all the same, "pending"
+   * when it may still go out and is not to be called sent. Known since this server's start; an item
+   * posted before that reads "pending".
+   */
+  attentionDelivery(id: string): 'sent' | 'stored' | 'unknown' | 'pending' {
+    if (this.attentionHubLastPost.has(id) || this.attentionItemToTopic.has(id)) return 'sent';
+    if (this.attentionHubMaybePosted.has(id)) return 'unknown';
+    const item = this.attentionItems.get(id);
+    // A watchdog notice that may go out is held only by the limit on notices, and that passes.
+    return item?.hubHeld && !this.outageNoticeMayGoOut(item) ? 'stored' : 'pending';
+  }
+
+  /** Only a refusal that is final, or a hold before anything was prepared, proves that nothing goes out. After a failed connection the send store tries again by itself. */
+  private noteMaybePosted(id: string, err: unknown): void {
+    const notSent = err instanceof TelegramOriginHoldError
+      && (err.operationId === null || (err.outcome === 'known-failed' && err.reason !== 'telegram-429'));
+    if (!notSent) this.attentionHubMaybePosted.add(id);
+  }
+
+  /** The fleet watchdog's notice reaches the person without being chosen, unless the owner chose quiet. */
+  private outageNoticeMayGoOut(item: AttentionObservation): boolean {
+    return isFleetWatchdogNotice(item) && !this.selectivity?.choseQuiet('attention-item');
   }
 
   /** Persist an attention item and confirm that its notice reached Telegram.
@@ -6322,6 +6353,12 @@ export class TelegramAdapter implements MessagingAdapter {
    * unavailable (the item is still recorded in the store).
    */
   private attentionEnvelope(item: AttentionItem): OutboundEnvelope {
+    // Every attempt is an episode of its own. A second outage lands on the row of the first and keeps
+    // its id, and the limit notes an episode before the send, so with the id alone a new outage or a
+    // failed send would count as a repeat for six hours. "Once" is kept by attentionHubLastPost.
+    if (isFleetWatchdogNotice(item)) {
+      return { origin: 'automated', category: 'attention-item', significantClass: 'agent-cannot-operate', sourceContext: `${randomUUID()}:${item.id}` };
+    }
     return { origin: 'automated', category: categoryForAttention(item.sourceContext, item.lane),
       sourceContext: item.sourceContext ?? item.category ?? 'attention' };
   }
@@ -6386,6 +6423,7 @@ export class TelegramAdapter implements MessagingAdapter {
         // The holder could not be reached and nothing was prepared: no topic self-heal can help
         // (it needs the same holder). Queue one re-post instead.
         if (relayNothingPrepared(err)) { this.addPendingHubRepost(item.id); return injected; }
+        this.noteMaybePosted(item.id, err);
         console.warn(`[telegram] attention hub send to injected topic ${injected} failed (${err}); self-healing a hub topic`);
       }
     }
@@ -6410,10 +6448,13 @@ export class TelegramAdapter implements MessagingAdapter {
     // Best-effort hub post; the item is already recorded in the attention
     // store. If the hub was deleted out from under us, drop the cached id so
     // it's recreated next time.
-    await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, detail, { formatMode: 'html', silent: item.silent === true, kindMetadata }))
-      .then(() => { markPosted(); this.deletePendingHubRepost(item.id); })
+    await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, detail, { ...(isFleetWatchdogNotice(item) ? { envelope: this.attentionEnvelope(item) } : {}), formatMode: 'html', silent: item.silent === true, kindMetadata }))
+      .then((sent) => {
+        if (sent.recorded && isFleetWatchdogNotice(item)) { item.hubHeld = true; this.saveAttentionItems(); return; }
+        markPosted(); this.deletePendingHubRepost(item.id); })
       .catch((err: unknown) => {
         if (relayNothingPrepared(err)) { this.addPendingHubRepost(item.id); return; }
+        this.noteMaybePosted(item.id, err);
         this.attentionHubTopicId = null;
       }); // @silent-fallback-ok — the item is recorded in the store; an unreachable holder queues a re-post
     return topicId;
@@ -6627,6 +6668,7 @@ export class TelegramAdapter implements MessagingAdapter {
     delete row.closedBy;
     delete row.resolution;
     this.attentionHubLastPost.delete(row.id);
+    this.attentionHubMaybePosted.delete(row.id);
     this.saveAttentionItems();
     this.appendAttentionLifecycleLog({ ts: nowIso, id: row.id, conditionKey: attentionConditionKeyOf(row), event: 'reopened', episode: row.episode, byId: obs.id });
     return { kind: 'existing', item: row, repost: true };

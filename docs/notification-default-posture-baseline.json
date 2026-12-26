@@ -48,7 +48,7 @@
     "src/commands/server.ts": "Server composition: lost-message and standby notices answering a person's own message (4 literals).",
     "src/lifeline/TelegramLifeline.ts": "The lifeline telling a person their message could not be delivered (1 literal), and a watching machine telling them that the leading one is gone, at most two messages for one outage and off unless set (2 literals).",
     "src/messaging/NotificationSelectivityGate.ts": "The gate itself: store-failure data-loss attention item, its significant classes, and command responses (6 literals).",
-    "src/messaging/TelegramAdapter.ts": "sendOfferList owner-decision envelope and command responses to the person's own command (2 literals). The third site answers a group admin who writes under the group's name: a fixed text, only as the reply to that person's own message, in the same topic and at most once a minute there. Without it their message would get no answer at all (1 literal).",
+    "src/messaging/TelegramAdapter.ts": "sendOfferList owner-decision envelope and command responses to the person's own command (2 literals). The third site answers a group admin who writes under the group's name: a fixed text, only as the reply to that person's own message, in the same topic and at most once a minute there. Without it their message would get no answer at all (1 literal). The fourth site is the fleet watchdog's word that another agent's server is down and could not be repaired, or that it is back: fixed texts, one of each per outage, because that agent cannot speak for itself; an owner who chose quiet for these notices does not get them (one envelope, 2 literals: its category and its class).",
     "src/messaging/telegram-origin/TelegramOriginService.ts": "The promoted release announcement through the origin service (2 literals).",
     "src/monitoring/SessionMonitor.ts": "The parameter type of the lost-message and standby notice to a person whose session died; the send itself passes { category } through a variable (1 literal, a type annotation).",
     "src/server/routes.ts": "Route composition: update announcements, command responses, standby and pairing-outcome replies (7 literals). The additional site delivers agent pairing progress and results only when tied to the verified owner’s original invitation message in that topic.",
@@ -60,7 +60,7 @@
     "src/commands/server.ts": 4,
     "src/monitoring/SessionMonitor.ts": 1,
     "src/messaging/NotificationSelectivityGate.ts": 6,
-    "src/messaging/TelegramAdapter.ts": 3,
+    "src/messaging/TelegramAdapter.ts": 5,
     "src/messaging/telegram-origin/TelegramOriginService.ts": 2,
     "src/monitoring/OnlineBackupWatch.ts": 2
   }

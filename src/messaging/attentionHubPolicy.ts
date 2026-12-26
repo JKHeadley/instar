@@ -21,6 +21,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { FLEET_WATCHDOG_SOURCE, isFixedHealthAlert } from './fixedHealthAlerts.js';
 
 export type AttentionHubFilterMode = 'signal' | 'all';
 
@@ -57,6 +58,9 @@ const NEEDS_USER_SOURCES: ReadonlyArray<{ source: string; idPrefix?: string; min
   { source: 'passkey-revoke-outbox' },
   // The monthly bench found an above-noise routing change; only the operator applies it.
   { source: 'bench-refresh', idPrefix: 'bench-refresh:routing-diff' },
+  // Another agent's server is down and could not be repaired, and later: it is back.
+  { source: FLEET_WATCHDOG_SOURCE, idPrefix: 'fleet-watchdog-heal-fail-', minPriority: 'HIGH' },
+  { source: FLEET_WATCHDOG_SOURCE, idPrefix: 'fleet-watchdog-recovered-' },
 ];
 
 const PRIORITY_RANK: Record<HubItemLike['priority'], number> = { LOW: 0, NORMAL: 1, HIGH: 2, URGENT: 3 };
@@ -80,6 +84,16 @@ export function admitItemToHub(item: HubItemLike, mode: AttentionHubFilterMode):
     return { admit: true, reason: 'needs-user-source' };
   }
   return { admit: false, reason: 'automated-status' };
+}
+
+/**
+ * Whether this is the fleet watchdog's word that an agent's server is down or back. The agent it is
+ * about cannot speak for itself, so the notice is sent, not only stored, also under quiet-by-default.
+ * That holds for its fixed texts only; any other text under that name is treated like every notice.
+ */
+export function isFleetWatchdogNotice(item: HubItemLike & { title: string; summary?: string; description?: string }): boolean {
+  return item.sourceContext === FLEET_WATCHDOG_SOURCE && /^fleet-watchdog-(heal-fail|recovered)-/.test(item.id)
+    && isFixedHealthAlert({ ...item, summary: item.summary ?? '' }) && admitItemToHub(item, 'signal').admit;
 }
 
 /**

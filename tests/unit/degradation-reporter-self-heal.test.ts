@@ -193,8 +193,36 @@ describe('DegradationReporter — self-heal-first', () => {
 
     expect(telegramSender).toHaveBeenCalledTimes(1);
     const sentText = telegramSender.mock.calls[0]![1] as string;
-    expect(sentText).toMatch(/Something on my end stopped working/);
-    expect(sentText).toMatch(/\?$/); // ends with question mark — CTA contract
+    // No healer was registered, so no repair is claimed; and nothing is asked that nobody would hear.
+    expect(sentText).toBe('Something on my end stopped working, and it has not been repaired.');
+  });
+
+  it('says that the repair failed when one was tried and the alert is held', async () => {
+    const reporter = DegradationReporter.getInstance();
+    reporter.configure({ stateDir: tmpDir, agentName: 'test', instarVersion: '0.0.0' });
+    const telegramSender = vi.fn(async (_topicId: number, _text: string) => undefined);
+    reporter.connectDownstream({ telegramSender, alertTopicId: 1234, notifyUser: true, toneGate: gateThatBlocks('B14_HEALTH_ALERT_NO_CTA') });
+    reporter.registerHealer('TestFeature', vi.fn(async () => false));
+
+    reporter.report(event);
+    await vi.waitFor(() => expect(telegramSender).toHaveBeenCalledTimes(1));
+    expect(telegramSender.mock.calls[0]![1]).toBe('Something on my end stopped working. I tried to repair it, and that did not work.');
+  });
+
+  it('an alert raised while another one is being checked claims no repair', async () => {
+    const reporter = DegradationReporter.getInstance();
+    reporter.configure({ stateDir: tmpDir, agentName: 'test', instarVersion: '0.0.0' });
+    const telegramSender = vi.fn(async (_topicId: number, _text: string) => undefined);
+    const review = vi.fn(async () => {
+      if (review.mock.calls.length === 1) reporter.report({ ...event, feature: 'InnerFeature' });
+      await new Promise((r) => setTimeout(r, 20));
+      return { pass: true, rule: '', issue: '', suggestion: '', latencyMs: 1 };
+    });
+    reporter.connectDownstream({ telegramSender, alertTopicId: 1234, notifyUser: true, toneGate: { review } as unknown as MessagingToneGate });
+
+    reporter.report(event);
+    await vi.waitFor(() => expect(telegramSender).toHaveBeenCalledTimes(2));
+    expect(telegramSender.mock.calls.map((c) => c[1])).toContain('Something on my end stopped working, and it has not been repaired.');
   });
 
   it('passes the candidate through unchanged when the tone gate passes', async () => {

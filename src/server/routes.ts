@@ -739,6 +739,7 @@ import { ReflectionMetrics } from '../monitoring/ReflectionMetrics.js';
 import { HomeostasisMonitor } from '../monitoring/HomeostasisMonitor.js';
 import { readReaperAuditPage } from '../monitoring/SessionReaper.js';
 import { REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
+import { FLEET_WATCHDOG_SOURCE, isFixedHealthAlert } from '../messaging/fixedHealthAlerts.js';
 import { coerceMessageProvenance, type MessageProvenance } from '../messaging/shared/MessageProvenance.js';
 import { historySenderLabel, resolveSignedByAgent, aspClassifiedText, labelFromEnvelope, signedInboundSnapshot } from '../messaging/shared/signedInbound.js';
 import type { RelationshipManager } from '../core/RelationshipManager.js';
@@ -5846,6 +5847,8 @@ export function createRoutes(ctx: RouteContext): Router {
       liveArtefactSignals?: boolean;
       /** A resend nobody can react to (a sentinel redrive): advisory-only signals that need a reaction are skipped. */
       noReactionPossible?: boolean;
+      /** Word for word one of src/messaging/fixedHealthAlerts.ts: read once by people, so no model reads it again. The walls above still run. */
+      fixedHealthAlert?: boolean;
       /**
        * WHY the agent is overriding — REQUIRED alongside `toneAdvisoryAck`.
        * Recorded as the evidence note on the `tone-agent-override-v1` outcome.
@@ -5920,6 +5923,7 @@ export function createRoutes(ctx: RouteContext): Router {
       }
     }
 
+    if (options.fixedHealthAlert) return { ok: true };
     if (!ctx.messagingToneGate) return { ok: true }; // No authority configured — pass through
 
     try {
@@ -6694,6 +6698,8 @@ export function createRoutes(ctx: RouteContext): Router {
       conversationReply?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
       noReactionPossible?: boolean;
+      /** The text is one of the fixed health alerts; see evaluateOutbound. */
+      fixedHealthAlert?: boolean;
     },
   ): Promise<boolean> {
     // ── Self-Violation Signal (OBSERVE-ONLY) ──────────────────────────
@@ -27730,6 +27736,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // well-formed lane heads-up from being silently 422'd and never delivered.
     // The lane skips the per-topic tone/jargon authority below, but never the
     // live-credential wall.
+    const fixedHealthAlert = isHealthAlert && !lane && isFixedHealthAlert({ id, title, summary, description, sourceContext });
     if (lane && refuseIfCredential(candidate, res)) return;
     if (!lane) {
       const blocked = await checkOutboundMessage(candidate, 'telegram', res, {
@@ -27737,6 +27744,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // jargon arg dropped — the kind decides: evaluateOutbound now computes
         // the jargon signal itself for health-alert/automated kinds (§2.2).
         // No topicId — attention items create new topics; no prior thread context applies.
+        fixedHealthAlert,
       });
       if (blocked) {
         // checkOutboundMessage already wrote the 422 response.
@@ -27752,7 +27760,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const threadlineClass =
       /^(threadline|inter-agent|relay|spawn)/i.test(String(category || '')) ||
       /\bthreadline\b|inter[- ]agent|spawn[- ]?storm|spawn to (receive|RECEIVE)|cannot spawn/i.test(candidate);
-    if (threadlineClass && ctx.collaborationSurfacer) {
+    if (threadlineClass && !fixedHealthAlert && ctx.collaborationSurfacer) {
       const relatedThreadId =
         (typeof req.body?.threadId === 'string' && req.body.threadId) ||
         (typeof req.body?.relatedThreadId === 'string' && req.body.relatedThreadId) ||
@@ -27791,7 +27799,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(500).json({ error: 'The attention item could not be saved' });
         return;
       }
-      res.status(201).json(ctx.localAttention!.get(id));
+      res.status(201).json({ ...ctx.localAttention!.get(id), delivery: 'stored' });
       return;
     }
 
@@ -27812,15 +27820,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Acceptance of an attention item must not inherit Telegram latency.
       // The adapter persists/idempotently owns the item before its network
       // routing; return the accepted envelope if the external send is slow.
+      // The fleet watchdog is a background script that must know whether the person was told; it can wait.
+      const waitMs = sourceContext === FLEET_WATCHDOG_SOURCE ? 15_000 : 2000;
       const item = await Promise.race([
         create,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs)),
       ]);
       if (item === null) {
-        res.status(201).json({ id, title, summary, category: category || 'general', priority, description: description || undefined, sourceContext: sourceContext || undefined, lane, healthKey, status: 'OPEN' });
+        res.status(201).json({ id, title, summary, category: category || 'general', priority, description: description || undefined, sourceContext: sourceContext || undefined, lane, healthKey, status: 'OPEN', delivery: 'pending' });
         return;
       }
-      res.status(201).json(item);
+      res.status(201).json({ ...item, delivery: ctx.telegram.attentionDelivery?.(item.id) });
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
     }
@@ -28155,7 +28165,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(404).json({ error: 'Attention item not found' });
       return;
     }
-    res.json(item);
+    res.json({ ...item, delivery: ctx.telegram.attentionDelivery?.(item.id) });
   });
 
   router.patch('/attention/:id', async (req, res) => {

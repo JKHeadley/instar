@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-server-outage-notice-reaches-the-person",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:29:13.616Z",
+  "artifactPath": "upgrades/side-effects/group-server-outage-notice-reaches-the-person.md",
+  "artifactSha256": "dea2d2292bf73334ca720df2ab0e0d1a708f521647a42bb429d8eea3cfbedfe3",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/data/stageBCertifiedSet.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/attentionHubPolicy.ts",
+    "src/messaging/fixedHealthAlerts.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/server/routes.ts",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/e2e/fleet-watchdog-outage-notice.test.ts",
+    "tests/integration/fixed-health-alert-route.test.ts",
+    "tests/integration/fleet-watchdog-escalation.test.ts",
+    "tests/integration/watchdog-bind-fail-escalation.test.ts",
+    "tests/unit/attentionHubPolicy.test.ts",
+    "tests/unit/degradation-reporter-self-heal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A fault repair in one path: no authority, no setting, no new route; an exact comparison with fixed words; undone by a revert, and the next update replaces the script.",
+  "eli16Path": "upgrades/side-effects/server-outage-notice-reaches-the-person.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-server-outage-notice-reaches-the-person.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b26516720098b47c15c90054f869abf1b43d3400f72ae0b1bba537da5d5588ee",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:29:14.430Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

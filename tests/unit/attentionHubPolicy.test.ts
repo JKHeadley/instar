@@ -43,6 +43,15 @@ describe('attentionHubPolicy — items', () => {
     expect(admitItemToHub(item({ id: 'bench-refresh:run-crashed', sourceContext: 'bench-refresh' }), 'signal').admit).toBe(false);
   });
 
+  it('admits the fleet watchdog\'s outage and recovery, and nothing else under that name', () => {
+    const watchdog = (id: string, priority: 'HIGH' | 'NORMAL') => admitItemToHub(item({ id, priority, sourceContext: 'fleet-watchdog' }), 'signal').admit;
+    expect(watchdog('fleet-watchdog-heal-fail-ai.instar.blue-lamp-1798200000', 'HIGH')).toBe(true);
+    expect(watchdog('fleet-watchdog-heal-fail-ai.instar.blue-lamp-1798200000', 'NORMAL')).toBe(false);
+    expect(watchdog('fleet-watchdog-recovered-ai.instar.blue-lamp-1798200000', 'NORMAL')).toBe(true);
+    expect(watchdog('fleet-watchdog-other', 'HIGH')).toBe(false);
+    expect(admitItemToHub(item({ id: 'fleet-watchdog-heal-fail-ai.instar.blue-lamp-3', priority: 'HIGH', sourceContext: undefined }), 'signal').admit).toBe(false);
+  });
+
   it("mode 'all' admits everything (rollback)", () => {
     expect(admitItemToHub(item(), 'all').admit).toBe(true);
   });

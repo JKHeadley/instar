@@ -234,8 +234,9 @@ describe('fleet watchdog — escalate_via_peer', () => {
     expect(payload.category).toBe('degradation');
     expect(payload.priority).toBe('HIGH');
     expect(payload.title).toContain('dead-fixture');
-    expect(payload.summary).toMatch(/offline/i);
-    expect(payload.description).toMatch(/dig in/i);
+    expect(payload.summary).toMatch(/server is down/);
+    expect(payload.description).not.toContain('?');
+    expect(payload.sourceContext).toBe('fleet-watchdog');
     // No jargon (verified at template level too, but worth re-asserting here)
     expect(payload.summary.toLowerCase()).not.toMatch(/lifeline|crash-loop|launchd|pid/);
 
@@ -271,8 +272,8 @@ describe('fleet watchdog — escalate_via_peer', () => {
     expect(attentionPosts.length).toBe(2);
     const firstPayload = JSON.parse(attentionPosts[0].body);
     const secondPayload = JSON.parse(attentionPosts[1].body);
-    expect(firstPayload.summary).toMatch(/offline/i);
-    expect(secondPayload.summary).toMatch(/Something on my end stopped working/);
+    expect(firstPayload.summary).toMatch(/server is down/);
+    expect(secondPayload.summary).toBe('The server of one of the agents on this computer stopped working, and I have not been able to repair it.');
     expect(secondPayload.id).toContain('-safe');
     // Counter reset on safe-template 201
     expect(result.stdout).toContain('AFTER_COUNTER=MISSING');
@@ -280,7 +281,7 @@ describe('fleet watchdog — escalate_via_peer', () => {
   });
 
   itDarwin('on 422 then second 422 (gate genuinely broken) preserves counter for next cycle', async () => {
-    mockPeer.setAttentionCode(422); // both posts will be 422
+    mockPeer.setAttentionCode(422); // every post will be 422
     const inlineSourceTrick = `
       tmp_src=$(mktemp)
       awk '/^recovered=0$/{print "return 0"; exit} {print}' "${WATCHDOG_PATH}" > "$tmp_src"
@@ -296,9 +297,9 @@ describe('fleet watchdog — escalate_via_peer', () => {
     `;
     const result = await runBash(inlineSourceTrick, envWithSandbox());
 
-    // Two POSTs (initial + safe-template retry), both 422
+    // Three POSTs (ours, the substitute, the words an older neighbour takes), all 422
     const attentionPosts = mockPeer.requests.filter(r => r.url === '/attention');
-    expect(attentionPosts.length).toBe(2);
+    expect(attentionPosts.length).toBe(3);
     // Counter PRESERVED — user was NOT notified, so we must escalate again next cycle.
     expect(result.stdout).toContain('AFTER_COUNTER=3');
     expect(result.stdout).toContain('EXIT=1');

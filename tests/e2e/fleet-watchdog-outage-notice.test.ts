@@ -1,0 +1,453 @@
+/**
+ * The whole way of an outage notice: the real watchdog script, run as a program, finds an agent whose
+ * server does not answer; a neighbour's real POST /attention and real TelegramAdapter carry the
+ * notice; the message is caught at the adapter's network call. The neighbour's tone gate refuses
+ * everything it is asked, as it refuses an alert without a question.
+ *
+ * Nothing of this computer is touched: own launch folder, own state folder, own HOME, free ports, and
+ * a stand-in for launchctl first in the PATH.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import type { IntelligenceProvider } from '../../src/core/types.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const WATCHDOG = path.resolve(__dirname, '..', '..', 'src', 'templates', 'scripts', 'instar-watchdog.sh');
+// The watchdog runs under launchd; like its other shell tests this one runs on darwin.
+const itDarwin = process.platform === 'darwin' ? it : it.skip;
+const HUB = 5151;
+const TIME = String.raw`\d\d:\d\d [A-Z]{2,5}`;
+
+let tmp: string;
+let closers: Array<() => Promise<unknown>>;
+
+const at = (...parts: string[]) => path.join(tmp, ...parts);
+const state = (file: string) => at('state', file);
+const listen = (server: Server, port = 0) => new Promise<number>((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+});
+const close = (server: Server) => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+
+/** An agent's home and its launch file. Nothing in it can be repaired, so the watchdog's look finds nothing to do. */
+function install(name: string, port: number): void {
+  const home = at('agents', name, '.instar');
+  fs.mkdirSync(path.join(home, 'shadow-install/node_modules/instar/dist'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'shadow-install/node_modules/instar/dist/cli.js'), '');
+  fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(home, 'bin/node'));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, projectName: name, authToken: 'fixture' }));
+  fs.writeFileSync(at('LaunchAgents', `ai.instar.${name}.plist`),
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>WorkingDirectory</key><string>${at('agents', name)}</string></dict></plist>`);
+}
+
+/** A launcher that is no agent's own: `folder` is the agent folder it names, or null for none. */
+function job(name: string, folder: string | null): void {
+  const dir = folder === null ? '' : `<key>WorkingDirectory</key><string>${at('agents', folder)}</string>`;
+  fs.writeFileSync(at('LaunchAgents', `ai.instar.${name}.plist`),
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${dir}</dict></plist>`);
+}
+
+/** What the send store throws when a message fails, by what happened to it. */
+const FAILS = {
+  'the receipt is lost': () => new TelegramOriginHoldError('transport-acceptance-unknown', 'fixture', 'outcome-unknown'),
+  'no connection': () => new TelegramOriginHoldError('telegram-connect-failed', 'fixture'),
+  'refused for good': () => new TelegramOriginHoldError('telegram-400', 'fixture', 'known-failed'),
+};
+
+interface Neighbour { port: number; over: { telegram?: keyof typeof FAILS }; said: string[]; asked: () => number; adapter: TelegramAdapter; down: () => Promise<void> }
+
+/** A healthy agent: real route, real adapter, a tone gate that refuses, and only chosen notices are sent. */
+async function neighbour(name: string, over: { port?: number; upMs?: number; telegram?: keyof typeof FAILS } = {}): Promise<Neighbour> {
+  const said: string[] = [];
+  let asked = 0;
+  const dir = at('neighbour', name);
+  fs.mkdirSync(dir, { recursive: true });
+  const adapter = new TelegramAdapter({ token: 'fixture', chatId: '-100', pollIntervalMs: 100, getAttentionHubTopicId: () => HUB }, dir);
+  vi.spyOn(adapter as unknown as { apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> }, 'apiCall')
+    .mockImplementation(async (method, params) => {
+      if (method === 'sendMessage') {
+        const text = String(params.text).replace(/<[^>]+>/g, '').replace(/&#39;/g, "'");
+        // As the send store does: a text whose receipt is missing is not sent a second time.
+        if (over.telegram === 'the receipt is lost' && said.includes(text)) throw new TelegramOriginHoldError('duplicate-content', 'fixture', 'suppressed');
+        if (!over.telegram || over.telegram === 'the receipt is lost') said.push(text);
+        if (over.telegram) throw FAILS[over.telegram]();
+      }
+      return { ok: true, message_id: said.length + 1, message_thread_id: HUB };
+    });
+  const gate = new NotificationSelectivityGate(dir, `m-${name}`, () => ({ enabled: true, dryRun: false }));
+  adapter.selectivity = gate;
+  const provider = { evaluate: async () => { asked++; return JSON.stringify({ pass: false, rule: 'B14_HEALTH_ALERT_NO_CTA', issue: 'no question', suggestion: '' }); } };
+  const app = express();
+  app.use(express.json());
+  const started = Date.now() - (over.upMs ?? 3_600_000);
+  app.get('/health', (_req, res) => { res.json({ status: 'ok', uptime: Date.now() - started, project: name }); });
+  app.use('/', createRoutes({
+    config: { projectName: name, projectDir: dir, stateDir: path.join(dir, '.instar'), port: 0, authToken: 'fixture' },
+    telegram: adapter, messagingToneGate: new MessagingToneGate(provider as unknown as IntelligenceProvider),
+    state: { getJobState: () => null, getSession: () => null, listSessions: () => [] },
+    startTime: new Date(), currentInboundByTopic: new Map(),
+  } as unknown as RouteContext));
+  const server = createServer(app);
+  const port = await listen(server, over.port);
+  if (!over.port) install(name, port);
+  const down = () => close(server);
+  closers.push(down, () => adapter.stop(), async () => { await gate.close?.(); });
+  return { port, over, said, asked: () => asked, adapter, down };
+}
+
+/** An agent whose server is down, and a way to bring it up again on the same port. */
+async function deadAgent(name: string): Promise<{ up: (answer?: () => number, as?: string) => Promise<() => Promise<void>> }> {
+  const reserve = createServer();
+  const port = await listen(reserve);
+  await close(reserve);
+  install(name, port);
+  return {
+    up: async (answer = () => 200, as = name) => {
+      const server = createServer((_req, res) => { res.statusCode = answer(); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ project: as })); });
+      await listen(server, port);
+      const down = () => close(server);
+      closers.push(down);
+      return down;
+    },
+  };
+}
+
+/** One run of the watchdog, half an hour after the one before. */
+async function round(times = 1): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    for (const file of fs.readdirSync(at('state'))) if (file.endsWith('.last-heal')) fs.writeFileSync(state(file), '0');
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, HOME: tmp, PATH: `${at('bin')}:${process.env.PATH}`,
+      INSTAR_WATCHDOG_LAUNCH_AGENTS_DIR: at('LaunchAgents'), INSTAR_WATCHDOG_STATE_DIR: at('state'),
+      INSTAR_WATCHDOG_LOG_FILE: at('watchdog.log'), INSTAR_WATCHDOG_NODE_BIN: process.execPath,
+      INSTAR_ALWAYS_AVAILABLE_DIR: at('none'),
+    };
+    delete env.INSTAR_AUTH_TOKEN;
+    const code = await new Promise((resolve, reject) => {
+      const child = spawn('/bin/bash', [WATCHDOG], { env, stdio: 'ignore' });
+      child.on('error', reject);
+      child.on('close', resolve);
+    });
+    expect(code).toBe(0);
+  }
+}
+
+/** Pause an agent's recovery rule, as a planned restart or an owned repair does, or end the pause. */
+function pause(name: string, on = true): void {
+  const dir = at('agents', name, '.instar', 'recovery');
+  const digest = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const plist = at('LaunchAgents', `ai.instar.${name}.plist`);
+  const hold = path.join(dir, 'watchdog-hold.json');
+  const label = `ai.instar.${name}`;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(at('entry.mjs'), "console.log(JSON.stringify({ admitted: true, guarded: false }));\n", { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'host.json'), JSON.stringify({ agentId: name, serviceLabel: label, watchdog: {
+    kind: 'agent-rule', label: 'ai.instar.watchdog', targetLabel: label, script: WATCHDOG, scriptDigest: digest(WATCHDOG),
+    plist, ownershipDigest: digest(plist), holdFile: hold, eventsFile: path.join(dir, 'watchdog-events.jsonl'), entrypoint: at('entry.mjs'),
+  } }), { mode: 0o600 });
+  const left = on ? 55_000 : -1;
+  fs.writeFileSync(hold, JSON.stringify({
+    version: 1, label, scriptDigest: digest(WATCHDOG), plistDigest: digest(plist), deadline: Date.now() + left,
+    monotonicDeadline: Number(process.hrtime.bigint() / 1_000_000n) + left,
+    bootId: execFileSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' }).trim(),
+  }), { mode: 0o600 });
+}
+
+/** Move a recorded moment of a mark back by some seconds. */
+function age(file: string, field: number, seconds: number): void {
+  const fields = fs.readFileSync(state(file), 'utf-8').trim().split(' ');
+  fields[field] = String(Number(fields[field]) - seconds);
+  fs.writeFileSync(state(file), fields.join(' ') + '\n');
+}
+
+describe('an agent\'s server is down: one notice, and one when it is back', () => {
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-outage-'));
+    closers = [];
+    for (const dir of ['bin', 'state', 'LaunchAgents']) fs.mkdirSync(at(dir));
+    fs.writeFileSync(at('bin/launchctl'), '#!/bin/bash\nif [ "$1" = list ] && [[ "$2" = *.fails ]]; then printf \'{\n\t"LastExitStatus" = 256;\n};\n\'; exit 0; fi\n[ "$1" = list ] && printf \'{\\n\\t"PID" = 4242;\\n\\t"LastExitStatus" = 0;\\n};\\n\'\nexit 0\n', { mode: 0o755 });
+  });
+  afterEach(async () => {
+    for (const fn of closers) await fn();
+    vi.restoreAllMocks();
+    SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/fleet-watchdog-outage-notice.test.ts:cleanup' });
+  });
+
+  itDarwin('sends what stopped and since when, once, however long it lasts, and once that it is back', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(2);
+    expect(helper.said).toEqual([]);
+    // It began yesterday. Set before the notice: the start is part of the notice's id and never changes later.
+    age('ai.instar.blue-lamp.outage', 0, 90_000);
+    await round();
+    expect(helper.said).toHaveLength(1);
+    expect(helper.said[0]).toMatch(new RegExp(`blue-lamp's server is down\\. I first detected the outage at ${TIME} on \\d+ [A-Z][a-z]+\\. It does not answer messages until it is back\\.`));
+    expect(helper.said[0]).toContain('I looked 3 times for something I could repair and did not get it running. I keep trying and will tell you when it is back.');
+    expect(helper.said[0]).not.toContain('?');
+    expect(helper.asked()).toBe(0); // fixed words: no model is asked
+
+    // A day and more later, after as many rounds as led to the first notice: nothing more.
+    age('ai.instar.blue-lamp.outage', 3, 90_000);
+    await round(4);
+    expect(helper.said).toHaveLength(1);
+
+    await dead.up();
+    await round(2);
+    expect(helper.said).toHaveLength(2);
+    expect(helper.said[1]).toMatch(new RegExp(`blue-lamp's server is running again\\. I confirmed the recovery at ${TIME}\\. I first detected the outage at ${TIME} on \\d+ [A-Z][a-z]+\\.`));
+    expect(fs.readdirSync(at('state')).filter((f) => f.startsWith('ai.instar.blue-lamp'))).toEqual(['ai.instar.blue-lamp.last-good-node']);
+    expect(helper.adapter.getAttentionItems('OPEN')).toEqual([]);
+  }, 90_000);
+
+  itDarwin('a server that comes back before the third look is never mentioned', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(2);
+    await dead.up();
+    await round(2);
+    expect(helper.said).toEqual([]);
+  }, 60_000);
+
+  itDarwin('a server that answers at the last look before sending is not reported', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(2);
+    let looks = 0;
+    await dead.up(() => (++looks === 1 ? 503 : 200));
+    await round();
+    expect(looks).toBe(2);
+    expect(helper.said).toEqual([]);
+  }, 60_000);
+
+  itDarwin('a server that was paused on purpose is not counted and not told, also when another one uses its port', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue-lamp');
+    await (await deadAgent('red-lamp')).up(() => 200, 'green-lamp');
+    await round(2);
+    const paused = ['blue-lamp', 'red-lamp'];
+    for (let i = 0; i < 2; i++) { paused.forEach((name) => pause(name)); await round(); }
+    expect(helper.said).toEqual([]);
+    for (const name of paused) expect(fs.readFileSync(state(`ai.instar.${name}.consecutive-heal-fails`), 'utf-8').trim()).toBe('2');
+    paused.forEach((name) => pause(name, false));
+    await round();
+    expect(helper.said).toHaveLength(2);
+    const told = helper.said.join('\n');
+    expect(told).toContain("blue-lamp's server is down. I first detected");
+    expect(told).toContain("red-lamp's server is down. green-lamp is using its port. I first detected");
+  }, 90_000);
+
+  itDarwin('the same server down again is told again', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    const down = await dead.up();
+    await round();
+    await down();
+    await round(3);
+    expect(helper.said.map((t) => /server is (down|running again)/.exec(t)?.[1])).toEqual(['down', 'running again', 'down']);
+    expect(helper.said[2]).toMatch(new RegExp(`I first detected the outage at ${TIME}\\. It does not answer`)); // today: no date
+  }, 90_000);
+
+  itDarwin('two servers down at once are two notices', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue-lamp');
+    await deadAgent('red-lamp');
+    await round(3);
+    expect(helper.said.map((t) => /(\S+)'s server is down/.exec(t)?.[1]).sort()).toEqual(['blue-lamp', 'red-lamp']);
+  }, 60_000);
+
+  itDarwin('helper jobs that name the agent\'s folder, or none, are not servers: one outage stays one notice and one "back"', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    job('blue-lamp.link-watch', 'blue-lamp');
+    job('blue-lamp.fails', 'blue-lamp');
+    job('cleaning.fails', null);
+    await round(4);
+    expect(helper.said).toHaveLength(1);
+    expect(helper.said[0]).toContain("blue-lamp's server is down");
+    await dead.up();
+    await round(3);
+    expect(helper.said).toHaveLength(2);
+    expect(helper.said[1]).toContain("blue-lamp's server is running again");
+    expect(fs.readdirSync(at('state')).filter((f) => /\.(outage|recovery-owed)$/.test(f))).toEqual([]);
+    expect(fs.readFileSync(at('watchdog.log'), 'utf-8')).toContain('CRASH-LOOP: ai.instar.cleaning.fails'); // still looked after
+  }, 90_000);
+
+  itDarwin('an agent whose launcher does not carry its name is still told, if no other launcher runs its folder', async () => {
+    const helper = await neighbour('helper');
+    for (const name of ['blue-lamp', 'moved', 'copied']) await deadAgent(name);
+    const rename = (agent: string, projectName: string) => {
+      const file = at('agents', agent, '.instar', 'config.json');
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf-8')), projectName }));
+    };
+    rename('moved', 'no-launcher-of-this-name');
+    rename('copied', 'blue-lamp'); // the name of another agent, in a folder of its own
+    await round(3);
+    expect(helper.said.map((t) => /(\S+)'s server is down/.exec(t)?.[1]).sort()).toEqual(['blue-lamp', 'copied', 'moved']);
+  }, 60_000);
+
+  itDarwin('failing that began before the start was recorded: says so instead of guessing', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue-lamp');
+    fs.writeFileSync(state('ai.instar.blue-lamp.consecutive-heal-fails'), '2\n');
+    await round();
+    expect(helper.said).toHaveLength(1);
+    expect(helper.said[0]).toContain("blue-lamp's server is down. I do not know since when. It does not answer messages");
+  }, 60_000);
+
+  itDarwin('a name that does not fit the fixed form is left out, and the substitute goes out', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue lamp');
+    await round(3);
+    expect(helper.asked()).toBe(0);
+    expect(helper.said).toHaveLength(1);
+    expect(helper.said[0]).toContain('The server of one of the agents on this computer stopped working, and I have not been able to repair it.');
+    expect(helper.said[0]).not.toContain('blue lamp');
+  }, 60_000);
+
+  itDarwin('the receipt of the outage was lost and the neighbour has restarted since: "back" is still said', async () => {
+    const first = await neighbour('helper', { telegram: 'the receipt is lost' });
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(first.said).toHaveLength(1);
+    expect(fs.readFileSync(state('ai.instar.blue-lamp.outage'), 'utf8')).toContain(' pending ');
+    await first.down();
+    await first.adapter.stop();
+    const again = await neighbour('helper', { port: first.port, upMs: 0 });
+    await dead.up();
+    await round(2);
+    expect(again.said).toHaveLength(1);
+    expect(again.said[0]).toContain("blue-lamp's server is running again");
+  }, 90_000);
+
+  itDarwin.each([['the receipt is lost', 1], ['no connection', 0]] as const)('the outage may have arrived, or may still (%s): "back" is said as soon as it can be', async (telegram, arrived) => {
+    const helper = await neighbour('helper', { telegram });
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(helper.said).toHaveLength(arrived);
+    helper.over.telegram = undefined;
+    await dead.up();
+    await round(2);
+    expect(helper.said).toHaveLength(arrived + 1);
+    expect(helper.said[arrived]).toContain("blue-lamp's server is running again");
+  }, 90_000);
+
+  itDarwin('Telegram refused the outage for good: no "back" is said', async () => {
+    const helper = await neighbour('helper', { telegram: 'refused for good' });
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(fs.readFileSync(state('ai.instar.blue-lamp.outage'), 'utf8')).toContain(' pending ');
+    helper.over.telegram = undefined;
+    await dead.up();
+    await round();
+    expect(helper.said).toEqual([]);
+    expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
+  }, 60_000);
+
+  itDarwin('the neighbour that told it is gone: another one says that it is back; an outage nobody heard of has no "back"', async () => {
+    const first = await neighbour('a-helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(first.said).toHaveLength(1);
+    const second = await neighbour('b-helper');
+    await first.down();
+    const down = await dead.up();
+    await round();
+    expect(second.said).toEqual([]); // for one hour the first one is waited for
+    age('ai.instar.blue-lamp.recovery-owed', 3, 3700);
+    await round();
+    expect(second.said).toHaveLength(1);
+    expect(second.said[0]).toContain("blue-lamp's server is running again");
+    // Now nobody can be reached, so the next outage is told to no one, and neither is its end.
+    await down();
+    await second.down();
+    SafeFsExecutor.safeRmSync(at('LaunchAgents', 'ai.instar.a-helper.plist'), { force: true, operation: 'test' });
+    await round(3);
+    await dead.up();
+    await round();
+    expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
+  }, 90_000);
+
+  itDarwin('a neighbour on the version before this one refuses the new words: it takes the old ones, and "back" waits until it is updated', async () => {
+    const posts: Array<Record<string, string>> = [];
+    let updated = false;
+    const app = express();
+    app.use(express.json());
+    app.get('/health', (_req, res) => { res.json({ status: 'ok', project: 'older' }); });
+    app.post('/attention', (req, res) => {
+      posts.push(req.body);
+      // Before this change every alert had to end in a question.
+      const taken = updated || /\?$/.test(req.body.description || req.body.summary);
+      res.status(taken ? 201 : 422).json(taken ? { id: req.body.id, status: 'OPEN' } : { error: 'tone-gate-blocked' });
+    });
+    app.use((_req, res) => { res.json({}); });
+    const server = createServer(app);
+    install('older', await listen(server));
+    closers.push(() => close(server));
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(posts).toHaveLength(3);
+    expect(posts[2]).toMatchObject({
+      title: 'Something stopped working', priority: 'HIGH', description: 'Want me to dig in?',
+      summary: "Something on my end stopped working and I haven't been able to fix it on my own.",
+    });
+    expect(posts[2]).not.toHaveProperty('sourceContext');
+    const { isFixedHealthAlert } = await import('../../src/messaging/fixedHealthAlerts.js');
+    expect(isFixedHealthAlert(posts[2] as never)).toBe(true); // an updated neighbour knows these words too
+    await round(4);
+    expect(posts).toHaveLength(3); // told once
+
+    await dead.up();
+    await round(3);
+    expect(posts.slice(3).map((p) => p.title)).toEqual(["blue-lamp's server is back", "The agent's server is back"]); // one try in half an hour
+    updated = true;
+    age('ai.instar.blue-lamp.recovery-owed', 5, 1900);
+    await round(2);
+    expect(posts).toHaveLength(6);
+    expect(posts[5].title).toBe("blue-lamp's server is back");
+    expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
+  }, 120_000);
+
+  itDarwin('settings that cannot be read are no answer: the outage stands until the server answers', async () => {
+    const helper = await neighbour('helper');
+    const dead = await deadAgent('blue-lamp');
+    await round(3);
+    expect(helper.said).toHaveLength(1);
+    const file = at('agents', 'blue-lamp', '.instar', 'config.json');
+    const settings = fs.readFileSync(file, 'utf-8');
+    fs.writeFileSync(file, '{ "port": ');
+    await round(2);
+    expect(helper.said).toHaveLength(1);
+    expect(fs.existsSync(state('ai.instar.blue-lamp.outage'))).toBe(true);
+    fs.writeFileSync(file, settings);
+    await dead.up();
+    await round();
+    expect(helper.said).toHaveLength(2);
+    expect(helper.said[1]).toContain("blue-lamp's server is running again");
+  }, 90_000);
+
+  itDarwin('an agent that was uninstalled while its outage stood is forgotten without a word', async () => {
+    const helper = await neighbour('helper');
+    await deadAgent('blue-lamp');
+    await round(3);
+    expect(fs.existsSync(state('ai.instar.blue-lamp.outage'))).toBe(true);
+    SafeFsExecutor.safeRmSync(at('LaunchAgents', 'ai.instar.blue-lamp.plist'), { force: true, operation: 'test' });
+    await round();
+    expect(fs.existsSync(state('ai.instar.blue-lamp.outage'))).toBe(false);
+    expect(helper.said).toHaveLength(1);
+  }, 60_000);
+});

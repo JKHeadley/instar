@@ -155,6 +155,11 @@ export class NotificationSelectivityGate {
   categoryPushEnabled(category: NotificationCategoryId): boolean { const config = this.config(); return this.isEnforcing() && categoryPushes(config, category); }
   /** The owner explicitly quieted a default-push category (the disk post then says so, §6.2). */
   ownerQuieted(category: NotificationCategoryId): boolean { return ownerQuietedCategory(this.config(), category); }
+  /** The owner said that this category stays quiet; a category nobody ever chose about is not that. */
+  choseQuiet(category: NotificationCategoryId): boolean {
+    const { push, legacy } = this.config();
+    return this.holdsCategory(category) && (push?.categories?.[category] === false || legacy?.[category] === false);
+  }
   holdsCategory(category: NotificationCategoryId): boolean { const config = this.config(); return config.enabled === true && config.dryRun === false && !categoryPushes(config, category); }
   jobPush(): Record<string, boolean> { return this.config().push?.jobs ?? {}; }
   /** Text and priority play no part: only a verified identity and the operator's own choice. */
