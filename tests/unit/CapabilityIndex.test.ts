@@ -39,6 +39,16 @@ describe('CapabilityIndex — invariants on the registry itself', () => {
     }
   });
 
+  it('semantic entry names forgetting a memory as well as superseding one', () => {
+    const semantic = CAPABILITY_INDEX.find((e) => e.key === 'semantic');
+    expect(semantic, 'no semantic entry in CAPABILITY_INDEX').toBeDefined();
+    const endpoints = ((semantic!.build as any)({ ctx: {} as any, scripts: [], secretDrop: {} as any }) as {
+      endpoints: string[];
+    }).endpoints;
+    expect(endpoints).toContain('POST /semantic/supersede — replace one memory with another');
+    expect(endpoints).toContain('DELETE /semantic/forget/:id — delete a memory and its links for good; to replace it, use supersede');
+  });
+
   it('every entry key is unique', () => {
     const keys = CAPABILITY_INDEX.map((e) => e.key);
     const uniq = new Set(keys);

@@ -70,8 +70,13 @@ describe('startup missed-job sweep — never-run jobs', () => {
     scheduler?.stop();
     scheduler = undefined;
     project.cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  function setClock(iso: string): void {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+  }
 
   function makeConfig(over?: Partial<JobSchedulerConfig>): JobSchedulerConfig {
     return {
@@ -131,5 +136,38 @@ describe('startup missed-job sweep — never-run jobs', () => {
       triggered.some((t) => t.startsWith('long-overdue:')),
       'a job registered 6h ago on a 5-minute cron that has never run HAS missed windows',
     ).toBe(true);
+  });
+
+  it('does NOT fire a never-run January window whose first date is still ahead', async () => {
+    setClock('2026-12-25T15:00:00-08:00');
+    jobsFile = writeJobsFile('january-window', '0 10 2-8 1 *');
+    project.state.saveJobState({
+      slug: 'january-window', firstSeenAt: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString(),
+      runCount: 0, consecutiveFailures: 0,
+    } as any);
+    const triggered = await startAndSettle();
+    expect(triggered, 'a January job must wait for its first calendar date').toEqual([]);
+  });
+
+  it('does catch up a never-run daily job after its first due time', async () => {
+    setClock('2026-12-25T15:00:00-08:00');
+    jobsFile = writeJobsFile('daily-overdue', '0 10 * * *');
+    project.state.saveJobState({
+      slug: 'daily-overdue', firstSeenAt: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString(),
+      runCount: 0, consecutiveFailures: 0,
+    } as any);
+    const triggered = await startAndSettle();
+    expect(triggered.some((t) => t.startsWith('daily-overdue:'))).toBe(true);
+  });
+
+  it('does catch up a January window after its first date has passed', async () => {
+    setClock('2027-01-02T15:00:00-08:00');
+    jobsFile = writeJobsFile('january-overdue', '0 10 2-8 1 *');
+    project.state.saveJobState({
+      slug: 'january-overdue', firstSeenAt: '2026-12-25T15:00:00-08:00',
+      runCount: 0, consecutiveFailures: 0,
+    } as any);
+    const triggered = await startAndSettle();
+    expect(triggered.some((t) => t.startsWith('january-overdue:'))).toBe(true);
   });
 });

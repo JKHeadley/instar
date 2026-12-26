@@ -29155,8 +29155,8 @@ function fetchActiveJob() {
 
     let escalation = '';
     if (dismissed >= 3) {
-      escalation = '\\n\\nYou\\'ve dismissed ' + dismissed + ' scope checkpoints. ' +
-        'Dismissing scope checks during deep implementation is how scope collapse happens.';
+      // The count is shared across sessions, so it says nothing about this one.
+      escalation = '\\n\\nDismissing scope checks during deep implementation is how scope collapse happens.';
     }
 
     const reason = 'SCOPE COHERENCE CHECK\\n\\n' +

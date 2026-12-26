@@ -1363,6 +1363,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /semantic/explore/:id — graph traversal from a memory',
         'POST /semantic/verify/:id — mark a memory verified',
         'POST /semantic/supersede — replace one memory with another',
+        'DELETE /semantic/forget/:id — delete a memory and its links for good; to replace it, use supersede',
         'GET /semantic/stale — list stale memories',
         'GET /semantic/stats — store statistics',
         'GET /semantic/context — assembled context for a prompt',
