@@ -267,4 +267,85 @@ describe('PostUpdateMigrator — migrateAutonomousStopHookTopicKeyed re-deploys 
     expect(fs.readFileSync(skillMd, 'utf8')).toBe(customized);
     expect(result.skipped.some(s => s.includes('SKILL.md') && s.includes('customized'))).toBe(true);
   });
+
+  it('updates the shipped stop hook while preserving executable mode and is idempotent', () => {
+    const shippedPath = path.resolve(__dirname, '../../.claude/skills/autonomous/hooks/autonomous-stop-hook.sh');
+    const shipped = fs.readFileSync(shippedPath, 'utf8');
+    const old = shipped.replace(
+      /reached its time limit and stopped\./g,
+      "hit its time limit and stopped. Ask me and I'll pick up where I left off.",
+    );
+    const oldLines = old.split('\n');
+    const shippedLines = shipped.split('\n');
+    expect(oldLines.filter((line, index) => line !== shippedLines[index])).toHaveLength(2);
+    const hookPath = path.join(projectDir, '.claude', 'skills', 'autonomous', 'hooks', 'autonomous-stop-hook.sh');
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true });
+    fs.writeFileSync(hookPath, old, { mode: 0o755 });
+    fs.chmodSync(hookPath, 0o755);
+
+    const result = runTopicKeyed(newMigrator(projectDir));
+    expect(fs.readFileSync(hookPath, 'utf8')).toBe(shipped);
+    expect(fs.statSync(hookPath).mode & 0o7777).toBe(0o755);
+    expect(result.upgraded.some(u => u.includes('terminal expiry wording'))).toBe(true);
+
+    const afterFirst = fs.readFileSync(hookPath, 'utf8');
+    const second = runTopicKeyed(newMigrator(projectDir));
+    expect(fs.readFileSync(hookPath, 'utf8')).toBe(afterFirst);
+    expect(second.upgraded.some(u => u.includes('terminal expiry wording'))).toBe(false);
+  });
+
+  it('replaces all four untouched stock confirmation lines', () => {
+    const old = [
+      'description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting. Work independently for a specified duration with progress reporting.',
+      '4. **Wait for user confirmation** before activating the hook',
+      '**The user must confirm before the hook activates.** This is the safety gate.',
+      'After user confirmation:',
+      'Shall I proceed? (The stop hook will prevent me from exiting until all tasks are done)',
+    ].join('\n');
+    fs.writeFileSync(skillMd, old);
+    const result = runTopicKeyed(newMigrator(projectDir));
+    const after = fs.readFileSync(skillMd, 'utf8');
+    expect(after).toContain('Starts a direct, bounded request at once');
+    expect(after).toContain('Use the confirmation gate below.');
+    expect(after).toContain('**The user must confirm before the hook activates unless their current message is a direct autonomous-work request with a clear scope and bounded duration.**');
+    expect(after).toContain('After the confirmation gate is satisfied:');
+    expect(after).toContain('Starting now. The stop hook keeps me working until all tasks are done or the 8 hours are over.');
+    expect(after).toContain('The work this conversation is already about counts as a clear scope.');
+    expect(result.upgraded.some(u => u.includes('exact confirmation wording'))).toBe(true);
+  });
+
+  it('keeps an extended line 4 and own paragraph unchanged while replacing the other three', () => {
+    const extended = '4. **Wait for user confirmation** before activating the hook — local addition stays letter for letter';
+    fs.writeFileSync(skillMd, [
+      'description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting. Work independently for a specified duration with progress reporting.',
+      extended,
+      '**The user must confirm before the hook activates.** This is the safety gate.',
+      'After user confirmation:',
+      'My local addition must remain here.',
+    ].join('\n'));
+    const result = runTopicKeyed(newMigrator(projectDir));
+    const after = fs.readFileSync(skillMd, 'utf8');
+    expect(after).toContain(extended);
+    expect(after).toContain('Starts a direct, bounded request at once');
+    expect(after).toContain('**The user must confirm before the hook activates unless their current message is a direct autonomous-work request with a clear scope and bounded duration.**');
+    expect(after).toContain('My local addition must remain here.');
+    expect(result.upgraded.some(u => u.includes('exact confirmation wording'))).toBe(true);
+    fs.appendFileSync(skillMd, '\nAdded after the first migration.\n');
+    const afterChange = fs.readFileSync(skillMd, 'utf8');
+    const second = runTopicKeyed(newMigrator(projectDir));
+    expect(fs.readFileSync(skillMd, 'utf8')).toBe(afterChange);
+    expect(second.upgraded.some(u => u.includes('exact confirmation wording'))).toBe(false);
+  });
+
+  it('leaves an agent-owned wording alone and is idempotent', () => {
+    const custom = 'My own confirmation wording is intentionally different.';
+    fs.writeFileSync(skillMd, `${custom}\n`);
+    const first = runTopicKeyed(newMigrator(projectDir));
+    const after = fs.readFileSync(skillMd, 'utf8');
+    expect(after).toBe(`${custom}\n`);
+    expect(first.upgraded.some(u => u.includes('exact confirmation wording'))).toBe(false);
+    const second = runTopicKeyed(newMigrator(projectDir));
+    expect(fs.readFileSync(skillMd, 'utf8')).toBe(after);
+    expect(second.upgraded.some(u => u.includes('exact confirmation wording'))).toBe(false);
+  });
 });

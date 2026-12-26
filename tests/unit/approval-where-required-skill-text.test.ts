@@ -26,6 +26,7 @@ import { installBuiltinSkills } from '../../src/commands/init.js';
 import { buildLearnEvidence } from '../../src/core/LearnSkillBridge.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import yaml from 'js-yaml';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const dirs: string[] = [];
@@ -43,7 +44,10 @@ const run = (projectDir: string): Result => {
 
 /** The stock pre-change text of a bundled skill: every `next` turned back into its `prior`. */
 function priorText(skill: string): string {
-  let text = fs.readFileSync(path.join(REPO, 'skills', skill, 'SKILL.md'), 'utf8');
+  const bundled = fs.existsSync(path.join(REPO, 'skills', skill, 'SKILL.md'))
+    ? path.join(REPO, 'skills', skill, 'SKILL.md')
+    : path.join(REPO, '.claude', 'skills', skill, 'SKILL.md');
+  let text = fs.readFileSync(bundled, 'utf8');
   const entry = APPROVAL_WHERE_REQUIRED_SKILL_TEXT.find((e) => e.skill === skill)!;
   for (const c of entry.changes) text = text.split(c.next).join(c.prior);
   return text;
@@ -135,7 +139,10 @@ describe('coherence audit on machines with different project paths', () => {
 describe('bundled skills', () => {
   for (const entry of APPROVAL_WHERE_REQUIRED_SKILL_TEXT) {
     it(`${entry.skill}: every new sentence present, no old one left`, () => {
-      const text = fs.readFileSync(path.join(REPO, 'skills', entry.skill, 'SKILL.md'), 'utf8');
+      const bundled = fs.existsSync(path.join(REPO, 'skills', entry.skill, 'SKILL.md'))
+        ? path.join(REPO, 'skills', entry.skill, 'SKILL.md')
+        : path.join(REPO, '.claude', 'skills', entry.skill, 'SKILL.md');
+      const text = fs.readFileSync(bundled, 'utf8');
       for (const c of entry.changes) {
         expect(text).toContain(c.next);
         expect(text).not.toContain(c.prior);
@@ -210,6 +217,41 @@ describe('migrateApprovalWhereRequired', () => {
     const text = fs.readFileSync(h.files.claude, 'utf8');
     expect(text).toContain('read live, never remembered');
     expect(text).toContain(`x-instar-stamp: ${h.hash}`);
+  });
+
+  it('autonomous updates a folded rendering description and its canonical stamp', () => {
+    const entry = APPROVAL_WHERE_REQUIRED_SKILL_TEXT.find((e) => e.skill === 'autonomous')!;
+    const h = home('autonomous');
+    const canonicalBefore = fs.readFileSync(h.files.canonical, 'utf8');
+    const oldHash = skillBodyHash(canonicalBefore)!;
+    const folded = canonicalBefore.replace(
+      'description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting. Work independently for a specified duration with progress reporting.',
+      'description: >-\n  Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting.\n  Work independently for a specified duration with progress reporting.',
+    );
+    fs.writeFileSync(h.files.agents, stamp(folded, oldHash));
+    const result = run(h.dir);
+    expect(result.errors).toEqual([]);
+    const canonicalAfter = fs.readFileSync(h.files.canonical, 'utf8');
+    const renderingAfter = fs.readFileSync(h.files.agents, 'utf8');
+    const front = (value: string) => yaml.load(value.match(/^---\r?\n([\s\S]*?)\r?\n---/)![1]) as { description: string };
+    expect(front(canonicalAfter).description).toBe(front(renderingAfter).description);
+    expect(renderingAfter).toContain(entry.changes[0].next);
+    expect(renderingAfter).toContain(`x-instar-stamp: ${skillBodyHash(canonicalAfter)}`);
+    for (const c of entry.changes.slice(1)) expect(renderingAfter).toContain(c.next.trim());
+  });
+
+  it('autonomous leaves an extended stock line untouched and is idempotent', () => {
+    const entry = APPROVAL_WHERE_REQUIRED_SKILL_TEXT.find((e) => e.skill === 'autonomous')!;
+    const h = home('autonomous', { edit: (s) => s.replace(entry.changes[1].prior, entry.changes[1].prior.trimEnd() + ' with a local safety note.\n') });
+    const first = run(h.dir);
+    const text = fs.readFileSync(h.files.canonical, 'utf8');
+    expect(text).toContain('Wait for user confirmation** before activating the hook with a local safety note.');
+    expect(text).toContain('Starts a direct, bounded request at once');
+    const before = [h.files.canonical, h.files.claude, h.files.agents].map((f) => fs.readFileSync(f, 'utf8'));
+    const second = run(h.dir);
+    expect(second.upgraded).toEqual([]);
+    expect([h.files.canonical, h.files.claude, h.files.agents].map((f) => fs.readFileSync(f, 'utf8'))).toEqual(before);
+    expect(first.errors).toEqual([]);
   });
 
   it('applySkillSentenceChanges counts a sentence already in its new form as done', () => {

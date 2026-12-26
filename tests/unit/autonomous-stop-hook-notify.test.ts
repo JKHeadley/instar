@@ -91,7 +91,8 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
     // completion-promise block: notify precedes the state-file removal
     expect(src).toMatch(/notify_terminal_stop "[^\n]*finished — all the work is done\.[^\n]*"(\n\s*run_end_call "[^\n]*")?\n\s*rm -f "\$STATE_FILE"/);
     // duration block (legacy)
-    expect(src).toMatch(/notify_terminal_stop "[^\n]*hit its time limit[^\n]*"(\n\s*run_end_call "[^\n]*")?\n\s*rm -f "\$STATE_FILE"/);
+    expect(src).toMatch(/notify_terminal_stop "[^\n]*reached its time limit and stopped\."(\n\s*run_end_call "[^\n]*")?\n\s*rm -f "\$STATE_FILE"/);
+    expect(src).not.toContain('Ask me and I\'ll pick up where I left off.');
   });
 });
 

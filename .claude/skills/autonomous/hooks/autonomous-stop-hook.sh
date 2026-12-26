@@ -622,7 +622,7 @@ if [[ "$GOAL_MODE" == "native" ]]; then
     echo "[autonomous] emergency stop — native /goal cleared" >&2; exit 0
   fi
   if [[ $DEADLINE_EPOCH -gt 0 && $(date +%s) -ge $DEADLINE_EPOCH ]]; then
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" hit its time limit and stopped. Ask me and I'll pick up where I left off."
+    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" reached its time limit and stopped."
     run_end_call "duration-expiry (native-goal)"
     native_goal_clear; rm -f "$STATE_FILE"
     echo "[autonomous] duration expired — native /goal cleared" >&2; exit 0
@@ -649,7 +649,7 @@ if [[ $DEADLINE_EPOCH -gt 0 ]]; then
   if [[ $REMAINING -le 0 ]]; then
     emit "⏰ Autonomous mode: Duration expired."
     emit "   Session is free to exit."
-    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just hit its time limit and stopped. Ask me and I'll pick up where I left off."
+    notify_terminal_stop "⏰ My autonomous run on \"$(goal_snippet)\" just reached its time limit and stopped."
     run_end_call "duration-expiry"
     rm -f "$STATE_FILE"
     exit 0

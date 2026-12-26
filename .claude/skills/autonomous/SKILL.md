@@ -1,6 +1,6 @@
 ---
 name: autonomous
-description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Generates stop conditions and confirms with user before starting. Work independently for a specified duration with progress reporting.
+description: Enter autonomous development mode with STRUCTURAL enforcement. Uses a stop hook to prevent premature exit. Starts a direct, bounded request at once; otherwise asks the user to confirm. Work independently for a specified duration with progress reporting.
 user_invocable: true
 ---
 
@@ -24,7 +24,7 @@ Before activating the stop hook, you MUST:
    PRIMARY completion mechanism. Only fall back to a self-declared promise when no
    verifiable condition can be expressed — and then record `completion_mode:
    promise-fallback` + a one-line `promise_fallback_reason:`.
-4. **Wait for user confirmation** before activating the hook
+4. **Use the confirmation gate below.** A direct operator request with a clear scope and bounded duration satisfies it; an agent proposal, incomplete instructions, quoted or forwarded order, or explicit request to ask first does not.
 5. **Define the completion promise** — retained as the fallback token (only TRUE when
    ALL tasks are done)
 
@@ -47,7 +47,7 @@ Completion promise: "ALL_TASKS_COMPLETE"
 Duration: 8 hours
 Emergency stop: "stop everything" via messaging
 
-Shall I proceed? (The stop hook will prevent me from exiting until all tasks are done)
+Starting now. The stop hook keeps me working until all tasks are done or the 8 hours are over.
 ```
 
 <!-- CHECKBOX_TASK_LIST — task lines MUST be `- [ ] text` (a dash bullet). The server's task
@@ -57,13 +57,13 @@ inside the text: `- [ ] (1) text`. -->
 **Task lines must use `- [ ]` checkboxes** (put a number inside the text if you want one:
 `- [ ] (1) ...`). Numbered `1. [ ]` lines are not read as tasks by the server.
 
-**The user must confirm before the hook activates.** This is the safety gate.
+**The user must confirm before the hook activates unless their current message is a direct autonomous-work request with a clear scope and bounded duration.** This is the safety gate. A direct request with both fields is the confirmation. The work this conversation is already about counts as a clear scope. If several pieces of work are open and it is unclear which one is meant, the question stays. An agent proposal, missing scope or duration, quoted or forwarded text, or an explicit request to ask first is not confirmation.
 
 ---
 
 ## Step 2: Activate the Stop Hook
 
-After user confirmation:
+After the confirmation gate is satisfied:
 
 **2a. Add the stop hook to settings.json** (dynamically — it's removed when the session ends):
 
