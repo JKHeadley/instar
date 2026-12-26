@@ -539,31 +539,32 @@ export class JudgmentProvenanceLog {
     }
     // CMT-2880: the private stop-gate link exists only on stop-check rows.
     if (input.stopGateEventId !== undefined && input.stopGateEventId !== null) this.counters.stopGateEventIdRejected++;
-    let contextRedacted: string;
-    try {
-      // CONTENT-BEARING CONTAINMENT. `contextRedacted` is a SERVED field: it is
-      // returned by readRedacted() and is on the cross-machine allowlist
-      // (REDACTED_PROVENANCE_FIELDS), so whatever lands here is readable locally AND
-      // travels to peer machines on a pool merge. The scrubbers applied to it are
-      // CREDENTIAL-shape scrubbers, not PII scrubbing — they will not remove ordinary
-      // prose.
-      //
-      // That was safe while every envelope held identity + bounded code-derived
-      // features only. A decision point that must retain genuine content for later
-      // retrospective judging (decision-input-capture) breaks that assumption, and the
-      // failure is silent: the body simply appears in a served field nobody re-audited.
-      //
-      // So the reserved top-level key `_contentFull` is machine-local BY CONSTRUCTION —
-      // stripped here before the redacted projection is built, and therefore present
-      // only in `contextFull`, which readRedacted omits. A builder that needs to retain
-      // content puts it there and nowhere else. Non-content metadata ABOUT that content
-      // (redaction kinds, truncation flags) stays in the visible envelope, because those
-      // are exactly the fields a reader needs in order to trust the row.
-      const { [CONTENT_FULL_KEY]: _contentFull, ...redactable } = input.context;
-      contextRedacted = JSON.stringify(scrub(redactable)).slice(0, REDACTED_CONTEXT_CLAMP);
-    } catch {
-      contextRedacted = '[unserializable-context]';
-    }
+    const projectContext = (context: Record<string, unknown>): string => {
+      try {
+        // CONTENT-BEARING CONTAINMENT. `contextRedacted` is a SERVED field: it is
+        // returned by readRedacted() and is on the cross-machine allowlist
+        // (REDACTED_PROVENANCE_FIELDS), so whatever lands here is readable locally AND
+        // travels to peer machines on a pool merge. The scrubbers applied to it are
+        // CREDENTIAL-shape scrubbers, not PII scrubbing — they will not remove ordinary
+        // prose.
+        //
+        // That was safe while every envelope held identity + bounded code-derived
+        // features only. A decision point that must retain genuine content for later
+        // retrospective judging (decision-input-capture) breaks that assumption, and the
+        // failure is silent: the body simply appears in a served field nobody re-audited.
+        //
+        // So the reserved top-level key `_contentFull` is machine-local BY CONSTRUCTION —
+        // stripped here before the redacted projection is built, and therefore present
+        // only in `contextFull`, which readRedacted omits. A builder that needs to retain
+        // content puts it there and nowhere else. Non-content metadata ABOUT that content
+        // (redaction kinds, truncation flags) stays in the visible envelope, because those
+        // are exactly the fields a reader needs in order to trust the row.
+        const { [CONTENT_FULL_KEY]: _contentFull, ...redactable } = context;
+        return JSON.stringify(scrub(redactable)).slice(0, REDACTED_CONTEXT_CLAMP);
+      } catch {
+        return '[unserializable-context]';
+      }
+    };
     let row: ProvenanceRow = {
       id,
       ts: new Date(now).toISOString(),
@@ -571,7 +572,7 @@ export class JudgmentProvenanceLog {
       component: input.component,
       decisionPoint: input.decisionPoint,
       contextFull: input.context,
-      contextRedacted,
+      contextRedacted: projectContext(input.context),
       optionsPresented,
       decision,
       reason: scrubString(input.reason),
@@ -594,6 +595,20 @@ export class JudgmentProvenanceLog {
           }
         : {}),
     };
+    // Only the finished row includes the settlement and escaped public projection.
+    // Sacrifice the replay before the generic clamp discards the deferral evidence.
+    if (input.decisionPoint === 'messaging-tone-gate') {
+      const full = input.context[CONTENT_FULL_KEY] as Record<string, unknown> | undefined;
+      if (full?.replayParts && Buffer.byteLength(JSON.stringify(row)) > PROVENANCE_ROW_BYTE_CLAMP) {
+        const { replayParts, ...remaining } = full;
+        const context = {
+          ...input.context, [CONTENT_FULL_KEY]: remaining,
+          captureVersion: 'capture-oversize', captureBytes: Buffer.byteLength(JSON.stringify(replayParts)),
+        };
+        row.contextFull = context;
+        row.contextRedacted = projectContext(context);
+      }
+    }
     row = this.clampRow(row);
     this.enqueue(row);
     this.counters.decisionsWritten++;

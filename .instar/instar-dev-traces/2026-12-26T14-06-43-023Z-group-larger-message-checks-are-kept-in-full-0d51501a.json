@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-larger-message-checks-are-kept-in-full",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:06:43.023Z",
+  "artifactPath": "upgrades/side-effects/group-larger-message-checks-are-kept-in-full.md",
+  "artifactSha256": "21de7dc58f9b044e33780c8e9281236f8e6ab9ee3c348b86989d8c75dd945502",
+  "coveredFiles": [
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/MessagingToneGate.ts",
+    "tests/unit/tone-gate-replay-input-capture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two source files: a guessed limit goes, and one exact measure stands before an existing cut. No route, setting, stored form or notice is added.",
+  "eli16Path": "upgrades/side-effects/larger-message-checks-are-kept-in-full.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-larger-message-checks-are-kept-in-full.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e120e84121c2cd0b07bc5592a6ca547f9fe8f1e1e0fa8dab13087755bba8d84c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T14:06:43.371Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
