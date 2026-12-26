@@ -8942,6 +8942,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * (no session id, '' path, missing file, stat error) — never block a kill on a
    * transcript we cannot read (the safe direction is to fall through to the
    * pane/procs verdict, not to keep a possibly-dead session alive forever).
+   * A Codex session writes under its LIVE account home, never assumed to be ~/.codex
+   * (25 Dec 2026: the running ones were elsewhere, so this always answered false).
    */
   /** Frameworks whose closed-headless-lane fallback has already been disclosed. */
   private readonly closedHeadlessLaneDisclosed = new Set<string>();
@@ -8977,7 +8979,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try {
       const sessionId = session.claudeSessionId;
       if (!sessionId) return null;
-      const jsonlPath = resolveFrameworkTranscriptPath({
+      const jsonlPath = session.framework === CODEX_CLI_FRAMEWORK ? this.codexRolloutPathForSession(session, true) : resolveFrameworkTranscriptPath({
         framework: session.framework ?? 'claude-code',
         sessionId,
         projectDir: session.cwd ?? this.config.projectDir,
@@ -9068,7 +9070,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try {
       const sessionId = session.claudeSessionId;
       if (!sessionId) return false;
-      const jsonlPath = resolveFrameworkTranscriptPath({
+      const jsonlPath = session.framework === CODEX_CLI_FRAMEWORK ? this.codexRolloutPathForSession(session, true) : resolveFrameworkTranscriptPath({
         framework: session.framework ?? 'claude-code',
         sessionId,
         projectDir: session.cwd ?? this.config.projectDir,

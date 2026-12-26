@@ -183,6 +183,10 @@ describe('peer half wiring (Part B)', () => {
     const status = await request(app(runtime)).get('/local-verify/peer-status').set(auth()).expect(200);
     expect(status.body.steward.pending).toMatchObject({ targetVersion: '1.3.2140', previousVersion: '1.3.2133', committed: false, installless: false });
     expect(fs.existsSync(path.join(stateDir, 'state', 'local-verify', 'steward-pending.json'))).toBe(true);
+    // The lead said 1.3.2140 a moment ago: ahead of it means above that, not only above what is installed here.
+    const ahead = (version: string) => request(app(runtime)).post('/updates/apply-exact').set(auth()).send({ version, aheadOfLead: true });
+    expect((await ahead('1.3.2139').expect(409)).body.leadRunningVersion).toBe('1.3.2140');
+    await ahead('1.3.2141').expect(200);
     SafeFsExecutor.safeRmSync(leadHome, { recursive: true, force: true, operation: 'tests/integration/line-steward-routes.test.ts' });
   });
 });
@@ -397,6 +401,19 @@ describe('POST /updates/apply-exact', () => {
     expect(refused.body.reason).toBe('target-not-lead-version');
     await request(a).post('/updates/apply-exact').set(auth()).send({ version: '1.3.2133' }).expect(200); // the installed version
     expect(applied).toEqual([{ version: '1.3.2133', reason: 'apply-exact' }]);
+  });
+
+  it('on a peer, aheadOfLead takes a newer version while the lead is being updated, and never an older one', async () => {
+    lease = { holds: false, holder: 'm_lead', epoch: 3 };
+    const a = app(runtime);
+    const post = (body: object) => request(a).post('/updates/apply-exact').set(auth()).send(body);
+    await post({ version: '1.3.2140' }).expect(409);
+    await post({ version: '1.3.2140', aheadOfLead: 'yes' }).expect(409);
+    await post({ version: '1.3.999', aheadOfLead: true }).expect(409); // older than the installed 1.3.2133, though its digits sort higher
+    await post({ version: '1.3.2140', aheadOfLead: true }).set('X-Forwarded-For', '10.0.0.9').expect(403);
+    expect(applied).toEqual([]);
+    await post({ version: '1.3.2140', reason: 'ST-1', aheadOfLead: true }).expect(200);
+    expect(applied).toEqual([{ version: '1.3.2140', reason: 'ST-1' }]);
   });
 
   it('answers 503 when no updater is wired', async () => {

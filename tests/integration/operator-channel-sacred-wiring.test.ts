@@ -22,6 +22,12 @@ describe('operator-channel-sacred wiring — both consume sites use the disposit
     expect(routes).not.toContain("classification.category === 'emergency-stop' || classification.category === 'pause'");
   });
 
+  it('Slack onMessage uses the same disposition helper and routes uncertain pauses through', () => {
+    expect(server).toContain('sentinel.decideInboundDisposition(message.content)');
+    expect(server).toContain("decision.disposition === 'pause'");
+    expect(server).not.toContain('const classification = await sentinel.classify(message.content);');
+  });
+
   it('server.ts onSentinelIntercept decides via decideInboundDisposition and routes-through (returns null) otherwise', () => {
     expect(server).toContain('sentinel.decideInboundDisposition(text, topicId, messageKey, true)');
     // The polling path keys a message the same way as the forward route, so both

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-a-session-that-works-counts-as-working",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T03:08:35.345Z",
+  "artifactPath": "upgrades/side-effects/group-a-session-that-works-counts-as-working.md",
+  "artifactSha256": "d528e5a543d12e344ed6e10318aa8e3759a12ce978413d1f7b6310f3f6c53005",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/data/awareness/line-steward.md",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/messaging/WhatsAppAdapter.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/integration/operator-channel-sacred-wiring.test.ts",
+    "tests/integration/recommended-services-setup.test.ts",
+    "tests/unit/session-manager-codex-account-home.test.ts",
+    "tests/unit/session-manager-transcript-config-home.test.ts",
+    "tests/unit/whatsapp-two-agents-one-number.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-session-that-works-counts-as-working.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-session-that-works-counts-as-working.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bbcca3788c87963753dff4490ea78837e44f9417b1d1f9e1b62a847d76870059",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T03:08:36.110Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
