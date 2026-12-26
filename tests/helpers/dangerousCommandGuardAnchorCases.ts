@@ -673,7 +673,7 @@ describe('the anchor check can sit in a template literal', () => {
     expect(DANGEROUS_COMMAND_ANCHOR_CHECK).toContain('guard_log_refusal() {');
     for (const writer of ['init', 'updated', 'template']) {
       const source = fs.readFileSync(ctx.scripts[writer], 'utf8');
-      const refusals = source.split('\n').filter((l) => /^\s*echo .BLOCKED: (Catastrophic|Potentially destructive|this command carries a literal credential)/.test(l)).length;
+      const refusals = source.split('\n').filter((l) => /^\s*echo .BLOCKED: (Catastrophic|Potentially destructive|this command carries a literal credential|\$GUARD_HOST_HIT)/.test(l)).length;
       const calls = source.split('\n').filter((l) => /^\s*guard_log_refusal "/.test(l)).length;
       expect(calls).toBe(refusals);
     }

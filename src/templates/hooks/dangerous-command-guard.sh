@@ -702,6 +702,55 @@ def is_real(rule):
     if rule == MKFS_RULE: return any(base(w).lower().startswith('mkfs.') for words in LIVE for w in words)
     return any(plain.search(' '.join(words)) for words in LIVE)
 
+def host_hit(words):
+    # Four things on the code host that a session never types: they cannot be fetched back, or only our own programs may
+    # do them. Words of a command that really runs are read, so a note or a message about them is not meant.
+    for i, word in enumerate(words):
+        name = base(word).lower()
+        rest = words[i + 1:]
+        if name == 'git':
+            while rest and rest[0].startswith('-'): rest = rest[2 if rest[0] in ('-C', '-c') else 1:]
+            if rest[:1] != ['push']: continue
+            gone = any(a in ('--delete', '-d') for a in rest)
+            for ref in [a for a in rest[1:] if not a.startswith('-')][1:]:
+                target = ref[1:] if ref.startswith(':') else ref if gone else ''
+                if re.match(r'refs/tags/|(?:published/)?v[0-9]+[.]', target): return 'code host: a tag is deleted'
+        elif name == 'gh':
+            plain = []
+            method = ''
+            fields = False
+            k = 0
+            while k < len(rest):
+                a = rest[k]
+                flag, _, value = a.partition('=')
+                if flag in ('-X', '--method'):
+                    method = value or ''.join(rest[k + 1:k + 2])
+                    k += 1 if value else 2
+                elif re.match(r'-X[A-Za-z]', a):
+                    method = a[2:]
+                    k += 1
+                elif flag in ('-f', '-F', '--field', '--raw-field', '--input'):
+                    fields = True
+                    k += 2 if a == flag else 1
+                elif a in ('-R', '--repo', '-H', '--header', '-q', '--jq', '-t', '--template', '--hostname', '--cache', '-p', '--preview'): k += 2
+                else:
+                    fields = fields or bool(re.match(r'-[fF].', a))
+                    if not a.startswith('-'): plain.append(a)
+                    k += 1
+            if plain[:2] == ['release', 'delete']: return 'code host: a release is deleted'
+            if plain[:2] == ['repo', 'delete']: return 'code host: the repository is deleted'
+            if plain[:1] != ['api']: continue
+            address = '/' + ''.join(plain[1:2]).split('?')[0].strip('/')
+            method = method.upper() or ('POST' if fields else 'GET')
+            if method == 'GET': continue
+            if method == 'DELETE':
+                if re.search(r'/releases/[^/]+$', address): return 'code host: a release is deleted'
+                if '/git/refs/tags/' in address: return 'code host: a tag is deleted'
+                if re.search(r'/repos/[^/]+/[^/]+$', address): return 'code host: the repository is deleted'
+            if '/statuses/' in address: return 'code host: a check result is set by hand'
+            if re.search(r'/rulesets(?:/|$)|/branches/.+/protection(?:/|$)', address): return 'code host: the protection is changed'
+    return ''
+
 try:
     source = sys.stdin.read()
     rules = sys.argv[1:]
@@ -741,6 +790,13 @@ try:
                 EXACT_TEXT[len(LEGACY)] = ' '.join(parts)
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
+    if rules == ['code-host']:
+        for words in LIVE:
+            hit = host_hit(words)
+            if hit:
+                print(hit)
+                sys.exit(3)
+        sys.exit(0)
     for rule in rules:
         if is_real(rule):
             print(rule)
@@ -790,6 +846,21 @@ if printf '%s' "$INPUT" | grep -qiE '(rm|dd)([^A-Za-z0-9_]|$)'; then
     guard_log_refusal "$GUARD_ANCHOR_HIT"
     echo "BLOCKED: Catastrophic command detected: $GUARD_ANCHOR_HIT" >&2
     echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
+    exit 2
+  fi
+fi
+
+# Deleting a release, a tag or the repository, changing the protection of the main branch, and setting a check result by
+# hand. Only commands that really run count, in their plain form; a script of our own that reports a result is not meant.
+if printf '%s' "$INPUT" | grep -qiE '(^|[^A-Za-z0-9_])(gh|git)([^A-Za-z0-9_]|$)' && printf '%s' "$INPUT" | grep -qiE 'delete|push|statuses|rulesets|protection'; then
+  GUARD_HOST_HIT=$(guard_anchor_verdict code-host)
+  if [ "$?" -eq 3 ]; then
+    guard_log_refusal "$GUARD_HOST_HIT"
+    echo "BLOCKED: $GUARD_HOST_HIT." >&2
+    case "$GUARD_HOST_HIT" in
+      *'by hand') echo "A check result comes only from the program that ran the check. Run that program; if it cannot report, say so plainly." >&2 ;;
+      *) echo "It cannot be fetched back, or it opens the main branch. Nobody is asked to run it. Leave it as it is and say plainly what you wanted to reach." >&2 ;;
+    esac
     exit 2
   fi
 fi
