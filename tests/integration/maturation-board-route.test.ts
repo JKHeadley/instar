@@ -260,6 +260,34 @@ describe('GET /maturation/board', () => {
     expect(new Set(a.owners.map((o: { machine: string }) => o.machine))).toEqual(new Set(['Self', 'Peer']));
   });
 
+  it('pool: the first planned date comes along from the machine that holds the reviews', async () => {
+    const peerFx = makeFixture();
+    const due = ['2026-01-05', '2026-01-12', '2026-01-12', '2026-01-20'];
+    due.forEach((expectedBy, i) => fs.writeFileSync(path.join(peerFx.reviewsDir, `${daysAgo(3 - i)}.json`), review(daysAgo(3 - i), [{ id: 'feat.a', verdict: 'stalled', stage: 'dark', expectedBy, commitments: [] }])));
+    const peerApp = appFor(ctxFor(peerFx, { meshSelfId: 'm_peer' }));
+    // The second answer is that of a machine that has not updated yet: no dates in its history.
+    let old = false;
+    const server = http.createServer((q, s) => {
+      if (!old || !q.url?.includes('part=review')) { peerApp(q as never, s as never); return; }
+      void request(peerApp).get(q.url).then(r => {
+        r.body.history.forEach((h: { due?: string; stage?: string }) => { delete h.due; delete h.stage; });
+        s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(r.body));
+      });
+    });
+    servers.push(server);
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as { port: number }).port;
+    const read = async () => (await request(appFor(ctxFor(fx, { resolvePeerUrls: () => [{ machineId: 'm_peer', url: `http://127.0.0.1:${port}`, kind: 'lan' }] })))
+      .get('/maturation/board?scope=pool')).body;
+    const now = await read();
+    old = true;
+    const before = await read();
+    rm(peerFx.root);
+    expect(now.reviewMachine).toBe('Peer');
+    expect(now.features.find((f: { id: string }) => f.id === 'feat.a').schedule).toEqual({ first: '2026-01-05', moved: 2 });
+    expect(before.features.find((f: { id: string }) => f.id === 'feat.a').schedule).toEqual({ first: '2026-01-20', moved: 0 });
+  });
+
   it('pool: a peer that does not answer is named, and a future-dated peer review is refused', async () => {
     fs.writeFileSync(path.join(fx.reviewsDir, `${today()}.json`), review(today(), [{ id: 'a', verdict: 'live', commitments: [] }]));
     const liar = express().get('/maturation/board', (_req, res) => {

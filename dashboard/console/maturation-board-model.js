@@ -154,6 +154,8 @@ export function subline(board) {
     if (a.nobody) parts.push(`${a.nobody} have no fix planned`);
     if (a.plannedOnly) parts.push(`${a.plannedOnly} have a fix planned that hasn’t started`);
     bits.push(parts.length ? `Of those, ${parts.join(', and ')}.` : 'Each of those has a fix in progress.');
+    const delayed = fs.filter((f) => ATTENTION.has(groupOf(f).id) && f.schedule && f.schedule.moved >= 3).length;
+    if (delayed) bits.push(`${delayed} of the ${a.need} had their date moved later three times or more.`);
   }
   if (board.reviewDate) bits.push(`From the ${fmtDate(board.reviewDate)} review.`);
   const missing = (board.sources || []).find((s) => s.name === 'may-be-superseded');
@@ -319,5 +321,6 @@ export function card(f) {
     { label: 'Plan', text: r.plan || r.nextStep || '' },
     // warning-path: askLink
     { label: 'Due', text: due, tone: d && d.overdueDays != null ? 'bad' : '' },
+    { label: 'First planned', text: f.schedule && f.schedule.moved ? `${fmtDate(f.schedule.first)}, moved later ${f.schedule.moved === 1 ? 'once' : `${f.schedule.moved} times`} since` : '' },
   ].filter((x) => x.text);
 }

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-feature-page-shows-first-planned-date",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:46:08.903Z",
+  "artifactPath": "upgrades/side-effects/group-feature-page-shows-first-planned-date.md",
+  "artifactSha256": "b307a46159b3edbc500a04ff21b430104ad1c3b60a7dcd00813180f8de59019a",
+  "coveredFiles": [
+    "dashboard/console/maturation-board-model.js",
+    "src/monitoring/MaturationBoard.ts",
+    "src/server/maturationBoardRoutes.ts",
+    "tests/e2e/maturation-board-alive.test.ts",
+    "tests/integration/maturation-board-route.test.ts",
+    "tests/unit/console-maturation-board.test.ts",
+    "tests/unit/maturation-board.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three source files show a date that the review files already hold. The page only reads. No new route, setting, store field, job or permission.",
+  "eli16Path": "upgrades/side-effects/feature-page-shows-first-planned-date.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-feature-page-shows-first-planned-date.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c96cad5c048a4d9db510f49c0f1e323fcb68761d2688ae65aa7316aad2e79ad9",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T22:46:09.643Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry. The page reads what is already read."
+  }
+}

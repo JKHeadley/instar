@@ -38,7 +38,12 @@ async function boot(developmentAgent: boolean, measurement=false, retainedOwner?
   const date = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(path.join(reviews, `${date}.json`), JSON.stringify({
     schema: 'maturation-review/1', date,
-    features: [{ id: 'monitoring.example', title: 'Example', verdict: 'stalled', evidence: 'no runs this week', evidenceReadToday: true, commitments: [] }],
+    features: [{ id: 'monitoring.example', title: 'Example', verdict: 'stalled', evidence: 'no runs this week', evidenceReadToday: true, expectedBy: '2026-02-01', commitments: [] }],
+  }));
+  const earlier = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  fs.writeFileSync(path.join(reviews, `${earlier}.json`), JSON.stringify({
+    schema: 'maturation-review/1', date: earlier,
+    features: [{ id: 'monitoring.example', title: 'Example', verdict: 'stalled', expectedBy: '2026-01-10', commitments: [] }],
   }));
   const config: InstarConfig = {
     projectName: 'mb-e2e', projectDir: dir, stateDir, port: 0,
@@ -93,7 +98,7 @@ describe('maturation board — production wiring', () => {
     const res = await request(server.getApp()).get('/maturation/board');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ schema: 'maturation-board/1', advisory: true, authority: 'none', reviewDate: date, reviewState: 'ok' });
-    expect(res.body.features[0]).toMatchObject({ id: 'monitoring.example', review: { verdict: 'stalled' } });
+    expect(res.body.features[0]).toMatchObject({ id: 'monitoring.example', review: { verdict: 'stalled' }, schedule: { first: '2026-01-10', moved: 1 } });
     // Wiring integrity: the hoisted registry reached the route. "registry-not-running"
     // would mean the route got null instead of the analyst's instance.
     const df = res.body.sources.find((s: { name: string }) => s.name === 'dark-flag');

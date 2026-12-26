@@ -395,6 +395,8 @@ export interface BoardFeature {
   };
   history: Array<{ date: string; verdict: Verdict; carried: boolean }>;
   unchangedReviews: number;
+  /** The first date planned for the feature's present step, and how often a review moved it later. Null: no date yet. */
+  schedule: { first: string; moved: number } | null;
   shippedAt: { date: string; source: 'review' } | null;
   transitions: Array<{ at: string; from: string | null; to: string; source: 'dark-flag'; machine: string }>;
   owners: Array<{ machine: string; source: OwnerSource; ownerId: string; facts: OwnerEntry['facts']; at: string | null }>;
@@ -519,9 +521,21 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
 
     // History over freshly-read and carried rows.
     const history: BoardFeature['history'] = [];
+    let schedule: BoardFeature['schedule'] = null;
+    let planned = '';
+    let step: string | null = null;
     for (const rev of series) {
       const r = rev.rows.find(x => x.id === id);
-      if (r) history.push({ date: rev.date, verdict: r.verdict, carried: r.evidenceReadToday === false });
+      if (!r) continue;
+      history.push({ date: rev.date, verdict: r.verdict, carried: r.evidenceReadToday === false });
+      // A feature that reached another step has a new plan. A repeated or an earlier date is not a delay.
+      if (r.stage && step && r.stage !== step) schedule = null;
+      step = r.stage ?? step;
+      const due = r.expectedBy?.slice(0, 10);
+      if (!due) continue;
+      if (!schedule) schedule = { first: due, moved: 0 };
+      else if (due > planned) schedule.moved++;
+      planned = due;
     }
     let unchangedReviews = 0;
     if (history.length) {
@@ -638,6 +652,7 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
       } : null,
       history,
       unchangedReviews,
+      schedule,
       shippedAt: row?.shippedAt ? { date: row.shippedAt, source: 'review' } : null,
       transitions,
       owners,
