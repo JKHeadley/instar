@@ -15,7 +15,7 @@ Every change to Instar waits in a queue to be tested on our two computers before
 
 ## What this adds
 
-**Hold.** A held change is taken out of the queue and is not tested until it is released. Its place goes to the next change waiting. When released it comes back with the waiting time it had earned. If it is already being tested, that test is left alone. One request can hold a change from being tested and from being merged at the same time.
+**Hold.** A held change is taken out of the queue and is not tested until it is released. Its place goes to the next change waiting. When released it comes back with the waiting time it had earned. If it is already being tested, that test is left alone. One request can hold a change from being tested and from being merged at the same time. Since 26 December 2026 the computer that leads the test line does not merge a held change either, and a release first takes the HOLD mark off the change and only then ends the hold. If the mark cannot be taken off, the hold stays and the release can be asked for again.
 
 **Front.** The named change is tested next. It works even when the queue is full and the change is not in it yet, which is exactly the case that forced restarts on 18 November. If a test of that change is interrupted, it is still first when it comes back.
 

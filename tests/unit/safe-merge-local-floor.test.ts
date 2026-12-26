@@ -18,7 +18,9 @@ import {
   UNMEASURABLE,
   LOCAL_FLOOR_BODY_CHECKS,
   verifyRequestOutcome,
+  admittedOnUnhealthyMain as scriptAdmits,
 } from '../../scripts/safe-merge.mjs';
+import { admittedOnUnhealthyMain as serverAdmits } from '../../src/localVerify/statusProjection.js';
 import { selectMergeFloor, isMergeEligible, approvedAtHead, codeOwnerApprovedAtHead, parseCodeowners, MERGE_FLOOR_MODES, reviewPrecheckPasses } from '../../scripts/local-verify-floor.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -90,6 +92,27 @@ describe('evaluateLocalPredicate — the §3 predicate, both sides of every rule
       expect(stale.result).toBe('refused:main-red');
       const repair = evaluateLocalPredicate({ ...base(), record: record({ baseSha: MAIN }), mainHealth: { state, mainHead: MAIN } });
       expect(repair.ok).toBe(true);
+      const r = record();
+      const own = { pr: r.pr, headSha: r.headSha, baseSha: r.baseSha };
+      const at = (admission: object) => evaluateLocalPredicate({ ...base(), mainHealth: { state, mainHead: MAIN, releaseAdmitted: [admission] } }).ok;
+      expect(at(own)).toBe(true);
+      for (const other of [{ pr: 1 }, { headSha: 'f'.repeat(40) }, { baseSha: 'f'.repeat(40) }]) expect(at({ ...own, ...other })).toBe(false);
+    }
+  });
+
+  it('the script and the server give the same answer for a suspect or red main, over one table', () => {
+    const own = { pr: 42, headSha: HEAD, baseSha: BASE };
+    const other = 'f'.repeat(40);
+    const table: Array<[string | null, Array<typeof own> | undefined, typeof own | null, boolean]> = [
+      [BASE, undefined, own, true], [BASE, [], own, true], [MAIN, [own], own, true], [MAIN, [{ ...own, pr: 1 }, own], own, true],
+      [MAIN, undefined, own, false], [MAIN, [], own, false], [null, [own], own, false], [null, undefined, own, false],
+      [BASE, [own], null, false], [MAIN, [{ ...own, pr: 1 }], own, false], [MAIN, [{ ...own, headSha: other }], own, false],
+      [MAIN, [{ ...own, baseSha: other }], own, false],
+    ];
+    for (const [main, releaseAdmitted, rec, expected] of table) {
+      const row = JSON.stringify([main, releaseAdmitted, rec]);
+      expect(scriptAdmits({ state: 'main-red', mainHead: main, releaseAdmitted }, rec), `script ${row}`).toBe(expected);
+      expect(serverAdmits({ mainHeadSha: main, releaseAdmitted }, rec), `server ${row}`).toBe(expected);
     }
   });
 

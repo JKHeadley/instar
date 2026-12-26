@@ -123,6 +123,7 @@ export const MERGER_NOT_READY_OUTCOMES: ReadonlySet<string> = new Set([
   'skipped:busy-in-act',
   'handoff-not-eligible:hold-release-debounce',
   'handoff-not-eligible:held',
+  'skipped:operator-held', // the same hold, set in the verify queue: a green that met it is offered again
 ]);
 
 /**

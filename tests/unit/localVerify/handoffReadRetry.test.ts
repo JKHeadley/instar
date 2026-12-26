@@ -1280,21 +1280,36 @@ describe('a release landing between the pass and the last read of main (#4821, #
     expect(n).toBe(2);
   });
 
-  it('#5044: a green with only a release in between waits for a suspect main and lands when it is healthy, with no new run', async () => {
+  it.each(['main-suspect', 'main-red'] as const)('#5044, #5346: a green with only a release in between lands at once on a %s main, with no new run', async (state) => {
     const s = setup();
     withReleases(s, { [R1]: MAIN });
-    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
     const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    const admitted: boolean[] = [];
+    const calls: Array<string | undefined> = [];
+    s.svc.setMergeHandoff(async (rec, ctx) => {
+      calls.push(ctx.expectedBaseSha);
+      // What the status, the watcher and safe-merge are told while the merge runs.
+      admitted.push(s.svc.admittedOnUnhealthyMain(rec));
+      expect(s.svc.mainHealth()).toMatchObject({ state, currentMainHead: R1, releaseAdmitted: [{ pr: 4661, headSha: HEAD, baseSha: MAIN }] });
+      return { acted: true, reason: 'merged' };
+    }, { enabled: () => true });
     expect((await s.svc.request(4661)).ok).toBe(true);
     await health.onVerify(MAIN, 'failure');
+    if (state === 'main-red') await health.onVerify(MAIN, 'failure');
     s.moveMain(R1);
     await s.finish(0, ok(record({ lanes: lanes() })));
-    await s.until(() => s.events('merge-handoff-main-unhealthy').length === 1, 'the green retained until main is healthy');
-    expect(calls).toHaveLength(0);
-    await health.onVerify(MAIN, 'success');
-    await s.until(() => calls.length === 1, 'the retained green reached the merger');
-    expect(calls[0].expectedBaseSha).toBe(R1);
+    await s.until(() => calls.length === 1, 'the green reached the merger');
+    expect(calls).toEqual([R1]);
+    expect(admitted).toEqual([true]);
+    expect(s.svc.mainHealth().state).toBe(state);
+    expect(s.events('merge-handoff-main-unhealthy')).toHaveLength(0);
     expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+    // The answer was for that main only: a moved or unreadable main ends it.
+    for (const next of [sha('c'), null]) {
+      s.svc.noteMainHead(next);
+      expect(s.svc.admittedOnUnhealthyMain(record())).toBe(false);
+      expect(s.svc.mainHealth().releaseAdmitted).toEqual([]);
+    }
   });
 
   it('a move by a real change is not a release: the re-offer refuses at the chain, never tries a stacked candidate, and one fresh verify runs', async () => {
@@ -1337,12 +1352,15 @@ describe('a release landing between the pass and the last read of main (#4821, #
   it('a retained offer (green held while main was unhealthy) with a release at the final read keeps its restrictions: no re-offer, one fresh verify', async () => {
     const s = setup();
     withReleases(s, { [R1]: MAIN });
-    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
-    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    const { health, healthDeclinedGreens } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> }; healthDeclinedGreens: Map<number, unknown> };
     expect((await s.svc.request(4661)).ok).toBe(true);
     await health.onVerify(MAIN, 'failure');
-    await s.finish(0, ok(record({ lanes: lanes() })));
-    await s.until(() => s.events('merge-handoff-main-unhealthy').length === 1, 'the green retained until main is healthy');
+    const kept = record({ lanes: lanes() });
+    await s.finish(0, ok(kept));
+    // A green of the live main is offered at once on a suspect main. Here no hand-off is connected yet; the green is then kept directly.
+    await s.svc.settle();
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    healthDeclinedGreens.set(4661, { record: kept, leaseEpoch: 7, leaseHolder: 'm1' });
     // The retained re-offer: first read and stability read on MAIN, then a release lands before the last read.
     s.mainReads.push(MAIN, MAIN, () => { s.moveMain(R1); return R1; });
     await health.onVerify(MAIN, 'success');

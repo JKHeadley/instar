@@ -278,11 +278,37 @@ describe('release removes exactly the merge-side marker its own hold added (PR #
     expect(removeCalls).toEqual([]);
   });
 
-  it('a removal that fails is reported, and the queue release still stands', async () => {
-    const { h, post } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }), removeMergeHold: async () => ({ ok: false, result: 'failed', detail: 'gh failed to remove the hold marker' }) });
+  it('a removal that fails keeps the hold, and a repeated release removes the marker and ends it', async () => {
+    let answer: () => Promise<RemoveAnswer> = async () => ({ ok: false, result: 'failed', detail: 'gh failed to remove the hold marker' });
+    const { h, post, removeCalls } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }), removeMergeHold: () => answer() });
     await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
-    expect((await post('release', { pr: 1, by: BY })).body).toMatchObject({ ok: true, released: true, mergeHold: 'failed', mergeHoldDetail: 'gh failed to remove the hold marker' });
+    const failed = await post('release', { pr: 1, by: BY });
+    expect(failed.status).toBe(502);
+    expect(failed.body).toMatchObject({ ok: false, code: 'marker-not-removed', held: true, mergeHold: 'failed', mergeHoldDetail: 'gh failed to remove the hold marker' });
+    answer = async () => { throw new Error('HTTP 502'); };
+    expect((await post('release', { pr: 1, by: BY })).body).toMatchObject({ ok: false, code: 'marker-not-removed', mergeHoldDetail: 'HTTP 502' });
+    expect(h.svc.snapshot().operator?.held).toMatchObject([{ pr: 1 }]);
+    answer = async () => ({ ok: true, result: 'removed' });
+    expect((await post('release', { pr: 1, by: BY })).body).toMatchObject({ ok: true, released: true, mergeHold: 'removed' });
+    expect(removeCalls).toHaveLength(3);
     expect(h.svc.snapshot().operator?.held).toEqual([]);
+  });
+
+  it('the marker goes before the hold ends: a server that dies in between still holds the change and knows its marker', async () => {
+    let seen: unknown;
+    const t = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }),
+      removeMergeHold: async () => { seen = t.h.operatorFile().records[0]?.hold; return { ok: true, result: 'removed' }; } });
+    await t.post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    await t.post('release', { pr: 1, by: BY });
+    // What a restarted server would read from disk at that moment.
+    expect(seen).toMatchObject({ reason: 'r', mergeMarker: '[HOLD: r] ' });
+    expect(seen).not.toHaveProperty('releasing');
+  });
+
+  it('without a merge watcher a release still ends the hold: a repeat could not remove the marker either', async () => {
+    const t = app({ prs: [1], removeMergeHold: null, mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }) });
+    await t.post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect((await t.post('release', { pr: 1, by: BY })).body).toMatchObject({ ok: true, released: true, mergeHold: 'unavailable' });
   });
 
   it('a marker that is set but cannot be recorded is reported, so its removal is not lost silently', async () => {

@@ -29409,6 +29409,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           mainHealth: () => svc.mainHealth().state,
           hasRecord: (pr, head, base) => wiring.hasPassingRecord(svc, pr, head, base),
           observeGithubHead: (pr, head) => svc.observeGithubHead(pr, head),
+          admittedOnUnhealthyMain: (pr, head, base) => svc.admittedOnUnhealthyMain(svc.getRecord(pr, head, base)),
+          isHeldByOperator: (pr) => svc.isHeldByOperator(pr),
           requestVerify: (pr) => svc.request(pr, { explicit: false }),
           // Dry-run posting also suppresses the watcher's actions→local disarm write.
           postStatuses: () => liveConfig.get<boolean>('monitoring.localVerify.postStatuses', false) === true,

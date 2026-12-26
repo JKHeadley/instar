@@ -85,6 +85,7 @@ import { PREFLIGHT_LIMITS } from './preflight.js';
 import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type IndependentMergeResult, type PreviewView, type StalePreviewStack } from './stalePreviewProof.js';
 import { decideReleaseChainProof, decideReleaseProof, type ReleaseProofResult } from './releaseLocalProof.js';
 import { RELEASE_CHAIN_LIMITS, walkReleaseChain, type ChainCommit } from './releaseChain.js';
+import { admittedOnUnhealthyMain, type ReleaseAdmission } from './statusProjection.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
@@ -1181,7 +1182,7 @@ export type OperatorHoldResult =
 
 export type OperatorReleaseResult =
   | { ok: true; pr: number; released: boolean; placed: 'queue' | 'waiting-list' | 'already-placed' | 'none' | 'pending'; overCap?: true; detail?: string }
-  | { ok: false; code: OperatorRefusal | 'not-held' | 'change-caused-failure' };
+  | { ok: false; code: OperatorRefusal | 'not-held' | 'change-caused-failure' | 'marker-not-removed' };
 
 export type OperatorFrontResult =
   | { ok: true; pr: number; status: 'fronted' | 'admitted' | 'running' | 'held' | 'recorded'; order?: number; overCap?: true; /** Its place among the fronted changes: 1 = the next change to start. */ rank?: number; where?: 'here' | 'peer' }
@@ -2740,12 +2741,29 @@ export class LocalVerifyService {
     return a.unknownSince !== null ? { since: a.unknownSince, atLeast: true } : { since: this.mainObs.oldestUnverifiedAt, atLeast: false };
   }
 
+  /** Whether this change may land although `main` is suspect or red: the one rule, for the live main. */
+  admittedOnUnhealthyMain(record: ReleaseAdmission | null): boolean {
+    return admittedOnUnhealthyMain({ mainHeadSha: this.mainObs.head, releaseAdmitted: this.releaseAdmitted() }, record);
+  }
+
+  /** The release proofs made for the live main. One ends when main moves or cannot be read. */
+  private releaseAdmitted(): ReleaseAdmission[] {
+    return [...this.releaseAdmissions.values()].filter((a) => a.mainHead === this.mainObs.head)
+      .map(({ pr, headSha, baseSha }) => ({ pr, headSha, baseSha }));
+  }
+
+  private readonly releaseAdmissions = new Map<number, ReleaseAdmission & { mainHead: string }>();
+
+  /** Held out of the queue by the operator: neither landing route may merge it. */
+  isHeldByOperator(pr: number): boolean { return this.operatorHeld(pr); }
+
   /** Main health (the machine state, not whether an attention item is open). */
-  mainHealth(): MainHealthSnapshot & { currentMainHead: string | null; pendingMainHead: string | null; mainInFlight: string | null; localBaseline: { completedAt: number | null; due: boolean; credits: number } | null } {
+  mainHealth(): MainHealthSnapshot & { currentMainHead: string | null; pendingMainHead: string | null; mainInFlight: string | null; localBaseline: { completedAt: number | null; due: boolean; credits: number } | null; releaseAdmitted: ReleaseAdmission[] } {
     const pending = this.queue.find((e) => e.kind === 'main' && !e.remote);
     return {
       ...this.health.snapshot(),
       currentMainHead: this.mainObs.head,
+      releaseAdmitted: this.releaseAdmitted(),
       pendingMainHead: pending?.headSha ?? null,
       mainInFlight: this.inFlight?.entry.kind === 'main' ? this.inFlight.entry.headSha : (this.remoteMain()?.headSha ?? null),
       localBaseline: this.cfg.peerOnly ? null : {
@@ -10906,11 +10924,10 @@ export class LocalVerifyService {
     const lostAfterFirst = lost();
     if (lostAfterFirst) return lostAfterFirst;
     if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
+    let releasesOnly = false;
     if (freshBase !== record.baseSha) {
       // Overlap never uses the idle path's release-preview exception.
       if (exactOnly) return null;
-      // Only a release landed in between: the green is still good and waits for a healthy main.
-      if (wasUnhealthy) return await this.matchesReleasePreview(record, freshBase) ? { unhealthyMain: healthBefore.state } : null;
       const refusal = { mayPass: false };
       const note = (mayPass: boolean): void => { refusal.mayPass = mayPass; };
       let release = await this.matchesReleasePreview(record, freshBase, note);
@@ -10934,7 +10951,8 @@ export class LocalVerifyService {
       if (!release) {
         // What could not be read refuses nothing: the green is kept for one read retry, as for an unreadable main.
         const refused = refusal.mayPass ? { unreadableMain: 'landing-read' as const } : null;
-        if (requireCurrentBase) return refused;
+        // An unhealthy main admits releases in between, never a stacked or other proof.
+        if (requireCurrentBase || wasUnhealthy) return refused;
         const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
         const lostAfterStack = lost();
         if (lostAfterStack) return lostAfterStack;
@@ -10944,7 +10962,10 @@ export class LocalVerifyService {
         const lostAfterFiles = lost();
         if (lostAfterFiles) return lostAfterFiles;
         if (!survives) return survives === null ? { unreadableMain: 'landing-read' } : refused;
-      } else this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
+      } else {
+        releasesOnly = true;
+        this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
+      }
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
     const lostAfter = lost();
@@ -10953,7 +10974,17 @@ export class LocalVerifyService {
     if (stableBase !== freshBase) return null; // a proven moved main: the stale-base repair
     const healthAfter = this.health.snapshot();
     if (wasUnhealthy || healthAfter.state !== 'healthy' || healthAfter.redHead !== null) {
-      return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
+      // The status, the watcher and safe-merge compare with the main this service has observed.
+      if (this.mainObs.head !== freshBase) this.noteMainHead(freshBase);
+      if (releasesOnly) {
+        this.releaseAdmissions.delete(record.pr);
+        this.releaseAdmissions.set(record.pr, { pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, mainHead: freshBase });
+        if (this.releaseAdmissions.size > 50) this.releaseAdmissions.delete(this.releaseAdmissions.keys().next().value as number);
+      }
+      // Main went bad while a proof that only a healthy main allows was made: the green waits.
+      if (!this.admittedOnUnhealthyMain(record)) return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
+      this.audit({ event: 'merge-handoff-unhealthy-main-admitted', pr: record.pr, headSha: record.headSha,
+        testedBase: record.baseSha, currentMainHead: freshBase, mainHealth: healthAfter.state, releasesOnly });
     }
     return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
       leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
@@ -12685,7 +12716,7 @@ export class LocalVerifyService {
             return { acted: false, reason: 'current-base-ownership-lost' };
           }
           const pinsHold = currentBaseProof.generation === this.mainCreditGeneration
-            && this.health.isHealthy() && this.health.snapshot().redHead === null;
+            && ((this.health.isHealthy() && this.health.snapshot().redHead === null) || this.admittedOnUnhealthyMain(record));
           // An unreadable main is not a moved main: it never asks for a new verification.
           if (fresh === null || !isValidSha(fresh)) return { acted: false, reason: 'current-base-main-unreadable' };
           // Only a proven changed main asks for a fresh verification (the stale-base repair).
@@ -14936,9 +14967,11 @@ export class LocalVerifyService {
    * queued time, any pending re-test it carried), the waiting-list place, or the request made
    * while it was held. A hold that took nothing and was never asked for only ends: a release
    * never causes a test by itself. `releasing` is written first and cleared once the change is
-   * durably placed, so a restart in between finishes the release.
+   * durably placed, so a restart in between finishes the release. `removeMarker` takes the hold's own
+   * title mark off GitHub FIRST: the hold is the only record of that mark, so it ends only once the
+   * mark is gone, and a release cut off by a restart can simply be repeated (#5345, 2026-12-26).
    */
-  async operatorRelease(a: { pr: number; by: string }): Promise<OperatorReleaseResult> {
+  async operatorRelease(a: { pr: number; by: string; removeMarker?: () => Promise<boolean> }): Promise<OperatorReleaseResult> {
     const refused = this.operatorRefusal(a.pr);
     if (refused) return { ok: false, code: refused };
     if (this.restoring) await this.restoring.catch(() => undefined);
@@ -14953,6 +14986,11 @@ export class LocalVerifyService {
         return { ok: false, code: 'change-caused-failure' };
       }
     }
+    if (a.removeMarker && !(await a.removeMarker())) {
+      this.audit({ event: 'operator-release-refused', pr: a.pr, by: a.by, reason: 'marker-not-removed' });
+      return { ok: false, code: 'marker-not-removed' };
+    }
+    if (!rec.hold) return { ok: false, code: 'not-held' }; // another release ended it while the mark was taken off
     if (!rec.hold.releasing) {
       const before = this.operator.copyOf(a.pr);
       rec.hold.releasing = { by: a.by, at: this.now() };

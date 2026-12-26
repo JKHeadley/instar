@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-landing-rule-and-hold-mark",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T21:11:50.311Z",
+  "artifactPath": "upgrades/side-effects/group-landing-rule-and-hold-mark.md",
+  "artifactSha256": "04346064b9de17f7c1abff5f739788f8a1e9d45b75e2bfa756b4e252e7b1522c",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "src/commands/server.ts",
+    "src/data/awareness/local-verify-queue-controls.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/statusProjection.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/operatorQueueRoutes.test.ts",
+    "tests/unit/localVerify/statusProjection.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/safe-merge-local-floor.test.ts",
+    "tests/unit/safe-merge-stacked-base.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing rule moved into one function and used by both ways to land; what a passed test is stays unchanged. Two existing steps change places, and one reason joins an existing list.",
+  "eli16Path": "upgrades/side-effects/landing-rule-and-hold-mark.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-landing-rule-and-hold-mark.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35616d9a4f6d7eb09f5e7c29217a1d44e16e0deb025b672e103c97860c2e528f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T21:11:51.201Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "A second full test for a change whose proof still holds is a costly action nobody needs: the case \"a green with only a release in between lands at once\" fails if the line keeps the change back or tests it again while main is suspect or red."
+    }
+  }
+}

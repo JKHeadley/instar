@@ -6152,7 +6152,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     } finally { s.svc.shutdown(); }
   });
 
-  it.each(['current', 'moved'] as const)('distinguishes unhealthy main from a %s base on handoff', async (base) => {
+  it.each(['current', 'moved'] as const)('on an unhealthy main hands off at once only from the %s base', async (base) => {
     const s = setupWithMainObservation({ views: { 1: view() } });
     const handoff = vi.fn(async () => ({ acted: false, reason: 'handoff-not-eligible:held' }));
     let main = sha('b');
@@ -6166,41 +6166,41 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
       if (base === 'moved') main = sha('e');
       await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: sha('b') })));
       await flushMergeProof(s);
-      expect(handoff).not.toHaveBeenCalled();
+      expect(handoff).toHaveBeenCalledTimes(base === 'current' ? 1 : 0);
       const refusals = auditLines(s).filter((line) => line.event === 'merge-handoff-main-unhealthy' || line.event === 'merge-handoff-stale-base');
-      expect(refusals).toEqual([expect.objectContaining(base === 'current'
-        ? { event: 'merge-handoff-main-unhealthy', recordedBase: sha('b'), currentMainHead: sha('b'), mainHealth: 'main-suspect' }
-        : { event: 'merge-handoff-stale-base', recordedBase: sha('b') })]);
+      expect(refusals).toEqual(base === 'current' ? [] : [expect.objectContaining({ event: 'merge-handoff-stale-base', recordedBase: sha('b') })]);
+      const admitted = auditLines(s).filter((line) => line.event === 'merge-handoff-unhealthy-main-admitted');
+      expect(admitted).toEqual(base === 'moved' ? [] : [expect.objectContaining({ testedBase: sha('b'), currentMainHead: sha('b'), mainHealth: 'main-suspect', releasesOnly: false })]);
     } finally { s.svc.shutdown(); }
   });
 
   it.each(['unchanged', 'advanced'] as const)('reoffers a retained green after health recovers with %s main', async (base) => {
     const s = setupWithMainObservation({ views: { 1: view() } });
-    const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+    const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }))
+      .mockResolvedValueOnce({ acted: false, reason: 'handoff-not-eligible:not-listed' });
     let main = sha('b');
     withBaseHead(s, async () => main);
     s.svc.setMergeHandoff(handoff);
-    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    const { health, healthDeclinedGreens } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> }; healthDeclinedGreens: Map<number, unknown> };
     try {
       await s.svc.request(1);
       expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: main });
       await health.onVerify(main, 'failure');
-      await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: main })));
+      const kept = greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: main });
+      await s.finish(0, ok(kept));
       await flushMergeProof(s);
-      expect(handoff).not.toHaveBeenCalled();
-      expect(auditLines(s)).toContainEqual(expect.objectContaining({
-        event: 'merge-handoff-main-unhealthy', action: 'retained-until-main-healthy',
-      }));
+      expect(handoff).toHaveBeenCalledTimes(1);
+      healthDeclinedGreens.set(1, { record: kept, leaseEpoch: null, leaseHolder: 'm1' });
       expect(s.spawned).toHaveLength(1);
       await health.onVerify(main, 'success');
       if (base === 'advanced') main = sha('e');
       await s.svc.tick();
       await vi.waitFor(() => {
-        if (base === 'unchanged') expect(handoff).toHaveBeenCalledTimes(1);
+        if (base === 'unchanged') expect(handoff).toHaveBeenCalledTimes(2);
         else expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'merge-handoff-stale-base-reverify' }));
       });
       await s.svc.tick();
-      expect(handoff).toHaveBeenCalledTimes(base === 'unchanged' ? 1 : 0);
+      expect(handoff).toHaveBeenCalledTimes(base === 'unchanged' ? 2 : 1);
     } finally { s.svc.shutdown(); }
   });
 
@@ -6229,15 +6229,19 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   }
 
   it('same-main retention wakes without a tick and leaves both clocks owing a mid-check landing', async () => {
-    const { s, state, handoff, base } = sameMainSetup();
+    const { s, state, retain, handoff, base } = sameMainSetup();
     let live = base;
     withBaseHead(s, async () => live);
+    // A green of the live main is offered at once on a suspect main; this one is declined, then kept.
+    handoff.mockResolvedValueOnce({ acted: false, reason: 'handoff-not-eligible:not-listed' });
     try {
       await s.svc.request(1);
       state.health.noteUnverifiedAge(s.now() - 7 * 3_600_000);
       await s.finish(0, ok(greenHandoffRecord()));
       await flushMergeProof(s);
-      expect(state.healthDeclinedGreens.has(1)).toBe(true);
+      expect(handoff).toHaveBeenCalledTimes(1);
+      handoff.mockClear();
+      retain();
       state.enqueueMain(base, 'head-changed');
       await s.svc.settle();
       expect(inputOf(s, 1)).toMatchObject({ headSha: base, pr: 0 });

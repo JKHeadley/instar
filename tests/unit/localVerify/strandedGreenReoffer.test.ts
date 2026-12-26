@@ -298,7 +298,7 @@ describe('a green the merger was not ready for is offered again after 45 s, 4 mi
     await expect(s.fireTimer(45_000)).rejects.toThrow('no timer scheduled');
   });
 
-  it.each(['warm-up', 'skipped:busy-in-act', 'handoff-not-eligible:hold-release-debounce', 'handoff-not-eligible:held'])(
+  it.each(['warm-up', 'skipped:busy-in-act', 'handoff-not-eligible:hold-release-debounce', 'handoff-not-eligible:held', 'skipped:operator-held'])(
     '%s every time: three re-offers from the per-head budget, then left to the watcher', async (reason) => {
       const s = setup({ views: { 1: view(sha('a')) } });
       const calls: number[] = [];

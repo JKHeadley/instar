@@ -28,6 +28,15 @@ describe('stacked-tree merge base guard', () => {
     expect(stackedMainHealthRefusal({ state: 'healthy' })).toBeNull();
     expect(stackedMainHealthRefusal({ state: 'main-red' })).toBe('refused:main-red');
     expect(stackedMainHealthRefusal(null)).toBe('refused:main-red');
+    // A record tested on exactly the live main, or with only certified releases since, passes on the pinned base.
+    const main = 'b'.repeat(40), old = 'c'.repeat(40);
+    const rec = (baseSha: string) => ({ pr: 7, headSha: 'a'.repeat(40), baseSha });
+    const red = { state: 'main-red', mainHead: main };
+    expect(stackedMainHealthRefusal(red, rec(main), main)).toBeNull();
+    expect(stackedMainHealthRefusal(red, rec(old), main)).toBe('refused:main-red');
+    expect(stackedMainHealthRefusal({ ...red, releaseAdmitted: [rec(old)] }, rec(old), main)).toBeNull();
+    expect(stackedMainHealthRefusal(red, rec(main), old)).toBe('refused:main-red');
+    expect(stackedMainHealthRefusal({ ...red, state: 'unknown' }, rec(main), main)).toBe('refused:main-red');
   });
 
   it('does not merge when main turns red while the final PR and live-main reads are in flight', async () => {
