@@ -37,6 +37,21 @@ export const TRIAGE_UNUSABLE_LIMIT = 3;
 export const SELF_HEAL_LADDER_MS = [30 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
 export const SELF_HEAL_MAX_WALL_CLOCK_MS = 5.5 * 60 * 60_000;
 export const SELF_HEAL_FLAP_WINDOW_MS = 7 * DAY_MS;
+/** An Initiative in one of these is finished or given up. */
+const CLOSED_STATUSES: ReadonlySet<Initiative['status']> = new Set<Initiative['status']>(['completed', 'archived', 'abandoned']);
+
+/** The end of such a note: when the Initiative was closed. It never moves, whatever is changed on the row or the Initiative later. */
+const CLOSED_AT = /-> (?:completed|archived|abandoned), closed at (\S+)$/;
+
+/** Notes, once, that a sorted item's Initiative was closed, and when. Sorts and requeues nothing. True: it is closed and now noted. */
+export function noteClosing(to: { store: FeedbackTriageStore; audit: FeedbackTriageAuditLog }, epoch: number, row: TriageRow, initiative: Pick<Initiative, 'status' | 'updatedAt'> | undefined, now: number): boolean {
+  const status = initiative?.status;
+  if (!row.expectedInitiativeStatus || !status || status === row.expectedInitiativeStatus || !CLOSED_STATUSES.has(status)) return false;
+  const closedAt = new Date(Math.min(now, Date.parse(initiative.updatedAt) || now)).toISOString();
+  to.store.recordOverride(epoch, row.initiativeId, `operator changed status ${row.expectedInitiativeStatus} -> ${status}, closed at ${closedAt}`);
+  to.audit.append('operator-override', { initiativeId: row.initiativeId, to: status, requeued: false });
+  return true;
+}
 export { QUOTA_PAUSE_PERCENT };
 /** A quota pause this old, with items waiting, raises one attention item per pause episode (signal only). */
 export const QUOTA_PAUSE_NOTICE_MS = 6 * 60 * 60 * 1000;
@@ -746,19 +761,15 @@ export class FeedbackTriageService {
     const now = this.now();
     let requeued = 0;
     const throttled = (row: TriageRow) => row.lastRequeuedAt !== null && now - row.lastRequeuedAt < REQUEUE_THROTTLE_MS;
+    let open: Set<string> | null = null;
     for (const row of this.opts.store.inState('work', 'hold', 'ignored')) {
       const initiative = initiativeById.get(row.initiativeId);
       const cluster = clusterById.get(row.clusterId);
       if (!initiative || !cluster) continue;
       // Operator changes win: a status the operator changed is recorded and re-triaged with the override.
       if (row.expectedInitiativeStatus && initiative.status !== row.expectedInitiativeStatus) {
+        if (noteClosing(this.opts, epoch, row, initiative, now) || throttled(row)) continue;
         const override = `operator changed status ${row.expectedInitiativeStatus} -> ${initiative.status}`;
-        if (['completed', 'archived', 'abandoned'].includes(initiative.status)) {
-          this.opts.store.recordOverride(epoch, row.initiativeId, override);
-          this.opts.audit.append('operator-override', { initiativeId: row.initiativeId, to: initiative.status, requeued: false });
-          continue;
-        }
-        if (throttled(row)) continue;
         this.opts.store.recordOverride(epoch, row.initiativeId, override);
         this.opts.store.requeue(epoch, row.initiativeId, 'operator-override');
         this.opts.audit.append('operator-override', { initiativeId: row.initiativeId, to: initiative.status, requeued: true });
@@ -774,7 +785,9 @@ export class FeedbackTriageService {
       else if (row.state === 'work' && row.workSince !== null && (!this.executor || !this.executor.holdsItem(row.initiativeId))) {
         // The ceiling is for items the executor is not working on; an item it holds is the executor's to finish.
         const pausedNow = row.workPausedSince !== null ? now - row.workPausedSince : 0;
-        if (now - row.workSince - row.workPausedMs - pausedNow > WORK_QUEUE_CEILING_MS) reason = 'work-queue-ceiling';
+        // Finished work has left the queue: sorting it again would reopen its Initiative.
+        if (now - row.workSince - row.workPausedMs - pausedNow > WORK_QUEUE_CEILING_MS
+          && (open ??= new Set(this.openWork(initiativeById, clusterById).map((r) => r.initiativeId))).has(row.initiativeId)) reason = 'work-queue-ceiling';
       }
       if (!reason) continue;
       const truncatedRetry = reason === 'truncated-retry';
@@ -969,10 +982,36 @@ export class FeedbackTriageService {
 
   // ── read surfaces ────────────────────────────────────────────────────────────
 
+  /**
+   * Rows sorted into "work" that are not finished. A closed Initiative counts as finished only while no
+   * new report has come since: nothing else brings such a fault back. A row that was sorted as work again
+   * after the closing stays, also when reopening its Initiative failed. So does a row whose Initiative,
+   * reports or closing is unknown: a failed read or write never hides work.
+   */
+  private openWork(initiatives: ReadonlyMap<string, Initiative>, clusters: ReadonlyMap<string, Cluster>): TriageRow[] {
+    let reports: Map<string, FeedbackItem[]> | null = null;
+    return this.opts.store.inState('work').filter((row) => {
+      const initiative = initiatives.get(row.initiativeId);
+      if (!initiative || !CLOSED_STATUSES.has(initiative.status)) return true;
+      const closedBy = Date.parse(CLOSED_AT.exec(row.operatorOverride ?? '')?.[1] ?? '');
+      if (!(closedBy >= (row.decidedAt ?? Infinity))) {
+        // No closing is noted since the last sorting. Either it was closed a moment ago (its status is still the one the
+        // sorting expects to find changed), or the fixer finished it itself. Then a report count that has not grown
+        // proves it finished. Anything else, such as a reopening that failed, stays in the list.
+        if (!row.expectedInitiativeStatus && !this.executor?.holdsItem(row.initiativeId)) return true;
+        const count = clusters.get(row.clusterId)?.reportCount;
+        return count === undefined || count > row.boundReportCount;
+      }
+      reports ??= this.opts.processing.feedbackByCluster();
+      const known = reports.get(row.clusterId);
+      return !known || known.some((r) => !(Date.parse(String(r.receivedAt ?? '')) <= closedBy));
+    });
+  }
+
   queue(): Array<Record<string, unknown>> {
     const initiatives = new Map(this.feedbackInitiatives().map((i) => [i.id, i]));
     const clusters = new Map(this.opts.processing.activeClusters().map((c) => [c.clusterId, c]));
-    return this.opts.store.inState('work')
+    return this.openWork(initiatives, clusters)
       .map((row) => ({ row, rank: {
         severityTier: row.rankTier ?? 9, priorityBand: row.rankBand ?? 9,
         effectiveRecurrence: reportCountOf(clusters.get(row.clusterId)) + row.duplicateBonus, firstSeenAt: row.firstSeenAt, id: row.initiativeId,
@@ -995,6 +1034,13 @@ export class FeedbackTriageService {
       byState[row.state] = (byState[row.state] ?? 0) + 1;
       if (row.state === 'hold' || row.state === 'ignored') byReason[`${row.state}:${row.reason}`] = (byReason[`${row.state}:${row.reason}`] ?? 0) + 1;
     }
+    // The number of work items is the length of queue(); the closed ones are counted beside it.
+    let work = rows.filter((r) => r.state === 'work');
+    try {
+      work = this.openWork(new Map(this.feedbackInitiatives().map((i) => [i.id, i])), new Map(this.opts.processing.activeClusters().map((c) => [c.clusterId, c])));
+    } catch { /* @silent-fallback-ok: an unreadable source leaves every row counted, and queue() reports the failed read */ }
+    const closedWork = byState.work - work.length;
+    byState.work = work.length;
     const now = this.now();
     const today = this.opts.store.decisionsSince(now - DAY_MS);
     const floorsToday: Record<string, number> = {};
@@ -1005,7 +1051,6 @@ export class FeedbackTriageService {
     }
     const all = this.opts.store.decisionsSince(0);
     const agree = all.filter((d) => normalizeDisposition(d.modelDisposition) === d.ruleDefault).length;
-    const work = rows.filter((r) => r.state === 'work');
     const oldestWork = work.reduce<number | null>((min, r) => (r.decidedAt !== null && (min === null || r.decidedAt < min) ? r.decidedAt : min), null);
     const authority = this.authority();
     const authorityState = this.authorityState();
@@ -1040,6 +1085,7 @@ export class FeedbackTriageService {
       maxCallsPerDay: this.opts.config().maxCallsPerDay,
       subcapsToday: { retriage: this.opts.store.subcapUsed('retriage'), secondOpinion: this.opts.store.subcapUsed('second-opinion'), grading: this.opts.store.subcapUsed('grading') },
       queueDepth: work.length,
+      closedWork,
       oldestQueuedAgeMs: oldestWork === null ? null : now - oldestWork,
       ignoreLive: this.ignoreLive(),
       ignoreLiveRecommended: evidence.recommended,

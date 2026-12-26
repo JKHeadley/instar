@@ -216,6 +216,111 @@ describe('disposition → Initiative mapping', () => {
     expect(h.store.get(id)).toMatchObject({ state: 'work', ruleDefault: 'work', boundReportCount: 3 });
   });
 
+  it.each(['completed', 'archived', 'abandoned'] as const)('work whose Initiative is %s leaves the queue and its count; reopened, it is back', async (status) => {
+    h = await createHarness();
+    const done = await h.addItem('done', { reports: 3 });
+    const open = await h.addItem('open', { reports: 2 });
+    await h.service.tick();
+    const seen = () => ({ ids: h.service.queue().map((i) => i.initiativeId).sort(), ranks: h.service.queue().map((i) => i.rank), depth: h.service.summary().queueDepth, work: (h.service.summary().counts as Record<string, number>).work, closed: h.service.summary().closedWork });
+    const both = { ids: [done, open].sort(), ranks: [1, 2], depth: 2, work: 2, closed: 0 };
+    expect(seen()).toEqual(both);
+    const row = h.store.get(done);
+    await h.tracker.update(done, { status });
+    expect(seen()).toEqual({ ids: [open], ranks: [1], depth: 1, work: 1, closed: 1 });
+    expect(h.store.get(done)).toEqual(row);
+    // The next run notes the closing and leaves the row alone.
+    h.now.value += HOUR;
+    await h.service.tick();
+    expect(h.service.queue().map((i) => i.initiativeId)).toEqual([open]);
+    await h.tracker.update(done, { status: 'active' });
+    expect(seen()).toEqual(both);
+  });
+
+  it('a report that came before the closing does not keep finished work; one that came after brings it back', async () => {
+    h = await createHarness();
+    const id = await h.addItem('a', { reports: 1 });
+    await h.service.tick();
+    const reportAt = (at: number) => {
+      h.reports.get('a')!.push({ feedbackId: `fb-at-${at}`, title: 'Problem a', description: 'again', type: 'bug', receivedAt: new Date(at).toISOString(), clusterId: 'a' });
+      h.clusters.set('a', { ...h.clusters.get('a')!, reportCount: h.reports.get('a')!.length });
+    };
+    const ids = () => h.service.queue().map((i) => i.initiativeId);
+    h.now.value += HOUR;
+    reportAt(h.now.value);
+    h.now.value += HOUR;
+    await h.tracker.update(id, { status: 'completed' });
+    expect(ids()).toEqual([id]); // the closing is not noted yet, and the count has grown since the sorting
+    await h.service.tick();
+    expect(h.store.get(id)!.operatorOverride).toMatch(/^operator changed status active -> completed, closed at \S+$/);
+    expect(ids()).toEqual([]);
+    h.now.value += HOUR;
+    reportAt(h.now.value);
+    expect(ids()).toEqual([id]);
+    expect(h.service.summary()).toMatchObject({ queueDepth: 1, closedWork: 0 });
+  });
+
+  it('a report between the closing and its note keeps the item, also when the Initiative or the row is changed later', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); // the Initiative writes the real time; here both clocks go together
+    try {
+      h = await createHarness();
+      const later = () => { h.now.value += HOUR; vi.setSystemTime(h.now.value); };
+      vi.setSystemTime(h.now.value);
+      const id = await h.addItem('a', { reports: 1 });
+      const quiet = await h.addItem('b', { reports: 1 });
+      await h.service.tick();
+      later();
+      await h.tracker.update(id, { status: 'abandoned' });
+      await h.tracker.update(quiet, { status: 'abandoned' });
+      const closedAt = new Date(h.now.value).toISOString();
+      later();
+      h.reports.get('a')!.push({ feedbackId: 'fb-between', title: 'Problem a', description: 'again', type: 'bug', receivedAt: new Date(h.now.value).toISOString(), clusterId: 'a' });
+      h.clusters.set('a', { ...h.clusters.get('a')!, reportCount: h.reports.get('a')!.length });
+      const ids = () => h.service.queue().map((i) => i.initiativeId);
+      expect(ids()).toEqual([id]);
+      later();
+      await h.service.tick();
+      expect(h.store.get(id)!.operatorOverride).toBe(`operator changed status active -> abandoned, closed at ${closedAt}`);
+      expect(ids()).toEqual([id]);
+      later();
+      await h.tracker.update(id, { prNumber: 12 });
+      h.drain.sharedDatabase().prepare('UPDATE triage SET updated_at=? WHERE initiative_id=?').run(h.now.value, id);
+      expect(ids()).toEqual([id]);
+      expect(h.service.summary()).toMatchObject({ queueDepth: 1, closedWork: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a closing without a new report counts as finished before a run has noted it; unknown reports keep the item', async () => {
+    h = await createHarness();
+    const id = await h.addItem('a', { reports: 2 });
+    await h.service.tick();
+    await h.tracker.update(id, { status: 'archived' });
+    expect(h.service.queue()).toEqual([]);
+    const cluster = h.clusters.get('a')!;
+    h.clusters.delete('a');
+    expect(h.service.queue()).toHaveLength(1);
+    h.clusters.set('a', cluster);
+    h.now.value += HOUR;
+    await h.service.tick();
+    expect(h.service.queue()).toEqual([]);
+    h.reports.delete('a');
+    expect(h.service.queue()).toHaveLength(1);
+  });
+
+  it('a row whose Initiative is missing or cannot be read stays counted', async () => {
+    h = await createHarness();
+    const id = await h.addItem('a');
+    await h.service.tick();
+    const list = vi.spyOn(h.tracker, 'list').mockReturnValue([]);
+    expect(h.service.queue()).toMatchObject([{ initiativeId: id, title: null }]);
+    expect(h.service.summary()).toMatchObject({ queueDepth: 1, closedWork: 0 });
+    list.mockImplementation(() => { throw new Error('unreadable'); });
+    expect(h.service.summary()).toMatchObject({ queueDepth: 1, closedWork: 0 });
+    expect(() => h.service.queue()).toThrow('unreadable');
+    list.mockRestore();
+  });
+
   it('hold → paused with a 14-day review; ignore (shadowed) → paused hold ignore-shadow', async () => {
     h = await createHarness();
     const held = await h.addItem('h');

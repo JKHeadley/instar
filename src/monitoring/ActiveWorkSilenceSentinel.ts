@@ -233,9 +233,10 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
         // every tick — so A5's frozen-indicator timeout can eventually fire and
         // a turn that finishes mid-suppression gets re-judged as a real wedge.
         if (existing.status === 'suppressed-active') void this.escalate(s.sessionName);
-        // It printed something since it was found at rest, unseen by a tick in between (the
-        // machine slept): this is a new silence.
-        const newSilence = existing.status === 'resting' && s.lastOutputAt > existing.lastOutputAtAtDetection;
+        // It printed something since it was found at rest or reported: this is a new silence.
+        // The same silence is never reported twice, because its last output stays the same.
+        const newSilence = (existing.status === 'resting' || existing.status === 'escalated')
+          && s.lastOutputAt > existing.lastOutputAtAtDetection;
         if (!newSilence) continue; // any other status: already handling
         this.clear(s.sessionName);
       }

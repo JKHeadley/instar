@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-finished-work-and-second-hang",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:34:38.846Z",
+  "artifactPath": "upgrades/side-effects/group-finished-work-and-second-hang.md",
+  "artifactSha256": "7aa8ba58573cdad82a3aaa700e64ceed219643197d8814b5ff25b499b21a530b",
+  "coveredFiles": [
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "src/monitoring/ActiveWorkSilenceSentinel.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts",
+    "tests/unit/monitoring/ActiveWorkSilenceSentinel-resting.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/finished-work-and-second-hang.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-work-and-second-hang.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1e62b277af580c3e9c8710e6ac6e01c3ce8d2d7b32abd1ad66e6c61c4677f3d6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T23:34:39.340Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; a second notice needs new output and a whole quiet stretch first."
+  }
+}

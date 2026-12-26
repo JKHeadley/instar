@@ -27,7 +27,7 @@ import { scrubForStore } from '../../core/durableSecretScrub.js';
 import { DrainConflictError } from '../drain/FeedbackDrainStore.js';
 import type { FeedbackTriageStore, TriageRow } from '../triage/FeedbackTriageStore.js';
 import type { FeedbackTriageAuditLog } from '../triage/FeedbackTriageAuditLog.js';
-import type { AttentionInput } from '../triage/FeedbackTriageService.js';
+import { noteClosing, type AttentionInput } from '../triage/FeedbackTriageService.js';
 import { governor } from '../../monitoring/selfaction/governor.js';
 import type { DerivedTarget } from '../../monitoring/selfaction/types.js';
 import { FeedbackExecuteStore, OPEN_PR_STATES, type ExecutionRow, type ExecutionState } from './FeedbackExecuteStore.js';
@@ -602,6 +602,10 @@ export class FeedbackExecutorService {
     // Stop paths first: no refusal below may skip them.
     const acted = await this.runStopPaths(epoch, avail.slug);
     if (AUTHORITY_WITHDRAWN_REASONS.has(avail.reason)) await this.disarmAll(avail.reason === 'disabled' ? 'executor-disabled' : `executor-${avail.reason}`);
+    // Finished work is noted here too, with its time: the sorting may be off, and no report is read for it.
+    for (const row of this.opts.triageStore.inState('work')) {
+      noteClosing({ store: this.opts.triageStore, audit: this.opts.audit }, epoch, row, this.opts.initiatives.get(row.initiativeId), this.now());
+    }
     if (REFUSING_REASONS.has(avail.reason)) {
       out.reason = avail.reason;
       return;
