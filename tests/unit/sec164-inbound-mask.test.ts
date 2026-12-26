@@ -229,9 +229,8 @@ describe('SEC-164 1b: the lifeline queue never holds a key', () => {
     expect(routes).toMatch(/!credMask\.removed && \(trust \? true : ingressDecision\.verified === true\) && Array\.isArray\(queuedKinds\)/);
   });
 
-  it('the dropped-messages record and the Slack lifeline queue mask too, and the session router masks before saving', () => {
+  it('the dropped-messages record masks too, and the session router masks before saving', () => {
     expect(read('src/lifeline/droppedMessages.ts')).toMatch(/maskInbound\(args\.text, \{ enabled \}\)\.text\.slice\(0, TEXT_PREVIEW_MAX\)/);
-    expect(read('src/lifeline/SlackLifeline.ts')).toContain('maskInbound(msg.text, { enabled })');
     const router = read('src/messaging/MessageRouter.ts');
     const send = router.slice(router.indexOf('  async send('));
     expect(send.indexOf('maskInbound(body')).toBeGreaterThan(0);

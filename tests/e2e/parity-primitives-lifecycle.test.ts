@@ -13,12 +13,10 @@
  *      against a real fixture project root (no mocks).
  *   3. The PostUpdateMigrator's parity-renderings backfill renders canonical
  *      sources into framework-native locations on update.
- *   4. The FrameworkParitySentinel can construct + start + scan + stop on the
- *      same fixture, using the same rules.
  *
- * Aggregated into one e2e file because the four assertions share fixture
+ * Aggregated into one e2e file because the three assertions share fixture
  * setup and the boundary "the parity layer is alive" is more meaningfully
- * tested as one production-init assertion than four siloed ones.
+ * tested as one production-init assertion than three siloed ones.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -29,7 +27,6 @@ import {
   listParityRules,
   getParityRule,
 } from '../../src/providers/parity/registry.js';
-import { FrameworkParitySentinel } from '../../src/monitoring/FrameworkParitySentinel.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -243,38 +240,6 @@ describe('E2E: parity primitives lifecycle (production-init)', () => {
       await migrator.migrateAsync();
       const second = await migrator.migrateAsync();
       expect(second.skipped.some(s => s.includes('parity-renderings: already migrated'))).toBe(true);
-    });
-  });
-
-  describe('FrameworkParitySentinel — boot lifecycle', () => {
-    it('constructs + scans + stops without errors against the live registry', async () => {
-      await seedCanonicalSkill(projectDir, 'sentinel-skill');
-
-      const sentinel = new FrameworkParitySentinel({
-        projectRoot: projectDir,
-        stateDir: path.join(projectDir, '.instar'),
-        enabledFrameworks: ['claude-code'],
-      });
-
-      const report = await sentinel.scan();
-      expect(report).toHaveProperty('rulesWalked');
-      expect(report).toHaveProperty('instancesChecked');
-      expect(report.rulesWalked).toBeGreaterThan(0);
-      expect(report.instancesChecked).toBeGreaterThan(0); // saw the seeded skill
-    });
-
-    it('start + stop are idempotent in production-init', async () => {
-      const sentinel = new FrameworkParitySentinel({
-        projectRoot: projectDir,
-        stateDir: path.join(projectDir, '.instar'),
-        enabledFrameworks: ['claude-code'],
-        scanIntervalMs: 60_000,
-        initialScanDelayMs: 60_000,
-      });
-      sentinel.start();
-      sentinel.start(); // idempotent
-      sentinel.stop();
-      sentinel.stop(); // idempotent
     });
   });
 });

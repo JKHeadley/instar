@@ -619,6 +619,32 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
       expect(ownReg.read('3909')!.ownershipEpoch).toBe(epochBefore);
     });
 
+    // 2026-12-25: a second try seconds after a refused one. The target did not know the new state yet and
+    // refused the waiting messages; the seat moved anyway and a waiting message stayed on the old machine.
+    it('refused-ledger-transfer (REMOTE owner) → 409 failedNeedsRetry, NO pin, and the next try goes through', async () => {
+      own('3910', PEER);
+      registry.recordHeartbeat({
+        machineId: PEER,
+        selfReportedLastSeen: new Date().toISOString(),
+        loadAvg: 1,
+        seamlessnessFlags: { ws12DrainReceive: true },
+      });
+      const move = () => api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 3910, to: 'Mac Mini' }) });
+      const epochBefore = ownReg.read('3910')!.ownershipEpoch;
+      sendDrainImpl = () => ({ ok: false, status: 'refused-ledger-transfer', reason: 'ownership-epoch-mismatch' });
+      const r = await move();
+      expect(r.status).toBe(409);
+      expect(r.body.failedNeedsRetry).toBe(true);
+      expect(r.body.seatMoved).toBeUndefined();
+      expect(String(r.body.error)).toContain('stays whole on its current machine');
+      expect(pinStore.get('3910')).toBeNull();
+      expect(ownReg.read('3910')!.ownerMachineId).toBe(PEER);
+      expect(ownReg.read('3910')!.ownershipEpoch).toBe(epochBefore);
+      sendDrainImpl = () => ({ ok: true, status: 'drained' });
+      expect((await move()).status).toBe(200);
+      expect(pinStore.get('3910')?.preferredMachine).toBe(SELF);
+    });
+
     it('a drain failure that is NOT an abort degrades to today\'s pin path (recorded, never blocking)', async () => {
       own('304', SELF);
       sendDrainImpl = () => { throw new Error('mesh unreachable'); };

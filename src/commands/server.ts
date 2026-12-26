@@ -323,7 +323,7 @@ import { tokenMayWriteConversation } from '../core/conversationKeys.js';
 import { createConversationPorts, conversationResumeViews } from '../core/conversationPorts.js';
 import { AppFlagTracker, AppLeaseGate, AppPoolEnforcer, LEASE_GATE_BOUND_MS, appLossState, appLossWords, appForwardSenderValid, createAppDrainDeliver, createAppOwnerReceiver, dispatchQueuedInbound, type StatusAnswer } from '../core/appConversationPool.js';
 import { appPlacement, ownerAnswering, runAppMove, runBringBack, setAppPoolMoves } from '../core/appConversationMove.js';
-import { DEFAULT_DRAIN_CLAIM_GRACE_MS } from '../core/SessionDrainRunner.js';
+import { DEFAULT_DRAIN_CLAIM_GRACE_MS, handOverOnlyWaiting, ownEpoch } from '../core/SessionDrainRunner.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import type { MachineCapacity } from '../core/types.js';
 import { getAutonomousRunProbe } from '../core/appConversationMove.js';
@@ -31025,7 +31025,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         _writeAdmissionOwnershipStore = ownershipStore;
         const ownReg = sessionOwnershipRegistry;
         stageBOwnerEpochForConversation = (conversationId: string): number => {
-          try { return ownReg.read(conversationId)?.ownershipEpoch ?? 0; }
+          try { return ownEpoch(ownReg.read(conversationId), meshSelfId); }
           catch { return 0; /* @silent-fallback-ok — action-time owner fence rejects stale/nonzero claims */ }
         };
 
@@ -32525,10 +32525,10 @@ export async function startServer(options: StartOptions): Promise<void> {
               activationActive: () => sessionManager.inboundDeliveryStatus().activation.active,
               targetEncryptionPublicKey: (target) => meshIdMgr.loadRemoteIdentity(target)?.encryptionPublicKey,
               exportTransfer: (input) => sessionManager.exportInboundDeliveryTransfer(input),
-              sendTransfer: (target, sessionKey, sourceEpoch, transferEpoch, transfer) =>
+              sendTransfer: handOverOnlyWaiting((target, sessionKey, sourceEpoch, transferEpoch, transfer) =>
                 _sendInboundDeliveryTransfer
                   ? _sendInboundDeliveryTransfer(target, sessionKey, sourceEpoch, transferEpoch, transfer)
-                  : Promise.resolve({ ok: false, reason: 'mesh-transfer-client-unavailable' }),
+                  : Promise.resolve({ ok: false, reason: 'mesh-transfer-client-unavailable' })),
             }),
             restoreDeliveryLedger: ({ sessionKey, transferEpoch, activeEpoch }) => {
               sessionManager.restoreInboundDeliveryAfterAbortedTransfer(
