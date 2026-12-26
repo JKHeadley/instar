@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-pin-does-not-stop-the-owner",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T09:56:20.195Z",
+  "artifactPath": "upgrades/side-effects/group-a-pin-does-not-stop-the-owner.md",
+  "artifactSha256": "0fb1eeaa4356c7d14a4eb3ce7d06dddddb7034dce7ff06c951674f685af80b4e",
+  "coveredFiles": [
+    "src/core/SessionRefresh.ts",
+    "tests/integration/session-refresh-dead-topic-route.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in one existing function. No setting, stored format or page changes.",
+  "eli16Path": "upgrades/side-effects/a-pin-does-not-stop-the-owner.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-pin-does-not-stop-the-owner.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26bf88697e62262f1a934f4f70057e67dcdf34f9545dfacfd94e7ff9cca42ba8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T09:56:20.423Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

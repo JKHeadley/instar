@@ -71,8 +71,34 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     displayName: (id: string) => id === 'peer-id' ? 'Pine' : 'Oak',
   });
 
+  it('restarts on the active owner without consulting a remote pin at either check', async () => {
+    const placement = local();
+    placement.hardPin.mockReturnValue('peer-id');
+    const { url, respawner, remove } = await boot({ ...dead, placement });
+    const res = await post(url, { sessionName: 'echo-desk' });
+    expect(res.status).toBe(200);
+    expect(placement.activeOwner).toHaveBeenCalledTimes(2);
+    expect(placement.hardPin).not.toHaveBeenCalled();
+    expect(respawner).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a remote pin when the active owner cannot be read', async () => {
+    const placement = local();
+    placement.activeOwner.mockImplementation(() => { throw new Error('unavailable'); });
+    placement.hardPin.mockReturnValue('peer-id');
+    const { url, respawner, remove } = await boot({ ...dead, placement });
+    const res = await post(url, { sessionName: 'echo-desk', fresh: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(placement.hardPin).toHaveBeenCalledWith('52075');
+    expect(respawner).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it.each(['hardPin', 'activeOwner'] as const)('refuses a remote %s before clearing a saved conversation', async source => {
     const placement = local();
+    if (source === 'hardPin') placement.activeOwner.mockReturnValue(null);
     placement[source].mockReturnValue('peer-id');
     const { url, respawner, killSession, remove } = await boot({ ...dead, placement });
     const res = await post(url, { sessionName: 'echo-desk', fresh: true });
