@@ -62,7 +62,8 @@ describe('independentReviewProblem — both sides of every rule', () => {
 describe('secondPassReviewerNamed — the artifact names who did the second pass', () => {
   it('a named reviewer counts; empty, placeholder, "pending" or no section does not', () => {
     expect(secondPassReviewerNamed(artifact('codey'))).toBe(true);
-    for (const r of ['', 'required — pending', 'Pending', '[agent name]']) expect(secondPassReviewerNamed(artifact(r))).toBe(false);
+    expect(secondPassReviewerNamed(artifact('codey, who also read the sentences on spending'))).toBe(true);
+    for (const r of ['', 'required — pending', 'Pending', 'Pending.', '[agent name]']) expect(secondPassReviewerNamed(artifact(r))).toBe(false);
     expect(secondPassReviewerNamed('# x\n\n**Reviewer:** codey\n')).toBe(false); // outside the section
     expect(secondPassReviewerNamed(null)).toBe(false);
   });
