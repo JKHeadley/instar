@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -67,7 +67,7 @@ describe('native origin guard execution enrollment', () => {
     const server = app.listen(0, '127.0.0.1'); servers.push(server);
     await new Promise<void>(resolve => server.once('listening', resolve));
     const port = (server.address() as { port: number }).port;
-    await writeFile(path.join(stateDir, 'config.json'), JSON.stringify({ port, authToken: 'fixture', projectName: 'echo', enabledFrameworks: [harnessId] }));
+    await writeFile(path.join(stateDir, 'config.json'), JSON.stringify({ port, authToken: harnessId === 'codex-cli' ? { secret: 'authToken' } : 'fixture', projectName: 'echo', enabledFrameworks: [harnessId] }));
     const state = async () => (await inspectOriginInstallation({ runtime, projectDir, stateDir, automationOnly: false,
       storageHealthy: true, sessions: [{ sessionId: 'session', harnessId }] })).observations
       .find(item => item.subject === `${harnessId}:native-enforcement`)!.state;
@@ -81,10 +81,9 @@ describe('native origin guard execution enrollment', () => {
     expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').send(body)).status).toBe(403);
     expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send({ ...body, nativeSessionId: 'foreign' })).status).toBe(409);
     expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send({ ...body, guardDigest: '0'.repeat(64) })).status).toBe(400);
-    expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status).toBe(200);
     expect(await state()).toBe('unknown');
     const output = await new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-      const child = spawn(process.execPath, [script], { env: { ...process.env, INSTAR_PROJECT_DIR: projectDir, INSTAR_PORT: String(port), INSTAR_ORIGIN_TOKEN: token }, stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [script], { env: { ...process.env, INSTAR_AUTH_TOKEN: harnessId === 'codex-cli' ? 'fixture' : '', INSTAR_PROJECT_DIR: projectDir, INSTAR_PORT: String(port), INSTAR_ORIGIN_TOKEN: token }, stdio: ['pipe', 'pipe', 'pipe'] });
       let stderr = '', stdout = ''; child.stderr.on('data', chunk => { stderr += chunk; }); child.stdout.on('data', chunk => { stdout += chunk; }); child.on('error', reject);
       child.on('close', code => resolve({ code, stderr, stdout }));
       child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', session_id: nativeSessionId, tool_name: 'Bash', tool_use_id: 'native-tool', tool_input: { command: 'true' } }));
@@ -94,6 +93,8 @@ describe('native origin guard execution enrollment', () => {
     expect(Object.keys(structured)).toEqual(['hookSpecificOutput']);
     expect(structured.hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', additionalContext: output.stderr.trim() });
     expect(await state()).toBe('unknown');
+    // The hook has just been given the challenge and no proof was read yet: the next tool call gets nothing.
+    expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status).toBe(204);
     await appendFile(nativeFile, JSON.stringify({ type: 'user', sessionId: nativeSessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'native-tool', content: output.stderr }] } }) + '\n');
     await runtime.observer.refresh('session', { catchUp: true }); expect(await state()).toBe('unknown');
     const codexPayload = { type: 'message', role: 'developer', content: [{ type: 'input_text', text: structured.hookSpecificOutput.additionalContext }],
@@ -109,8 +110,13 @@ describe('native origin guard execution enrollment', () => {
       attachment: { type: 'hook_success', hookEvent: 'PreToolUse', command: `node ${script}`, toolUseID: 'native-tool', exitCode: 0, stderr: output.stderr, stdout: '' } }
       : { type: 'response_item', timestamp: new Date().toISOString(), payload: codexPayload }) + '\n');
     await runtime.observer.refresh('session', { catchUp: true }); await becomesReady();
-    // A 200 here re-issues the same unexpired challenge (no new nonce), so asking again changes nothing.
-    await waitFor(async () => (await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status === 204, 5000, 20);
+    // This 204 must come from the recorded proof, before the ten-minute limit is asked at all.
+    const claim = vi.spyOn(runtime.sessions, 'claimNativeHookHandout');
+    await waitFor(async () => {
+      claim.mockClear();
+      return (await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status === 204 && claim.mock.calls.length === 0;
+    }, 5000, 20);
+    claim.mockRestore();
     const settingsFile = path.join(projectDir, harnessId === 'claude-code' ? '.claude/settings.json' : '.codex/hooks.json');
     const settings = await readFile(settingsFile, 'utf8');
     // Fresh guard execution does not prove an already-running CLI reloaded

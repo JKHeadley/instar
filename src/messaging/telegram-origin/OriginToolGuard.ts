@@ -1,4 +1,5 @@
 import { BODY_CARRYING_TELEGRAM_METHODS } from '../invisible-payload.js';
+import { HOOK_SESSION_TOKEN_JS } from '../../core/hookTokenRefresh.js';
 import { createHash } from 'node:crypto';
 
 /** Cooperative tool boundary, not an OS sandbox. Edits/searches stay usable;
@@ -62,6 +63,7 @@ export function originToolGuardHook(): string {
 // Instar Telegram origin tool guard. Generated from the shared method census.
 (async () => {
   const fs = await import('node:fs'); const path = await import('node:path');
+${HOOK_SESSION_TOKEN_JS}
   const classify = ${CLASSIFIER};
   const methods = ${JSON.stringify(methods)};
   // The guard's own failure is not the caller's fault. It says so in one line
@@ -112,13 +114,14 @@ export function originToolGuardHook(): string {
       (event.hook_event_name || event.hookEventName) !== 'PreToolUse') return;
     const config = JSON.parse(fs.readFileSync(path.join(project, '.instar/config.json'), 'utf8'));
     const port = Number(process.env.INSTAR_PORT || config.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || !config.authToken) return;
+    const authToken = instarSessionToken(config.authToken);
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || !authToken) return;
     const crypto = await import('node:crypto'); const http = await import('node:http');
     const guardDigest = crypto.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex');
     const body = JSON.stringify({ nativeSessionId, guardDigest });
     const challenge = await new Promise(resolve => {
       const req = http.request({ hostname: '127.0.0.1', port, path: '/telegram/origins/native-hook/challenge', method: 'POST',
-        headers: { Authorization: 'Bearer ' + config.authToken, 'X-Instar-Origin-Session': token,
+        headers: { Authorization: 'Bearer ' + authToken, 'X-Instar-Origin-Session': token,
           'X-Instar-AgentId': config.projectName || '', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, res => {
         let data = ''; res.setEncoding('utf8');
         res.on('data', part => { data += part; if (data.length > 2048) req.destroy(); });

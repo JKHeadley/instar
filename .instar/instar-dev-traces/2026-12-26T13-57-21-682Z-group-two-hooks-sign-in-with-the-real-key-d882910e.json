@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-two-hooks-sign-in-with-the-real-key",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:57:21.682Z",
+  "artifactPath": "upgrades/side-effects/group-two-hooks-sign-in-with-the-real-key.md",
+  "artifactSha256": "bdb8e05969e2ec0cd653b80a063251c6a27a4f6ac548ffd074e0b58a625de560",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/hookTokenRefresh.ts",
+    "src/messaging/telegram-origin/OriginSessionRegistry.ts",
+    "src/messaging/telegram-origin/OriginToolGuard.ts",
+    "src/server/telegramOriginRoutes.ts",
+    "tests/e2e/telegram-origin-native-hook.test.ts",
+    "tests/integration/generated-hook-auth.test.ts",
+    "tests/integration/telegram-origin-routes.test.ts",
+    "tests/unit/telegram-origin/native-hook-proof.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Five source files: one small shared function and its use in two generated hooks, and one time limit in an existing answer. No new route, setting, stored form or notice is added.",
+  "eli16Path": "upgrades/side-effects/two-hooks-sign-in-with-the-real-key.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-hooks-sign-in-with-the-real-key.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "089ea04a293cc40058a96198e5c07472d39e29d40785f1d3e7a1dd4f25c4e893",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:57:22.250Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

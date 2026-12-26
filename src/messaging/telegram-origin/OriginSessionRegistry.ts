@@ -45,6 +45,7 @@ const digest = (value: string): string => createHash('sha256').update(value).dig
 export class OriginSessionRegistry {
   private entries = new Map<string, Entry>();
   private hookChallenges = new Map<string, OriginHookChallenge>();
+  private hookHandedOutAt = new WeakMap<OriginHookChallenge, number>();
   private ready = false;
   private persistence: Promise<void> = Promise.resolve();
   private readonly file: string;
@@ -181,6 +182,17 @@ export class OriginSessionRegistry {
       nativeSessionId, guardDigest, issuedAt: now };
     this.hookChallenges.set(binding.sessionId, challenge);
     return { ...challenge };
+  }
+
+  /** The hook writes a handed-out challenge into the session's context, and reading the proof back can take
+   * minutes: the same challenge goes out at most once in ten minutes. A new one goes out at once. */
+  claimNativeHookHandout(sessionId: string): boolean {
+    const challenge = this.hookChallenges.get(sessionId);
+    if (!challenge) return false;
+    const now = this.options.now?.() ?? Date.now(), last = this.hookHandedOutAt.get(challenge);
+    if (last !== undefined && now >= last && now - last < 600_000) return false;
+    this.hookHandedOutAt.set(challenge, now);
+    return true;
   }
 
   verifyNativeHookProof(sessionId: string, proof: OriginNativeHookProof, guardDigest: string): boolean {

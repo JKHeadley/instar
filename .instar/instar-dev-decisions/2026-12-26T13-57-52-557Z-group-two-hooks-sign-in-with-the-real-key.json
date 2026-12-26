@@ -1,0 +1,137 @@
+{
+  "ts": "2026-12-26T13:57:52.557Z",
+  "slug": "group-two-hooks-sign-in-with-the-real-key",
+  "headCommit": "1e519b18040ee6b7224ac280c093b555e4b89659",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/hookTokenRefresh.ts matches token handling",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 37,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/hookTokenRefresh.ts",
+      "src/messaging/telegram-origin/OriginSessionRegistry.ts",
+      "src/messaging/telegram-origin/OriginToolGuard.ts",
+      "src/server/telegramOriginRoutes.ts"
+    ],
+    "addedLines": 32,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "089ea04a293cc40058a96198e5c07472d39e29d40785f1d3e7a1dd4f25c4e893",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five source files: one small shared function and its use in two generated hooks, and one time limit in an existing answer. No new route, setting, stored form or notice is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T13-57-21-682Z-group-two-hooks-sign-in-with-the-real-key-d882910e.json",
+      "hash": "83c3164ffe4b1880c29d1f33bf6738f5c13c98c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-two-hooks-sign-in-with-the-real-key.md",
+      "hash": "b0945ec71e06609a2bb51130067729fcf1f0f90a",
+      "stagedHash": "b0945ec71e06609a2bb51130067729fcf1f0f90a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 143
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 153
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 247
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 130
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 110
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 163
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1054
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "1ee9d5c1f664019bed79f74c228db47e96b394f4",
+        "stagedBlob": "3b80b7e9f4b21970e41ac865080b4500b78fee84"
+      },
+      {
+        "path": "src/core/hookTokenRefresh.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "9c1b3414cfd6e90aebf80646ee27b042b7c90c14",
+        "stagedBlob": "de608b10ecffe195e51d1089ea75675908997a4f"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginSessionRegistry.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "8ef730acce835deeee7515c3189667c546ff6ad1",
+        "stagedBlob": "2ca5faad0b101649c36999fb9d2fe88c4769ccb5"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginToolGuard.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "94c30ae89845dd85b08f4c5b89d00043c4713f4a",
+        "stagedBlob": "626d83fd54773daeb69b053036e2047117b5c890"
+      },
+      {
+        "path": "src/server/telegramOriginRoutes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "534c3cfcc244007158c0bb937e6956c6c97ead9e",
+        "stagedBlob": "12473641d74d82d73c35b3251325308b9123eee8"
+      }
+    ]
+  }
+}

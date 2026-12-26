@@ -50,6 +50,19 @@ describe('native hook provenance and challenge bounds', () => {
     h.observer.track(h.registry.getBinding('s')!, { path: h.file, nativeSessionId: 'native' });
     await h.observer.refresh('s'); expect(h.observer.getNativeHookProof('s')).toBeUndefined();
   });
+  it('hands the same challenge out once in ten minutes and a new one at once', async () => {
+    const h = await fixture();
+    expect(h.registry.claimNativeHookHandout('s')).toBe(true);
+    expect(h.registry.claimNativeHookHandout('s')).toBe(false);
+    h.advance(599_999); expect(h.registry.claimNativeHookHandout('s')).toBe(false);
+    h.advance(1); expect(h.registry.challengeNativeHook(h.token, 'native', h.digest)).toEqual(h.challenge);
+    expect(h.registry.claimNativeHookHandout('s')).toBe(true); expect(h.registry.claimNativeHookHandout('s')).toBe(false);
+    h.registry.challengeNativeHook(h.token, 'native', 'b'.repeat(64)); expect(h.registry.claimNativeHookHandout('s')).toBe(true);
+    h.registry.challengeNativeHook(h.token, 'other', 'b'.repeat(64)); expect(h.registry.claimNativeHookHandout('s')).toBe(true);
+    h.registry.challengeNativeHook(await h.registry.issue(h.launch), 'other', 'b'.repeat(64));
+    expect(h.registry.claimNativeHookHandout('s')).toBe(true); expect(h.registry.claimNativeHookHandout('s')).toBe(false);
+    await h.registry.revoke('s'); expect(h.registry.claimNativeHookHandout('s')).toBe(false);
+  });
   it('bounds challenge lifetime and refuses digest changes, clock reversal, revoked and restarted credentials', async () => {
     const h = await fixture(); await h.append(h.row);
     const proof = h.observer.getNativeHookProof('s')!;
