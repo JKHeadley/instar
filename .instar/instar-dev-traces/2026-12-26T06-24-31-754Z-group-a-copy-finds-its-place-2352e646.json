@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-copy-finds-its-place",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T06:24:31.754Z",
+  "artifactPath": "upgrades/side-effects/group-a-copy-finds-its-place.md",
+  "artifactSha256": "ef1b5b0f4e8a202a2a9cdca5bc56c32152163d447c1fa795eb298454248fc1a2",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "src/commands/init.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/restore-state-only-copy.test.ts",
+    "tests/unit/setup-wizard-completeness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/a-copy-finds-its-place.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-copy-finds-its-place.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f6da3b8eabf14b99a7b4420611e6e2ab58f7b238a7da7f1efb7c3c421e50bd7f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T06:24:32.209Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

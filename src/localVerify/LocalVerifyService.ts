@@ -7453,6 +7453,31 @@ export class LocalVerifyService {
     return !this.pairs.active && this.mergeLineOn() ? this.readRoutineMainDispatch()?.secondLaneMachineId ?? null : null;
   }
 
+  private secondLaneIdle: string | null = null;
+
+  /** The setting is on and the second machine runs no change: a log line says why, each time the reason changes. Recording only.
+   *  A full disk, short memory or a busy machine has its own line. */
+  private noteSecondLaneIdle(): void {
+    const policy = this.readRoutineMainDispatch();
+    const second = policy?.secondLaneMachineId;
+    const runs = this.ordinaryRuns(0);
+    let reason: string | null = null;
+    if (second && !runs.some((r) => r.machine === second)) {
+      const now = this.now();
+      const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote && !e.stack && !(e.notBefore && e.notBefore > now)
+        && !this.operatorHeld(e.pr) && !this.markHolds(e));
+      if (this.pairs.active) reason = 'pair-credit-loaded';
+      else if (!this.mergeLineOn()) reason = 'merge-line-off';
+      else if (!this.mainIsHealthy()) reason = 'main-not-healthy';
+      else if (this.secondLaneGreens.size) reason = 'its-green-waits';
+      else if (runs.length !== 1 || runs[0].machine !== policy?.preferredPeerMachineId) reason = 'no-single-run-on-the-first-machine';
+      else if (waiting.length < 3) reason = 'fewer-than-three-waiting';
+      else if (!waiting.some((e) => this.secondLaneTakes(e, second))) reason = 'no-independent-change';
+    }
+    if (reason && reason !== this.secondLaneIdle) this.audit({ event: 'second-lane-idle', reason, machineId: second });
+    this.secondLaneIdle = reason;
+  }
+
   /** Every ordinary change now running, starting or being handed out, except `pr`. Machine null: not decided yet. */
   private ordinaryRuns(pr: number): Array<{ entry: QueueEntry; machine: string | null }> {
     const runs = this.queue.filter((e) => e.remote).map((entry) => ({ entry, machine: entry.remote!.machineId as string | null }));
@@ -9884,6 +9909,7 @@ export class LocalVerifyService {
     } // a peer-only service never starts its own queued work
     if (!this.peerClient) this.observeReservation();
     this.scheduleDispatch();
+    this.noteSecondLaneIdle();
     this.planFollowingEntry();
     // Keep renewing the reservation through child preparation. Releasing it at
     // spawn let ad-hoc suites take the slot before the child reached its lanes.

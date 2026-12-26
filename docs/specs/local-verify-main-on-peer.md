@@ -107,5 +107,6 @@ With this policy active, a second change can start on the Studio only through ex
 - **The merge watcher's own round** compares no base, so such a green is no passing record for it outside its hand-off. After a restart the round's request puts the green back to waiting.
 - **Red main.** While main is not healthy no second-lane run starts and no green counts as one: a repair lands exactly as it does without the field.
 - **Field removed.** No new change is given to the second machine. A run it already has finishes, and its green waits for the gap and then lands, also when the field is removed during the run. The preferred peer goes on beside it. A restart forgets which run it was; its green then lands at once.
+- **Switched on, but nothing starts.** The log says why, each time the reason changes: `second-lane-idle` with `pair-credit-loaded`, `merge-line-off`, `main-not-healthy`, `its-green-waits`, `no-single-run-on-the-first-machine`, `fewer-than-three-waiting` or `no-independent-change`.
 
 Not covered: a hand-off that GitHub answers only after the hold's time limit can still land during a run, as any hand-off can today.
