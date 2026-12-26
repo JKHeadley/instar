@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
-import { SessionRefresh } from '../../src/core/SessionRefresh.js';
+import { SessionRefresh, type SessionRefreshDeps } from '../../src/core/SessionRefresh.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { StateManager } from '../../src/core/StateManager.js';
@@ -33,11 +33,13 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     dir = '';
   });
 
-  async function boot(opts: { alive: boolean; mappedTo: string; running: boolean }) {
+  async function boot(opts: { alive: boolean; mappedTo: string; running: boolean; placement?: SessionRefreshDeps['deadTopicPlacement'] }) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-dead-'));
     const respawner = vi.fn(async (_n: string, _t: number, _p: string | undefined) => 'echo-desk');
     const killSession = vi.fn().mockReturnValue(true);
+    const remove = vi.fn();
     const refresh = new SessionRefresh({
+      deadTopicPlacement: opts.placement,
       sessionManager: { killSession, isSessionAlive: vi.fn().mockReturnValue(opts.alive) } as unknown as SessionManager,
       state: {
         listSessions: vi.fn().mockReturnValue(opts.running ? [{ id: 'st-1', tmuxSession: 'echo-desk' }] : []),
@@ -46,7 +48,7 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
         getTopicForSession: vi.fn().mockReturnValue(52075),
         getSessionForTopic: vi.fn().mockReturnValue(opts.mappedTo),
       } as unknown as TelegramAdapter,
-      topicResumeMap: { findUuidForSession: vi.fn(), save: vi.fn(), remove: vi.fn() } as unknown as TopicResumeMap,
+      topicResumeMap: { findUuidForSession: vi.fn(), save: vi.fn(), remove } as unknown as TopicResumeMap,
       respawner,
     });
     const app = express();
@@ -55,11 +57,55 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     const url = await new Promise<string>((resolve) => {
       srv = app.listen(0, () => resolve(`http://127.0.0.1:${(srv!.address() as AddressInfo).port}`));
     });
-    return { url, respawner, killSession };
+    return { url, respawner, killSession, remove };
   }
 
   const post = (url: string, body: Record<string, unknown>) =>
     fetch(`${url}/sessions/refresh`, { method: 'POST', headers: AUTH, body: JSON.stringify(body) });
+
+  const dead = { alive: false, mappedTo: 'echo-desk', running: false };
+  const local = () => ({
+    self: () => 'local',
+    activeOwner: vi.fn((_key: string): string | null => 'local'),
+    hardPin: vi.fn((_key: string): string | null => null),
+    displayName: (id: string) => id === 'peer-id' ? 'Pine' : 'Oak',
+  });
+
+  it.each(['hardPin', 'activeOwner'] as const)('refuses a remote %s before clearing a saved conversation', async source => {
+    const placement = local();
+    placement[source].mockReturnValue('peer-id');
+    const { url, respawner, killSession, remove } = await boot({ ...dead, placement });
+    const res = await post(url, { sessionName: 'echo-desk', fresh: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(placement[source]).toHaveBeenCalledTimes(1);
+    expect(placement[source]).toHaveBeenCalledWith('52075');
+    expect(respawner).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(killSession).not.toHaveBeenCalled();
+  });
+
+  it('checks again before spending the rate allowance or forgetting the saved conversation', async () => {
+    const placement = local();
+    placement.activeOwner.mockReturnValueOnce('local').mockReturnValueOnce('peer-id');
+    const { url, respawner, remove } = await boot({ ...dead, placement });
+    const res = await post(url, { sessionName: 'echo-desk', fresh: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'topic_elsewhere', error: expect.stringContaining('Pine') });
+    expect(placement.activeOwner).toHaveBeenCalledTimes(2);
+    expect(respawner).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect((await post(url, { sessionName: 'echo-desk' })).status).toBe(200);
+  });
+
+  it.each(['local', 'unreadable'])('keeps the existing revival for %s placement', async mode => {
+    const placement = local();
+    if (mode === 'local') placement.hardPin.mockReturnValue('local');
+    else placement.activeOwner.mockImplementation(() => { throw new Error('unavailable'); });
+    const { url, respawner } = await boot({ ...dead, placement });
+    expect((await post(url, { sessionName: 'echo-desk' })).status).toBe(200);
+    expect(respawner).toHaveBeenCalledTimes(1);
+  });
 
   it('a dead session the topic still maps to is respawned synchronously (200), no kill', async () => {
     const { url, respawner, killSession } = await boot({ alive: false, mappedTo: 'echo-desk', running: false });
@@ -79,9 +125,12 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
   });
 
   it('a running session still takes the normal 202 kill-and-respawn path', async () => {
-    const { url } = await boot({ alive: true, mappedTo: 'echo-desk', running: true });
+    const placement = local();
+    placement.activeOwner.mockReturnValue('peer-id');
+    const { url } = await boot({ alive: true, mappedTo: 'echo-desk', running: true, placement });
     const res = await post(url, { sessionName: 'echo-desk' });
     expect(res.status).toBe(202);
+    expect(placement.activeOwner).not.toHaveBeenCalled();
     expect(await res.json()).toMatchObject({ ok: true, message: 'Refresh scheduled' });
   });
 });
