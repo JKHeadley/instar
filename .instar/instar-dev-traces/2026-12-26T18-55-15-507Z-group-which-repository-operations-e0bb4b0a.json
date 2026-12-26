@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-which-repository-operations",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T18:55:15.507Z",
+  "artifactPath": "upgrades/side-effects/group-which-repository-operations.md",
+  "artifactSha256": "e1178343fe4fc3275791069d76ac257f0943eb7d39013781974178a82beae530",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/dangerous-command-guard-code-host.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more question in the existing reader of one generated hook; every other rule is unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/which-repository-operations.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-which-repository-operations.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "499614ba3b0f1d199fce1da8c04f77ddfaafa850b1eb8620d2c62880182d0ac6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T18:55:15.752Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added"
+  }
+}
