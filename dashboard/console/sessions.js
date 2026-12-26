@@ -14,7 +14,7 @@ import {
   platformAllowsDoor, platformAllowsMachine, newRequestId, createBody, createResultWords, defaultWords, profileSourceWords, switchLanded,
   canSwitchDoor, profileKeyOf, DOOR, attachmentMessage, historyUrl, historyErrorWords, historyText, topicOf, topicHistoryUrl, topicHistoryEntry, TOPIC_HISTORY_PAGE, KEYS, STOP_KEY, frame, nextHistoryBatch, streamErrorWords, composerRows, modelWords, HISTORY_FIRST,
 } from './sessions-model.js';
-import { createInputTracker } from './input-model.js';
+import { createInputTracker, WORDS } from './input-model.js';
 import { el, setKids, pageHead, sheet, closeSheet, story, details, note, noteLinked, cantTell, MACHINES_PAGE } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { topicNameMap } from './topic-names.js';
@@ -183,14 +183,14 @@ function connectWs() {
   st.ws = ws;
   ws.onopen = () => {
     st.wsUp = true; st.wsTries = 0;
-    if (st.view) { wsSend(frame('subscribe', st.view.s)); setStatus(''); }
+    if (st.view) { wsSend(frame('subscribe', st.view.s)); setStatus(st.view.statusLine.textContent.replace(PAUSED, '').trim()); }
     paint();
   };
   ws.onclose = () => {
     const was = st.wsUp; st.wsUp = false; st.ws = null;
     // This page's socket is gone: every composer waits for the machine to say what it can do again.
     for (const x of st.inputs.values()) x.tracker.linkDown();
-    if (was) { paint(); setStatus('Live output paused, reconnecting.'); }
+    if (was) { paint(); setStatus(`${notSentLine()} ${PAUSED}`.trim()); }
     // Reconnect with backoff while the page is on screen.
     if (onPage() && st.wsTries < 10) {
       st.wsTimer = setTimeout(connectWs, Math.min(1000 * 2 ** st.wsTries++, 30_000));
@@ -277,6 +277,9 @@ function updateViewTitle(row) {
   v.titleSub.textContent = sw ? `${v.s.machineNickname} · ${sw}` : titleLine(v.s);
 }
 
+const PAUSED = 'Live output paused, reconnecting.';
+/** Why the last message or key was not sent: it stays until the next try, also over a break in the connection. */
+const notSentLine = () => { const t = (st.view && st.view.statusLine.textContent) || ''; return t.startsWith('Not sent') ? t : ''; };
 function setStatus(text) { if (st.view) { st.view.statusLine.textContent = text; st.view.statusLine.hidden = !text; } }
 function markEnded() { setStatus('This session has ended.'); if (st.view) st.view.ended = true; }
 
@@ -328,6 +331,7 @@ function openView(box, row) {
   st.view = view;
   const input$ = inputFor(row.key, s);
   let wasSending = false;
+  let typingOff = false; // the machine said that typing into this session is switched off
   // What Copy did, one line per draft: the element is kept, so a repaint of the drafts does not lose it.
   const copyNotes = new Map();
   const copyNote = (id) => {
@@ -359,6 +363,10 @@ function openView(box, row) {
     input.classList.toggle('sending', Boolean(m.sending));
     sendBtn.disabled = m.composer.disabled || attaching;
     input.placeholder = m.composer.words || 'Message…';
+    // A state goes when it is over: the message has its answer, or the machine has said what it can do.
+    const line = statusLine.textContent, off = m.caps ? m.caps.remoteInput === false : typingOff;
+    if ((line === WORDS.sending && !m.sending) || (line === WORDS.connecting && m.caps) || (line === WORDS.refused && typingOff && !off)) setStatus('');
+    typingOff = off;
     const n = input$.tracker.takeNotice();
     if (n) setStatus(n);
     else if (m.composer.words && m.composer.readOnly) setStatus(m.composer.words);
@@ -414,7 +422,7 @@ function openView(box, row) {
     if (input.readOnly) return; // still attaching or sending, or typing is off there: the line above says which
     let text = input.value;
     if (!text.trim() && !files.length) return;
-    if (!st.wsUp) { setStatus('Not sent: live updates are paused. Your text is still here.'); return; }
+    if (!st.wsUp) { setStatus('Not sent: live updates were paused. Your text is still here.'); return; }
     if (files.length) {
       // This message's own files leave the tray; one added from here on waits for the next message.
       const batch = files.splice(0); paintChips();
@@ -429,6 +437,7 @@ function openView(box, row) {
       setStatus(r.words); return;
     }
     // The text stays in the box, marked as sending, until its own answer arrives.
+    if (notSentLine()) setStatus('');
     if (r.unresolved) { input.value = ''; input.rows = 1; }
     view.paintInput();
     input.focus();
@@ -511,7 +520,7 @@ async function startTerminal(view) {
       if (atBottom && !view.following) backToLive(); else if (!atBottom && view.following) { view.following = false; view.resume.hidden = false; }
     });
   }
-  if (st.wsUp) wsSend(frame('subscribe', view.s)); else setStatus('Live output paused, reconnecting.');
+  if (st.wsUp) wsSend(frame('subscribe', view.s)); else setStatus(PAUSED);
 }
 
 function writeOutput(data) {
@@ -557,9 +566,10 @@ function writeHistory(msg) {
 
 function sendKey(key) {
   if (!st.view) return;
-  if (!st.wsUp) { setStatus('Not sent: live updates are paused.'); return; }
+  if (!st.wsUp) { setStatus('Not sent: live updates were paused.'); return; }
   const r = inputFor(st.view.key, st.view.s).tracker.sendKey(key);
   if (!r.ok) setStatus(r.words);
+  else if (notSentLine() && !notSentLine().includes('still here')) setStatus(''); // a key's own line, not a message's
 }
 
 // ── History: the conversation record, newest at the bottom, older on scroll-up ──

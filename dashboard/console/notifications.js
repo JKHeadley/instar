@@ -101,8 +101,17 @@ export async function renderNotifications(main, ctx, view) {
     if (!status) preferences.append(notRead('your choices', choicesRead.error));
     root.append(preferences);
     renderGlance(document, glance, notificationsGlanceSpec(feed, {
-      notices: () => arrivalScroll(notices, { key: `notifications-click:${++notificationClick}` }),
-      preferences: () => arrivalScroll(preferences, { key: `notifications-click:${++notificationClick}` }),
+      // A tile leads to its section. Without a line of its own the opened part would say "Nothing here".
+      notices: ({ drilldown }) => {
+        drilldown.append(el('p', { text: feed.unread ? `${feed.unread} unread notice${feed.unread === 1 ? '' : 's'} across the machines that answered.` : 'No unread notices from the machines that answered.' }));
+        if (feed.unavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their notices are unknown until they return.' }));
+        arrivalScroll(notices, { key: `notifications-click:${++notificationClick}` });
+      },
+      preferences: ({ drilldown }) => {
+        drilldown.append(el('p', { text: choices.length ? 'Use the switches to choose which reports you want pushed to you.' : 'No push choices are listed here.' }));
+        if (status.jobsUnavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their jobs are not listed until they return.' }));
+        arrivalScroll(preferences, { key: `notifications-click:${++notificationClick}` });
+      },
     }, Boolean(status)));
     if (!status) return; // no switches, and nothing said about the delivery mode: both come with the choices
     const choices = [

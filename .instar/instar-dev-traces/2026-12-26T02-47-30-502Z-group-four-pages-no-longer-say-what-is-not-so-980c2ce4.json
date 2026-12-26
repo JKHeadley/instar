@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-four-pages-no-longer-say-what-is-not-so",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T02:47:30.502Z",
+  "artifactPath": "upgrades/side-effects/group-four-pages-no-longer-say-what-is-not-so.md",
+  "artifactSha256": "be45bc42ba79bdd3b8a3965c4cc00fdb50ec89b5568a9883cae47ed9a5ce1446",
+  "coveredFiles": [
+    "dashboard/console/notifications.js",
+    "dashboard/console/plans-model.js",
+    "dashboard/console/plans.js",
+    "dashboard/console/schedule.js",
+    "dashboard/console/sessions.js",
+    "tests/unit/console-notifications-tiles.test.ts",
+    "tests/unit/console-plans-older.test.ts",
+    "tests/unit/console-schedule-filter.test.ts",
+    "tests/unit/console-session-status-line.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/four-pages-no-longer-say-what-is-not-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-pages-no-longer-say-what-is-not-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "428e79d40e08f7a0eef53d1f4b5067e318a655ffce0536bb74b0fc7457ae81f5",
+    "excludedPaths": [],
+    "withheldPathCount": 25,
+    "checkedAt": "2026-12-26T02:47:31.837Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
