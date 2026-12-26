@@ -301,8 +301,8 @@ export type WaitKind = 'answer' | 'confirm';
  * stores it; the Chief of Staff read serves it.
  *
  * A project whose done list has only judgment items is always `answer`: with no automatic item there is no evidence
- * the work is finished, so its wait may be a real question, and a `confirm` wait is hidden from Needs you. Hiding a
- * real ask is worse than showing noise (Design Standards ruling, 2026-11-30, applying the Chief of Staff's rule).
+ * the work is finished, so its wait may be a real question (Design Standards ruling, 2026-11-30, applying
+ * the Chief of Staff's rule). Needs you shows both kinds.
  * Scope: the stored and served wait kind that decides Needs-you visibility. The daily note's own confirm-done offer
  * (`ChiefOfStaffLoop.derivedNeeds`) is a separate action, not a visibility rule, and is unchanged.
  *
@@ -436,10 +436,11 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
   }
   if (!fits() && goal) lines[1] = 'Goal: see the project conversation.';
   if (!fits()) { const i = lines.findIndex((l) => l.startsWith('The Chief of Staff\'s check said')); if (i >= 0) lines[i] = 'The Chief of Staff\'s check left a note too long to show here; the project conversation has it.'; }
-  const recommendation = asks.length
-    ? 'Decide the items marked as needing your judgment: check them on the project\'s page, or reply in its conversation.'
+  // Name only a way that exists on every device: the card has no confirm button, and a computer cannot check an item.
+  const recommendation = own.length
+    ? 'In the project\'s conversation, say which items marked as needing your judgment are done and what is missing. Your reply leaves the project open.'
     : kind === 'confirm'
-    ? 'Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project\'s conversation.'
+    ? 'If every item is done, write "Close it" in the project\'s conversation. That closes the project. Otherwise, say there what is missing.'
     : 'Reply in the project\'s conversation with your decision on what the check names; its next check picks it up.';
   const whyYou = own.length
     ? 'These items are your own judgment. Agents measure the others and do not ask you about them.'

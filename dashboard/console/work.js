@@ -12,6 +12,7 @@ import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, m
 import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
 import { hashFor } from './chats-model.js';
 import { projectsSection } from './projects.js';
+import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
   LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
@@ -250,6 +251,7 @@ function actionsNode(card, actions, status, refresh, { primaryFilled = false, qu
     // The one main button of a tile or card is filled; the rest are outlined; Put on hold and Remove are plain text.
     const look = quiet ? `wc-text-btn${a.tone === 'danger' ? ' wc-text-danger' : ''}` : (primaryFilled || a.tone === 'primary') ? 'btn-primary btn-inline' : a.tone === 'danger' ? 'btn-danger btn-inline' : 'btn-quiet btn-inline';
     const b = el('button', { class: look, type: 'button', text: a.label });
+    if (a.action === 'close-done' && neutralProjectAnswer(card)) b.append(el('span', { class: 'wc-return', text: 'Clears this question. The project stays open.' }));
     b.addEventListener('click', () => (a.action === 'close-done' && yesNoProjectQuestion(card) ? confirmTap(card, a.action, { note: 'Yes' }, status, refresh) : CLOSE_WORDS[a.action] ? closeStep(card, a.action, status, refresh) : confirmTap(card, a.action, {}, status, refresh)));
     kids.push(b);
   }
@@ -341,6 +343,12 @@ function tapWordsTitle(action, card) {
 function block(title, ...kids) { return el('section', { class: 'sheet-block' }, el('h3', { class: 'eyebrow', text: title }), ...kids); }
 const when = (iso) => (iso ? whenWords(iso) : 'an unknown time');
 
+/** The question of a yes-or-no project card leads to the project's checklist, where the item stands. */
+function askNode(card, ask) {
+  const project = yesNoProjectQuestion(card) ? cardProjectLink(card) : null;
+  return project ? el('a', { href: project.href, text: ask, title: 'View this item in the project checklist', onclick: () => closeSheet() }) : document.createTextNode(ask);
+}
+
 function openCard(card, refresh) {
   const status = el('p', { class: 'need-sub', role: 'status' });
   if (card.removed) {
@@ -365,15 +373,19 @@ function openCard(card, refresh) {
       chiefOfStaffCard(card) ? el('span', { class: 'wc-chip wc-chip-source', text: CHIEF_OF_STAFF_WORDS }) : null,
       el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: since || chip.words })),
     el('h2', { class: 'wc-title', text: String(card.title || 'Card') }),
-    brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask', text: brief.ask }) : null,
+    brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
     card.whyYou ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
 
   // ── the recommendation, with the main button right under it ──
   const ranked = rankActions(cardActions(card, { inSheet: true }));
   const neutral = neutralProjectAnswer(card);
+  const yesNo = yesNoProjectQuestion(card); // its buttons say it all, so no sentence about how to reply
   const decide = el('section', { class: `wc-decide${neutral ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
     card.recommendation && !neutral ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
-    card.recommendation ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
+    card.recommendation && !yesNo ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
+    // The sentence sends the owner to the project's conversation: the way there stands right under it.
+    chiefOfStaffCard(card) && card.projectKey && card.status === 'waiting-on-person'
+      ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     ranked.primary || ranked.secondary.length ? actionsNode(card, [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean), status, refresh) : null,
     ranked.quiet.length ? actionsNode(card, ranked.quiet, status, refresh, { quiet: true }) : null,

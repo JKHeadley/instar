@@ -153,7 +153,7 @@ export function buildCheckInReminderText(opts: {
     `Check-in I promised you${when ? ` for ${when}` : ''}:\n\n` +
     `“${promise}”\n\n` +
     `That's the date arriving — not a status update. Nothing here says the work happened. ` +
-    `Tell me if it's still wanted and I'll pick it up.`
+    `This is still open on my list. No reply is needed.`
   );
 }
 

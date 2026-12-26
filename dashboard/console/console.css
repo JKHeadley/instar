@@ -1822,6 +1822,8 @@ a.needs-row:hover { background: var(--surface-raised); }
 .wc-neutral .work-actions:not(.wc-quiet-actions) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .wc-neutral .work-actions .btn-inline { flex-direction: column; height: auto; min-height: 56px; padding: 6px; gap: 2px; }
 .wc-return { font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.btn-primary .wc-return { color: inherit; }
+.wc-ask a { color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 4px; }
 @media (max-width: 640px) {
   .wc-neutral .work-actions:not(.wc-quiet-actions) { grid-template-columns: 1fr; }
   .wc-neutral .work-actions .btn-inline { flex-direction: row; flex-wrap: wrap; min-height: 44px; gap: 8px; }

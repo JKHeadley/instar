@@ -232,13 +232,17 @@ export function chiefOfStaffCard(card) { return !!card && card.serverOwned === t
 export const CHIEF_OF_STAFF_WORDS = 'From the Chief of Staff';
 
 // The project writer puts directions in the recommendation field. Only its stock directions are neutral.
+// The last two are what older servers wrote; a card keeps them until its next check.
+const PROJECT_DIRECTIONS = [
+  'If every item is done, write "Close it" in the project\'s conversation. That closes the project. Otherwise, say there what is missing.',
+  "Decide the items marked as needing your judgment: check them on the project's page, or reply in its conversation.",
+  "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.",
+];
 export function neutralProjectAnswer(card) {
   const options = card?.question?.options;
   if (!chiefOfStaffCard(card) || card.waitKind !== 'confirm' || card.status !== 'waiting-on-person'
       || !Array.isArray(options) || options.length !== 1 || options[0] !== 'Not yet') return false;
-  return !card.recommendation
-    || card.recommendation === "Decide the items marked as needing your judgment: check them on the project's page, or reply in its conversation."
-    || card.recommendation === "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
+  return !card.recommendation || PROJECT_DIRECTIONS.includes(card.recommendation);
 }
 
 /** A project card that asks one yes-or-no question: its Done button is the owner's "Yes", with no note to write. */
@@ -287,7 +291,10 @@ export function cardActions(card, { inSheet = false } = {}) {
   if (!closed) {
     // A card still waiting for approval has nothing done yet: it can only be dismissed as Not important.
     if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add('close-not-important'); } else add('archive');
-    if (yesNoProjectQuestion(card)) for (const x of out) if (x.action === 'close-done') x.label = 'Yes';
+    if (yesNoProjectQuestion(card)) { // Yes is the main button and stands first; the delay comes second
+      for (const x of out) if (x.action === 'close-done') { x.label = 'Yes'; x.tone = 'primary'; } else if (x.action === 'answer') x.tone = 'quiet';
+      out.sort((x, y) => Number(y.action === 'close-done') - Number(x.action === 'close-done'));
+    }
   }
   if (inSheet) {
     if (card.status !== 'held' && !closed && card.status !== 'done') add('hold');
@@ -407,7 +414,7 @@ export function tapCovers(card, action, extra = {}) {
     case 'approve': full(); lines.push({ label: 'Your approval', text: 'Lets the agent start on exactly this card. Any later change to it needs your approval again.' }); break;
     case 'answer':
       lines.push({ label: 'Question', text: String((card.question && card.question.text) || '') });
-      if (card.recommendation) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
+      if (card.recommendation && !yesNoProjectQuestion(card)) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
       lines.push({ label: 'Your answer', text: String(extra.answer || '') }); break;
     case 'confirm-done':
       lines.push({ label: 'Each done item and its evidence', items: claimEvidence(card).map((it) => `${it.text}: ${it.evidence.length ? it.evidence.join(' / ') : 'no evidence listed'}`) });

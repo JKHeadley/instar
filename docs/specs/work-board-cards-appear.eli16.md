@@ -16,6 +16,8 @@ Echo has a Work Board: a page on the dashboard and the phone where each thing th
 
 5. **A wait card's detail is readable (amended 2026-11-18).** The card's text no longer shows backslashes before brackets, a "(wait c5c23e80)" code, or a raw "2026-11-17 22:15:31 UTC" time, and a checklist line no longer reads "item.: not known". Each card also carries a structured `brief`: one plain sentence of what Justin is being asked, the goal, each done-when item with its state, the Chief of Staff's own words, and when the wait started (as a time the app formats in his own zone). The apps can lay the card out from those fields; older apps keep reading the text. The brief changes no approval and reopens nothing.
 
+6. **A card says how to answer it (changed 2026-12-26).** The card used to name a "Confirm done" button that is not on it. It now says to write "Close it" in the project's conversation, which closes the project, or to say there what is missing. A link to that conversation stands on the card. If the card asks one yes-or-no question, Yes is the main button, Not yet comes second, and a tap on the question opens the project's checklist. Yes and Done only clear the question; they say that the project stays open.
+
 ## What it does not change
 
 Only Justin's own tap approves anything. A card never finishes or pauses a project. No new messages are sent: cards do not notify on their own, so nothing new arrives at night. The daily limit on agent cards and the soft limit on how many cards wait at once still apply; when the soft limit is reached, the Chief of Staff's own line in "Needs you" still shows the wait.

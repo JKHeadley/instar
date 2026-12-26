@@ -201,3 +201,53 @@ it('does not tear down tmux when tracking resumes during the pane cleanup check'
   expect(kill).toHaveBeenCalledWith(222, 'SIGTERM');
   expect(vi.mocked(execFile).mock.calls.some(([, args]) => Array.isArray(args) && args[0] === 'kill-session')).toBe(false);
 });
+
+describe('OrphanProcessReaper — notice about processes outside the agent', () => {
+  function withNotice(reportExternalProcesses: boolean) {
+    const notices: string[] = [];
+    const sm = {
+      listKnownTmuxSessions: () => new Set<string>(),
+      listRecordedRunningSessions: () => [],
+    };
+    const r = new OrphanProcessReaper(
+      { projectName: 'proj', sessions: { tmuxPath: 'tmux' } } as unknown as InstarConfig,
+      sm as unknown as SessionManager,
+      {
+        externalReportAgeMs: 60_000,
+        reportExternalProcesses,
+        alertCallback: async (message) => { notices.push(message); },
+      },
+    );
+    return { r, notices };
+  }
+
+  it('names how many there are and their memory, and does not offer to end them', async () => {
+    const { r, notices } = withNotice(true);
+    await r.scan();
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('Found 1 agent-CLI process running outside your agent');
+    expect(notices[0]).toContain('using 98MB of memory');
+    expect(notices[0]).toMatch(/No action needed\.$/);
+    expect(notices[0]).not.toMatch(/reply|clean processes|free up/i);
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the notice is switched off, and still counts them', async () => {
+    const { r, notices } = withNotice(false);
+    const report = await r.scan();
+
+    expect(notices).toEqual([]);
+    expect(report.external.map((p) => p.pid)).toEqual([222]);
+    expect(report.externalMemoryMB).toBe(98);
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('still ends them when a person asks for it', async () => {
+    const { r } = withNotice(true);
+    await r.scan();
+
+    expect(r.killAllExternal().killed).toBe(1);
+    expect(kill).toHaveBeenCalledWith(222, 'SIGTERM');
+  });
+});

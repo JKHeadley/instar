@@ -12,6 +12,7 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { buildBindingPut, buildCheckEvent, buildOwnerPauseEvent, buildLifecycleEvent, buildLastTick, foldProjectCheckState, type ProjectCheckState, type CosVerdict } from '../../src/core/ChiefOfStaffStore.js';
+import { clearOwnerMessage } from '../../src/core/cosOwnerWord.js';
 import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, decideAsk, cardAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 import { momentumCardOps, composeMomentumOwnerCard, MOMENTUM_CARD_ITEM, MOMENTUM_FEATURE_OFF_TEXT } from '../../src/core/ChiefOfStaffWaitCards.js';
@@ -136,7 +137,7 @@ describe('Chief of Staff wait cards — open', () => {
     t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' });
     t.sync();
     expect(t.card()!.card.title).toBe('Instar Agent Creation needs your decision');
-    expect(t.card()!.card.recommendation).not.toMatch(/Confirm done/);
+    expect(t.card()!.card.recommendation).toContain('write "Close it" in the project\'s conversation');
     expect(t.card()!.card.mirror?.waitKind).toBe('confirm');
   });
   it('the switch off writes nothing', () => {
@@ -821,7 +822,9 @@ describe('merged pull requests alone never make a project look done', () => {
   it('the card asks the item that is still open and names a place to act that exists', () => {
     const c = card(app);
     expect([c.title, c.brief.ask]).toEqual(['Instar App needs your decision', 'Is this true? “The app and dashboard feel finished for now.”']);
-    expect(c.recommendation).toContain('reply in its conversation');
+    expect(c.recommendation).toBe('If every item is done, write "Close it" in the project\'s conversation. That closes the project. Otherwise, say there what is missing.');
+    // The words it names are the owner's plain order to close, in that conversation.
+    expect(clearOwnerMessage(/"(.+)"/.exec(c.recommendation)![1], [app.title])).toBe('close');
     expect(JSON.stringify(c)).not.toMatch(/looks done|Confirm this project is done|Confirm done/);
   });
   it('an item about the owner is asked of the owner; a plain fact, or a statement of someone else, is quoted', () => {
@@ -854,10 +857,13 @@ describe('a project whose items agents measure (cos-measured-done-items §2.5)',
     expect(c.need).toContain('- Seven clean days (being measured by agents)');
     expect(c.brief.checks!.map((x) => x.status)).toEqual(['passes', 'needs-you', 'unknown', 'needs-you']);
     expect(JSON.stringify(c)).not.toMatch(/looks done|every automatic check/i);
+    // Agents still measure an item, so the card does not offer to close the project.
+    expect(c.recommendation).toBe('In the project\'s conversation, say which items marked as needing your judgment are done and what is missing. Your reply leaves the project open.');
   });
   it('with nothing left to decide or measure it asks for the OK and shows the evidence', () => {
     const c = card({ decide: [], measuring: [], met: { b: 'Days 1 to 7 <b>clean</b>' } });
     expect([c.kind, c.title]).toEqual(['confirm', 'Quiet Machines looks done and needs your OK']);
+    expect(c.recommendation).toBe('If every item is done, write "Close it" in the project\'s conversation. That closes the project. Otherwise, say there what is missing.');
     expect(c.need).toContain('- Seven clean days (measured by agents: Days 1 to 7');
     expect(c.need).not.toContain('<b>');
     expect(c.brief.checks!.map((x) => x.status)).toEqual(['passes', 'needs-you', 'passes', 'needs-you']);

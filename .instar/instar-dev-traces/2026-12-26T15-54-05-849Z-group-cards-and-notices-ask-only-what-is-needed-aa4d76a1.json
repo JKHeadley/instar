@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-cards-and-notices-ask-only-what-is-needed",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T15:54:05.849Z",
+  "artifactPath": "upgrades/side-effects/group-cards-and-notices-ask-only-what-is-needed.md",
+  "artifactSha256": "2728ca22265e1ec8b9cc0cc5308a1ea75922b9ad87772b0ae239756b2d59cd28",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/monitoring/OrphanProcessReaper.ts",
+    "src/monitoring/checkInReminderCore.ts",
+    "tests/unit/check-in-reminder-core.test.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/orphan-reaper-pane-identity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Words on one card and in notices, two links and the order of two buttons; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/cards-and-notices-ask-only-what-is-needed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cards-and-notices-ask-only-what-is-needed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6219525716ad44d5a271c7d9194d8fd3ea4439d3bd63eb57c69252ad24dcd575",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-26T15:54:06.929Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
