@@ -1099,10 +1099,6 @@ let _threadlineTopicRespawn:
   | null = null;
 /** ACT-091: "is a spawn for this topic in flight?" — the spawningTopics read, for the handler. */
 let _threadlineTopicSpawning: ((topicId: number) => boolean) | null = null;
-// Emergency-stop integration (§3.6): marks a topic stopped for the drain's
-// pass/batch/chokepoint consults AND settles its custody (terminal
-// operator-stop + PIS cleanup + loss report). Set with the engine.
-let _inboundQueueStop: ((sessionKey: string) => void) | null = null;
 /** This machine's mesh id — lets the inbound dispatch tell a REMOTE placement
  *  (forward/spawn on another machine → must NOT also dispatch locally) from a
  *  self placement. Set once in startServer()'s mesh block. */
@@ -22934,7 +22930,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // custody unknown. A queue not yet bound counts as unavailable, unless the
       // queue is switched off in config (nothing to cancel → clean).
       telegram.onSentinelStopCustody = (topicId: number): boolean => {
-        _inboundQueueStop?.(String(topicId));
+        _inboundQueue?.onOperatorStop(String(topicId));
         const topic = normalizeStopTopicId(topicId);
         if (topic === null) {
           emergencyStopDegradationReporter.report({
@@ -35781,7 +35777,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                   if (ownerSuspectBreaker.isSuspect(owner)) return 'hold'; // suspect + online
                   return 'deliver'; // not suspect (exhaustion site) — enqueue-and-drain
                 };
-                const stoppedTopics = new Set<string>();
                 _inboundQueue = new qdlMod.QueueDrainLoop({
                   store,
                   shadowStore,
@@ -35794,7 +35789,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // drained); a single-machine install with no coordinator
                   // defaults true (the single-router topology).
                   holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
-                  isStopped: (sk) => stoppedTopics.has(sk),
                   // App rows reach the app tail whether or not Telegram wired the local tail.
                   dispatchInbound: (msg, handover) => dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver }),
                   forceReplace: async (msg) => {
@@ -35883,9 +35877,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                   bootSessionId,
                 });
                 _inboundQueue.onLeaseAcquired(null);
-                // Expose the stop hook for the emergency-stop integration and
-                // the engine for the /pool/queue route via module state.
-                _inboundQueueStop = (sk: string) => { stoppedTopics.add(sk); _inboundQueue?.onOperatorStop(sk); };
                 // Backstop tick (Eternal Sentinel — declared in QueueDrainLoop).
                 const tickHandle = setInterval(timedTick('server:tickHandle', () => { void _inboundQueue?.tick(); }), qcfg.drainTickMs);
                 tickHandle.unref?.();

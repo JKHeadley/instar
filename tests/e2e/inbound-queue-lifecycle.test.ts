@@ -92,7 +92,6 @@ describe('Durable Inbound Message Queue — production-init lifecycle (E2E)', ()
       qcfg, hcfg,
       selfMachineId: 'm_a',
       holdsLease: () => true,
-      isStopped: () => false,
       dispatchInbound: async (_msg, handover) => {
         if (!handover.commitReceipt()) return { kind: 'handover-refused' };
         return { kind: 'local-delivered' };

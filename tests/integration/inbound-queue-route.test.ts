@@ -67,7 +67,6 @@ describe('Durable Inbound Message Queue — GET /pool/queue', () => {
       hcfg: { ...DEFAULT_HOLD_FOR_STABILITY_CONFIG, enabled: true },
       selfMachineId: 'm_a',
       holdsLease: () => true,
-      isStopped: () => false,
       dispatchInbound: async (_msg, handover) => {
         if (!handover.commitReceipt()) return { kind: 'handover-refused' };
         return { kind: 'local-delivered' };
@@ -161,7 +160,6 @@ describe('Durable Inbound Message Queue — GET /pool/queue', () => {
       hcfg: { ...DEFAULT_HOLD_FOR_STABILITY_CONFIG, enabled: false },
       selfMachineId: 'm_a',
       holdsLease: () => true,
-      isStopped: () => false,
       dispatchInbound: async () => ({ kind: 'failed', error: 'must-not-dispatch' }),
       forceReplace: async () => false,
       holdVerdict: () => 'deliver',
