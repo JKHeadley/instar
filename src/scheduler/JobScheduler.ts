@@ -144,6 +144,15 @@ const FAILURE_ALERT_RETRY_BACKOFF_MS = [
   60 * 60_000,
 ] as const;
 
+const SCRIPT_SIGN_IN_ERROR = /authentication (?:failed|required)|not authenticated|login required|sign in again|token expired/i;
+
+/** The cause named to the owner. Never read from the error's message: it repeats the whole script. */
+export function scriptFailureNoticeCause(error: unknown, output: string): 'script timed out' | 'authentication failed' | 'script failed' {
+  const e = error as { killed?: boolean; code?: number | string | null } | null;
+  if (e?.killed === true && e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'script timed out';
+  return SCRIPT_SIGN_IN_ERROR.test(output) ? 'authentication failed' : 'script failed';
+}
+
 const FAILURE_ALERT_REMINDER_CADENCE_MS = [
   60 * 60_000,
   6 * 60 * 60_000,
@@ -2171,7 +2180,8 @@ export class JobScheduler {
       ].filter(Boolean).join('\n');
       const output = rawOutput.slice(-1000);
       const lastAssessment = parseInstrumentAssessment(rawOutput) ?? undefined;
-      const result = errorMsg.includes('timed out') || errorMsg.includes('ETIMEDOUT') ? 'timeout' : 'failure';
+      const noticeCause = scriptFailureNoticeCause(err, rawOutput);
+      const result = noticeCause === 'script timed out' ? 'timeout' : 'failure';
       const previous = this.state.getJobState(job.slug);
       // Cut by the server's own stop: the run is still booked (the boot census
       // reads only `runner: script` rows, so nothing else would close this one),
@@ -2191,7 +2201,7 @@ export class JobScheduler {
       });
       this.runHistory.recordCompletion({ runId, result, error: errorMsg, outputSummary: output || undefined });
       if (cutByStop) { this.releaseClaim(job.slug, 'failure'); return; }
-      void this.alertOnConsecutiveFailures(job, consecutiveFailures, errorMsg);
+      void this.alertOnConsecutiveFailures(job, consecutiveFailures, noticeCause);
       this.releaseClaim(job.slug, 'failure');
       this.scheduleRetry(job.slug, 'error');
     });

@@ -337,3 +337,41 @@ describe('a promise waiting on the operator offers no Approve / Decline (Justin 
   });
 });
 
+describe('a priority filter does not hide that something waits on the operator', () => {
+  const waits = (priority: string | undefined) => c({ priority, blockedOn: 'user-input', userRequest: 'Made-up question' });
+  const top = (rows: unknown[], priority: string) => {
+    const { headline, sub, tone } = buildPromisesPage(mesh(rows) as never, NOW, { expectedPeers: 0, priority });
+    return { headline, sub, tone };
+  };
+  const HIGH = 'Showing open promises with high priority.';
+
+  it.each([
+    ['one waits outside the filter', [waits('normal')], 'high', 'Nothing with high priority is waiting on you, but 1 other promise is.', HIGH, 'attn'],
+    ['several wait outside it', [waits('normal'), waits('low'), c({ priority: 'high' })], 'high', 'Nothing with high priority is waiting on you, but 2 other promises are.', HIGH, 'attn'],
+    ['inside and outside', [waits('high'), waits('normal')], 'high', '1 promise with high priority is waiting on you, and 1 other.', HIGH, 'attn'],
+    ['only inside', [waits('high'), waits('high')], 'high', '2 promises with high priority are waiting on you.', HIGH, 'attn'],
+    ['not assessed', [waits('high'), waits(undefined)], 'unset', '1 promise without a priority is waiting on you, and 1 other.', 'Showing open promises without a priority.', 'attn'],
+    ['nothing waits at all: the filter is still named', [c({ priority: 'normal' })], 'high', 'Nothing is waiting on you.', HIGH, 'muted'],
+  ])('%s', (_name, rows, priority, headline, sub, tone) => {
+    expect(top(rows, priority)).toEqual({ headline, sub, tone });
+  });
+
+  it('without a filter the words are as before', () => {
+    expect(top([waits('high'), waits('normal')], 'all')).toEqual({ headline: '2 promises are waiting on you.', sub: '', tone: 'attn' });
+    expect(top([c({})], 'all')).toMatchObject({ headline: 'Nothing is waiting on you.', sub: '' });
+  });
+
+  it('the page itself: the last high promise is gone, the filter is still in the address', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/promises?p=high' });
+    for (const [k, v] of Object.entries({ window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage })) vi.stubGlobal(k, v);
+    try {
+      const closed = c({ status: 'delivered', priority: 'normal', resolvedAt: new Date().toISOString() });
+      const main = dom.window.document.querySelector('main')!;
+      await renderPromises(main, { getCommitments: async () => mesh([waits('normal'), closed]), get: async () => ok({ machines: [] }) } as never);
+      expect(main.querySelector('.page-title')!.textContent).toBe('Nothing with high priority is waiting on you, but 1 other promise is.');
+      expect(main.textContent).toContain(HIGH);
+      expect([...main.querySelectorAll('.promise-filter .chip')].map((b) => b.textContent)).toEqual(['All 1', 'Normal 1']);
+      expect(main.querySelectorAll('#sec-closed button.row')).toHaveLength(1); // closed ones are listed whatever the filter
+    } finally { vi.unstubAllGlobals(); dom.window.close(); }
+  });
+});

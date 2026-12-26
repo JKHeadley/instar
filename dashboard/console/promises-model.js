@@ -34,6 +34,8 @@ export { isMissed, lastTouched };
 export const PRIORITY_WORDS = { high: 'High priority', normal: 'Normal', low: 'Low priority' };
 export const PRIORITY_FILTERS = ['all', 'high', 'normal', 'low', 'unset'];
 export const PRIORITY_FILTER_LABELS = { all: 'All', high: 'High', normal: 'Normal', low: 'Low', unset: 'Not assessed' };
+/** What a filter shows, for the sentences at the top of the page. */
+const FILTER_SCOPE = { high: 'with high priority', normal: 'with normal priority', low: 'with low priority', unset: 'without a priority' };
 export function priorityOf(c) {
   return c && (c.priority === 'high' || c.priority === 'normal' || c.priority === 'low') ? c.priority : 'unset';
 }
@@ -107,6 +109,7 @@ export function buildPromisesPage(res, now = Date.now(), { expectedPeers = null,
   const fresh = (c) => now - lastTouched(c) <= STALE_DAYS * DAY;
   const s = { waiting: [], high: [], missed: [], review: [], dueSoon: [], carrying: [], handled: [], closed: [] };
   const filter = PRIORITY_FILTERS.includes(priority) ? priority : 'all';
+  let waitingAll = 0; // every promise that waits on the operator, also those the filter hides
   const priorityCounts = { all: 0, high: 0, normal: 0, low: 0, unset: 0 };
   for (const c of list) {
     if (!c) continue;
@@ -114,6 +117,7 @@ export function buildPromisesPage(res, now = Date.now(), { expectedPeers = null,
       // Counts cover every open promise, before the filter; closed ones never count.
       priorityCounts.all++;
       priorityCounts[priorityOf(c)]++;
+      if (waitsOnOperator(c)) waitingAll++;
       if (filter !== 'all' && priorityOf(c) !== filter) continue;
       // Echo-owned work stays in collapsed audit sections even when its due
       // date passed or a check failed. Only a named operator dependency appears
@@ -148,11 +152,15 @@ export function buildPromisesPage(res, now = Date.now(), { expectedPeers = null,
 
   const n = counts;
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const scope = FILTER_SCOPE[filter];
+  const hidden = waitingAll - n.waiting;
   let headline;
-  if (n.waiting) headline = `${plural(n.waiting, 'promise is', 'promises are')} waiting on you.`;
+  if (n.waiting && scope) headline = `${plural(n.waiting, 'promise', 'promises')} ${scope} ${n.waiting === 1 ? 'is' : 'are'} waiting on you${hidden ? `, and ${plural(hidden, 'other', 'others')}` : ''}.`;
+  else if (hidden) headline = `Nothing ${scope} is waiting on you, but ${plural(hidden, 'other promise is', 'other promises are')}.`;
+  else if (n.waiting) headline = `${plural(n.waiting, 'promise is', 'promises are')} waiting on you.`;
   else headline = 'Nothing is waiting on you.';
   // warning-path: pageHead
-  return { ok: true, sections, counts, priorityCounts, filter, coverage, headline, sub: '', tone: n.waiting ? 'attn' : coverage ? 'muted' : 'ok' };
+  return { ok: true, sections, counts, priorityCounts, filter, coverage, headline, sub: scope ? `Showing open promises ${scope}.` : '', tone: waitingAll ? 'attn' : coverage ? 'muted' : 'ok' };
 }
 
 /** The detail sheet's story, in plain sentences. */

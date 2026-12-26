@@ -14,11 +14,15 @@ export function tierWords(row) {
 
 /** The first line of the page, and whether it needs the owner. */
 export function reachHeadline({ count, privacyOn, pool }) {
-  const who = count === 'anyone' ? 'Anyone' : count === 1 ? 'Only you' : `${count} people`;
+  // A machine that did not answer may know of more people, so a number is then the least there can be.
+  const incomplete = Boolean(pool && pool.complete === false);
+  const who = count === 'anyone' ? 'Anyone'
+    : incomplete ? `At least ${count} ${count === 1 ? 'person' : 'people'}`
+      : count === 1 ? 'Only you' : `${count} people`;
   const risky = count !== 1 && privacyOn === false;
   const sub = [];
   if (risky) sub.push('Memory privacy is off, so what one person tells it can reach another.');
-  if (pool && pool.complete === false) sub.push('Some machines did not answer, so this list may be incomplete.');
+  if (incomplete) sub.push('Some machines did not answer, so this list may be incomplete.');
   return { text: `${who} can reach this agent.`, sub: sub.join(' ') || undefined, tone: risky ? 'warn' : undefined };
 }
 

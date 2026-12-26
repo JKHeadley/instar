@@ -4,6 +4,8 @@ import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager, createSampleJobsFile, waitFor } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { JobSchedulerConfig, JobDefinition } from '../../src/core/types.js';
+import { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildSyntheticAgent, mkAgentMd, mkManifest } from './scheduler/agentmd-helpers.js';
@@ -984,16 +986,32 @@ describe('JobScheduler', () => {
       expect(project.state.getJobState('script-job')).toMatchObject({ lastResult: 'failure', pendingRetry: { attempt: 1, reason: 'error' } });
     });
 
-    // The timeout verdict is produced by the SAME catch block as failure — only the
-    // `result` discriminant differs — so this asserts the discriminant AND the ordering
-    // without waiting out a real (>=120s) execFile timeout.
-    it('saves the job state before recording completion on script-job TIMEOUT', async () => {
+    it('records failure when a script only prints operation timed out and exits 1', async () => {
       jobsFile = scriptJobsFile('echo "operation timed out" >&2; exit 1');
       createScheduler();
       scheduler.start();
       const sequence = traceTerminalOrder();
 
       await scheduler.triggerJob('script-job', 'test');
+      await waitForTerminal(sequence);
+
+      expect(sequence).toContain('record:failure');
+      expect(project.state.getJobState('script-job')?.lastResult).toBe('failure');
+    });
+
+    it('saves the job state before recording completion on script-job TIMEOUT', async () => {
+      // exec replaces the shell, so there is no separate sleep to leave behind.
+      const script = `exec sleep 30 # ${randomUUID()}`;
+      jobsFile = scriptJobsFile(script);
+      createScheduler();
+      scheduler.start();
+      const sequence = traceTerminalOrder();
+
+      await scheduler.triggerJob('script-job', 'test');
+      // Signal only this invocation, just as execFile's timer would, without waiting minutes.
+      const handles = (process as NodeJS.Process & { _getActiveHandles(): unknown[] })._getActiveHandles();
+      const child = handles.find((h): h is ChildProcess => h instanceof ChildProcess && h.spawnargs.includes(script));
+      expect(child?.kill()).toBe(true);
       await waitForTerminal(sequence);
 
       // Full lifecycle: the trigger-time pending save, then the terminal save, then the
