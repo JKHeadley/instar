@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-26T00:51:16.775Z",
+  "slug": "group-a-heartbeat-tells-the-free-disk-space",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/templates/scripts/secret-drop-retrieve.mjs matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 80,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/server.ts",
+      "src/core/machineLoadReport.ts",
+      "src/templates/scripts/secret-drop-retrieve.mjs"
+    ],
+    "addedLines": 73,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0f563f5d52148a708ffa00adab1ea2be06af13a8c8277e6baab5f0798f0bf32e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T00-50-56-035Z-group-a-heartbeat-tells-the-free-disk-space-3e53865c.json",
+      "hash": "00e861a644600450f301819163e301568a2028eb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-heartbeat-tells-the-free-disk-space.md",
+      "hash": "d478753ce643a321636ec7c72cd9fe8d5697b037",
+      "stagedHash": "d478753ce643a321636ec7c72cd9fe8d5697b037"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 521
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 713
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "a10089f717ddb08fc0a8753134f38ff8a762fb64",
+        "stagedBlob": "7e357f305ac92ae5f0d1024dfc989ee7c3dc0334"
+      },
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "656b87856551d155955dc0f700507e90771c7257",
+        "stagedBlob": "67ac986d20d06328234777086d2db2845c06970d"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "2165dcd15c07a16a73475dc3e09dbb16248fc17f"
+      },
+      {
+        "path": "src/core/machineLoadReport.ts",
+        "added": 46,
+        "deleted": 2,
+        "baseBlob": "67229b061df129815d9e3e3363f74d5ad33d369c",
+        "stagedBlob": "1e370aab7acea8a06d0eb0121b5895407ca74584"
+      },
+      {
+        "path": "src/templates/scripts/secret-drop-retrieve.mjs",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "573b11876159ea46da0fbccf20c7b9f4abcd1708",
+        "stagedBlob": "668d5c9febabf7b446f49eac5a3c14a54bcf1b91"
+      }
+    ]
+  }
+}

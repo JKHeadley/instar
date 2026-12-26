@@ -63,6 +63,13 @@ export interface MachineLoadReport {
    */
   swapActive?: boolean | null;
   /**
+   * Plain free and total space, bytes, of the volume that holds the agent home (what the agent
+   * may write now, without what macOS could clear on demand). Omitted by older code; null when
+   * unreadable. Shown only: no verdict and no alarm uses it.
+   */
+  diskFreeBytes?: number | null;
+  diskTotalBytes?: number | null;
+  /**
    * The machine's own "short of memory" over its last samples (the verdict's memory row,
    * 2 of 3). Omitted by older code. Local Verify keeps a machine showing it out of the test line.
    */
@@ -308,6 +315,8 @@ export function clampLoadReport(raw: unknown): MachineLoadReport | null {
     // Swap (only when the sender carries it: a report from older code clamps byte-identical).
     ...(r.swapUsedBytes !== undefined ? { swapUsedBytes: numOrNull(r.swapUsedBytes, 0, Number.MAX_SAFE_INTEGER) } : {}),
     ...(r.swapActive !== undefined ? { swapActive: boolOrNull(r.swapActive) } : {}),
+    ...(r.diskFreeBytes !== undefined ? { diskFreeBytes: numOrNull(r.diskFreeBytes, 0, Number.MAX_SAFE_INTEGER) } : {}),
+    ...(r.diskTotalBytes !== undefined ? { diskTotalBytes: numOrNull(r.diskTotalBytes, 1, Number.MAX_SAFE_INTEGER) } : {}),
     ...(r.memoryPressured !== undefined ? { memoryPressured: r.memoryPressured === true } : {}),
     eventLoopLagP99Ms: numOrNull(r.eventLoopLagP99Ms, 0, 3600_000),
     sessionsActive: numOrNull(r.sessionsActive, 0, 100_000),
@@ -398,6 +407,12 @@ export function parseLinuxSwapouts(vmstat: string): number | null {
 /** One swap reading: bytes in use and the cumulative bytes swapped out (either may be null). */
 export interface SwapReading { usedBytes: number | null; swapoutBytes: number | null }
 
+/** One disk reading: plain free and total bytes of one volume. */
+export interface DiskReading { freeBytes: number; totalBytes: number }
+
+/** The server's start waits for the first sample, so a volume that does not answer may hold it only this long. */
+const DISK_READ_TIMEOUT_MS = 3000;
+
 /** `vm_stat`'s page size (`page size of 16384 bytes`), or null. */
 export function parseVmStatPageSize(vmStat: string): number | null {
   const m = vmStat.match(/page size of (\d+) bytes/);
@@ -442,6 +457,10 @@ export interface MachineLoadSamplerDeps {
   readNativePressure?: () => Promise<NativeMemoryPressure | null>;
   /** Async swap reader (bytes in use + cumulative swap-outs). Defaults to the platform reader. */
   readSwap?: () => Promise<SwapReading | null>;
+  /** The agent home; the report shows the space of its volume. Absent ⇒ null. */
+  agentHome?: string;
+  /** Async disk reader. Defaults to `statfs` of `agentHome`. */
+  readDisk?: () => Promise<DiskReading | null>;
   /** Event-loop lag p99 (ms) from the existing WriteAdmission gauge; null when absent. */
   eventLoopLagP99Ms?: () => number | null;
   sessions?: () => { active: number | null; max: number | null };
@@ -461,7 +480,7 @@ export interface MachineLoadSamplerDeps {
  * first heartbeat (B1).
  */
 export class MachineLoadSampler {
-  private readonly d: Required<Pick<MachineLoadSamplerDeps, 'platform' | 'cpus' | 'loadavg' | 'totalmem' | 'readMemAvailablePct' | 'readNativePressure' | 'readSwap' | 'eventLoopLagP99Ms' | 'sessions' | 'spawnCapSaturated' | 'testRunnerSaturated' | 'now' | 'monoNow' | 'bootId' | 'intervalMs'>> & { log?: (line: string) => void; onSample?: (verdict: LoadVerdict) => void; admission?: () => { acceptingWork: boolean; enforced: boolean } | null; heavyWork?: () => 'auto' | 'allow' | 'deny' | null | undefined; heavyPending?: () => number };
+  private readonly d: Required<Pick<MachineLoadSamplerDeps, 'platform' | 'cpus' | 'loadavg' | 'totalmem' | 'readMemAvailablePct' | 'readNativePressure' | 'readSwap' | 'readDisk' | 'eventLoopLagP99Ms' | 'sessions' | 'spawnCapSaturated' | 'testRunnerSaturated' | 'now' | 'monoNow' | 'bootId' | 'intervalMs'>> & { log?: (line: string) => void; onSample?: (verdict: LoadVerdict) => void; admission?: () => { acceptingWork: boolean; enforced: boolean } | null; heavyWork?: () => 'auto' | 'allow' | 'deny' | null | undefined; heavyPending?: () => number };
   private samples: LoadSample[] = [];
   private seq = 0;
   private prevCpu: { idle: number; total: number } | null = null;
@@ -469,6 +488,7 @@ export class MachineLoadSampler {
   private cached: { report: Omit<MachineLoadReport, 'sampleAgeMs' | 'uptimeS'>; sampledMono: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private inFlight: Promise<void> | null = null;
+  private diskRead: Promise<DiskReading | null> | null = null;
   private readonly startedMono: number;
   private graceUntilMono: number;
 
@@ -483,6 +503,7 @@ export class MachineLoadSampler {
       readMemAvailablePct: deps.readMemAvailablePct ?? (() => defaultReadMemAvailablePct(platform)),
       readNativePressure: deps.readNativePressure ?? (() => defaultReadNativePressure(platform)),
       readSwap: deps.readSwap ?? (() => defaultReadSwap(platform)),
+      readDisk: deps.readDisk ?? (() => defaultReadDisk(deps.agentHome)),
       eventLoopLagP99Ms: deps.eventLoopLagP99Ms ?? (() => null),
       sessions: deps.sessions ?? (() => ({ active: null, max: null })),
       spawnCapSaturated: deps.spawnCapSaturated ?? (() => null),
@@ -547,16 +568,31 @@ export class MachineLoadSampler {
     return this.inFlight;
   }
 
+  /**
+   * The disk reading, or null when there is none within DISK_READ_TIMEOUT_MS. A read that hangs
+   * can't be cancelled, so it stays the only one: no further read opens until it ends.
+   */
+  private async diskSample(): Promise<DiskReading | null> {
+    if (this.diskRead) return null;
+    const read = this.d.readDisk().catch(() => null); // @silent-fallback-ok: an unreadable signal is reported as null (missing), never a substituted value
+    this.diskRead = read;
+    void read.then(() => { this.diskRead = null; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), DISK_READ_TIMEOUT_MS); });
+    try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
+  }
+
   private async doSample(): Promise<void> {
     const cpus = safe(() => this.d.cpus(), []);
     const cores = cpus.length > 0 ? cpus.length : null;
     const la = safe(() => this.d.loadavg(), [])[0];
     const loadPerCore = cores && typeof la === 'number' && Number.isFinite(la) ? la / cores : null;
     const cpuIdlePct = safe(() => this.cpuIdleDelta(), null);
-    const [memAvailablePct, memPressureNative, swap] = await Promise.all([
+    const [memAvailablePct, memPressureNative, swap, disk] = await Promise.all([
       this.d.readMemAvailablePct().catch(() => null), // @silent-fallback-ok: an unreadable signal is reported as null (missing), never a substituted value
       this.d.readNativePressure().catch(() => null), // @silent-fallback-ok: an unreadable signal is reported as null (missing), never a substituted value
       this.d.readSwap().catch(() => null), // @silent-fallback-ok: an unreadable signal is reported as null (missing), never a substituted value
+      this.diskSample(),
     ]);
     const totalMem = safe(() => this.d.totalmem(), null);
     const swapUsedBytes = swap && typeof swap.usedBytes === 'number' && Number.isFinite(swap.usedBytes) && swap.usedBytes >= 0 ? swap.usedBytes : null;
@@ -604,6 +640,8 @@ export class MachineLoadSampler {
         memPressureNative,
         swapUsedBytes,
         swapActive,
+        diskFreeBytes: numOrNull(disk?.freeBytes, 0, Number.MAX_SAFE_INTEGER),
+        diskTotalBytes: numOrNull(disk?.totalBytes, 1, Number.MAX_SAFE_INTEGER),
         memoryPressured: isMemoryPressured(this.samples),
         eventLoopLagP99Ms: sample.eventLoopLagP99Ms,
         sessionsActive: sess.active,
@@ -713,6 +751,12 @@ async function defaultReadSwap(platform: LoadPlatform): Promise<SwapReading | nu
     // @silent-fallback-ok: an unreadable swap signal is reported as null (missing), never zero.
   }
   return null;
+}
+
+async function defaultReadDisk(agentHome: string | undefined): Promise<DiskReading | null> {
+  if (!agentHome) return null;
+  const s = await fsp.statfs(agentHome);
+  return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
 }
 
 async function defaultReadNativePressure(platform: LoadPlatform): Promise<NativeMemoryPressure | null> {

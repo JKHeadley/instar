@@ -53,6 +53,7 @@ describe('machine load report — alive after production-shaped init', () => {
     // Production init shape (commands/server.ts): real readers, awaited first sample,
     // then the self beat reads the cache — exactly what refreshPool does.
     sampler = new MachineLoadSampler({
+      agentHome: dir,
       sessions: () => ({ active: 1, max: 10 }),
       spawnCapSaturated: () => false,
       testRunnerSaturated: () => false,
@@ -133,6 +134,15 @@ describe('machine load report — alive after production-shaped init', () => {
     }
     // The flag and the sampler's own reading agree.
     expect(self.loadReport.memoryPressured).toBe(sampler.memoryPressure() !== null);
+  });
+
+  it('GET /pool shows how full the disk with the agent home is: real numbers from the real reader', async () => {
+    const res = await request(server.getApp()).get('/pool').set(auth);
+    const self = res.body.machines.find((m: any) => m.machineId === 'm_self');
+    const now = fs.statfsSync(dir);
+    expect(self.loadReport.diskTotalBytes).toBe(now.blocks * now.bsize);
+    expect(self.loadReport.diskFreeBytes).toBeGreaterThanOrEqual(0);
+    expect(self.loadReport.diskFreeBytes).toBeLessThanOrEqual(self.loadReport.diskTotalBytes);
   });
 
   it('the sampler keeps sampling on its cadence and the report identity advances (seq) while bootId holds', async () => {

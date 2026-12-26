@@ -29410,6 +29410,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const spawnSemMod = await import('../core/hostSpawnSemaphore.js');
           const testSemMod = await import('../core/hostTestRunnerSemaphore.js');
           _machineLoadSampler = new loadMod.MachineLoadSampler({
+            agentHome: path.dirname(config.stateDir),
             eventLoopLagP99Ms: () => _eventLoopLagReader?.() ?? null,
             sessions: () => ({
               active: state.listSessions().filter((x) => x.status === 'running' || x.status === 'starting').length,
@@ -30313,6 +30314,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (!_machineLoadSampler) {
           const loadMod = await import('../core/machineLoadReport.js');
           _machineLoadSampler = new loadMod.MachineLoadSampler({
+            agentHome: path.dirname(config.stateDir),
             eventLoopLagP99Ms: () => _eventLoopLagReader?.() ?? null,
             sessions: () => ({
               active: state.listSessions().filter((x) => x.status === 'running' || x.status === 'starting').length,

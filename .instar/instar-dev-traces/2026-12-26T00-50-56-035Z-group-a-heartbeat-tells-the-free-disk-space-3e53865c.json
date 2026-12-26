@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-a-heartbeat-tells-the-free-disk-space",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T00:50:56.035Z",
+  "artifactPath": "upgrades/side-effects/group-a-heartbeat-tells-the-free-disk-space.md",
+  "artifactSha256": "d00e7a9820b57fa871e1a3b8f2553c7df9f6a78ae5904fc31f1b05f11e8fc311",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/server.ts",
+    "src/core/machineLoadReport.ts",
+    "src/templates/scripts/secret-drop-retrieve.mjs",
+    "tests/e2e/machine-load-report-lifecycle.test.ts",
+    "tests/unit/console-notifications-style.test.ts",
+    "tests/unit/machine-load-report.test.ts",
+    "tests/unit/secret-drop-retrieve-port.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-heartbeat-tells-the-free-disk-space.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-heartbeat-tells-the-free-disk-space.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0f563f5d52148a708ffa00adab1ea2be06af13a8c8277e6baab5f0798f0bf32e",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T00:50:56.612Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
