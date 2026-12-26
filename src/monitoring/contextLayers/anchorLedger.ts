@@ -920,6 +920,8 @@ export type ArchiveReason = 'status' | 'age';
  *     (H2 present and the ref's arc is H2's) or that the operator
  *     re-referenced within the last N operator turns NEVER archives (it may
  *     exceed the budget; `overBudget` says so);
+ *  2b. an entry bound to a message of the operator never archives by age, only
+ *     by status (a newer word of the operator);
  *  3. the rest, newest first, while the token budget lasts; age is the last
  *     rung. `derived-settled` is not in the floor until promoted.
  * The judgment arbiter above this floor (§12: the handoff audit model) arrives
@@ -944,7 +946,7 @@ export function selectLiveSet(entries: readonly LedgerEntryView[], ctx: {
     const eff = e.status === 'backfilled-unconfirmed' && e.backfillDerivedStatus ? e.backfillDerivedStatus : e.status;
     const protectedStatus = eff === 'settled' || eff === 'confirmed';
     const inPhase = !!(ctx.phaseArcId && e.refId && ctx.arcOf(e.refId) === ctx.phaseArcId);
-    if (protectedStatus && (inPhase || (e.refId !== null && ctx.reReferencedRecently(e.refId)))) floor.push(e);
+    if (e.boundMessageId !== null || (protectedStatus && (inPhase || (e.refId !== null && ctx.reReferencedRecently(e.refId))))) floor.push(e);
     else rest.push(e);
   }
   let tokens = floor.reduce((n, e) => n + e.tokens, 0);

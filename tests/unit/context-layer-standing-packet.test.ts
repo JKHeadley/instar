@@ -21,7 +21,7 @@ import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/cont
 import {
   assembleStandingPacket, verifyStandingPacket, renderKeepInstructions, StandingPacketStager,
   readStandingPacketPointer, clearStagedStandingPackets, fullPacketPathFor, standingPacketDir,
-  STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
+  STANDING_PACKET_FULL_TARGET_CHARS, STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
 } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { readKeepInstructionsPointer, writeKeepInstructions } from '../../src/monitoring/keepInstructions.js';
 import { packetRowSource } from '../../src/monitoring/contextLayers/standingPacketBoot.js';
@@ -171,7 +171,7 @@ describe('assembleStandingPacket', () => {
     expect(delivered.has(4)).toBe(false);   // the oldest turn is the first protected row to go
     expect(p.delivered).toMatch(/Left out here for size \(\d+\), by section: [^\n]*h3 1/);
     expect(p.delivered).toContain('READ THE FULL PACKET NOW');
-    expect(p.delivered).toMatch(/\(left out for size here: \d+ of \d+: [^\n]*u-4[^\n]*; all in the full packet\)/);   // in place, never silent
+    expect(p.delivered).toMatch(/\(left out for size here: \d+ of \d+: [^\n]*u-4[^\n]*; see the full packet\)/);   // in place, never silent
     expect(p.full).toContain(t.rows.get(4)!.text);
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
   });
@@ -221,6 +221,50 @@ describe('a mature topic still stages (one placeholder per section, never per ro
 });
 
 describe('the agent\'s last reply and unsafe characters', () => {
+  it('the full packet stays near 40,000 characters: the first in priority whole, the rest one line each, the oldest lines counted', () => {
+    const t = topic();
+    opRow(t, 1, 'Build the context budget.');
+    anchor(t, [1]);
+    for (let i = 2; i <= 400; i++) { opRow(t, i, `Decision ${i}: ${'keep it simple and tell me after; '.repeat(12)}`.trim()); decision(t, `dc-${i}`, i); }
+    layers(t, { chunks: 2 });
+    const p = build(t);
+    expect(p.full.length).toBeLessThanOrEqual(STANDING_PACKET_FULL_TARGET_CHARS);
+    expect(p.full.length).toBeGreaterThan(STANDING_PACKET_FULL_TARGET_CHARS - 2_000);
+    const whole = new Set(p.fullSpans.map((s) => s.messageId));
+    expect([1, 400, 399, 398].every((i) => whole.has(i))).toBe(true);
+    for (const s of p.fullSpans) expect(p.full.slice(s.start, s.start + s.length)).toBe(t.rows.get(s.messageId)!.text);
+    const lines = [...p.full.matchAll(/^- #(\d+) · 2026-11-1\S+Z · decision · derived-settled · begins: Decision \d+: keep it/gm)].map((m) => Number(m[1]));
+    expect(lines.length).toBeGreaterThan(50);
+    expect(lines.some((i) => whole.has(i))).toBe(false);
+    // Nothing disappears silently: whole + one line + counted = every message.
+    const counted = Number(/^\((\d+) more, not listed/m.exec(p.full)![1]);
+    expect(whole.size + lines.length + counted).toBe(400);
+    expect(p.full).not.toContain('Nothing: this is the whole packet.');
+    expect(p.delivered.length).toBeLessThanOrEqual(STANDING_PACKET_DELIVERED_MAX_CHARS);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('the framing and the newest messages stay whole whatever their size; a shortened entry keeps its status, and references say where it went', () => {
+    const t = topic();
+    opRow(t, 1, 'Build the context budget.');
+    anchor(t, [1]);
+    for (let i = 2; i <= 60; i++) opRow(t, i, `Wish ${i}: ${'say it plainly and short; '.repeat(20)}`.trim());
+    const long = `Newest and long: ${'one more detail; '.repeat(2_800)}`.trim();
+    expect(long.length).toBeGreaterThan(44_000);
+    opRow(t, 61, long);
+    decision(t, 'dc-settled', 45, 'settled');
+    layers(t, { chunks: 2 });
+    const p = build(t);
+    const whole = new Set(p.fullSpans.map((s) => s.messageId));
+    expect([1, 59, 60, 61].every((i) => whole.has(i))).toBe(true);
+    expect(whole.has(45)).toBe(false);
+    expect(p.full).toMatch(/^- #45 · 2026-11-10T10:45:00Z · decision · settled · begins: Wish 45: /m);
+    expect(p.full).toContain('[#45 · one line below]');
+    expect(p.full).toContain('1 older entries of this list are not quoted here for size');
+    expect(p.full).toContain(`GET /telegram/topics/${T}/messages?before=`);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
   it('a standby or delivery line is not the agent\'s last reply', () => {
     const src = packetRowSource({
       getUserCorpusRows: () => ({ rows: [] }), countMessagesAfter: () => null,

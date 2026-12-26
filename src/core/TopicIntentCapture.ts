@@ -197,14 +197,15 @@ export interface CaptureLoopDeps {
   store: TopicIntentStore;
   /** Source of the rolling summary fed to the extractor (broader context). */
   topicMemory?: RollingSummaryProvider | null;
-  /** Skip capture under quota pressure (QuotaTracker load-shedding). */
+  /** Skip capture under quota pressure (QuotaTracker load-shedding); never the operator's own message. */
   shouldShed?: () => boolean;
   /** Per-topic extraction rate ceiling (defense beyond the pre-filter). */
   rateCeiling?: { maxPerWindow: number; windowMs: number };
   /**
    * Context-budget layer brakes (§6.4, decision 7): a per-topic and
    * per-component daily token ceiling. Over a ceiling the turn is DEFERRED —
-   * counted (`budget_deferred`) and visible — never silently skipped.
+   * counted (`budget_deferred`) and visible — never silently skipped. The
+   * operator's own message is outside it.
    */
   layerBudget?: { admit(topicKey: string, tokens: number): { ok: true } | { ok: false; reason: string } };
   /**
@@ -408,17 +409,17 @@ async function captureTurnInner(
     // Pre-filter — deterministic, fail-open. The pre-filter is a substance
     // filter, not a brake: an operator's bare "yes" right after an agent
     // question is exactly what a referent stub is for, so with U on it still
-    // reaches the extractor (the shed, rate and budget brakes below still apply).
+    // reaches the extractor (of the brakes below only the rate ceiling applies to it).
     if (!isSubstantiveTurn(entry.text, entry.fromUser) && !(stubbable && (entry.text ?? '').trim().length > 0)) {
       deps.store.bumpCaptureCounters(topicId, { turns_seen: 1, prefilter_skipped: 1 });
       if (stubbable) noStub('skipped-prefilter');
       return { status: 'skipped-prefilter' };
     }
 
-    // Load-shedding under quota pressure.
-    if (deps.shouldShed?.()) {
+    // Load-shedding under quota pressure. The operator's own message is never shed:
+    // it is one small call, and a shed message is not retried, so its decision would be lost.
+    if (!operatorRow && deps.shouldShed?.()) {
       deps.store.bumpCaptureCounters(topicId, { turns_seen: 1, degraded_shed: 1 });
-      if (stubbable) noStub('skipped-shed');
       return { status: 'skipped-shed' };
     }
 
@@ -464,13 +465,13 @@ async function captureTurnInner(
     if (stubbable && candidates) input.referentCandidates = candidates;
 
     // Layer brakes: estimate the prompt from its variable parts and reserve it.
-    if (deps.layerBudget) {
-      const stubChars = input.referentCandidates ? JSON.stringify(input.referentCandidates).length + 1_200 : 0;
-      const est = Math.ceil(((entry.text ?? '').length + (rollingSummary ?? '').length + JSON.stringify(existingRefs).length + JSON.stringify(topicFile.awareness ?? {}).length + stubChars) / 4) + 1_500;
+    // The operator's own message never waits behind the agent's: it neither asks nor
+    // uses this shared budget (the rate ceiling above still bounds it).
+    if (deps.layerBudget && !operatorRow) {
+      const est = Math.ceil(((entry.text ?? '').length + (rollingSummary ?? '').length + JSON.stringify(existingRefs).length + JSON.stringify(topicFile.awareness ?? {}).length) / 4) + 1_500;
       const v = deps.layerBudget.admit(String(topicId), est);
       if (!v.ok) {
         deps.store.bumpCaptureCounters(topicId, { turns_seen: 1, budget_deferred: 1 });
-        if (stubbable) noStub('deferred-budget');
         return { status: 'deferred-budget' };
       }
     }

@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-26T07:13:59.187Z",
+  "slug": "group-the-operators-messages-are-recorded-first",
+  "headCommit": "e17c0122fd249900f96825e56b8a311f855c152a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/TopicIntentCapture.ts",
+      "src/monitoring/contextLayers/anchorLedger.ts",
+      "src/monitoring/contextLayers/standingPacket.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "44932eb2cd9f8b43b9f5051015b6c7f910e697342eed98d0df056c1cca92f7b7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added; one recorder call per message of the operator, at most 30 a minute."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two existing brakes and one age rule no longer apply to the operator's own messages, and one text gets a size bound. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T07-13-36-360Z-group-the-operators-messages-are-recorded-first-5948b218.json",
+      "hash": "e0a7981354ae612206ea0a9c7833a5a00366cefa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-operators-messages-are-recorded-first.md",
+      "hash": "2563adc12f19fca601d8ba4733998f373e5c0d6f",
+      "stagedHash": "2563adc12f19fca601d8ba4733998f373e5c0d6f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 102
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 345
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 68
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 155
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 126
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 572
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 69
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 81
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 70
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1136
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/TopicIntentCapture.ts",
+        "added": 11,
+        "deleted": 10,
+        "baseBlob": "cdfc7aa9a236437650ba993bc8c66e8d5135f31b",
+        "stagedBlob": "361727fdf3cf3b715c66efc55a0e29eedbc774a3"
+      },
+      {
+        "path": "src/monitoring/contextLayers/anchorLedger.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "0164a1cdb02ffde3e3872d91ae7f85a59113cd71",
+        "stagedBlob": "1aaf10744e1ae0af534766cdfb8a9bd4c075d179"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 67,
+        "deleted": 8,
+        "baseBlob": "8ef2b3060006686360f25ce2dcade1f38042ed80",
+        "stagedBlob": "462c1b9102864faf78a8ac768106ec9283ea33c1"
+      }
+    ]
+  }
+}

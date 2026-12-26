@@ -570,7 +570,10 @@ Live-set selection (what the packet carries): `superseded`, `withdrawn`,
 `expired` and `unconfirmed`-and-superseded entries archive first; a `settled` or
 `confirmed` entry referenced by the current phase's H2, or re-referenced by the
 user within the last N operator turns (the same N as section 8), never
-archives; age is the last rung. G replicates **per entry** (14), so this floor
+archives, and neither does an entry bound to a message of the operator, unless
+a newer word of the operator replaced or withdrew it; age is the last rung. The
+full packet stays near 40,000 characters all the same: rows that do not fit whole
+are one line each (message number and first words), and beyond that counted. G replicates **per entry** (14), so this floor
 is never cut by a record cap. Archived entries stay retrievable with their
 quotes.
 
@@ -594,7 +597,9 @@ than a per-session minimum interval (default 10 minutes, growing with the
 number of recent updates), skips while the session is mid-turn, and is counted
 on the dashboard card. The referent-stub writer (6, row U) runs inside the
 extractor's existing per-message call, never as a second call, and shares its
-brakes. This gives the topic-intent layer the brakes its approved spec described
+brakes. The operator's own messages are outside the daily token budget and are
+not shed under quota pressure, so the agent's messages can never use up their
+place; the per-topic rate ceiling still bounds them. This gives the topic-intent layer the brakes its approved spec described
 but never carried.
 
 ### 6.5 Chunks independent of folds; bounded builds; H3 bounded
