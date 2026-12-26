@@ -82,7 +82,7 @@ export function treeProjects(sources: Array<{ ref: ConversationRef; title: strin
 }
 
 /** The slice of a projects-registry row this needs (an InitiativeTracker project satisfies it). */
-export interface RegistryProjectRow { title?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown }
+export interface RegistryProjectRow { title?: unknown; description?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown; createdAt?: unknown }
 
 /**
  * The registry's active projects by Telegram topic: topic id → their titles. One rule for the tree and the Work
