@@ -3,9 +3,12 @@
  * "Stuck-processing recovery"). Real in-memory ledger; both sides of every gate.
  */
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { OperatorStopTimes } from '../../src/messaging/wakeForMessage.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { decideIngress, commitInboundReply, dedupeKeyFor } from '../../src/messaging/ingressDedup.js';
 import { recoverStuckMessages, tooOldNotice } from '../../src/messaging/stuckMessageRecovery.js';
@@ -412,5 +415,95 @@ describe('forwarded owner reply marker', () => {
     recoverStuckMessages({ ledger: router, holdsLease: () => true, epoch: 3,
       maxProcessingMs: -1, reinject: () => sends.push('duplicate') });
     expect(sends).toEqual([]);
+  });
+});
+
+describe('saved stops during stuck message recovery', () => {
+  const topic = '4321';
+  const key = dedupeKeyFor('telegram', topic, 7);
+  let dir: string;
+  let file: string;
+  let ledger: MessageProcessingLedger;
+  let received: number;
+  const reinject = vi.fn();
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stuck-stop-'));
+    file = path.join(dir, 'state', 'operator-stop-times.json');
+    ledger = MessageProcessingLedger.open('fixture', dir);
+    decideIngress(ledger, key, { platform: 'telegram', topic, input: 'fixture', epoch: 1, maxProcessingMs: 300_000 });
+    received = Date.parse(ledger.get(key)!.receivedAt);
+    reinject.mockClear();
+  });
+
+  afterEach(() => {
+    ledger.close();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/stuck-message-recovery.test.ts' });
+  });
+
+  function sweep(logger?: (message: string) => void) {
+    const stops = new OperatorStopTimes(file);
+    const deps = {
+      ledger, holdsLease: () => true, epoch: 2, maxProcessingMs: -1, reinject, logger,
+      lastStop: (topicId: number) => stops.lastStop(topicId),
+    };
+    return recoverStuckMessages(deps);
+  }
+
+  it('settles an older message once after reopening the ledger and stop record', () => {
+    new OperatorStopTimes(file, () => received + 1).record(Number(topic));
+    ledger.close();
+    ledger = MessageProcessingLedger.open('fixture', dir);
+    const log = vi.fn();
+    expect(sweep(log).abandoned).toEqual([]);
+    expect(ledger.get(key)?.state).toBe('abandoned');
+    expect(ledger.hasReplyCommittedForTopicSince(topic, new Date(received).toISOString())).toBe(false);
+    expect(sweep(log)).toEqual({ recovered: 0, skipped: 0, alreadyHandled: 0, abandoned: [] });
+    expect(log.mock.calls).toEqual([[`stuck-recovery: closed older message ${key} in topic ${topic} because of a saved stop`]]);
+    expect(reinject).not.toHaveBeenCalled();
+  });
+
+  it('honours a stop at the exact receipt time before exhausting the retry budget', () => {
+    new OperatorStopTimes(file, () => received).record(Number(topic));
+    ledger.beginProcessing(key, 1);
+    ledger.beginProcessing(key, 1);
+    expect(sweep().abandoned).toEqual([]);
+    expect(ledger.get(key)?.state).toBe('abandoned');
+    expect(reinject).not.toHaveBeenCalled();
+  });
+
+  it('applies a global stop even when the topic stop is older than the message', () => {
+    new OperatorStopTimes(file, () => received - 1).record(Number(topic));
+    new OperatorStopTimes(file, () => received + 1).record(null);
+    expect(sweep().recovered).toBe(0);
+    expect(ledger.get(key)?.state).toBe('abandoned');
+  });
+
+  it('replays a message received immediately after the stop', () => {
+    new OperatorStopTimes(file, () => received - 1).record(Number(topic));
+    expect(sweep().recovered).toBe(1);
+    expect(reinject).toHaveBeenCalledOnce();
+  });
+
+  it('replays unanswered work when only another topic was stopped', () => {
+    new OperatorStopTimes(file, () => received + 1).record(4322);
+    expect(sweep().recovered).toBe(1);
+    expect(reinject).toHaveBeenCalledOnce();
+  });
+
+  it('holds an unreadable stop record without spending an attempt and retries once readable', () => {
+    fs.writeFileSync(file, '{');
+    expect(sweep()).toEqual({ recovered: 0, skipped: 1, alreadyHandled: 0, abandoned: [] });
+    expect(ledger.get(key)).toMatchObject({ state: 'processing', attempts: 1 });
+    expect(reinject).not.toHaveBeenCalled();
+    fs.writeFileSync(file, '{}');
+    expect(sweep().recovered).toBe(1);
+    expect(reinject).toHaveBeenCalledOnce();
+  });
+
+  it('wires the saved stop reader into the server recovery pass', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf8');
+    const pass = src.slice(src.indexOf('const res = recoverStuckMessages({'), src.indexOf('if (res.abandoned.length'));
+    expect(pass).toContain('lastStop: (topicId) => operatorStopTimes.lastStop(topicId)');
   });
 });

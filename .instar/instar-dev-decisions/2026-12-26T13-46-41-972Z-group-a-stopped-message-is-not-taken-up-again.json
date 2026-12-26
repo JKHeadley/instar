@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-26T13:46:41.972Z",
+  "slug": "group-a-stopped-message-is-not-taken-up-again",
+  "headCommit": "6c3d47eb53aeff55eed05e32242f70407993ca86",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/stuckMessageRecovery.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "80d5aae0e2e16dfa7f4372bb56ab4c0b65366fbcd41b0c0376d5d731036b44b6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two source files: one question in an existing pass, answered from an existing record. No route, setting, stored form or notice is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T13-46-21-622Z-group-a-stopped-message-is-not-taken-up-again-d61bb6ce.json",
+      "hash": "8a6fe43e05c63306ed30488d25d26fbb319f4498",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-stopped-message-is-not-taken-up-again.md",
+      "hash": "4a819b094b436563af00b1152ec0d273ef7d425e",
+      "stagedHash": "4a819b094b436563af00b1152ec0d273ef7d425e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 460
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 159
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 170
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 282
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 154
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 147
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 121
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1041
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6a5ff15e590c255efa3e9de51d3d87c7507eda19",
+        "stagedBlob": "ab7c210008c7e8605b6557c234f92eb4562075a3"
+      },
+      {
+        "path": "src/messaging/stuckMessageRecovery.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "89a76260ecd85a20ae35fe304cfa65ed68979241",
+        "stagedBlob": "68fa432721579ec2dde7c22d7912d8ab2fe6425e"
+      }
+    ]
+  }
+}

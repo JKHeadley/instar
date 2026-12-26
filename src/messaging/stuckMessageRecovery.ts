@@ -30,6 +30,8 @@ export interface StuckRecoveryDeps {
   epoch: number;
   /** A 'processing' entry older than this is a timed-out turn, eligible for re-run. */
   maxProcessingMs: number;
+  /** Latest saved topic or global stop in milliseconds. Throws if unreadable. */
+  lastStop?: (topicId: number) => number;
   /** Give up re-running an entry after this many attempts (avoid storms). Default 3. */
   maxReplayAttempts?: number;
   /**
@@ -116,6 +118,23 @@ export function recoverStuckMessages(deps: StuckRecoveryDeps): StuckRecoveryResu
     if (!entry.inputSnapshot || !entry.topic) {
       skipped++;
       continue;
+    }
+    if (deps.lastStop && entry.platform === 'telegram') {
+      let stop: number;
+      try {
+        stop = deps.lastStop(Number(entry.topic));
+      } catch {
+        deps.logger?.('stuck-recovery: cannot read saved stops, holding the message for the next pass');
+        skipped++;
+        continue;
+      }
+      // A retry changes processingStartedAt. Only the original receipt matters.
+      if (stop >= Date.parse(entry.receivedAt)) {
+        deps.ledger.markAbandoned(entry.dedupeKey, deps.epoch);
+        deps.logger?.(`stuck-recovery: closed older message ${entry.dedupeKey} in topic ${entry.topic} because of a saved stop`);
+        skipped++; // Deliberately stopped, so no loss notice or reply marker.
+        continue;
+      }
     }
     // Reply-evidence guard: if the agent already answered this topic since the
     // stuck entry arrived, the entry is a duplicate/superseded inbound that was
