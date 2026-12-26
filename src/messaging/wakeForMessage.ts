@@ -153,6 +153,15 @@ export interface MessageWakerDeps {
   now?: () => number;
 }
 
+/** For the sender, in this machine's own time. The notice it stands in adds the last period. */
+function stoppedByOwner(stop: number, now: number): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const at = new Date(stop), date = day(at);
+  return `The owner stopped this conversation at ${date === day(new Date(now)) ? '' : `${date} `}${two(at.getHours())}:${two(at.getMinutes())}. `
+    + 'Do not open another session for it; send again after they have written there';
+}
+
 export class MessageWaker {
   private state: WakeState | null = null;
   private starting = 0;
@@ -207,19 +216,21 @@ export class MessageWaker {
     if (topicId === undefined || !Number.isSafeInteger(topicId)) return null;
     const last = sessions.filter((s) => s.telegramTopicId === topicId && !s.jobSlug)
       .reduce<WakeSession | undefined>((a, b) => (!a || Date.parse(b.startedAt) > Date.parse(a.startedAt) ? b : a), undefined);
-    if (!last || !endedNotOnPurpose(last, this.d.machineStartMs())) return null;
-
-    const state = this.load();
-    if (state.wakes.some((w) => w.firstMessageId === m.id)) return null;
+    if (!last || last.status === 'running') return null;
     // A stop counts from the start of the last session: a stopped session is usually closed as
     // idle much later. A later message of the operator in this conversation lifts it.
     const stop = this.d.lastStop(topicId);
     const wrote = this.d.operatorWroteAt(topicId);
     const startedAt = Date.parse(last.startedAt);
     const since = wrote > stop + STOP_MESSAGE_MARGIN_MS ? Math.max(startedAt, wrote) : startedAt;
-    if (!Number.isFinite(since) || stop > since) return null;
-
+    if (!Number.isFinite(since)) return null;
     const now = this.now();
+    // Read before how the session ended: a stop ends it on purpose, and the sender is to hear why.
+    if (stop > since) return stoppedByOwner(stop, now);
+    if (!endedNotOnPurpose(last, this.d.machineStartMs())) return null;
+
+    const state = this.load();
+    if (state.wakes.some((w) => w.firstMessageId === m.id)) return null;
     const lastHour = state.wakes.filter((w) => now - w.at < HOUR_MS);
     if (lastHour.some((w) => w.topicId === topicId)) return 'a start was already tried for a waiting message within the last hour';
     if (lastHour.length >= WAKES_PER_HOUR) return `it was not started, because ${WAKES_PER_HOUR} conversations were already started for waiting messages within the last hour`;
