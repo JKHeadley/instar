@@ -135,6 +135,30 @@ describe('mandates.js controller — the PIN discipline', () => {
     return { controller, els, calls };
   }
 
+  it('cancels a dismissed decline and sends only the PIN for a confirmed blank reason', async () => {
+    const { controller, els, calls } = controllerWith({ '/authorization-requests/r1/deny': { status: 400, body: { error: 'reason required' } } });
+    const button = { getAttribute: () => 'r1', onclick: null as null | (() => Promise<void>) };
+    const pin = { value: '123456' };
+    Object.assign(els, { approvals: {
+      querySelectorAll: (sel: string) => sel === '[data-deny]' ? [button] : [],
+      querySelector: () => pin,
+    } });
+    const prompt = vi.fn().mockReturnValueOnce(null).mockReturnValueOnce('  ');
+    vi.stubGlobal('window', { prompt });
+    try {
+      await controller.refresh();
+      const posts = () => calls.filter(call => call.url.endsWith('/deny'));
+      await button.onclick!();
+      expect(posts()).toHaveLength(0);
+      await button.onclick!();
+      expect(posts()).toHaveLength(1);
+      expect(JSON.parse(posts()[0].opts.body)).toEqual({ pin: '123456' });
+      expect(els.notice.textContent).toContain('Not declined');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('refuses to issue WITHOUT a PIN — no request is sent', async () => {
     const { controller, els, calls } = controllerWith({});
     controller.start();

@@ -195,6 +195,21 @@ describe('writes: refusals', () => {
     const line = opts.line ?? `approve-request authreq-1 ${HASH}`;
     return send(c.app, poster, 'POST', opts.route ?? '/mobile/permissions/requests/authreq-1/approve', { proposalHash: HASH, ...opts.body, challenge: ch, presenceSig: sig(signer, ch, line) });
   }
+  it('binds omitted and empty reasons alike but distinguishes whitespace', async () => {
+    const c = setup();
+    const p = c.pair();
+    const target = 'authreq-1';
+    const route = '/mobile/permissions/requests/authreq-1/decline';
+    const issue = { action: 'decline-request', target };
+    const line = actionLine({ kind: 'decline-request', target, reason: '' });
+    expect((await attempt(c, p, p, { issue, route, line, body: { reason: '' } })).status).toBe(200);
+    expect((await attempt(c, p, p, { issue: { ...issue, reason: '' }, route, line })).status).toBe(200);
+    expect((await attempt(c, p, p, { issue: { ...issue, reason: ' ' }, route, line })).status).toBe(401);
+    expect(c.calls).toEqual([['deny', target, '', p.id], ['deny', target, '', p.id]]);
+    // Issuing a challenge writes its own row, so only the answers are compared.
+    expect(auditRows(c.dir).map(row => row.event).filter(event => event !== 'challenge')).toEqual(['declined', 'declined', 'refused']);
+  });
+
   it('replayed: the same challenge and signature work once', async () => {
     const c = setup();
     const p = c.pair();

@@ -72,6 +72,23 @@ describe('Operator Authorization Request E2E — feature is alive + requester≠
     expect(Array.isArray(res.body.requests)).toBe(true);
   });
 
+  it('requires the PIN to decline without a reason and leaves no grant', async () => {
+    const before = await request(app).get('/mandate').set(auth());
+    const proposed = await request(app).post('/authorization-requests').set(auth()).send({
+      createdByAgent: 'echo',
+      proposal: { floorAction: 'external-send', grantedToSlackUserId: MIA, durationMs: 3_600_000 },
+    });
+    expect(proposed.status).toBe(201);
+    const id = proposed.body.id;
+    const deny = () => request(app).post(`/authorization-requests/${id}/deny`).set(auth());
+    expect((await deny().send({})).status).toBe(403);
+    const result = await deny().send({ pin: PIN });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ denied: true, request: { id, status: 'denied', resolvedBy: 'operator' } });
+    expect(result.body.request).not.toHaveProperty('denyReason');
+    expect((await request(app).get('/mandate').set(auth())).body.mandates).toEqual(before.body.mandates);
+  });
+
   it('full lifecycle: propose (Bearer) → approve-without-PIN denied → PIN-approve → real signed grant', async () => {
     // 1. Propose (Bearer; confers no authority).
     const proposed = await request(app).post('/authorization-requests').set(auth()).send({

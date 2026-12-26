@@ -25,7 +25,7 @@ import {
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
-  effortMembers, trackedProjects, projectsForGroups, groupSections, rebuildQuickPage,
+  effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
 } from './chats-model.js';
 
 /**
@@ -56,6 +56,8 @@ const OWN_KEY = 'instar_chat_own:';
 const OFF_TEXT = 'Conversations in the dashboard are switched off on this agent.';
 // The hierarchy is read again at most this often (the list itself refreshes every 30 s).
 const HIERARCHY_TTL_MS = 60000;
+const PROJECTS_OPEN_KEY = 'instar_chat_projects_open';
+const GROUPS_OPEN_KEY = 'instar_chat_groups_open';
 
 const bearer = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } };
 const now = () => Date.now();
@@ -123,8 +125,21 @@ class ChatsPage {
     this.hierarchyAt = 0;
     this.hierarchyLoading = false;
     this.groupProjects = new Map(); // effort key → the tracked project it is (Chief of Staff projects); empty → plain groups
+    this.groupMemberCounts = new Map(); // complete hierarchy membership, including rows beyond the loaded page
     this.listView = (() => { try { return listViewFrom(localStorage.getItem(LIST_VIEW_KEY)); } catch { return 'grouped'; } })();
     this.openGroups = new Set();
+    this.projectsOpen = (() => {
+      try {
+        const raw = localStorage.getItem(PROJECTS_OPEN_KEY);
+        return raw == null || raw === 'true' ? true : raw === 'false' ? false : true;
+      } catch { return true; }
+    })();
+    this.groupsOpen = (() => {
+      try {
+        const raw = localStorage.getItem(GROUPS_OPEN_KEY);
+        return raw == null || raw === 'true' ? true : raw === 'false' ? false : true;
+      } catch { return true; }
+    })();
   }
 
   // ── lifecycle ──
@@ -602,12 +617,16 @@ class ChatsPage {
       if (!this.live) return;
       this.hierarchyAt = now();
       if (r.ok) {
-        this.hierarchy = hierarchyIndex(r.pages);
-        // Which groups are tracked projects: a failed projects read leaves every group plain.
-        const projects = this.hierarchy ? trackedProjects(await projectsForStrip()) : null;
+        // Build the complete snapshot first, then publish hierarchy, membership counts, and projects together.
+        // A repaint during the project read must never combine a new tree with old counts.
+        const nextHierarchy = hierarchyIndex(r.pages);
+        const members = nextHierarchy ? effortMembers(r.pages) : null;
+        const projects = nextHierarchy ? trackedProjects(await projectsForStrip()) : null;
         if (!this.live) return;
-        this.groupProjects = projectsForGroups(this.hierarchy ? effortMembers(r.pages) : null, projects);
-      } else if ([403, 404, 503].includes(r.status)) { this.hierarchy = null; this.groupProjects = new Map(); }
+        this.hierarchy = nextHierarchy;
+        this.groupMemberCounts = members ? new Map([...members].map(([key, rows]) => [key, rows.length])) : new Map();
+        this.groupProjects = projectsForGroups(members, projects);
+      } else if ([403, 404, 503].includes(r.status)) { this.hierarchy = null; this.groupProjects = new Map(); this.groupMemberCounts = new Map(); }
       this.paintList();
     } finally { this.hierarchyLoading = false; }
   }
@@ -634,10 +653,18 @@ class ChatsPage {
     if (this.openGroups.has(key)) this.openGroups.delete(key); else this.openGroups.add(key);
     this.paintList();
   }
+  toggleSection(section) {
+    const key = section === 'projects' ? PROJECTS_OPEN_KEY : GROUPS_OPEN_KEY;
+    const next = !(section === 'projects' ? this.projectsOpen : this.groupsOpen);
+    if (section === 'projects') this.projectsOpen = next; else this.groupsOpen = next;
+    try { localStorage.setItem(key, String(next)); } catch { /* blocked: the choice lasts for this page */ }
+    this.paintList();
+  }
   paintList() {
     if (!this.listEl) return;
     const active = document.activeElement;
     const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
+    const focusedSection = this.listEl.contains(active) && active.matches?.('.chat-section-toggle') ? active.dataset.section : null;
     const open = this.view ? refString(this.view.ref) : '';
     if (this.view && this.view.titleEl) {
       const row = this.rows.find((r) => r.key === open);
@@ -660,10 +687,10 @@ class ChatsPage {
     else {
       const pinsOn = Array.isArray(this.listPins);
       const { pinned, rest } = splitPinned(this.rows, pinsOn ? this.listPins : []);
-      const rowEl = (r, isPinned) => {
-        const link = el('a', { class: `row chat-row${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
+      const rowEl = (r, isPinned, project = null) => {
+        const link = el('a', { class: `row chat-row${project ? ' chat-project-chat chat-depth-1' : ''}${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
-            el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel })),
+            el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), project ? null : el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel }), project && project.status ? el('span', { class: `chat-project-status tone-${project.status.tone}`, text: project.status.label }) : null),
             el('span', { class: 'chat-row-preview', text: r.preview || ' ' })),
           el('span', { class: 'chat-row-side' },
             r.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(r.lastActivity) }) : null,
@@ -686,22 +713,17 @@ class ChatsPage {
         // Two sections, as on the iPhone: "Projects" (groups linked to a tracked project) and "Groups" (plain groups).
         // A group with no conversations is never shown; an empty section has no header.
         const sections = groupSections(groups, this.groupProjects);
+        const singleton = (g) => this.groupMemberCounts.has(g.key) && this.groupMemberCounts.get(g.key) === 1;
         const groupEl = (g) => {
-          // The group holding the open conversation stays open, so the row on screen is never hidden.
           const expanded = this.openGroups.has(g.key) || g.rows.some((r) => r.key === open);
-          // A tracked project (Chief of Staff) gets the project mark and its status chip; a plain group keeps the folder and count.
           const project = g.project;
           const label = [project ? `Project ${g.displayTitle}` : `Group ${g.displayTitle}`, project && project.status ? project.status.label : null, groupCountWords(g.count), g.unread > 0 ? `${g.unread} unread` : null].filter(Boolean).join(', ');
           const head = el('button', { class: `chat-effort-row${project ? ' chat-project-row' : ''}${expanded ? ' expanded' : ''}`, type: 'button', 'aria-expanded': expanded ? 'true' : 'false', 'aria-label': label },
             el('span', { class: `chat-group-icon${project ? ' chat-group-icon-project' : ''}`, icon: project ? 'flag' : 'folder' }),
             el('span', { class: 'chat-row-main' },
-              el('span', { class: 'chat-row-top' },
-                el('span', { class: 'chat-row-title', text: g.displayTitle }),
-                project && project.status ? el('span', { class: `chat-project-status tone-${project.status.tone}`, text: project.status.label }) : null),
+              el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: g.displayTitle }), project && project.status ? el('span', { class: `chat-project-status tone-${project.status.tone}`, text: project.status.label }) : null),
               el('span', { class: 'chat-row-preview', text: groupCountWords(g.count) })),
-            el('span', { class: 'chat-row-side' },
-              g.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(g.lastActivity) }) : null,
-              g.unread > 0 ? el('span', { class: 'chat-unread', text: String(g.unread), 'aria-label': `${g.unread} unread` }) : null),
+            el('span', { class: 'chat-row-side' }, g.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(g.lastActivity) }) : null, g.unread > 0 ? el('span', { class: 'chat-unread', text: String(g.unread), 'aria-label': `${g.unread} unread` }) : null),
             el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' }));
           head.addEventListener('click', () => this.toggleGroup(g.key));
           kids.push(head);
@@ -710,10 +732,40 @@ class ChatsPage {
             for (const r of g.rows) kids.push(rowEl(r, false));
           }
         };
-        if (sections.projects.length) kids.push(el('div', { class: 'chat-group-label chat-projects-label', text: 'Projects' }));
-        for (const g of sections.projects) groupEl(g);
-        if (sections.groups.length) kids.push(el('div', { class: 'chat-group-label chat-groups-label', text: 'Groups' }));
-        for (const g of sections.groups) groupEl(g);
+        const sectionWarning = (groups) => {
+          const warnings = groups.flatMap((g) => g.project?.status?.tone === 'bad' || g.project?.status?.tone === 'attn' ? [g.project.status] : []);
+          return warnings.sort((a, b) => (a.tone === 'bad' ? -1 : 1) - (b.tone === 'bad' ? -1 : 1))[0] || null;
+        };
+        const sectionHead = (section, title, unread, expanded, warning) => {
+          const label = [title, !expanded && warning ? warning.label : null, unread > 0 ? `${unread} unread` : null].filter(Boolean).join(', ');
+          const head = el('button', { class: `chat-effort-row chat-section-toggle${expanded ? ' expanded' : ''}`, type: 'button', 'data-section': section, 'aria-expanded': expanded ? 'true' : 'false', 'aria-label': label },
+            el('span', { class: 'chat-row-main' }, el('span', { class: 'chat-row-title', text: title })),
+            !expanded && warning ? el('span', { class: `chat-project-status tone-${warning.tone}`, text: warning.label }) : null,
+            !expanded && unread > 0 ? el('span', { class: 'chat-unread', text: String(unread), 'aria-label': `${unread} unread` }) : null,
+            el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' }));
+          head.addEventListener('click', () => this.toggleSection(section));
+          return head;
+        };
+        if (sections.projects.length) {
+          const projectUnread = sections.projects.reduce((n, g) => n + g.unread, 0);
+          const projectsExpanded = this.projectsOpen;
+          kids.push(sectionHead('projects', 'Projects', projectUnread, projectsExpanded, sectionWarning(sections.projects)));
+          const visible = projectsExpanded ? sections.projects : sections.projects.filter(g => g.rows.some(r => r.key === open));
+          for (const g of visible) {
+            if (singleton(g)) kids.push(rowEl(g.rows[0], false, g.project));
+            else groupEl(g);
+          }
+        }
+        if (sections.groups.length) {
+          const groupUnread = sections.groups.reduce((n, g) => n + g.unread, 0);
+          const groupsExpanded = this.groupsOpen;
+          kids.push(sectionHead('groups', 'Groups', groupUnread, groupsExpanded, sectionWarning(sections.groups)));
+          const visible = groupsExpanded ? sections.groups : sections.groups.filter(g => g.rows.some(r => r.key === open));
+          for (const g of visible) {
+            if (singleton(g)) for (const r of g.rows) { const row = rowEl(r, false); row.classList.add('chat-singleton-chat'); kids.push(row); }
+            else groupEl(g);
+          }
+        }
         if (ungrouped.length) {
           kids.push(el('div', { class: 'chat-group-label chat-ungrouped-label' },
             el('span', { text: 'Not in a group yet' }),
@@ -728,6 +780,10 @@ class ChatsPage {
     this.failedEl.hidden = failed.length === 0;
     const machines = failed.map((f) => f.machineId).join(', ');
     this.failedEl.textContent = !machines ? '' : this.listError?.partial ? `Could not refresh conversations on ${machines}.` : `Not shown: conversations on ${machines} (that machine did not answer).`;
+    if (focusedSection) {
+      const section = this.listEl.querySelector(`.chat-section-toggle[data-section=\"${focusedSection}\"]`);
+      if (section) { section.focus({ preventScroll: true }); return; }
+    }
     if (focusedHref) {
       const target = [...this.listEl.querySelectorAll('.chat-row')].find(row => row.getAttribute('href') === focusedHref && row.getAttribute('aria-disabled') !== 'true');
       (target || this.listEl).focus({ preventScroll: true });
@@ -866,9 +922,10 @@ class ChatsPage {
     v.replyPreviews = new Map();
     v.pinBar = this.pinBar(v);
     v.appStrip = el('div', { class: 'chat-appstrip', hidden: true });
+    v.projectOpen = el('a', { class: 'btn-quiet btn-inline chat-open-project-in-chat', href: '#', text: 'Open project', hidden: true, 'aria-label': 'Open project' });
     v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
-      el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] })), menu),
+      el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), menu),
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintList();
@@ -903,6 +960,9 @@ class ChatsPage {
   loadAppStrip(v) {
     projectsForStrip().then((data) => {
       if (!v.live || this.view !== v) return;
+      const projects = trackedProjects(data);
+      const tracked = projects && projects.get(refString(v.ref));
+      if (tracked) { v.projectOpen.href = projectHref(tracked.key); v.projectOpen.hidden = false; }
       const s = appStripFor(data, refString(v.ref));
       if (!s) { v.appStrip.hidden = true; return; }
       // A stopped or unapproved app has nothing to open: the strip says so with no Open button.

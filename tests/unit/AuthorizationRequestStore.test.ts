@@ -145,12 +145,30 @@ describe('approve — atomic, idempotent, tamper-guarded', () => {
 });
 
 describe('deny + withdraw + cooldown', () => {
-  it('deny requires a reason', () => {
+  it('keeps a denial without a reason across reopen, repeat and the full cooldown', () => {
+    const input = { createdByAgent: 'echo', createdOnMachine: 'm1', proposal: goodProposal() };
+    const c = freshStore().create(input);
+    if (!c.ok) throw new Error('create failed');
+    const id = c.request.id;
+    expect(freshStore().deny(id).ok).toBe(true);
+    const original = freshStore().get(id);
+    expect(original).toMatchObject({ id, status: 'denied', resolvedAt: new Date(clock).toISOString(), resolvedBy: 'operator' });
+    expect(original).not.toHaveProperty('denyReason');
+    clock += 3_599_999;
+    expect(freshStore().deny(id, 'later')).toEqual({ ok: true, request: original });
+    expect(freshStore().create(input)).toMatchObject({ ok: false, status: 429 });
+    clock++;
+    expect(freshStore().create(input).ok).toBe(true);
+    expect(freshStore().get(id)).toEqual(original);
+  });
+  it('preserves a supplied reason when a repeat is blank', () => {
     const s = freshStore();
     const c = s.create({ createdByAgent: 'echo', createdOnMachine: 'm1', proposal: goodProposal() });
     if (!c.ok) throw new Error('create failed');
-    expect(s.deny(c.request.id, '   ').ok).toBe(false);
-    expect(s.deny(c.request.id, 'not now').ok).toBe(true);
+    const first = s.deny(c.request.id, '  not now  ');
+    expect(first).toMatchObject({ ok: true, request: { denyReason: 'not now' } });
+    clock++;
+    expect(s.deny(c.request.id, '   ')).toEqual(first);
   });
   it('blocks re-proposing the same (user, action) within the cooldown after a deny', () => {
     const s = freshStore();

@@ -48,7 +48,7 @@ Proposable actions are `prod-deploy`, `money-movement`, `credential-access`,
 - `GET /authorization-requests` lists requests; `status` filters to `pending`, `approved`, `denied`, `expired` or `withdrawn`. Each row carries the server-written `headline` and `reason`, the only text an operator screen should show.
 - `GET /authorization-requests/:id` returns one request in the same shape. `404` for an unknown id.
 - `POST /authorization-requests/:id/approve` is the one step that grants anything. It is PIN-gated, re-checks the action and the grantee at approval time, and issues a signed grant mandate that expires with the grant. `201` on approval, `200` if it was already approved.
-- `POST /authorization-requests/:id/deny` declines a request. PIN-gated; body `denyReason` is required.
+- `POST /authorization-requests/:id/deny` declines a request. PIN-gated; the `denyReason` field is optional.
 - `POST /authorization-requests/:id/withdraw` lets the proposing agent withdraw its own pending request. Body: `createdByAgent`.
 
 The owner's phone can approve or decline the same requests with a Face ID proof instead of
