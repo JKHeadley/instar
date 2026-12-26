@@ -45,7 +45,15 @@ describe('initiative discoverability', () => {
   it('a project list is taken from all three places that hold projects, in the short row and in the full one', () => {
     const rows = generateClaudeMd('test-project', 'test-agent', 4040, true).split('\n').filter((l) => l.startsWith('| What are we working on?'));
     expect(rows).toHaveLength(2);
-    for (const row of rows) for (const place of ['/projects`', '/work/projects`', '/initiatives`']) expect(row).toContain(place);
+    for (const row of rows) for (const place of ['projects', 'work/projects', 'initiatives']) expect(row).toMatch(new RegExp('`(GET )?/' + place + '`'));
     expect(rows.find((r) => r.includes('t.me/c/'))).toContain('a quiet topic is never called paused');
+  });
+
+  it('a project list goes by the last message of a project, never by the date of its record', () => {
+    const full = generateClaudeMd('test-project', 'test-agent', 4040, true).split('\n').find((l) => l.startsWith('| What are we working on?') && l.includes('t.me/c/'))!;
+    expect(full).toContain('The date a record was last changed is never shown');
+    expect(full).toContain('`lastActivity` in `/mobile/conversations?limit=200&scope=pool`');
+    expect(full).toContain('"No message for a week or more" with that date, which does not mean that its work stands still');
+    expect(full).toContain('a machine that did not answer is named in one line');
   });
 });

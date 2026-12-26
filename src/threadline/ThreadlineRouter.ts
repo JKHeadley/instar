@@ -21,7 +21,7 @@ import type { SpawnQueueReceipt, SpawnRequestManager, SpawnResult } from '../mes
 import type { MessageStore } from '../messaging/MessageStore.js';
 import type { IMessageDelivery } from '../messaging/types.js';
 import type { MessageEnvelope, AgentMessage } from '../messaging/types.js';
-import type { ThreadResumeMap, ThreadResumeEntry, ThreadState } from './ThreadResumeMap.js';
+import type { ThreadResumeMap, ThreadResumeEntry, ThreadStartingPoint, ThreadState } from './ThreadResumeMap.js';
 import type { AutonomyGate } from './AutonomyGate.js';
 import type { AgentTrustLevel } from './AgentTrustManager.js';
 import { buildRelayGroundingPreamble, tagExternalMessage, RELAY_HISTORY_LIMITS } from './RelayGroundingPreamble.js';
@@ -804,6 +804,12 @@ export class ThreadlineRouter {
     // identity must match the thread's known participant, else we isolate the
     // sender to a fresh first-contact thread and the victim's conversation is
     // left untouched.
+    //
+    // What the record says now, before anything waits: a session started for this message
+    // must not write itself over a thread that went to somebody else in the meantime.
+    const presentedId = message.threadId;
+    const startingPoint = () => (localSigner && message.threadId ? this.threadResumeMap.startingPoint?.(message.threadId) ?? null : null);
+    let began = startingPoint();
     {
       const presented = this.threadResumeMap.get(message.threadId);
       // A thread started by a signed local message is stored under its sender's NAME, so the
@@ -869,6 +875,7 @@ export class ThreadlineRouter {
     }
 
     const threadId = message.threadId;
+    if (threadId !== presentedId) began = startingPoint();
     // Record affinity (no-op for non-verified trust kinds).
     this.recordAffinity(relayContext, threadId);
 
@@ -1067,7 +1074,7 @@ export class ThreadlineRouter {
           const warm = await this.spawnWarmThread(threadId, envelope, relayContext, notice);
           if (warm) return warm;
         }
-        return await this.spawnNewThread(threadId, envelope, relayContext, notice, null, localSigner);
+        return await this.spawnNewThread(threadId, envelope, relayContext, notice, null, localSigner, began);
       }
     } catch (err) {
       console.error(`[ThreadlineRouter] Error handling inbound message for thread ${threadId}:`, err);
@@ -1344,6 +1351,7 @@ export class ThreadlineRouter {
     notice: string | null = null,
     place: { placeKey: string; fp: string } | null = null,
     localSigner: string | null = null,
+    began: ThreadStartingPoint | null = null,
   ): Promise<CompleteThreadlineHandleResult> {
     const { message } = envelope;
 
@@ -1436,7 +1444,9 @@ export class ThreadlineRouter {
       ...(place ? { peerFingerprint: place.fp, audienceKey: peerPlaceAudienceKey(place.placeKey) } : {}),
     };
 
-    this.threadResumeMap.save(threadId, newEntry, localSigner);
+    if (this.threadResumeMap.save(threadId, newEntry, localSigner, began) === false) {
+      console.warn(`[ThreadlineRouter] Thread ${threadId.slice(0, 8)} went to another agent while a session for it was starting; the newer record stands`);
+    }
 
     // Integrated-Being: emit thread-opened ledger event (signal-only).
     this.emitLedger({

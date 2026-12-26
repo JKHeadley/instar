@@ -90,6 +90,72 @@ describe('ThreadResumeMap — the signer that started a thread', () => {
     }
   });
 
+  it('a start that ends after the thread went to somebody else leaves peer, session and signer alone', () => {
+    const map = open();
+    const started = { ...row(), sessionName: 'late', uuid: 'late' };
+    const cases: Array<[string, () => void, ThreadResumeEntry]> = [
+      ['was kept', () => map.save('was kept', row(), signer), { ...row(), remoteAgent: 'bruno', sessionName: 'of-bruno', uuid: 'b' }],
+      ['had no signer', () => map.save('had no signer', row()), { ...row(), remoteAgent: 'bruno', sessionName: 'of-bruno', uuid: 'b' }],
+      ['had no record', () => {}, { ...row(), remoteAgent: 'bruno', sessionName: 'of-bruno', uuid: 'b' }],
+      ['same other peer, new session', () => map.save('same other peer, new session', { ...row(), remoteAgent: 'bruno' }), { ...row(), remoteAgent: 'bruno', sessionName: 'of-bruno', uuid: 'b' }],
+    ];
+    for (const [id, before, newer] of cases) {
+      before();
+      const began = map.startingPoint(id);
+      map.save(id, newer);
+      expect(map.save(id, started, signer, began), id).toBe(false);
+      expect(map.get(id), id).toMatchObject({ remoteAgent: 'bruno', sessionName: 'of-bruno', uuid: 'b' });
+      expect(kept(id), id).toBeNull();
+    }
+  });
+
+  it('another signer with the same name keeps its thread and its session', () => {
+    for (const [id, before] of [['no record', false], ['no signer', true]] as const) {
+      const map = open();
+      if (before) map.save(id, row());
+      const began = map.startingPoint(id);
+      map.save(id, { ...row(), sessionName: 'of-the-other-alice', uuid: 'b' }, other, map.startingPoint(id));
+      expect(map.save(id, { ...row(), sessionName: 'late', uuid: 'late' }, signer, began), id).toBe(false);
+      expect(open().get(id), id).toMatchObject({ sessionName: 'of-the-other-alice', uuid: 'b' });
+      expect(kept(id), id).toBe(other);
+    }
+  });
+
+  it('a start is saved as before when nobody else took the thread', () => {
+    const map = open();
+    const started = { ...row(), sessionName: 'late', uuid: 'late' };
+    const cases: Array<[string, () => void, () => void]> = [
+      ['new', () => {}, () => {}],
+      ['kept', () => map.save('kept', row(), signer), () => {}],
+      ['only counted', () => map.save('only counted', row(), signer), () => map.save('only counted', { ...row(), messageCount: 5 })],
+      ['key learned', () => map.save('key learned', row(), signer), () => map.save('key learned', { ...row(), remoteAgent: signer, uuid: 'x' })],
+      ['an older peer, untouched', () => map.save('an older peer, untouched', { ...row(), remoteAgent: 'bruno' }), () => {}],
+    ];
+    for (const [id, before, meanwhile] of cases) {
+      before();
+      const began = map.startingPoint(id);
+      meanwhile();
+      expect(map.save(id, started, signer, began), id).toBe(true);
+      expect(map.get(id), id).toMatchObject({ remoteAgent: 'alice', sessionName: 'late', uuid: 'late' });
+      expect(kept(id), id).toBe(signer);
+    }
+  });
+
+  it('an expired record of another agent does not hold up a start', () => {
+    const map = open();
+    map.save('t', { ...row(), remoteAgent: 'bruno' });
+    // Aged on disk: a write through the store would have cleared it away.
+    const file = path.join(dir, 'threadline', 'conversations.json');
+    const all = JSON.parse(fs.readFileSync(file, 'utf8'));
+    all.conversations.t.lastActivityAt = '2020-01-01T00:00:00.000Z';
+    fs.writeFileSync(file, JSON.stringify(all));
+    const later = open();
+    expect(new ConversationStore(dir).get('t')).toBeNull();
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).conversations.t.remoteAgent).toBe('bruno');
+    expect(later.save('t', row(), signer, later.startingPoint('t'))).toBe(true);
+    expect(later.get('t')?.remoteAgent).toBe('alice');
+  });
+
   it('a row without it reads as before, and a version that does not know a field keeps it', () => {
     const map = open();
     map.save('plain', row());

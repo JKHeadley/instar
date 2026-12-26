@@ -57,6 +57,7 @@ describe('two signed messages on one thread — the real local route', () => {
   let bruno: LocalSender;
   let threads: ThreadResumeMap;
   let severalPeople = false;
+  let whileStarting: (() => void) | null = null;
   const starts: Array<{ context: string; reason: string }> = [];
   const signatures = (how: 'enforced' | 'watched') => { config.threadline!.localRouteSignature = how === 'enforced' ? { dryRun: false } : undefined; };
 
@@ -87,6 +88,7 @@ describe('two signed messages on one thread — the real local route', () => {
     const spawnManager = {
       evaluate: vi.fn(async (r: { context: string; reason: string }) => {
         starts.push(r);
+        whileStarting?.();
         return { approved: true, sessionId: 'started', tmuxSession: 'made-up-session', reason: 'ok' };
       }),
       handleDenial: vi.fn(),
@@ -135,6 +137,7 @@ describe('two signed messages on one thread — the real local route', () => {
     starts.length = 0;
     severalPeople = false;
     sessionsRun = true;
+    whileStarting = null;
     signatures('enforced');
   });
 
@@ -219,6 +222,48 @@ describe('two signed messages on one thread — the real local route', () => {
     const again = await arrives(alice, thread);
     expect(again.named).toBe(thread);
     expect(again.context).toContain(first.body);
+  });
+
+  it('a handover while its signer is starting it afresh stands: the new peer and its session stay', async () => {
+    const thread = crypto.randomUUID();
+    await arrives(alice, thread);
+    const before = threads.get(thread)!;
+    sessionsRun = false;
+    whileStarting = () => threads.save(thread, { ...before, remoteAgent: bruno.fingerprint, sessionName: 'session-of-bruno', messageCount: 7 });
+    await arrives(alice, thread);
+    whileStarting = null;
+    sessionsRun = true;
+    // The next message is handled after the start has been saved.
+    expect((await arrives(alice, thread)).named).not.toBe(thread);
+    expect(threads.get(thread)).toMatchObject({ remoteAgent: bruno.fingerprint, sessionName: 'session-of-bruno' });
+    expect((await arrives(bruno, thread)).named).toBe(thread);
+  });
+
+  it('a thread that never had a signer and is given to another agent during its first start stays with that agent', async () => {
+    const thread = crypto.randomUUID();
+    const now = new Date().toISOString();
+    whileStarting = () => threads.save(thread, {
+      uuid: '', sessionName: 'session-of-bruno', createdAt: now, savedAt: now, lastAccessedAt: now,
+      remoteAgent: bruno.fingerprint, subject: 's', state: 'active', pinned: false, messageCount: 7,
+    });
+    await arrives(alice, thread);
+    whileStarting = null;
+    expect((await arrives(alice, thread)).named).not.toBe(thread);
+    expect(threads.get(thread)).toMatchObject({ remoteAgent: bruno.fingerprint, sessionName: 'session-of-bruno' });
+    expect((await arrives(bruno, thread)).named).toBe(thread);
+  });
+
+  it('learning the signer\'s own key during its start is no handover', async () => {
+    const thread = crypto.randomUUID();
+    await arrives(alice, thread);
+    const before = threads.get(thread)!;
+    sessionsRun = false;
+    whileStarting = () => threads.save(thread, { ...before, remoteAgent: alice.fingerprint, sessionName: 'older-session' });
+    await arrives(alice, thread);
+    whileStarting = null;
+    sessionsRun = true;
+    expect((await arrives(alice, thread)).named).toBe(thread);
+    expect(threads.get(thread)?.sessionName).toBe('made-up-session');
   });
 
   it('an agent with several people kept the thread before, and still does', async () => {

@@ -64,6 +64,13 @@ export interface ThreadOwnerClaim {
   claimed: boolean;
 }
 
+/** What a thread's record said when a start on it began. */
+export interface ThreadStartingPoint {
+  signer: string | null;
+  peer: string;
+  session: string;
+}
+
 export interface ThreadResumeSessionMatch {
   threadId: string;
   entry: ThreadResumeEntry;
@@ -160,6 +167,21 @@ export function applyEntryToConversation(entry: ThreadResumeEntry, draft: Conver
   draft.lastActivityAt = entry.lastAccessedAt || new Date().toISOString();
   // turnCount / lastInboundHash / lastOutboundHash: intentionally untouched.
   return draft;
+}
+
+const startingPoint = (c: Conversation | null): ThreadStartingPoint => ({
+  signer: c?.localSignerFingerprint ?? null,
+  peer: c?.remoteAgent ?? '',
+  session: JSON.stringify([c?.sessionUuid ?? '', c?.boundSessionName ?? '']),
+});
+
+/** Did the thread go to somebody else while this signer's session was starting? */
+function wentToSomebodyElse(now: Conversation, began: ThreadStartingPoint, startedBy: string, name: string): boolean {
+  const at = startingPoint(now);
+  // The verified signer decides before any name: two agents may carry the same one.
+  if (at.signer !== began.signer && at.signer !== startedBy) return true;
+  const another = !!at.peer && at.peer !== startedBy && at.peer !== name;
+  return another && (at.peer !== began.peer || at.session !== began.session);
 }
 
 // ── Constants ───────────────────────────────────────────────────
@@ -261,9 +283,22 @@ export class ThreadResumeMap {
   /**
    * Save or update a thread resume mapping (MERGES — preserves gate turn state).
    * `startedBy` is given only by the start of a session: its verified local signer, or `null`.
+   * `began` is the record as it was when that start began. If the thread has gone to somebody
+   * else since, the newer record stands, peer and session included, and this returns false.
    */
-  save(threadId: string, entry: ThreadResumeEntry, startedBy?: string | null): void {
-    this.store.mutateSync(threadId, draft => applyEntryToConversation({ ...entry, savedAt: new Date().toISOString() }, draft, startedBy));
+  save(threadId: string, entry: ThreadResumeEntry, startedBy?: string | null, began?: ThreadStartingPoint | null): boolean {
+    let written = true;
+    this.store.mutateSync(threadId, draft => {
+      // An expired record is nobody's: whoever starts the thread again takes it, as before.
+      written = !(startedBy && began && this.store.get(threadId) && wentToSomebodyElse(draft, began, startedBy, entry.remoteAgent));
+      return written ? applyEntryToConversation({ ...entry, savedAt: new Date().toISOString() }, draft, startedBy) : draft;
+    });
+    return written;
+  }
+
+  /** The record as a start finds it. Reads the store directly, without the transcript check. */
+  startingPoint(threadId: string): ThreadStartingPoint {
+    return startingPoint(this.store.get(threadId));
   }
 
   /**

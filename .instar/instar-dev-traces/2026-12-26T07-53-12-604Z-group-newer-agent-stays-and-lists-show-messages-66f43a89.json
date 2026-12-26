@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-newer-agent-stays-and-lists-show-messages",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:53:12.604Z",
+  "artifactPath": "upgrades/side-effects/group-newer-agent-stays-and-lists-show-messages.md",
+  "artifactSha256": "be0bc884317a3ea85b5647c79231ac107d102f9f17c823a382afc48e619b3fd9",
+  "coveredFiles": [
+    "src/scaffold/templates.ts",
+    "src/threadline/ThreadResumeMap.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "tests/integration/threadline/local-signer-keeps-its-thread.test.ts",
+    "tests/unit/ThreadResumeMap-local-signer.test.ts",
+    "tests/unit/initiative-discoverability.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/newer-agent-stays-and-lists-show-messages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-newer-agent-stays-and-lists-show-messages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a1acead3c512f2f563bc09372c4a1033b241378cbcb5274d6d692cbd8b031c9b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:53:12.996Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
