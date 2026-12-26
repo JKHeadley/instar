@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T02:32:46.171Z",
+  "slug": "group-a-way-back-while-messages-travel",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 238,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UpdateChecker.ts",
+      "src/core/deliveryReaderComparison.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 227,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b6ec8e77753614140f333b1c44e431239a396cb17f71757a684b078a37307b70",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the comparison runs once per manual request."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of these gaps; no timer or route is added. The lock that refuses a step back keeps its authority; only a manual request gets a comparison, and every doubt refuses.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T02-32-06-408Z-group-a-way-back-while-messages-travel-5c641be6.json",
+      "hash": "596b25a70b08c8645a900314012c075c1cc492d2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-way-back-while-messages-travel.md",
+      "hash": "c1050965c8be1dd53a1e68585bbfb94fc9c896e7",
+      "stagedHash": "c1050965c8be1dd53a1e68585bbfb94fc9c896e7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 38
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 68,
+        "deleted": 10,
+        "baseBlob": "865053b6b2fca8dee6fa5930a186abbfb0dc6eb0",
+        "stagedBlob": "051d48dc598e01771847b514d6e01d575a7369ad"
+      },
+      {
+        "path": "src/core/deliveryReaderComparison.ts",
+        "added": 148,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d80ccfb2ae0362b2e4125dad0dceef89469c1bb9"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "f433a538c4e924897fc8c1093bb18bb65ad55529",
+        "stagedBlob": "aef3c954ec8c2c02760e3cc7f00ee85021685420"
+      }
+    ]
+  }
+}

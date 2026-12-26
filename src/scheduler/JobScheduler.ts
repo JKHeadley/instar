@@ -284,6 +284,8 @@ export class JobScheduler {
   private catchUpNoticeTimer: ReturnType<typeof setInterval> | null = null;
   private catchUpAlertsInFlight = new Set<string>();
   private silenceCheckTimer: ReturnType<typeof setInterval> | null = null;
+  /** When this scheduler started; a scheduled time just before it may have been lost to the restart. */
+  private startedAtMs: number | null = null;
   private silenceAlertsInFlight = new Set<string>();
   /** Jobs whose gate just answered "nothing to do" (a clean exit 1): a healthy check, not lost coverage. */
   private gateNoWork = new Set<string>();
@@ -921,6 +923,7 @@ export class JobScheduler {
     this.refreshJobs();
     this.promotionCatchUpPending = readRecentPromotion(this.stateDir, Date.now(), this.promotionLeaseProvider?.()) !== null;
     this.running = true;
+    this.startedAtMs = Date.now();
     const script = this.jobs.find(job => job.enabled && this.isScriptRunnerJob(job)
       && this.scriptRunnerConfiguredFor(job.slug));
     if (script) void this.prepareSupervisionCensus(script.slug);
@@ -4598,7 +4601,14 @@ export class JobScheduler {
         if (next.length < 2) continue;
         const intervalMs = next[1].getTime() - next[0].getTime();
         const graceMs = Math.max(5 * 60_000, Math.min(intervalMs * 0.5, 60 * 60_000));
-        if (now > next[0].getTime() + graceMs) {
+        // One time that passed just before our own start may be lost to the restart: wait for the job's
+        // next own time. A deadline that had already run out, a second lost time, or a next time more
+        // than an hour away is judged as always, so a restart cannot hide a job that really stopped.
+        const [due, following] = next.map((at) => at.getTime());
+        const started = this.startedAtMs;
+        const lostToRestart = started !== null && due <= started && started <= due + graceMs
+          && following > started && following - started <= 60 * 60_000;
+        if (now > (lostToRestart ? following : due) + graceMs) {
           if (state?.lastResult === 'pending' && state.lastRun && job.expectedDurationMinutes > 0) {
             const elapsed = now - Date.parse(state.lastRun);
             if (elapsed >= 0 && elapsed <= job.expectedDurationMinutes * 60_000) continue;

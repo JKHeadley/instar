@@ -90,6 +90,67 @@ describe('job continuity alerts', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // A server that was off at one scheduled minute: minutes are counted from that scheduled time.
+  // `notice` is the first five-minute check after the start that reports the job if it never runs again.
+  const first = new Date(2026, 11, 21, 10, 0).getTime();
+  it.each([
+    { name: 'waits for the next own time after one time lost to the restart', schedule: '*/10 * * * *', last: -10, start: 0, notice: 15 },
+    { name: 'waits too when the start falls inside the grace time', schedule: '*/10 * * * *', last: -10, start: 4, notice: 19 },
+    { name: 'waits for an hourly job whose next time is within the hour', schedule: '0 * * * *', last: -60, start: 5, notice: 90 },
+    { name: 'reports as before when the deadline had run out before the start', schedule: '*/10 * * * *', last: -10, start: 6, notice: 11 },
+    { name: 'reports as before after two lost times', schedule: '*/10 * * * *', last: -20, start: 1, notice: 6 },
+    { name: 'gives a daily job no further day', schedule: '0 10 * * *', last: -1440, start: 3, notice: 63 },
+    { name: 'reports as before without a restart near the scheduled time', schedule: '*/10 * * * *', last: -10, start: -9, notice: 6 },
+  ])('$name', async ({ schedule, last, start, notice }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const at = (minute: number) => first + minute * 60_000;
+      vi.setSystemTime(at(start));
+      scheduler.start();
+      const clock = scheduler as any;
+      clock.jobs = [{ ...job, schedule }];
+      project.state.set('job-last-success-gci-review', new Date(at(last)).toISOString());
+      project.state.saveJobState({ slug: job.slug, lastRun: new Date(at(last)).toISOString(), lastResult: 'success', consecutiveFailures: 0 });
+      const reported: number[] = [];
+      clock.raiseContinuityAlert = () => { reported.push(Math.floor((Date.now() - first) / 60_000)); };
+      for (let minute = start + 5; minute <= notice; minute += 5) {
+        vi.setSystemTime(at(minute) + 1000);
+        clock.checkSilentJobs();
+      }
+      expect(reported).toEqual([notice]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reports nothing when the job runs at its next own time after the restart', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const at = (minute: number) => first + minute * 60_000;
+      vi.setSystemTime(at(0));
+      scheduler.start();
+      const clock = scheduler as any;
+      clock.jobs = [{ ...job, schedule: '*/10 * * * *' }];
+      clock.raiseContinuityAlert = raise;
+      project.state.set('job-last-success-gci-review', new Date(at(-10)).toISOString());
+      vi.setSystemTime(at(5) + 1000);
+      clock.checkSilentJobs();
+      vi.setSystemTime(at(11));
+      clock.noteContinuitySuccess(job.slug);
+      vi.setSystemTime(at(15) + 1000);
+      clock.checkSilentJobs();
+      expect(raise).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('still names a job pinned to another machine right after a restart', () => {
+    scheduler.start();
+    const clock = scheduler as any;
+    clock.jobs = [{ ...job, machines: ['another-machine'] }];
+    clock.isJobScopedToThisMachine = () => false;
+    clock.raiseContinuityAlert = raise;
+    clock.checkSilentJobs();
+    expect(raise).toHaveBeenCalledOnce();
+  });
+
   it.each(['missing duration', 'invalid start', 'future start'])('still warns for an overdue pending run with %s', async kind => {
     scheduler.start();
     const current = { ...job };

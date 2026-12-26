@@ -26,7 +26,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import type { MigratorConfig } from './PostUpdateMigrator.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
-import { guardedSwap } from './shadowSwapLock.js';
+import { guardedSwap, readSwapGeneration } from './shadowSwapLock.js';
+import { deliveryReadersDiffer } from './deliveryReaderComparison.js';
 import { dropOldCachedReleases } from './npmCacheOldReleases.js';
 import { realPruneSeams, type ProcessRow } from '../monitoring/diskSteward/pruneCategories.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
@@ -878,7 +879,7 @@ export class UpdateChecker {
    * Only available after a successful update has saved rollback info.
    */
   async rollback(opts: { reason?: DowngradeReason } = {}): Promise<RollbackResult> {
-    const rollbackInfo = this.getRollbackInfo();
+    const rollbackInfo = this.rollbackTarget(opts.reason ?? 'manual');
     if (!rollbackInfo) {
       return {
         success: false,
@@ -916,14 +917,27 @@ export class UpdateChecker {
       }
     }
     const lifecycleFloor = path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
-    if (fs.existsSync(lifecycleFloor)) {
-      return {
-        success: false,
-        previousVersion: currentVersion,
-        restoredVersion: currentVersion,
-        message: 'Rollback refused: live Codex delivery evidence requires the compatibility-projector floor. Drain the 24-hour tombstone window or ship a forward hotfix.',
-      };
+    // While live delivery records exist, only a manual rollback request may go back, only to the copy on this disk, and only when
+    // both builds treat those records the same (deliveryReaderComparison.ts). The records and the floor stay.
+    const onlyLocalCopy = fs.existsSync(lifecycleFloor);
+    let comparedGeneration: string | null = null;
+    if (onlyLocalCopy) {
+      const difference = await this.liveDeliveryObstacle(rollbackInfo.previousVersion, currentVersion, opts.reason ?? 'manual', (generation) => { comparedGeneration = generation; });
+      if (difference) {
+        return {
+          success: false,
+          previousVersion: currentVersion,
+          restoredVersion: currentVersion,
+          message: `Rollback refused: live Codex delivery evidence requires the compatibility-projector floor, and ${difference}. Drain the 24-hour tombstone window or ship a forward hotfix.`,
+        };
+      }
     }
+    /** Asked right before the swap, after the last await: what was compared must still be what is there. */
+    const assertUnchanged = (): void => {
+      if (onlyLocalCopy ? readSwapGeneration(this.stateDir) !== comparedGeneration : fs.existsSync(lifecycleFloor)) {
+        throw new Error('the installs or the delivery records changed while the rollback was being prepared');
+      }
+    };
     const prepared = this.prepareDowngrade(rollbackInfo.previousVersion, currentVersion, opts.reason ?? 'manual');
     if (!prepared.ok) {
       return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: prepared.refusal, ...(prepared.code ? { refusal: prepared.code } : {}) };
@@ -965,10 +979,18 @@ export class UpdateChecker {
         if (policyRefusal) {
           restoredVersion = 'unknown';
         } else {
+          assertUnchanged();
           // Active install aside first: if this stops between the two renames, startup recovery restores the
           // previous install (the target) into the empty active path.
           // Under the swap lock with a generation bump (held-in-service-copy.md).
           guardedSwap(this.stateDir, () => {
+            // Another process may have swapped, or a first live record appeared, while this one waited for the lock.
+            const changed = onlyLocalCopy
+              ? this.runnableInstallVersion(shadowDir) !== currentVersion || this.runnableInstallVersion(previousDir) !== rollbackInfo.previousVersion
+              : fs.existsSync(lifecycleFloor);
+            if (changed) {
+              throw new Error('the installs changed while the rollback was being prepared');
+            }
             fs.renameSync(shadowDir, candidateDir);
             try {
               fs.renameSync(previousDir, shadowDir);
@@ -984,6 +1006,8 @@ export class UpdateChecker {
           });
           // candidateDir now holds the version rolled back from; the finally block retires it.
         }
+      } else if (onlyLocalCopy) {
+        throw new Error('the local copy failed validation, and a fresh download was not compared with the running build');
       } else {
         fs.mkdirSync(candidateDir, { recursive: true });
         fs.writeFileSync(path.join(candidateDir, 'package.json'), JSON.stringify({ name: 'instar-shadow', private: true }, null, 2));
@@ -1002,6 +1026,7 @@ export class UpdateChecker {
         if (policyRefusal) {
           restoredVersion = 'unknown';
         } else {
+          assertUnchanged();
           // Only now, with a validated replacement in hand, may the leftover go: it can be the
           // local copy of the very version this rollback targets.
           this.retireLeftoverPrevious();
@@ -1062,7 +1087,40 @@ export class UpdateChecker {
    * Check if rollback is available.
    */
   canRollback(): boolean {
-    return this.getRollbackInfo() !== null;
+    return this.rollbackTarget('manual') !== null;
+  }
+
+  /**
+   * What a rollback would go back to. The record counts only while it names the version in the install folder,
+   * or, when that folder has no readable install, the running version: an install that did not come through this
+   * class leaves an older record behind, and following that would go back past every version since. Otherwise
+   * the copy kept beside the install is the target, if it is older, and only for a manual rollback request:
+   * one that starts by itself (crash, skew) follows a current record or nothing.
+   */
+  private rollbackTarget(reason: DowngradeReason): { previousVersion: string; updatedVersion: string; updatedAt: string } | null {
+    const recorded = this.getRollbackInfo();
+    const current = this.runnableInstallVersion(path.join(this.stateDir, 'shadow-install')) ?? this.getInstalledVersion();
+    if (recorded?.updatedVersion === current) return recorded;
+    if (reason !== 'manual') return null;
+    const kept = this.runnableInstallVersion(path.join(this.stateDir, 'shadow-install.previous'));
+    return kept && olderBuild(kept, current) ? { previousVersion: kept, updatedVersion: current, updatedAt: '' } : null;
+  }
+
+  /** Why a rollback may not happen while live delivery records exist, or null when nothing stands in the way. */
+  private async liveDeliveryObstacle(target: string, running: string, reason: DowngradeReason, comparedAt: (generation: string) => void): Promise<string | null> {
+    if (reason !== 'manual') return 'a rollback that starts by itself is not allowed then';
+    const active = path.join(this.stateDir, 'shadow-install');
+    const previous = path.join(this.stateDir, 'shadow-install.previous');
+    if (this.runnableInstallVersion(active) !== running) return 'the installed version is not the one that is running';
+    if (this.runnableInstallVersion(previous) !== target) return `there is no local copy of v${target} to compare`;
+    try {
+      comparedAt(readSwapGeneration(this.stateDir));
+    } catch (err) {
+      // @silent-fallback-ok (fail-closed): without a readable generation a later swap could not be noticed.
+      return `the state of the installs could not be read (${err instanceof Error ? err.message : String(err)})`;
+    }
+    const builtFiles = (slot: string): string => path.join(slot, 'node_modules', 'instar', 'dist');
+    return deliveryReadersDiffer(builtFiles(active), builtFiles(previous));
   }
 
   /**
