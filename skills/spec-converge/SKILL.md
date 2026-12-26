@@ -123,18 +123,23 @@ The external "cross-model" pass is a set of independent non-Claude reads that si
    ```
    Returns `{ available, frameworks: [...all available...], framework?, model?, reason? }` (the single-framework fields remain for back-compat). `--state-dir` records the detection into the **durable framework-activation history** (`state/framework-activation-history.jsonl`) — the standing-framework baseline the mandatory-check in Phase 3 reads. `available:false` → set the fallback flag (see Phase 5) and continue internal-only **only if the mandatory-check permits it** (Phase 3). **Never block.**
 
-2. **Run** one external review per available family — pass the spec plus the same architectural context docs the internal reviewers receive (the docs the spec references):
+<!-- INSTAR:RECORDED_DESIGN_REVIEW -->
+2. **Run one recorded review** when Phase 3 calls for an external pass. Include the same context documents you gave the internal reviewers.
+
    ```bash
    node skills/spec-converge/scripts/cross-model-review.mjs \
-     --spec <spec-path> --family codex-cli \
-     --context docs/foo.md --context docs/bar.md
-   node skills/spec-converge/scripts/cross-model-review.mjs \
-     --spec <spec-path> --family gemini-cli \
+     --spec <spec-path> --all --record \
      --context docs/foo.md --context docs/bar.md
    ```
-   Each emits a JSON `ReviewerResult` on stdout: `{ status, framework?, model?, verdict?, findings?, reason?, flag, crossFamily }`. Fold each `findings` into the round alongside the internal reviewers'. `status:'degraded'` (framework present but the call failed — timeout / error / rate-limited) is a *partial* cross-model pass for the round: fold in whatever came back and record the `degraded` flag — it does **not** collapse to `unavailable`. (Omitting `--family` keeps the old single-pass first-match behavior for existing callers.)
 
-**Anthropic clean-door reviewer (`--family claude-code`) — a clean-door SECOND READ, NOT a cross-model opinion (REVIEWER-DOOR-REWIRING).** A third family reads the spec through the clean `claude -p` door on the strongest model (`claude-fable-5`), off the measured-penalized `opus × coding-harness` pair. It is **config-gated** (`specConverge.reviewers.anthropic.enabled` — omitted ⇒ live on a development agent, DARK on the fleet) and its result carries `crossFamily: false`, so it books into its OWN disclosure field **`clean-door-anthropic-review: claude-code:<model>`** — NEVER the `cross-model-review:` flag. A claude-only round therefore aggregates to `degraded-all-rounds`/`unavailable` exactly as before; the clean-door read can never launder a cross-model pass. Run it (when enabled) exactly like the others: `--family claude-code`. **D7 per-round-model disclosure:** the six INTERNAL reviewers run on the authoring session's model (opus, or `claude-fable-5` under tier-escalation — a quota-refused escalation silently drops them to opus-via-harness); record the ACTUAL per-round session/subagent model in the iteration log so a silent drop to opus is VISIBLE, not assumed.
+   This uses the available, enabled logins for Codex, Claude, Grok and Gemini. Antigravity can supply the Gemini review instead of the Gemini CLI. Each family runs once. If the session's own reviewer refuses the design model, it may try the ordinary model once. This command does not call the metered Gemini API.
+
+   For each entry in `passes`, find its result in `answers[pass.family]`. Fold its findings into the round and keep its `flag`, `crossFamily`, `status` and reason for the aggregate in Phase 5. Use the pass status and reason if the answer is missing or the pass degraded. Only a successful answer with `crossFamily: true` counts as an outside opinion. Record Claude's second read separately under `clean-door-anthropic-review`.
+
+   Check `recorded` separately. If the session ID is missing or the server is unavailable, the answers still count and only the record is missing. Do not repeat the whole review to save it. To repeat just one reviewer, replace `--all --record` with its family option, for example `--family claude-code`. A single repeat makes no record.
+<!-- /INSTAR:RECORDED_DESIGN_REVIEW -->
+
+**D7 per-round-model disclosure:** the six INTERNAL reviewers run on the authoring session's model (opus, or `claude-fable-5` under tier-escalation — a quota-refused escalation silently drops them to opus-via-harness); record the ACTUAL per-round session/subagent model in the iteration log so a silent drop to opus is VISIBLE, not assumed.
 
 Two structural guards on the pass:
 

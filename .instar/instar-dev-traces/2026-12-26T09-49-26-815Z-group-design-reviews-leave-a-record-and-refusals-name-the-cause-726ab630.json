@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-design-reviews-leave-a-record-and-refusals-name-the-cause",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T09:49:26.815Z",
+  "artifactPath": "upgrades/side-effects/group-design-reviews-leave-a-record-and-refusals-name-the-cause.md",
+  "artifactSha256": "5544fa4b5648beeffc80b19e2f8765f9f18b4a32bceb0f5739f9ef72a4a25907",
+  "coveredFiles": [
+    "skills/spec-converge/SKILL.md",
+    "skills/spec-converge/scripts/cross-model-review.mjs",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/crossModelReviewer.ts",
+    "src/core/designReviewRecord.ts",
+    "src/core/designReviewRun.ts",
+    "src/data/state-coherence-registry.json",
+    "src/server/CapabilityIndex.ts",
+    "src/server/designReviewRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/design-routing-spawn-lifecycle.test.ts",
+    "tests/e2e/threadline-verified-pairing-alive.test.ts",
+    "tests/integration/design-review-driver.test.ts",
+    "tests/integration/design-review-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/capabilities-discoverability.test.ts",
+    "tests/unit/designReviewRecord.test.ts",
+    "tests/unit/designReviewRun.test.ts",
+    "tests/unit/spec-converge-recorded-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; one route is added, which only the review program calls, and no timer or setting.",
+  "eli16Path": "upgrades/side-effects/design-reviews-leave-a-record-and-refusals-name-the-cause.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-design-reviews-leave-a-record-and-refusals-name-the-cause.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "38f96c2eadc3a886364d33effd70acc46ba4ab9860ac961e715a5bcc79268022",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T09:49:27.746Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One question for each reviewer and at most one ordinary second try after a refusal; the refused reply only gets other words. No loop or timer is added."
+  }
+}

@@ -21,6 +21,7 @@ import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 import { ThreadLog } from '../../src/threadline/ThreadLog.js';
+import { ListenerSessionManager } from '../../src/threadline/ListenerSessionManager.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
@@ -184,6 +185,126 @@ describe('ordinary Threadline messages through the operation gate', () => {
       const response = await check(sendTool, input);
       expect(response.body.trust.verdict).toBe('ask');
       expect(['ask', 'block']).toContain(response.body.action);
+    });
+  });
+
+  describe('a reply whose incoming message this machine cannot verify', () => {
+    const threadId = '5b1f8f0e-58c4-4c0e-9d8e-0d6a2f3b7c11';
+    const answer = { agentId: 'bob', message: 'Thanks, noted.', threadId, inReplyTo: 'msg-elsewhere' };
+    const unverified = 'This machine could not verify the message you are answering in this thread. Nothing was sent. Do not retry.';
+    let log: ThreadLog;
+    let listener: ListenerSessionManager;
+    const received = (messageId: string, peerFingerprint = 'bob') => expect(log.append({ threadId, messageId, direction: 'inbound', peerFingerprint,
+      createdAt: '2026-12-24T00:13:59.896Z', contentDigest: messageId, textRef: { kind: 'inline', text: messageId } }).status).toBe('appended');
+    beforeEach(() => {
+      log = new ThreadLog(stateDir);
+      listener = new ListenerSessionManager(stateDir, AUTH);
+      routeContext.threadLog = log;
+      routeContext.listenerManager = listener;
+    });
+
+    it('names the unverified message instead of talking about approvals', async () => {
+      const claim = vi.spyOn(listener, 'tryClaimReply');
+      const append = vi.spyOn(log, 'append');
+      const { body } = await check(sendTool, answer);
+      expect(body).toMatchObject({ action: 'block', reason: unverified, trust: { verdict: 'ask' }, approval: { status: 'not-opened' } });
+      // Judging the reply a second time leaves nothing behind: no claim, no log row, no request, no message.
+      expect(claim).not.toHaveBeenCalled();
+      expect(append).not.toHaveBeenCalled();
+      expect(log.read(threadId).entries).toEqual([]);
+      expect(runtime.store.allRequests()).toEqual([]);
+      expect(sent).toEqual([]);
+    });
+
+    it.each([
+      ['messages with that agent are blocked', () => routeContext.unifiedTrust!.trustManager.blockOperation('bob', 'message'), answer],
+      ['the thread belongs to another agent', () => { routeContext.threadResumeMap = { get: () => ({ peerFingerprint: stranger }) } as never; }, answer],
+      ['the message is here but no longer the latest', () => { received('msg-elsewhere'); received('msg-newer'); }, answer],
+      ['the message is here from another agent', () => received('msg-elsewhere', 'eve'), answer],
+      ['the thread log is missing', () => { routeContext.threadLog = undefined; }, answer],
+      ['the inbox cannot be read', () => { vi.spyOn(listener, 'readCanonicalInboxEntry').mockImplementation(() => { throw new Error('unreadable'); }); }, answer],
+      ['the call carries another field', () => {}, { ...answer, priority: 'high' }],
+      ['no incoming message is named', () => {}, { agentId: 'bob', message: 'Hello', threadId }],
+    ] as const)('keeps the ordinary refusal when %s', async (_why, arrange, input) => {
+      arrange();
+      const { body } = await check(sendTool, input);
+      expect(body).toMatchObject({ action: 'block', trust: { verdict: 'ask' } });
+      expect(body.reason).toContain('No request was saved and the owner was not contacted.');
+    });
+
+    it('says the same, never that the message is absent, when its records cannot be read', async () => {
+      received('msg-elsewhere');
+      const file = path.join(stateDir, 'threadline', 'threads', `${threadId}.log.jsonl`);
+      expect(fs.existsSync(file)).toBe(true);
+      fs.renameSync(file, `${file}.aside`);
+      // A folder in the place of a file: reading it fails.
+      for (const unreadable of [file, listener.canonicalInboxPath]) fs.mkdirSync(unreadable, { recursive: true });
+      routeContext.threadLog = new ThreadLog(stateDir);
+      expect((await check(sendTool, answer)).body).toMatchObject({ action: 'block', reason: unverified });
+    });
+
+    it('keeps the refusal and its words when choosing the words fails', async () => {
+      const known = log.has.bind(log); const profile = routeContext.unifiedTrust!.trustManager.getProfile.bind(routeContext.unifiedTrust!.trustManager);
+      let looks = 0; let failAt = Infinity; let failed = 0;
+      vi.spyOn(log, 'has').mockImplementation((...args) => { looks += 1; return known(...args); });
+      vi.spyOn(routeContext.unifiedTrust!.trustManager, 'getProfile').mockImplementation((agent) => {
+        if (looks >= failAt && !failed) { failed += 1; throw new Error('profiles unreadable'); }
+        return profile(agent);
+      });
+      expect((await check(sendTool, answer)).body.reason).toBe(unverified);
+      // The last look into the log belongs to the choice of words; what is asked after it fails now.
+      failAt = looks; looks = 0;
+      const { body } = await check(sendTool, answer);
+      expect(failed).toBe(1);
+      expect(body).toMatchObject({ action: 'block', trust: { verdict: 'ask' }, approval: { status: 'not-opened' } });
+      expect(body.reason).toContain('No request was saved and the owner was not contacted.');
+    });
+
+    it('leaves a request that really waits for the owner as it is', async () => {
+      await accept();
+      const { body } = await check(sendTool, answer);
+      expect(body.action).toBe('ask');
+      expect(body.reason).not.toContain(unverified);
+      expect(runtime.store.openRequests()).toHaveLength(1);
+    });
+
+    it('speaks for the machine the session runs on when the lead machine refuses', async () => {
+      const refusal = { action: 'block', reason: 'lead refusal', approval: { version: 1, status: 'not-opened', surface: 'none' } };
+      let answerOfLead: Record<string, unknown> = refusal;
+      const lead = express();
+      lead.post('/operations/evaluate', (_req, res) => { res.json(answerOfLead); });
+      const server = lead.listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        holdsLease = false;
+        routeContext.resolveRouterUrl = () => `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        expect((await check(sendTool, answer)).body).toMatchObject({ ...refusal, reason: unverified, handledBy: 'holder-proxy' });
+        received('msg-elsewhere'); received('msg-newer');
+        expect((await check(sendTool, answer)).body).toMatchObject({ ...refusal, handledBy: 'holder-proxy' });
+        answerOfLead = { action: 'ask', reason: 'the card is with the owner', approval: { version: 1, status: 'sent', surface: 'direct-chat' } };
+        expect((await check(sendTool, { ...answer, inReplyTo: 'msg-elsewhere-2' })).body).toMatchObject(answerOfLead);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
+
+    it('says nothing about its own records as the lead machine for a call from elsewhere', async () => {
+      const { body } = await request(app).post('/operations/evaluate').auth(AUTH, { type: 'bearer' }).set('x-instar-trust-admission-forwarded', '1')
+        .send({ service: 'threadline', mutability: 'modify', reversibility: 'reversible', description: 'Threadline message', tool_name: sendTool, tool_input: answer }).expect(200);
+      expect(body.action).toBe('block');
+      expect(body.reason).not.toContain(unverified);
+    });
+
+    it('adds the same words at the send door and claims nothing', async () => {
+      const claim = vi.spyOn(listener, 'tryClaimReply');
+      const { agentId: targetAgent, ...rest } = answer;
+      const post = () => request(app).post('/threadline/relay-send').auth(AUTH, { type: 'bearer' }).send({ targetAgent, ...rest }).expect(400);
+      const rule = 'inReplyTo must name an authenticated inbound on this thread.';
+      expect((await post()).body).toEqual({ success: false, error: `${rule} ${unverified}` });
+      routeContext.unifiedTrust!.trustManager.blockOperation('bob', 'message');
+      expect((await post()).body).toEqual({ success: false, error: rule });
+      expect(claim).not.toHaveBeenCalled();
     });
   });
 

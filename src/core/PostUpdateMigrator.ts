@@ -3724,6 +3724,7 @@ export class PostUpdateMigrator {
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
     this.migrateSpecConformanceNotChecked(result);
+    this.migrateRecordedDesignReview(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3893,6 +3894,47 @@ export class PostUpdateMigrator {
       result.errors.push(`spec-converge not-checked rule: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
+    this.patchSpecReviewCopies(result, 'spec-converge not-checked rule', 'conformanceNotChecked', current => {
+      const markers = current.split(marker).length - 1;
+      if (markers === 1 && current.includes(block)) return current;
+      if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) return null;
+      const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
+      if (anchors.length !== 1) return null;
+      const at = anchors[0].index!;
+      return `${current.slice(0, at)}${block}\n\n${current.slice(at)}`; // bounded-input-reviewed: both halves are retained.
+    }, raw => raw.replace(`${block}\n\n`, ''));
+  }
+
+  private migrateRecordedDesignReview(result: MigrationResult): void {
+    const title = 'spec-converge recorded review';
+    const marker = '<!-- INSTAR:RECORDED_DESIGN_REVIEW -->';
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const blocks = bundled.match(/<!-- INSTAR:RECORDED_DESIGN_REVIEW -->[\s\S]*?<!-- \/INSTAR:RECORDED_DESIGN_REVIEW -->/g);
+      if (blocks?.length !== 1 || !blocks[0].includes('--all --record')) {
+        result.errors.push(`${title}: missing or incomplete bundled step`);
+        return;
+      }
+      this.patchSpecReviewCopies(result, title, 'recordedDesignReview', current => {
+        if (current.includes(marker)) return current.replace(/\r\n/g, '\n').includes(blocks[0]) ? current : null;
+        if (current.includes('<!-- /INSTAR:RECORDED_DESIGN_REVIEW -->')) return null;
+        const old = current.match(/^2\. \*\*Run\*\* one external review[^\n]*\n[\s\S]*?^\*\*Anthropic clean-door reviewer[^\n]*\n/gm);
+        // Only replace the exact shipped step from before recording. Keep the disclosure and local text.
+        if (old?.length !== 1 || crypto.createHash('sha256').update(old[0].replace(/\r\n/g, '\n')).digest('hex') !==
+            '0ebf10cebe8c0bd14e5756c923474f2cf4c0c1aead8fb6260e5c1157277626ed') return null;
+        const eol = old[0].includes('\r\n') ? '\r\n' : '\n';
+        return current.replace(old[0], () => blocks[0].replace(/\n/g, eol) + eol + eol + old[0].slice(old[0].indexOf('**D7 per-round-model disclosure:')));
+      });
+    } catch (err) {
+      // @silent-fallback-ok: the updater reports this error and leaves the installed instructions in place.
+      result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private patchSpecReviewCopies(
+    result: MigrationResult, title: string, operation: string,
+    transform: (current: string) => string | null, priorBody?: (raw: string) => string,
+  ): void {
     const root = fs.realpathSync(this.config.projectDir);
     const canonical = path.join(root, '.instar', 'skills', 'spec-converge', 'SKILL.md');
     let canonicalHash: string | null = null;
@@ -3900,18 +3942,18 @@ export class PostUpdateMigrator {
     try {
       if (fs.existsSync(canonical)) {
         if (fs.lstatSync(canonical).isSymbolicLink() || !fs.realpathSync(canonical).startsWith(`${root}${path.sep}`)) {
-          result.skipped.push('spec-converge not-checked rule: external canonical target — left untouched');
+          result.skipped.push(`${title}: external canonical target — left untouched`);
           return;
         }
         const raw = fs.readFileSync(canonical, 'utf8');
         canonicalHash = skillBodyHash(raw);
         if (canonicalHash) previousCanonicalHashes.add(canonicalHash);
         // Also recognize a retry after canonical was written but a rendering was not.
-        const beforeLens = skillBodyHash(raw.replace(`${block}\n\n`, ''));
+        const beforeLens = priorBody && skillBodyHash(priorBody(raw));
         if (beforeLens) previousCanonicalHashes.add(beforeLens);
       }
     } catch (err) {
-      result.errors.push(`spec-converge not-checked rule: canonical read failed: ${err instanceof Error ? err.message : String(err)}`);
+      result.errors.push(`${title}: canonical read failed: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
     // Hold this skill's body migration when a rendering has local edits against
@@ -3923,24 +3965,24 @@ export class PostUpdateMigrator {
         try {
           if (!fs.existsSync(file)) continue;
           if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
-            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} external rendering — migration held`);
+            result.skipped.push(`${title}: ${skillRoot} external rendering — migration held`);
             return;
           }
           const raw = fs.readFileSync(file, 'utf8');
           const stamp = raw.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
           if (stamp === canonicalHash && skillBodyHash(raw) !== canonicalHash) {
-            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} user-edit conflict — body migration held`);
+            result.skipped.push(`${title}: ${skillRoot} user-edit conflict — body migration held`);
             return;
           }
         } catch (err) {
-          result.errors.push(`spec-converge not-checked rule: rendering preflight failed: ${err instanceof Error ? err.message : String(err)}`);
+          result.errors.push(`${title}: rendering preflight failed: ${err instanceof Error ? err.message : String(err)}`);
           return;
         }
       }
     }
     for (const skillRoot of ['.instar', '.claude', '.agents']) {
       const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
-      const label = `spec-converge not-checked rule (${skillRoot})`;
+      const label = `${title} (${skillRoot})`;
       try {
         if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
         if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
@@ -3954,32 +3996,23 @@ export class PostUpdateMigrator {
           if (skillRoot === '.instar') return;
           continue;
         }
-        const markers = current.split(marker).length - 1;
-        let next = current;
-        if (!(markers === 1 && current.includes(block))) {
-          if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) {
-            result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
-            if (skillRoot === '.instar') return;
-            continue;
-          }
-          const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
-          if (anchors.length !== 1) {
-            result.skipped.push(`${label}: missing or ambiguous anchor — left untouched`);
-            if (skillRoot === '.instar') return;
-            continue;
-          }
-          const at = anchors[0].index!;
-          next = `${current.slice(0, at)}${block}\n\n${current.slice(at)}`; // bounded-input-reviewed: insertion joins both complete halves; no source content is truncated or withheld.
+        let next = transform(current);
+        if (next === null) {
+          result.skipped.push(`${label}: missing, edited or ambiguous anchor — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
         }
         const oldBodyHash = skillBodyHash(current);
         const stamp = current.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
         const knownPrior = (hash: string) => previousCanonicalHashes.has(hash) || (!canonicalHash && hash === oldBodyHash);
         const newStamp = canonicalHash ?? skillBodyHash(next);
+        // A retry may find the updated canonical copy beside an unchanged old rendering.
+        if (!priorBody && oldBodyHash && skillBodyHash(next) === canonicalHash) previousCanonicalHashes.add(oldBodyHash);
         // Advance provenance to the new canonical version, not to a customized
         // rendering's own hash: its body difference must remain a user-edit conflict.
         if (stamp && newStamp && knownPrior(stamp)) next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newStamp}`);
         if (next !== current) {
-          SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'PostUpdateMigrator.conformanceNotChecked', mode: fs.statSync(file).mode & 0o777 });
+          SafeFsExecutor.atomicWriteFileSync(file, next, { operation: `PostUpdateMigrator.${operation}`, mode: fs.statSync(file).mode & 0o777 });
           result.upgraded.push(label);
         }
         // Publish canonical provenance only after the canonical write succeeds.
@@ -3994,7 +4027,7 @@ export class PostUpdateMigrator {
             const yaml = fs.readFileSync(sibling, 'utf8');
             const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
             if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
-              SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.conformanceNotChecked.metadata', mode: fs.statSync(sibling).mode & 0o777 });
+              SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: `PostUpdateMigrator.${operation}.metadata`, mode: fs.statSync(sibling).mode & 0o777 });
               result.upgraded.push(`${label}: Codex metadata stamp`);
             }
           }
