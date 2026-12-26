@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-26T15:49:49.007Z",
+  "slug": "group-a-stopped-promise-starts-nothing",
+  "headCommit": "b7c15f46a6b49921851f5cc71179bea56e910b10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/CheckInReminderReconciler.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa7d6a68db6a89ea31d5803247bd530c3637298617a2445b89cdab5bc3f1ec1b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four source files, but one question at one existing pass, answered from an existing record by an existing rule. No route, setting, stored form or timer is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T15-49-14-274Z-group-a-stopped-promise-starts-nothing-2c1c28b4.json",
+      "hash": "6b011bef53cd33db69e816d4f54bbd4809db7e56",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-stopped-promise-starts-nothing.md",
+      "hash": "dd8d0f79ec3ae43f0e62eea3d84cf84a94f643d8",
+      "stagedHash": "dd8d0f79ec3ae43f0e62eea3d84cf84a94f643d8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 226
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 220
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 189
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 201
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 144
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 153
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 97
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1029
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "9b86a4cb921a1cf3ffd25f83db09435d3e1ab409",
+        "stagedBlob": "b19e70e8771d19d64709f242e22dbca4d93cc0e7"
+      },
+      {
+        "path": "src/monitoring/CheckInReminderReconciler.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "d58129ce05c554ce621d09078940639afdc64a41",
+        "stagedBlob": "b94608d7f13bdd2f74012f328addb8b893dbcd00"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4b55b1810c870029ebf1bf6d8af330ced5f44858",
+        "stagedBlob": "2f9488772081c5bfffeaad80144be89a84cecc47"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "19fbd82ce38f127583079a23102e496598dd0c14",
+        "stagedBlob": "bf36c44caa3ddf7815edb3d2b055319c80a1d475"
+      }
+    ]
+  }
+}

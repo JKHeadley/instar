@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-stopped-promise-starts-nothing",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T15:49:14.274Z",
+  "artifactPath": "upgrades/side-effects/group-a-stopped-promise-starts-nothing.md",
+  "artifactSha256": "98a1970b5915ed2beaadfcbd9aac0e4345c52ea7871c24f8c9bd511762b41abc",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/CheckInReminderReconciler.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/saved-stop-after-restart.test.ts",
+    "tests/integration/promised-update-routes.test.ts",
+    "tests/unit/promised-update-capture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four source files, but one question at one existing pass, answered from an existing record by an existing rule. No route, setting, stored form or timer is added.",
+  "eli16Path": "upgrades/side-effects/a-stopped-promise-starts-nothing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stopped-promise-starts-nothing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fa7d6a68db6a89ea31d5803247bd530c3637298617a2445b89cdab5bc3f1ec1b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T15:49:15.042Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -58,6 +58,7 @@ export interface CheckInReminderDeps {
   send: (topicId: number, text: string, identity: CheckInSendIdentity) => Promise<unknown>;
   now?: () => number;
   log?: (line: string) => void;
+  promiseStopHolds?: (topicId: number, createdAt: string) => boolean;
   /**
    * After a PROMISED-UPDATE reminder is delivered and stamped, hand the promise
    * back to the topic's session so the update actually gets written
@@ -180,12 +181,14 @@ export class CheckInReminderReconciler {
 
     const now = (this.deps.now ?? Date.now)();
     const all = this.deps.tracker.getAll();
-    const { due, skipped } = selectDueCommitments(
+    const { due: candidates, skipped } = selectDueCommitments(
       all as Array<Commitment & { id: string }>,
       now,
       this.config.selfMachineId,
     );
 
+    // A stopped promise must not occupy a place in every bounded batch.
+    const due = candidates.filter(c => !this.promiseHeld(c));
     const skippedByReason: Partial<Record<NotDueReason, number>> = {};
     for (const s of skipped) skippedByReason[s.reason] = (skippedByReason[s.reason] ?? 0) + 1;
 
@@ -447,6 +450,11 @@ export class CheckInReminderReconciler {
     return true;
   }
 
+  private promiseHeld(c: Commitment): boolean {
+    return typeof c.topicId === 'number' && isPromisedUpdateCommitment(c)
+      && this.deps.promiseStopHolds?.(c.topicId, c.createdAt) === true;
+  }
+
   /**
    * SEND FIRST, then stamp — and the reverse is a trap worth naming.
    *
@@ -475,6 +483,7 @@ export class CheckInReminderReconciler {
     const topicId = commitment.topicId;
     if (typeof topicId !== 'number') return false; // excluded by the predicate; belt-and-braces
 
+    if (this.promiseHeld(commitment)) return false; // A previous send may have awaited delivery.
     const promisedUpdate = isPromisedUpdateCommitment(commitment);
     const text = promisedUpdate
       ? buildPromisedUpdateOverdueText({
@@ -538,7 +547,7 @@ export class CheckInReminderReconciler {
       report.errors.push({ id: commitment.id, error: `sent-but-unstamped: ${err}` });
       return true;
     }
-    if (promisedUpdate && this.deps.resumePromisedUpdate) {
+    if (promisedUpdate && this.deps.resumePromisedUpdate && !this.promiseHeld(commitment)) {
       try {
         await this.deps.resumePromisedUpdate(commitment);
       } catch (err) {

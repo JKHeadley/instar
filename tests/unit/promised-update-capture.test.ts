@@ -209,6 +209,24 @@ describe('when nothing follows — the reminder fires and hands the promise back
     expect(rep.sent).toBe(0);
   });
 
+  it('a stop during delivery prevents the handoff without repeating the delivered line', async () => {
+    capture().onMessageLogged(msg());
+    now = Date.parse('2026-11-08T03:16:00.000Z');
+    let stopped = false;
+    const send = vi.fn(async () => { stopped = true; });
+    const resume = vi.fn();
+    const r = new CheckInReminderReconciler({
+      tracker, send, now: () => now, resumePromisedUpdate: resume,
+      promiseStopHolds: () => stopped,
+    }, { enabled: true, dryRun: false });
+    await r.runPass();
+    stopped = false;
+    await r.runPass();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+    expect(openPromises()[0].checkInReminderSentAt).toBeTruthy();
+  });
+
   it('after the time: one honest line, then the promise goes back to the session', async () => {
     capture().onMessageLogged(msg());
     now = Date.parse('2026-11-08T03:16:00.000Z'); // 7:16 PM
