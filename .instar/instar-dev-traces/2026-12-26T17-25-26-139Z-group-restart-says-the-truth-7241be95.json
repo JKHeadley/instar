@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-restart-says-the-truth",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T17:25:26.139Z",
+  "artifactPath": "upgrades/side-effects/group-restart-says-the-truth.md",
+  "artifactSha256": "1a08bdda9968784203962f18a5a4e9dfa1fc8a720046759907936514a5127d72",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/restartRefusalText.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/e2e/restart-refused-answer-lifecycle.test.ts",
+    "tests/unit/restart-says-the-truth.test.ts",
+    "tests/unit/restartRefusalText.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three runtime files, about 40 lines. No setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/restart-says-the-truth.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restart-says-the-truth.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6e356957fd3a92e75d7f892953e2cf96f41f0e14696e4063ba26445601a120f2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T17:25:26.456Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}

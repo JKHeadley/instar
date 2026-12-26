@@ -224,6 +224,7 @@ import { closeAllSqlite } from '../core/SqliteRegistry.js';
 import { DP_SUBSCRIPTION_RELOGIN_ACTION, DP_TELEGRAM_ORIGIN_RECOVERY } from '../data/provenanceCoverage.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS } from '../core/SessionManager.js';
+import { restartRefusalText } from '../core/restartRefusalText.js';
 import type { AgyTopicEntry } from '../core/AgyTopicSessions.js';
 import {
   sharedLifelineIngressSecretHolder,
@@ -2554,15 +2555,16 @@ function wireTelegramCallbacks(
   // pre-PR inline kill bypassed sessionManager.killSession and so the
   // kill hook never fired, meaning resume UUIDs were silently dropped.
   // Routing exclusively through SessionRefresh fixes that latent issue.
-  telegram.onRestartSession = async (sessionName: string, topicId: number): Promise<void> => {
+  telegram.onRestartSession = async (sessionName: string, topicId: number): Promise<string | null> => {
     if (!_sessionRefresh) {
-      console.warn(`[telegram /restart] SessionRefresh not yet wired; deferring restart for sessionName=${sessionName} topicId=${topicId}`);
-      return;
+      console.warn(`[telegram /restart] SessionRefresh not yet wired; not restarted: sessionName=${sessionName} topicId=${topicId}`);
+      return restartRefusalText(undefined);
     }
     const result = await _sessionRefresh.refreshSession({ sessionName, reason: 'telegram-/restart' });
     if (!result.ok) {
       console.warn(`[telegram /restart] SessionRefresh refused sessionName=${sessionName} code=${result.code}`);
     }
+    return restartRefusalText(result);
   };
 
   // /sessions — list running sessions

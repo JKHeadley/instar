@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-26T17:25:45.975Z",
+  "slug": "group-restart-says-the-truth",
+  "headCommit": "b7c15f46a6b49921851f5cc71179bea56e910b10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/restartRefusalText.ts",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6e356957fd3a92e75d7f892953e2cf96f41f0e14696e4063ba26445601a120f2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three runtime files, about 40 lines. No setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T17-25-26-139Z-group-restart-says-the-truth-7241be95.json",
+      "hash": "c5eaec06f184d6b078f420ce6f58e2e7d465da6f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restart-says-the-truth.md",
+      "hash": "302aecd2e43dbcf05cae30126652b40311c0f508",
+      "stagedHash": "302aecd2e43dbcf05cae30126652b40311c0f508"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 78
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 210
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 119
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 172
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 35
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 94
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 373
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "9b86a4cb921a1cf3ffd25f83db09435d3e1ab409",
+        "stagedBlob": "7de861d8a291163b982e0e5e7d9235b12ac6d55e"
+      },
+      {
+        "path": "src/core/restartRefusalText.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "be6e524f48bc0e2eb7f09d9e1467b1fe6d049bb0"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "5592ddcfb8fc5575af2718d629df72d748dcbca3",
+        "stagedBlob": "848d8159760327667bf071104d139959a16fa978"
+      }
+    ]
+  }
+}
