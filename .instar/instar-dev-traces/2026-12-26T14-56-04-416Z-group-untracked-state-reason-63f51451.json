@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-untracked-state-reason",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:56:04.416Z",
+  "artifactPath": "upgrades/side-effects/group-untracked-state-reason.md",
+  "artifactSha256": "cd02504cca9ca75799d74231abcad3a8d003f24c16b8d2d193b271106bde5ee8",
+  "coveredFiles": [
+    "dashboard/console/projects-model.js",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sentence in an opened row: no route, no authority and no stored data; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/untracked-state-reason.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-untracked-state-reason.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "29d9b5097253122d8f99e1bd7e9ce1fdefaf0fb470e83f49ec77fe7629d6e6ff",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T14:56:04.733Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

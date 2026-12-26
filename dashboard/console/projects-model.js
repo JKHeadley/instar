@@ -110,7 +110,8 @@ export function projectsView(data, now = Date.now()) {
       // Items nobody has checked yet are not "not done": say so instead of "0 of 3 done".
       doneLine: !done.total ? null : (done.items || []).every((i) => i.state !== 'pass' && i.state !== 'fail') ? `${done.total} to finish, not checked yet` : `${done.met} of ${done.total} done`,
       doneItems: (done.items || []).map(doneItemView),
-      whyLine: state === 'unknown' && p.why ? `Why it's not known: ${String(p.why)}` : null,
+      // A project without a done list still gets a state: its row says what that state rests on.
+      whyLine: !p.why ? null : state === 'unknown' ? `Why it's not known: ${String(p.why)}` : p.actions ? null : String(p.why),
       pausedLine: state === 'paused' && p.paused ? `You paused it on ${shortDate(p.paused.at)}${p.paused.via === 'app' ? ' in the Instar app' : ''}: "${String(p.paused.quote)}"` : null,
       ...rowNews(p, state, now),
       cards: (p.cards || []).map(cardView), moreCards: Number(p.moreCards) || 0,
