@@ -9,7 +9,7 @@ import {
   walkToEnabled, canTurnOff, canUndoOff, needsConsent, facts, applyText, refusalText, PROFILE_LABEL, PROFILE_SENTENCE, STATE_WORD,
 } from './allowed-model.js';
 import { buildServices } from './services-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, actionButton, askPin, operatorSession, forgetOperatorSession, firstPaint, arrivalScroll, markNeed } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, actionButton, askPin, operatorSession, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, toast } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
 const featureErrors = new Map(); // feature id → the server's last refusal, shown beside the row
@@ -320,12 +320,4 @@ function challenge(box) {
     no.addEventListener('click', () => done(false));
     setKids(box, el('div', { class: 'confirm' }, el('p', { class: 'confirm-text', text: 'Confirm: let the agent act without asking for this.' }), el('div', { class: 'confirm-row' }, no, yes)));
   });
-}
-
-function toast(text, action) {
-  document.querySelectorAll('.toast').forEach((t) => t.remove());
-  const t = el('div', { class: 'toast', role: 'status' }, el('span', { text }));
-  if (action) t.append(el('button', { class: 'link-btn', type: 'button', text: action.label, onclick: () => { t.remove(); action.run(); } }));
-  document.body.append(t);
-  setTimeout(() => t.remove(), 6000);
 }

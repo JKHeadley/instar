@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-26T20:34:02.621Z",
+  "slug": "group-wish-not-to-be-asked-bad-line-and-signed-orders",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 250,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/allowed.js",
+      "dashboard/console/console.css",
+      "dashboard/console/ui.js",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/poolRouteGet.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/work-board-cards-instead-of-asking.md",
+      "src/memory/TopicMemory.ts",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 207,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2279441268fcb92e17e5acca6a57da9a3743bb7b0dac746ea3c1cfbe9afccbf1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One small addition to a card with a specification and two corrections; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T20-33-28-703Z-group-wish-not-to-be-asked-bad-line-and-signed-orders-b98a8f58.json",
+      "hash": "9279a656d81ff465a4f49b255fbc84d2545b7374",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-wish-not-to-be-asked-bad-line-and-signed-orders.md",
+      "hash": "be178a1027cf096978211999de164ef3ab395293",
+      "stagedHash": "be178a1027cf096978211999de164ef3ab395293"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 257
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3095
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2072
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 1,
+        "deleted": 9,
+        "baseBlob": "a2fd9895fd6794926f48a0ee4707b9bd5f31a891",
+        "stagedBlob": "8911ab155fd3135d053ddbc29ff448eb04beecae"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "9222faa39df18558bc2a3edc582ecf779df0df3c",
+        "stagedBlob": "f3744a541e3df4a00ab50cdb099b8247115099dc"
+      },
+      {
+        "path": "dashboard/console/ui.js",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "b784cbad72801c8f073cfe9e28996286e14e381e",
+        "stagedBlob": "21ba55a9e04810c0f44a2553f4035673d4ea6932"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "4dad8acd18fef6502801614bebbc26a6788a24fb",
+        "stagedBlob": "560d188fb57f3eba8d325f463bc2618a261afe1b"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 23,
+        "deleted": 6,
+        "baseBlob": "3fe6574d4ad7e0707fd2ce519a2c37cc7f417fad",
+        "stagedBlob": "3bef89e47412bef107a4ba74706328691214bfa2"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 59,
+        "deleted": 8,
+        "baseBlob": "511520b56b0af35de6ff0d0f16f96738317deba3",
+        "stagedBlob": "11befa2d754c75291ed2400300bc9e7cd1be3e9b"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 39,
+        "deleted": 7,
+        "baseBlob": "ca0197dec64c54e6a23f2994348f9f9b3c8a6d18",
+        "stagedBlob": "9b5316e1043eb0de5af96dac08dd2157f36263c4"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "f1a0e19ad7f95caea89801b9d57b71b8a8a7c594",
+        "stagedBlob": "3a1fe5eee64b36547eba1779db6f709031f41b7e"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "9c0c126aadb836a471a581cdd592b7e381d150bd",
+        "stagedBlob": "029dc327523bf09a69605a05c39258dc8fbbe2b1"
+      },
+      {
+        "path": "src/data/awareness/work-board-cards-instead-of-asking.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d7621616693364eb2b7b0d3304eda25fe77d73a7",
+        "stagedBlob": "1daede3daabba153f72c4c5216267042161fd31f"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "7e870370ad65f93a20efd7c456697470a266926d",
+        "stagedBlob": "1927b5971220674dd77ff3ae4bcdd3ecc1276ee8"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "516595f7430aeff37e8cad2a5d220ef960572a1c",
+        "stagedBlob": "051ecc22a491118b6f75973eab6956430e4270c5"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "384bbd3129108d48a469d86480e445efd2beb160",
+        "stagedBlob": "3ba9d9d6111bae3b0cf66ac8da3306b3310b1447"
+      }
+    ]
+  }
+}

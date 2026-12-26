@@ -187,6 +187,54 @@ describe('TopicMemory.rebuild() — a restore that cannot finish keeps the rows'
     expect(tm.getLastRebuildReport()!.refused).toBe(false);
   });
 
+  // ── a value the store cannot hold: skipped like a missing one ──────────────
+
+  const UNSTORABLE: Array<[string, Record<string, unknown>]> = [
+    ['text is an object', { text: { body: 'garden' } }],
+    ['text is true', { text: true }],
+    ['the session name is false', { sessionName: false }],
+    ['timestamp is an object', { timestamp: { seconds: 1 } }],
+    ['the message number is a list', { messageId: [13] }],
+    ['the sender name is an object', { senderName: { first: 'Alex' } }],
+    ['the session name is a list', { sessionName: ['s'] }],
+  ];
+
+  it.each(UNSTORABLE)('a line where %s is skipped, and every line around it lands', async (_what, wrong) => {
+    const later = { ...TELEGRAM_ROWS[1], messageId: 14, text: 'telegram after it' };
+    writeJsonl(telegramLog, [TELEGRAM_ROWS[0], { ...TELEGRAM_ROWS[1], messageId: 13, ...wrong }, later]);
+    writeJsonl(slackLog, [slackRow('1762300000.000100', 'slack after it')]);
+
+    await tm.importAllLogs(telegramLog);
+    expect(tm.getRecentMessages(4242, 50).map((m) => m.messageId).sort()).toEqual([11, 14]);
+    expect(tm.getMessageCount(slackSyntheticTopicId(CHANNEL))).toBe(1);
+  });
+
+  it('a rebuild restores every other line and counts only what it can restore', async () => {
+    writeJsonl(telegramLog, TELEGRAM_ROWS);
+    await tm.importAllLogs(telegramLog);
+    writeJsonl(telegramLog, [...TELEGRAM_ROWS, { ...TELEGRAM_ROWS[0], messageId: 13, text: { body: 'garden' } }]);
+
+    expect(await tm.rebuild(telegramLog)).toBe(2);
+    expect(tm.stats().totalMessages).toBe(2);
+    expect(tm.getLastRebuildReport()!).toMatchObject({ refused: false, restorable: 2, deleted: 2, restored: 2 });
+  });
+
+  it('a rebuild deletes nothing when the log holds only such lines', async () => {
+    writeJsonl(telegramLog, TELEGRAM_ROWS);
+    await tm.importAllLogs(telegramLog);
+    writeJsonl(telegramLog, TELEGRAM_ROWS.map((r) => ({ ...r, senderName: { first: 'Alex' } })));
+
+    expect(await tm.rebuild(telegramLog)).toBe(0);
+    expect(tm.stats().totalMessages).toBe(2);
+    expect(tm.getLastRebuildReport()!).toMatchObject({ refused: true, reason: 'sources-hold-no-restorable-message', restorable: 0, deleted: 0 });
+  });
+
+  it('a number as text and missing names are still stored', async () => {
+    writeJsonl(telegramLog, [{ messageId: 15, topicId: 4242, text: 42, timestamp: '2026-11-05T01:02:00Z' }]);
+    expect(await tm.importFromJsonl(telegramLog)).toBe(1);
+    expect(tm.getLastImportStats()!.missingFields).toBe(0);
+  });
+
   // ── property 2: the delete is reversible, whatever threw ───────────────────
 
   it('restores every pre-existing row when the import throws part-way through', async () => {

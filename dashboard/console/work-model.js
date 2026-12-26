@@ -173,6 +173,7 @@ const TAP_WORDS = {
   approve: 'Approved', answer: 'Answered the question', 'confirm-done': 'Confirmed it is done', unhold: 'Released a hold',
   retry: 'Asked the agent to try again', unarchive: 'Restored it from the archive', hold: 'Put it on hold',
   'withdraw-approval': 'Withdrew approval', reopen: 'Reopened it', archive: 'Archived it', redact: 'Removed it',
+  'ask-again': 'Took back the wish not to be asked about this kind of question',
 };
 export function tapWords(action) { return TAP_WORDS[action] || 'Did something the console cannot name'; }
 
@@ -200,6 +201,7 @@ const ACTION_LABEL = {
   approve: 'Approve', answer: 'Answer', 'confirm-done': 'Confirm done', reopen: 'Reopen', unhold: 'Release hold',
   retry: 'Try again', 'withdraw-approval': 'Withdraw approval', archive: 'Archive', unarchive: 'Restore',
   hold: 'Put on hold', redact: 'Remove for good', 'close-done': 'Done', 'close-not-important': 'Not important',
+  'approve-kind': 'Approve, and don\'t ask me again about this kind', 'ask-again': 'Ask me about this kind again',
 };
 export function actionLabel(a) { return ACTION_LABEL[a] || a; }
 
@@ -207,6 +209,22 @@ export function actionLabel(a) { return ACTION_LABEL[a] || a; }
 /** A server that can record a close names whose turn it is on every card; an older one cannot keep the note. */
 export function canClose(card) { return Boolean(card) && typeof card.turn === 'string'; }
 export const CLOSE_NOTE_MAX = 2000;
+// ── "don't ask me again about this kind" (docs/specs/work-card-ask-kind.md): a wish about questions, never a permission ──
+export const ASK_KIND_MIN = 3;
+export const ASK_KIND_MAX = 80;
+export const ASK_KIND_WORDS = { label: 'Kind of question', hint: 'Agents are told not to ask you about this again. They get no new rights: what needs your approval still comes to you. You can take it back on this card.', missing: 'Name the kind of question in 3 to 80 characters, for example: restarting our own machines.' };
+/** The phrase the server offers on this card, or null (also for a server that does not know it). */
+export function askKindOf(card) { return card && typeof card.askKind === 'string' && card.askKind ? card.askKind : null; }
+/** What the card says about the wish in force: only from what the server stored. */
+export function stopAskingLine(card) { const s = card && card.stopAsking; return s && typeof s.about === 'string' ? `You asked not to be asked again about: ${s.about}` : null; }
+/** What taking the wish back on this card means, before and after the tap: other cards may carry the same wish, and it stays in force there. */
+export function askAgainLine(card, done = false) {
+  const also = card && card.stopAsking && card.stopAsking.alsoOn;
+  if (!also) return 'Agents may ask you about this kind again.';
+  const one = also.count === 1;
+  if (done) return `This card no longer carries the wish. ${one ? `The card “${also.title}” still does` : `${also.count} other cards still do, the first is “${also.title}”`}: take it back there too.`;
+  return `This takes the wish off this card only. ${one ? `The card “${also.title}” carries it too` : `${also.count} other cards carry it too, the first is “${also.title}”`}: take it back there as well.`;
+}
 export const CLOSE_WORDS = {
   'close-done': { as: 'done', label: 'What was done', hint: 'A line on what was done. It stays on the card.', missing: 'Say in a line what was done before closing this card.' },
   'close-not-important': { as: 'not-important', label: 'Why this is not important', hint: 'The agent reads these reasons before it raises a new card.', missing: 'Say why this is not important. The agent reads these reasons before it raises a new card.' },
@@ -270,9 +288,9 @@ export function cardActions(card, { inSheet = false } = {}) {
   const add = (action, tone = 'quiet') => { if (!out.some((x) => x.action === action)) out.push({ action, label: actionLabel(action), tone }); };
   const approved = Boolean(card.approved);
   switch (card.status) {
-    case 'needs-approval': add('approve', 'primary'); break;
+    case 'needs-approval': add('approve', 'primary'); if (askKindOf(card)) add('approve-kind'); break;
     // agent-work-cards-default §7: the card's own Approve; "Approve and widen" lives on the aggregated row (needs-model.js).
-    case 'not-started': add('approve', 'primary'); break;
+    case 'not-started': add('approve', 'primary'); if (askKindOf(card)) add('approve-kind'); break;
     case 'waiting-on-person': if (card.question) add('answer', 'primary'); break;
     case 'claims-done': if (card.claim) { add('confirm-done', 'primary'); add('reopen'); } break;
     case 'done': if (card.claim) add('reopen'); break;
@@ -286,6 +304,8 @@ export function cardActions(card, { inSheet = false } = {}) {
   // A close in force is closed whatever the status reads (an unreadable record makes it 'unknown'): reopening it names the close itself.
   const closed = card.status === 'archived' || Boolean(card.closeout);
   if (card.closeout && card.closeout.tapId) add('unarchive', 'primary');
+  // Where "Withdraw approval" would reopen a finished or closed card, only the wish itself can be taken back.
+  if (stopAskingLine(card) && !out.some((x) => x.action === 'withdraw-approval')) add('ask-again');
   // An answer can be given while the card is in another state too (a question on a held card).
   if (card.question && card.status !== 'waiting-on-person' && !closed) add('answer');
   if (!closed) {
@@ -328,6 +348,13 @@ export function tapBody(card, action, extra = {}) {
   let miss = null;
   switch (action) {
     case 'approve': miss = need(card.materialHash, 'This card cannot be approved as it stands.'); body.materialHash = card.materialHash; break;
+    case 'approve-kind': {
+      const about = typeof extra.about === 'string' ? extra.about.trim() : '';
+      miss = need(card.materialHash && askKindOf(card), 'This card cannot be approved that way as it stands.')
+        || (about.length < ASK_KIND_MIN || about.length > ASK_KIND_MAX ? { ok: false, reason: ASK_KIND_WORDS.missing } : null);
+      body.action = 'approve'; body.materialHash = card.materialHash; body.askKindShown = card.askKind; body.stopAskingAbout = about; break;
+    }
+    case 'ask-again': miss = need(card.stopAsking && card.stopAsking.tapId, 'There is nothing to take back.'); if (card.stopAsking) body.names = card.stopAsking.tapId; break;
     case 'answer': {
       const q = card.question;
       const answer = typeof extra.answer === 'string' ? extra.answer.trim() : '';
@@ -412,6 +439,8 @@ export function tapCovers(card, action, extra = {}) {
   };
   switch (action) {
     case 'approve': full(); lines.push({ label: 'Your approval', text: 'Lets the agent start on exactly this card. Any later change to it needs your approval again.' }); break;
+    case 'approve-kind': full(); lines.push({ label: 'Your approval', text: 'Lets the agent start on exactly this card. Any later change to it needs your approval again.' }, { label: 'Prefer not to be asked about', text: String(extra.about || '').trim() }, { label: 'What that means', text: ASK_KIND_WORDS.hint }); break;
+    case 'ask-again': lines.push({ label: 'Kind of question', text: String((card.stopAsking && card.stopAsking.about) || '') }, { label: 'Taking it back', text: `${askAgainLine(card)} Nothing else on this card changes.` }); break;
     case 'answer':
       lines.push({ label: 'Question', text: String((card.question && card.question.text) || '') });
       if (card.recommendation && !yesNoProjectQuestion(card)) lines.push({ label: neutralProjectAnswer(card) ? 'How to reply' : 'The agent recommends', text: String(card.recommendation) });
@@ -435,7 +464,7 @@ export function tapCovers(card, action, extra = {}) {
     case 'hold': lines.push({ label: 'Putting on hold', text: 'The agent stops work on this card until you release it. This always goes through.' }); break;
     case 'withdraw-approval': lines.push(card.phoneOnly
       ? { label: 'Stopping this app', text: 'The app stops running. Turning it back on comes in a later update. This always goes through.' }
-      : { label: 'Withdrawing approval', text: 'The agent stops and waits for your approval again. This always goes through.' }); break;
+      : { label: 'Withdrawing approval', text: `The agent stops and waits for your approval again. ${stopAskingLine(card) ? `${askAgainLine(card)} ` : ''}This always goes through.` }); break;
     case 'archive': lines.push({ label: 'Archiving', text: 'The card leaves the board. You can restore it later.' }); break;
     case 'close-done':
       if (yesNoProjectQuestion(card)) { lines.push({ label: 'Question', text: String(card.question.text) }, { label: 'Your answer', text: 'Yes' }, { label: 'What happens', text: 'The question leaves your list. You can reopen it later.' }); break; }
@@ -455,6 +484,8 @@ export function pinExplain(card, action) {
 
 // ── refusals, in words ────────────────────────────────────────────────────
 const REFUSAL_WORDS = {
+  'ask-kind-invalid': ASK_KIND_WORDS.missing,
+  'ask-kind-not-offered': 'This card no longer offers that choice. Nothing was recorded.',
   'stale-card': 'The card changed since you opened it. Look at it again before deciding.',
   'question-replaced': 'The agent replaced that question with a new one. Look at the new question.',
   'card-removed': 'This card was removed.',
@@ -809,7 +840,7 @@ export function tileAsk(card, brief) {
   return (brief && brief.ask) || str(c.needLine);
 }
 
-const QUIET_ACTIONS = new Set(['hold', 'redact']);
+const QUIET_ACTIONS = new Set(['ask-again', 'hold', 'redact']);
 /**
  * The card's buttons in three ranks: one primary (filled), the other real choices (outlined), and the quiet
  * ones (Put on hold, Remove for good) shown as plain text. The tile shows only the primary.

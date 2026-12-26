@@ -259,7 +259,7 @@ type ParsedLogLine =
   | { kind: 'message'; msg: TopicMessage }
   /** Not JSON at all. */
   | { kind: 'malformed' }
-  /** Valid JSON with no text, or no key this store can use. */
+  /** Valid JSON with no text, no key this store can use, or a value the store cannot hold. */
   | { kind: 'missing-fields' }
   /** A Slack entry the key rule refused. */
   | { kind: 'unkeyed'; detail: string };
@@ -316,6 +316,12 @@ function parseLogLine(line: string): ParsedLogLine {
     forwarded: entry.forwarded == null ? undefined : entry.forwarded === true,
     origin: coerceTopicRowOrigin(entry.rowOrigin),
   };
+
+  // The store takes only text and numbers. True/false or an object in one of these fields makes the insert throw, and a list is
+  // spread over the columns after it. One throwing line ended the whole import, so the server ran without its conversation memory.
+  const bound: unknown[] = [body.messageId, body.topicId, body.text, body.timestamp, body.sessionName, body.senderName,
+    body.senderUsername, body.telegramUserId, body.userId, body.privacyScope];
+  if (bound.some((v) => v != null && typeof v !== 'string' && typeof v !== 'number')) return { kind: 'missing-fields' };
 
   if (key.kind === 'slack') {
     return { kind: 'keyed', msg: { ...body, channelMessageId: key.channelMessageId } };

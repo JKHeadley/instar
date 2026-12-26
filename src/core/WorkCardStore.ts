@@ -83,6 +83,22 @@ export const PERMITTING_TAPS = ['approve', 'answer', 'confirm-done', 'unhold', '
 export const RESTRICTING_TAPS = ['hold', 'withdraw-approval', 'reopen', 'archive', 'redact'] as const;
 export const TAP_ACTIONS = [...PERMITTING_TAPS, ...RESTRICTING_TAPS] as const;
 export type TapAction = typeof TAP_ACTIONS[number];
+/**
+ * "Approve, and don't ask me again about this kind" (docs/specs/work-card-ask-kind.md). The agent proposes a short
+ * phrase naming the KIND of question when it writes a card (`askKind`, never edited later, not material); the owner may
+ * change it and records it with the approval itself (`stopAskingAbout` on the approve tap). It is a wish about
+ * questions: no approval, release or policy reads it. A machine on an older build drops both fields and keeps the
+ * card, its hash and the approval.
+ */
+export const ASK_KIND_MIN = 3;
+export const ASK_KIND_MAX = 80;
+/** The only acts a card may ask for to be offered the choice; a card that names no act has an unclear scope. */
+export const ASK_KIND_ACTS: ReadonlyArray<OwnerAct> = ['work', 'plan', 'merge', 'restart'];
+/** One trimmed line of 3 to 80 characters without control or direction-changing characters. */
+export function isAskKind(v: unknown): v is string {
+  return typeof v === 'string' && v === v.trim() && v.length >= ASK_KIND_MIN && v.length <= ASK_KIND_MAX && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v);
+}
+
 export function isRestrictingTap(a: string): boolean { return (RESTRICTING_TAPS as ReadonlyArray<string>).includes(a); }
 
 export const POLICIES = ['every-agent-card', 'outward-only'] as const;
@@ -410,6 +426,7 @@ function vFields(raw: Record<string, unknown>, requireAll: boolean): Record<stri
     if (!isOwnerAct(raw.act)) return null;
     out.act = raw.act;
   }
+  if (has('askKind')) { if (!requireAll || !isAskKind(raw.askKind)) return null; out.askKind = raw.askKind; }
   if (has('refs')) {
     // Non-material internal references (agent-work-cards-default §3): bounded, typed, never a URL. An older
     // machine drops the unknown field and keeps the record.
@@ -554,7 +571,7 @@ export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'req
 const KNOWN_FIELDS = [
   'recordType', 'cardId', 'by', 'at',
   'title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'conversationKey',
-  'whyYou', 'covers', 'mirror', 'brief', 'act',
+  'whyYou', 'covers', 'mirror', 'brief', 'act', 'askKind', 'stopAskingAbout',
   'principal', 'question', 'supersedes', 'reason',
   'action', 'materialHash', 'questionId', 'answer', 'claimId', 'retryOf', 'names', 'titleHash', 'policy',
   'itemId', 'text', 'attachmentIds', 'reopens', 'evidenceIds',
@@ -693,6 +710,7 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
           if (!isStr(r.note, SCHEMA_MAX.closeNote) || !(r.note as string).trim()) return null;
           out.closeAs = r.closeAs; out.note = r.note;
         }
+        if (r.stopAskingAbout !== undefined) { if (r.action !== 'approve' || !isAskKind(r.stopAskingAbout)) return null; out.stopAskingAbout = r.stopAskingAbout; }
         const a = r.action as TapAction;
         if (a === 'approve' && !out.materialHash) return null;
         if (a === 'answer' && (!out.questionId || !out.answer)) return null;
@@ -833,7 +851,10 @@ export type CardStatus = 'removed' | 'unknown' | 'archived' | 'held' | 'needs-ap
 export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string; /** Stamped writer (§6); absent on records written before it existed (legacy). */ writer?: QuestionWriter; /** The Chief of Staff wait episode a project-session question is bound to. */ waitRef?: string; /** The Chief of Staff lease epoch it was written under. */ leaseEpoch?: number; /** A decision card's bound act (shared card contract §1.1). */ decision?: CardDecision }
 export interface EvidenceState { id: string; itemId: string; text: string; attachmentIds?: string[]; materialHash: string; reopens: string[]; at: string; by: By; counts: boolean }
 export interface ClaimState { id: string; materialHash: string; reopens: string[]; evidenceIds: string[]; at: string; counts: boolean; confirmedBy?: string }
-export interface TapState { id: string; action: TapAction; by: By; at: string; hlc: HlcTimestamp; materialHash?: string; questionId?: string; answer?: string; claimId?: string; retryOf?: string; names?: string; closeAs?: CloseAs; note?: string; titleHash?: string }
+export interface TapState { id: string; action: TapAction; by: By; at: string; hlc: HlcTimestamp; materialHash?: string; questionId?: string; answer?: string; claimId?: string; retryOf?: string; names?: string; closeAs?: CloseAs; note?: string; titleHash?: string; stopAskingAbout?: string }
+
+/** The kind of question the owner asked not to be asked again, in force on this card, and the approval that carries it. */
+export interface StopAskingState { about: string; by: By; at: string; tapId: string }
 
 /** The person's close in force (the newest archive tap still standing that carries a note). */
 /**
@@ -894,6 +915,9 @@ export interface CardFold {
   agentWithdrawal: AgentWithdrawalState | null;
   /** The newest standing archive when it was a person's Done or Not important close; null otherwise. */
   closeout: CloseoutState | null;
+  /** The phrase the agent proposed when it wrote the card; null when none. */
+  askKind: string | null;
+  stopAsking: StopAskingState | null;
   redacted: { by: By; at: string } | null;
   approvalRequired: boolean;
   approvalValid: boolean;
@@ -1005,7 +1029,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
     title: '', need: '', doneWhen: [], carrier: 'agent', outward: true, links: [], recommendation: null, due: null, projectKey: null, source: null,
     whyYou: null, covers: [], mirror: null, brief: null, act: null,
     waitingOn: 'agent', materialHash: '', lastWriter: EMPTY_LAST_WRITER(), carrierTrail: [], questions: [], openQuestion: null,
-    evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], personActed: false, agentWithdrawals: [], agentWithdrawal: null, closeout: null, redacted: null,
+    evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], personActed: false, agentWithdrawals: [], agentWithdrawal: null, closeout: null, askKind: null, stopAsking: null, redacted: null,
     approvalRequired: true, approvalValid: false, approvedBy: null, withdrawn: false, currentClaim: null, needsConfirm: false, done: false, doneByAgentOwnEvidence: false,
     unknown: [], newestRecordAt: 0, newestAgentRecordAt: 0, newestAgentRecordId: null, newestHlc: null, lastMaterialChangeFields: [], lastMaterialIdx: -1, workable: false, policy: 'every-agent-card',
     refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false, requestApprovedAtCreation: false,
@@ -1060,6 +1084,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
         f.created = true; f.createdBy = by; f.createdAt = at;
         for (const k of EDITABLE_FIELDS) if (v[k] !== undefined) (f as unknown as Record<string, unknown>)[k] = v[k];
         titlesSeen.push(f.title);
+        if (typeof v.askKind === 'string') f.askKind = v.askKind;
         if (v.source) f.source = v.source as CardFold['source'];
         if (v.requester) f.requester = v.requester as CardRequester;
         if (typeof v.requestTextHash === 'string') f.requestTextHash = v.requestTextHash;
@@ -1183,16 +1208,21 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           ...(v.materialHash ? { materialHash: v.materialHash as string } : {}), ...(v.questionId ? { questionId: v.questionId as string } : {}),
           ...(v.answer ? { answer: v.answer as string } : {}), ...(v.claimId ? { claimId: v.claimId as string } : {}),
           ...(v.retryOf ? { retryOf: v.retryOf as string } : {}), ...(v.names ? { names: v.names as string } : {}),
-          ...(v.closeAs ? { closeAs: v.closeAs as CloseAs, note: v.note as string } : {}), ...(v.titleHash ? { titleHash: v.titleHash as string } : {}) };
+          ...(v.closeAs ? { closeAs: v.closeAs as CloseAs, note: v.note as string } : {}), ...(v.titleHash ? { titleHash: v.titleHash as string } : {}), ...(v.stopAskingAbout ? { stopAskingAbout: v.stopAskingAbout as string } : {}) };
         f.taps.push(t);
         switch (t.action) {
           case 'approve': {
             // Permitting: counts only when it covers the card as folded at this point.
             const hashNow = f.created ? materialHashOf(f) : '';
-            if (t.materialHash === hashNow) { approveIdx = idx; approveRec = t; }
+            if (t.materialHash === hashNow) {
+              approveIdx = idx; approveRec = t;
+              // A new phrase replaces the one in force. An approval without one leaves it standing: a phone or a
+              // Telegram button cannot express that choice, so its silence must not end it.
+              if (t.stopAskingAbout) f.stopAsking = { about: t.stopAskingAbout, by, at, tapId: t.id };
+            }
             break;
           }
-          case 'withdraw-approval': withdrawIdx = idx; break;
+          case 'withdraw-approval': withdrawIdx = idx; f.stopAsking = null; break;
           case 'answer': {
             const q = f.questions.find((x) => x.id === t.questionId);
             if (q && q.state === 'open') {
@@ -1202,7 +1232,9 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
             break;
           }
           case 'hold': holdIds.push(t.id); break;
-          case 'unhold': if (t.names) releasedHolds.add(t.names); break;
+          // Naming the approval that carries a phrase ends the phrase only. An older build reads the same record as a
+          // release of a hold that does not exist: it changes nothing there, and a finished card stays finished.
+          case 'unhold': if (t.names) releasedHolds.add(t.names); if (f.stopAsking && t.names === f.stopAsking.tapId) f.stopAsking = null; break;
           case 'archive': {
             archiveIds.push(t.id);
             // No hash from the person's screen: the fold's title is a guess, so it is marked unconfirmed.

@@ -152,6 +152,10 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     waitingOn: principalJson(c.waitingOn, name), due: c.due,
     materialHash: c.materialHash, approvalRequired: c.approvalRequired, approved: c.approvalValid, approvedBy: c.approvedBy ? { ...c.approvedBy, by: byJson(c.approvedBy.by, name) } : null,
     withdrawn: c.withdrawn, policy: c.policy,
+    // The kind of question the owner may ask not to be asked again (present only when this card offers it), and the one in force.
+    askKind: phoneOnly ? null : svc.askKindOffer(v),
+    // `alsoOn` names another card, maybe of a conversation this viewer may not read: only for the owner and the agent.
+    stopAsking: c.stopAsking ? { about: c.stopAsking.about, by: byJson(c.stopAsking.by, name), at: c.stopAsking.at, tapId: c.stopAsking.tapId, alsoOn: viewer.isOwner || viewer.isAgent ? svc.stopAskingElsewhere(c.stopAsking.about, c.cardId) : null } : null,
     question: c.openQuestion ? { id: c.openQuestion.id, text: c.openQuestion.text, options: c.openQuestion.options ?? null } : null,
     questions: c.questions.map((q) => ({ id: q.id, text: q.text, options: q.options ?? null, state: q.state, reason: q.reason ?? null, answer: q.answer ?? null, replacedBy: q.replacedBy ?? null, at: q.at })),
     evidence: c.evidence.map((e) => ({ id: e.id, itemId: e.itemId, text: e.text, attachmentIds: e.attachmentIds ?? [], counts: e.counts, at: e.at, by: byJson(e.by, name) })),
@@ -167,7 +171,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     requestedApproval: c.requestApprovedAtCreation && c.requester ? {
       at: c.createdAt, by: byJson({ kind: 'person', personKey: c.requester.personKey, proof: 'message' }, name),
     } : null,
-    taps: c.taps.map((t) => ({ id: t.id, action: t.action, at: t.at, by: byJson(t.by, name) })),
+    taps: c.taps.map((t) => ({ id: t.id, action: t.action, at: t.at, by: byJson(t.by, name), ...(t.action === 'unhold' && c.taps.some((a) => a.id === t.names && a.stopAskingAbout) ? { endsAskKind: true } : {}) })),
     unreadable: c.unknown.length ? c.unknown : null,
     workable: c.workable,
     mayHaveBeenHandedOver: v.mayHaveBeenHandedOver,
