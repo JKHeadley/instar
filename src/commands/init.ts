@@ -4998,8 +4998,38 @@ sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_])[$]\\(date(?: -u)? (?:[+]%[YymdHMSFTRDzZ
 # as plain words. A plain variable may stand behind pr and run reads: it adds arguments, and none of them writes.
 if all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
     sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_-])(?:merged(?:At|By)?|merge(?:able|Commit|StateStatus)|autoMergeRequest)(?![A-Za-z0-9_-])', 'FIELD', sys.argv[1])
-if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
-    if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
+# 26 Dec 2026: two forms that hold the word gh and can never start it are read as plain words for this one check.
+# (1) A variable named gh in any case. Every place that sets it is a statement of its own that always runs in this shell (no
+# heredoc, function, subshell, pipe, open quote, condition or loop around it) before the first use, and gives it one plain
+# word that is not gh. Every use is an argument of a reading command or of a script with a literal name. (2) The quoted search word of a grep that
+# starts a command, behind flags without a value, with nothing in it that the shell would run or end a command at.
+def plain_words(text):
+    lit = r'[A-Za-z0-9_./:@%+,=-]+'
+    begin = r'(?:\\A|[\\n;|&\\x28])[ \\t]*'
+    for name in set(re.findall(r'(?<![A-Za-z0-9_.-])gh(?==)', text, re.I)):
+        ref = r'[$](?:' + name + r'(?![A-Za-z0-9_])|[{]' + name + r'[}])'
+        sets = list(re.finditer(r'(?:\\A|(?<=[\\n;]))[ \\t]*' + name + r'=([A-Za-z0-9_./:@%+,-]+)(?=[ \\t]*(?:[\\n;]|\\Z))', text))
+        uses = list(re.finditer(ref, text))
+        data = re.compile(begin + r'(?:[A-Za-z_][A-Za-z0-9_]*=' + lit + r'[ \\t]+)*(?:cat|cmp|cut|diff|echo|[ef]?grep|head|ls|printf|tail|wc|'
+            + r'(?:bash|sh|zsh|node|python3)[ \\t]+[A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:[ \\t]+(?:' + lit + r'|\\x22[^\\x22$\\x60\\\\\\n]*\\x22|' + ref + r'))*[ \\t]+\\x22?\\Z')
+        def real(m):
+            before = re.sub(r'\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27', '', text[:m.start()])
+            if any(len(re.findall(r'(?<![A-Za-z0-9_.$/-])(?:' + a + r')(?![A-Za-z0-9_.=/-])', before)) != len(re.findall(r'[\\n;][ \\t]*' + z + r'(?![A-Za-z0-9_.=/-])', before))
+                   for a, z in (('if', 'fi'), ('for|while|until|select', 'done'), ('case', 'esac'), (r'(?<!\\S)[{](?!\\S)', '[}]'))):
+                return False
+            return not (GHW.search(m.group(1)) or re.search(r'[\\x22\\x27]|[|&\\\\][ \\t\\n]*\\Z', before)) and before.count(chr(40)) == before.count(chr(41))
+        if '<<' in text or re.search(r'\\x28[ \\t]*\\x29|(?<![A-Za-z0-9_])function(?![A-Za-z0-9_])', text):
+            continue
+        if len(sets) != len(re.findall(r'(?<![A-Za-z0-9_])' + name + r'[+]?=', text)) or not all(real(m) for m in sets):
+            continue
+        if any(u.start() < sets[-1].end() or not data.search(text[:u.start()]) for u in uses):
+            continue
+        text = re.sub(r'(?<![A-Za-z0-9_.-])' + name + r'=|' + ref, 'WORD', text)
+    word = r'(?:[^\\x22\\x27$\\x60;&|\\x28\\x29<>\\\\\\n]|\\\\[|.])*'
+    return re.sub(r'(' + begin + r'[ef]?grep(?:[ \\t]+-[acEFHhilnoqrRsvwx]+)*[ \\t]+)(?:\\x22' + word + r'\\x22|\\x27' + word + r'\\x27)', r'\\1WORD', text)
+judged = sys.argv[1] if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) else plain_words(sys.argv[1])
+if GHW.search(judged) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
+    if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(judged, m.end()) for m in GHW.finditer(judged)):
         refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
 src = strip_quoted_heredocs(sys.argv[1])
 if src == sys.argv[1] and '<<' in src:
