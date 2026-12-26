@@ -467,8 +467,7 @@ export class MachineCoherenceEpisodeManager {
     if (stalledAtOpen) ep.calmClass = undefined;
     if (this.speaks(input) && !overCap) {
       const calm = ep.calmClass === true;
-      // Calm copy carries NO fix prompt (self-heal in progress — nothing to decide);
-      // the prompt appears only on loud raises (stall/flap/major-minor/flag).
+      // Only loud raises record a proposal. The notice itself offers no reply action.
       if (!calm) this.maybeProposeFix(input, ep);
       const body = calm ? this.renderCalmBody(input, ep) : this.renderBody(input, ep);
       ep.itemRaisedAt = input.now;
@@ -882,17 +881,12 @@ export class MachineCoherenceEpisodeManager {
     });
   }
 
-  /**
-   * Calm-copy body (calm-alerting M-P2): the observed skew + self-heal-in-
-   * progress + will-escalate-if-stalled. Deliberately NO fix-it/leave-it prompt
-   * — a decision prompt on a self-healing notice is the contradictory UX the
-   * round-1 review flagged; the prompt arrives with the stall/flap escalation.
-   */
+  /** A rolling update starts quietly. A stall or repeated mismatch can raise a louder notice. */
   private renderCalmBody(input: EpisodeReconcileInput, ep: EpisodeState): { title: string; summary: string; description: string } {
     const nicks = [...this.episodeParticipants(ep)].map((m) => input.nicknameOf(m));
     const keys = [...new Set(ep.skewRowIdentities.map((id) => keyOf(id)))].join(', ');
     const summary = `My machines are briefly out of step (${keys}) while an update rolls across ${nicks.join(', ')} — self-heal is in progress.`;
-    const description = `${summary}\n\nNo action needed: the auto-updater is closing the gap and I'm watching it. If it stalls past the ceiling I'll escalate loudly with a decision prompt; if it keeps recurring I'll flag the pattern.`;
+    const description = `${summary}\n\nNo action is needed while the update runs. I'll let you know if it stalls or the difference keeps coming back.`;
     return { title: 'Machine coherence: syncing across machines (self-healing)', summary, description };
   }
 
@@ -982,55 +976,26 @@ export class MachineCoherenceEpisodeManager {
     }
   }
 
-  /**
-   * Render the §4.2 attention-item body VERBATIM (M9 — impact first, plain
-   * language; a fix the agent performs on approval; technical detail last). The
-   * peer-influenced strings (nicknames, effective values) are clamp-bounded
-   * upstream (§4.2 exposure invariant) — rendered as data, never instructions.
-   */
+  /** Describe the observed differences. Neither a typed reply nor this notice applies a proposal. */
   renderBody(input: EpisodeReconcileInput, ep: EpisodeState): { title: string; summary: string; description: string } {
     const rows = ep.skewRowIdentities;
     const nicks = [...this.episodeParticipants(ep)].map((m) => input.nicknameOf(m));
     const nickList = joinNicknames(nicks);
-    // 1. Impact first (the manifest guarantee, per row, by nickname).
-    const guarantees = uniq(rows.map((id) => guaranteeFor(id))).join('; ');
-    const summary = `My machines have drifted apart — ${nickList} aren't running as the same me: ${guarantees}.`;
-
-    // 2. A complete proposed fix (direction is canonical + always named, §4.2.1-ii),
-    //    OR a MANUAL decision block for the two excluded row classes (§4.2.1-iii:
-    //    developmentAgent + the guard's own posture — flipping either is a
-    //    graduation/blast-radius action the agent never auto-proposes).
-    const first = rows[0];
-    let fixLine: string;
-    if (isDefaultModelKey(keyOf(first))) {
-      fixLine = `They are set to different default models (${renderValueClasses(first, input.nicknameOf)}; account-default means nothing is set, so the login's own default runs). Tell me which model you want on all of them and I'll set it on each machine — I'll do nothing until you say.`;
-    } else if (!this.isAutoProposable(first)) {
-      const divergentNick = input.nicknameOf(divergentMachineFor(first, input));
-      fixLine = `This one I won't touch on my own — ${keyOf(first)} is a root switch (flipping it changes far more than this setting). It differs on ${divergentNick} vs ${restOfPoolExcluding(this.episodeParticipants(ep), divergentMachineFor(first, input), input.nicknameOf)}. Tell me which way you want it and I'll set it — I'll do nothing until you say.`;
-    } else {
-      const divergent = divergentMachineFor(first, input); // the machine to change
-      const targetValue = plainValue(targetValueClassFor(first, input));
-      const feature = plainFeatureName(first);
-      const divergentNick = input.nicknameOf(divergent);
-      const restOfPool = joinNicknames([...this.episodeParticipants(ep)].filter((m) => m !== divergent).map((m) => input.nicknameOf(m)));
-      if (divergent === input.selfMachineId) {
-        const holdsLease = input.leaseHolderMachineId === input.selfMachineId;
-        const peerNick = input.nicknameOf([...this.episodeParticipants(ep)].find((m) => m !== divergent) ?? divergent);
-        const leaseClause = holdsLease
-          ? `; I currently hold the serving lease, so the restart hands serving to ${peerNick} for that blip (a failover, named, not a surprise)`
-          : '';
-        fixLine = `Reply **fix it** and I'll switch ${feature} to ${targetValue} here on ${divergentNick} to match ${restOfPool}, then restart my own server — a ~30-second blip${leaseClause}.`;
-      } else {
-        fixLine = `Reply **fix it** and I'll switch ${feature} to ${targetValue} on ${divergentNick} from my own hands there — no remote config-write exists, so I'll confirm here when it lands (and tell you loudly if it doesn't within a few minutes).`;
+    const title = 'Machine differences';
+    const impacts = uniq(rows.map(guaranteeFor)).map(text => `• ${text}`);
+    const summary = [`I found differences between ${nickList}.`, ...impacts].join('\n');
+    const details = rows.map(id => {
+      const key = keyOf(id);
+      const values = renderValueClasses(id, input.nicknameOf);
+      if (isDefaultModelKey(key)) {
+        return `${key} (${values}). Here account-default means no model is set on that machine, so the login's own default runs.`;
       }
-    }
-    const leaveLine = `Or reply **leave it** and I'll keep this episode open without further nagging.`;
-
-    // 3. Technical detail last (secondary block).
-    const tech = rows.map((id) => `${dimensionOf(id)} · ${keyOf(id)} · ${renderValueClasses(id, input.nicknameOf)}`).join('\n');
-
-    const title = 'Machine coherence: my machines have drifted apart';
-    const description = `${summary}\n\n${fixLine}\n\n${leaveLine}\n\nTechnical detail:\n${tech}`;
+      if (NEVER_AUTO_PROPOSE_KEYS.has(key)) {
+        return `${key} (${values}). Changing this root switch affects more than this setting.`;
+      }
+      return `${key} (${values}).`;
+    });
+    const description = [summary, ...details, 'Nothing was changed. If you want one of these changed, tell me which one and how, in your own words.'].join('\n\n');
     return { title, summary, description };
   }
 }
@@ -1039,10 +1004,6 @@ export class MachineCoherenceEpisodeManager {
  *  (episodeId|key|targetMachine|targetValue). A reply confirms ONLY this tuple. */
 function proposalHash(episodeId: string, key: string, targetMachineId: string, targetValue: string): string {
   return crypto.createHash('sha256').update(`${episodeId}|${key}|${targetMachineId}|${targetValue}`).digest('hex').slice(0, 16);
-}
-
-function restOfPoolExcluding(participants: Set<string>, exclude: string, nicknameOf: (m: string) => string): string {
-  return joinNicknames([...participants].filter((m) => m !== exclude).map((m) => nicknameOf(m)));
 }
 
 // ── Pure row-identity helpers (the N1 identity is `dimension|key|sorted(id=vc)`) ──
@@ -1086,14 +1047,6 @@ function guaranteeFor(rowIdentity: string): string {
   if (dim === 'manifest') return 'the two machines built the same version differently (a dirty or locally-built dist)';
   if (dim === 'protocol') return 'the two machines speak different mesh protocol versions';
   return 'a cross-machine guarantee is halved';
-}
-function plainFeatureName(rowIdentity: string): string {
-  const dim = dimensionOf(rowIdentity);
-  if (dim === 'flag') {
-    const f = getFlagByKey(keyOf(rowIdentity));
-    if (f) return f.guarantee; // the plain-language framing (§4.2 point 2)
-  }
-  return keyOf(rowIdentity);
 }
 /** §4.2.1-ii direction: equalize toward the pool-majority value class; with no
  *  majority (the 2-machine case) toward the serving-lease-holder's value. */

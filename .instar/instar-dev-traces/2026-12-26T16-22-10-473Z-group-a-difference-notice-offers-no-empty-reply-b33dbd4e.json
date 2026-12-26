@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-difference-notice-offers-no-empty-reply",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T16:22:10.473Z",
+  "artifactPath": "upgrades/side-effects/group-a-difference-notice-offers-no-empty-reply.md",
+  "artifactSha256": "a64706991804e3c8fc52aaf41d31aafc82e1b40abe70df3a4bbe0738b705afba",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/machineCoherenceEpisodeManager.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/PostUpdateMigrator-machineCoherence.test.ts",
+    "tests/unit/machine-coherence-calm-narration.test.ts",
+    "tests/unit/machine-coherence-episode-manager.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three source files, words only: one notice and the instruction text about it. No decision, route, setting or stored form changes.",
+  "eli16Path": "upgrades/side-effects/a-difference-notice-offers-no-empty-reply.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-difference-notice-offers-no-empty-reply.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "328ec921bacb2c4b3402ffe2bd91e842e833cd473efd005d11ddcb14d463f6ae",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T16:22:10.870Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
