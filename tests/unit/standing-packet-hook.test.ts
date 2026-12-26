@@ -25,7 +25,7 @@ import crypto from 'node:crypto';
 import { PostUpdateMigrator, STANDING_PACKET_PY, SEED_CARRIER_PY } from '../../src/core/PostUpdateMigrator.js';
 import { CompactionCanary } from '../../src/monitoring/compactionCanary.js';
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
-import { LASTING_TEXT_MAX_CHARS, StandingPacketStager, renderLastingText, standingPacketDir, type PacketRowSource, type StandingPacket } from '../../src/monitoring/contextLayers/standingPacket.js';
+import { LASTING_TEXT_MAX_CHARS, LASTING_TEXT_PAGES, StandingPacketStager, lastingFile, renderLastingPages, standingPacketDir, type PacketRowSource, type StandingPacket } from '../../src/monitoring/contextLayers/standingPacket.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/unit/standing-packet-hook.test.ts';
@@ -214,10 +214,10 @@ describe('the fitter refuses a spoofed packet section', () => {
 
 describe('the second text after a compaction: what the operator said to last', () => {
   const env = (a: ReturnType<typeof agent>) => ({ PATH: process.env.PATH ?? '', HOME: a.projectDir, CLAUDE_PROJECT_DIR: a.projectDir, INSTAR_TELEGRAM_TOPIC: T });
-  const second = (a: ReturnType<typeof agent>, source = 'compact') => {
+  const second = (a: ReturnType<typeof agent>, source = 'compact', page = 1) => {
     const f = path.join(a.hooksDir, 'lasting-words.mjs');
     fs.writeFileSync(f, PostUpdateMigrator.getLastingWordsHook(), { mode: 0o755 });
-    const r = spawnSync('node', [f], { input: JSON.stringify({ source }), env: env(a), timeout: 60_000, encoding: 'utf-8' });
+    const r = spawnSync('node', [f, ...(page > 1 ? [String(page)] : [])], { input: JSON.stringify({ source }), env: env(a), timeout: 60_000, encoding: 'utf-8' });
     expect(r.status).toBe(0);
     return r.stdout;
   };
@@ -242,7 +242,7 @@ describe('the second text after a compaction: what the operator said to last', (
   };
   /** The second text for these messages when the short text shows none of them. */
   const unshown = (a: ReturnType<typeof agent>, ids: number[], getRow = (_t: number, id: number) => a.rows.get(id) ?? null) =>
-    renderLastingText(a.store, { getRow }, { topicKey: T, deliveredSpans: [], fullPacketPath: '/x' } as unknown as StandingPacket, ids);
+    renderLastingPages(a.store, { getRow }, { topicKey: T, deliveredSpans: [], fullPacketPath: '/x' } as unknown as StandingPacket, ids).join('\n');
 
   it('shows his chosen words, or the whole short message; the long one without chosen words is counted, a single order is not named', () => {
     const a = withLasting(12);
@@ -261,13 +261,63 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(ids).toEqual([...ids].sort((x, y) => y - x));
   });
 
-  it('stays within its size however many there are, and says how many are left out', () => {
+  const pages = (a: ReturnType<typeof agent>) => Array.from({ length: LASTING_TEXT_PAGES }, (_, i) => second(a, 'compact', i + 1));
+  const numbers = (text: string) => [...text.matchAll(/^- #(\d+)/gm)].map((m) => Number(m[1]));
+
+  it('takes as many pages as it needs: each fits one hook, names its place, and together they show every decision once, newest first', () => {
     const a = withLasting(300);
-    const out = second(a);
-    const lines = out.match(/^- #/gm)!.length;
-    expect(out.length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
-    expect(lines).toBeGreaterThan(50);
-    expect(out).toMatch(/\d{3} more lasting message\(s\) of his are not shown here/);
+    const all = pages(a);
+    const used = all.filter(Boolean);
+    expect(used.length).toBeGreaterThan(1);
+    expect(used.length).toBeLessThan(LASTING_TEXT_PAGES);
+    expect(all.slice(used.length).join('')).toBe('');
+    used.forEach((p, i) => {
+      expect(p.length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
+      expect(p).toContain(`Page ${i + 1} of ${used.length}`);
+      if (i + 1 < used.length) expect(p).toContain(lastingFile(T, i + 2));
+    });
+    const shown = numbers(used.join(''));
+    expect(shown).toEqual([...new Set(shown)].sort((x, y) => y - x));
+    const short = compact(a).stdout;
+    for (let i = 0; i < 300; i++) expect([short.includes(`[end #${100 + i}]`), shown.includes(100 + i)].filter(Boolean)).toHaveLength(1);
+    // Only the long one without chosen words is counted, on the last page.
+    expect(used.at(-1)).toContain('1 more lasting message(s) of his are not shown here');
+    expect(used.slice(0, -1).join('')).not.toContain('are not shown here');
+  });
+
+  it('a topic that needs one page gets one, without a page number', () => {
+    const [first, ...rest] = pages(withLasting(12));
+    expect(first).toContain('Wish');
+    expect(first).not.toMatch(/Page \d/);
+    expect(rest.join('')).toBe('');
+  });
+
+  it('beyond the last page the oldest are counted, and the text says how many and where to look', () => {
+    const all = pages(withLasting(900));
+    expect(all.every(Boolean)).toBe(true);
+    const shown = numbers(all.join(''));
+    const left = Number(/^(\d+) more lasting message\(s\) of his are not shown here: search \S+/m.exec(all.at(-1)!)![1]);
+    expect(left).toBeGreaterThan(1);
+    expect(Math.max(...shown)).toBeGreaterThan(900);
+    expect(shown).not.toContain(100);
+  });
+
+  it('a full page is printed whole in a script that needs three bytes for each character', () => {
+    const a = withLasting(12);
+    const dir = standingPacketDir(a.stateDir);
+    const page = '水'.repeat(LASTING_TEXT_MAX_CHARS);
+    fs.writeFileSync(path.join(dir, lastingFile(T, 1)), page);
+    const pointer = JSON.parse(fs.readFileSync(path.join(dir, `${T}.json`), 'utf-8'));
+    fs.writeFileSync(path.join(dir, `${T}.json`), JSON.stringify({ ...pointer, lastingSha256: crypto.createHash('sha256').update(page).digest('hex') }));
+    expect(second(a)).toBe(`${page}\n`);
+  });
+
+  it('a changed further page is not shown, and the first one still is', () => {
+    const a = withLasting(300);
+    const file = path.join(standingPacketDir(a.stateDir), lastingFile(T, 2));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('water', 'drown'));
+    expect(second(a, 'compact', 2)).toBe('');
+    expect(second(a)).toContain('Page 1 of');
   });
 
   it('prints nothing outside a compaction, with recovery switched off, for a changed file, and when there is nothing to add', () => {
@@ -329,9 +379,20 @@ describe('the second text after a compaction: what the operator said to last', (
       return JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf-8')).hooks.SessionStart);
     };
     const once = run();
-    expect(once.split('lasting-words.mjs')).toHaveLength(2);
     expect(once).toContain('echo mine');
     expect(run()).toBe(once);
+    // One hook per page, and an agent that has only some pages gets the missing ones.
+    expect(once.match(/lasting-words\.mjs[^"]*"( \d)?/g)).toHaveLength(LASTING_TEXT_PAGES);
+    const settings = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    const all = settings.hooks.SessionStart as { hooks: unknown[] }[];
+    const pagesOf = (e: unknown) => JSON.stringify(e).includes('lasting-words.mjs');
+    const entry = all.find(pagesOf)!;
+    for (const has of [entry.hooks.slice(0, 1), entry.hooks.slice(0, 3)]) {
+      fs.writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [...all.filter((e) => !pagesOf(e)), { ...entry, hooks: has }] } }));
+      const after = run();
+      for (const page of entry.hooks) expect(after.split(JSON.stringify(page))).toHaveLength(2);
+      expect(run()).toBe(after);
+    }
   });
 });
 

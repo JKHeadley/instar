@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-lasting-wishes-take-as-many-pages-as-they-need",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T21:48:40.383Z",
+  "artifactPath": "upgrades/side-effects/group-lasting-wishes-take-as-many-pages-as-they-need.md",
+  "artifactSha256": "3c0a5cae7b3cd8a07a803c30cfddbcd6ec91e9f195de35f199e90784654b6425",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/templates/hooks/settings-template.json",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four source files; how many pages of a text the agent gets. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/lasting-wishes-take-as-many-pages-as-they-need.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lasting-wishes-take-as-many-pages-as-they-need.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "28b6b47c566016e2c3e829ade871f89c4ca638047718eae004aaf76c7d15f49f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T21:48:40.820Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt, schedule or call is added."
+  }
+}

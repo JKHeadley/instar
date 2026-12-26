@@ -585,9 +585,11 @@ The same call also chooses the words that carry a lasting message on their own, 
 most 300 characters; the store keeps only where they stand in it, so they are always
 cut from the message itself. The model then names what the words leave out; if that
 would change what an agent does, they are not kept. What the short text has no room for follows as a second
-text of at most 8,000 characters from its own SessionStart hook (`lasting-words.mjs`,
-compaction only): one line each, newest first, those words or the whole message when
-it is short; the rest is counted. G replicates **per entry** (14), so this floor
+text from its own SessionStart hook (`lasting-words.mjs`, compaction only): one line
+each, newest first, those words or the whole message when it is short. It takes as
+many pages of at most 9,500 characters as it needs, up to six, each its own hook entry,
+because Claude Code passes at most 10,000 characters of one hook; what is beyond that is
+counted on the last page. G replicates **per entry** (14), so this floor
 is never cut by a record cap. Archived entries stay retrievable with their
 quotes.
 
