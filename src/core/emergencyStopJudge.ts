@@ -15,7 +15,9 @@ const point: JevPoint = {
   question: 'Does this message clearly instruct the agent to stop its current work immediately as an emergency? A standalone stop command can qualify. A request to stop a specific conversational behavior, a negation, a quoted instruction, or a discussion of the stop mechanism does not qualify. An isolated affirmation or a reference that depends on earlier conversation does not qualify. If uncertain, do not infer an emergency.',
   stage: 'live',
   model: 'jev-1.13.0',
-  band: { noMax: 0.25, yesMin: 0.9 },
+  // A missed stop costs more than a wrong one (a stopped session can be started again), so Jev acts
+  // from 0.4 on: clear stops measured as low as 0.44, messages that are no stop at most 0.29.
+  band: { noMax: 0.25, yesMin: 0.4 },
   timeoutMs: 1_500,
   maxStateBytes: 20_000,
   auditRate: 0,
