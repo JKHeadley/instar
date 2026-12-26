@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-standby-retries-keep-the-same-lines",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T21:03:13.482Z",
+  "artifactPath": "upgrades/side-effects/group-standby-retries-keep-the-same-lines.md",
+  "artifactSha256": "c70c9993d8958e8618efcb44d32ce59056cd9f5a988bac0636daf4c899c2f355",
+  "coveredFiles": [
+    "src/core/LiveTailSource.ts",
+    "tests/unit/LiveTailSource.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the sender changes. Unit cases include the receiving buffer. Existing route and handoff cases cover the surrounding path.",
+  "eli16Path": "upgrades/side-effects/standby-retries-keep-the-same-lines.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-standby-retries-keep-the-same-lines.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8c5921295ea66a3b87ed7d65933eadead1c8f26bf44b2424726ccfc509189d7a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T21:03:13.715Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
