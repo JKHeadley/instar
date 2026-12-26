@@ -580,7 +580,9 @@ describe('review gate', () => {
     expect(approverIndependence('JK', { ...none, agentGithubAccounts: null }).reasons).toEqual(['agent-github-accounts-unreadable']);
     // An unreadable vault proves nothing either.
     expect(approverIndependence('JK', { ...none, vaultNames: null }).reasons).toEqual(['vault-names-unreadable']);
-    expect(approverIndependence('JK', { ...none, agentGithubLogin: 'jk' }).reasons).toEqual(['agent-github-login']);
+    expect(approverIndependence('JK', { ...none, agentGithubLogin: 'jk', agentGithubAccounts: ['jk'] }).reasons).toEqual(['agent-github-login', 'agent-github-account']);
+    for (const agentGithubAccounts of [[], ['another-bot']]) expect(approverIndependence('JK', { ...none, agentGithubAccounts }).reasons).toEqual(['agent-github-accounts-unreadable']);
+    expect(approverIndependence('JK', { ...none, agentGithubAccounts: ['jk'] }).reasons).toEqual(['agent-github-accounts-unreadable', 'agent-github-account']);
     expect(approverIndependence('JK', { ...none, agentGithubLogin: null }).reasons).toEqual(['agent-github-login-unreadable']);
     expect(approverIndependence('JK', { ...none, profileAccounts: [{ service: 'github', identity: 'JK' }] }).reasons).toEqual(['browser-profile-account']);
     expect(approverIndependence('JK', { ...none, profileAccounts: [{ service: 'google', identity: 'JK', vaultRefs: ['g'] }] }).reasons).toEqual(['tagged-vault-entry']);

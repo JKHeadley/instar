@@ -102,13 +102,21 @@ const EXECUTOR_REASON_WORDS = {
   'not-checked-yet': 'not checked yet',
 };
 
+/** The whole sentence where "The fix worker is …" would mislead: a current check that could not read, or a limit of zero. */
+export function executorStateSentence(status) {
+  if (status?.reason === 'ok' && status.limits?.maxStartsPerDay === 0) return 'The fix worker is ready, but its limit is zero starts a day, so it starts nothing.';
+  const reasons = status?.reason === 'approver-not-independent' ? status.availability?.independence?.reasons || [] : [];
+  return reasons.includes('agent-github-login-unreadable') || reasons.includes('agent-github-accounts-unreadable')
+    ? 'The latest check could not verify the GitHub sign-in or account list. The fixer will stay paused until both checks succeed.' : null;
+}
+
 /** One plain paragraph for the executor status. */
 export function executorText(status) {
   if (!status) return 'The fix worker is not available on this machine.';
   const words = status.needsApproverAcceptance === true
     ? 'waiting for you: this agent could approve its own fixes as the repository owner, so it needs your one-time PIN acceptance (or leave it off)'
     : EXECUTOR_REASON_WORDS[status.reason] || status.reason || 'unknown';
-  const parts = [`The fix worker is ${words}.`];
+  const parts = [executorStateSentence(status) || `The fix worker is ${words}.`];
   if (typeof status.live === 'number') parts.push(`${status.live} attempt(s) running, ${status.openPrs || 0} fix(es) waiting for review, ${status.startsToday || 0} started today.`);
   return parts.join(' ');
 }

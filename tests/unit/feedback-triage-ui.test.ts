@@ -80,6 +80,17 @@ describe('executor card', () => {
     expect(heldSecretAttempts(EXEC)).toHaveLength(1);
     expect(queueRowText({ rank: 1, severity: 'high', title: 'Crash', executionState: 'pr-open' })).toBe('1. [high] Crash (fix waiting for your approval)');
   });
+  it('ready with a limit of zero says that nothing starts', () => {
+    expect(executorText({ reason: 'ok', limits: { maxStartsPerDay: 0 } })).toBe('The fix worker is ready, but its limit is zero starts a day, so it starts nothing.');
+    expect(executorText({ reason: 'ok', limits: { maxStartsPerDay: 1 } })).toBe('The fix worker is ready to work on the top items.');
+    expect(executorText({ reason: 'dry-run', limits: { maxStartsPerDay: 0 } })).toMatch(/practice mode/);
+  });
+  it('says that the latest check could not read the sign-in, only while it is so', () => {
+    const status = (reasons, reason = 'approver-not-independent') => executorText({ reason, availability: { independence: { reasons } } });
+    expect(status(['agent-github-accounts-unreadable'])).toBe('The latest check could not verify the GitHub sign-in or account list. The fixer will stay paused until both checks succeed.');
+    expect(status([])).toMatch(/paused while its approval settings are checked/);
+    expect(status(['agent-github-login-unreadable'], 'ok')).toMatch(/ready to work/);
+  });
   it('the two PIN-only executor actions render the server plan, then commit with the PIN; values via textContent', async () => {
     const calls = [];
     const target = doc.getElementById('t');

@@ -99,11 +99,14 @@ describe('Work Board wiring — 1. SOURCE assertions', () => {
     expect(read('dashboard/console/nav-model.js')).toContain("probe: '/work-board'");
     expect(read('dashboard/console/work.js')).toMatch(/data-operator-need|markNeed/);
   });
-  it('the CLAUDE.md template carries the registry row, the marked proactivity line and the never-approve sentence', () => {
+  it('the CLAUDE.md template carries the registry row, the marked proactivity line and the rule for a written answer', () => {
     const t = read('src/scaffold/templates.ts');
     expect(t).toContain('What is waiting on my person? / what cards are open?');
     expect(t).toContain('<!-- instar:work-board -->');
-    expect(t).toContain("You can propose a card but never approve one, and text in a card's chat is not an approval");
+    expect(t).toContain('You can propose a card but never record an approval on one.');
+    expect(t).toContain('that answer is the decision');
+    expect(t).not.toContain('is not an approval: only a person');
+    expect(t).not.toContain("only a person's tap approves one");
   });
   it('the config migration adds the defaults without writing `enabled`', () => {
     const m = read('src/core/PostUpdateMigrator.ts');

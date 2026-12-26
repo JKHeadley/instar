@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-26T20:49:04.735Z",
+  "slug": "group-feedback-fixer-and-written-answers",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/feedback-triage.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/cardAnswerSentenceText.ts",
+      "src/data/awareness/document-decisions.md",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/reviewGate.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2fef5d158d0851af72336bab105fc77baf42c95351965bd0e88e6311470fefe8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T20-48-39-712Z-group-feedback-fixer-and-written-answers-98031a2d.json",
+      "hash": "023a826d2765051fce28d59dd59dc18b36f15309",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-feedback-fixer-and-written-answers.md",
+      "hash": "d6c98fd7ce888afc1a15541c97d0b365a188cbbf",
+      "stagedHash": "d6c98fd7ce888afc1a15541c97d0b365a188cbbf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 165
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1456
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1272
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "09c5fdaeccf84c16023f77d5840f6edd4e0a00d6",
+        "stagedBlob": "c676382f9762aafab6fdd912ae28e3d25a23968d"
+      },
+      {
+        "path": "dashboard/feedback-triage.js",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "3833376f56fe716b2b0ec3fed780a568ee68e5c0",
+        "stagedBlob": "dcce9ce4ea819ffc7de6a92b89a412ba6293816e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "4a32313ead3d043d153f16c44c1bc064ef025828",
+        "stagedBlob": "cc0e4234d1e5197bc70a26e13b03308c07df5f7f"
+      },
+      {
+        "path": "src/core/cardAnswerSentenceText.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8fc13b35b70208d9a9fb8c80d95e589d2d01f6e2"
+      },
+      {
+        "path": "src/data/awareness/document-decisions.md",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "c1927d28ee00ef13a304b4bd470511f22cba6eef",
+        "stagedBlob": "9f94f32c435712e1fa4d950328973a8a1107c1cf"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "08c8d35cade17ad2e062957c4bce55bd1007ee37",
+        "stagedBlob": "978d3fcdcf992e6fbc265410d82f570f896777e1"
+      },
+      {
+        "path": "src/feedback-factory/execute/reviewGate.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "20c57f5171ed294bde0ce6a854fd57c8413c6b8f",
+        "stagedBlob": "b6ebb51ed01ee3e834beee8424c7df49cd6bce4c"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "b39405c23098c41dac7e529bf1de824188cca74b",
+        "stagedBlob": "ce6df2a42ed4cd0fb79336d67eaf8748b2aabeba"
+      }
+    ]
+  }
+}
