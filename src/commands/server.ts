@@ -36694,7 +36694,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             })().finally(() => { identityActivationInFlight = null; });
             return identityActivationInFlight;
           };
-          await reconcileIdentityActivation();
+          const activationFailedLater = (err: unknown): void => {
+            console.warn(`[identity-recovery] periodic activation reconciliation failed: ${err instanceof Error ? err.message : String(err)}`);
+          };
+          if (!(await activationGateMod.waitForActivationAtStart(reconcileIdentityActivation(), activationFailedLater))) {
+            console.log('  [identity-recovery] a machine is still answering; the start goes on without waiting for it');
+          }
 
           // ── Machine-Coherence Guard (machine-coherence-guard §3.3/§3.4/§6/§7,
           // roadmap 4.1 F4/P0-1) — PURE SIGNAL, rides THIS 30s peerPresenceTick ──
@@ -36902,9 +36907,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const meshFired = (code: string): true => { meshEvidence('fired', `divergence:${code}`); return true; };
           const meshHeld = (code: string): void => meshEvidence('held', `emit-cap:${code}`);
           const peerPresenceTick = (): void => {
-            void reconcileIdentityActivation().catch((err) => {
-              console.warn(`[identity-recovery] periodic activation reconciliation failed: ${err instanceof Error ? err.message : String(err)}`);
-            });
+            void reconcileIdentityActivation().catch(activationFailedLater);
             // mesh-coherence-live-state-honesty (Fix (b)): the periodic, signal-only live-vs-config
             // mesh coherence recheck. Dev-gated dark (resolveDevAgentGate on the nested ?.enabled).
             if (resolveDevAgentGate(config.monitoring?.meshCoherenceLiveCheck?.enabled, config)) {

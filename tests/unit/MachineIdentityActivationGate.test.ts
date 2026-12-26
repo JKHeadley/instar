@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as gate from '../../src/core/MachineIdentityActivationGate.js';
 import { evaluateMachineIdentityActivation } from '../../src/core/MachineIdentityActivationGate.js';
 import { hasFreshMachineIdentityActivationProof, recordMachineIdentityActivationProof } from '../../src/core/MachineIdentityActivationGate.js';
 import type { MachineCapacity } from '../../src/core/types.js';
@@ -6,6 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const { waitForActivationAtStart } = gate as unknown as {
+  waitForActivationAtStart: (activation: Promise<unknown>, onLateError: (err: unknown) => void, waitMs?: number) => Promise<boolean>;
+};
 
 const modes = {
   'identityReannounce.enabled': 'live' as const,
@@ -65,5 +70,39 @@ describe('MachineIdentityActivationGate', () => {
         recursive: true, force: true, operation: 'MachineIdentityActivationGate.test:cleanup',
       });
     }
+  });
+});
+
+describe('the wait at the start of the server', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a machine that never answers holds the start for three seconds, not longer', async () => {
+    const went = vi.fn();
+    void waitForActivationAtStart(new Promise(() => {}), vi.fn()).then(went);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(went).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(went).toHaveBeenCalledWith(false);
+  });
+
+  it('a quick answer ends the wait at once and leaves no timer behind', async () => {
+    await expect(waitForActivationAtStart(Promise.resolve(), vi.fn())).resolves.toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('an error within the wait is thrown, a later one is handed over once', async () => {
+    const late = vi.fn();
+    const early = new Error('early');
+    await expect(waitForActivationAtStart(Promise.reject(early), late)).rejects.toBe(early);
+    expect(late).not.toHaveBeenCalled();
+    let fail!: (err: Error) => void;
+    const start = waitForActivationAtStart(new Promise((_resolve, reject) => { fail = reject; }), late);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(start).resolves.toBe(false);
+    const error = new Error('late');
+    fail(error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.mock.calls).toEqual([[error]]);
   });
 });

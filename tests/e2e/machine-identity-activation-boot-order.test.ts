@@ -1,7 +1,11 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as gate from '../../src/core/MachineIdentityActivationGate.js';
+import { PeerPresencePuller, type PeerCapacity } from '../../src/core/PeerPresencePuller.js';
 import { activateMachineIdentityAfterAuthenticatedPull, hasFreshMachineIdentityActivationProof } from '../../src/core/MachineIdentityActivationGate.js';
 import type { MachineCapacity } from '../../src/core/types.js';
 import { MachineIdentityManager, generateEncryptionKeyPair, generateSigningKeyPair, pemToBase64 } from '../../src/core/MachineIdentity.js';
@@ -10,11 +14,21 @@ import { runMachineIdentityBootRecovery } from '../../src/core/MachineIdentityBo
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
+const { waitForActivationAtStart } = gate as unknown as {
+  waitForActivationAtStart: (activation: Promise<unknown>, onLateError: (err: unknown) => void, waitMs?: number) => Promise<boolean>;
+};
+
 const roots: string[] = [];
 const removeTree = (target: string) => SafeFsExecutor.safeRmSync(target, {
   recursive: true, force: true, operation: 'machine-identity-activation-boot-order.test:cleanup',
 });
-afterEach(() => { for (const root of roots.splice(0)) removeTree(root); });
+let server: http.Server | null = null;
+afterEach(() => {
+  server?.closeAllConnections();
+  server?.close();
+  server = null;
+  for (const root of roots.splice(0)) removeTree(root);
+});
 const NOW = 1_800_000_000_000;
 const modes = {
   'identityReannounce.enabled': 'live' as const,
@@ -57,6 +71,40 @@ describe('machine identity activation production boot order', () => {
     expect(events).toEqual(['pull', 'evaluate']);
     expect(verdict.allowed).toBe(true);
     expect(hasFreshMachineIdentityActivationProof(stateDir, modes, ['m-peer'], NOW + 1)).toBe(true);
+  });
+
+  it('a start goes on without the slow machine, whose late answer still gives the permission', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-activation-slow-'));
+    roots.push(stateDir);
+    // Two machines on a real port: one answers at once, the other only when it is told to.
+    let slowAnswers!: () => void;
+    const slowAsked = new Promise<void>((asked) => {
+      server = http.createServer((req, res) => {
+        const answer = () => { res.end('{}'); };
+        if (req.url === '/quick') answer(); else { slowAnswers = answer; asked(); }
+      });
+    });
+    await new Promise<void>((ready) => { server!.listen(0, '127.0.0.1', ready); });
+    const url = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
+    const heard: string[] = [];
+    const puller = new PeerPresencePuller({
+      selfMachineId: 'm-self',
+      listPeers: () => [{ machineId: 'm-quick', url: `${url}/quick` }, { machineId: 'm-peer', url: `${url}/slow` }],
+      fetchPeerCapacity: async (_machineId, peerUrl) => (await fetch(peerUrl)).json() as Promise<PeerCapacity>,
+      recordHeartbeat: (seen) => { heard.push(seen.machineId); },
+    });
+    let allowed = false;
+    const activation = activateMachineIdentityAfterAuthenticatedPull({
+      pullAuthenticatedPresence: () => puller.pullOnce(), selfMachineId: 'm-self', requiredPeerMachineIds: ['m-peer'],
+      capacities: () => (heard.includes('m-peer') ? [peer(NOW - 1_000)] : []), localModes: modes, stateDir, now: () => NOW,
+    }).then((verdict) => { allowed = verdict.allowed; });
+    await slowAsked;
+    await expect.poll(() => heard).toEqual(['m-quick']);
+    expect(await waitForActivationAtStart(activation, () => {}, 20)).toBe(false);
+    expect({ heard, allowed }).toEqual({ heard: ['m-quick'], allowed: false });
+    slowAnswers();
+    await activation;
+    expect({ heard, allowed }).toEqual({ heard: ['m-quick', 'm-peer'], allowed: true });
   });
 
   it('refuses absent or stale authenticated peer evidence and writes no activation proof', async () => {
