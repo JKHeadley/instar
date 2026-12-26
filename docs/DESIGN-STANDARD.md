@@ -557,12 +557,12 @@ These rules can be measured without a person. They are the ones to build automat
 - **Source**: dashboard floor F3.
 
 ### DS-WORDS-6 · A message says what happened, what it means and what to do
-- **Rule**: Every notice, banner, alert and error tells the person, in this order and once each: what happened, in their terms; what it means for them; and what they need to do, or that they need do nothing.
-- **Why**: A message that is too vague cannot be acted on; one that is too technical cannot be read.
-- **Bad**: "Session respawned."
-- **Good**: "I've restarted my session for this conversation and I'm ready."
+- **Rule**: On the first line of every message, notice, banner, alert or error sent to a person, say what happened and what they need to do, or that they need do nothing. Then explain the effect in plain language. If a check could change the answer, say who is checking and what to do meanwhile; an open check is never an all-clear. Keep required links and the closing list of asks with their links and what would settle each. The first line is the opening text before the device wraps it. An ask that appears only further down breaks the rule.
+- **Why**: A message that is too vague cannot be acted on; one that is too technical cannot be read. Someone who reads only the first line, for example in a notification, must already know whether they are needed.
+- **Bad**: "Session respawned." Also a long report whose very last line is the first to say that no action is needed. Also "No action needed" on the first line with a question to the person further down.
+- **Good**: "The installation went well. No action needed." With an ask: "The new version is ready. Please approve the installation." followed by what it changes and the link.
 - **Surfaces**: All.
-- **Check**: review, using the before-and-after examples in the UX standard; fixed notices are also scanned by the existing plain-notice check.
+- **Check**: review, using the before-and-after examples in the UX standard. Cover everything but the first line: can the reader say what happened and whether they need to do something, and does the rest of the message agree? Fixed notices are also scanned by the existing plain-notice check, which does not look at the first line.
 - **Source**: UX standard Rule 8.
 
 ### DS-WORDS-7 · Settings at the top of a document never show as its text
@@ -805,3 +805,4 @@ The earlier documents stay in force for the details they hold (for example the d
 | 2026-11-27 | Added DS-WORDS-7: a document's settings block never renders as its text, with a machine check on the real renderer. The renderer fix is owned by the documents project. | DF-0007 |
 | 2026-12-10 | Added DS-DATA-12: a summary leads with visuals and its detailed text is revealed by a tap, proved by a three-second read of a phone screenshot by someone who did not make it. It is a review check; no machine check exists for it. | DF-0016 |
 | 2026-12-24 | Added DS-ACTION-9 to 11: owner asks explain the decision or step and button, exclude work that is not the owner's open decision or step, and keep the button bound to the current item and revision. | DF-0017 |
+| 2026-12-25 | Sharpened DS-WORDS-6: what happened and the ask, or that nothing is needed, stand on the first line instead of the ask coming last. It is a review check; no machine check exists for the first line. | A status message of 25 December 2026 that said only at its very end that no action was needed |

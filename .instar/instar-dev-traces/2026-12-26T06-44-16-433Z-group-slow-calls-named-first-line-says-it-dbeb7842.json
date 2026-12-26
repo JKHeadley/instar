@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-slow-calls-named-first-line-says-it",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T06:44:16.433Z",
+  "artifactPath": "upgrades/side-effects/group-slow-calls-named-first-line-says-it.md",
+  "artifactSha256": "30e2fdd51b0b171d54e0f7d97f9263304dceb126e8e19eb7d5a66028e7f49246",
+  "coveredFiles": [
+    "src/data/awareness/sync-call-recorder.md",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/slow-calls-named-first-line-says-it.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slow-calls-named-first-line-says-it.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7559636f9a9dafa8248be2a3f43364e3da07df53d39fa596607e32e9f01f4c39",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T06:44:16.778Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
