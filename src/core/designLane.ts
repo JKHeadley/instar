@@ -8,6 +8,8 @@
  * drift and the strict freshness lint fails when the lane ages out of its review
  * window. No skill, brief, prompt or awareness text names a model id; they say
  * "the design model" and code resolves it here.
+ *
+ * Governed by: Frontier Models Design and Review; Efficient Models Build.
  */
 
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';

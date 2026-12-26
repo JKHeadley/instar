@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-25T20:15:00.000Z",
+  "reviewers": [
+    "echo:codex-cli",
+    "echo:project-alignment"
+  ],
+  "findingDisposition": {
+    "noUnresolvedDesign": true,
+    "resolvedFindings": 1
+  },
+  "convergenceReport": "docs/specs/reports/frontier-design-review-family-audit-2026-12-25.md",
+  "convergenceSha256": "1e36d788adff381ad46118b0938582ffeb58f3c78bc4e59d054f84ae3dfccf1d",
+  "areas": {
+    "Building": {
+      "areaSha256": "1d6aaf84dc2696878dc94fd29633d22069da42b2e6903f1e10babbe7a1da9aa9",
+      "verdict": "accepted"
+    },
+    "The Root": {
+      "areaSha256": "b9120b7e7e9431dfe76c7bfc9e69e70779c0ff0b513656ab1dd0fec96f45e914",
+      "verdict": "accepted"
+    }
+  }
+}

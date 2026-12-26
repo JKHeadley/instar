@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-constitution-frontier-design-review",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T23:55:41.018Z",
+  "artifactPath": "upgrades/side-effects/group-constitution-frontier-design-review.md",
+  "artifactSha256": "3c8e721c453b4ccf551b8e5f8624cd50827676a53d81e6be9c3de073450b79fb",
+  "coveredFiles": [
+    "docs/audits/frontier-design-review-family-audit-2026-12-25.json",
+    "src/core/designLane.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A text change in the rule book with its generated lines, map, audits, one test count and one comment; no code path changes.",
+  "eli16Path": "upgrades/side-effects/constitution-frontier-design-review.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-constitution-frontier-design-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4a57ac586e0bac2d63b01ca103ac1b62baa86a5a3b36cec2fc5e163357d63bdf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-25T23:55:41.377Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No repair of a fault: one approved article is added to the rule book."
+  }
+}
