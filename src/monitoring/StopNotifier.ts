@@ -106,6 +106,16 @@ function clip(value: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/** The topic a notice would go to ('' = none). */
+function runTopic(input: Pick<MaybeNotifyInput, 'topicId'>): string {
+  return input.topicId ? String(input.topicId).trim() : '';
+}
+
+/** How a notice would name the run ('' = no live named run). */
+function runName(input: Pick<MaybeNotifyInput, 'runGoal'>): string {
+  return input.runGoal ? clip(input.runGoal, 120) : '';
+}
+
 export class StopNotifier {
   private readonly cfg: Required<StopNotifierConfig>;
   private readonly lastNotified = new Map<string, number>();
@@ -122,6 +132,19 @@ export class StopNotifier {
   }
 
   /**
+   * Who is missing for a stop of this session to be told to anybody; null when a
+   * `continue` verdict would be told. A question only: it sends, logs and counts
+   * nothing, so it may be asked before the verdict exists (the once-per-window
+   * limit is not part of it).
+   */
+  nobodyToTell(input: Pick<MaybeNotifyInput, 'autonomousActive' | 'topicId' | 'runGoal'>): 'disabled' | 'skipped-attended' | 'logged-unnamed' | null {
+    if (!this.enabled) return 'disabled';
+    if (this.cfg.unattendedOnly && !input.autonomousActive) return 'skipped-attended';
+    if (!runTopic(input) || !runName(input)) return 'logged-unnamed';
+    return null;
+  }
+
+  /**
    * Evaluate a stop-gate decision and, if it is a notify-worthy stall of a
    * named unattended run not seen recently, send a fixed-template heads-up to
    * that run's topic. Returns the outcome for tests. Never throws.
@@ -133,14 +156,11 @@ export class StopNotifier {
       return 'logged-unsure';
     }
     if (!isNotifyWorthyStop(input.mode, input.decision)) return 'not-worthy';
-    if (this.cfg.unattendedOnly && !input.autonomousActive) return 'skipped-attended';
-
-    const topicId = input.topicId ? String(input.topicId).trim() : '';
-    const goal = input.runGoal ? clip(input.runGoal, 120) : '';
-    if (!topicId || !goal) {
+    const nobody = this.nobodyToTell(input);
+    if (nobody === 'logged-unnamed') {
       this.safeLog(input.sessionId, 'stopped with work left, but no named run/topic to tell — log-only');
-      return 'logged-unnamed';
     }
+    if (nobody) return nobody;
 
     const now = (this.deps.now ?? Date.now)();
     const last = this.lastNotified.get(input.sessionId);
@@ -148,7 +168,7 @@ export class StopNotifier {
     this.lastNotified.set(input.sessionId, now);
 
     try {
-      this.deps.notifyTopic(topicId, input.sessionId, this.composeMessage(goal, input.lastActivity));
+      this.deps.notifyTopic(runTopic(input), input.sessionId, this.composeMessage(runName(input), input.lastActivity));
     } catch {
       // Delivery is best-effort; a sink failure must never disturb the route.
     }

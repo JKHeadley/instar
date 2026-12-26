@@ -1,4 +1,5 @@
 ---
+parent-principle: "The User Experience Is the Product — Reachability, Responsiveness, and Coherence Are Sacred"
 approved: true
 review-convergence: internal-adversarial-2026-05-27 (single-reviewer conformance pass against the six Instar standards — no-manual-work, structure>willpower, signal-vs-authority, near-silent, 3-tier-testing, migration-parity — plus a gameability/spam-risk sweep. /spec-converge not run: the branded skill is not installed on this checkout. Resolved: Layer A migration path is migrateAutonomousStopHookTopicKeyed (marker+fingerprint; bump the capability marker to ship; customized hooks left untouched). Open product decision surfaced to Justin: default enabled:true + attended-gate scope, given his explicit "tell me why it stopped" mandate weighed against the near-silent standard; shadow-mode `continue`-accuracy risk mitigated by attended-gate + 30min dedup.)
 ---
@@ -75,6 +76,15 @@ The first build sent `escalate` and `shadow + continue` notices to the lifeline 
 - **A stall with no resolved topic or no live run goal → log-only**, for the same reason: there is no run to name and nowhere a reply could reach.
 
 Justin's requirement still holds where the system can see the stop: autonomous terminal exits are always announced by Layer A in the run's report topic, and a stall the gate can point to evidence for is announced in the run's own topic. What is narrowed is the "not sure" case and the unnamed case, which now leave a log record instead of a lifeline message.
+
+### Layer B amendment (2026-12-26, no question without a listener)
+
+This applies to `shadow` mode with `monitoring.selfDeferralGuard` off. There nothing uses the model's answer except the notice above, and still the Stop hook waited for that answer at the end of every turn, also when no notice could follow. Measured on 26 December 2026 with a stand-in model that had real answering times: 5.3 to 11.9 seconds per turn, 7.7 in the middle, against 0.1 to 0.3 seconds without the question.
+
+- **In that state the model is asked only if a `continue` answer could be told to somebody.** The notifier itself says so (`StopNotifier.nobodyToTell`), and `maybeNotify` uses the same function: Telegram is connected, the notice is on, the session counts as unattended (or `unattendedOnly` is off), and it serves a topic with a live named run.
+- **What cannot be read is no "nobody".** When the notifier exists and the run file is there but cannot be read, the model is asked as before. The same holds for a guard state that is not a clear "off".
+- **Not asked is not passed.** The stop ends at once with `shortCircuit: "shadow-not-asked"`, no row is written, and `GET /internal/stop-gate/log` counts it in `shadow.notAsked`.
+- **Unchanged:** `enforce` with its continue-ceiling; the guard-on path with its own sampling, because the observation behind that guard uses the answers too; and the plain checks that ask no model.
 
 ## Why this is the right level (signal vs authority)
 

@@ -56,7 +56,7 @@ function bootLikeServer(config: Record<string, unknown>, intelligence: Intellige
   });
 }
 
-async function serve(gate: UnjustifiedStopGate, config: Record<string, unknown>, developmentAgent = false, draw = true): Promise<string> {
+async function serve(gate: UnjustifiedStopGate, config: Record<string, unknown>, developmentAgent = false, draw = true, over: Record<string, unknown> = {}): Promise<string> {
   const app = express();
   app.use(express.json());
   app.use(authMiddleware('test-token', 'test-agent'));
@@ -67,6 +67,7 @@ async function serve(gate: UnjustifiedStopGate, config: Record<string, unknown>,
     unjustifiedStopGate: gate,
     stopCheckShadowDraw: () => draw,
     stopGateDb: db,
+    ...over,
   } as any));
   server = app.listen(0);
   await new Promise<void>((r) => server!.once('listening', () => r()));
@@ -109,6 +110,20 @@ describe('Stop-gate time budget lifecycle E2E', () => {
     expect(await res.json()).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-sample' });
     const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: AUTH })).json() as { shadow: { notSampled: number } };
     expect(log.shadow.notSampled).toBe(1);
+  });
+
+  it('an ordinary agent without Telegram ends the turn without a model call', async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-gate-not-asked-e2e-'));
+    let calls = 0;
+    const gate = bootLikeServer({}, { evaluate: async () => { calls += 1; return ALLOW; } });
+    const url = await serve(gate, {}, false, true, { stopNotifier: null }); // what AgentServer passes on without Telegram
+    setMode('shadow');
+    const res = await fetch(`${url}/internal/stop-gate/evaluate`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...AUTH }, body: JSON.stringify({ sessionId: 'e2e-unheard', evidenceMetadata: { artifacts: [], signals: {}, sessionStartTs: 1 }, untrustedContent: { stopReason: 'done', recentTurns: [] } }) });
+    expect(await res.json()).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-not-asked' });
+    expect(calls).toBe(0);
+    const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: AUTH })).json() as { events: unknown[]; shadow: { notAsked: number } };
+    expect(log.shadow.notAsked).toBe(1);
+    expect(log.events).toHaveLength(0);
   });
 
   it('an unconfigured agent runs on the 14000 ms default', async () => {

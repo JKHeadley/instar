@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-stop-check-asks-only-when-heard",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T18:14:52.848Z",
+  "artifactPath": "upgrades/side-effects/group-stop-check-asks-only-when-heard.md",
+  "artifactSha256": "080ce939d1e6301f29d8f804e7ffa2714c9180412e8f4ef6109fd0b78af39aa2",
+  "coveredFiles": [
+    "src/core/AutonomousSessions.ts",
+    "src/monitoring/StopNotifier.ts",
+    "src/server/routes.ts",
+    "tests/e2e/stop-gate-time-budget-lifecycle.test.ts",
+    "tests/integration/stop-gate-shadow-deferred-budget.test.ts",
+    "tests/integration/stop-notify-named-run-route.test.ts",
+    "tests/unit/StopNotifier.test.ts",
+    "tests/unit/autonomous-run-goal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One early exit in a check that blocks nothing in this mode: no authority, no stored field, no new route; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/stop-check-asks-only-when-heard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-check-asks-only-when-heard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "20a8c68ea65a6e2addc60b83fcd2363dd749da07848f3ecdf8569491a41f3162",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T18:14:53.442Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

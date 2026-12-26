@@ -19,7 +19,7 @@ import { UnjustifiedStopGate } from '../../src/core/UnjustifiedStopGate.js';
 import { setMode, _resetForTests } from '../../src/server/stopGate.js';
 import { buildStopCheckJevFirst } from '../../src/core/JevFirstStopCheck.js';
 import type { DecisionRowInput } from '../../src/core/JudgmentProvenanceLog.js';
-import { StopNotifier } from '../../src/monitoring/StopNotifier.js';
+import { StopNotifier, type StopNotifierConfig } from '../../src/monitoring/StopNotifier.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -88,16 +88,16 @@ function writeRun(active: boolean, goal = 'Fix the Lifeline noise bug'): void {
   );
 }
 
-async function boot(verdict: string, draw = true, developmentAgent = false, stopCheckJevFirst?: ReturnType<typeof buildStopCheckJevFirst>): Promise<string> {
+async function boot(verdict: string, draw = true, developmentAgent = false, stopCheckJevFirst?: ReturnType<typeof buildStopCheckJevFirst>, over: { notifier?: StopNotifierConfig | null; guard?: unknown } = {}): Promise<string> {
   db = new StopGateDb({ dbPath: path.join(root, 'stop-gate.db') });
   const intelligence: IntelligenceProvider = { evaluate: async () => { providerCalls += 1;
       if (judgeGate) await judgeGate;
       return verdict; } };
   const gate = new UnjustifiedStopGate({ intelligence, breakerStateStore: db, breakerKey: 'named-run' });
-  const stopNotifier = new StopNotifier({
+  const stopNotifier = over.notifier === null ? null : new StopNotifier({
     notifyTopic: (topicId, sessionId, text) => sent.push({ topicId, sessionId, text }),
     log: (_kind, sessionId, detail) => logged.push({ sessionId, detail }),
-  });
+  }, over.notifier ?? {});
   const sessionManager = {
     getCachedRunningSessions: () => ({ sessions: [{ claudeSessionId: SESSION, tmuxSession: 'echo-named-run' }] }),
   };
@@ -105,7 +105,7 @@ async function boot(verdict: string, draw = true, developmentAgent = false, stop
   app.use(express.json());
   app.use(authMiddleware('test-token', 'test-agent'));
   app.use(createRoutes({
-    config: { authToken: 'test-token', stateDir, projectDir: root, projectName: 'echo', port: 0, developmentAgent },
+    config: { authToken: 'test-token', stateDir, projectDir: root, projectName: 'echo', port: 0, developmentAgent, ...('guard' in over ? { monitoring: { selfDeferralGuard: { enabled: over.guard } } } : {}) },
     stateDir,
     startTime: new Date(),
     sessionManager,
@@ -203,6 +203,114 @@ describe('notify-on-stop Layer B — named run, own topic (real evaluate route)'
     setMode('shadow');
     await post(url);
     expect(sent).toHaveLength(0);
+  });
+});
+
+
+describe('shadow mode without a listener: the model is not asked', () => {
+  async function notAsked(url: string): Promise<number> {
+    const res = await fetch(`${url}/internal/stop-gate/log`, { headers: { Authorization: 'Bearer test-token' } });
+    return ((await res.json()) as { shadow: { notAsked: number } }).shadow.notAsked;
+  }
+  async function expectNotAsked(url: string): Promise<void> {
+    setMode('shadow');
+    const json = await post(url);
+    expect(json).toMatchObject({ decision: 'allow', rule: null, reminder: '', shortCircuit: 'shadow-not-asked' });
+    expect(providerCalls).toBe(0);
+    expect(db!.recentEvents(10)).toHaveLength(0); // no row: not asked is not passed
+    expect(await notAsked(url)).toBe(1);
+    expect(sent).toHaveLength(0);
+  }
+
+  it('no autonomous run', async () => {
+    await expectNotAsked(await boot(CONTINUE));
+  });
+
+  it('a run file that says active: false', async () => {
+    writeRun(false);
+    await expectNotAsked(await boot(CONTINUE));
+  });
+
+  it('a live run, but no Telegram', async () => {
+    writeRun(true);
+    await expectNotAsked(await boot(CONTINUE, true, false, undefined, { notifier: null }));
+  });
+
+  it('a live run, but the notice is switched off', async () => {
+    writeRun(true);
+    await expectNotAsked(await boot(CONTINUE, true, false, undefined, { notifier: { enabled: false } }));
+  });
+
+  it('neither Jev nor the fallback model is asked', async () => {
+    let jevAsked = 0;
+    const jev = { getPoint: () => { jevAsked += 1; return { stage: 'live' }; }, gateway: { decide: async () => { jevAsked += 1; throw new Error('not expected'); } } };
+    await expectNotAsked(await boot(CONTINUE, true, false, jev as never));
+    expect(jevAsked).toBe(0);
+  });
+
+  it('a development agent with the guard switched off does not wait either', async () => {
+    const url = await boot(CONTINUE, true, true, undefined, { guard: false });
+    setMode('shadow');
+    expect(await post(url)).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-not-asked' });
+    expect(providerCalls).toBe(0);
+  });
+});
+
+describe('the model is still asked', () => {
+  async function expectAsked(url: string, notices: number): Promise<void> {
+    setMode('shadow');
+    expect(await post(url)).toMatchObject({ decision: 'continue' });
+    expect(providerCalls).toBe(1);
+    expect(db!.recentEvents(10)).toHaveLength(1);
+    expect(sent).toHaveLength(notices);
+  }
+
+  it('for a live run with attended sessions included, and the notice goes out once', async () => {
+    writeRun(true);
+    await expectAsked(await boot(CONTINUE, true, false, undefined, { notifier: { unattendedOnly: false } }), 1);
+  });
+
+  it('when the run file is there but cannot be read', async () => {
+    fs.mkdirSync(path.join(stateDir, 'autonomous', `${TOPIC}.local.md`)); // a folder in its place
+    await expectAsked(await boot(CONTINUE), 0);
+  });
+
+  it('when the notifier fails to answer', async () => {
+    const broken = vi.spyOn(StopNotifier.prototype, 'nobodyToTell').mockImplementationOnce(() => { throw new Error('broken'); });
+    try {
+      await expectAsked(await boot(CONTINUE), 0);
+    } finally {
+      broken.mockRestore();
+    }
+  });
+
+  it('with the self-deferral guard on, also on an ordinary agent and without a run', async () => {
+    const url = await boot(CONTINUE, true, false, undefined, { guard: true });
+    setMode('shadow');
+    expect(await post(url)).toMatchObject({ decision: 'allow', shadow: 'deferred' });
+    await vi.waitFor(() => expect(db!.recentEvents(10)).toHaveLength(1), { timeout: 5_000 });
+    expect(providerCalls).toBe(1);
+    expect(db!.recentEvents(1)[0]).toMatchObject({ shadowChance: '1-in-50' });
+  });
+
+  it('when the guard state is not a clear off', async () => {
+    const url = await boot(CONTINUE, true, false, undefined, { guard: 'unknown' });
+    setMode('shadow');
+    await post(url);
+    await vi.waitFor(() => expect(providerCalls).toBe(1), { timeout: 5_000 });
+    await vi.waitFor(() => expect(db!.recentEvents(10)).toHaveLength(1), { timeout: 5_000 });
+  });
+
+  it('in enforce mode without a run, and the ceiling still forces allow', async () => {
+    const url = await boot(CONTINUE);
+    setMode('enforce');
+    const first = await post(url);
+    expect(first).toMatchObject({ decision: 'continue' });
+    expect(first.reminder).not.toBe('');
+    expect(providerCalls).toBe(1);
+    let last = first;
+    for (let i = 0; i < 10 && last.decision === 'continue'; i++) last = await post(url);
+    expect(last).toMatchObject({ decision: 'force_allow', shortCircuit: 'continue-ceiling' });
   });
 });
 
