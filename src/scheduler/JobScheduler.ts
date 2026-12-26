@@ -2171,6 +2171,7 @@ export class JobScheduler {
       this.runHistory.recordCompletion({ runId, result: 'success', outputSummary: output || undefined });
       this.clearFailureAlertState(job.slug);
       this.noteContinuitySuccess(job.slug);
+      this.resolveFailureAlertProblem(job.slug);
       this.releaseClaim(job.slug, 'success');
     }).catch((err: unknown) => {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -2980,6 +2981,7 @@ export class JobScheduler {
         this.clearRetryState(slug);
         this.clearFailureAlertState(slug);
         this.noteContinuitySuccess(slug);
+        this.resolveFailureAlertProblem(slug);
       }
       this.releaseClaim(slug, historyRecorded ? 'success' : 'failure');
     } else if (parsed.result === 'skipped') {
@@ -3810,6 +3812,7 @@ export class JobScheduler {
     if (!failed && !skipped) {
       this.clearFailureAlertState(job.slug);
       this.noteContinuitySuccess(job.slug);
+      this.resolveFailureAlertProblem(job.slug);
     }
 
     // Alert on consecutive failures
@@ -4499,6 +4502,19 @@ export class JobScheduler {
     }
   }
 
+  /**
+   * The job has finished well, so /health no longer says that it remains failed with an undelivered alert.
+   * Only for a completed success: a start, a skip or a wait for a free place proves nothing.
+   */
+  private resolveFailureAlertProblem(slug: string): void {
+    try {
+      DegradationReporter.getInstance().resolveFeature(`JobScheduler.${slug}.delivery-sink`);
+    } catch (error) {
+      // @silent-fallback-ok — logged; a report that stays open must never turn a completed job into a failed run
+      console.error(`[scheduler] Could not close the alert problem in the health report for ${slug}:`, error);
+    }
+  }
+
   private raiseContinuityAlert(job: JobDefinition, detail: string, key: string): void {
     if (this.state.readOnly) return;
     const previous = this.state.get<{ count: number; lastSkip: string; lastNotified?: string; recordedAt?: string; lastAttemptAt?: string }>(key);
@@ -4845,6 +4861,9 @@ export class JobScheduler {
         if (firstSeen === null || Number.isNaN(firstSeen)) continue;
         const ageMs = now - firstSeen;
         if (ageMs <= intervalMs) continue; // its window genuinely hasn't come yet
+        const firstDue = task.nextRun(new Date(firstSeen));
+        // Age alone can cross a sparse schedule gap before its first calendar date.
+        if (!firstDue || firstDue.getTime() > now) continue;
         // Use a large overdueRatio so never-run jobs sort below truly-overdue jobs
         missedJobs.push({ job, overdueRatio: 1.5 });
         continue;

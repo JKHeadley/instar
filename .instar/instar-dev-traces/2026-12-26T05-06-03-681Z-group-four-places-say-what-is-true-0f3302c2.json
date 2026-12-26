@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-four-places-say-what-is-true",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:06:03.681Z",
+  "artifactPath": "upgrades/side-effects/group-four-places-say-what-is-true.md",
+  "artifactSha256": "3e194fc0d122e254ab3061a8c46ec2e1924ad72edeee7b126aade2078fc7a557",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/unit/CapabilityIndex.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts",
+    "tests/unit/job-scheduler-never-run-future-job.test.ts",
+    "tests/unit/scope-coherence-reentry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/four-places-say-what-is-true.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-places-say-what-is-true.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4ec62358583c646885cd5dc1277fab8bee56e52de367e4dfa0a4c04323ce3127",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T05:06:04.182Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry: one start after a restart is left out while the first date of the job is ahead."
+  }
+}

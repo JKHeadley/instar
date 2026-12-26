@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { loadJobs } from '../../src/scheduler/JobLoader.js';
 import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
 import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { jobDeclaredSkipPath } from '../../src/scheduler/jobDeclaredFailure.js';
 
 vi.mock('node:child_process', () => ({
   execFileSync: vi.fn().mockReturnValue(''),
@@ -464,5 +467,132 @@ describe('JobScheduler bounded failure escalation', () => {
     // A separate silence alert may become due after a full day without another
     // success; recovery must not revive the failure episode itself.
     expect(send.mock.calls.filter(([message]) => !String(message.content).includes('" is not running: '))).toHaveLength(1);
+  });
+
+  describe('the health report after an alert that could not be delivered', () => {
+    const FEATURE = 'JobScheduler.health-check.delivery-sink';
+    const scriptJob: JobDefinition = { ...job, execute: { type: 'script', value: 'true' } };
+    const inner = () => scheduler as unknown as {
+      jobs: JobDefinition[];
+      gateNoWork: Set<string>;
+      runScriptJob(j: JobDefinition, reason: string): void;
+      untrustedParse(reason: string): Record<string, unknown>;
+      finishScriptRun(j: JobDefinition, runId: string, supervisionId: string, parsed: unknown, text: string, startedAt: string, supervised: boolean): void;
+      recordCapacityWait(slug: string): void;
+      observeContinuitySkip(slug: string, reason: string): void;
+    };
+    /** What /health counts for this job, and everything that is kept about it. */
+    const open = () => DegradationReporter.getInstance().getRecentEvents().filter((e) => e.feature === FEATURE);
+    const kept = () => DegradationReporter.getInstance().getEvents().filter((e) => e.feature === FEATURE);
+    const lastResult = () => state.getJobState(job.slug)?.lastResult;
+
+    const finishSession = async (slug: string, declaredSkip?: string): Promise<void> => {
+      const session: Session = {
+        id: `done-${slug}`, name: `done-${slug}`, tmuxSession: `done-${slug}`, status: 'completed',
+        startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), jobSlug: slug,
+      };
+      state.saveSession(session);
+      if (declaredSkip) {
+        const file = jobDeclaredSkipPath(stateDir, session.tmuxSession);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, declaredSkip);
+      }
+      await scheduler.notifyJobComplete(session.id, session.tmuxSession);
+    };
+    /** A script job, through its own subprocess call (a stand-in that ends well). */
+    const runScript = async (): Promise<void> => {
+      vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+        (args.at(-1) as (error: null, value: unknown) => void)(null, { stdout: 'done', stderr: '' });
+        return {};
+      }) as never);
+      inner().runScriptJob(scriptJob, 'test');
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    /** The script runner's own end of a run; without a started run its history cannot be written. */
+    const finishRunner = (result: 'success' | 'skipped', started = true): void => {
+      const runId = started ? scheduler.getRunHistory().recordStart({ slug: job.slug, sessionId: 'made-up', trigger: 'test', runner: 'script' }) : 'no-such-run';
+      inner().finishScriptRun(job, runId, 'made-up', { ...inner().untrustedParse(''), result, reason: '', reasonCode: '' }, 'done', new Date().toISOString(), false);
+    };
+
+    beforeEach(async () => {
+      DegradationReporter.resetForTesting();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      inner().jobs = [job, { ...job, slug: 'other-job', name: 'Other Job' }];
+      scheduler.setMessenger({ send: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined) } as unknown as MessagingAdapter);
+      await alert(scheduler, 2);
+      expect(open()).toHaveLength(1);
+    });
+
+    afterEach(() => {
+      vi.mocked(execFile).mockReset();
+      DegradationReporter.resetForTesting();
+    });
+
+    it.each([
+      ['a finished session', () => finishSession(job.slug)],
+      ['a finished script job', runScript],
+      ['a finished run of the script runner', async () => finishRunner('success')],
+    ])('%s closes it', async (_name, succeed) => {
+      await succeed();
+      expect(lastResult()).toBe('success');
+      expect(open()).toHaveLength(0);
+      expect(kept().map((e) => typeof e.resolvedAt)).toEqual(['string']);
+    });
+
+    it('the success of another job leaves it open; its own closes it and the history keeps it', async () => {
+      await finishSession('other-job');
+      expect(open()).toHaveLength(1);
+      await finishSession(job.slug);
+      expect(open()).toHaveLength(0);
+      expect(kept()).toHaveLength(1);
+    });
+
+    it('an error while closing it does not turn a finished job into a failed one', async () => {
+      const close = vi.spyOn(DegradationReporter.getInstance(), 'resolveFeature').mockImplementation(() => { throw new Error('made-up'); });
+      await runScript();
+      expect(close).toHaveBeenCalledWith(FEATURE);
+      expect(lastResult()).toBe('success');
+    });
+
+    it.each([
+      ['a declared skip', () => finishSession(job.slug, 'server busy'), 'skipped'],
+      ['a skip of the script runner', async () => finishRunner('skipped'), 'skipped'],
+      ['a script success whose history could not be written', async () => finishRunner('success', false), 'failure'],
+      ['a start whose result is pending', async () => {
+        vi.spyOn(sessions, 'spawnSession').mockImplementation(async (opts) => ({
+          id: 'started', name: opts.name, tmuxSession: opts.name, status: 'running', startedAt: new Date().toISOString(), jobSlug: opts.jobSlug,
+        }));
+        await scheduler.triggerJob(job.slug, 'test');
+        await vi.advanceTimersByTimeAsync(10);
+      }, 'pending'],
+      ['a wait for a free place', async () => inner().recordCapacityWait(job.slug), undefined],
+      ['a check that found no work', async () => {
+        inner().gateNoWork.add(job.slug);
+        inner().observeContinuitySkip(job.slug, 'gate');
+      }, undefined],
+    ] as const)('%s is no recovery and leaves it open', async (_name, happen, result) => {
+      await happen();
+      expect(lastResult()).toBe(result);
+      expect(open()).toHaveLength(1);
+      expect(kept()[0].resolvedAt).toBeUndefined();
+    });
+  });
+
+  it('an attempt that fails only after the recovery opens nothing in the health report', async () => {
+    DegradationReporter.resetForTesting();
+    let failSend!: (error: Error) => void;
+    scheduler.setMessenger({ send: vi.fn().mockImplementation(() => new Promise<void>((_resolve, reject) => { failSend = reject; })) } as unknown as MessagingAdapter);
+    const pending = alert(scheduler, 2);
+    const session: Session = {
+      id: 'late', name: 'late', tmuxSession: 'late', status: 'completed',
+      startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), jobSlug: job.slug,
+    };
+    state.saveSession(session);
+    await scheduler.notifyJobComplete(session.id, session.tmuxSession);
+    failSend(new Error('offline'));
+    await pending;
+    expect(DegradationReporter.getInstance().getEvents().filter((e) => e.feature.endsWith('.delivery-sink'))).toEqual([]);
+    DegradationReporter.resetForTesting();
   });
 });

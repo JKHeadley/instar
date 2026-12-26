@@ -90,6 +90,34 @@ describe('scope-coherence — each session has its own count (#133)', () => {
     }).stdout || '').trim();
   }
 
+  const warning = 'Dismissing scope checks during deep implementation is how scope collapse happens.';
+
+  function checkpoint(checkpointsDismissed: number) {
+    const cwd = fs.mkdtempSync(path.join(tmpDir, 'reminder-'));
+    const file = path.join(cwd, '.instar', 'state', 'scope-coherence.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const busy = { implementationDepth: 20, sessionDocsRead: [], sessionStart: new Date(Date.now() - 3_600_000).toISOString() };
+    fs.writeFileSync(file, JSON.stringify({ checkpointsDismissed, sessions: { busy } }));
+    const result = JSON.parse(hook('scope-coherence-checkpoint', { session_id: 'busy', hook_event_name: 'Stop' }, cwd));
+    return { result, saved: JSON.parse(fs.readFileSync(file, 'utf-8')) };
+  }
+
+  it('warns about scope without attributing shared reminders to this session', () => {
+    const { result, saved } = checkpoint(454);
+    expect(result.decision).toBe('block');
+    expect(result.reason).toContain('for 20 actions');
+    expect(result.reason).toContain(warning);
+    expect(saved.checkpointsDismissed).toBe(455);
+    expect(result.reason).not.toContain("You've dismissed");
+    expect(result.reason).not.toContain('454');
+  });
+
+  it('still blocks without the extra warning when the shared count is two', () => {
+    const { result } = checkpoint(2);
+    expect(result.decision).toBe('block');
+    expect(result.reason).not.toContain(warning);
+  });
+
   it("another session's edits do not stop a quiet session; its own edits still do", () => {
     const cwd = fs.mkdtempSync(path.join(tmpDir, 'sessions-'));
     const file = path.join(cwd, '.instar', 'state', 'scope-coherence.json');
