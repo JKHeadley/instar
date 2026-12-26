@@ -49,7 +49,11 @@ export async function renderSchedule(main, ctx) {
 
 function paint() {
   const { res, names, poolMachines, selfMachineId, main, ctx } = last;
-  const page = buildSchedulePage(res, Date.now(), { names, poolMachines, selfMachineId, filter, dismissed });
+  const build = () => buildSchedulePage(res, Date.now(), { names, poolMachines, selfMachineId, filter, dismissed });
+  let page = build();
+  // Only an origin that is present has a button, so a chosen one that is gone has none to clear it: the choice goes with it. Search and sort stay.
+  const gone = page.ok && filter.origin && !page.chips.some((c) => c.on);
+  if (gone) { filter.origin = null; page = build(); }
   const refresh = () => renderSchedule(main, ctx);
   if (!page.ok) { setKids(main, el('div', { class: 'schedule-page' }, pageHead({ eyebrow: EYEBROW, headline: 'Schedule', tone: 'muted' }), cantTell(page.reason), setupSection(page.setup || { items: [], notes: [], count: 0 }, refresh), legacyLink())); return; }
   const { sections: s, counts: n } = page;

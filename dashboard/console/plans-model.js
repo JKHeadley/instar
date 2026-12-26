@@ -396,7 +396,7 @@ export function buildPlansPage(res, now = Date.now(), opts = {}) {
   ].filter(Boolean).join(' ');
   const facts = [
     // warning-path: inline
-    { n: counts.needsYou, label: counts.needsYou === 1 ? 'needs you' : 'need you', tone: counts.needsYou ? 'attn' : null, href: '#/work/plans?s=needsYou' },
+    { n: counts.needsYou, label: `${counts.needsYou === 1 ? 'needs you' : 'need you'}${counts.olderNeedsYou ? `, ${counts.olderNeedsYou} older` : ''}`, tone: counts.needsYou ? 'attn' : null, href: '#/work/plans?s=needsYou' },
     // warning-path: inline
     inTheWay.state === 'ok' ? { n: counts.stuck + counts.working, label: 'in the way', tone: counts.stuck ? 'bad' : null, href: '#/work/plans?s=in-the-way' }
       : inTheWay.state === 'off' ? { n: 'off', label: 'blocker tracking', tone: 'unknown', href: '#/work/plans?s=in-the-way' }

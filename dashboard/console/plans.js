@@ -53,9 +53,12 @@ function paint() {
 
   // Needs you: fresh items as rows; older ones waiting on you are a counted line, never dropped.
   // warning-path: row
-  const needs = section({ id: 'needsYou', title: 'Needs you', tone: 'attn', rows: s.needsYou, empty: 'Nothing is waiting on you.', onRow: open });
+  const needs = section({ id: 'needsYou', title: 'Needs you', tone: 'attn', rows: s.needsYou, empty: n.olderNeedsYou ? 'Nothing newer is waiting on you.' : 'Nothing is waiting on you.', onRow: open });
   if (s.needsYou.length) markNeed(needs, 'plans');
-  if (n.olderNeedsYou) needs.querySelector('.list-rows').append(el('a', { class: 'link-btn older-line', href: '#/work/plans?s=older', text: `+${n.olderNeedsYou} older, still waiting on you ›` }));
+  if (n.olderNeedsYou) needs.querySelector('.list-count').textContent += ` + ${n.olderNeedsYou} older`;
+  // The link shows every older plan: a chosen state goes, and when the address is already this one the page is painted here.
+  const toOlder = () => { filter.status = null; if (location.hash === '#/work/plans?s=older') paint(); };
+  if (n.olderNeedsYou) needs.querySelector('.list-rows').append(el('a', { class: 'link-btn older-line', href: '#/work/plans?s=older', onclick: toOlder, text: `+${n.olderNeedsYou} older, still waiting on you ›` }));
 
   // In the way, above In flight. Off and failed are one dashed line each, not a page.
   let way;
@@ -90,9 +93,9 @@ function paint() {
       chipRow(page.chips, 'status'),
       flight,
       runsSec,
-      section({ id: 'idle', title: 'Idle', rows: s.idle, collapsed: true, empty: 'Nothing idle.', onRow: open }),
+      section({ id: 'idle', title: 'Idle', rows: s.idle, collapsed: true, empty: filter.status ? `No idle plan is ${statusWord(filter.status)}.` : 'Nothing idle.', onRow: open }),
       // warning-path: row
-      section({ id: 'older', title: 'Older, still open', rows: s.older.map((r) => ({ ...r, tone: r.needs ? 'attn' : 'unknown' })), collapsed: true, empty: 'Nothing untouched for two weeks.', onRow: open }),
+      section({ id: 'older', title: 'Older, still open', rows: s.older.map((r) => ({ ...r, tone: r.needs ? 'attn' : 'unknown' })), collapsed: true, empty: filter.status ? `No older plan is ${statusWord(filter.status)}.` : 'Nothing untouched for two weeks.', onRow: open }),
       finished,
     ),
     legacyLink(),
