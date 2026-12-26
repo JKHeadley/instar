@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-26T09:42:18.784Z",
+  "slug": "group-fresh-buttons-after-an-unsent-approval",
+  "headCommit": "5cf34a9bec7dd68c7ad28c9f07a298ccf9ef0b33",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/threadline/PairingInviteTelegram.ts",
+      "src/threadline/pairingHandshake.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "251aaeffb7b2b6adc8d88470d75003ec2117aa8b81706736f3939b6b81a1f4f3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One message handler asks its open question again, and one existing list becomes readable where it is needed. No setting or stored format changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T09-41-47-941Z-group-fresh-buttons-after-an-unsent-approval-76269aa2.json",
+      "hash": "ecf312af85f05ef09fb3709e1cee622d228a1af5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fresh-buttons-after-an-unsent-approval.md",
+      "hash": "b3c360d78ceb8d18b6c350c60e4e64ebef3fba21",
+      "stagedHash": "b3c360d78ceb8d18b6c350c60e4e64ebef3fba21"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 221
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 61
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 90
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 356
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 91
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 91
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1397
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 74,
+        "deleted": 18,
+        "baseBlob": "01030ed237c97aa5c77bbdcd75e9b1d81278ba29",
+        "stagedBlob": "58cf97805dbb43da5603b95d847a675508263911"
+      },
+      {
+        "path": "src/threadline/pairingHandshake.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "35174decc4f6105db71f90eefa1ef122ec7a8116",
+        "stagedBlob": "529d4fbeda6075f4e366c930e93e4f157cbb99b0"
+      }
+    ]
+  }
+}

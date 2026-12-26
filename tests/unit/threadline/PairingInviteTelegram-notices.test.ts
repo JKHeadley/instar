@@ -30,6 +30,7 @@ function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefine
   const reports: Array<{ what: string; reason: string }> = [];
   const calls: string[] = [];
   const events = new EventEmitter();
+  const inviteEnds = new Date(Date.now() + 3600_000).toISOString(); // fixed, as the engine keeps it
   const tg = new PairingInviteTelegram({
     flow: {
       receiveInvite: async () => { calls.push('receive'); return { ok: true, iid: OTHER_IID, claimedAgent: 'Echo', claimedOwner: 'Justin', checkCode: 'K7Q2' }; },
@@ -44,7 +45,7 @@ function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefine
       approveFinish: (iid) => { calls.push(`finish:${iid}`); return { ok: true }; },
       rejectFinish: () => ({ ok: true }),
       preauthorizeFinish: (iid) => { calls.push(`own-agent:${iid}`); return iid === own.iid ? { ok: true } : { ok: false, reason: 'no such invite' }; },
-      listPendingAccepts: () => [{ iid: OTHER_IID, exp: new Date(Date.now() + 3600_000).toISOString() }],
+      listPendingAccepts: () => [{ iid: OTHER_IID, exp: inviteEnds }],
     },
     events,
     send: async (topicId, text, buttons, inboundMessageId) => {

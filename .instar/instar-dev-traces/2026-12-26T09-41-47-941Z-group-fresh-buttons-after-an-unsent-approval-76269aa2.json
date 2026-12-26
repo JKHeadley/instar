@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-fresh-buttons-after-an-unsent-approval",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T09:41:47.941Z",
+  "artifactPath": "upgrades/side-effects/group-fresh-buttons-after-an-unsent-approval.md",
+  "artifactSha256": "d0e22569320cdb8b0c76233e0a6e786d6befad8460fa19ecde9bac8394fde7fe",
+  "coveredFiles": [
+    "packages/threadline-core/src/handshake.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "src/threadline/pairingHandshake.ts",
+    "tests/integration/pairing-invite-telegram-routes.test.ts",
+    "tests/unit/threadline/PairingInviteFlow.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram-notices.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram.test.ts",
+    "tests/unit/threadline/pairing-handshake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One message handler asks its open question again, and one existing list becomes readable where it is needed. No setting or stored format changes.",
+  "eli16Path": "upgrades/side-effects/fresh-buttons-after-an-unsent-approval.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fresh-buttons-after-an-unsent-approval.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "251aaeffb7b2b6adc8d88470d75003ec2117aa8b81706736f3939b6b81a1f4f3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T09:41:48.981Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

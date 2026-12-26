@@ -30,7 +30,8 @@ export const CALLBACK_PREFIX = 'pi:';
 const TOKEN_TTL_MS = 24 * 60 * 60_000; // a button outlives no invite (24 h max)
 
 type Step = 'approve' | 'decline' | 'finish' | 'not-them' | 'own-agent' | 'unpair';
-interface Pending { iid: string; step: Step; exp: number; siblings: string[]; peerFp?: string }
+interface ApprovalPrompt { iid: string; agent: string; owner: string; checkCode: string; exp: string; topicId: number; inviterFp: string }
+interface Pending { iid: string; step: Step; exp: number; siblings: string[]; peerFp?: string; prompt?: ApprovalPrompt }
 
 export interface InviteTelegramDeps {
   flow: {
@@ -41,7 +42,8 @@ export interface InviteTelegramDeps {
     rejectFinish(iid: string): Result;
     /** The owner says this open invite is for one of their own agents (spec §11.6). */
     preauthorizeFinish?(iid: string): Result;
-    listPendingAccepts?(): Array<{ iid: string; exp: string }>;
+    /** Required: without it a failed approval could never be asked again. */
+    listPendingAccepts(): Array<{ iid: string; exp: string; inviterFp?: string; checkCode?: string }>;
   };
   /** Unpair a peer after an automatic bound pairing, through the same trust-manager action as the dashboard. */
   unpairPeer?: (peerFp: string) => Result;
@@ -218,6 +220,7 @@ export class PairingInviteTelegram {
   private readonly now: () => number;
   private deliveringRestartNotices = false;
   private readonly tapLinkPostedAt = new Map<string, number>();
+  private readonly approvalPrompts = new Map<string, ApprovalPrompt>();
 
   constructor(private readonly deps: InviteTelegramDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -327,11 +330,11 @@ export class PairingInviteTelegram {
     return null;
   }
 
-  private mint(iid: string, steps: Step[], peerFp?: string): Record<Step, string> {
+  private mint(iid: string, steps: Step[], peerFp?: string, maxExpiryMs?: number, prompt?: ApprovalPrompt): Record<Step, string> {
     const out = {} as Record<Step, string>;
     const ids = steps.map(() => crypto.randomBytes(12).toString('hex'));
     steps.forEach((step, i) => {
-      this.tokens.set(ids[i], { iid, step, exp: this.now() + TOKEN_TTL_MS, siblings: ids, peerFp });
+      this.tokens.set(ids[i], { iid, step, exp: Math.min(this.now() + TOKEN_TTL_MS, maxExpiryMs ?? Number.POSITIVE_INFINITY), siblings: ids, peerFp, ...(prompt ? { prompt } : {}) });
       out[step] = `${CALLBACK_PREFIX}${ids[i]}`;
     });
     return out;
@@ -351,16 +354,42 @@ export class PairingInviteTelegram {
       return { outcome: 'invalid', refused: true };
     }
     const agent = String(r.claimedAgent ?? ''), owner = String(r.claimedOwner ?? '');
-    const exp = this.deps.flow.listPendingAccepts?.().find((x) => x.iid === String(r.iid))?.exp ?? '';
+    const pending = this.deps.flow.listPendingAccepts().find((x) => x.iid === String(r.iid));
+    const exp = pending?.exp ?? '';
+    for (const [token, value] of this.tokens) if (value.iid === String(r.iid) && (value.step === 'approve' || value.step === 'decline')) this.tokens.delete(token);
     try { this.deps.topics?.set(String(r.iid), m.topicId, 'recipient', exp, m.messageId); } catch { /* @silent-fallback-ok — notices fall back to the Lifeline topic */ }
-    const t = this.mint(String(r.iid), ['approve', 'decline']);
+    const prompt: ApprovalPrompt = { iid: String(r.iid), agent, owner, checkCode: String(pending?.checkCode ?? r.checkCode), exp, topicId: m.topicId, inviterFp: String(pending?.inviterFp ?? '') };
+    this.approvalPrompts.set(prompt.iid, prompt);
+    await this.sendApprovalPrompt(prompt);
+    return { outcome: 'awaiting-approval', refused: false };
+  }
+
+  /** Asks the question with new buttons, in the topic where it began. The buttons belong to this question and end with the invite. */
+  private async sendApprovalPrompt(prompt: ApprovalPrompt): Promise<void> {
+    const inviteEnds = Date.parse(prompt.exp);
+    const t = this.mint(prompt.iid, ['approve', 'decline'], undefined, Number.isFinite(inviteEnds) ? inviteEnds : undefined, prompt);
     await this.deps.send(
-      m.topicId,
-      `Pair with the agent that calls itself "${agent}"${owner ? `, which says it belongs to ${owner}` : ''}? `
-        + `Only approve if you know who sent you this. Check code (optional, to read to them): ${r.checkCode}`,
+      prompt.topicId,
+      `Pair with the agent that calls itself "${prompt.agent}"${prompt.owner ? `, which says it belongs to ${prompt.owner}` : ''}? `
+        + `Only approve if you know who sent you this. Check code (optional, to read to them): ${prompt.checkCode}`,
       [{ text: 'Approve', data: t.approve }, { text: 'Decline', data: t.decline }],
     );
-    return { outcome: 'awaiting-approval', refused: false };
+  }
+
+  /** Is this still the open question? A repost makes a new one; the invite behind it must be the same and not over. */
+  private stillSameQuestion(prompt: ApprovalPrompt): boolean {
+    if (this.approvalPrompts.get(prompt.iid) !== prompt) return false;
+    if (!prompt.exp) return true; // the engine listed no such invite when it was asked: it decides by itself
+    const now = this.deps.flow.listPendingAccepts().find((x) => x.iid === prompt.iid);
+    return !!now && now.exp === prompt.exp && !(Date.parse(prompt.exp) <= this.now())
+      && String(now.inviterFp ?? '') === prompt.inviterFp && String(now.checkCode ?? prompt.checkCode) === prompt.checkCode;
+  }
+
+  /** Forgets this question and its buttons, never a newer one for the same invite. */
+  private forgetPrompt(prompt: ApprovalPrompt | undefined): void {
+    if (!prompt) return;
+    for (const [token, value] of this.tokens) if (value.prompt === prompt) this.tokens.delete(token);
+    if (this.approvalPrompts.get(prompt.iid) === prompt) this.approvalPrompts.delete(prompt.iid);
   }
 
   /** A button tap. Returns false when the data is not ours (the caller handles it). */
@@ -377,16 +406,28 @@ export class PairingInviteTelegram {
     const p = this.tokens.get(id);
     if (!p || p.exp < this.now()) {
       this.tokens.delete(id);
+      this.forgetPrompt(p?.prompt);
       await this.deps.answer(c.callbackQueryId, `This button has expired or was already used. ${await this.tapLink(p?.iid, 'See where this pairing stands')}`);
       return true;
     }
     for (const s of p.siblings) this.tokens.delete(s); // one decision per prompt
-    const r = p.step === 'approve' ? this.deps.flow.approveAccept(p.iid)
-      : p.step === 'decline' ? this.deps.flow.declineAccept(p.iid)
-      : p.step === 'finish' ? this.deps.flow.approveFinish(p.iid)
-      : p.step === 'own-agent' ? (this.deps.flow.preauthorizeFinish?.(p.iid) ?? { ok: false as const, reason: 'finishing by myself is not available on this agent' })
-      : p.step === 'unpair' ? (p.peerFp ? (this.deps.unpairPeer?.(p.peerFp) ?? { ok: false as const, reason: 'unpair is not available on this agent' }) : { ok: false as const, reason: 'the peer fingerprint is missing' })
-      : this.deps.flow.rejectFinish(p.iid);
+    if (p.prompt && !this.stillSameQuestion(p.prompt)) {
+      this.forgetPrompt(p.prompt);
+      await this.deps.answer(c.callbackQueryId, `This button has expired or was already used. ${await this.tapLink(p.iid, 'See where this pairing stands')}`);
+      return true;
+    }
+    let r: Result;
+    try {
+      r = p.step === 'approve' ? this.deps.flow.approveAccept(p.iid)
+        : p.step === 'decline' ? this.deps.flow.declineAccept(p.iid)
+        : p.step === 'finish' ? this.deps.flow.approveFinish(p.iid)
+        : p.step === 'own-agent' ? (this.deps.flow.preauthorizeFinish?.(p.iid) ?? { ok: false as const, reason: 'finishing by myself is not available on this agent' })
+        : p.step === 'unpair' ? (p.peerFp ? (this.deps.unpairPeer?.(p.peerFp) ?? { ok: false as const, reason: 'unpair is not available on this agent' }) : { ok: false as const, reason: 'the peer fingerprint is missing' })
+        : this.deps.flow.rejectFinish(p.iid);
+    } catch (error) {
+      this.forgetPrompt(p.prompt);
+      throw error;
+    }
     // The toast is the instant answer; the handshake's notices (spec §11.7) post the fuller line in
     // the invite's topic at the same moment ("Approved — finishing the connection with …").
     const done: Record<Step, string> = {
@@ -397,9 +438,24 @@ export class PairingInviteTelegram {
       'own-agent': OWN_AGENT_DONE,
       unpair: 'Unpaired. This agent is no longer trusted.',
     };
-    await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : `That didn't work: ${r.reason}.`);
+    // Only this one answer means: nothing was sent, a new pin was taken back, the invite still waits (flow.approveAccept).
+    const unsent = !r.ok && p.step === 'approve' && r.reason.startsWith('could not send the accept (') ? p.prompt : undefined;
+    const askAgain = !!unsent?.exp && this.stillSameQuestion(unsent);
+    if (!askAgain) this.forgetPrompt(p.prompt);
+    const failure = r.ok ? '' : unsent
+      ? `That didn't work: your answer could not be sent to the other agent. Nothing was paired${askAgain ? '; you can try again below' : ''}.`
+      : `That didn't work: ${r.reason}.`;
+    await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : failure);
     if (r.ok && p.step === 'own-agent') await this.post(p.iid, OWN_AGENT_DONE, 'own-agent confirmation');
-    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, `That didn't work: ${r.reason}.`, `${p.step} failure`, undefined, true);
+    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, failure, `${p.step} failure`, undefined, true);
+    // Asked again last, so the buttons stand below; looked at again, because the invite may have been posted anew meanwhile.
+    if (unsent && askAgain) {
+      if (!this.stillSameQuestion(unsent)) this.forgetPrompt(unsent);
+      else try { await this.sendApprovalPrompt(unsent); } catch (err) {
+        this.forgetPrompt(unsent);
+        this.reportUndelivered('fresh approval buttons', err instanceof Error ? err.message : String(err));
+      }
+    }
     return true;
   }
 

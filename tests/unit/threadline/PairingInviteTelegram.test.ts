@@ -20,7 +20,8 @@ const OWNER = 4242;
 const INVITE = inviteMessage(createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'), owner: 'Justin', agent: 'Scout' }));
 const IID = 'ab'.repeat(16);
 
-function setup(opts: { enforcing?: boolean; operatorTopic?: number | undefined; now?: () => number; owner?: () => number | undefined; dashboardOrigin?: () => OperatorLinkOrigin; topics?: Map<string, number> } = {}) {
+function setup(opts: { enforcing?: boolean; operatorTopic?: number | undefined; now?: () => number; owner?: () => number | undefined; dashboardOrigin?: () => OperatorLinkOrigin; topics?: Map<string, number>; approve?: (iid: string) => { ok: true } | { ok: false; reason: string }; pendingExp?: string; pendingAccepts?: () => Array<{ iid: string; exp: string; inviterFp?: string; checkCode?: string }>; failFresh?: boolean; reports?: string[]; onSend?: (text: string) => Promise<void> } = {}) {
+  const exp = opts.pendingExp ?? new Date(Date.now() + 3_600_000).toISOString();
   const calls: string[] = [];
   const sent: Array<{ topicId: number; text: string; buttons?: Array<{ text: string; data: string }> }> = [];
   const answers: string[] = [];
@@ -30,12 +31,14 @@ function setup(opts: { enforcing?: boolean; operatorTopic?: number | undefined; 
   const tg = new PairingInviteTelegram({
     flow: {
       receiveInvite: async (text: string) => { calls.push('receive'); return decodeInvite(findInviteToken(text) ?? '').ok ? { ok: true, iid: IID, claimedAgent: 'Scout', claimedOwner: 'Justin', checkCode: 'K7Q2' } : { ok: false, reason: 'bad' }; },
-      approveAccept: ok('approve'), declineAccept: ok('decline'), approveFinish: ok('finish'), rejectFinish: ok('not-them'),
+      approveAccept: opts.approve ?? ok('approve'), declineAccept: ok('decline'), approveFinish: ok('finish'), rejectFinish: ok('not-them'),
+      listPendingAccepts: opts.pendingAccepts ?? (() => [{ iid: IID, exp }]),
     },
     unpairPeer: (peerFp: string) => { calls.push(`unpair:${peerFp}`); return { ok: true as const }; },
     events,
-    send: async (topicId, text, buttons) => { sent.push({ topicId, text, buttons }); },
+    send: async (topicId, text, buttons) => { if (opts.failFresh && sent.length >= 2 && buttons) throw new Error('telegram down'); sent.push({ topicId, text, buttons }); await opts.onSend?.(text); },
     answer: async (_id, text) => { answers.push(text); },
+    reportUndelivered: (what, reason) => { opts.reports?.push(`${what}:${reason}`); },
     ownerUserId: opts.owner ?? (() => OWNER),
     chatId: () => '-100',
     operatorTopicId: () => ('operatorTopic' in opts ? opts.operatorTopic : 7),
@@ -95,6 +98,118 @@ describe('PairingInviteTelegram', () => {
     expect(await tg.onForwardedInvite({ ...okForward, text: 'tlinv1:AAAA.BBBB' })).toEqual({ outcome: 'invalid', refused: true });
     expect(sent[0].text).toContain("can't use that pairing invite");
     expect(sent[0].buttons).toBeUndefined();
+  });
+
+  it('reissues both buttons after the proven acceptance send failure while the same invite remains pending', async () => {
+    const exp = new Date(Date.now() + 3_600_000).toISOString();
+    const { tg, sent, calls } = setup({ pendingExp: exp, approve: (iid) => { calls.push(`approve:${iid}`); return { ok: false, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' }; } });
+    await tg.onForwardedInvite(okForward);
+    const oldApprove = sent[0].buttons![0].data;
+    await tg.onCallback(tap(oldApprove));
+    expect(sent).toHaveLength(3);
+    expect(sent[1].text).toContain("That didn't work"); // the failure line comes first, the buttons stand last
+    expect(sent[1].buttons).toBeUndefined();
+    expect(sent[2].buttons?.map((b) => b.text)).toEqual(['Approve', 'Decline']);
+    expect(sent[2].text).toContain('Check code (optional, to read to them): K7Q2');
+    expect(sent[2].buttons?.every((b) => b.data !== oldApprove)).toBe(true);
+    await tg.onCallback(tap(sent[2].buttons![0].data, { fromUserId: 99 }));
+    expect(sent).toHaveLength(3);
+    await tg.onCallback(tap(sent[2].buttons![0].data));
+    expect(sent).toHaveLength(5);
+    expect(sent[2].buttons?.map((b) => b.text)).toEqual(['Approve', 'Decline']);
+    expect(calls).toContain(`approve:${IID}`);
+  });
+
+  it.each([
+    ['withdrawn', () => []],
+    ['replaced by one that ends later', (exp: string) => [{ iid: IID, exp: new Date(Date.parse(exp) + 3_600_000).toISOString() }]],
+    ['replaced by another inviter with the same end', (exp: string) => [{ iid: IID, exp, inviterFp: 'other' }]],
+    ['replaced under another check code with the same end', (exp: string) => [{ iid: IID, exp, checkCode: 'DIFF' }]],
+  ] as Array<[string, (exp: string) => Array<{ iid: string; exp: string; inviterFp?: string; checkCode?: string }>]>)('no fresh buttons, and no approval by an old one, when the invite is %s', async (_name, then) => {
+    const exp = new Date(Date.now() + 3_600_000).toISOString();
+    for (const changedBefore of ['the answer', 'the tap']) {
+      let changed = false;
+      const { tg, sent, calls, answers } = setup({
+        pendingAccepts: () => changed ? then(exp) : [{ iid: IID, exp }],
+        approve: (iid) => { calls.push(`approve:${iid}`); changed = true; return { ok: false, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' }; },
+      });
+      await tg.onForwardedInvite(okForward);
+      if (changedBefore === 'the tap') changed = true;
+      await tg.onCallback(tap(sent[0].buttons![0].data));
+      expect(sent.filter((m) => m.buttons)).toHaveLength(1);
+      if (changedBefore === 'the tap') {
+        expect(calls).not.toContain(`approve:${IID}`);
+        expect(answers.at(-1)).toMatch(/already used/);
+      } else expect(sent.at(-1)!.text).toBe("That didn't work: your answer could not be sent to the other agent. Nothing was paired.");
+    }
+  });
+
+  it('expires fresh buttons at the invitation expiry', async () => {
+    let now = 1_000_000;
+    const exp = new Date(now + 10 * 60_000).toISOString();
+    const { tg, sent, calls, answers } = setup({ now: () => now, pendingExp: exp, approve: (iid) => { calls.push(`approve:${iid}`); return { ok: false, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' }; } });
+    await tg.onForwardedInvite(okForward);
+    now += 9 * 60_000;
+    await tg.onCallback(tap(sent[0].buttons![0].data));
+    const fresh = sent[2].buttons![0].data;
+    now += 2 * 60_000;
+    await tg.onCallback(tap(fresh));
+    expect(calls.filter((c) => c.startsWith('approve:'))).toHaveLength(1);
+    expect(answers.at(-1)).toMatch(/expired/);
+  });
+
+  it('does not reissue after another failure reason or a successful approval', async () => {
+    const other = setup({ approve: () => ({ ok: false as const, reason: 'could not record the inviter' }) });
+    await other.tg.onForwardedInvite(okForward);
+    await other.tg.onCallback(tap(other.sent[0].buttons![0].data));
+    expect(other.sent).toHaveLength(2); // the question and the failure line, no fresh buttons
+    expect(other.sent[1].buttons).toBeUndefined();
+    const good = setup();
+    await good.tg.onForwardedInvite(okForward);
+    await good.tg.onCallback(tap(good.sent[0].buttons![0].data));
+    expect(good.sent).toHaveLength(1);
+    const raw = setup({ approve: () => { throw new Error('transport vanished'); } });
+    await raw.tg.onForwardedInvite(okForward);
+    await expect(raw.tg.onCallback(tap(raw.sent[0].buttons![0].data))).rejects.toThrow('transport vanished');
+    expect(raw.sent).toHaveLength(1);
+    const reports: string[] = [];
+    const failedPost = setup({ failFresh: true, reports, approve: () => ({ ok: false as const, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' }) });
+    await failedPost.tg.onForwardedInvite(okForward);
+    await expect(failedPost.tg.onCallback(tap(failedPost.sent[0].buttons![0].data))).resolves.toBe(true);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('reposting the same invitation invalidates the old topic buttons', async () => {
+    const { tg, sent, calls, answers } = setup();
+    await tg.onForwardedInvite({ ...okForward, topicId: 9 });
+    const old = sent[0].buttons![0].data;
+    await tg.onForwardedInvite({ ...okForward, topicId: 10 });
+    const fresh = sent[1].buttons![0].data;
+    await tg.onCallback(tap(old));
+    expect(calls).toEqual(['receive', 'receive']);
+    expect(answers.at(-1)).toMatch(/already used/);
+    await tg.onCallback(tap(fresh));
+    expect(calls).toContain(`approve:${IID}`);
+  });
+
+  it('an invite posted again in another topic while the failure is being told gets one set of buttons, there', async () => {
+    const unsent = { ok: false as const, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' };
+    const posted = { again: async () => {} };
+    const { tg, sent, calls } = setup({ approve: (iid) => { calls.push(`approve:${iid}`); return unsent; }, onSend: async (text) => { if (text.startsWith("That didn't work")) await posted.again(); } });
+    await tg.onForwardedInvite({ ...okForward, topicId: 9 });
+    posted.again = async () => { posted.again = async () => {}; await tg.onForwardedInvite({ ...okForward, topicId: 10 }); };
+    await tg.onCallback(tap(sent[0].buttons![0].data));
+    const withButtons = sent.filter((m) => m.buttons);
+    expect(withButtons.map((m) => m.topicId)).toEqual([9, 10]);
+    await tg.onCallback(tap(withButtons[1].buttons![1].data));
+    expect(calls).toContain(`decline:${IID}`); // the first question's end took nothing from the newer one
+  });
+
+  it('keeps transport details out of the approval messages', async () => {
+    const { tg, sent, answers } = setup({ approve: () => ({ ok: false as const, reason: 'could not send the accept (peer unavailable); nothing was paired, try again' }) });
+    await tg.onForwardedInvite(okForward);
+    await tg.onCallback(tap(sent[0].buttons![0].data));
+    expect([...sent.map((m) => m.text), ...answers].join(' ')).not.toContain('peer unavailable');
   });
 
   it('a tap acts once: Approve calls the engine, and the sibling Decline is spent too', async () => {

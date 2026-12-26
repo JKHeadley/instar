@@ -11,12 +11,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { PinnedKeyStore } from '../../../packages/threadline-core/src/trust.js';
 import { PairingInviteStore } from '../../../packages/threadline-core/src/inviteStore.js';
 import { PairingInviteFlow } from '../../../packages/threadline-core/src/flow.js';
 import { generateIdentityKeyPair, sign, verify } from '../../../packages/threadline-core/src/crypto.js';
 import { cleanLabel, createInvite as makeRawInvite, decodeInvite, inviteMessage } from '../../../packages/threadline-core/src/invite.js';
 import * as coreHs from '../../../packages/threadline-core/src/handshake.js';
+import { PairingInviteTelegram } from '../../../src/threadline/PairingInviteTelegram.js';
 import * as instarHs from '../../../src/threadline/pairingHandshake.js';
 
 type HsModule = typeof coreHs;
@@ -55,6 +57,8 @@ class Net {
   agents = new Map<string, Agent>();
   relayKeys = new Map<string, string>();
   offline = new Set<string>();
+  /** Agents whose plain sending throws. */
+  broken = new Set<string>();
   /** Return false to drop a message. */
   filter: (m: Msg) => boolean = () => true;
   async pump(): Promise<void> {
@@ -87,6 +91,7 @@ function makeAgent(M: HsModule, net: Net, clock: Clock, name: string, reuse?: Ag
   const notices: Notice[] = [];
   const events: Array<{ kind: string; iid?: string }> = [];
   const send = (encrypted: boolean) => (to: string, op: string, payload: Record<string, unknown>) => {
+    if (!encrypted && net.broken.has(fp)) throw new Error('relay down');
     const m = { from: fp, to, op, payload: JSON.parse(JSON.stringify(payload)), encrypted };
     net.queue.push(m);
     net.sent.push(m);
@@ -185,6 +190,27 @@ describe.each([['threadline-core', coreHs], ['Instar copy', instarHs as unknown 
       expect(r.reason).toMatch(/who owns/);
       expect(B.events.filter((e) => e.kind === 'accept-prompt')).toEqual([]);
       expect(B.flow.listPendingAccepts()).toEqual([]);
+    });
+
+    it('asks again in Telegram, on the real handshake, when the approval could not be sent; the second tap sends it', async () => {
+      const { net, clock, A, B } = await setup(M);
+      const sent: Array<{ text: string; buttons?: Array<{ text: string; data: string }> }> = [];
+      const tg = new PairingInviteTelegram({
+        flow: B.hs, events: new EventEmitter(), now: clock.now, answer: async () => {},
+        send: async (_topic, text, buttons) => { sent.push({ text, buttons }); },
+        ownerUserId: () => 4242, chatId: () => '-100', operatorTopicId: () => 7, enforcing: () => true,
+      });
+      const tap = (data: string) => tg.onCallback({ callbackQueryId: 'q', fromUserId: 4242, chatId: '-100', data, verified: true });
+      const inv = A.hs.createInvite() as { ok: true; iid: string; message: string };
+      await tg.onForwardedInvite({ text: inv.message, topicId: 9, fromUserId: 4242, chatId: '-100', verified: true });
+      net.broken.add(B.fp);
+      await tap(sent[0].buttons![0].data);
+      expect(sent.map((m) => m.buttons?.map((b) => b.text))).toEqual([['Approve', 'Decline'], undefined, ['Approve', 'Decline']]);
+      expect(net.count('pair-invite-accept', B.fp)).toBe(0);
+      net.broken.clear();
+      await tap(sent[2].buttons![0].data);
+      expect(B.flow.listPendingAccepts()).toEqual([]);
+      expect(net.count('pair-invite-accept', B.fp)).toBe(1);
     });
 
     it('refuses to approve an invite when this agent has no owner name, and sends nothing', async () => {
