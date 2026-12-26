@@ -176,6 +176,9 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     return out;
   };
 
+  // Old messages use at most half of the day's budget, so a message written today is still judged today.
+  const budgetForOld = () => spentTodayCents() < budgetCents() / 2;
+
   const scrub = (t: string) => redactForLiveTail(t).text;
   const timeZone = () => cfg().timeZone ?? d.config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
   const intake = new IntentIntake({
@@ -257,6 +260,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
       return m;
     },
     machines: () => seams?.machines?.() ?? [d.machineId],
+    mayJudgeOld: budgetForOld,
     messageLink: (ck, nativeId) => {
       const tg = /^telegram:(-?\d+)$/.exec(ck);
       const chat = d.telegram?.getChatId?.() ?? null;
@@ -273,6 +277,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   });
   const catchUp = new IntentCatchUp({
     store, intake, machineId: d.machineId, now,
+    mayRescue: () => intake.queue.idle() && budgetForOld(),
     telegramLogPath: () => d.telegramLogPath?.() ?? null,
     slackLogPath: () => d.slack?.getLogPath?.() ?? null,
     appIndexPage: d.appStore?.messageIndexPage ? (b, l) => d.appStore!.messageIndexPage!(b, l) : undefined,

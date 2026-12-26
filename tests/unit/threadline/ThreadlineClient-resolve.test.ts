@@ -66,6 +66,43 @@ describe('ThreadlineClient — duplicate-identity name resolution (§A/§B/§C)'
     expect(p.findAgentByName('echo', 'bbbb')?.agentId).toBe('bbbb02beef');
   });
 
+  // ── "name:prefix" names exactly one agent ──
+
+  it('the only agent of the name does not fit the prefix: not found, also when a longer name would fit', () => {
+    seed(client, 'aaaa01beef', 'echo', true);
+    seed(client, 'bbbb02beef', 'echo-prod', true);
+    expect(p.findAgentByName('echo', 'bbbb')).toBeUndefined();
+  });
+
+  it('two agents of the name fit the prefix: ambiguous, also when only one is online', () => {
+    seed(client, 'aaaa01beef', 'echo', true);
+    seed(client, 'aaaa02beef', 'echo', false);
+    expect(() => p.findAgentByName('echo', 'aaaa')).toThrow(/Ambiguous.*full fingerprint/);
+    expect(p.findAgentByName('echo', 'AAAA02')?.agentId).toBe('aaaa02beef');
+  });
+
+  it('longer names, when nobody has the exact one: the prefix must fit exactly one', () => {
+    seed(client, 'aaaa01beef', 'echo-prod', true);
+    expect(p.findAgentByName('echo', 'bbbb')).toBeUndefined();
+    seed(client, 'BBBB02BEEF', 'echo-staging', false);
+    expect(p.findAgentByName('echo', 'bbbb')?.agentId).toBe('BBBB02BEEF');
+    seed(client, 'aaaa03beef', 'echo-test', false);
+    expect(() => p.findAgentByName('echo', 'aaaa')).toThrow(/Ambiguous/);
+  });
+
+  it.each([
+    ['nobody known before, then an agent of the name that does not fit', [], [['aaaa01beef', 'echo']], null],
+    ['an offline agent that fits, then nothing new', [['bbbb02beef', 'echo']], [], 'bbbb02beef'],
+    ['an offline agent that fits, then a second one that fits', [['bbbb02beef', 'echo']], [['bbbb03beef', 'echo']], 'ambiguous'],
+    ['an offline agent with a longer name, then one of the exact name that does not fit', [['bbbb02beef', 'echo-prod']], [['aaaa01beef', 'echo']], null],
+  ] as Array<[string, string[][], string[][], string | null]>)('the second look with a prefix: %s', async (_label, before, found, expected) => {
+    for (const [id, name] of before) seed(client, id, name, false);
+    p.relayClient = {};
+    p.autoDiscover = async () => { for (const [id, name] of found) seed(client, id, name, true); };
+    if (expected === 'ambiguous') await expect(client.resolveAgent('echo:bbbb')).rejects.toThrow(/Ambiguous/);
+    else expect(await client.resolveAgent('echo:bbbb')).toBe(expected);
+  });
+
   it('a single match is returned regardless of liveness', () => {
     seed(client, 'only1', 'echo', false);
     expect(p.findAgentByName('echo')?.agentId).toBe('only1');

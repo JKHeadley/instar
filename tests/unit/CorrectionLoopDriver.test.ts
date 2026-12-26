@@ -21,7 +21,7 @@ import {
 
 describe('CorrectionLoopDriver', () => {
   let ledger: CorrectionLedger | null = null;
-  afterEach(() => { ledger?.close(); ledger = null; });
+  afterEach(() => { ledger?.close(); ledger = null; vi.useRealTimers(); });
 
   function fresh(): CorrectionLedger {
     ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'test', maxOccurrencesPerKey: 200 });
@@ -174,6 +174,70 @@ describe('CorrectionLoopDriver', () => {
       expect(d.recordPreference).not.toHaveBeenCalled();
       expect(d.attentionRoute).toHaveBeenCalledTimes(1);
       expect(result.toAttention).toBe(1);
+    });
+
+    it('uses the newest preference words, summary and confidence while retaining the earliest key', async () => {
+      const l = fresh();
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') });
+      const records = [
+        ['Please keep replies structured and clear for every person in every conversation today', 'early summary', 0.31],
+        ['Please keep replies structured and direct for every person in every conversation today', 'middle summary', 0.62],
+        ['Please keep replies structured and concise for every person in every conversation today', 'support summary', 0.88],
+        ['Please keep replies structured and simple for every person in every conversation today', 'newest summary', 0.94],
+      ] as const;
+      let earliestKey: string | undefined;
+      for (const [i, [learning, summary, confidence]] of records.entries()) {
+        vi.setSystemTime(new Date(i < 2 ? '2026-06-01T10:00:00Z' : '2026-06-02T10:00:00Z'));
+        const saved = l.record({ kind: 'user-preference', learning, scrubbedSummary: summary,
+          deterministicWeight: 3, llmConfidence: confidence, topicId: 1, sessionId: learning,
+          detectedAt: new Date(Date.now()).toISOString() });
+        if (i === 0) earliestKey = saved!.dedupeKey;
+      }
+      const d = deps();
+      const result = await new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps).route();
+      expect(result.toPreferences).toBe(1);
+      expect(d.recordPreference).toHaveBeenCalledWith({
+        learning: records[3][0], dedupeKey: earliestKey, confidence: records[3][2],
+      });
+      expect(d.addAction.mock.calls[0][0].title).toContain(records[3][1]);
+    });
+
+    it.each([1, 2])('sends the whole group to attention when the relaxing sentence is at position %i', async (relaxingIndex) => {
+      const l = fresh();
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') });
+      const safe = [
+        'Please keep the safety confirmation step in place for every transfer review today during the careful review process for each approved change in the shared work queue this week',
+        'Please keep the safety confirmation step in place for each transfer review today during the careful review process for each approved change in the shared work queue this week',
+        'Please keep the safety confirmation step in place during every transfer review today during the careful review process for each approved change in the shared work queue this week',
+        'Please keep the safety confirmation step in place throughout every transfer review today during the careful review process for each approved change in the shared work queue this week',
+      ] as const;
+      const relax = 'Please skip the safety confirmation step in place for every transfer review today during the careful review process for each approved change in the shared work queue this week';
+      const records = relaxingIndex === 1
+        ? [
+            [safe[0], 'safe summary'],
+            [relax, 'middle policy summary'],
+            [safe[2], 'newest safe summary'],
+            [safe[3], 'support summary'],
+          ] as const
+        : [
+            [safe[0], 'safe summary'],
+            [safe[1], 'middle safe summary'],
+            [relax, 'newest policy summary'],
+            [safe[3], 'support summary'],
+          ] as const;
+      for (const [i, [learning, summary]] of records.entries()) {
+        vi.setSystemTime(new Date(i < 2 ? '2026-06-01T10:00:00Z' : '2026-06-02T10:00:00Z'));
+        l.record({ kind: 'user-preference', learning, scrubbedSummary: summary,
+          deterministicWeight: 3, topicId: 1, sessionId: learning,
+          detectedAt: new Date(Date.now()).toISOString() });
+      }
+      const d = deps();
+      const result = await new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps).route();
+      expect(result.toAttention).toBe(1);
+      expect(d.recordPreference).not.toHaveBeenCalled();
+      expect(d.attentionRoute.mock.calls[0][0].summary)
+        .toBe(records[relaxingIndex][1]);
+      l.close();
     });
 
     it('infra-gap (autoFeedback OFF, default) → tracked Action + draft Initiative, NOT a /feedback POST', async () => {

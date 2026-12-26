@@ -879,6 +879,8 @@ import {
   outcomeFromFetchError,
   resolveBackupRoutesEnabled,
   selectFingerprintTarget,
+  selectQualifiedTarget,
+  type KnownAgentEntry,
   type LocalPostOutcome,
 } from '../threadline/backupRoutes.js';
 import {
@@ -51570,6 +51572,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return { name: targetAgent.substring(0, ci), fpPrefix: suffix.toLowerCase() };
     })();
     const usesFpPrefixSyntax = fpPrefixParse !== null;
+    // The one known agent an explicit "name:fpPrefix" named; the holding notice and the relay get its
+    // fingerprint. Never a nickname: a name from the directory does not make a peer the owner of a thread.
+    let qualifiedFp: string | null = null;
+    let qualifiedLocal: KnownAgentEntry | undefined;
     // Forwarded with `resolvedFp`: the standby already resolved the name; the
     // holder uses that and cannot re-resolve the name to a different agent.
     if (forwardedResolvedFp) {
@@ -51643,6 +51649,25 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Don't block sends on a corrupt nicknames file.
         console.warn(`[relay-send] Nickname store read failed (non-fatal): ${err instanceof Error ? err.message : err}`);
       }
+    }
+
+    // An explicit prefix must name exactly one of the known agents of that name; otherwise the send is
+    // refused here, before anything is recorded or sent, and is not tried over the relay. This one look
+    // at the list decides for the whole send, also when the list changes meanwhile.
+    const qualified = nicknameResolvedFp ? null : fpPrefixParse;
+    if (qualified && !forwardedRequest) {
+      let known: KnownAgentEntry[] | null = null;
+      try {
+        const agents = JSON.parse(fs.readFileSync(path.join(ctx.config.stateDir, 'threadline', 'known-agents.json'), 'utf-8')).agents;
+        if (Array.isArray(agents)) known = agents;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') known = []; // no list: nobody here has the name
+        // @silent-fallback-ok: any other error leaves null, and the send is refused with the reason
+      }
+      const selected = selectQualifiedTarget(known, qualified.name, qualified.fpPrefix);
+      if (selected.kind === 'refused') return void res.status(409).json({ success: false, error: selected.error });
+      if (selected.kind === 'one') { qualifiedLocal = selected.entry; qualifiedFp = selected.fingerprint; }
+      if (chat?.fingerprint && qualifiedFp && chat.fingerprint !== qualifiedFp) return void recipientChanged();
     }
 
     // A forwarded request keeps the standby's message id (ONE id on every route).
@@ -51751,7 +51776,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             if (relay) {
               const rid = looksLikeFingerprint
                 ? targetAgent
-                : (nicknameResolvedFp ?? await relay.resolveAgent(targetAgent));
+                : (nicknameResolvedFp ?? qualifiedFp ?? await relay.resolveAgent(targetAgent));
               if (rid && (!chat?.fingerprint || rid.toLowerCase() === chat.fingerprint)) relay.sendAuto(rid, negVerdict.notice.text, effectiveThreadId);
             }
           } catch { /* @silent-fallback-ok: the holding notice is additive */ }
@@ -51866,21 +51891,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!isCredentialShareSend && !nicknameResolvedFp && !looksLikeFingerprint && !usesFpPrefixSyntax
         && relayClient?.connectionState !== 'connected') await askMissingNeighbour(ctx.config, targetAgent);
       const knownAgentsPath = path.join(ctx.config.stateDir, 'threadline', 'known-agents.json');
-      if (fs.existsSync(knownAgentsPath)) {
-        const knownData = JSON.parse(fs.readFileSync(knownAgentsPath, 'utf-8'));
+      // A qualified address was decided above; it does not need the list again.
+      if (qualified ? qualifiedLocal : fs.existsSync(knownAgentsPath)) {
+        const knownData = qualified ? {} : JSON.parse(fs.readFileSync(knownAgentsPath, 'utf-8'));
         const agents: Array<{ name: string; port: number; path?: string; fingerprint?: string; publicKey?: string }> = knownData.agents ?? [];
 
         // Support "name:fingerprintPrefix" disambiguation syntax
-        let targetName = targetAgent;
-        let targetFpPrefix: string | undefined;
-        const colonIdx = targetAgent.lastIndexOf(':');
-        if (colonIdx > 0 && colonIdx < targetAgent.length - 1) {
-          const suffix = targetAgent.substring(colonIdx + 1);
-          if (/^[0-9a-f]{4,32}$/i.test(suffix)) {
-            targetName = targetAgent.substring(0, colonIdx);
-            targetFpPrefix = suffix.toLowerCase();
-          }
-        }
+        const targetName = fpPrefixParse?.name ?? targetAgent;
+        const targetFpPrefix = fpPrefixParse?.fpPrefix;
 
         // §2 — the fingerprint branch, classified FIRST and exclusive: an exact
         // 32-hex target never feeds the name / nickname match below, never
@@ -51897,6 +51915,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             backupRouteCounters.fingerprintToRelay++;
             fingerprintRouteCounted = true;
           }
+        } else if (qualified) {
+          localTarget = qualifiedLocal;
         } else {
         // If a nickname resolved upstream, prefer fingerprint match over
         // name match — the user-curated mapping is authoritative.
@@ -51919,13 +51939,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             const fp = a.fingerprint || a.publicKey?.substring(0, 32);
             return fp?.toLowerCase().startsWith(targetFpPrefix!);
           });
-          if (!localTarget) {
-            res.status(409).json({
-              success: false,
-              error: `No agent named "${targetName}" matches fingerprint prefix "${targetFpPrefix}". Known: ${nameMatches.map(a => `${a.name}:${(a.fingerprint || a.publicKey || '').substring(0, 8)}`).join(', ')}`,
-            });
-            return;
-          }
         } else if (nameMatches.length > 1 && !targetFpPrefix) {
           const hints = nameMatches.map(a => {
             const fp = (a.fingerprint || a.publicKey || '').substring(0, 8);
@@ -51972,10 +51985,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             // same fingerprint AND a connected relay; anything else → the relay,
             // unmarked (no POST). Name-addressed sends keep the `res.ok` probe.
             let probeOk = healthResp.ok;
-            if (chat?.fingerprint && !fingerprintBranch && probeOk) {
+            const expectedFp = chat?.fingerprint ?? qualifiedFp;
+            if (expectedFp && !fingerprintBranch && probeOk) {
               const health = await healthResp.json() as { fingerprint?: string };
               if (!health.fingerprint) probeOk = false;
-              else if (health.fingerprint.toLowerCase() !== chat.fingerprint) return void recipientChanged();
+              else if (health.fingerprint.toLowerCase() !== expectedFp) return void recipientChanged();
             }
             if (fingerprintBranch) {
               let healthBody: unknown = null;
@@ -52281,6 +52295,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       );
       if (relayForwardOn && !forwardedRequest && !relayClient && !isCredentialShareSend
         && fwdCtx?.relaySuppressedByStandby === true && fwdCtx.forward) {
+        // The holder counts a fingerprint handed over as a nickname, and an older one resolves the
+        // address by the old rule. So "name:fpPrefix" without a nickname or a pairing stays here.
+        if (qualified && !chat?.fingerprint) {
+          res.status(503).json({ success: false, error: `Local delivery unavailable, and "${targetAgent}" is not passed on to my machine with the relay connection. Address the agent by its full fingerprint.` });
+          return;
+        }
         // The relay leg's thread + resend mark, exactly as the local relay leg
         // would have carried them (a2a-backup-routes §1).
         const ft = backupRoutesOn ? classifyFallthrough(localPostOutcome) : null;
@@ -52390,7 +52410,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // Discovery probe is best-effort for the conflict warning only.
         }
       } else {
-        resolvedId = await relayClient.resolveAgent(targetAgent);
+        resolvedId = await relayClient.resolveAgent(qualifiedFp ?? targetAgent);
+        if (resolvedId && qualifiedFp && resolvedId.toLowerCase() !== qualifiedFp) return void recipientChanged();
       }
       if (!resolvedId) {
         res.status(404).json({

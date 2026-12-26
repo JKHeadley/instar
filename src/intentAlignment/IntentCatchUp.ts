@@ -8,12 +8,15 @@
  */
 import fs from 'node:fs';
 import type { AcceptedRow, IntentIntake } from './IntentIntake.js';
+import { isRescuableReceipt } from './IntentIntake.js';
 import type { IntentStore } from './IntentStore.js';
 import type { CursorRecord } from './types.js';
 
 /** Telegram rows older than its 30-day verification window cannot be proven and are not backfilled. */
 export const TELEGRAM_VERIFY_DAYS = 30;
 export const BACKFILL_ROWS_PER_STEP = 200;
+/** Old receipts rescued in one step at most: each one is then read by a model. */
+export const RESCUES_PER_STEP = 10;
 
 type Tg = { messageId: number; topicId: number | null; text: string; fromUser: boolean; timestamp: string; telegramUserId?: number; forwarded?: boolean; via?: string; deviceId?: string; eventId?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; rowOrigin?: string; teamPhone?: boolean };
 type Sl = { messageId: number | string; channelId: number | string | null; text: string; fromUser: boolean; timestamp: string; platformUserId?: string; via?: string; deviceId?: string; eventId?: string; threadTs?: string; rowOrigin?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string } };
@@ -64,6 +67,8 @@ export interface CatchUpSeams {
   now?: () => number;
   telegramLogPath: () => string | null;
   slackLogPath: () => string | null;
+  /** May this step rescue old receipts? False while messages wait to be judged or the day's share for old ones is used (default yes). */
+  mayRescue?: () => boolean;
   /** Newest-first page of this machine's app message index, and the event behind a row. */
   appIndexPage?: (beforeRow: number | null, limit: number) => Array<{ row: number; canonicalKey: string; eventId: string }>;
   appEvent?: (conversationKey: string, eventId: string) => Ap | null;
@@ -75,8 +80,10 @@ function fileId(p: string): { id: string; size: number } | null {
 
 /** One machine's catch-up over its own logs. Call `step()` on a timer until it reports idle. */
 export class IntentCatchUp {
-  readonly stats = { rows: 0, receipted: 0, rescans: 0 };
+  readonly stats = { rows: 0, receipted: 0, rescans: 0, reidentified: 0 };
   private appBefore: number | null | 'done' = null;
+  /** One pass per boot over the Telegram log to rescue receipts stamped 'no-requester' (never moves the cursor). */
+  private sweep: { offset: number; keys: Set<string> } | 'done' | null = null;
   constructor(private readonly s: CatchUpSeams) {}
   private now(): number { return (this.s.now ?? Date.now)(); }
 
@@ -152,9 +159,50 @@ export class IntentCatchUp {
     return n;
   }
 
+  /**
+   * One bounded step of the re-identify sweep: reads the Telegram log from the start in 512 KB chunks, on its own
+   * offset (the cursor is untouched), and hands each row whose receipt was stamped 'no-requester' back to intake.
+   * Starts only when such receipts exist; rescues at most RESCUES_PER_STEP a step and goes on behind the last row read;
+   * ends at the end of the file.
+   */
+  private sweepStep(): number {
+    if (this.sweep === 'done') return 0;
+    const p = this.s.telegramLogPath();
+    if (!p) { this.sweep = 'done'; return 0; }
+    if (this.sweep === null) {
+      const keys = new Set(this.s.store.fold(false).receipts.filter((r) => r.provider === 'telegram' && isRescuableReceipt(r)).map((r) => r.sourceKey));
+      if (!keys.size) { this.sweep = 'done'; return 0; }
+      this.sweep = { offset: 0, keys };
+    }
+    if (this.s.mayRescue && !this.s.mayRescue()) return 0;
+    const f = fileId(p);
+    if (!f || this.sweep.offset >= f.size) { this.sweep = 'done'; return 0; }
+    const chunk = Math.min(f.size - this.sweep.offset, 512 * 1024);
+    const buf = Buffer.alloc(chunk);
+    const fd = fs.openSync(p, 'r');
+    try { fs.readSync(fd, buf, 0, chunk, this.sweep.offset); } finally { fs.closeSync(fd); }
+    const text = buf.toString('utf8');
+    const lastNl = text.lastIndexOf('\n');
+    if (lastNl < 0) { this.sweep = 'done'; return 0; }
+    let n = 0; let read = 0;
+    for (const line of text.slice(0, lastNl).split('\n')) {
+      if (n >= RESCUES_PER_STEP) break;
+      read += Buffer.byteLength(line) + 1;
+      if (!line.trim()) continue;
+      let row: AcceptedRow | null = null;
+      try { row = fromTelegram(JSON.parse(line) as Tg, true); } catch { row = null; /* @silent-fallback-ok — a malformed log line is skipped */ }
+      if (!row || !this.sweep.keys.has(this.s.intake.keyOf(row))) continue;
+      if (this.s.intake.reidentify(row)) n++;
+    }
+    this.sweep.offset += read;
+    this.stats.reidentified += n;
+    return n;
+  }
+
   /** One bounded catch-up step across all three logs. */
   step(): { receipted: number } {
     let receipted = 0;
+    this.sweepStep();
     receipted += this.scanLog('telegram', this.s.telegramLogPath(), (r) => fromTelegram(r as Tg, true));
     receipted += this.scanLog('slack', this.s.slackLogPath(), (r) => fromSlack(r as Sl, true));
     receipted += this.scanApp();

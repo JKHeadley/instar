@@ -15,7 +15,10 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { getIntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
-import { fromTelegram } from '../../src/intentAlignment/IntentCatchUp.js';
+import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
+import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
+import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const AUTH = 'test-e2e-intent';
@@ -101,5 +104,60 @@ describe('User Intent Alignment E2E', () => {
     const r = await request(off.getApp()).get('/intent/requests').set({ Authorization: `Bearer ${AUTH}` });
     expect(r.status).toBe(503);
     expect(r.body.error).toBe('intent-alignment-off');
+  });
+});
+
+describe('the owner without a team record, through the server start', () => {
+  let tmp: string; let server: AgentServer; let logFile: string;
+  const sent: string[] = [];
+  const telegram = { getOwnerUserId: () => 4242, getTopicHistory: () => [], getChatId: () => '-1001', getLogPath: () => logFile, onMessageLogged: null as ((e: unknown) => void) | null };
+  const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  const row = (messageId: number, text: string, over: Record<string, unknown> = {}) => ({ messageId, topicId: 42, text, fromUser: true, timestamp: at(3), telegramUserId: 4242, forwarded: false, ...over });
+  const read = async () => (await request(server.getApp()).get('/intent/requests').set({ Authorization: `Bearer ${AUTH}` })).body as { count: number; requests: Array<{ id: string; requesterRole: string; sources: Array<{ nativeId: string }> }> };
+
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-e2e-owner-'));
+    const config = makeConfig(tmp, { developmentAgent: true, mobile: { native: { enabled: true } } });
+    const stateDir = path.join(tmp, '.instar');
+    logFile = path.join(stateDir, 'telegram-messages.jsonl');
+    fs.writeFileSync(logFile, [row(1, 'Rename the Phones page to Devices'), row(2, 'hello', { telegramUserId: 999 }), row(3, 'an old forward', { forwarded: true }), row(4, 'I will do it', { fromUser: false })].map((r) => `${JSON.stringify(r)}\n`).join(''));
+    // The ledger as an earlier version left it: receipts for which nobody could be recognised as the owner.
+    const store = new IntentStore({ stateDir, machineId: 'local' });
+    const nobody = { machineId: 'local', ownerPersonKey: () => null, deviceRecord: () => null, telegramOwnerId: () => 4242, teamPersonForTelegramId: () => null, slackOwnerId: () => null, teamPersonForSlackId: () => null };
+    const before = new IntentIntake({ store, keys: new SourceKeyStore(stateDir), identify: nobody, scrub: (t) => t, timeZone: () => 'UTC', isConfined: () => false, ask: async () => '{}', enabled: () => true });
+    new IntentCatchUp({ store, intake: before, machineId: 'local', telegramLogPath: () => logFile, slackLogPath: () => null }).step();
+    expect(store.fold(false).receipts.map((r) => r.identity)).toEqual(['unproven', 'unproven', 'unproven']);
+
+    const sessionManager = createMockSessionManager();
+    sessionManager._sessions.push({ id: 's1', name: 'devices', status: 'running', tmuxSession: 'devices', startedAt: at(1), telegramTopicId: 42 } as never);
+    // Every message is one new request, in its own words; every other question gets no usable answer.
+    const intelligence = { evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ kind: 'new-request', quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }) : '{}'; } };
+    server = new AgentServer({
+      config, sessionManager: sessionManager as never, state: new StateManager(stateDir), intelligence: intelligence as never, telegram: telegram as never,
+      messageRouter: { send: async (_from: unknown, to: { session: string }) => { sent.push(to.session); return { phase: 'delivered' }; } } as never,
+    });
+    await server.start();
+  });
+  afterAll(async () => {
+    await server.stop();
+    SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/intent-alignment-alive.test.ts' });
+  });
+
+  it('GET /intent/requests lists the owner\'s old message and nobody else\'s, without a letter; a new message is recorded too', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    expect((await read()).count).toBe(0);
+    rt.catchUp.step();
+    await rt.intake.queue.drain();
+    const list = await read();
+    expect(list.requests.map((r) => [r.requesterRole, r.sources.map((s) => s.nativeId)])).toEqual([['owner', ['1']]]);
+    for (let i = 0; i < 3; i++) expect((await rt.review.run('full')).ok).toBe(true);
+    expect(sent).toEqual([]);
+    expect(rt.store.fold(false).episodes).toEqual([]);
+    // Live: the same chat, the hook the server put on the adapter.
+    telegram.onMessageLogged!(row(5, 'Show the battery level on the tile', { timestamp: at(0) }));
+    await waitFor(() => rt.store.fold(false).receipts.find((r) => r.nativeId === '5') ?? null);
+    await rt.intake.queue.drain();
+    expect((await read()).count).toBe(2);
+    expect(rt.store.fold(false).receipts.find((r) => r.nativeId === '5')).toMatchObject({ identity: 'verified', role: 'owner', backfill: false });
   });
 });

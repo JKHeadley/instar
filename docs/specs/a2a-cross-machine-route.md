@@ -105,6 +105,10 @@ originTopicId?, purpose? }`.
   is the sender's own nickname resolution; the holder uses it and cannot re-resolve the name to a
   different agent. Without `resolvedFp` the holder resolves the name from its own nickname file and
   relay discovery (`routes.ts:36706`).
+- An address `name:fpPrefix` that neither a nickname nor a verified pairing settles is not forwarded
+  (S1280, 25 December 2026): `resolvedFp` counts as a nickname on the holder and would make the peer
+  the owner of the thread, and an older holder resolves the bare address by a looser rule. The sender
+  answers 503 and points to the full fingerprint, which is forwarded as before.
 - `threadId` is `relayLegThreadId`: the caller's raw thread id, unless a local POST was issued. The
   records live on the holder, so the holder's resolver decides which thread a send with no thread id
   joins.

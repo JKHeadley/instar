@@ -1022,6 +1022,7 @@ export class ThreadlineClient extends EventEmitter {
         await this.autoDiscover();
         const fresh = this.findAgentByName(name, fingerprintPrefix);
         if (fresh) return fresh.agentId;
+        if (fingerprintPrefix) return null; // an exact name appeared that does not fit the prefix
       }
       return byName.agentId;
     }
@@ -1108,7 +1109,9 @@ export class ThreadlineClient extends EventEmitter {
 
   /**
    * Find an agent by name (case-insensitive, partial match).
-   * If fingerprintPrefix is provided, uses it to disambiguate same-named agents.
+   * Partial names count only when no agent has the exact name.
+   * If fingerprintPrefix is provided, exactly one of those agents must match it: none is
+   * "not found", several are ambiguous, whichever of them is online.
    * Throws an error if multiple agents share the name and no prefix is given.
    */
   private findAgentByName(name: string, fingerprintPrefix?: string): KnownAgent | undefined {
@@ -1120,16 +1123,10 @@ export class ThreadlineClient extends EventEmitter {
       if (agent.name.toLowerCase() === lower) exactMatches.push(agent);
     }
 
+    if (exactMatches.length > 0 && fingerprintPrefix) return this.pickByPrefix(exactMatches, name, fingerprintPrefix);
     if (exactMatches.length === 1) return exactMatches[0];
 
     if (exactMatches.length > 1) {
-      // Disambiguate by fingerprint prefix
-      if (fingerprintPrefix) {
-        const match = exactMatches.find(a => a.agentId.startsWith(fingerprintPrefix));
-        if (match) return match;
-        // No match for the given prefix
-        return undefined;
-      }
       // Online-preference: if EXACTLY one same-name row is live, resolve to it (the
       // live-vs-dead twin case — the duplicate-identity silent-drop fix). Two live
       // same-name rows (multi-machine two-keys, or an impostor staying online) stay
@@ -1152,14 +1149,10 @@ export class ThreadlineClient extends EventEmitter {
       if (agent.name.toLowerCase().includes(lower)) partialMatches.push(agent);
     }
 
+    if (fingerprintPrefix) return this.pickByPrefix(partialMatches, name, fingerprintPrefix);
     if (partialMatches.length === 1) return partialMatches[0];
 
     if (partialMatches.length > 1) {
-      if (fingerprintPrefix) {
-        const match = partialMatches.find(a => a.agentId.startsWith(fingerprintPrefix));
-        if (match) return match;
-        return undefined;
-      }
       // Online-preference applies identically to the partial-match branch.
       const onlinePick = this.pickSingleOnline(partialMatches);
       if (onlinePick) return onlinePick;
@@ -1173,6 +1166,16 @@ export class ThreadlineClient extends EventEmitter {
     }
 
     return undefined;
+  }
+
+  /** The one agent whose fingerprint starts with the prefix; undefined if none, an error if several. */
+  private pickByPrefix(candidates: KnownAgent[], name: string, prefix: string): KnownAgent | undefined {
+    const matches = candidates.filter(a => a.agentId.toLowerCase().startsWith(prefix.toLowerCase()));
+    if (new Set(matches.map(a => a.agentId.toLowerCase())).size > 1) {
+      const options = matches.map(a => `  ${a.name} (${a.agentId})`).join('\n');
+      throw new Error(`Ambiguous agent address "${name}:${prefix}" — ${matches.length} agents match. Use the full fingerprint:\n${options}`);
+    }
+    return matches[0];
   }
 
   /**

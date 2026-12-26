@@ -620,6 +620,25 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait, s10 };
 }
 
+/** A temporary exception for Momentum version checks only. Never change the pool or journal readers. */
+export function momentumGateMachines<T extends { machineId: string; stateSyncReceive?: Record<string, boolean> | null }>(
+  machines: readonly T[], self: string, entries: unknown, now = Date.now(),
+): readonly T[] {
+  if (!Array.isArray(entries) || !entries.length) return machines;
+  const absent = new Set<string>();
+  for (const entry of entries) {
+    if (!entry || typeof entry.machineId !== 'string' || !entry.machineId.trim() || entry.machineId === self) continue;
+    const until = entry.until;
+    // Require an explicit zone. Date.parse alone accepts bare numbers and normalizes impossible dates.
+    if (typeof until !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(until)) continue;
+    const date = until.slice(0, 10);
+    if (Date.parse(until) > now && new Date(date).toISOString().slice(0, 10) === date) absent.add(entry.machineId);
+  }
+  if (!absent.size) return machines;
+  const capabilities = [PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY, PURPOSE_REVIEW_CAPABILITY];
+  return machines.filter(m => !absent.has(m.machineId) || capabilities.every(key => m.stateSyncReceive?.[key] === true));
+}
+
 /**
  * The server's one Project Momentum entry point. It builds the complete union read (this machine's journal plus every
  * peer stream for the kind) and, when that exists, starts the runtime. It is kept out of server.ts main() so that body
@@ -683,7 +702,20 @@ export async function startProjectMomentumForServer(args: () => {
   const { ReplicatedPeerStreamReader } = await import('../core/ReplicatedPeerStreamReader.js');
   const peers = new ReplicatedPeerStreamReader({ stateDir: a.deps.config.stateDir, registry: a.registry as never, selfMachineId: a.selfMachineId, autoRebuild: true });
   const union = createMomentumUnionReader({ journal: a.journal as never, peers: peers as never, selfMachineId: a.selfMachineId });
-  const pool = a.s12Pool;
+  const source = a.s12Pool;
+  const pool = source && {
+    selfReceive: () => source.selfReceive(),
+    machines: () => {
+      const machines = source.machines();
+      try {
+        return momentumGateMachines(machines, a.selfMachineId, a.deps.liveConfig.get<unknown>('projectMomentum.absentMachines', []));
+      } catch {
+        // @silent-fallback-ok — a thrown lookup grants no exception. LiveConfig can retain its last
+        // snapshot on a read error. To roll back, save a valid list without the entry and verify readback.
+        return machines;
+      }
+    },
+  };
   const s12GateOpen = a.deps.s12GateOpen ?? (pool
     ? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })
     : undefined);
