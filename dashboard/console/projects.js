@@ -154,6 +154,8 @@ function appsDetail(p, ctx) {
 
 function projectRow(p, ctx) {
   const v = p.apps;
+  // Folded, the row says only what it needs from you or why it stopped; the ordinary report stands in the opened row.
+  const why = p.waitingLine || p.stoppedLine;
   let details;
   const more = v.more ? el('button', { type: 'button', class: 'btn-quiet btn-inline project-open', text: 'More apps', onclick: (ev) => {
     ev.preventDefault(); ev.stopPropagation();
@@ -168,19 +170,17 @@ function projectRow(p, ctx) {
     el('span', { class: 'project-text' },
       el('span', { class: 'project-title', text: p.title }),
       el('span', { class: 'project-state', text: [p.stateWords, p.doneLine, p.cardsLine].filter(Boolean).join(' · ') }),
-      // The row says where it stands, folded: why it waits on you, why it stopped, or the latest report.
-      (p.waitingLine || p.stoppedLine || p.reportLine) ? el('span', { class: 'project-report', text: p.waitingLine || p.stoppedLine || p.reportLine }) : null,
+      why ? el('span', { class: 'project-report', text: why }) : null,
       v.headline ? summaryEl(v.headline, 'project-app-line') : null,
       v.hint ? el('span', { class: 'project-app-hint', text: v.hint }) : null,
-      v.buttons.length ? el('span', { class: 'project-app-buttons' }, v.buttons.map((a) => openLink(p.key, a)), more) : null));
+      v.buttons.length ? el('span', { class: 'project-app-buttons' }, v.buttons.map((a) => openLink(p.key, a)), more) : null),
+    el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
   details = el('details', { class: `project-row tone-${p.tone}`, 'data-project': p.key, open: openRows.has(p.key) },
     summary,
     el('div', { class: 'project-body' },
       p.pausedLine ? el('p', { class: 'need-sub', text: p.pausedLine }) : null,
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,
-      // The folded line shows the first of: why it waits on you, why it stopped, the latest report (in full once open).
-      // The opened row adds the report whenever it is not that line, so nothing the server said is lost or said twice.
-      p.reportLine && p.reportLine !== (p.waitingLine || p.stoppedLine || p.reportLine) ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
+      p.reportLine && p.reportLine !== why ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
       p.goal ? el('p', { class: 'project-goal', text: p.goal }) : null,
       p.checksLine || p.checkNow ? checkNowRow(p) : null,
       p.phoneLine || p.finishWhy ? el('p', { class: 'need-sub project-phone', text: [p.phoneLine, p.finishWhy ? `Finish: ${p.finishWhy}` : null].filter(Boolean).join(' ') }) : null,

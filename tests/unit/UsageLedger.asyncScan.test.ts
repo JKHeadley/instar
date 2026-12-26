@@ -189,11 +189,11 @@ describe('UsageLedger.scanTickAsync', () => {
     const first = line('snapshot-detail', home);
     const last = line('snapshot-detail', home);
     const transcriptPath = transcript(claudeA, home, 'snapshot-detail.jsonl', first + ignored + last);
-    const source = newLedger();
+    const source = newLedger({ dbPath: path.join(tmp, 'source.db') }); // a file, as on the server: the copy is made by a worker
     source.scanTick();
     const expected = source.totals(T0 - DAY);
     const snapshot = path.join(tmp, 'snapshot.db');
-    expect(source.writeSnapshot(snapshot).written).toBe(true);
+    expect((await source.writeSnapshot(snapshot)).written).toBe(true);
     source.close();
 
     const dbPath = path.join(tmp, 'recovered.db');

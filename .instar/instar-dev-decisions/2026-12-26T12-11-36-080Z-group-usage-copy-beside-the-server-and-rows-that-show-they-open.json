@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-26T12:11:36.080Z",
+  "slug": "group-usage-copy-beside-the-server-and-rows-that-show-they-open",
+  "headCommit": "1654329a5f2803035559d1a8901874d1fda482cf",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 143,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/projects.js",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/UsageLedger.ts",
+      "src/monitoring/UsageLedgerSnapshot.worker.ts",
+      "src/monitoring/usageLedgerTick.ts"
+    ],
+    "addedLines": 100,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "53592fab0e70f39d43e3ade04cadb2e347f35c5e7db03840e6098a6f6bfdaf05",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing hourly copy moves into a worker, one page gets a part for old requests, one list shows its report in the opened row, and one test gets a fixed time; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T12-11-03-902Z-group-usage-copy-beside-the-server-and-rows-that-show-they-open-253217d2.json",
+      "hash": "0d54bc5a047fea3f747f753fcae509f2c193d5a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-usage-copy-beside-the-server-and-rows-that-show-they-open.md",
+      "hash": "210dfae7e59a29e4dcfe60378aaf021192e93a8c",
+      "stagedHash": "210dfae7e59a29e4dcfe60378aaf021192e93a8c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 139
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 943
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1168
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "7e357f305ac92ae5f0d1024dfc989ee7c3dc0334",
+        "stagedBlob": "b164ed30fe0c1a36ff59598f5264a1f522488bff"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "23513a4b03fc6b58a1341e3a4f6572d1747c92cd",
+        "stagedBlob": "f5f95ee75e0dbed8f28dda393181c83052787824"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "883592c4f8b07f130503383b03a63ab29e3e87b2",
+        "stagedBlob": "7eea240d9197b3c3c5524636ffe28754ffbc07ca"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 35,
+        "deleted": 33,
+        "baseBlob": "c5f0451f461e8420aa8a170b1312b26442a10a9a",
+        "stagedBlob": "f05d8e10f2a68ccac58e6efabfaead96c71e5840"
+      },
+      {
+        "path": "src/monitoring/UsageLedgerSnapshot.worker.ts",
+        "added": 37,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0f996e934ca5cfc0c3ea720ad01185db92891946"
+      },
+      {
+        "path": "src/monitoring/usageLedgerTick.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ac3f2e43db189beca0c1ca56c353fce0338afb5d",
+        "stagedBlob": "a608b76f8aeaca21c4a8031c530bdd377937b922"
+      }
+    ]
+  }
+}

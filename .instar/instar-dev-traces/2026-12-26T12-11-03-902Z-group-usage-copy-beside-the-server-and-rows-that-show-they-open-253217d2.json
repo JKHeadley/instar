@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-usage-copy-beside-the-server-and-rows-that-show-they-open",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:11:03.902Z",
+  "artifactPath": "upgrades/side-effects/group-usage-copy-beside-the-server-and-rows-that-show-they-open.md",
+  "artifactSha256": "6bb75706584cba17341cfc86cbed0409cd136ab2e2e832f76149a2d89923bd35",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/projects.js",
+    "src/intentAlignment/IntentReview.ts",
+    "src/monitoring/UsageLedger.ts",
+    "src/monitoring/UsageLedgerSnapshot.worker.ts",
+    "src/monitoring/usageLedgerTick.ts",
+    "tests/replay/momentum/stopgap_probe.py",
+    "tests/replay/momentum/world.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/UsageLedger.asyncScan.test.ts",
+    "tests/unit/UsageLedger.slice4.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/momentum-replay.test.ts",
+    "tests/unit/usageLedgerTick.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing hourly copy moves into a worker, one page gets a part for old requests, one list shows its report in the opened row, and one test gets a fixed time; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/usage-copy-beside-the-server-and-rows-that-show-they-open.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-usage-copy-beside-the-server-and-rows-that-show-they-open.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "53592fab0e70f39d43e3ade04cadb2e347f35c5e7db03840e6098a6f6bfdaf05",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T12:11:05.450Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
