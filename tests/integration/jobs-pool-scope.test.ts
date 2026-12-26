@@ -103,6 +103,46 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     return `http://127.0.0.1:${addr.port}`;
   }
 
+  it('uses the same runner in the category report and counts only runnable, enabled jobs as healthy', async () => {
+    const jobs = [
+      { slug: 'script-job-supervisor', enabled: true },
+      { slug: 'active', enabled: true },
+      { slug: 'rollback', enabled: true },
+      { slug: 'disabled', enabled: false },
+      { slug: 'ordinary', enabled: true },
+      { slug: 'unavailable', enabled: true },
+    ].map(job => ({ ...job, tags: ['cat:guardian'] }));
+    const ctx = buildCtx(tmpDir, { jobs });
+    Object.assign(ctx.scheduler!, {
+      getJobs: () => jobs,
+      isScriptRunnerJob: (job: JobSpec) => job.slug !== 'ordinary',
+      scriptRunnersActiveFor: (slug: string) => slug === 'active' || slug === 'disabled',
+      scriptRunnerConfiguredFor: (slug: string) => slug === 'unavailable' || slug === 'active' || slug === 'disabled',
+      scriptCensusUnavailable: () => true,
+      recentScriptOutputs: () => [],
+      getRunHistory: () => ({ stats: () => null, getLastHandoff: () => null, query: () => ({ runs: [] }) }),
+      getSkipLedger: () => ({ getSkipSummary: () => ({}), getWorkloadTrend: () => null }),
+    });
+    const app = express();
+    app.use('/', createRoutes(ctx));
+    const list = await request(app).get('/jobs').set(auth()).expect(200);
+    const report = await request(app).get('/jobs/category-report/guardian').set(auth()).expect(200);
+    expect(report.body.summary).toMatchObject({ totalJobs: 6, healthy: 3, disabled: 1, failing: 0 });
+    const runners = (rows: { runner: string }[]) => rows.map(row => row.runner);
+    expect(runners(report.body.jobs)).toEqual(['inactive', 'script', 'session-rollback', 'script', 'session', 'census-unavailable']);
+    expect(runners(report.body.jobs)).toEqual(runners(list.body.jobs));
+
+    // A previous failure stays visible in history, but cannot settle an unknown runner's health.
+    Object.assign(ctx.state, {
+      getJobState: (slug: string) => ['active', 'unavailable'].includes(slug) ? { consecutiveFailures: 2 } : null,
+    });
+    const later = await request(app).get('/jobs/category-report/guardian').set(auth()).expect(200);
+    expect(later.body.summary).toMatchObject({ healthy: 2, failing: 1 });
+    expect(later.body.jobs).toContainEqual(expect.objectContaining({
+      slug: 'unavailable', runner: 'census-unavailable', state: expect.objectContaining({ consecutiveFailures: 2 }),
+    }));
+  });
+
   it('separates local and remote rejections from jobs and strips unexpected peer fields', async () => {
     const row = { index: 108, slug: 'signin-check', reason: 'invalid-required-paths' };
     const url = await listenPeer([], 'm_b', [

@@ -215,7 +215,8 @@ function keepCopyLocal(dir: string): void {
 
 /**
  * Every entry below `root` (root itself excluded): relative path, type, size, mode and link
- * target, hashed in sorted order. Throws when a link resolves outside `root` or to nothing
+ * target, hashed in sorted order. A link's own mode is left out: it has no effect, and a copy
+ * gets it from the umask of the copying process. Throws when a link resolves outside `root` or to nothing
  * (checked only when `checkLinks`, i.e. on the copy).
  */
 async function manifestOf(root: string, checkLinks: boolean): Promise<Manifest> {
@@ -233,7 +234,7 @@ async function manifestOf(root: string, checkLinks: boolean): Promise<Manifest> 
       const mode = (st.mode & 0o7777).toString(8);
       if (st.isSymbolicLink()) {
         const target = await fs.promises.readlink(p);
-        rows.push(`l ${mode} ${r} -> ${target}`);
+        rows.push(`l ${r} -> ${target}`);
         if (checkLinks) {
           const resolved = path.resolve(path.dirname(p), target);
           if (resolved !== root && !resolved.startsWith(root + path.sep)) throw new PassStop('failed', `verify:link-escapes:${r}`);

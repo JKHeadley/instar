@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-review-after-midnight-sees-the-evening",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T02:25:40.094Z",
+  "artifactPath": "upgrades/side-effects/group-a-review-after-midnight-sees-the-evening.md",
+  "artifactSha256": "16e29fb4bcbad43bbb1a1d937d1a12b2581c06adebbf40693a3bc714ec288f98",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/HeldInServiceCopy.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+    "src/server/routes.ts",
+    "tests/integration/jobs-pool-scope.test.ts",
+    "tests/unit/held-in-service-copy.test.ts",
+    "tests/unit/reflection-trigger-activity-digest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-review-after-midnight-sees-the-evening.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-review-after-midnight-sees-the-evening.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "62a0d0a251a92fb08a4befbdbe9d2f07b23c4f14a62a1d68409cf11bfced6e6c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T02:25:40.652Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

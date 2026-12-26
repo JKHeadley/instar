@@ -185,6 +185,17 @@ describe('making the copy', () => {
     expect(fs.existsSync(path.join(stateDir, 'shadow-install.restore.lock'))).toBe(false);
   });
 
+  it('a link made under a stricter umask does not stop the copy; a link to another target still does not verify', async () => {
+    const link = path.join('node_modules', '.bin', 'strict');
+    // In a shell of its own: a test worker cannot change its own umask.
+    expect(spawnSync('/bin/sh', ['-c', 'umask 077 && ln -s ../instar/dist/cli.js "$1"', 'sh', path.join(live, link)]).status).toBe(0);
+    expect(await make(() => '1.3.10-dev.1').pass()).toMatchObject({ outcome: 'made' });
+    const held = path.join(stateDir, heldCopyName('1.3.10-dev.1'), link);
+    SafeFsExecutor.safeUnlinkSync(held, { operation: 'tests/unit/held-in-service-copy.test.ts:other-target' });
+    fs.symlinkSync('../instar/package.json', held);
+    expect(await make(() => '1.3.10-dev.1').pass()).toMatchObject({ outcome: 'conflict', reason: 'occupant-does-not-verify:verify:manifest' });
+  });
+
   it('refuses a link in the install that resolves outside it, and publishes nothing', async () => {
     fs.symlinkSync('/etc/hosts', path.join(live, 'node_modules', '.bin', 'escape'));
     const r = await make(() => '1.3.10-dev.1').pass();
