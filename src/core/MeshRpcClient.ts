@@ -3,8 +3,7 @@
  * outbound counterpart to MeshRpcDispatcher (the receive side). It builds a §L0
  * envelope (recipient-bound, Ed25519-signed, nonce + timestamp), POSTs it to a peer's
  * `/mesh/rpc`, and returns the typed result. This is what makes the router's
- * `deliverMessage`/`spawnOnMachine` and the TransferOrchestrator's `sendTransferRpc`
- * deps live across machines — it is the activation transport (D11).
+ * `deliverMessage`/`spawnOnMachine` deps live across machines — it is the activation transport (D11).
  *
  * Transport-agnostic + fully injected (fetch, sign, nonce, clock) so the wire logic is
  * deterministic and unit-testable against a real dispatcher over loopback. Each attempt

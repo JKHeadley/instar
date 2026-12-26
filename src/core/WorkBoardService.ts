@@ -1201,8 +1201,10 @@ export class WorkBoardService {
       if (b) return b;
       // An archived or finished card is not on the owner's list; there is nothing to withdraw.
       if (v.card.archives.length || v.card.done) return 'not-withdrawable';
-      // The agent's own inward work: only a card that never started.
-      if (!v.card.outward && v.card.carrier === 'agent' && v.status !== 'not-started') return 'not-withdrawable';
+      // The agent's own inward work: only a card that never started. One that was opened with a recommendation reads
+      // `needs-approval` instead of `not-started`, also when nothing ever happened on it.
+      const neverStarted = v.status === 'not-started' || (v.status === 'needs-approval' && this.startedAt(cardId) === null);
+      if (!v.card.outward && v.card.carrier === 'agent' && !neverStarted) return 'not-withdrawable';
       return null;
     };
     const first = bar();

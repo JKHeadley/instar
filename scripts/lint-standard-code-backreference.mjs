@@ -127,8 +127,8 @@ function nameWords(base) {
 // same goes for deleting the baseline and regenerating it. Either change means editing these two
 // lines, which a reviewer reads. When files legitimately leave the baseline, update both.
 // Hash: sha256 of JSON.stringify(sorted entries).
-const INFRA_BASELINE_CEILING = 264;
-const INFRA_BASELINE_SHA256 = '2fe69aae4737ac71a4e58bd47b30925492612bc6fa4eed28bcc1fee70508b190';
+const INFRA_BASELINE_CEILING = 263;
+const INFRA_BASELINE_SHA256 = '94feade1430c3ac4f3014fdea2bb7602b95e263a0b2008f36358f5d53cd95997';
 function baselineHash(entries) {
   return crypto.createHash('sha256').update(JSON.stringify([...entries].sort())).digest('hex');
 }

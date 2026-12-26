@@ -23,6 +23,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_GITIGNORE } from '../../src/core/GitStateManager.js';
 
 const skillPath = path.join(process.cwd(), '.claude/skills/setup-wizard/SKILL.md');
 
@@ -98,6 +99,38 @@ describe('Setup Wizard Completeness', () => {
       // Secret restoration should be mentioned
       expect(restoreFlow.toLowerCase()).toContain('secret');
       expect(restoreFlow).toContain('restoreTelegramConfig');
+    });
+  });
+
+  // ── What a restore from GitHub may promise ───────────────────
+
+  describe('restore greeting says only what was checked', () => {
+    const from = skill.indexOf('### Restore Flow');
+    const flow = skill.slice(from, skill.indexOf('### Connect Flow', from));
+    /** The words the person reads: each block of quoted lines, as one text. */
+    const said = flow.split(/\n(?!\s*>)/).filter((part) => /^\s*>/m.test(part))
+      .map((part) => part.split('\n').filter((line) => /^\s*>/.test(line)).map((line) => line.replace(/^\s*>\s?/, '')).join(' '));
+
+    it('finds both greetings: at the terminal and in the chat', () => {
+      expect(said).toHaveLength(2);
+    });
+
+    it('nobody is told that everything came back', () => {
+      expect(flow).not.toMatch(/\ball (its|my|your|the) memor|intact|same memories/i);
+    });
+
+    it('both greetings name what the copy usually leaves out and where to look for it', () => {
+      for (const words of said) {
+        expect(words).toContain('identity and memory notes');
+        expect(words).toMatch(/usually leaves out open promises, settings, sign-ins and past conversations/);
+        expect(words).toMatch(/old machine or in a separate backup/);
+      }
+    });
+
+    it('the files behind that sentence really are left out of the copy', () => {
+      const ignored = DEFAULT_GITIGNORE.split('\n');
+      for (const entry of ['state/', 'config.json', 'secrets/']) expect(ignored).toContain(entry);
+      expect(ignored.filter((line) => /^(AGENT|MEMORY)\.md$/.test(line))).toEqual([]);
     });
   });
 

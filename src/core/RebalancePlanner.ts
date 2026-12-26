@@ -17,7 +17,7 @@
  *    the router uses — a move is proposed only if it lands on a DIFFERENT, eligible
  *    machine. No move ⇒ empty result (rebalance never forces a churn).
  *
- * Pure over its inputs; the caller performs the actual transfers (TransferOrchestrator).
+ * Pure over its inputs; the caller performs the actual transfers.
  */
 
 import type { PlacementExecutor, PlacementRequest, TopicPlacement } from './PlacementExecutor.js';

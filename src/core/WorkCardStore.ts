@@ -543,7 +543,7 @@ export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'req
   if (!f.created || f.createdBy?.kind !== 'agent' || f.requester) return 'not-agent-opened';
   if (personActed) return 'person-acted';
   // The agent's own inward work can be taken back only while nothing was done on it: a work record keeps the card.
-  // The writer is stricter still: it asks for the `not-started` status (WorkBoardService.agentWithdraw).
+  // The writer is stricter still: it asks for a card that never started (WorkBoardService.agentWithdraw).
   const workedInward = !f.outward && f.carrier === 'agent' && (f.evidence.length > 0 || f.claims.length > 0);
   if (workedInward || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
   return null;

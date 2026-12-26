@@ -28,4 +28,17 @@ describe('initiative discoverability', () => {
     expect(md).toMatch(/\/initiatives/);
     expect(md).toContain('NEVER answer this from memory');
   });
+
+  it('a project list uses the names of the Telegram topics, the records only for the status, in the short row and in the full one', () => {
+    const rows = generateClaudeMd('test-project', 'test-agent', 4040, true).split('\n').filter((l) => l.startsWith('| What are we working on?'));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toContain('/telegram/topics?scope=pool');
+      expect(row).toMatch(/exact name with emoji|exact name of its Telegram topic, emoji included/);
+      expect(row.indexOf('/telegram/topics')).toBeLessThan(row.indexOf('/initiatives'));
+    }
+    const full = rows.find((r) => r.includes('a project that has no topic is listed as having none'))!;
+    expect(full).toContain('not every topic');
+    expect(full).toContain('t.me/c/');
+  });
 });

@@ -37,15 +37,9 @@ Self-placement confirmation stays outside the router: `SessionPoolLocalClaim` ad
 
 When you say "move this to the mini" or "run this on the workstation", the `NicknameCommand` recognizer parses that — conservatively, only on an explicit relocation verb plus a known nickname, so a passing mention of a machine never triggers a move. `NicknameCommand` resolves the nickname against the registry; an unknown name is rejected with the valid options rather than mis-routed.
 
-### L5 — Transfer / handoff (`TransferByNickname`, `TransferOrchestrator`)
+### L5 — Transfer / handoff (`TransferByNickname`, `SessionDrainRunner`)
 
-`TransferByNickname` turns a recognized relocation request into a gated plan: it resolves the target, enforces a per-topic rate limit, no-ops if you're already there, and requires confirmation when the target is offline or you're mid-reply. `TransferByNickname` is the planner; `TransferOrchestrator` is meant to execute the move. **Written, not connected yet:** a move does not go through `TransferOrchestrator` today; the transfer route finishes the running turn on the old machine where it can, and sets the pin itself. `TransferOrchestrator` drives the ordered handoff — `active(source) → transferring → active(target) → source-release` — which is claim-before-release: because the fence is the status+epoch (not the physical release), there is never a double-run and never a no-owner gap. It bounds the drain of an in-flight reply, enforces an output-exclusion window so the two machines' output never interleaves, and verifies the ledger snapshot is fully settled before the target resumes — if the synced state is incomplete, `TransferOrchestrator` escalates honestly instead of resuming from corrupted context.
-
-### L6 — Multiple agents per machine (`MachineLoadBroker`)
-
-**Written, not connected yet:** placement does not use `MachineLoadBroker` today. This is what it is meant to do.
-
-When several agents share one machine, each agent's router must see the *true* machine load, not just its own. `MachineLoadBroker` accounts for every resident agent's sessions and — crucially — does not trust agent self-reports for the authoritative number: it cross-checks each agent's claimed footprint against the OS-measured footprint. An agent that reports itself idle while actually saturating the box is flagged `suspect-overloaded`, so a lying agent can never attract sessions onto an already-busy machine. `MachineLoadBroker` also verifies the isolation invariant — distinct ports, identities, and non-nested home directories.
+`TransferByNickname` turns a recognized relocation request into a gated plan: it resolves the target, enforces a per-topic rate limit, no-ops if you're already there, and requires confirmation when the target is offline or you're mid-reply. The machine that owns the conversation then runs `SessionDrainRunner`: it marks the conversation as moving, waits for the running turn to end (up to a limit), closes its own session and lets the target take over. Until that last step the record still names the old machine, so there is never a moment without an owner and never one with two. If the old session cannot be closed, the move is called off and the conversation stays where it was.
 
 ### Size-aware placement and heavy work (`PlacementExecutor`, `JobLoader`, `JobScheduler`, `LocalVerifyService`)
 

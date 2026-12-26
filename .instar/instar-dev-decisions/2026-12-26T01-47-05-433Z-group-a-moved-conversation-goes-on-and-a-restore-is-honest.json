@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-26T01:47:05.433Z",
+  "slug": "group-a-moved-conversation-goes-on-and-a-restore-is-honest",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 429,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/core/MeshRpcClient.ts",
+      "src/core/RebalancePlanner.ts",
+      "src/core/SessionManager.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/scaffold/templates.ts",
+      "src/core/MachineLoadBroker.ts",
+      "src/core/TransferOrchestrator.ts",
+      "src/messaging/FencedOutbox.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 398
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9bc4728ea3c82a4af35bd845e42f7e517cfa3582fc1168f13388e89b6d1de244",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 5 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T01-46-36-083Z-group-a-moved-conversation-goes-on-and-a-restore-is-honest-33709ff0.json",
+      "hash": "f803761baae5196964d4e0fd16d531f2e34741cd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-moved-conversation-goes-on-and-a-restore-is-honest.md",
+      "hash": "cd92d1d496a604cf048cf899c59c7cc2c2aabd16",
+      "stagedHash": "cd92d1d496a604cf048cf899c59c7cc2c2aabd16"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 150
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d7e13806c665560962f123b9c89e8a83c418b510",
+        "stagedBlob": "7e7abd3191531a0064ead284170a9f13e3030590"
+      },
+      {
+        "path": "src/core/MachineLoadBroker.ts",
+        "added": 0,
+        "deleted": 151,
+        "baseBlob": "65cb70329b548a7d9fd2a276b6f0d2faa1392213",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/MeshRpcClient.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "5bc0ab1199508cbdb1084f8246ff9ca1a3be4bb8",
+        "stagedBlob": "b1b78d68fb0d8b312456be9d105e94353c0f7f0a"
+      },
+      {
+        "path": "src/core/RebalancePlanner.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "779ab6ae49ef03b2a2de69dd48ec94ec07a8e3e4",
+        "stagedBlob": "4fe7a735845d177a20e2ace047ec67e0e0c9c715"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "d2e6c0cd7cfbf1f2b5e8628d0ebe40bc99bf0a23",
+        "stagedBlob": "8227c00c4f16f8dca015a57f5b405efbc6c61222"
+      },
+      {
+        "path": "src/core/TransferOrchestrator.ts",
+        "added": 0,
+        "deleted": 149,
+        "baseBlob": "2dcfca355e1fd35e010285d2ed40e52aab6f6811",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "11e8bafb70404eb19ebb3284c775f2060cb665ba",
+        "stagedBlob": "0cfe7592013433732d1eb3fec5361316fe89135f"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f8d0df4bca5c1dbe3fa0daa340ca8c2ce1a4405e",
+        "stagedBlob": "ca0197dec64c54e6a23f2994348f9f9b3c8a6d18"
+      },
+      {
+        "path": "src/messaging/FencedOutbox.ts",
+        "added": 0,
+        "deleted": 88,
+        "baseBlob": "6671060ed5b02579a322483d969525df1040cd92",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ab2a09b664ce56f103d8fe4aa2b38ca515fdd4bd",
+        "stagedBlob": "87f5a4a839e1554f8ca14d67250ce6b62b11927e"
+      }
+    ]
+  }
+}
