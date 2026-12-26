@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-finished-run-may-end-sooner",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:25:46.685Z",
+  "artifactPath": "upgrades/side-effects/group-a-finished-run-may-end-sooner.md",
+  "artifactSha256": "1a1b11c46d0a6dd83189791299175e7d517e22632390d21e8d29361ea3005118",
+  "coveredFiles": [
+    "src/core/JevFirstStopCheck.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/feature-ladders.json",
+    "src/server/routes.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/integration/stop-notify-named-run-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "tests/unit/jev-first-stop-check-event-link.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It uses the existing gateway, setting, record and reviewer. Off by default, one path, and the answer it may give is the harmless one.",
+  "eli16Path": "upgrades/side-effects/a-finished-run-may-end-sooner.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-finished-run-may-end-sooner.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b142ed34669f577857d71ef1cc13e3c964e2abcaa32fd09a8472b9eeb6b17ef",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T12:25:47.679Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -194,6 +194,18 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     expect(res.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
       id: 'stop-check', decisions: 1, jevSettled: 0, incumbentHandled: 1, jevCalls: 2, jevTokensIn: 140,
     })]));
+
+    const live = buildStopCheckJevFirst({ stateDir, developmentAgent: true,
+      readConfig: () => ({ stage: 'live' }), provenance: () => provenance, readKey: () => 'test-key', askJev });
+    const fallback = vi.fn(async () => ({ answer: false, model: 'incumbent' }));
+    await live.gateway.decide({
+      point: { ...live.getPoint(), auditRate: 0 }, state: 'The synthetic task is complete.', fallback,
+    });
+    expect(fallback).not.toHaveBeenCalled();
+    const updated = await request(app).get('/jev-first/summary').set(auth());
+    expect(updated.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: 'stop-check', decisions: 2, jevSettled: 1, incumbentHandled: 1, jevCalls: 4, jevTokensIn: 280,
+    })]));
   });
 
   it('GET /decision-quality is alive (200, not 503) with the real shape', async () => {

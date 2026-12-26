@@ -588,7 +588,7 @@ import {
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
-import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
+import { observeStopCheckShadow, stopCheckFallbackAnswer, stopCheckState } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
 import { StopGateShadowReplay } from './stopGateShadowReplay.js';
@@ -8440,25 +8440,71 @@ export function createRoutes(ctx: RouteContext): Router {
       // Same verdict, no call: the rest of this flow (post-verify, row, response) runs unchanged.
       outcome = { ok: true, result: { ...replayedResult, latencyMs: 0 } };
     } else if (authority) {
-      if (deferShadow) stopGateShadowInFlight += 1;
       try {
-        const evaluation = authority.evaluate({
-          evidenceMetadata: body.evidenceMetadata,
-          untrustedContent: body.untrustedContent,
-        }, deferShadow
-          ? {
-              timeoutMs: STOP_GATE_SHADOW_TIMEOUT_MS,
-              // Release the slot when the provider work really ends: a timed-out
-              // call keeps running, and the cap bounds running provider work.
-              onProviderSettled: () => { stopGateShadowInFlight -= 1; },
+        const content = body.untrustedContent;
+        const evidenceMetadata = body.evidenceMetadata;
+        const jev = ctx.stopCheckJevFirst;
+        let pending: Promise<AuthorityOutcome> | undefined;
+        const evaluateOnce = (): Promise<AuthorityOutcome> => {
+          if (pending) return pending;
+          // The cap may have filled while both Jev requests were in flight.
+          if (deferShadow && stopGateShadowInFlight >= STOP_GATE_SHADOW_MAX_IN_FLIGHT) {
+            stopGateShadowSkipped += 1;
+            return pending = Promise.resolve({ ok: false, failure: {
+              kind: 'llmUnavailable', detail: 'shadow-capacity', latencyMs: 0,
+            } });
+          }
+          if (deferShadow) stopGateShadowInFlight += 1;
+          return pending = authority.evaluate({ evidenceMetadata, untrustedContent: content }, deferShadow
+            ? {
+                timeoutMs: STOP_GATE_SHADOW_TIMEOUT_MS,
+                // A timed-out provider may still be running.
+                onProviderSettled: () => { stopGateShadowInFlight -= 1; },
+              }
+            : {});
+        };
+
+        let compared = false;
+        let jevAllowed = false;
+        if (jev && deferShadow && shadowChance === 'always') {
+          try {
+            const point = jev.getPoint();
+            if (point.stage === 'live') {
+              compared = true;
+              const decision = await jev.gateway.decide({
+                point, state: stopCheckState(content),
+                fallback: async () => stopCheckFallbackAnswer(await evaluateOnce()),
+                link: () => ({ producerCorrelationId: null, sessionName: null, stopGateEventId: eventId }),
+              });
+              jevAllowed = decision.source === 'jev' && decision.answer;
             }
-          : {});
-        // CMT-2538 Jev-first stop check — SHADOW ONLY. It starts only after the
-        // incumbent call above settles and this response is written, is never
-        // awaited here, and the decision below comes from `evaluation` alone.
-        // Off unless the dev gate turns it on.
-        observeStopCheckShadow({
-          jev: ctx.stopCheckJevFirst ?? null,
+          } catch {
+            // @silent-fallback-ok — a failed comparison still uses the full incumbent outcome below.
+            compared = true;
+          }
+        }
+
+        if (jevAllowed) {
+          // Jev did not classify self-deferral. Leave the incumbent columns
+          // empty and do not replay this as an incumbent result after rollback.
+          if (db) {
+            recordStopGateRow(db, {
+              eventId, sessionId, agentId, ts, mode, decision: 'allow', rule: 'JEV_ALLOW',
+              invalidKind: null, evidencePointerJson: null, latencyMs: Date.now() - ts,
+              reasonPreview, shadowChance, surface, contextTurns,
+            });
+            db.rollupAggregate({ agentId, dayKey: dayKeyFor(ts), triggeredDelta: 1, shadowDelta: 1, allowDelta: 1 });
+          }
+          return;
+        }
+
+        const evaluation = evaluateOnce();
+        // Only compare on other paths, even when the configured stage is live.
+        if (!compared && jev) observeStopCheckShadow({
+          jev: { gateway: jev.gateway, getPoint: () => {
+            const point = jev.getPoint();
+            return point.stage === 'live' ? { ...point, stage: 'shadow' } : point;
+          } },
           content: body.untrustedContent,
           incumbent: evaluation,
           // No shadow work while this hook is still waiting (e.g. on evidence verification).

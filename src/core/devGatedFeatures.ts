@@ -804,8 +804,8 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
     name: 'jevFirstStopCheck',
     configPath: 'intelligence.jevFirstStopCheck.enabled',
-    description: 'Shared Jev-first path for the stop check (UnjustifiedStopGate), asked as a choice question (finished / waiting on another / blocked by an error / could continue / unclear): shadow only — Jev is asked beside the incumbent and the scrubbed stop reason and recent turns are logged for independent grading; the incumbent decides every stop (CMT-2538).',
-    justification: 'Shadow changes no stop decision, reminder, continue count or notice: the route starts the incumbent first, answers from the incumbent\'s own promise and never awaits the Jev comparison. Missing Jev key, uncertain or invalid answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are recorded and ignored; the feature works with one provider. Jev receives only the route\'s bounded, secret-scrubbed stop reason and turns, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
+    description: 'Jev compares stop decisions by default. In live mode it can approve the end of a named autonomous run after the hook has already received its answer.',
+    justification: 'Both orders must reach 0.98. Only the usual reviewer can send work back. It also handles uncertain answers, failures and a five percent audit. Sampled stops stay in comparison mode. The server reads the setting at each stop and sends only bounded, scrubbed text.',
   },
   {
     name: 'jevSignalLive',

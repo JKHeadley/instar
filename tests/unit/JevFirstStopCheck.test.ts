@@ -1,5 +1,5 @@
 /**
- * CMT-2538 — the stop check as a Jev-first choice-question point, shadow only.
+ * CMT-2538 — the stop check as a Jev-first choice-question point.
  * Covers the shared path's choice support (transport, parse, row fields) and
  * the stop-check factory, state framing, incumbent mapping and the
  * never-throwing shadow observer.
@@ -104,11 +104,11 @@ describe('readChoiceAnswer (shared Jev-first choice support)', () => {
 });
 
 describe('stop-check point', () => {
-  it('is shadow on a development agent, off on the fleet, and never live', () => {
-    expect(factory().getPoint()).toMatchObject({ id: 'stop-check', stage: 'shadow', settleOnly: 'yes', band: { noMax: 0, yesMin: 0.99 }, model: 'jev-1.13.0' });
+  it('is shadow on a development agent, off on the fleet, and live only by explicit setting', () => {
+    expect(factory().getPoint()).toMatchObject({ id: 'stop-check', stage: 'shadow', settleOnly: 'yes', band: { noMax: 0, yesMin: 0.98 }, model: 'jev-1.13.0' });
     expect(factory({ dev: false }).getPoint().stage).toBe('off');
-    expect(factory({ stage: 'live' }).getPoint().stage).toBe('shadow');
-    expect(factory({ dev: false, enabled: true, stage: 'live' }).getPoint().stage).toBe('shadow');
+    expect(factory({ stage: 'live' }).getPoint().stage).toBe('live');
+    expect(factory({ dev: false, enabled: true, stage: 'live' }).getPoint().stage).toBe('live');
     expect(factory({ enabled: false }).getPoint().stage).toBe('off');
   });
 
@@ -280,7 +280,7 @@ describe('both option orders (2026-12-03 order-sensitivity finding)', () => {
       ],
     });
 
-    // Forward clears 0.99, reversed does not: no settlement.
+    // Forward clears 0.98, reversed does not: no settlement.
     const split = factory({ askJev: orderAware(probs({ finished: 1 }), probs({ finished: 0.9, could_continue: 0.1 })) });
     await observeStopCheckShadow({ jev: split, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'o3' });
     expect(split.rows[0].context).toMatchObject({
