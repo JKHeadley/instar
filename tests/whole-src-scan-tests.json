@@ -85,6 +85,7 @@
     "tests/unit/sec164-credential-spans.test.ts",
     "tests/unit/secret-externalization-hook-resolver-lint.test.ts",
     "tests/unit/security.test.ts",
+    "tests/unit/server-rollback.test.ts",
     "tests/unit/session-by-tmux.test.ts",
     "tests/unit/shadow-restore-helper.test.ts",
     "tests/unit/ssh2-modules-load-under-esm.test.ts",

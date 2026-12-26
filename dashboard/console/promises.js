@@ -4,7 +4,7 @@
 import { buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, PRIORITY_FILTERS, PRIORITY_FILTER_LABELS } from './promises-model.js';
 import { isInternalFollowUp } from './home-model.js';
 import { promiseActionLinks } from './promise-actions.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, actionButton, note, cantTell, firstPaint, arrivalScroll } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, actionButton, note, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
@@ -175,16 +175,16 @@ function openPromise(r, { post, chatId, names, refresh }) {
   };
   if (acts.includes('deliver')) row.append(actionButton({ label: waitsOnYou ? 'I handled this' : 'Mark as done', kind: link ? 'quiet' : 'primary',
     confirm: waitsOnYou ? 'Close this reminder? This does not send a reply or perform the requested approval.' : 'Mark this promise as done?',
-    run: () => result('deliver', {}), done: () => setTimeout(() => { closeSheet(); refresh(); }, 700) }));
+    run: () => result('deliver', {}), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
   if (acts.includes('reopen')) row.append(actionButton({ label: 'Undo — reopen', kind: 'quiet',
     confirm: 'Reopen this promise? My review closed it; it goes back on my list.',
-    reason: 'Why it should stay open', run: (why) => result('reopen', { reason: why }), done: () => setTimeout(() => { closeSheet(); refresh(); }, 700) }));
+    reason: 'Why it should stay open', run: (why) => result('reopen', { reason: why }), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
   if (acts.includes('resume')) row.append(actionButton({ label: 'Resume reminders', kind: 'quiet', run: () => result('resume', {}), done: refresh }));
   blocks.push(row);
   if (acts.includes('withdraw')) {
     blocks.push(el('div', { class: 'sheet-danger' }, actionButton({
       label: 'Drop this promise', kind: 'danger-quiet', confirm: 'Drop this promise? It closes without being done, and the reason is kept with it.',
-      reason: 'Why it no longer matters', run: (why) => result('withdraw', { reason: why }), done: () => setTimeout(() => { closeSheet(); refresh(); }, 700),
+      reason: 'Why it no longer matters', run: (why) => result('withdraw', { reason: why }), done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700),
     })));
   }
   sheet({ title: waitsOnYou ? 'Your response is needed' : 'My follow-up',

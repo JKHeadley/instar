@@ -14,7 +14,7 @@ import {
   readinessAuthorityRequest, triageAuthorityRequest, commitRequest, authorityResultWords, commitResultWords, newDecisionRef, PACE_METRICS, DEV_TOOLS_KEY,
   borrowedSummary, receiptView,
 } from './development-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, askPin, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, askPin, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
 const EYEBROW = 'Work · Development';
@@ -280,7 +280,7 @@ async function clearKeptOff(machineId, deps) {
   } catch { r = { ok: false, status: 0, data: { error: 'The server could not be reached.' } }; }
   if (r.status === 401) { forgetOperatorSession(); status.textContent = 'The unlock expired. Tap the button again and enter your PIN.'; return; }
   status.textContent = r.ok ? 'Done. That helper machine can test main again.' : r.status === 409 ? 'Another machine runs the tests now. Open its console to clear this.' : (r.data && r.data.error) || `The server answered ${r.status}.`;
-  if (r.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 800);
+  if (r.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 800);
 }
 
 /** Auto-merging is stopped: the first thing on the page, whichever fold is open. */
@@ -404,7 +404,7 @@ function authorityForm(kind, card, action, deps, { lead = false, detail = '', ti
     body.pin = '';
     const w = authorityResultWords(kind, r.status, r.data);
     status.textContent = w.text;
-    if (w.ok) { view.envelope[kind] = null; setTimeout(() => { closeSheet(); deps.refresh(); }, 900); } else go.disabled = false;
+    if (w.ok) { view.envelope[kind] = null; setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); } else go.disabled = false;
   });
   return el('div', { class: `need-card authority-card${lead ? ' lead' : ''}` },
     el('span', { class: 'need-title', text: title || card.title }),
@@ -434,7 +434,7 @@ async function planFlow(request, title, status, deps) {
     body.pin = '';
     const w = commitResultWords(r.status, r.data);
     panel.querySelector('.action-status').textContent = w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1000);
+    if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
   });
   sheet({ title },
     block('Exact wording you are approving', el('p', { class: 'plan-text', text: plan.renderedText })),
@@ -497,7 +497,7 @@ function openPr(r, s, deps) {
         const x = await send('/green-pr-automerge/hold', { pr: r.pr, reason: why.value.trim() });
         const w = holdWords(x.status, x.data);
         status.textContent = w.text;
-        if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1200); else go.disabled = false;
+        if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 1200); else go.disabled = false;
       });
     });
     acts.append(hold);
@@ -508,7 +508,7 @@ function openPr(r, s, deps) {
     const x = await send('/local-verify', { pr: r.pr });
     const w = verifyWords(x.status, x.data);
     status.textContent = w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1200); else test.disabled = false;
+    if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 1200); else test.disabled = false;
   });
   acts.append(test);
   body.push(acts, status, details(rec, ['pr', 'headRefOid', 'headSha', 'baseRefName', 'state', 'attempts', 'lastOutcome', 'armedAt', 'armedHead', 'overdue', 'firstQueuedAt', 'kind', 'redForMs', 'failingChecks']));
@@ -523,7 +523,7 @@ function stopAutoMerge(s, deps) {
     const x = await send('/green-pr-automerge/rollback', { reason: 'stopped from the console' });
     const w = rollbackWords(x.status, x.data);
     status.textContent = w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, w.failed && w.failed.length ? 4000 : 1200); else go.disabled = false;
+    if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, w.failed && w.failed.length ? 4000 : 1200); else go.disabled = false;
   });
   sheet({ title: 'Stop auto-merging?' },
     el('p', { class: 'confirm-text', text: `Nothing new will be armed until auto-merge is turned back on (that needs your PIN). ${s.armedPrs.length ? `It also disarms ${s.armedPrs.length === 1 ? 'the armed pull request' : `the ${s.armedPrs.length} armed pull requests`}: ${s.armedPrs.map((p) => `#${p}`).join(', ')}. Any it cannot disarm is named afterwards.` : 'No pull request is armed right now.'}` }),
@@ -539,7 +539,7 @@ async function enableAutoMerge(s, deps) {
   const x = await send('/green-pr-automerge/enable', body);
   body.pin = '';
   panel.querySelector('.action-status').textContent = x.ok ? 'Auto-merging is back on.' : authorityResultWords('triage', x.status, x.data).text.replace(/^Not applied: /, '');
-  if (x.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1000);
+  if (x.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
 }
 
 // ── Feedback ─────────────────────────────────────────────────────────────────

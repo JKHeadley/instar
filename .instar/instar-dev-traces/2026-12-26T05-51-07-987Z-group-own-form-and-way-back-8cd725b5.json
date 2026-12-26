@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-own-form-and-way-back",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:51:07.987Z",
+  "artifactPath": "upgrades/side-effects/group-own-form-and-way-back.md",
+  "artifactSha256": "72fa8054c1b81f9167a952280bf070b9963c08dc4d2530f14b5ce59ef73cbe44",
+  "coveredFiles": [
+    "dashboard/console/agents.js",
+    "dashboard/console/allowed.js",
+    "dashboard/console/development.js",
+    "dashboard/console/mandates.js",
+    "dashboard/console/promises.js",
+    "dashboard/console/schedule.js",
+    "dashboard/console/secrets.js",
+    "dashboard/console/sessions.js",
+    "dashboard/console/ui.js",
+    "src/cli.ts",
+    "src/commands/serverRollback.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/UpdateChecker.ts",
+    "src/data/awareness/server-rollback.md",
+    "src/scaffold/templates.ts",
+    "tests/unit/console-late-close.test.ts",
+    "tests/unit/server-rollback.test.ts",
+    "tests/unit/topicProfileMigrations.test.ts",
+    "tests/whole-src-scan-tests.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no timer or route is added; the one new command calls the rollback that exists already, or less.",
+  "eli16Path": "upgrades/side-effects/own-form-and-way-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-form-and-way-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "077e3026d115d1154e51bd6428e2ef245cc785a3aec17aed2942a3c1fe606a6b",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T05:51:08.978Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

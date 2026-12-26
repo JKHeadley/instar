@@ -1740,6 +1740,23 @@ serverCmd
   });
 
 serverCmd
+  .command('rollback [name]')
+  .description('With the server stopped, go back to the version kept beside the install (stop the launcher first; it does not start the server)')
+  .option('-d, --dir <path>', 'Project directory')
+  .action(async (name, opts) => {
+    if (name && !opts.dir) {
+      try {
+        opts.dir = resolveAgentDir(name);
+      } catch (err) {
+        console.log(pc.red(`Agent "${name}" not found: ${err instanceof Error ? err.message : err}`));
+        process.exit(1);
+      }
+    }
+    const { runServerRollback } = await import('./commands/serverRollback.js');
+    return runServerRollback(opts);
+  });
+
+serverCmd
   .command('restart [name]')
   .description('Restart the agent server (handles launchd/systemd lifecycle)')
   .option('-d, --dir <path>', 'Project directory')

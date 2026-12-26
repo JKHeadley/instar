@@ -10,7 +10,7 @@
 import {
   buildSchedulePage, buildHistory, markText, storySentence, storyLines, jobActions, toggleConfirm, runStartWords, runFollowWords, saveRefusalWords, originWords, scheduleWords, ago, HISTORY_LIMIT,
 } from './schedule-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, details, note, noteLinked, cantTell, firstPaint, arrivalScroll } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, noteLinked, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName } from './display-identity.js';
 
@@ -187,8 +187,8 @@ async function openJob(row, { get, refresh }) {
   const acts = jobActions(job);
   const more = [];
   if (acts.edit) more.push(el('button', { class: 'btn-quiet', type: 'button', text: 'Edit', onclick: () => openEditor(job, { refresh }) }));
-  if (acts.copy) more.push(actionBox({ label: 'Make my own copy', kind: 'quiet', confirm: 'Make your own copy of this job? From then on you control it and instar stops updating it. You can go back to the default later.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/override`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Your copy is made; Edit now works on it.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: () => setTimeout(() => { closeSheet(); refresh(); }, 700) }));
-  if (acts.revert) more.push(actionBox({ label: 'Go back to the default', kind: 'danger', confirm: 'Go back to the instar default? Your version is kept for 30 days in case you change your mind, then removed.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/unfork`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Back on the default. Your version is kept for 30 days.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: () => setTimeout(() => { closeSheet(); refresh(); }, 700) }));
+  if (acts.copy) more.push(actionBox({ label: 'Make my own copy', kind: 'quiet', confirm: 'Make your own copy of this job? From then on you control it and instar stops updating it. You can go back to the default later.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/override`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Your copy is made; Edit now works on it.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
+  if (acts.revert) more.push(actionBox({ label: 'Go back to the default', kind: 'danger', confirm: 'Go back to the instar default? Your version is kept for 30 days in case you change your mind, then removed.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/unfork`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Back on the default. Your version is kept for 30 days.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: (box) => setTimeout(() => { closeSheetOf(box); refresh(); }, 700) }));
   if (more.length) body.push(el('details', { class: 'raw more' }, el('summary', { text: '⋯ More' }), el('div', { class: 'more-actions' }, more)));
 
   const histBlock = block('Runs and skips', el('p', { class: 'card-line', text: 'Loading…' }));
@@ -318,7 +318,7 @@ function openEditor(job, { refresh }) {
     const manifestVersion = Number(job.manifestVersion) || 0;
     const manifest = { slug: job.slug, origin: 'user', name: name.value, description: desc.value, schedule: sched.value, priority: prio.value, execute: { type: 'agentmd' }, manifestVersion };
     const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/save`, { mdBody: bodyTa.value, manifest, manifestVersion });
-    if (r.status >= 200 && r.status < 300) { status.textContent = 'Saved.'; setTimeout(() => { closeSheet(); refresh(); }, 700); return; }
+    if (r.status >= 200 && r.status < 300) { status.textContent = 'Saved.'; setTimeout(() => { closeSheetOf(status); refresh(); }, 700); return; }
     status.textContent = saveRefusalWords(r.status, r.data); save.disabled = false;
   });
   sheet({ title: `Edit ${job.name || job.slug}` },
@@ -336,7 +336,7 @@ function actionBox({ label, kind = 'primary', confirm, run, done }) {
     go.disabled = true; status.textContent = 'Working…';
     const r = await run();
     status.textContent = r.message || (r.ok ? 'Done.' : 'That did not work.');
-    if (r.ok) { box.replaceChildren(status); if (done) done(); } else go.disabled = false;
+    if (r.ok) { box.replaceChildren(status); if (done) done(box); } else go.disabled = false;
   };
   btn.addEventListener('click', () => {
     if (!confirm) return settle(btn);
