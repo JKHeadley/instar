@@ -62,6 +62,8 @@ const MEMBER_LOOKUP_RETRY_MS = 60 * 1000;
 const PARTICIPANT_LOOKUP_TIMEOUT_MS = 2500;
 const SLACK_MAX_TEXT_LENGTH = 4000;
 const AUTO_ARCHIVE_DAYS = 7;
+/** How far back in the message log a recovery looks for messages that were already handled. */
+const MISSED_LOG_ROWS = 5000;
 const LOG_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000; // Daily
 
 /**
@@ -178,6 +180,8 @@ export interface SlackResumeEntry {
   provenance?: 'hook' | 'mtime';
   /** Set aside for a fresh restart by the profile orchestrator. */
   parked?: { at: string; reason: string };
+  /** Slack was cut off from here on. Saves during the outage move savedAt, not this; a successful recovery ends it. */
+  missedSince?: string;
 }
 
 /** What the resume record's save consults (wired by the server). */
@@ -444,7 +448,8 @@ export class SlackAdapter implements MessagingAdapter {
       },
       onDisconnected: (reason) => {
         console.log(`[slack] Disconnected: ${reason}`);
-        this._lastDisconnectedAt = Date.now();
+        // A failed dial reports a disconnect too; the outage began with the first one.
+        if (this._connected || this._lastDisconnectedAt === 0) this._lastDisconnectedAt = Date.now();
         this._connected = false;
       },
       onError: (err, permanent) => {
@@ -1389,10 +1394,13 @@ export class SlackAdapter implements MessagingAdapter {
       catch { gate = { allowed: true }; } // @silent-fallback-ok — a gate fault keeps today's save; the spawn still checks the engine before resuming
       if (!gate.allowed) return;
     }
+    const missedSince = this.channelResumeMap.get(channelId)?.missedSince
+      ?? (!this._connected && this._lastDisconnectedAt > 0 ? new Date(this._lastDisconnectedAt).toISOString() : undefined);
     this.channelResumeMap.set(channelId, {
       uuid,
       savedAt: new Date().toISOString(),
       sessionName,
+      ...(missedSince ? { missedSince } : {}),
       ...(facts ? { framework: facts.framework ?? undefined, provenance: facts.hookId === uuid ? 'hook' as const : 'mtime' as const } : {}),
     });
     this._saveChannelResumeMap();
@@ -2848,11 +2856,13 @@ export class SlackAdapter implements MessagingAdapter {
    * any messages that arrived after the disconnect time.
    */
   private async _recoverMissedMessages(): Promise<void> {
-    if (this._lastDisconnectedAt <= 0) return;
+    const disconnectedAt = this._lastDisconnectedAt;
+    if (disconnectedAt <= 0) return;
 
-    const disconnectedTs = (this._lastDisconnectedAt / 1000).toFixed(6);
     const now = Date.now();
-    const outageMs = now - this._lastDisconnectedAt;
+    const outageMs = now - disconnectedAt;
+    // Reset so we don't re-recover on future reconnects; an outage that began meanwhile keeps its own time.
+    const outageHandled = () => { if (this._lastDisconnectedAt === disconnectedAt) this._lastDisconnectedAt = 0; };
     console.log(`[slack] Recovering missed messages (outage: ${Math.round(outageMs / 1000)}s)`);
 
     // Collect channels that had recent sessions (these are the ones users were talking to)
@@ -2866,6 +2876,7 @@ export class SlackAdapter implements MessagingAdapter {
 
     if (channelsToCheck.size === 0) {
       console.log('[slack] No active channels to recover messages from');
+      outageHandled();
       return;
     }
 
@@ -2877,20 +2888,14 @@ export class SlackAdapter implements MessagingAdapter {
       try {
         const result = await this.apiClient.call('conversations.history', {
           channel: channelId,
-          oldest: disconnectedTs,
+          oldest: this._recoverFrom(channelId, disconnectedAt),
           limit: 50,
         }) as { messages?: Array<Record<string, unknown>> };
 
         const messages = result.messages ?? [];
         // API returns newest-first — find the latest user message per channel.
         // Only replay ONE to avoid spawning duplicate sessions.
-        const latestUserMsg = messages.find(m => {
-          if (m.bot_id) return false;
-          const subtype = m.subtype as string | undefined;
-          if (subtype && subtype !== 'file_share') return false;
-          const userId = m.user as string;
-          return userId && this.isAuthorized(userId);
-        });
+        const latestUserMsg = this._latestMissedMessage(messages, channelId, disconnectedAt);
 
         if (latestUserMsg) {
           await this._handleMessage({
@@ -2904,6 +2909,7 @@ export class SlackAdapter implements MessagingAdapter {
           });
           totalRecovered++;
         }
+        this._endMissed(channelId);
       } catch (err) {
         console.warn(`[slack] Could not recover messages for channel ${channelId}: ${(err as Error).message}`);
       }
@@ -2915,15 +2921,52 @@ export class SlackAdapter implements MessagingAdapter {
       console.log('[slack] No missed messages found during outage');
     }
 
-    // Reset disconnect time so we don't re-recover on future reconnects
-    this._lastDisconnectedAt = 0;
+    outageHandled();
+  }
+
+  /** The history start for one channel: the usual point, or the start of an outage nobody has recovered yet. */
+  private _recoverFrom(channelId: string, usualMs: number): string {
+    let from = usualMs;
+    for (const [key, { missedSince }] of this.channelResumeMap) {
+      const since = missedSince ? Date.parse(missedSince) : NaN;
+      if (since < from && this.parseRoutingKey(key).channelId === channelId) from = since;
+    }
+    return (from / 1000).toFixed(6);
+  }
+
+  /** Newest first. From before the usual point, only a message that never reached the log was missed. */
+  private _latestMissedMessage(messages: Array<Record<string, unknown>>, channelId: string, usualMs: number): Record<string, unknown> | undefined {
+    let logged: Set<string> | undefined;
+    const handled = (ts: string): boolean => {
+      logged ??= new Set(this.logger.getRecent(MISSED_LOG_ROWS).filter(e => e.fromUser && e.channelId === channelId).map(e => String(e.messageId)));
+      return logged.has(ts);
+    };
+    return messages.find(m => {
+      if (m.bot_id) return false;
+      const subtype = m.subtype as string | undefined;
+      if (subtype && subtype !== 'file_share') return false;
+      const userId = m.user as string;
+      if (!userId || !this.isAuthorized(userId)) return false;
+      return Number(m.ts) * 1000 >= usualMs || !handled(String(m.ts));
+    });
+  }
+
+  private _endMissed(channelId: string): void {
+    let changed = false;
+    for (const [key, entry] of this.channelResumeMap) {
+      if (!entry.missedSince || this.parseRoutingKey(key).channelId !== channelId) continue;
+      delete entry.missedSince;
+      changed = true;
+    }
+    if (changed) this._saveChannelResumeMap();
   }
 
   /**
    * On server startup, check conversation channels for messages that arrived
    * while the server was down. Uses the persisted channel resume map (on disk)
    * to know which channels had active sessions, and checks for user messages
-   * newer than the last saved session timestamp.
+   * newer than the last saved session timestamp, or than the start of an outage
+   * during which that timestamp was still renewed.
    *
    * This complements _recoverMissedMessages (which handles WebSocket reconnects
    * within a running process) by handling full server restart scenarios.
@@ -2931,7 +2974,7 @@ export class SlackAdapter implements MessagingAdapter {
   private async _recoverOnStartup(): Promise<void> {
     try {
       // Collect channels from the persisted resume map (loaded from disk in constructor)
-      const channelsToCheck = new Map<string, string>(); // channelId → oldest ts to check from
+      const channelsToCheck = new Map<string, number>(); // channelId → oldest save (ms)
       for (const [routingKey, info] of this.channelResumeMap) {
         // Don't skip system channels — _handleMessage filters appropriately
         // Use the savedAt timestamp as the "last known alive" point
@@ -2943,10 +2986,7 @@ export class SlackAdapter implements MessagingAdapter {
         // the oldest checkpoint so one fetch covers every session in it.
         const channelId = this.parseRoutingKey(routingKey).channelId;
         const existingOldest = channelsToCheck.get(channelId);
-        const savedAtTs = (savedAtMs / 1000).toFixed(6);
-        if (!existingOldest || Number(savedAtTs) < Number(existingOldest)) {
-          channelsToCheck.set(channelId, savedAtTs);
-        }
+        if (existingOldest === undefined || savedAtMs < existingOldest) channelsToCheck.set(channelId, savedAtMs);
       }
 
       if (channelsToCheck.size === 0) return;
@@ -2954,11 +2994,11 @@ export class SlackAdapter implements MessagingAdapter {
       console.log(`[slack] Startup recovery: checking ${channelsToCheck.size} conversation channel(s) for missed messages`);
 
       let totalRecovered = 0;
-      for (const [channelId, oldestTs] of channelsToCheck) {
+      for (const [channelId, oldestSaveMs] of channelsToCheck) {
         try {
           const result = await this.apiClient.call('conversations.history', {
             channel: channelId,
-            oldest: oldestTs,
+            oldest: this._recoverFrom(channelId, oldestSaveMs),
             limit: 20,
           }) as { messages?: Array<Record<string, unknown>> };
 
@@ -2966,13 +3006,7 @@ export class SlackAdapter implements MessagingAdapter {
           // API returns newest-first — find the latest user message to process.
           // Only replay ONE message per channel to avoid spawning duplicate sessions.
           // Earlier messages go into the ring buffer for context but don't spawn sessions.
-          const latestUserMsg = messages.find(m => {
-            if (m.bot_id) return false;
-            const subtype = m.subtype as string | undefined;
-            if (subtype && subtype !== 'file_share') return false;
-            const userId = m.user as string;
-            return userId && this.isAuthorized(userId);
-          });
+          const latestUserMsg = this._latestMissedMessage(messages, channelId, oldestSaveMs);
 
           if (latestUserMsg) {
             // Backfill older messages into ring buffer for context (oldest-first)
@@ -3001,6 +3035,7 @@ export class SlackAdapter implements MessagingAdapter {
             });
             totalRecovered++;
           }
+          this._endMissed(channelId);
         } catch (err) {
           console.warn(`[slack] Startup recovery failed for channel ${channelId}: ${(err as Error).message}`);
         }

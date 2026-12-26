@@ -30960,25 +30960,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // cleanly under HLC-highest-wins (previously the local pin fell back to a
     // derived wall-clock). Emission stays gated by ws13PinReplicate inside the
     // emitter (dark/single-machine ⇒ local-only set, today's exact behavior).
-    // pinnedBy (§2F, Know Your Principal): the topic's auto-bound VERIFIED
-    // operator when one exists (never a content name), else the Bearer-authed
-    // agent surface — local-only provenance, never replicated.
+    // No author is stored: this route cannot tell a person's move from an agent's.
     try {
       const { setPinWithOneHlc } = await import('../core/TopicPinMutation.js');
-      const boundOperator = (() => {
-        try {
-          const op = ctx.topicOperatorStore?.getOperator(topicId);
-          return op && typeof op.uid === 'string' && op.uid
-            ? { kind: 'operator' as const, platform: String(op.platform || 'telegram'), uid: op.uid }
-            : null;
-        } catch { return null; /* @silent-fallback-ok — an unreadable binding degrades to agent provenance, never a blocked pin */ }
-      })();
       setPinWithOneHlc(
         { pinStore: ctx.topicPinStore, emitter: ctx.replicatedRecordEmitter ?? null },
         topicId,
         target,
         plan.setPin ?? true,
-        boundOperator ?? { kind: 'agent', sessionRef: 'pool-transfer-api' },
       );
     } catch {
       // @silent-fallback-ok — NOT silent to the pin itself: the funnel import/emit
