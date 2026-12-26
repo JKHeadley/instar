@@ -189,9 +189,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Require an npm that can publish without a stored key
+        run: |
+          version=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then
+            echo "::error::This job needs npm 11.5.1 or newer and found $version. Nothing was released."
+            exit 1
+          fi
 
       - name: Install release dependencies (up to three attempts)
         shell: bash
