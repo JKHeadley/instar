@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { AgentDiscovery, type ThreadlineAgentInfo, type HttpFetcher } from '../../../src/threadline/AgentDiscovery.js';
+import { AgentDiscovery, askMissingNeighbour, type ThreadlineAgentInfo, type HttpFetcher } from '../../../src/threadline/AgentDiscovery.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 // Mock the AgentRegistry module
@@ -57,6 +57,112 @@ describe('AgentDiscovery', () => {
       };
     };
   }
+
+  // ── One missing neighbour ──────────────────────────────────────
+
+  describe('one missing neighbour is asked afresh', () => {
+    const listFile = () => path.join(stateDir, 'threadline', 'known-agents.json');
+    const readRows = () => (JSON.parse(fs.readFileSync(listFile(), 'utf-8')) as { agents: ThreadlineAgentInfo[] }).agents;
+    const other = { name: 'other', port: 4050, path: '/projects/other', status: 'active', capabilities: [], threadlineEnabled: true, lastVerified: '2026-01-01T00:00:00Z' };
+    const entry = (over: Record<string, unknown> = {}) => ({
+      name: 'Neighbour', type: 'project-bound' as const, path: '/projects/neighbour', port: 4041, pid: 1, status: 'running' as const,
+      createdAt: '2026-01-01T00:00:00Z', lastHeartbeat: '2026-01-01T00:00:00Z', ...over,
+    });
+    const registry = (...entries: ReturnType<typeof entry>[]) => mockLoadRegistry.mockReturnValue({ version: 1, entries });
+    const healthy = { protocol: 'threadline', version: '1.0', agent: 'Neighbour', identityPub: 'a'.repeat(64), fingerprint: 'a'.repeat(32), capabilities: ['chat'] };
+    /** Answers with `body`; `meanwhile` runs while the question is out. */
+    const answering = (body: unknown = healthy, meanwhile?: () => void, ok = true) => vi.fn(async () => {
+      meanwhile?.();
+      return { ok, status: ok ? 200 : 500, json: async () => body };
+    });
+    const self = () => ({ stateDir, projectDir: '/projects/self', projectName: 'self-agent', port: 4040 });
+
+    beforeEach(() => { fs.writeFileSync(listFile(), JSON.stringify({ agents: [other] })); });
+
+    it('saves the fresh row as a discovery would: unverified, never verified, every other row untouched', async () => {
+      registry(entry());
+      const fetcher = answering();
+      const info = await createDiscovery({ fetcher }).discoverOne('neighbour');
+      expect(info).toMatchObject({ name: 'Neighbour', port: 4041, path: '/projects/neighbour' });
+      const rows = readRows();
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toEqual(other);
+      expect(rows[1]).toMatchObject({ name: 'Neighbour', status: 'unverified', fingerprint: 'a'.repeat(32) });
+      expect(rows[1]).not.toHaveProperty('lastVerified');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks nobody when two running agents share the name', async () => {
+      registry(entry(), entry({ name: 'neighbour', path: '/projects/second', port: 4042 }));
+      const fetcher = answering();
+      expect(await createDiscovery({ fetcher }).discoverOne('Neighbour')).toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(readRows()).toEqual([other]);
+    });
+
+    it('saves nothing when the registry changed while the question was out', async () => {
+      const changes = [
+        () => registry(entry(), entry({ path: '/projects/second', port: 4042 })),
+        () => registry(entry({ port: 4042 })),
+        () => registry(entry({ path: '/projects/moved' })),
+        () => registry(),
+      ];
+      for (const change of changes) {
+        registry(entry());
+        const fetcher = answering(healthy, change);
+        expect(await createDiscovery({ fetcher }).discoverOne('Neighbour')).toBeNull();
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(readRows()).toEqual([other]);
+      }
+    });
+
+    it('saves nothing without a usable answer, and never asks a stopped agent or itself', async () => {
+      registry(entry());
+      const refused = vi.fn(async () => { throw new Error('no answer'); });
+      for (const fetcher of [refused, answering(healthy, undefined, false), answering({ protocol: 'something-else' })]) {
+        expect(await createDiscovery({ fetcher }).discoverOne('Neighbour')).toBeNull();
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      }
+      const fetcher = answering();
+      registry(entry({ status: 'stopped' }));
+      expect(await createDiscovery({ fetcher }).discoverOne('Neighbour')).toBeNull();
+      registry(entry({ path: '/projects/self' }));
+      expect(await createDiscovery({ fetcher }).discoverOne('Neighbour')).toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(readRows()).toEqual([other]);
+    });
+
+    it('sends at the same time share one question; the next send after it may ask again', async () => {
+      registry(entry());
+      const refused = vi.fn(async () => { throw new Error('no answer'); });
+      await Promise.all([1, 2, 3].map(() => askMissingNeighbour(self(), 'Neighbour', { fetcher: refused })));
+      expect(refused).toHaveBeenCalledTimes(1);
+      const fetcher = answering();
+      await askMissingNeighbour(self(), 'NEIGHBOUR', { fetcher });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(readRows().map(r => r.name)).toEqual(['other', 'Neighbour']);
+    });
+
+    it('an answer that never finishes does not hold the send', async () => {
+      registry(entry());
+      const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: () => new Promise<never>(() => {}) }));
+      await askMissingNeighbour(self(), 'Neighbour', { fetcher, limitMs: 5 });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(readRows()).toEqual([other]);
+    });
+
+    it('asks nothing when a row exists, for its own name, or when the list cannot be read', async () => {
+      registry(entry(), entry({ name: 'OTHER', path: '/projects/other', port: 4050 }), entry({ name: 'Self-Agent', path: '/projects/twin', port: 4043 }));
+      const fetcher = answering();
+      await askMissingNeighbour(self(), 'Other', { fetcher });
+      await askMissingNeighbour(self(), 'self-agent', { fetcher });
+      expect(readRows()).toEqual([other]);
+      fs.writeFileSync(listFile(), '{ broken');
+      await askMissingNeighbour(self(), 'Neighbour', { fetcher });
+      expect(fs.readFileSync(listFile(), 'utf-8')).toBe('{ broken');
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+  });
 
   // ── Discovery Tests ────────────────────────────────────────────
 

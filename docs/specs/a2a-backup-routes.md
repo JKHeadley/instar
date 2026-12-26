@@ -158,6 +158,30 @@ not taken and the message goes to the relay's encrypted path.
 Name-addressed sends are unchanged, including the `res.ok`-only probe and
 today's standby behaviour.
 
+### A neighbour that has no row (added 2026-12-25)
+
+A discovery saves only the agents that answered it, so a running neighbour can
+be missing from `known-agents.json`. When a plain name has no row and no relay
+is connected, the route asks that one neighbour once afresh
+(`askMissingNeighbour` in `AgentDiscovery.ts`), for at most 5 seconds, and then
+continues with the ordinary lookup and its probe.
+
+- It asks only when the machine's registry lists exactly one other running
+  agent of that name (upper and lower case count as the same), and looks again
+  before it saves: name, path and port must be unchanged and still unique.
+- The saved row is an ordinary `unverified` one. Other rows are not touched.
+- Sends of the same name at the same time share one question.
+- No answer, an error answer or another protocol: no row, and the send goes on
+  as before (forwarded by a standby, else refused).
+- Nicknames, `name:prefix`, fingerprints and credential sends are not included.
+- On a standby that could have forwarded the send, a neighbour that answers now
+  gets it directly instead of through the holder, just as it does when its row
+  is there. If it does not answer, the send is forwarded up to 5 seconds later.
+
+It does not stop rows from being lost; the next send brings the neighbour back.
+A neighbour in the middle of a restart is not in the registry and is still
+refused.
+
 ### Logging
 
 Each marked fall-through and each fingerprint-addressed local delivery writes

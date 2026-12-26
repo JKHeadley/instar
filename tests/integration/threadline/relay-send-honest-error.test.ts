@@ -20,6 +20,10 @@ import { StateManager } from '../../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { sendMessageViaHttp } from '../../../src/threadline/mcp-http-client.js';
 import type { InstarConfig } from '../../../src/core/types.js';
+import { useOwnRegistry } from '../../setup/own-registry.js';
+
+// It sends by a plain name with no relay: never look into the real registry of this machine.
+useOwnRegistry();
 
 let projectDir: string;
 let stateDir: string;

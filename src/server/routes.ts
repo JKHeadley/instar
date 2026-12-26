@@ -868,6 +868,7 @@ import type { UnifiedTrustSystem } from '../threadline/UnifiedTrustWiring.js';
 import { DEFAULT_RELAY_URL } from '../threadline/constants.js';
 import { ThreadlineNicknames } from '../threadline/ThreadlineNicknames.js';
 import { readLocalPeerAddresses, resolvePeerFingerprint, resolvePeerFingerprintByName } from '../threadline/peerFingerprint.js';
+import { askMissingNeighbour } from '../threadline/AgentDiscovery.js';
 import { createAttributionRoutes } from './attributionRoutes.js';
 import {
   backupLogLine,
@@ -49576,7 +49577,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       // Enforcing and proven: the fingerprint derived from the verified key.
       let provenSenderFp: string | null = null;
-      // A verified signature proves the sender in ANY signature mode; used for reply-waiter matching only.
+      // A verified signature proves the sender in ANY signature mode; used to match reply waiters
+      // and to keep a local thread with the signer that started it. Never for memory privacy (provenSenderFp).
       let signedSenderFp: string | null = null;
       if (sigMode !== 'off') {
         let sigVerdict: Awaited<ReturnType<typeof verifyLocalRouteEnvelope>> | null = null;
@@ -50100,6 +50102,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               // Memory privacy: only a signature-proven sender may open a place; never the
               // name-derived fingerprint (memory-privacy-agent-places §1).
               ...(provenSenderFp ? { memoryPeerFingerprint: provenSenderFp } : {}),
+              // Thread continuity: only what this message's own signature proved, never a name lookup.
+              ...(signedSenderFp ? { localSignerFingerprint: signedSenderFp } : {}),
             })
             .then((threadlineResult) => {
               chainTicket?.recordRouterResult(threadlineResult);
@@ -51858,6 +51862,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Per-request: did this send's fingerprint branch already record its route?
     let fingerprintRouteCounted = false;
     if (!forwardedRequest) try {
+      // A plain name without a row, and no relay to fall back to: ask that one neighbour once afresh.
+      if (!isCredentialShareSend && !nicknameResolvedFp && !looksLikeFingerprint && !usesFpPrefixSyntax
+        && relayClient?.connectionState !== 'connected') await askMissingNeighbour(ctx.config, targetAgent);
       const knownAgentsPath = path.join(ctx.config.stateDir, 'threadline', 'known-agents.json');
       if (fs.existsSync(knownAgentsPath)) {
         const knownData = JSON.parse(fs.readFileSync(knownAgentsPath, 'utf-8'));

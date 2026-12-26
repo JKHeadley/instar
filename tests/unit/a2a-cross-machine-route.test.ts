@@ -21,6 +21,7 @@ import type { Server } from 'node:http';
 import { createRoutes } from '../../src/server/routes.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { deleteAgentToken, generateAgentToken } from '../../src/messaging/AgentTokenManager.js';
 import { checkCommandRBAC, type MeshCommand } from '../../src/core/MeshRpc.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import {
@@ -43,6 +44,10 @@ import {
   type RelayForwardCommand,
   type RelayForwardCounters,
 } from '../../src/threadline/relayForward.js';
+import { useOwnRegistry } from '../setup/own-registry.js';
+
+// It sends by a plain name with no relay: never look into the real registry of this machine.
+useOwnRegistry();
 
 const OWN_FP = 'ab'.repeat(16);
 const OTHER_FP = 'cd'.repeat(16);
@@ -873,7 +878,6 @@ describe('/threadline/relay-send on the HOLDER — the §3 table', () => {
   let loopPort: number;
   let loopHits: { health: number; post: number };
   const LOCAL = `fwd-colo-${randomBytes(3).toString('hex')}`;
-  const tokenPath = path.join(os.homedir(), '.instar', 'agent-tokens', `${LOCAL}.token`);
 
   beforeAll(async () => {
     h = await startHarness({ relay: 'connected' });
@@ -883,12 +887,11 @@ describe('/threadline/relay-send on the HOLDER — the §3 table', () => {
     app.get('/threadline/health', (_q, res) => { loopHits.health++; res.json({ fingerprint: OTHER_FP, relay: { state: 'connected' } }); });
     app.post('/messages/relay-agent', (_q, res) => { loopHits.post++; res.json({ ok: true, accepted: true, delivered: false, threadline: { accepted: true, async: true } }); });
     await new Promise<void>((resolve) => { loop = app.listen(0, '127.0.0.1', () => { loopPort = (loop.address() as { port: number }).port; resolve(); }); });
-    fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
-    fs.writeFileSync(tokenPath, randomBytes(32).toString('hex'));
+    generateAgentToken(LOCAL);
   });
   afterAll(async () => {
     await new Promise<void>((r) => { loop.close(() => r()); loop.closeAllConnections(); });
-    SafeFsExecutor.safeRmSync(tokenPath, { force: true, operation: 'tests/unit/a2a-cross-machine-route.test.ts:token' });
+    deleteAgentToken(LOCAL);
     await stopHarness(h);
   });
   beforeEach(() => {
