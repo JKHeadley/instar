@@ -77,7 +77,8 @@ describe('makeDiskStewardSender', () => {
     const sent: string[] = [];
     const quieted = makeDiskStewardSender({ resolveTopicId: async () => 1, sendToTopic: async (_t, text) => { sent.push(text); return {}; }, log: () => {}, ownerQuieted: () => true });
     expect(await quieted(base)).toBe('posted');
-    expect(sent[0]).toContain(OWNER_QUIET_LINE);
+    expect(sent[0]).toContain('Disk notices are switched off, so this one waits in your Notifications feed. You can turn them back on there.');
+    expect(sent[0]).not.toContain('You chose');
     const normal = makeDiskStewardSender({ resolveTopicId: async () => 1, sendToTopic: async (_t, text) => { sent.push(text); return {}; }, log: () => {} });
     await normal(base);
     expect(sent[1]).not.toContain(OWNER_QUIET_LINE);

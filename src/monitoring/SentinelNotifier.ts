@@ -41,6 +41,7 @@ export type SentinelEventKind =
   | 'escalation-suppressed'
   | 'nudge-error'
   | 'recovery-error'
+  | 'notice-log'
   | 'notify-error'
   | 'recovering' // ActiveWorkSilenceSentinel auto-heal: respawn in progress
   // ContextWedgeSentinel transitions (thinking-block-400 wedge):

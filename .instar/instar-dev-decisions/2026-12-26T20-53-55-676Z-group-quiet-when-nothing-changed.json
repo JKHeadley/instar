@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T20:53:55.676Z",
+  "slug": "group-quiet-when-nothing-changed",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 69,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/SentinelNotifier.ts",
+      "src/monitoring/SocketDisconnectSentinel.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bcae7240eaaf5f35e801bb3d03411ede1a3f382992a603d65427836b1043549f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Only the question whether a notice is due changes. Cleaning, reconnecting and the final warning keep their way, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T20-53-26-193Z-group-quiet-when-nothing-changed-c74a3277.json",
+      "hash": "3191c6da36e123b0d8513ce63a7a8d918e9370c0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-when-nothing-changed.md",
+      "hash": "a5ba0ab4e8410a00fa64ef5b67466832c7b244bd",
+      "stagedHash": "a5ba0ab4e8410a00fa64ef5b67466832c7b244bd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 244
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 81
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 176
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 66
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 137
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 102
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 191
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 126
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 966
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "601902457a152c9e9198bf83ae8613d875823f85",
+        "stagedBlob": "28ff99cc79f1ba30a9d68377dcf4c6dab8346c23"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "075d2a827fa289d4b26f45c58e84c3044aef1dfd",
+        "stagedBlob": "dfafca36c61503163693d03f1726cd388620950d"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 24,
+        "deleted": 15,
+        "baseBlob": "d4f476e3ae2ab7143f71e1ae89bc09fcabf0684b",
+        "stagedBlob": "31a3ab12b69ba3e6be598488683f7916e413e003"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "09d4e46292e3e927be5c67be60de4f5e2250cfb6",
+        "stagedBlob": "f08f31adf6c4dcc3409cfccd7a64b495c1d8c6fd"
+      },
+      {
+        "path": "src/monitoring/SentinelNotifier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "22f4eb3cd906b70dd2a25949b2bf5268e9a20b26",
+        "stagedBlob": "69a4d2b3aa8209d34c48802e84c8e8532d3809da"
+      },
+      {
+        "path": "src/monitoring/SocketDisconnectSentinel.ts",
+        "added": 3,
+        "deleted": 9,
+        "baseBlob": "7b28357fd92260000d45aa5654195f97f3b30824",
+        "stagedBlob": "9576701d43f6d858add47c81fb5a2ed5b02b18f6"
+      }
+    ]
+  }
+}

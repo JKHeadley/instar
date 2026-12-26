@@ -291,14 +291,20 @@ export class NotificationSelectivityGate {
       await this.digestReady; await this.store.ready;
       if (this.now() - this.digestLast < 86400000) return;
       const counts = this.store.summarySince(Math.max(this.digestLast, this.now() - 86400000));
-      // The daily summary also runs, digest off or not, on any day a disk post was held quiet
-      // (no-data-loss-on-machine-death.md §6.2): a quiet disk warning must still reach a person once a day.
-      if (!digestOn && !(counts['disk-steward'] > 0)) return;
+      // With the digest off, only a disk warning held because disk notices are switched off gets a daily note.
+      if (!digestOn && (!(counts['disk-steward'] > 0) || categoryPushes(this.config(), 'disk-steward'))) return;
       this.digestLast = this.now();
       const file = path.join(this.root, 'state', 'notification-digest.json');
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
       await fs.promises.writeFile(file + '.next', JSON.stringify({ lastAttemptAt: this.digestLast }));
       await fs.promises.rename(file + '.next', file);
+      if (!digestOn) {
+        const permit = `${this.machineId}:digest:${this.now()}`; this.permits.set(permit, this.now() + 60000);
+        await this.onSummary('There was a disk space warning today. These notices are switched off, so please look in your Notifications feed.', {
+          origin: 'automated', category: 'selectivity-digest', sourceContext: 'selectivity-digest', localPermit: permit,
+        });
+        return;
+      }
       const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
       // One durable row per daily digest cycle (CMT-2221), counts only, never the text: the ladder's
       // evidence is the cycles themselves, so a quiet day still counts and a failed send is visible.
@@ -311,7 +317,7 @@ export class NotificationSelectivityGate {
       const inventory = notificationCategories.filter(([id]) => categoryPushes(this.config(), id)).map(([, name]) => name.toLowerCase());
       const jobs = pushedJobs(this.config());
       const permit = `${this.machineId}:digest:${this.now()}`; this.permits.set(permit, this.now() + 60000);
-      await this.onSummary(`${digestOn ? '' : 'A disk space notice was held quiet today, so here is the daily summary even though it is switched off. '}${total} quiet notices since the last digest: ${lines.join(', ')}. ${this.store.counters().unreadAging} unread notices are over three days old. Pushed categories: ${inventory.join(', ') || 'none'}.${jobs.length ? ` Pushed jobs: ${jobs.join(', ')}.` : ''} ${this.dashboardLink?.() ?? 'See the dashboard Notifications feed.'}`, {
+      await this.onSummary(`${total} quiet notices since the last digest: ${lines.join(', ')}. ${this.store.counters().unreadAging} unread notices are over three days old. Pushed categories: ${inventory.join(', ') || 'none'}.${jobs.length ? ` Pushed jobs: ${jobs.join(', ')}.` : ''} ${this.dashboardLink?.() ?? 'See the dashboard Notifications feed.'}`, {
         origin: 'automated', category: 'selectivity-digest', sourceContext: 'selectivity-digest', localPermit: permit,
       }).then(() => cycle('digest-sent'), (error: unknown) => {
         cycle('digest-send-failed', { error: error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(error.name) ? error.name : 'Error' });

@@ -60,6 +60,7 @@ function harness(o: { holder?: boolean; prune?: boolean; freeAfterPrune?: number
   return {
     deps, make, sent, runs, wholeDiskAsks, logs, degrades,
     setFree: (g: number) => { free = g * GiB; },
+    setSendFails: (v: boolean) => { o.sendFails = v; },
     advance: (ms: number) => { now += ms; },
     async tickAll(s: DiskSteward) { await s.tick(); await s.settle(); await s.tick(); },
   };
@@ -232,7 +233,20 @@ describe('DiskSteward', () => {
     expect(h.sent[0].cleared).toEqual([{ category: 'npm-cache', bytes: 9 * GiB }]);
   });
 
-  it('repeats a warn after 24 h, and posts once when it recovers', async () => {
+  it('runs cleanup again after six hours even when the warning stays silent', async () => {
+    const h = harness({ prune: true, freeAfterPrune: 30 * GiB });
+    const s = h.make();
+    await s.tick();
+    h.setFree(30); h.advance(15 * MIN);
+    await h.tickAll(s);
+    const firstRuns = h.runs.length;
+    h.advance(6 * 60 * MIN);
+    await h.tickAll(s);
+    expect(h.runs.length).toBe(firstRuns + 1);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('repeats a warn after 24 h and stays silent when it recovers', async () => {
     const h = harness();
     const s = h.make();
     await s.tick();
@@ -245,8 +259,63 @@ describe('DiskSteward', () => {
     h.advance(15 * MIN); await h.tickAll(s);
     h.advance(15 * MIN); await h.tickAll(s);
     h.advance(15 * MIN); await h.tickAll(s);
-    expect(h.sent.at(-1)!.kind).toBe('recovery');
+    expect(h.sent.every((post) => post.kind === 'alert')).toBe(true);
     expect(s.status().level).toBe('ok');
+  });
+
+  it('does not post a second episode at the same fullness within 24 hours', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); h.advance(15 * MIN); await h.tickAll(s);
+    h.setFree(200); h.advance(15 * MIN); await h.tickAll(s);
+    expect(s.status().level).toBe('ok'); // the first episode really ended
+    h.setFree(120); h.advance(15 * MIN); await h.tickAll(s);
+    expect(s.status().level).toBe('warn');
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('an unsent warning is dropped when the disk is fine again', async () => {
+    const h = harness({ sendFails: true });
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); h.advance(15 * MIN); await h.tickAll(s);
+    expect(s.status().duePost).toBeTruthy();
+    h.setFree(200); h.advance(15 * MIN); await h.tickAll(s);
+    expect(s.status().level).toBe('ok');
+    h.setSendFails(false);
+    for (let i = 0; i < 24; i++) { h.advance(15 * MIN); await h.tickAll(s); }
+    expect(h.sent).toEqual([]);
+    expect(s.status().duePost).toBeNull();
+  });
+
+  it('after a silent second episode a 2% drop still posts within 2 h', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(30); h.advance(15 * MIN); await h.tickAll(s);
+    h.setFree(200); h.advance(15 * MIN); await h.tickAll(s);
+    expect(s.status().level).toBe('ok');
+    h.setFree(30);
+    for (let i = 0; i < 4 * 15; i++) { h.advance(15 * MIN); await h.tickAll(s); } // steady: the rounds stretch
+    expect(h.sent).toHaveLength(1);
+    h.setFree(10);
+    for (let i = 0; i < 9; i++) { h.advance(15 * MIN); await h.tickAll(s); }
+    expect(h.sent).toHaveLength(2);
+  });
+
+  it('a failed worse-state post keeps the same post and its retry time instead of starting a new one', async () => {
+    const h = harness();
+    const s = h.make();
+    await s.tick();
+    h.setFree(120); h.advance(15 * MIN); await h.tickAll(s);
+    h.setSendFails(true);
+    h.setFree(30); h.advance(15 * MIN); await h.tickAll(s);
+    const due = s.status().duePost;
+    expect(due).toBeTruthy();
+    const { postId, failures, nextAttemptAt } = due!;
+    h.advance(5 * MIN); await h.tickAll(s); // looked at again before the wait is over
+    expect(s.status().duePost).toMatchObject({ postId, failures, nextAttemptAt });
   });
 
   it('critical with nothing to clear: repeats back off to once a day, and a 2% drop posts again at once (2026-11-12)', async () => {
