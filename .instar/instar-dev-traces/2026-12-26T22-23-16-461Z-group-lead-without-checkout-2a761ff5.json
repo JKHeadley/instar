@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-lead-without-checkout",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:23:16.461Z",
+  "artifactPath": "upgrades/side-effects/group-lead-without-checkout.md",
+  "artifactSha256": "0ca723e3a1bf64d221938e2f544f7913277c86e763028e30370ee8bbf6173c44",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/awakeBootIngress.ts",
+    "src/data/awareness/local-verify-lead-without-checkout.md",
+    "src/localVerify/leadEligibility.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/e2e/merge-line-exact-handoff-alive.test.ts",
+    "tests/helpers/merge-line-exact-handoff-fixture.ts",
+    "tests/unit/awake-boot-ingress-scan.test.ts",
+    "tests/unit/localVerify/leadEligibility.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing check moved into one function and widened by one case; what may land and who leads stay unchanged.",
+  "eli16Path": "upgrades/side-effects/lead-without-checkout.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lead-without-checkout.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b93956ea0d4a1cbbb181ac49cf86a910ec4c06f5ca6443ee3d90883913f6df8e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:23:17.138Z"
+  },
+  "classClosure": {
+    "defectClass": "claim-vs-evidence",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/e2e/local-verify-lifecycle.test.ts",
+      "howCaught": "The reserve was counted as able to take over although nothing had shown that it can test and land. The case \"leading at start: the verifier leads and answers its routes, and the status loop is built\" builds a machine without a source folder through the same functions as the server and fails if one of them builds only the helper."
+    }
+  }
+}

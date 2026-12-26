@@ -29018,10 +29018,13 @@ export async function startServer(options: StartOptions): Promise<void> {
       }
     }
 
+    // May this machine lead the test line without a source checkout? Asked by the watcher, the verifier and the status loop below.
+    const testLineLead = { leading: bootAwake, peers: (config.monitoring as { localVerify?: { peers?: unknown } } | undefined)?.localVerify?.peers }; // awake-boot-ingress: test-line-lead
+
     // ── GreenPrAutoMerger (green-pr-automerge-enforcement) ──────────────
-    // Repo-gated, action-bearing watcher: only constructed when the install has
-    // an analyzable instar git repo AND scripts/safe-merge.mjs, AND the feature
-    // is enabled in config. On a plain npm install both are absent → null →
+    // Action-bearing watcher: only constructed when this machine may lead the
+    // test line (localVerify/leadEligibility.ts), AND the feature
+    // is enabled in config. On a plain npm install this is false → null →
     // routes 503. Started here (interval-driven) so the guarantee survives
     // session death; the dual-latch gate is read every tick.
     let greenPrAutoMerger: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger | null = null;
@@ -29037,7 +29040,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { repoPath, safeMergePath } = wiring.resolveGreenPrPaths(process.cwd());
         const agentNamespace = wiring.resolveGreenPrAgentNamespace(gpCfg.agentNamespace, config.projectName);
         const gpBoot = wiring.greenPrBootDecision({
-          analyzableRepo: wiring.isAnalyzableGreenPrRepo(repoPath, safeMergePath),
+          analyzableRepo: wiring.isAnalyzableGreenPrRepo(repoPath, safeMergePath, testLineLead),
           developmentAgent: (config as { developmentAgent?: unknown }).developmentAgent,
           agentNamespace,
         });
@@ -29192,6 +29195,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           liveOperatorGhLogin: () => { const v = liveConfig.get<unknown>('monitoring.localVerify.operatorGhLogin', null); return typeof v === 'string' && v.trim() ? v.trim() : null; },
           repo: 'JKHeadley/instar',
           repoPath: process.cwd(),
+          lead: testLineLead,
           stateDir: config.stateDir,
           agentHome: path.dirname(config.stateDir),
           machineId: lvMachineId,
@@ -29367,6 +29371,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const st = await wiring.buildStatusReconciler({
             repo: 'JKHeadley/instar',
             repoPath: process.cwd(),
+            lead: testLineLead,
             stateDir: config.stateDir,
             machineId: lvMachineId,
             expectedGhLogin: gpCfg.expectedGhLogin,
