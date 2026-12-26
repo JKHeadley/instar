@@ -36,7 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { HostSpawnSemaphore } from './hostSpawnSemaphore.js';
-import type { LoadVerdict } from './machineLoadReport.js';
+import { LOAD_REPORT_MAX_AGE_MS, type LoadVerdict } from './machineLoadReport.js';
 
 export type AdmissionKind = 'automatic' | 'operator';
 
@@ -99,6 +99,7 @@ export class WorkAdmission {
   private overloadStreak = 0;
   private selfHelpFiredThisEpisode = false;
   private lastVerdict: LoadVerdict = 'unknown';
+  private lastSampleAtMs: number | null = null;
   private closedAtMs: number | null = null;
   private lastTransitionAtMs: number | null = null;
   private readonly counters = { closes: 0, reopens: 0, refused: 0, wouldRefuse: 0, schedulerChecksRefused: 0, recoverySlotGrants: 0, recoverySlotRefused: 0, slotLockFailures: 0, selfHelpRuns: 0 };
@@ -118,6 +119,7 @@ export class WorkAdmission {
   observe(verdict: LoadVerdict): void {
     const cfg = this.d.config();
     this.lastVerdict = verdict;
+    this.lastSampleAtMs = this.now();
     if (!cfg.enabled) {
       // Disabled: forget any closed episode so a later re-enable starts open and
       // fresh (never resumes a stale `closed` from before the switch).
@@ -195,6 +197,17 @@ export class WorkAdmission {
     if (cfg.dryRun) return { allowed: true, wouldRefuse: true, reason: 'overloaded', detail: 'dry-run: this machine is overloaded (automatic work would wait)' };
     this.counters.schedulerChecksRefused += 1;
     return { allowed: false, reason: 'overloaded', detail: 'this machine is overloaded and is not starting new automatic work; it will retry when load eases' };
+  }
+
+  /** Capacity-only read for the session-count overflow exception. */
+  checkForOverflow(): AdmissionDecision {
+    const cfg = this.d.config();
+    if (!cfg.enabled) return { allowed: false, reason: 'overloaded', detail: 'load admission is not enabled' };
+    const age = this.lastSampleAtMs === null ? null : Math.max(0, this.now() - this.lastSampleAtMs);
+    if (this.lastVerdict === 'unknown' || age === null || age > LOAD_REPORT_MAX_AGE_MS) {
+      return { allowed: false, reason: 'overloaded', detail: 'load check is unknown or stale' };
+    }
+    return this.check();
   }
 
   /**

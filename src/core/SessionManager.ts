@@ -5924,6 +5924,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * WorkAdmission is constructed; null = no admission control (today's behavior).
    */
   private admissionGate: ((kind: AdmissionKind, sessionName: string) => AdmissionDecision) | null = null;
+  private admissionCapacityCheck: (() => AdmissionDecision) | null = null;
   private shadowAdmissionObserver: ((observation: SessionCountObservation) => RecordShadowOutcome | void) | null = null;
   private shadowAdmissionReport: ResourceAdmissionShadowReport | null = null;
   private shadowAdmissionObserverFailures = 0;
@@ -5969,9 +5970,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
   setAdmissionGate(
     gate: ((kind: AdmissionKind, sessionName: string) => AdmissionDecision) | null,
     release: ((sessionName: string) => void) | null = null,
+    capacityCheck: (() => AdmissionDecision) | null = null,
   ): void {
     this.admissionGate = gate;
     this.admissionRelease = release;
+    this.admissionCapacityCheck = capacityCheck;
   }
 
   private releaseAdmissionFor(sessionName: string): void {
@@ -6114,12 +6117,22 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const running = this.listRunningSessions();
     const effectiveCount = running.length + this.pendingHeadlessSpawns;
     const scheduled = Boolean(options.jobSlug && options.triggeredBy?.startsWith('scheduler:'));
+    const scheduledOverflow = scheduled && this.scheduledOverflowAvailable(running, this.currentMemoryPressure());
+    const overflowAdmission = effectiveCount >= this.config.maxSessions && this.admissionCapacityCheck
+      ? (() => { try { return this.admissionCapacityCheck!(); } catch (error) { void error; /* @silent-fallback-ok — a failing load check never lifts the count */ return null; } })()
+      : null;
+    const loadAllowsOverflow = overflowAdmission?.allowed === true
+      && overflowAdmission.wouldRefuse !== true
+      && this.currentMemoryPressure() !== 'high'
+      && this.currentMemoryPressure() !== 'critical'
+      && effectiveCount < this.config.maxSessions * 3;
     // Human conversations can exceed the soft autonomous cap. Permit exactly
     // one scheduled job alongside them while memory is healthy and the hard
     // absolute cap still has room. This remains a bounded loan, not an
     // increase in parallel job capacity or the rerouted memory cap.
     const countRefused = effectiveCount >= this.config.maxSessions
-      && !(scheduled && this.scheduledOverflowAvailable(running, this.currentMemoryPressure()));
+      && !scheduledOverflow
+      && !loadAllowsOverflow;
     const shadowOutcome = this.observeSessionCount('normal', effectiveCount, this.config.maxSessions, countRefused);
     if (countRefused) {
       throw new SessionCapacityRefusedError(effectiveCount, this.config.maxSessions);
