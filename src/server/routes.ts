@@ -590,6 +590,7 @@ import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
 import { StopGateShadowReplay } from './stopGateShadowReplay.js';
+import { decideShadowSampling } from './stopGateShadowSampling.js';
 import { appHealthCache } from './appHealthCache.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
@@ -1991,6 +1992,8 @@ export interface RouteContext {
    *  when no intelligence provider is configured; the evaluate route
    *  fail-opens in that case. */
   unjustifiedStopGate: UnjustifiedStopGate | null;
+  /** S1325 test seam for the shadow sampling draw. */
+  stopCheckShadowDraw?: () => boolean;
   /** CMT-2538: Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
   stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint } | null;
   /** Stop-gate SQLite persistence (PR3). Null when not initialized;
@@ -8293,6 +8296,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const STOP_GATE_SHADOW_MAX_IN_FLIGHT = 4;
   let stopGateShadowInFlight = 0;
   let stopGateShadowSkipped = 0;
+  let stopGateShadowNotSampled = 0;
   // CMT-3286: shadow-only replay of a verdict for an unchanged judged input, so a
   // repeated identical stop does not pay a second model call on the shared login.
   const stopGateShadowReplay = new StopGateShadowReplay<AuthorityResult>();
@@ -8401,8 +8405,6 @@ export function createRoutes(ctx: RouteContext): Router {
     const contextTurns = Array.isArray(body.untrustedContent.recentTurns)
       ? body.untrustedContent.recentTurns.filter(t => t && t.source === 'user').length
       : 0;
-    const surface = autonomousActive ? 'autonomous' : 'non-autonomous';
-
     // Kill-switch or mode=off: short-circuit to allow, no authority
     // call, no event logged (caller already knows not to call us here,
     // but belt-and-suspenders).
@@ -8419,6 +8421,11 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const authority = ctx.unjustifiedStopGate;
     const db = ctx.stopGateDb;
+    // Read the live goal only after the kill-switch and mode-off answers. A
+    // disabled stop check must not touch run state.
+    const liveRunGoal = stopTopicId ? liveAutonomousRunGoal(ctx.config.stateDir, stopTopicId) : null;
+    const alwaysJudge = autonomousActive && !!stopTopicId && !!liveRunGoal;
+    const surface = autonomousActive ? 'autonomous' : 'non-autonomous';
 
     // Per-session continue-ceiling (spec § (b) Outcomes).
     //
@@ -8438,6 +8445,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // The continue-ceiling protects a session from repeated enforced
     // `continue` reminders. A deferred shadow verdict is never enforced, so it
     // neither counts toward nor is muted by the ceiling.
+    let shadowChance: 'always' | '1-in-50' | null = null;
+
     const priorCount = deferShadow ? 0 : db?.getContinueCount(sessionId)?.count ?? 0;
     if (priorCount >= CONTINUE_CEILING) {
       if (db) {
@@ -8454,6 +8463,7 @@ export function createRoutes(ctx: RouteContext): Router {
           evidencePointerJson: null,
           latencyMs: 0,
           reasonPreview,
+          shadowChance,
         });
         db.rollupAggregate({
           agentId,
@@ -8473,6 +8483,21 @@ export function createRoutes(ctx: RouteContext): Router {
       });
       return;
     }
+
+    // S1325: sample only deferred shadow turns, before replay lookup. A
+    // replayed turn therefore still carries the same draw and chance as its
+    // original, while non-development agents keep the old path unchanged.
+    const shadowSampling = decideShadowSampling({
+      deferred: deferShadow,
+      alwaysJudge,
+      draw: () => ctx.stopCheckShadowDraw ? ctx.stopCheckShadowDraw() : Math.random() < 1 / 50,
+    });
+    if (!shadowSampling.judge) {
+      stopGateShadowNotSampled += 1;
+      res.json({ eventId, decision: 'allow', rule: null, reminder: '', shortCircuit: 'shadow-sample' });
+      return;
+    }
+    shadowChance = shadowSampling.chance;
 
     // CMT-3286: null unless mode is shadow; a hit makes no provider call below.
     const replayKey = stopGateShadowReplay.keyFor(mode, sessionId, body as { evidenceMetadata: unknown; untrustedContent: unknown });
@@ -8578,6 +8603,7 @@ export function createRoutes(ctx: RouteContext): Router {
               evidencePointerJson: JSON.stringify(r.evidencePointer),
               latencyMs: r.latencyMs,
               reasonPreview,
+              shadowChance,
             });
             db.rollupAggregate({
               agentId,
@@ -8643,6 +8669,7 @@ export function createRoutes(ctx: RouteContext): Router {
           evidencePointerJson: JSON.stringify(r.evidencePointer),
           latencyMs: r.latencyMs,
           reasonPreview,
+            shadowChance,
           ...selfDeferralColumns,
         });
         db.rollupAggregate({
@@ -8703,6 +8730,7 @@ export function createRoutes(ctx: RouteContext): Router {
           evidencePointerJson: null,
           latencyMs: outcome.failure.latencyMs,
           reasonPreview,
+          shadowChance,
           failOpen: failOpenKind,
           breakerJson: stopGateBreakerJson(shortCircuit ? { coalesced: rowAdmission.coalesced } : {}),
         });
@@ -8795,7 +8823,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const events = db.recentEvents(limit);
-    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped }, shadowReplays: stopGateShadowReplay.replayed() });
+    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped, notSampled: stopGateShadowNotSampled }, shadowReplays: stopGateShadowReplay.replayed() });
   });
 
   router.post('/internal/stop-gate/annotations', (req, res) => {

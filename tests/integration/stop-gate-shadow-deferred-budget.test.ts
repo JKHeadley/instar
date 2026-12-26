@@ -5,7 +5,7 @@
  * Before this fix every off-Claude authority call (p50 ~4.7s) hit the 2s budget,
  * the breaker stayed open from 2026-08-20, and the events table stayed empty.
  */
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,7 +53,7 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/stop-gate-shadow-deferred-budget.test.ts:cleanup' });
 });
 
-async function boot(intelligence: IntelligenceProvider, developmentAgent = true): Promise<string> {
+async function boot(intelligence: IntelligenceProvider, developmentAgent = true, draw: boolean | (() => boolean) | null = true): Promise<string> {
   db = new StopGateDb({ dbPath: path.join(dir, 'stop-gate.db') });
   // clientTimeoutMs 50 stands in for the hook's 2s blocking budget; the
   // provider below is slower than it, as the real off-Claude route is.
@@ -67,6 +67,7 @@ async function boot(intelligence: IntelligenceProvider, developmentAgent = true)
     startTime: new Date(),
     unjustifiedStopGate: gate,
     stopGateDb: db,
+    stopCheckShadowDraw: draw === null ? undefined : () => typeof draw === 'function' ? draw() : draw,
   } as any));
   server = app.listen(0);
   await new Promise<void>(r => server!.once('listening', () => r()));
@@ -111,12 +112,80 @@ describe('stop-gate shadow mode — deferred recording on the wide budget', () =
     expect(rows[0].latencyMs).toBeGreaterThanOrEqual(250);
   });
 
+  it('not-drawn shadow turns skip the provider and row', async () => {
+    let calls = 0;
+    const url = await boot({ evaluate: async () => { calls += 1; return SELF_DEFERRAL; } }, true, false);
+    setMode('shadow');
+    const json = await (await post(url)).json() as Record<string, unknown>;
+    expect(json).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-sample' });
+    expect(calls).toBe(0);
+    expect(db!.recentEvents(10)).toHaveLength(0);
+    const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: { Authorization: 'Bearer test-token' } })).json() as { shadow: { notSampled: number } };
+    expect(log.shadow.notSampled).toBe(1);
+  });
+
   it('enforce mode keeps the blocking budget: the same slow call fails open as timeout', async () => {
     const url = await boot(slow(300));
     setMode('enforce');
     const json = await (await post(url)).json() as Record<string, unknown>;
     expect(json).toMatchObject({ decision: 'allow', failOpen: 'timeout' });
     expect(json.shadow).toBeUndefined();
+  });
+
+  it('drawn deferred turns call the provider and record the sampling chance', async () => {
+    let calls = 0;
+    const url = await boot({ evaluate: async () => { calls += 1; return SELF_DEFERRAL; } }, true, true);
+    setMode('shadow');
+    await post(url);
+    const rows = await waitForRows(1);
+    expect(calls).toBe(1);
+    expect(rows[0].shadowChance).toBe('1-in-50');
+  });
+
+  it('enforce mode is judged even when the injected draw misses', async () => {
+    let calls = 0;
+    const url = await boot({ evaluate: async () => { calls += 1; return SELF_DEFERRAL; } }, true, false);
+    setMode('enforce');
+    await post(url);
+    expect(calls).toBe(1);
+    expect(db!.recentEvents(1)[0].shadowChance).toBeNull();
+  });
+
+  it('uses Math.random when no draw seam is supplied', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      let calls = 0;
+      const url = await boot({ evaluate: async () => { calls += 1; return SELF_DEFERRAL; } }, true, null);
+      setMode('shadow');
+      await post(url);
+      expect(calls).toBe(0);
+      random.mockReturnValue(0.01);
+      await post(url);
+      await waitForRows(1);
+      expect(calls).toBe(1);
+    } finally { random.mockRestore(); }
+  });
+
+  it('samples repeated turns before replay: a miss writes no row, a hit replays with its chance', async () => {
+    let draw = false;
+    let calls = 0;
+    const url = await boot({ evaluate: async () => { calls += 1; return SELF_DEFERRAL; } }, true, () => draw);
+    setMode('shadow');
+    await post(url);
+    expect(db!.recentEvents(10)).toHaveLength(0);
+    draw = true;
+    await post(url);
+    await waitForRows(1);
+    expect(calls).toBe(1);
+    expect(db!.recentEvents(1)[0].shadowChance).toBe('1-in-50');
+    draw = true;
+    await post(url);
+    await waitForRows(2);
+    expect(calls).toBe(1);
+    expect(db!.recentEvents(2).every(row => row.shadowChance === '1-in-50')).toBe(true);
+    draw = false;
+    await post(url);
+    expect(db!.recentEvents(10)).toHaveLength(2);
   });
 
   it('a malformed shadow verdict still records its failure row after the hook was answered', async () => {
@@ -140,7 +209,7 @@ describe('stop-gate shadow mode — deferred recording on the wide budget', () =
     expect(rows).toHaveLength(4);
     expect(calls).toBe(4);
     const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: { Authorization: 'Bearer test-token' } })).json() as { shadow: { inFlight: number; skippedAtCapacity: number } };
-    expect(log.shadow).toEqual({ inFlight: 0, skippedAtCapacity: 1 });
+    expect(log.shadow).toEqual({ inFlight: 0, skippedAtCapacity: 1, notSampled: 0 });
   });
 
   it('a slot stays held while a timed-out provider call is still running', async () => {
@@ -156,7 +225,7 @@ describe('stop-gate shadow mode — deferred recording on the wide budget', () =
   });
 
   it('a fleet agent (self-deferral soak dark) keeps the blocking budget in shadow mode', async () => {
-    const url = await boot(slow(300), false);
+    const url = await boot(slow(300), false, false);
     setMode('shadow');
     const json = await (await post(url)).json() as Record<string, unknown>;
     expect(json).toMatchObject({ decision: 'allow', failOpen: 'timeout' });
