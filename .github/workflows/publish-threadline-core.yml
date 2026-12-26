@@ -83,7 +83,10 @@ jobs:
         run: |
           LOCAL=$(node -p "require('./package.json').version")
           REMOTE=$(npm view @sagemindai/threadline-core version 2>/dev/null || echo "0.0.0")
-          if [ "$LOCAL" = "$REMOTE" ]; then
+          # Main can be behind npm: a publish whose version commit lost the race to another landing
+          # leaves it there. Count on from npm's number then, never publish a used one again.
+          if [ "$(printf '%s\n' "$LOCAL" "$REMOTE" | sort -V | tail -n 1)" = "$REMOTE" ]; then
+            npm version "$REMOTE" --no-git-tag-version --allow-same-version
             npm version patch --no-git-tag-version
             NEW=$(node -p "require('./package.json').version")
             echo "bumped=true" >> "$GITHUB_OUTPUT"

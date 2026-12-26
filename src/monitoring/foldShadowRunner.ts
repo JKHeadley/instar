@@ -44,7 +44,7 @@ import { gradeAnswer, rollUp, type GradeResult } from './foldGrade.js';
 import { runShadowAnswerer, type AnswererDeps } from './foldShadowAnswerer.js';
 import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
 import { cleanStop, brakeOnStop, recordAsk, recordBackoff, type CleanStopEvidence, type Tri } from './foldCleanStop.js';
-import { appendShadowFold, type ShadowFoldRow } from './foldShadowLog.js';
+import { appendShadowFold, readShadowFolds, type ShadowFoldRow } from './foldShadowLog.js';
 import { writeFoldMarker, removeFoldMarkerFor } from './foldMarker.js';
 import type { BenefitEstimate } from './foldBenefit.js';
 
@@ -56,6 +56,8 @@ export const RUNNER_DEFAULTS = {
   messageIndex: 200,
   /** A pre-PNR record this old has outlived any lock (the 30-minute lock ceiling) and is reconciled. */
   staleAfterMs: 30 * 60_000,
+  /** Shadow folds begun on this machine in 24 hours. Each costs a working session a turn; ten a day reach the 40 of the Phase 2 exit in four days. */
+  foldsPerDay: 10,
 } as const;
 
 export interface LiveTopicSession {
@@ -163,6 +165,10 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
   };
   const stop = cleanStop(evidence);
   if (!stop.clean) return skip(`not-clean: ${stop.reason}`, { estimate });
+
+  // The day's share is counted from the record, so a server restart does not start it anew.
+  const begunToday = readShadowFolds(d.stateDir).filter((r) => r.foldId !== null && started - r.at < 24 * 3_600_000).length;
+  if (begunToday >= RUNNER_DEFAULTS.foldsPerDay) return skip('day-cap', { estimate });
 
   // 4. PREPARE. First, close this machine's own stale record for the topic (a fold whose close
   // was refused earlier and whose lock ceiling has passed), so one stranded record never ends

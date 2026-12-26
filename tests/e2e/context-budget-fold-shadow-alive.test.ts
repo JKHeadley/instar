@@ -26,6 +26,7 @@ import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/cont
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
 import { readShadowFolds, summarizeShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { projectNativeHookEvent } from '../../src/monitoring/NativeHookEvents.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -119,12 +120,16 @@ describe('the shadow fold runner on the production trigger path', () => {
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
     fs.writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-last', message: { content: [] } })}\n`);
     const runner = startShadowFoldRunner({
-      stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript,
+      stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript, restMs: 0,
       onStop: (cb) => { hooks.on('Stop', cb); return () => { hooks.off('Stop', cb); }; },
       base: {
         coordinator: d.coordinator, holds: d.holds, inbound: d.inbound, nextCheckInAt: d.nextCheckInAt, messages: d.messages,
         archivedEntryIds: d.archivedEntryIds, artifactSignals: d.artifactSignals, packetInputs: d.packetInputs, intelligence: d.intelligence,
-        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: () => { setTimeout(() => hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId, last_assistant_message: HANDOFF_REPLY }), 5); return true; } },
+        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: () => { setTimeout(() => {
+          // As in production: the whole answer stands in the transcript, the Stop event brings what the hook route leaves of it.
+          fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-reply', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: HANDOFF_REPLY }] } })}\n`);
+          hooks.emit('Stop', projectNativeHookEvent({ hook_event_name: 'Stop', session_id: 'c-1', last_assistant_message: HANDOFF_REPLY }, { instarSessionId: SESSION.instarSessionId }).event);
+        }, 5); return true; } },
         archive: { spansForMessage: () => ['span-a'], readSpan: () => [{ entryId: 'e1', messageIds: [3], fields: { text: 'Never cut an operator quote.' }, meta: { kind: 'user-message' } }] },
         ledger: { liveContextTokens: () => 400_000, lagging: () => false, turnsLastHour: () => 40 },
         packetTokens: () => 2_000,
@@ -134,6 +139,7 @@ describe('the shadow fold runner on the production trigger path', () => {
     // Turn ends until the 1-in-3 sample asks; the handoff turn's own Stop is the reply.
     for (let i = 0; i < 12 && readShadowFolds(h.stateDir).length === 0; i++) {
       hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId });
+      await new Promise((r) => setTimeout(r, 20)); // the rest (0 ms here) passes
       for (let w = 0; w < 50 && runner.status().inFlight !== null; w++) await new Promise((r) => setTimeout(r, 20));
     }
     runner.stop();

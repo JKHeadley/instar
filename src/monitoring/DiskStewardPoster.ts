@@ -4,7 +4,7 @@
  * Runs only on the lease holder. The text comes from a fixed template and the
  * numbers in the due post; folder names that came from a machine's measurement
  * are cleaned (allowed characters, length, count) and shown in code formatting.
- * No free text from any machine is ever posted. Every line carries its next step.
+ * No free text from any machine is ever posted. No line asks the reader for anything.
  */
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 import { diskFloorEnvelope, QuietRecordedError } from '../messaging/NotificationSelectivityGate.js';
@@ -60,7 +60,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
   }
   if (post.cleanupNotHelping) lines.push('Automatic cleanup is not freeing enough; space has to come from elsewhere.');
   if (!post.pruneEnabled && post.cacheReclaimableBytes >= 0.5 * GiB) {
-    lines.push(`To clear ${gib(post.cacheReclaimableBytes)} of npm cache and Xcode build files now, reply "clear disk on ${name}".`);
+    lines.push(`${gib(post.cacheReclaimableBytes)} of npm cache and Xcode build files can be cleared; automatic cleanup on ${name} is off or only in preview. Ask me here if you want to know more.`);
   }
   const wt = post.worktrees;
   if (wt) {
@@ -68,7 +68,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
       const size = wt.reclaimableBytes !== null ? ` (${gib(wt.reclaimableBytes)})` : '';
       lines.push(post.reaperArmed
         ? `Finished worktrees: ${wt.reclaimable}${size}; the worktree cleaner removes them on its next pass.`
-        : `Finished worktrees: ${wt.reclaimable}${size} the worktree cleaner can remove; it is switched off on ${name}, and I can turn it on if you ask.`);
+        : `Finished worktrees: ${wt.reclaimable}${size} the worktree cleaner can remove; it is off or only in preview on ${name}.`);
     }
     const inUse = wt.kept['in-use'] ?? 0;
     const dirty = wt.kept['uncommitted-changes'] ?? 0;

@@ -33,8 +33,9 @@ every machine that runs an agent server, standby machines included, looks after 
 | Clear a machine's caches now | `POST /disk-steward/prune` with `{ "machineId": "<id>" }` → 202 and a run id; `GET /disk-steward/prune/<runId>` for the result |
 
 You can request a cleanup by writing "clear disk on \<machine\>" in the Disk space topic, even
-when automatic cleanup is on. The notice suggests this only when automatic cleanup is off or
-in preview mode and at least 0.5 GiB could be cleared.
+when automatic cleanup is on. The notice itself asks for nothing. When automatic cleanup is off or
+in preview mode and at least 0.5 GiB could be cleared, it says how much, that cleanup is off or in
+preview, and that you can ask there if you want to know more.
 
 Disk posts follow the "Disk space" notification choice (quiet by default); floor
 posts always come through. Every sample, post and cleanup is recorded in `logs/disk-steward.jsonl`.
@@ -45,7 +46,7 @@ posts always come through. Every sample, post and cleanup is recorded in `logs/d
   fits and forecast, the warn / escalate / critical levels with hysteresis, the post cadence and
   retry backoff, and a warning when three runs each free under 1%. Automatic cleanup continues.
 - `DiskStewardPoster` (`src/monitoring/DiskStewardPoster.ts`) — renders a due post from a machine's
-  numbers in plain words, naming the machine and carrying a next step on every line.
+  numbers in plain words, naming the machine. No line asks you for anything.
 - `diskStewardMain` — the deadline-supervised cleanup child, bound to the two cache roots.
 - `src/server/diskStewardRoutes.ts` — the routes above, including the one-hop forward of a prune
   request to the machine it names.

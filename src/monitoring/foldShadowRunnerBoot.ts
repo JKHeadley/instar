@@ -1,8 +1,9 @@
 /**
  * Wiring for the shadow fold runner (context-budget-layered-summaries §16
  * Phase 2; slice P2-4b): builds the runner's dependencies from the server's
- * live objects, and triggers it on a topic session's turn end (the `Stop` hook
- * event). There is deliberately no timer sweep: a clean stop is a turn end, and
+ * live objects, and triggers it when a topic session has rested for
+ * `RUNNER_REST_MS` after a turn end (the `Stop` hook event). There is
+ * deliberately no timer sweep: a clean stop follows a turn end, and
  * a sweep would count idle minutes as stops (skewing the 1-in-3 sample and
  * logging a skip row per idle session per minute).
  *
@@ -22,12 +23,22 @@ import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import { runShadowFoldOnStop, type LiveTopicSession, type ShadowRunnerDeps } from './foldShadowRunner.js';
 import { foldedSpansFromArchive } from './foldWiringHelpers.js';
 import { openBackgroundTasks } from './foldCleanStop.js';
+import { HANDOFF_SCHEMA } from './foldHandoff.js';
+import { redact } from '../messaging/secret-patterns.js';
 import { estimateFoldBenefit, type BenefitEstimate } from './foldBenefit.js';
 import type { AnswererDeps } from './foldShadowAnswerer.js';
 import type { ShadowFoldRow } from './foldShadowLog.js';
 
 /** The transcript tail the runner reads for the clean stop and the lock window (bounded). */
 export const RUNNER_TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024;
+
+/**
+ * How long a conversation rests before the runner looks at it. In the second a turn ends its closing
+ * hooks still run (it reads as mid-turn) and the token ledger, polled once a minute, is behind.
+ */
+export const RUNNER_REST_MS = 75_000;
+/** One second look for an answer the transcript does not hold yet when the turn end is reported. */
+const REPLY_REREAD_MS = 2_000;
 
 export interface RunnerSessionLike { id: string; tmuxSession: string; telegramTopicId?: number; claudeSessionId?: string; framework?: string; model?: string }
 
@@ -58,6 +69,8 @@ export interface ShadowRunnerBootDeps {
     answerer: AnswererDeps;
   };
   now?(): number;
+  /** Test seam; default `RUNNER_REST_MS`. */
+  restMs?: number;
   onRow?(row: Omit<ShadowFoldRow, 't'>): void;
   /** A step that threw, or a fold record that could not be closed: reported (DegradationReporter in server.ts). */
   onDegraded?(e: { topicKey: string; foldId: string | null; reason: string }): void;
@@ -90,12 +103,31 @@ function lastEntryId(jsonl: string): string | null {
   return null;
 }
 
+/**
+ * The handoff in the session's own words since `sinceMs`, read from its transcript. The `Stop` event
+ * carries only the last 200 characters of an answer (NativeHookEvents), so no handoff fits in it.
+ */
+function handoffSince(jsonl: string | null, sinceMs: number): string | null {
+  const lines = (jsonl ?? '').split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes(HANDOFF_SCHEMA)) continue;
+    try {
+      const r = JSON.parse(lines[i]) as { type?: string; timestamp?: string; message?: { content?: unknown } };
+      if (r.type !== 'assistant' || !(Date.parse(r.timestamp ?? '') >= sinceMs) || !Array.isArray(r.message?.content)) continue;
+      const text = (r.message.content as Array<{ type?: string; text?: string }>).filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('');
+      if (text.includes(HANDOFF_SCHEMA)) return redact(text);
+    } catch { /* @silent-fallback-ok — a torn line */ }
+  }
+  return null;
+}
+
 export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHandle {
   const now = d.now ?? Date.now;
   let inFlight: string | null = null;
   let runs = 0;
   let lastAt: number | null = null;
   const waiters = new Map<string, (text: string | null) => void>();
+  const resting = new Map<string, ReturnType<typeof setTimeout>>();
 
   const live = (s: RunnerSessionLike): LiveTopicSession | null => {
     if (typeof s.telegramTopicId !== 'number' || s.telegramTopicId <= 0) return null;
@@ -129,7 +161,17 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
         awaitTurnEnd: (s, boundMs, onTick) => new Promise<string | null>((resolve) => {
           const tick = setInterval(onTick, 30_000);
           const timer = setTimeout(() => { waiters.delete(s.instarSessionId); clearInterval(tick); resolve(null); }, boundMs);
-          waiters.set(s.instarSessionId, (text) => { clearTimeout(timer); clearInterval(tick); waiters.delete(s.instarSessionId); resolve(text); });
+          const since = now();
+          const read = async () => { const p = d.transcriptPath(raw); return handoffSince(p ? await readTail(p, RUNNER_TRANSCRIPT_TAIL_BYTES) : null, since); };
+          waiters.set(s.instarSessionId, (text) => {
+            clearTimeout(timer); clearInterval(tick); waiters.delete(s.instarSessionId);
+            if (text === null || !d.transcriptPath(raw)) { resolve(text); return; }
+            void (async () => {
+              let whole = await read();
+              if (whole === null) { await new Promise((r) => setTimeout(r, REPLY_REREAD_MS)); whole = await read(); }
+              return whole ?? text;
+            })().then(resolve, () => resolve(text)); // @silent-fallback-ok — the event's own text is refused by the parser and logged
+          });
         }),
       },
       transcript: {
@@ -161,13 +203,23 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
     if (!iid) return;
     // A runner waiting on this session's handoff turn takes the reply; it never re-triggers.
     const w = waiters.get(iid);
-    if (w) { w(typeof p.last_assistant_message === 'string' ? p.last_assistant_message : null); return; }
-    const raw = d.sessions().find((x) => x.id === iid);
-    if (raw) trigger(raw);
+    if (w) { w(typeof p.last_assistant_message === 'string' ? p.last_assistant_message : ''); return; }
+    // Each turn END starts the rest anew. A turn still running when it is over is refused by the clean-stop check, as before.
+    clearTimeout(resting.get(iid));
+    const t = setTimeout(() => {
+      resting.delete(iid);
+      // No caller stands behind a timer: an error here would end the server.
+      try {
+        const raw = d.sessions().find((x) => x.id === iid);
+        if (raw) trigger(raw);
+      } catch (e) { console.warn(`[fold-shadow] Stop trigger failed: ${e instanceof Error ? e.name : 'error'}`); } // @silent-fallback-ok — a skipped practice fold, logged
+    }, d.restMs ?? RUNNER_REST_MS);
+    t.unref?.();
+    resting.set(iid, t);
   });
 
   return {
-    stop: () => { unsubscribe(); for (const w of waiters.values()) w(null); },
+    stop: () => { unsubscribe(); for (const t of resting.values()) clearTimeout(t); resting.clear(); for (const w of waiters.values()) w(null); },
     status: () => ({ runs, inFlight, lastAt }),
   };
 }

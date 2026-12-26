@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-records-say-what-happened",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T17:54:01.024Z",
+  "artifactPath": "upgrades/side-effects/group-records-say-what-happened.md",
+  "artifactSha256": "b78a95fac7cde7372f27116cc563e1082afcb77feef8135876c07e77deea0197",
+  "coveredFiles": [
+    ".github/workflows/publish-threadline-core.yml",
+    "site/src/content/docs/features/disk-steward.md",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/foldShadowRunner.ts",
+    "src/monitoring/foldShadowRunnerBoot.ts",
+    "tests/e2e/context-budget-fold-shadow-alive.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/fold-shadow-runner-boot.test.ts",
+    "tests/unit/fold-shadow-runner.test.ts",
+    "tests/unit/threadline-core-publish-version.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "3 small changes; no authority or route is added, and one silent trial waits before it looks.",
+  "eli16Path": "upgrades/side-effects/records-say-what-happened.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-records-say-what-happened.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ca20723ee208f7a523ccf13186f6582096a2814dc81302d554e4a305232d462d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T17:54:01.708Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop is added. The rest before a silent trial is one timer for each session, and ten trials in 24 hours are the most."
+  }
+}

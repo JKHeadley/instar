@@ -19,7 +19,7 @@ import { FoldRecordStore, readLockWindows } from '../../src/monitoring/FoldCoord
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
-import { readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { appendShadowFold, readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -137,6 +137,21 @@ describe('runShadowFoldOnStop', () => {
       expect(row.reason!.startsWith(reason)).toBe(true);
       expect(new FoldRecordStore(h.stateDir).list(T)).toEqual([]);
     }
+  });
+
+  it('at most ten folds begin in 24 hours on this machine, over all conversations; older ones and skips do not count', async () => {
+    const seed = (stateDir: string, n: number, at: number, foldId: string | null) => {
+      for (let i = 0; i < n; i++) appendShadowFold(stateDir, { at, topicKey: String(900 + i), engine: 'claude-code', foldId, outcome: foldId ? 'declined' : 'skipped', reason: 'backoff' });
+    };
+    const full = harness();
+    seed(full.stateDir, 10, Date.now() - 3_600_000, 'fm-seeded');
+    expect(await runSampled(full.d)).toMatchObject({ outcome: 'skipped', reason: 'day-cap' });
+    expect(new FoldRecordStore(full.stateDir).list(T)).toEqual([]);
+    const room = harness();
+    seed(room.stateDir, 9, Date.now() - 3_600_000, 'fm-seeded');
+    seed(room.stateDir, 20, Date.now() - 25 * 3_600_000, 'fm-seeded');
+    seed(room.stateDir, 20, Date.now() - 3_600_000, null);
+    expect(await runSampled(room.d)).toMatchObject({ outcome: 'graded' });
   });
 
   it('a fold that ends early closes its lock window with a close time (never left open for the ticker)', async () => {
