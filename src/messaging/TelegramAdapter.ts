@@ -291,7 +291,7 @@ export const REPLY_QUOTE_MAX_CHARS = 300;
  * is being answered. Session context only, never authority. Another person's or another bot's message
  * is never quoted (it could carry a credential the masker never saw, or someone else's words).
  */
-function ownMessageReplyQuote(
+export function ownMessageReplyQuote(
   reply: { from?: { id: number; is_bot?: boolean }; text?: string; caption?: string } | undefined,
   token: unknown,
 ): string | null {

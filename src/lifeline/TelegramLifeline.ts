@@ -114,7 +114,7 @@ import {
 } from './rateLimitState.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { wirePolicyHoldAlerts } from './policyHoldAlert.js';
-import { applyTelegramFormatter } from '../messaging/TelegramAdapter.js';
+import { applyTelegramFormatter, ownMessageReplyQuote } from '../messaging/TelegramAdapter.js';
 import type { FormatMode } from '../messaging/TelegramMarkdownFormatter.js';
 import { recordFormatFallbackPlainRetry } from '../messaging/telegramFormatMetrics.js';
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from '../messaging/invisible-payload.js';
@@ -167,7 +167,13 @@ interface TelegramUpdate {
     forum_topic_edited?: { name?: string };
     /** A service message: someone pinned this message (conversation-pinned-messages). */
     pinned_message?: { message_id?: number };
-    reply_to_message?: { message_id?: number; forum_topic_created?: { name?: string } };
+    reply_to_message?: {
+      message_id?: number;
+      from?: { id: number; is_bot?: boolean };
+      text?: string;
+      caption?: string;
+      forum_topic_created?: { name?: string };
+    };
     photo?: Array<{ file_id: string; file_size?: number; width: number; height: number }>;
     document?: {
       file_id: string;
@@ -2205,7 +2211,8 @@ export class TelegramLifeline {
     // lifeline-owned-polling agents. An older server ignores the extra field;
     // an older lifeline omits it → only the explicit "ratify"-token confirmation
     // binds (the safe, stricter direction).
-    const replyToMessageId = (rawMsg as { reply_to_message?: { message_id?: number } }).reply_to_message?.message_id;
+    const replyToMessageId = rawMsg.reply_to_message?.message_id;
+    const replyToText = ownMessageReplyQuote(rawMsg.reply_to_message, this.config.token);
 
     const buildBody = (includeVersion: boolean): string =>
       JSON.stringify({
@@ -2225,6 +2232,7 @@ export class TelegramLifeline {
         timestamp: new Date(rawMsg.date * 1000).toISOString(),
         senderIsBot,
         ...(typeof replyToMessageId === 'number' ? { replyToMessageId } : {}),
+        ...(replyToText ? { replyToText } : {}),
         // A message in a topic replies to the topic's creation message, which
         // carries the topic's name: pass it on so the server can name the topic.
         ...(typeof (rawMsg as TelegramUpdate['message'])?.reply_to_message?.forum_topic_created?.name === 'string'

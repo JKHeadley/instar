@@ -734,7 +734,7 @@ async function postVerifyEvidence(
 import { ReflectionMetrics } from '../monitoring/ReflectionMetrics.js';
 import { HomeostasisMonitor } from '../monitoring/HomeostasisMonitor.js';
 import { readReaperAuditPage } from '../monitoring/SessionReaper.js';
-import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
+import { REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import { coerceMessageProvenance, type MessageProvenance } from '../messaging/shared/MessageProvenance.js';
 import { historySenderLabel, resolveSignedByAgent, aspClassifiedText, labelFromEnvelope, signedInboundSnapshot } from '../messaging/shared/signedInbound.js';
 import type { RelationshipManager } from '../core/RelationshipManager.js';
@@ -35629,6 +35629,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ...(!trust && ingressDecision.verified && !senderUntrusted
             && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0
             ? { replyToMessageId: req.body.replyToMessageId } : {}),
+          ...(!trust && ingressDecision.verified && !senderUntrusted
+            && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0
+            && typeof req.body.replyToText === 'string' && req.body.replyToText.length > 0 && req.body.replyToText.length <= REPLY_QUOTE_MAX_CHARS
+            ? { replyToText: req.body.replyToText } : {}),
           // §3c: the files, in process (a confined local path never leaves this machine). Absent for an
           // older lifeline's plain text, so the receiver can tell; a new sender always sets it.
           ...(fwdMedia.legacy && fwdMedia.media.length === 0 ? {} : { media: fwdMedia.media }),
