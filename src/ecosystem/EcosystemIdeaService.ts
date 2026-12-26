@@ -201,6 +201,7 @@ export class EcosystemIdeaService {
     try {
       return await this.runOwned();
     } finally {
+      this.opts.search.close();
       this.runEpoch = null;
     }
   }

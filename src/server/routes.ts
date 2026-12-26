@@ -34300,7 +34300,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const sdRegistryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
       let targetSession: string | null = null;
       try {
-        if (fs.existsSync(sdRegistryPath)) {
+        // Slack conversations use negative IDs and keep their bindings in the adapter.
+        const target = topicId < 0 && ctx.slack ? ctx.conversationRegistry?.resolve(topicId) : null;
+        if (ctx.slack && target?.platform === 'slack' && target.origin !== 'replicated') {
+          const key = target.threadTs ? `${target.channelId}:${target.threadTs}` : target.channelId;
+          const bound = ctx.slack.getSessionForChannel(key);
+          if (bound && ctx.sessionManager.isSessionAlive(bound)) targetSession = bound;
+        }
+        if (!targetSession && fs.existsSync(sdRegistryPath)) {
           const registry = JSON.parse(fs.readFileSync(sdRegistryPath, 'utf-8'));
           targetSession = registry.topicToSession?.[String(topicId)] ?? null;
         }

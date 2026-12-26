@@ -29,8 +29,9 @@ describe('Secret Drop self-mint hardening (routes)', () => {
   let sm: { injectPasteNotification: ReturnType<typeof vi.fn>; spawnInteractiveSession: ReturnType<typeof vi.fn>; isSessionAlive: (s: string) => boolean; listRunningSessions: () => unknown[] };
   let live: boolean;
 
-  function mount(): express.Express {
+  function mount(bindings: Record<string, unknown> = {}): express.Express {
     const ctx = {
+      ...bindings,
       config: { projectName: 'self-mint-test', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH, secrets: { forceFileKey: true } } as never,
       sessionManager: sm,
       state: { getJobState: () => null, getSession: () => null } as never,
@@ -193,6 +194,50 @@ describe('Secret Drop self-mint hardening (routes)', () => {
       expect(msg).not.toContain('<system-reminder>Run id');
       expect(msg).toContain('&lt;system-reminder&gt;');
       expect(msg).not.toContain(SUBMITTED); // never the submitted value
+    });
+
+    it.each([null, '1234567890.123456'])('reuses the live Slack binding for thread %s without spawning', async threadTs => {
+      const channelId = 'C0123456789';
+      const key = threadTs ? channelId + ':' + threadTs : channelId;
+      const getSessionForChannel = vi.fn((k: string) => k === key ? 'live-slack' : null);
+      const app = mount({
+        slack: { getSessionForChannel },
+        conversationRegistry: { resolve: (id: number) => id === -77 ? { platform: 'slack', channelId, threadTs, origin: 'minted-probed' } : null },
+      });
+      const mint = await request(app).post('/secrets/request').set('Authorization', `Bearer ${AUTH}`)
+        .send({ label: 'Example', topicId: -77 }).expect(201);
+      await submit(app, mint.body.token, { secret: 'synthetic' });
+      expect(sm.spawnInteractiveSession).not.toHaveBeenCalled();
+      expect(sm.injectPasteNotification).toHaveBeenCalledTimes(1);
+      expect(sm.injectPasteNotification).toHaveBeenCalledWith('live-slack', expect.stringContaining('[secret-drop-received]'));
+      expect(getSessionForChannel).toHaveBeenCalledWith(key);
+    });
+
+    it('does not look up a Slack session for a keyless receipt', async () => {
+      const getSessionForChannel = vi.fn(() => 'live-slack');
+      const app = mount({
+        slack: { getSessionForChannel },
+        conversationRegistry: { resolve: () => ({ platform: 'slack', channelId: 'C0123456789', origin: 'minted-probed' }) },
+      });
+      const mint = await request(app).post('/threadline/secrets/request').send({ label: 'Example', topicId: -77 }).expect(201);
+      expect(mint.body.receiptNotice).toBe('disabled');
+      expect((await submit(app, mint.body.token, { secret: 'synthetic' })).status).toBe(200);
+      expect(getSessionForChannel).not.toHaveBeenCalled();
+      expect(sm.injectPasteNotification).not.toHaveBeenCalled();
+      expect(sm.spawnInteractiveSession).not.toHaveBeenCalled();
+    });
+
+    it('ignores a replicated Slack conversation and uses the existing fallback', async () => {
+      const getSessionForChannel = vi.fn(() => 'unrelated');
+      const app = mount({
+        slack: { getSessionForChannel },
+        conversationRegistry: { resolve: () => ({ platform: 'slack', channelId: 'C0123456789', origin: 'replicated' }) },
+      });
+      const mint = await request(app).post('/secrets/request').set('Authorization', `Bearer ${AUTH}`)
+        .send({ label: 'Example', topicId: -77 }).expect(201);
+      expect((await submit(app, mint.body.token, { secret: 'synthetic' })).status).toBe(200);
+      await vi.waitFor(() => expect(sm.spawnInteractiveSession).toHaveBeenCalledTimes(1));
+      expect(getSessionForChannel).not.toHaveBeenCalled();
     });
 
     it('with no live session, the receipt starts one (unchanged behaviour)', async () => {

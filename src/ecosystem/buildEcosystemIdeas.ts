@@ -94,7 +94,7 @@ export function buildEcosystemIdeas(input: BuildEcosystemInput): EcosystemRouteC
   fs.mkdirSync(dir, { recursive: true });
   const ledger = input.ledger ?? new EcosystemLedger({ dir, machineId: input.machineId, clock: input.overrides?.clock });
   const search: SourceSearch = input.overrides?.search ?? new GitSourceSearch({
-    dir, roots,
+    roots,
     attachEmbeddings: async (memory) => {
       const { EmbeddingProvider } = await import('../memory/EmbeddingProvider.js');
       const { modelCacheDir } = await import('../core/externalCaches.js');

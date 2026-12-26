@@ -11,6 +11,7 @@ import express from 'express';
 import request from 'supertest';
 import { UsageLedger, encodeClaudeProjectDir, type InvocationInput, type ExportPage } from '../../src/monitoring/UsageLedger.js';
 import { UsagePoolPuller } from '../../src/monitoring/UsagePoolPuller.js';
+import { POOL_ROUTE_GET_MAX_BYTES } from '../../src/core/poolRouteGet.js';
 import { usageSummary, usageSeries, usageTop, usageTree, usageCoverage, trimForPhone, UsageQueryError, type ReadContext } from '../../src/monitoring/usageReadModel.js';
 import { mountUsageRoutes, type UsageRouteDeps } from '../../src/server/usageRoutes.js';
 import type { ListPriceSource } from '../../src/monitoring/usagePricing.js';
@@ -81,6 +82,22 @@ describe('Slice 4 — replication', () => {
     // The whole batch arrives together (never half a seq).
     const all = a.exportPage(0).rows.filter(r => r.table !== 'session_bindings' && seqs.has(r.row.change_seq));
     expect(page.rows.filter(r => r.table !== 'session_bindings' && seqs.has(r.row.change_seq)).length).toBe(all.length);
+  });
+
+  it('a full page fits into one signed answer, and the rest follows on the next pages', () => {
+    const n = 2400; // about 6 MB in all: more than one signed answer holds
+    for (let i = 0; i < n; i++) {
+      a.enqueueInvocation(inv(`F${i}-${'x'.repeat(250)}`, 1, { jobSlug: 'j'.repeat(256), model: 'm'.repeat(256) }));
+      if (i % 100 === 99) a.flushInvocations();
+    }
+    let after = 0, pages = 0;
+    for (let page = a.exportPage(0); page.rows.length; page = a.exportPage(after)) {
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(POOL_ROUTE_GET_MAX_BYTES);
+      holder.applyPeerPage('m-a', page);
+      after = page.lastSeq; pages++;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(usageSummary(ctx(holder), {}).total.tokens.total).toBe(n);
   });
 
   it('a peer may only write rows under its own machine id; invalid rows are skipped, counted, and do not stall the cursor', () => {

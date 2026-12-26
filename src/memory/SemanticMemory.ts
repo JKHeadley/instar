@@ -1881,35 +1881,15 @@ export class SemanticMemory {
     if (missingIds.length === 0) return 0;
 
     let done = 0;
-    const batchSize = 32;
-
-    for (let i = 0; i < missingIds.length; i += batchSize) {
-      const batchIds = missingIds.slice(i, i + batchSize);
-      const batchTexts: string[] = [];
-
-      for (const id of batchIds) {
-        const row = db.prepare('SELECT name, content FROM entities WHERE id = ?')
-          .get(id) as { name: string; content: string } | undefined;
-        if (row) {
-          batchTexts.push(`${row.name} ${row.content}`);
-        } else {
-          batchTexts.push('');
-        }
-      }
-
-      const embeddings = await this.embeddingProvider.embedBatch(batchTexts);
-
-      const items = batchIds.map((id, idx) => ({
-        id,
-        embedding: embeddings[idx],
-      }));
-
-      this.vectorSearch.upsertBatch(db, items);
-      done += batchIds.length;
-
-      if (onProgress) {
-        onProgress(done, missingIds.length);
-      }
+    // An embedding holds the main thread: one text at a time, then a pause as long, so the server keeps answering.
+    for (const id of missingIds) {
+      const started = performance.now();
+      const row = db.prepare('SELECT name, content FROM entities WHERE id = ?').get(id) as { name: string; content: string } | undefined;
+      const embedding = await this.embeddingProvider.embed(row ? `${row.name} ${row.content}` : '');
+      this.vectorSearch.upsertBatch(db, [{ id, embedding }]);
+      done++;
+      onProgress?.(done, missingIds.length);
+      await new Promise((resolve) => setTimeout(resolve, performance.now() - started));
     }
 
     return done;

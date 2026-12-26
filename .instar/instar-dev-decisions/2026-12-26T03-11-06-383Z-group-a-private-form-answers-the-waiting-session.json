@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-26T03:11:06.383Z",
+  "slug": "group-a-private-form-answers-the-waiting-session",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 188,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/poolRouteGet.ts",
+      "src/data/state-coherence-registry.json",
+      "src/ecosystem/EcosystemIdeaService.ts",
+      "src/ecosystem/buildEcosystemIdeas.ts",
+      "src/ecosystem/sourceSearch.ts",
+      "src/memory/SemanticMemory.ts",
+      "src/monitoring/UsageLedger.ts",
+      "src/monitoring/localTopicSessions.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 113,
+    "deletedLines": 75
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cda44b1110463c395f2441ed29099a8e604854a26de4325c8ba5a2b642e7aa87",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T03-10-42-024Z-group-a-private-form-answers-the-waiting-session-288e9239.json",
+      "hash": "d2fe9dbb6c33414e5e78f76f71af7971695e997a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-private-form-answers-the-waiting-session.md",
+      "hash": "3cbd4b1f3d0a63d66e4d064c8aa497781a033c34",
+      "stagedHash": "3cbd4b1f3d0a63d66e4d064c8aa497781a033c34"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 53
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 13,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "20665f2e167529321f0e57168c1dce55c4b1f035"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7f98f528e913c54cb3c54b3f26889c6c0418035d",
+        "stagedBlob": "5bc1df2b659c4a419f0b1dfa2e4c0738a9169728"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7b108ecf9dd15b670e64cb770d3ffc194893a8b7",
+        "stagedBlob": "d922c48cb4ea2e344b819503ea90d5263da2bfa0"
+      },
+      {
+        "path": "src/ecosystem/EcosystemIdeaService.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a2a1f26209dfb973070159ce2bc181f57eb48240",
+        "stagedBlob": "b255acb0d0d87c86d25fb1a9ef0f7e8cb8a86d49"
+      },
+      {
+        "path": "src/ecosystem/buildEcosystemIdeas.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7c8b1baec5b5e92c09e70db4333ab46fab361d03",
+        "stagedBlob": "c60b3d010d636ecf8b865d1b534d68c120d5a6d0"
+      },
+      {
+        "path": "src/ecosystem/sourceSearch.ts",
+        "added": 25,
+        "deleted": 29,
+        "baseBlob": "eb69e2b70b90cac46e34170400f65e261ae79be3",
+        "stagedBlob": "084e526966ba2627bb9b715eb6b2edda16f9c163"
+      },
+      {
+        "path": "src/memory/SemanticMemory.ts",
+        "added": 9,
+        "deleted": 29,
+        "baseBlob": "7691aa4fe409334bbd3f215b16c2465136bd6dfd",
+        "stagedBlob": "badd5cf9406b3282648c9a37106cc56316e9f54f"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1ac57a091e9f94367732e13972c12bebb1e675aa",
+        "stagedBlob": "c5f0451f461e8420aa8a170b1312b26442a10a9a"
+      },
+      {
+        "path": "src/monitoring/localTopicSessions.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3a3f04b2a588ede5d5527c5599ef8ca69fd4dba5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "2a323d3980ff2fd76bf2bb2099b78db72123b9ee"
+      }
+    ]
+  }
+}

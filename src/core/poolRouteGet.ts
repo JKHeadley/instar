@@ -43,6 +43,8 @@ const ROUTES: readonly RouteRule[] = [
   // The job list a machine keeps of each other machine for a takeover: names, times, on/off and limits, less than /jobs.
   // Its signature covers every field, so a redaction inside it makes the asker refuse it; it never goes in altered.
   { path: /^\/jobs\/coverage-snapshot$/, shapes: [{ required: { nonce: /^[a-f0-9]{64}$/ } }] },
+  // The usage page a machine pulls from each other one, a minute after its start and every few minutes: hours, models and counts.
+  { path: /^\/usage\/rollup$/, shapes: [{ required: { after: /^\d{1,16}$/ } }] },
   { path: /^\/provenance$/, shapes: NONE },
   { path: /^\/mobile\/devices$/, shapes: NONE },
   { path: /^\/playwright-profiles$/, shapes: [{ required: { view: /^accounts$/ } }] },

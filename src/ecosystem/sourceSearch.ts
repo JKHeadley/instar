@@ -1,8 +1,9 @@
 /**
  * Our own source, searched by trusted code (docs/specs/ecosystem-idea-pipeline.md §5).
  *
- * Roots are full bare mirrors under state/ecosystem/sources. Retrieval is by meaning and by
- * word: a dedicated SemanticMemory database at state/ecosystem/index.db, never the server's
+ * Roots are bare copies of one commit in a scratch folder outside the agent home, gone after the
+ * run: an agent home may itself be a checkout of Instar, where the source guard refuses a clone.
+ * Retrieval is by meaning and by word: a dedicated SemanticMemory database beside them, never the server's
  * shared state/semantic.db, so nothing here can reach session recall or private memories; and
  * fixed-string `git grep` over code. If vector search is unavailable the search says `word-only`.
  */
@@ -13,7 +14,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { SemanticMemory } from '../memory/SemanticMemory.js';
-import { CLONE_TIMEOUT_MS, repoUrl, runGitNetwork, type FetchOptions } from './projectFetch.js';
+import { CLONE_MAX_BYTES, CLONE_TIMEOUT_MS, repoUrl, runGitNetwork, type FetchOptions } from './projectFetch.js';
 import { HARDENED_GIT_CONFIG } from '../feedback-factory/execute/executorPorts.js';
 import type { SearchMode } from './types.js';
 import type { SearchResult } from './ideaPrompts.js';
@@ -27,13 +28,14 @@ const CHUNK_CHARS = 1_500;
 export interface SourceRootSpec { repo: string; ref?: string; docGlobs?: string[] }
 
 export interface SourceSearch {
-  /** Bring the roots up to date and return each root's commit. */
+  /** Copy the roots afresh and return each root's commit. */
   refresh(): Promise<Record<string, string>>;
   search(terms: string[], claim: string): Promise<{ results: SearchResult[]; truncated: boolean; mode: SearchMode }>;
   /** A document from a root at its recorded commit, or null. */
   readDoc(repo: string, file: string, maxChars: number): Promise<{ text: string; commit: string } | null>;
-  /** Index a ledger claim, so an earlier ruling can be found by meaning. Rebuilt indexes need these again. */
+  /** Index a ledger claim, so an earlier ruling can be found by meaning. A new index needs these again. */
   indexLedgerClaim(ref: string, text: string): void;
+  /** Remove the copies and the index; the next refresh makes new ones. */
   close(): void;
 }
 
@@ -45,7 +47,6 @@ const DEFAULT_DOC_PATHS = ['docs'];
 const CODE_PATHS = ['src', 'scripts', 'skills'];
 
 export interface GitSourceSearchOptions extends FetchOptions {
-  dir: string;
   roots: SourceRootSpec[];
   /** Attaches embeddings when they can load; absent or failing means word-only. */
   attachEmbeddings?: (memory: SemanticMemory) => Promise<boolean>;
@@ -55,13 +56,12 @@ export class GitSourceSearch implements SourceSearch {
   private commits: Record<string, string> = {};
   private memory: SemanticMemory | null = null;
   private vectorReady = false;
+  private scratch: string | null = null;
 
-  constructor(private readonly opts: GitSourceSearchOptions) {
-    fs.mkdirSync(path.join(opts.dir, 'sources'), { recursive: true });
-  }
+  constructor(private readonly opts: GitSourceSearchOptions) {}
 
   private mirrorDir(repo: string): string {
-    return path.join(this.opts.dir, 'sources', `${repo.replace(/[^A-Za-z0-9._-]/g, '__')}.git`);
+    return path.join(this.scratch ?? '', `${repo.replace(/[^A-Za-z0-9._-]/g, '__')}.git`);
   }
 
   private gitArgs(repo: string): string[] {
@@ -75,31 +75,24 @@ export class GitSourceSearch implements SourceSearch {
     return stdout;
   }
 
+  /** A fresh copy each time: only the newest commit is read, so there is no history to keep between runs. */
   async refresh(): Promise<Record<string, string>> {
-    const before = JSON.stringify(this.commits);
+    this.close();
+    const scratch = this.scratch = fs.mkdtempSync(path.join(this.opts.scratchRoot ?? os.tmpdir(), 'instar-ecosystem-src-'));
     for (const root of this.opts.roots) {
       const dir = this.mirrorDir(root.repo);
-      const url = repoUrl(root.repo, this.opts);
-      const ref = root.ref ?? 'HEAD';
-      if (!fs.existsSync(path.join(dir, 'HEAD'))) {
-        await runGitNetwork([...this.gitArgs(root.repo), 'clone', '--bare', '--no-recurse-submodules', '--quiet', url, dir], { cwd: this.opts.dir, timeoutMs: CLONE_TIMEOUT_MS, operation: 'ecosystem-ideas clone source root' });
-      } else {
-        await runGitNetwork([...this.gitArgs(root.repo), `--git-dir=${dir}`, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', '+HEAD:refs/ecosystem/head'], { cwd: this.opts.dir, timeoutMs: CLONE_TIMEOUT_MS, operation: 'ecosystem-ideas fetch source root' });
-      }
-      const resolved = (await this.read(root.repo, ['rev-parse', '--verify', '--quiet', 'refs/ecosystem/head']).catch(() => '')).trim();
-      this.commits[root.repo] = resolved || (await this.read(root.repo, ['rev-parse', ref])).trim();
+      const git = (args: string[]) => runGitNetwork([...this.gitArgs(root.repo), ...args], { cwd: scratch, timeoutMs: CLONE_TIMEOUT_MS, maxBytes: CLONE_MAX_BYTES, watchDir: scratch, operation: 'ecosystem-ideas copy source root' });
+      await git(['init', '--bare', '--quiet', dir]);
+      // Fetched by name, so a branch, a tag and a full commit id all work.
+      await git([`--git-dir=${dir}`, 'fetch', '--depth', '1', '--quiet', '--no-tags', '--no-recurse-submodules', repoUrl(root.repo, this.opts), root.ref ?? 'HEAD']);
+      this.commits[root.repo] = (await this.read(root.repo, ['rev-parse', 'FETCH_HEAD'])).trim();
     }
-    if (JSON.stringify(this.commits) !== before || !this.memory) await this.rebuildIndex();
+    await this.buildIndex(path.join(scratch, 'index.db'));
     return { ...this.commits };
   }
 
-  /** The index is derived: rebuilt when a root moves, and never holds anything but our own documents. */
-  private async rebuildIndex(): Promise<void> {
-    this.close();
-    const dbPath = path.join(this.opts.dir, 'index.db');
-    for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.jsonl`]) {
-      SafeFsExecutor.safeRmSync(f, { force: true, operation: 'ecosystem-ideas rebuild index' });
-    }
+  /** The index is derived and never holds anything but our own documents. */
+  private async buildIndex(dbPath: string): Promise<void> {
     this.memory = new SemanticMemory({ dbPath, decayHalfLifeDays: 3650, lessonDecayHalfLifeDays: 3650, staleThreshold: 0 });
     await this.memory.open();
     let chunks = 0;
@@ -172,7 +165,10 @@ export class GitSourceSearch implements SourceSearch {
   }
 
   close(): void {
-    if (this.memory) { try { this.memory.close(); } catch { /* @silent-fallback-ok: closing a derived index that is about to be rebuilt */ } }
+    if (this.memory) { try { this.memory.close(); } catch { /* @silent-fallback-ok: closing a derived index that is about to be removed */ } }
     this.memory = null;
+    this.commits = {};
+    if (this.scratch) SafeFsExecutor.safeRmSync(this.scratch, { recursive: true, force: true, operation: 'ecosystem-ideas remove source copies' });
+    this.scratch = null;
   }
 }

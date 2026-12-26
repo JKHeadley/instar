@@ -509,7 +509,13 @@ describe('source search on real git', () => {
     fs.writeFileSync(path.join(src, 'src/watch.ts'), 'export const silentTurnRerun = 1; // a.*b\n');
     fs.writeFileSync(path.join(src, 'docs/specs/thing.md'), '# Thing\nreruns a silent turn\n');
     gitIn(src, 'init', '-q', '-b', 'main'); gitIn(src, 'add', '.'); gitIn(src, 'commit', '-qm', 'x');
-    const search = new GitSourceSearch({ dir: path.join(root, 'state'), roots: [{ repo: 'our/repo' }], testOnlyRepoUrl: () => `file://${src}` });
+    // The agent home is itself an Instar checkout here, as it is for a maintainer: nothing may be cloned into it.
+    const home = path.join(root, 'home');
+    const scratchRoot = path.join(root, 'scratch');
+    for (const d of [path.join(home, '.git'), scratchRoot]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(home, '.instar-source-tree'), '');
+    const options = { dir: path.join(home, 'state'), scratchRoot, roots: [{ repo: 'our/repo' }], testOnlyRepoUrl: () => `file://${src}` };
+    const search = new GitSourceSearch(options);
     const commits = await search.refresh();
     expect(commits['our/repo']).toBe(gitIn(src, 'rev-parse', 'HEAD'));
     const hit = await search.search(['silentTurnRerun'], 'a claim');
@@ -517,9 +523,17 @@ describe('source search on real git', () => {
     expect(hit.results.some((r) => r.ref === 'our/repo:src/watch.ts:1')).toBe(true);
     const pattern = await search.search(['s.lentTurn'], 'x');
     expect(pattern.results.some((r) => r.ref.includes('src/watch.ts'))).toBe(false);
-    expect(fs.existsSync(path.join(root, 'state/index.db'))).toBe(true);
     expect((await search.readDoc('our/repo', 'docs/specs/thing.md', 100))?.text).toContain('Thing');
+    expect((await search.refresh())['our/repo']).toBe(commits['our/repo']);
+    expect(fs.readdirSync(scratchRoot)).toHaveLength(1); // the earlier copy is gone
     search.close();
+    fs.writeFileSync(path.join(src, 'later.md'), 'later\n');
+    gitIn(src, 'add', '.'); gitIn(src, 'commit', '-qm', 'y');
+    const pinned = new GitSourceSearch({ ...options, roots: [{ repo: 'our/repo', ref: commits['our/repo'] }] });
+    expect(await pinned.refresh()).toEqual(commits); // a fixed commit stays readable after the source moved on
+    pinned.close();
+    expect(fs.readdirSync(scratchRoot)).toEqual([]);
+    expect(fs.existsSync(options.dir)).toBe(false);
   }, 30_000);
 });
 
