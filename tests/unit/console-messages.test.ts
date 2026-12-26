@@ -1,6 +1,6 @@
 /**
  * Console "Messages to you" (docs/specs/console-features/people-settings.md): held
- * replies lead, a failed status never reads as zero held, the PIN unlock uses the
+ * replies follow the log, a failed status never reads as zero held, the PIN unlock uses the
  * operator-session adapter (kept in page memory, PIN itself not kept), and the
  * footer settings save with their revision.
  */
@@ -20,7 +20,7 @@ describe('messages page model', () => {
     expect(p.heldForward.count).toBe(2);
     expect(buildMessagesPage(ok({}), null, NOW).ok).toBe(false);
   });
-  it('held replies lead, newest first, with the reason in words', () => {
+  it('delays list the newest reply first, with the reason in words', () => {
     const p = buildMessagesPage(ok(status({ held: [
       { operationId: 'a', topicId: 9210, hold_reason: 'lease-not-held', heldSince: new Date(NOW - 3600_000).toISOString() },
       { operationId: 'b', topicId: 127504, hold_reason: 'destination-not-authorized', heldSince: new Date(NOW - 60_000).toISOString() },
@@ -62,6 +62,33 @@ describe('messages page model', () => {
 describe('messages page in a DOM', () => {
   let dom: JSDOM;
   afterEach(() => dom?.window.close());
+  it.each([true, false])('puts the message log before delivery delays (locked %s)', async (locked) => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/' });
+    const { window } = dom;
+    vi.resetModules();
+    try {
+      vi.stubGlobal('window', window);
+      vi.stubGlobal('location', window.location);
+      vi.stubGlobal('Node', window.Node);
+      vi.stubGlobal('HTMLElement', window.HTMLElement);
+      vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
+      vi.stubGlobal('document', window.document);
+      vi.stubGlobal('localStorage', window.localStorage);
+      vi.stubGlobal('fetch', async () => ({ ok: !locked, status: locked ? 403 : 200,
+        json: async () => locked ? {} : status({ held: [{ operationId: 'a', topicId: 101 }] }) }));
+      const { renderMessages } = await import('../../dashboard/console/messages.js');
+      const main = window.document.querySelector('main')!;
+      await renderMessages(main, { get: async () => ok({ telegramOrigin: { heldForward: { count: 1 } } }) });
+      expect(main.querySelector('h1')?.textContent).toBe('Messages to you');
+      const log = main.querySelector('a[href="/dashboard/legacy?tab=origins"]')!;
+      expect(log.textContent).toContain('Open the message log');
+      expect(main.textContent).toContain('1 message is held');
+      expect(main.textContent!.indexOf('Open the message log')).toBeLessThan(main.textContent!.indexOf('1 message is held'));
+      expect(!!main.querySelector('#sec-held')).toBe(!locked);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('asks for the PIN once, unlocks with the operator session, then shows and saves settings', async () => {
     let session = '';
     const posts: Array<{ url: string; body: string; headers: Record<string, string> }> = [];

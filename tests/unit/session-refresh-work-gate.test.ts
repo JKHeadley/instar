@@ -16,10 +16,12 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { wireCodexNeverStartedRestart } from '../../src/core/codexNeverStartedPolicy.js';
 import { OWN_BACKGROUND_ENDED_NOTE, SessionRefresh, type SwapContinuityGateContext } from '../../src/core/SessionRefresh.js';
 import { SwapWorkGate, type WorkLegState, type WorkProbeResult } from '../../src/core/SwapWorkGate.js';
+import { noteLiteralSend } from '../../src/core/tmuxLiteralSend.js';
+import { createMessageDeliveryTmuxOps } from '../../src/messaging/messageDeliveryTmuxOps.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { StateManager } from '../../src/core/StateManager.js';
 import type { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -111,6 +113,56 @@ function makeHarness(over: {
 
 describe('SessionRefresh work gate (§4.2)', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  describe('an account move while a message may still stand unsent in the input box', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T0); });
+    afterEach(() => { vi.useRealTimers(); });
+    const move = { sessionName: 'echo-build', accountId: 'acct-b' };
+
+    it.each(['interactive-refresh', 'proactive-swap'] as const)('%s: refused as busy after a text was typed, although the session reads idle', async (callerClass) => {
+      const { refresh, killSession } = makeHarness({ probes: [idleProbe()] });
+      noteLiteralSend('echo-build', 'please confirm the reading');
+      vi.setSystemTime(T0 + 22_000);
+      expect(await refresh.refreshSession({ ...move, callerClass })).toMatchObject({ ok: false, code: 'session-busy' });
+      expect(killSession).not.toHaveBeenCalled();
+    });
+
+    it('a message from another session, typed 22 seconds ago, holds the move', async () => {
+      const { refresh, killSession } = makeHarness({ probes: [idleProbe()] });
+      const ops = createMessageDeliveryTmuxOps({
+        sessionManager: { isConfinedWriteRefused: () => false, frameworkForSession: () => 'claude-code' } as never, tmuxBin: 'tmux', exec: () => '',
+      });
+      expect(ops.sendKeys('echo-build', 'please confirm the reading')).toBe(true);
+      vi.setSystemTime(T0 + 22_000);
+      expect(await refresh.refreshSession(move)).toMatchObject({ ok: false, code: 'session-busy' });
+      expect(killSession).not.toHaveBeenCalled();
+    });
+
+    it('is no longer held a minute after the text, nor by a text typed into another session', async () => {
+      const { refresh, killSession } = makeHarness({ probes: [idleProbe()] });
+      noteLiteralSend('echo-build', 'please confirm the reading');
+      vi.setSystemTime(T0 + 60_000);
+      noteLiteralSend('echo-other', 'something else');
+      await refresh.refreshSession(move);
+      expect(killSession).toHaveBeenCalledOnce();
+    });
+
+    it('a move away from a full account waits until the minute is over, then goes', async () => {
+      const { refresh, killSession, wait } = makeHarness({ probes: [idleProbe()] });
+      noteLiteralSend('echo-build', 'please confirm the reading');
+      wait.mockImplementation(async (ms: number) => { vi.setSystemTime(Date.now() + ms); });
+      await refresh.refreshSession({ ...move, callerClass: 'reactive-swap' });
+      expect(wait).toHaveBeenCalledTimes(6);
+      expect(killSession).toHaveBeenCalledOnce();
+    });
+
+    it('a restart on the same account is not held', async () => {
+      const { refresh, killSession } = makeHarness({ probes: [idleProbe()] });
+      noteLiteralSend('echo-build', 'please confirm the reading');
+      expect(await refresh.refreshSession({ sessionName: 'echo-build' })).toMatchObject({ ok: true });
+      expect(killSession).toHaveBeenCalledOnce();
+    });
+  });
 
   describe('interactive-refresh (the default caller class)', () => {
     it('busy → structured session-busy refusal with the live work summary; NOTHING killed', async () => {

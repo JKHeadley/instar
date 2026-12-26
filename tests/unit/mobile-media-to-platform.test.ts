@@ -1,4 +1,5 @@
-import { QuietRecordedError } from '../../src/messaging/NotificationSelectivityGate.js';
+import { QuietRecordedError, verifiedInboundMirrorEnvelope } from '../../src/messaging/NotificationSelectivityGate.js';
+import { withNotificationEnvelope } from '../../src/messaging/notificationStampers.js';
 /**
  * Files sent from the Instar app into a Telegram topic or a Slack conversation
  * (docs/specs/mobile-native-chat-media.md §4.9): the mirror plan (which files upload, which become
@@ -246,6 +247,23 @@ describe('TelegramAdapter.sendMediaToTopic', () => {
     const err = await adapter.sendMediaToTopic(42, [file('photo')], null).catch((e: Error) => e);
     expect(String(err)).toContain('Bad Request');
     expect(String(err)).not.toContain('test-token-123');
+  });
+
+  it('a sent file leaves one row with its caption, several files leave one row together', async () => {
+    capture({ message_id: 55 });
+    await adapter.sendMediaToTopic(42, [file('photo')], 'the new page');
+    expect(adapter.getTopicHistory(42)).toEqual([expect.objectContaining({ messageId: 55, text: '[photo] the new page', fromUser: false, forwarded: false, provenance: 'automation' })]);
+    capture([{ message_id: 56 }, { message_id: 57 }]);
+    await adapter.sendMediaToTopic(42, [file('photo'), file('file', 'r.pdf')], null);
+    expect(adapter.getTopicHistory(42).map((row) => [row.messageId, row.text])).toEqual([[55, '[photo] the new page'], [56, '[photo, file]']]);
+  });
+
+  it('the mirrored copy of a person\'s own photo and a failed send leave no row', async () => {
+    capture({ message_id: 58 });
+    await withNotificationEnvelope(verifiedInboundMirrorEnvelope('test-human-ingress'), () => adapter.sendMediaToTopic(42, [file('photo')], 'look'));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => 'Bad Request: wrong file' }));
+    await expect(adapter.sendMediaToTopic(42, [file('photo')], 'look')).rejects.toThrow(/Bad Request/);
+    expect(adapter.getTopicHistory(42)).toEqual([]);
   });
 
   it('refuses with no usable token rather than relaying files', async () => {

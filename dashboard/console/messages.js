@@ -3,7 +3,7 @@
 // comes from /health and needs none.
 
 import { buildMessagesPage, displayModel, heldHeadline } from './messages-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, note, cantTell, askPin, operatorSession, forgetOperatorSession, firstPaint } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, story, note, askLink, cantTell, askPin, operatorSession, forgetOperatorSession, firstPaint } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { topicNameMap, isRealTopicName } from './topic-names.js';
@@ -25,7 +25,7 @@ async function opFetch(path, opts = {}) {
 export async function renderMessages(main, ctx) {
   const { get } = ctx;
   const first = !main.querySelector('.msg-page');
-  if (first) firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'People · Messages to you' }), el('h1', { class: 'page-title skeleton', text: 'Loading' })));
+  if (first) firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'People' }), el('h1', { class: 'page-title skeleton', text: 'Loading' })));
   // A locked page is not re-polled against the PIN-gated routes every 30 s: only the
   // first render (and a render after an unlock) asks for the records.
   const locked = !first && !operatorSession() && main.querySelector('.need-card');
@@ -36,6 +36,7 @@ export async function renderMessages(main, ctx) {
   const page = buildMessagesPage(status, health, Date.now(), names);
   const refresh = () => renderMessages(main, ctx);
 
+  const heading = pageHead({ eyebrow: 'People', headline: 'Messages to you' });
   if (!page.ok) {
     const hf = page.heldForward;
     const unlock = status.needsUnlock ? el('div', { class: 'need-card' },
@@ -43,9 +44,8 @@ export async function renderMessages(main, ctx) {
       el('span', { class: 'need-sub', text: 'Who wrote each message is private to you. One unlock lasts about 15 minutes in this page.' }),
       el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Unlock', onclick: async () => { const a = await askPin({ title: 'Message records', explain: 'Unlock message records. Your PIN is not kept; the unlock lives in this page until it expires.', adapter: 'session' }); if (a) refresh(); } })) : null;
     setKids(main, el('div', { class: 'msg-page' },
-      // warning-path: pageHead
-      pageHead({ eyebrow: 'People · Messages to you', headline: hf && hf.count ? heldHeadline(hf.count, hf.sessionReplies, hf.automaticMessages, hf.otherMessages) : 'Messages to you', sub: hf && hf.count ? 'I’m handling delivery. Unlock to see the individual records.' : '', tone: hf && hf.count ? 'attn' : 'muted' }),
-      unlock || cantTell(page.reason), legacyLink()));
+      heading, unlock || cantTell(page.reason), legacyLink(),
+      hf && hf.count ? delivery(heldHeadline(hf.count, hf.sessionReplies, hf.automaticMessages, hf.otherMessages), 'attn') : null));
     return;
   }
 
@@ -55,7 +55,8 @@ export async function renderMessages(main, ctx) {
     el('span', { class: 'acct-line', text: dm.ok ? [dm.defaults.machine && 'machine', dm.defaults.harness && 'app', dm.defaults.model && 'model'].filter(Boolean).join(' · ') || 'nothing' : `Couldn't read the settings: ${dm.reason}.` }));
 
   setKids(main, el('div', { class: 'msg-page' },
-    pageHead({ eyebrow: 'People · Messages to you', headline: page.headline, sub: page.sub, tone: page.tone, facts: page.facts }),
+    heading, legacyLink(),
+    page.tone === 'ok' ? (page.sub ? note(page.sub) : null) : delivery(page.headline, page.tone, page.sub, page.facts),
     el('div', { class: 'page-sections' },
       page.rows.length ? section({ id: 'held', title: 'Where delivery is delayed', rows: page.rows, onRow: (r) => sheet({ title: r.main },
         story([{ label: 'What happened', text: r.sub }, { label: 'Affected replies', text: String(r.count) },
@@ -63,12 +64,20 @@ export async function renderMessages(main, ctx) {
           { label: 'Who handles it', text: 'I need to restore delivery. You do not need to resend these replies.' }])) }) : null,
       el('section', { class: 'list-section' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Settings' })), el('div', { class: 'list-rows' }, settingsRow)),
       page.notReady.length ? section({ id: 'recording', title: 'Recording details', rows: page.notReady, collapsed: true, empty: 'Every part of message recording is ready.' }) : null,
-    ),
-    el('p', { class: 'foot-note' }, el('a', { href: legacyHref('origins'), text: 'The full message log (who wrote each message) is in the legacy Message origins tab' }))));
+    )));
+}
+
+function delivery(summary, tone, sub, facts = []) {
+  return el('section', { class: 'hero', 'data-tone': tone },
+    el('h2', { class: 'eyebrow', text: 'Delivery' }),
+    el('p', { text: summary }), sub ? el('p', { text: sub }) : null,
+    facts.map((f) => el('p', { text: `${f.n} ${f.label}` })), askLink(summary));
 }
 
 function legacyLink() {
-  return el('p', { class: 'foot-note' }, el('a', { href: legacyHref('origins'), text: 'Open message origins in the legacy dashboard' }));
+  return el('div', { class: 'page-sections' }, el('a', { class: 'list-section', href: legacyHref('origins') },
+    el('div', { class: 'need-title', text: 'Open the message log' }),
+    el('span', { class: 'need-sub', text: 'See who wrote each message in the legacy dashboard.' })));
 }
 
 function openSettings(dm, refresh, names = {}) {

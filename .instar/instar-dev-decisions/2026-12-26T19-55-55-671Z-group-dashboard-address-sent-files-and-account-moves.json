@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-26T19:55:55.671Z",
+  "slug": "group-dashboard-address-sent-files-and-account-moves",
+  "headCommit": "bdffebc163a946184b3fa4c9292a65ff8c625b6e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/messages-model.js",
+      "dashboard/console/messages.js",
+      "src/core/SessionRefresh.ts",
+      "src/core/tmuxLiteralSend.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/server/dashboardEntry.ts"
+    ],
+    "addedLines": 62,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "355411f2174ce6bd5df3d3f8179a7401f01844349934cbdd815f6e70c866e92a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of three gaps; no authority or timer is added, and one public redirect leads from the bare address to the dashboard.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T19-55-19-034Z-group-dashboard-address-sent-files-and-account-moves-3354aaed.json",
+      "hash": "7908bbc138a998ac0344b295b14fd01c83a63478",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-dashboard-address-sent-files-and-account-moves.md",
+      "hash": "e3b496350f24749b3ab85db8688091132bdb4551",
+      "stagedHash": "e3b496350f24749b3ab85db8688091132bdb4551"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 81
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 762
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1180
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/messages-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "433f6ffa097bc38d82ec01d9b8a5d39a1dd08e86",
+        "stagedBlob": "6e759e9f3d067f295d2e87ff5ad91d18f50df8c4"
+      },
+      {
+        "path": "dashboard/console/messages.js",
+        "added": 18,
+        "deleted": 9,
+        "baseBlob": "6a1f27916f7293f4e8eac16f4ffd7935aec0d3ad",
+        "stagedBlob": "489ca408a371aa998d8b537034ee276b69f88077"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "05da03b7e4c8f1c1e211e88b786c70c61249f584",
+        "stagedBlob": "d5677ec68123374aab49bb72f8c76111fea8d486"
+      },
+      {
+        "path": "src/core/tmuxLiteralSend.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "68fddc45881167df004db4538d54e20bea8ef12d",
+        "stagedBlob": "70ee89cef054973b95d1c6f9ac71e9354814c4b9"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "5592ddcfb8fc5575af2718d629df72d748dcbca3",
+        "stagedBlob": "0d2e059b06d63bf58160bfa774bf041ca95a5845"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "096ca352751319232518bf40cb78f9fb0241fc0a",
+        "stagedBlob": "6336e918604cc034405f654b66f589d4c8900de4"
+      },
+      {
+        "path": "src/server/dashboardEntry.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "3771a8e6e1b8fa30cdcca31c54dd52012f0f538d",
+        "stagedBlob": "b1464a3c9aedf8cf6c64c81eb3b27bca36d0235b"
+      }
+    ]
+  }
+}

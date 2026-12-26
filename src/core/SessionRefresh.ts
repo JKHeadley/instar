@@ -50,6 +50,7 @@ import type { Session } from './types.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from './TopicResumeMap.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { typedRecently } from './tmuxLiteralSend.js';
 import {
   buildMitigationPayload,
   type MitigationInbound,
@@ -1196,9 +1197,16 @@ export class SessionRefresh {
     // indicators would deadlock recovery.
     if (callerClass === 'recovery') return {};
 
+    // An account move ends the pane. A message typed a moment ago can still stand unsent in its input
+    // box while the session reads idle, and would be lost with it: the move waits until it has gone in.
+    const probeSession = async (): Promise<WorkProbeResult> => {
+      const p = await ctx.probe(opts.sessionName);
+      return !p.busy && (opts.configHome || opts.accountId) && typedRecently(opts.sessionName)
+        ? { ...p, busy: true, reason: 'busy-indeterminate' } : p;
+    };
     let probe: WorkProbeResult;
     try {
-      probe = await ctx.probe(opts.sessionName);
+      probe = await probeSession();
     } catch {
       // @silent-fallback-ok: probe machinery itself failed — I7: uncertainty
       // resolves BUSY, the safe direction (the refresh is refused/deferred,
@@ -1286,7 +1294,7 @@ export class SessionRefresh {
       while (this.clock() < deadline) {
         await wait(Math.min(recheck, Math.max(1, deadline - this.clock())));
         try {
-          const p = await ctx.probe(opts.sessionName);
+          const p = await probeSession();
           probe = p;
           if (!p.busy) return p.ownBackgroundEnded ? { respawnNote: OWN_BACKGROUND_ENDED_NOTE } : {}; // work landed — a clean swap, no mitigations
         } catch {

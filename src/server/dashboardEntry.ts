@@ -46,6 +46,12 @@ export function dashboardEntryTarget(originalUrl: string): string {
  * legacy page. Register before the static `/dashboard` mount.
  */
 export function mountDashboardEntryRoutes(app: Application, opts: { dashboardDir: string }): void {
+  app.get('/', (req, res, next) => {
+    // Express also dispatches HEAD to GET handlers. Only the bare GET opens the dashboard.
+    if (req.method !== 'GET' || req.path !== '/') return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, '/dashboard');
+  });
   app.get('/dashboard', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.redirect(302, dashboardEntryTarget(req.originalUrl));

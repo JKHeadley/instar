@@ -20,7 +20,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
-import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
+import { chunkLiteralForTmux, buildLiteralSendArgs, noteTyped } from '../core/tmuxLiteralSend.js';
 import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import type { TmuxOperations } from './MessageDelivery.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
@@ -113,6 +113,7 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
         }));
         try {
           const target = `=${tmuxSession}:`;
+          noteTyped(tmuxSession);
           // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
           // is one argv element and blows ARG_MAX on large text).
           for (const chunk of chunkLiteralForTmux(typed)) {

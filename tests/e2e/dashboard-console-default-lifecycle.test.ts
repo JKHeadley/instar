@@ -42,6 +42,21 @@ describe('Dashboard front door + pairing code page E2E (feature is alive)', () =
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/dashboard-console-default-lifecycle.test.ts' });
   });
 
+  it('opens the dashboard at the agent address without opening protected routes', async () => {
+    const app = server.getApp();
+    for (const root of ['/', '/?tab=files&next=https://example.invalid']) {
+      const first = await request(app).get(root);
+      expect(first.status).toBe(302);
+      expect(first.headers.location).toBe('/dashboard');
+      const next = await request(app).get(first.headers.location);
+      expect(next.headers.location).toBe('/dashboard/console/');
+    }
+    expect((await request(app).get('/').set('Authorization', 'Bearer ' + AUTH)).headers.location).toBe('/dashboard');
+    for (const other of [request(app).head('/'), request(app).post('/'), request(app).get('/nearby'), request(app).get('/sessions')]) {
+      expect((await other).status).toBe(401);
+    }
+  });
+
   it('/dashboard opens the console; a ?tab= link opens the legacy page', async () => {
     const app = server.getApp();
     const bare = await request(app).get('/dashboard');

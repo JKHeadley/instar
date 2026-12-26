@@ -56,6 +56,14 @@ beforeAll(async () => {
 afterAll(async () => { await close(); });
 
 describe('/dashboard opens the console; legacy stays reachable', () => {
+  it('drops the entire query before the dashboard chooses a page', async () => {
+    const root = await get(base, '/?tab=files&path=example');
+    expect(root.status).toBe(302);
+    expect(root.headers.location).toBe('/dashboard');
+    expect(root.headers['cache-control']).toBe('no-store');
+    expect((await get(base, '//example.invalid')).status).toBe(401);
+  });
+
   it.each(['/dashboard', '/dashboard/', '/DASHBOARD', '/Dashboard/'])('%s → 302 to the console, not cached', async (p) => {
     const r = await get(base, p);
     expect(r.status).toBe(302);
