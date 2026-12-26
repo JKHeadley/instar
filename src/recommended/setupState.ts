@@ -81,10 +81,3 @@ export function holdSetupForSession(stateDir: string, sessionName: string, topic
     if (state.sessionName === sessionName || (topicId != null && state.topicId === topicId)) updateSetupState(stateDir, service, { held: true });
   }
 }
-
-/** "Kill all sessions" also covers a setup whose session is already dead and waiting to restart. */
-export function holdAllSetups(stateDir: string): void {
-  for (const [service, state] of Object.entries(readSetupStates(stateDir))) {
-    if (state.verified?.result !== 'pass') updateSetupState(stateDir, service, { held: true });
-  }
-}

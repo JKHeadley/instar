@@ -140,7 +140,7 @@ async function setup(opts: { mediaEnabled?: boolean; owner?: string | null; enfo
   let slackKills = 0;
   const bridge = buildMobileSlackBridge({
     adapter, registry, dispatch: () => async (m) => { slackDispatched.push(m); return 'delivered'; },
-    killAllSessions: () => { slackKills++; return true; }, sendEscape: () => undefined, holdsLease: () => true,
+    stopConversation: () => { slackKills++; return true; }, sendEscape: () => undefined, holdsLease: () => true,
   });
 
   const keep = (req: unknown, _res: unknown, buf: Buffer) => { (req as { rawBody: Buffer }).rawBody = buf; };

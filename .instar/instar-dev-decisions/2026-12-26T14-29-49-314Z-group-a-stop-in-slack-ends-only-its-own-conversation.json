@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T14:29:49.314Z",
+  "slug": "group-a-stop-in-slack-ends-only-its-own-conversation",
+  "headCommit": "1618d9c1ec8861970c379c3f9de2be138cf9fef6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 120,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SlackRefusedHold.ts",
+      "src/core/slackConversationStop.ts",
+      "src/recommended/setupState.ts",
+      "src/server/AgentServer.ts",
+      "src/server/mobileSlackRoutes.ts"
+    ],
+    "addedLines": 83,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51a6ba8c25f802b268fa4d36b00ca54c6ce840f1a1dad1ea5df0dc73b0e8558f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides which sessions a stop ends, in the start file of the server; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T14-29-28-381Z-group-a-stop-in-slack-ends-only-its-own-conversation-0bc3893b.json",
+      "hash": "73775b56d868b72800a46858f37043b17a248aed",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-stop-in-slack-ends-only-its-own-conversation.md",
+      "hash": "78e7e23c6ed2e14d437c6a3b7fc5c33cd52efd26",
+      "stagedHash": "78e7e23c6ed2e14d437c6a3b7fc5c33cd52efd26"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 100
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 627
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 108
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 260
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 173
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 250
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 76
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 986
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 9,
+        "baseBlob": "465bf052d498bf5548053f74f0e52a7d0ca0672c",
+        "stagedBlob": "7c5d9e04cc4bf9dc7c8c31404ede59cf15a88c84"
+      },
+      {
+        "path": "src/core/SlackRefusedHold.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "949dbde15bfc1d9ccf80b849f0e36cbb54a0e0a7",
+        "stagedBlob": "5fffe6a6b16fc45276bbc28c77435e65f57434e3"
+      },
+      {
+        "path": "src/core/slackConversationStop.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3a3c8f1159504b2ae8dcb9f8bbb3cddaecbf5004"
+      },
+      {
+        "path": "src/recommended/setupState.ts",
+        "added": 0,
+        "deleted": 7,
+        "baseBlob": "0e35565cc93b9e7b9aa3b62a9d8aa1b4e9b9a655",
+        "stagedBlob": "a2f99ed3f8cf88193f6183d4c271a6960c969fad"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 11,
+        "deleted": 9,
+        "baseBlob": "bc76fb0f08b41a42c30dce296c5f13d70b913661",
+        "stagedBlob": "4b55b1810c870029ebf1bf6d8af330ced5f44858"
+      },
+      {
+        "path": "src/server/mobileSlackRoutes.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "32ac7ca6431538148ed6b132f998635f65fe428e",
+        "stagedBlob": "f1cfe1c79e752525b777096a8f9078c5dfaa076a"
+      }
+    ]
+  }
+}

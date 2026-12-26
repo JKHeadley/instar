@@ -73,7 +73,7 @@ async function setup(opts: { mediaEnabled?: boolean } = {}) {
     logMessage: (e) => fs.appendFileSync(logPath, `${JSON.stringify({ ...e, timestamp: new Date().toISOString() })}\n`),
     sendToChannel: async () => '1793615401.000001', getSessionForChannel: () => null, isAuthorized: (u) => u === OWNER,
   };
-  const bridge = buildMobileSlackBridge({ adapter, registry, dispatch: () => null, killAllSessions: () => false, sendEscape: () => undefined, holdsLease: () => true });
+  const bridge = buildMobileSlackBridge({ adapter, registry, dispatch: () => null, stopConversation: () => false, sendEscape: () => undefined, holdsLease: () => true });
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));

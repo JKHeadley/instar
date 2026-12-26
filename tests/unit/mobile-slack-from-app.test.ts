@@ -188,10 +188,10 @@ describe('the production bridge', () => {
       { messageId: '1730000030.000000', channelId: 'C0OTHER', text: 'elsewhere', fromUser: true, timestamp: '2026-11-02T10:02:00.000Z' },
     ];
     fs.writeFileSync(s.logPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\nnot json\n');
-    let killed = false;
+    const stoppedKeys: string[] = [];
     const escaped: string[] = [];
     const bridge = buildMobileSlackBridge({
-      adapter: s.adapter, registry: stubRegistry(), dispatch: () => null, killAllSessions: () => { killed = true; return true; },
+      adapter: s.adapter, registry: stubRegistry(), dispatch: () => null, stopConversation: (key) => { stoppedKeys.push(key); return key === 'C0123ABC'; },
       sendEscape: (sess) => escaped.push(sess), holdsLease: () => true,
     });
     expect(bridge.conversations().map((c) => c.id)).toEqual([-11, -12]);
@@ -205,8 +205,9 @@ describe('the production bridge', () => {
     const list = slackListRows(bridge);
     expect(list.find((r) => r.id === -11)).toMatchObject({ title: '#general', lastActivity: '2026-11-02T10:00:00.000Z', lastPreview: 'channel hello' });
     expect(list.find((r) => r.id === -12)).toMatchObject({ title: '#C0123ABC (thread)', lastPreview: 'in the thread' });
-    expect(bridge.emergencyStop()).toEqual({ stopped: true });
-    expect(killed).toBe(true);
+    expect(bridge.emergencyStop(chan)).toEqual({ stopped: true });
+    expect(bridge.emergencyStop(thread)).toEqual({ stopped: false });
+    expect(stoppedKeys).toEqual(['C0123ABC', 'C0123ABC:1730000000.000100']);
     expect(bridge.pause(chan)).toBe(true);
     expect(bridge.pause(thread)).toBe(false);
     expect(escaped).toEqual(['sess-slack']);
@@ -217,7 +218,7 @@ describe('the production bridge', () => {
     const s = stubAdapter(dir);
     const seen: Array<Record<string, unknown>> = [];
     const bridge = buildMobileSlackBridge({
-      adapter: s.adapter, registry: stubRegistry(), killAllSessions: () => false, sendEscape: () => undefined, holdsLease: () => true,
+      adapter: s.adapter, registry: stubRegistry(), stopConversation: () => false, sendEscape: () => undefined, holdsLease: () => true,
       dispatch: () => async (m) => { seen.push(m as unknown as Record<string, unknown>); return 'delivered'; },
     });
     const thread = bridge.resolve(-12)!;
@@ -228,7 +229,7 @@ describe('the production bridge', () => {
     expect(s.posted).toEqual([{ channelId: 'C0123ABC', text: 'mirror', threadTs: '1730000000.000100' }]);
     bridge.logAppMessage(thread, { messageId: 'app-mid1', text: 'hi', senderName: 'Justin', ownerUserId: 'U0ABC123', eventId: 'ev1', deviceId: 'd1' });
     expect(bridge.history(thread, 10)[0]).toMatchObject({ eventId: 'ev1', text: 'hi' });
-    const none = buildMobileSlackBridge({ adapter: s.adapter, registry: stubRegistry(), dispatch: () => null, killAllSessions: () => false, sendEscape: () => undefined, holdsLease: () => true });
+    const none = buildMobileSlackBridge({ adapter: s.adapter, registry: stubRegistry(), dispatch: () => null, stopConversation: () => false, sendEscape: () => undefined, holdsLease: () => true });
     expect(await none.dispatch({ conv: thread, text: 'x', ownerName: 'J', ownerUserId: 'U0ABC123', messageId: 'm', originVerdict: 'none' })).toBe('refused');
   });
 });

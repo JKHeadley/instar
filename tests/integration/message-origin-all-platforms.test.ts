@@ -145,7 +145,7 @@ describe('Slack history carries origin on agent rows', () => {
         sendToChannel: async () => '1.0', getSessionForChannel: () => null, isAuthorized: (u) => u === OWNER,
         originLedger: ledger,
       };
-      const bridge = buildMobileSlackBridge({ adapter, registry: x.registry, dispatch: () => null, killAllSessions: () => false, sendEscape: () => undefined, holdsLease: () => true });
+      const bridge = buildMobileSlackBridge({ adapter, registry: x.registry, dispatch: () => null, stopConversation: () => false, sendEscape: () => undefined, holdsLease: () => true });
       app.use(createMobileSlackRouter({ config: x.config as never, pairing: x.pairing, service: x.svc, slack: () => bridge, machineId: () => 'm1', originDisplay: () => ALL_ON }));
     });
     const tsRecorded = (Date.now() / 1000).toFixed(6);

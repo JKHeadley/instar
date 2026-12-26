@@ -56,7 +56,7 @@ describe('all-member durable source inventory preserves exact machine-local open
    for(const entry of Object.values(raw.conversations) as Array<{id:number}>)entry.id=-7;
    fs.writeFileSync(snapshot,JSON.stringify(raw));registry=new ConversationRegistry({stateDir:home,machineId:()=>id,getConfigWorkspacePin:()=> 'TOWNER'});
    const state=new StateManager(home);const adapter=new SlackAdapter({botToken:'xoxb-fixture',appToken:'xapp-fixture',authorizedUserIds:['UOWNER'],workspaceMode:'dedicated'} as never,home);
-   const bridge=buildMobileSlackBridge({adapter,registry,dispatch:()=>null,killAllSessions:()=>false,sendEscape:()=>{},holdsLease:()=>true});
+   const bridge=buildMobileSlackBridge({adapter,registry,dispatch:()=>null,stopConversation:()=>false,sendEscape:()=>{},holdsLease:()=>true});
    const requests=new MobileChatRequestStore(home);const svc=new AppConversationService({stateDir:home,machineId:()=>id,registry,requests,holdsLease:()=>true,ownerName:()=> 'Owner',dispatch:()=>null});
    if(index===0)svc.applyCreate('device-owner',`${Date.now()}-${crypto.randomUUID()}`,APP,'private app title');
    const flat:MobileConversationRouteDeps={config:{stateDir:home} as never,pairing:null as never,service:svc,machineId:()=>id,slackConversations:()=>slackListRows(bridge),

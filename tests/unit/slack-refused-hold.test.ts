@@ -259,7 +259,7 @@ describe('SlackRefusedHold', () => {
   it('an emergency stop empties the hold, on disk too, and nothing starts later', async () => {
     const h = make();
     await h.hold('D1', msg('a'), 'relay');
-    h.dropAll('emergency stop');
+    h.dropConversation('D1', 'emergency stop');
     now += 24 * 60 * 60_000;
     await h.tick();
     expect(sent).toEqual([]);
@@ -270,7 +270,7 @@ describe('SlackRefusedHold', () => {
 
   it('a stop arriving during a retry ends it: the next held message never goes', async () => {
     let h: SlackRefusedHold;
-    outcome = () => { h.dropAll('emergency stop'); return 'delivered'; };
+    outcome = () => { h.dropConversation('D1', 'emergency stop'); return 'delivered'; };
     h = make();
     await h.hold('D1', msg('a'), 'relay');
     await h.hold('D1', msg('b'), 'relay');
@@ -353,12 +353,12 @@ describe('server wiring', () => {
     expect(server).toMatch(/id: `\$\{m\.id\}~retry-/);
   });
 
-  it('retries start only after routing and admission exist, and an both all-session emergency stops reach the hold', () => {
+  it('retries start only after routing and admission exist, and the stop of a Slack conversation reaches the hold', () => {
     expect(server.indexOf('_slackRefusedHold?.start();')).toBeGreaterThan(server.indexOf('_spawnAdmission = new spawnAdmMod.SpawnAdmission('));
     expect(server.indexOf('_slackRefusedHold?.start();')).toBeGreaterThan(server.indexOf('_operatorNotice = noticeToOperator;'));
-    expect(server.match(/_slackRefusedHold\?\.dropAll\('emergency stop'\)/g)).toHaveLength(1);
-    const agentServer = fs.readFileSync(path.join(__dirname, '../../src/server/AgentServer.ts'), 'utf8');
-    expect(agentServer).toContain("activeSlackRefusedHold()?.dropAll('emergency stop')");
+    const slackStop = fs.readFileSync(path.join(__dirname, '../../src/core/slackConversationStop.ts'), 'utf8');
+    expect(slackStop).toContain("activeSlackRefusedHold()?.dropConversation(routingKey, 'emergency stop')");
+    expect(server).toContain('dropWaitingMessages: (key) => _inboundQueue?.onOperatorStop(key),');
     expect(server).toContain('setActiveSlackRefusedHold(slackRefusedHold);');
   });
 
