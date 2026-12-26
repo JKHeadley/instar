@@ -512,6 +512,52 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(red.runCalls).toHaveLength(0);
   });
 
+  describe('one rule for both landing routes on an unhealthy main (2026-12-26, #5344)', () => {
+    const expectedBaseSha = 'a'.repeat(40);
+    const head = 'd'.repeat(40);
+    const target = pr({ number: 3720, headRefOid: head, baseRefName: 'main', baseRefOid: 'c'.repeat(40), authorLogin: 'echo-bot', isCrossRepository: false });
+    const routes = ['hand-off', 'tick'] as const;
+    const run = async (route: (typeof routes)[number], over: Partial<LocalVerifyHook>, change: (h: H) => void = () => {}) => {
+      const h = harness([target]);
+      h.deps.refetchHandoffPr = async () => target;
+      h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+        baseRefName: 'main', baseRefOid: 'c'.repeat(40), state: 'OPEN' });
+      change(h);
+      const w = new GreenPrAutoMerger(h.deps, cfg);
+      w.attachLocalVerify({ ...hook({ records: new Set([`3720:${head}:main`]), health: 'main-red' }).lv, ...over });
+      const answer = await w.tick(route === 'tick' ? {} : { handoff: { pr: 3720, head, expectedBaseSha, proof: 'current-base' } });
+      return { answer, runs: h.runCalls.length, events: h.audits.map((a) => a.event) };
+    };
+    // The hand-off answers with the reason; the regular round answers only acted or skipped and logs the reason.
+    const landed = (route: (typeof routes)[number]) => ({ answer: { acted: true, reason: route === 'tick' ? 'acted' : 'merged' }, runs: 1 });
+    const nothing = (route: (typeof routes)[number], reason: string, event: string) => ({ answer: { acted: false, reason: route === 'tick' ? 'skipped' : reason }, runs: 0,
+      events: expect.arrayContaining([route === 'hand-off' && reason === 'main-not-healthy' ? 'stacked-handoff-refused' : event]) });
+
+    it.each(routes)('%s: a repair tested on the live red main lands; a change tested on an older main starts nothing', async (route) => {
+      const asked: unknown[][] = [];
+      expect(await run(route, { admittedOnUnhealthyMain: (...a) => { asked.push(a); return true; } })).toMatchObject(landed(route));
+      expect(asked[0]).toEqual([3720, head, 'main']);
+      expect(await run(route, { admittedOnUnhealthyMain: () => false })).toMatchObject(nothing(route, 'main-not-healthy', 'skipped:main-not-healthy'));
+    });
+
+    it.each(routes)('%s: a hold in the queue stops it, on a red and on a healthy main', async (route) => {
+      for (const health of ['main-red', 'healthy'] as const) {
+        const held = await run(route, { mainHealth: () => health, admittedOnUnhealthyMain: () => true, isHeldByOperator: (n) => n === 3720 });
+        expect(held).toMatchObject(nothing(route, 'skipped:operator-held', 'skipped:operator-held'));
+      }
+    });
+
+    it.each(routes)('%s: a lease lost, or taken again at another epoch, during the last pull request read starts nothing', async (route) => {
+      for (const lose of [(h: H) => { h.deps.holdsLease = () => false; }, (h: H) => { h.deps.leaseEpoch = () => 2; }]) {
+        const lost = await run(route, { mainHealth: () => 'healthy' }, (h) => {
+          const read = h.deps.refetchPr;
+          h.deps.refetchPr = async (n) => { const row = await read(n); lose(h); return row; };
+        });
+        expect(lost).toMatchObject(nothing(route, 'not-lease-holder', 'skipped:lease-lost-before-merge'));
+      }
+    });
+  });
+
   it('refuses when live main moves after the admission read but before the act-time read', async () => {
     const expectedBaseSha = 'a'.repeat(40);
     const target = pr({ number: 3716, headRefOid: 'sha3716', baseRefName: 'main', baseRefOid: 'c'.repeat(40),

@@ -67,6 +67,21 @@ export interface MainHealthView {
   state: MainHealthState;
   /** The current `main` head; null when unknown. */
   mainHeadSha: string | null;
+  /** Records the hand-off proved for exactly this main across certified releases only. */
+  releaseAdmitted?: readonly ReleaseAdmission[];
+}
+
+export interface ReleaseAdmission { pr: number; headSha: string; baseSha: string }
+
+/**
+ * The one rule for landing while `main` is suspect or red (Chief, 2026-12-26, #5344): only a change
+ * tested in full on exactly the live main, or on a main followed by certified releases only. The line,
+ * the pull request's status and the watcher ask here; safe-merge, a separate script, mirrors it.
+ */
+export function admittedOnUnhealthyMain(main: Pick<MainHealthView, 'mainHeadSha' | 'releaseAdmitted'>, record: ReleaseAdmission | null): boolean {
+  if (!record || main.mainHeadSha === null) return false;
+  return record.baseSha === main.mainHeadSha || (main.releaseAdmitted ?? [])
+    .some((a) => a.pr === record.pr && a.headSha === record.headSha && a.baseSha === record.baseSha);
 }
 
 export interface ProjectionPr {
@@ -135,10 +150,8 @@ export function projectLocal(input: ProjectionInput): Projection {
   if (flagged && record.independentReview?.concurred !== true) {
     return p('pending', 'awaiting-independent-review', `awaiting-independent-review · ${statusDescription(record)}`);
   }
-  if (mainHealth.state !== 'healthy') {
-    // The repair exception: a record verified against the current `main` head.
-    const repair = mainHealth.mainHeadSha !== null && record.baseSha === mainHealth.mainHeadSha;
-    if (!repair) return p('pending', mainHealth.state, `${mainHealth.state} · repair-only`);
+  if (mainHealth.state !== 'healthy' && !admittedOnUnhealthyMain(mainHealth, record)) {
+    return p('pending', mainHealth.state, `${mainHealth.state} · repair-only`);
   }
   if (input.changeClass?.state === 'policy') {
     return p('failure', 'change-class-policy', `change-class · ${input.changeClass.reason ?? 'refused'}`);

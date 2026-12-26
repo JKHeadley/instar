@@ -106,6 +106,11 @@ describe('projectLocal — what success requires, in full', () => {
     it(`${state}: only a record verified against the CURRENT main head is admitted (the repair)`, () => {
       expect(projectLocal(input({ mainHealth: { state, mainHeadSha: sha('c') } }))).toMatchObject({ state: 'pending', reason: state });
       expect(projectLocal(input({ mainHealth: { state, mainHeadSha: sha('b') } })).state).toBe('success');
+      // Certified releases only since its base: admitted for exactly this record.
+      const own = { pr: 7, headSha: sha('a'), baseSha: sha('b') };
+      const at = (over: object) => projectLocal(input({ mainHealth: { state, mainHeadSha: sha('c'), releaseAdmitted: [{ ...own, ...over }] } })).state;
+      expect(at({})).toBe('success');
+      for (const other of [{ pr: 8 }, { headSha: sha('d') }, { baseSha: sha('d') }]) expect(at(other)).toBe('pending');
       expect(projectLocal(input({ mainHealth: { state, mainHeadSha: null } })).state).toBe('pending');
     });
   }

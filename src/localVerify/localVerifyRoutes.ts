@@ -278,6 +278,7 @@ export function statusForQueueControlRefusal(code: string): number {
     case 'overflow-full':
     case 'queue-full': return 429;
     case 'untrusted-head': return 403;
+    case 'marker-not-removed':
     case 'pr-unreadable':
     case 'pr-invalid-shas': return 502;
     case 'stopping':
@@ -399,27 +400,27 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!svc) return;
     const body = parseQueueControlBody(req.body, 'release');
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
-    // Read before the release clears the hold record: the exact marker this hold added, if any.
-    const marker = svc.operatorMergeMarker(body.pr);
-    const r = await svc.operatorRelease({ pr: body.pr, by: body.by });
-    if (!r.ok) { res.status(statusForQueueControlRefusal(r.code)).json(r); return; }
     // The release removes exactly the [HOLD] marker this hold added; a marker a person set stays.
+    const marker = svc.operatorMergeMarker(body.pr);
     let mergeHold: 'none-added' | 'removed' | 'already-gone' | 'failed' | 'unavailable' = 'none-added';
     let mergeHoldDetail: string | undefined;
-    if (marker) {
-      if (!deps.removeMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; }
-      else {
-        try {
-          const m = await deps.removeMergeHold(body.pr, marker);
-          mergeHold = m.result === 'removed' ? 'removed' : m.result === 'absent' ? 'already-gone' : m.result;
-          if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the marker could not be removed';
-        } catch (e) {
-          mergeHold = 'failed';
-          mergeHoldDetail = (e instanceof Error ? e.message : String(e)).slice(0, 200);
-        }
+    // Only a failed removal keeps the hold: without a merge watcher there is nothing a repeat could do.
+    const removeMarker = async (): Promise<boolean> => {
+      if (!deps.removeMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; return true; }
+      try {
+        const m = await deps.removeMergeHold(body.pr, marker!);
+        mergeHold = m.result === 'removed' ? 'removed' : m.result === 'absent' ? 'already-gone' : m.result;
+        if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the marker could not be removed';
+      } catch (e) { // @silent-fallback-ok: reported as failed in the answer; the hold stays, so the release can be repeated
+        mergeHold = 'failed';
+        mergeHoldDetail = (e instanceof Error ? e.message : String(e)).slice(0, 200);
       }
-    }
-    res.status(200).json({ ...r, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) });
+      return mergeHold !== 'failed';
+    };
+    const r = await svc.operatorRelease({ pr: body.pr, by: body.by, ...(marker ? { removeMarker } : {}) });
+    const merge = { mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) };
+    if (!r.ok) { res.status(statusForQueueControlRefusal(r.code)).json(r.code === 'marker-not-removed' ? { ...r, held: true, ...merge } : r); return; }
+    res.status(200).json({ ...r, ...merge });
   });
 
   router.post('/local-verify/queue/front', async (req: Request, res: Response) => {

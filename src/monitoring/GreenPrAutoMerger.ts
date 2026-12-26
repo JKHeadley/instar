@@ -154,6 +154,10 @@ export interface LocalVerifyHook {
   hasRecord(pr: number, headSha: string, baseRefName: string): boolean;
   observeGithubHead?(pr: number, head: string): void;
   requestVerify(pr: number): Promise<unknown>;
+  /** The one rule for a suspect or red `main` (statusProjection.admittedOnUnhealthyMain). */
+  admittedOnUnhealthyMain(pr: number, headSha: string, baseRefName: string): boolean;
+  /** A hold in the verify queue. It stops both landing routes, like the title marker. */
+  isHeldByOperator(pr: number): boolean;
   /**
    * `monitoring.localVerify.postStatuses`, read live. When it reads false the
    * local-verify side is in dry-run, so the actions→local disarm is only logged
@@ -566,7 +570,9 @@ export function freshState(): GreenPrState {
 const PASS_ON = new Set(['episode-not-eligible', 'gave-up-rearm-exhausted', 'deferred:checks-pending', 'refused:main-red',
   // fix-classification §2: a change-class refusal is this PR's own, so the next-oldest PR gets its turn.
   // deferred:rate-limited is deliberately absent: it is about the account, so it ends the tick.
-  'refused:change-class-policy', 'refused:change-class-transient']);
+  'refused:change-class-policy', 'refused:change-class-transient',
+  // This PR's own answer (2026-12-26, #5344): a held one, or one not tested on the live unhealthy main.
+  'skipped:operator-held', 'main-not-healthy']);
 
 /** fix-classification §2: a change-class refusal's re-read key (head and labels). */
 function changeClassKey(target: PrSummary): string {
@@ -1106,7 +1112,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff', pr: target.number, head: target.headRefOid });
       let r: ActResult = { acted: false, outcome: null };
       try {
-        r = await this.act(target, state, floor, h.expectedBaseSha, h.proof, 'hand-off');
+        r = await this.act(target, state, floor, leaseCurrent, h.expectedBaseSha, h.proof, 'hand-off');
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
@@ -1140,7 +1146,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     let r: ActResult = { acted: false, outcome: null };
     for (const target of ordered) {
       try {
-        r = await this.act(target, state, floor);
+        r = await this.act(target, state, floor, leaseCurrent);
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
@@ -1397,11 +1403,15 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
   }
 
+  private admittedOnUnhealthyMain(target: PrSummary): boolean {
+    return !!target.baseRefName && this.localVerify?.admittedOnUnhealthyMain?.(target.number, target.headRefOid, target.baseRefName) === true;
+  }
+
   /**
    * One merge attempt for `target`. `acted` = a real, intended terminal action (merged or
    * armed), `outcome` = the classified result or the skip reason (the hand-off's answer).
    */
-  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string,
+  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions', leaseCurrent: () => boolean, expectedBaseSha?: string,
     proof?: HandoffTarget['proof'], via: 'tick' | 'hand-off' = 'tick'): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
     // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
@@ -1476,7 +1486,9 @@ export class GreenPrAutoMerger extends EventEmitter {
       let actualMainSha: string | null = null;
       try { actualMainSha = await this.deps.readMainHead?.() ?? null; } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ }
       const baseMatches = live.baseRefName === 'main' && actualMainSha === expectedBaseSha;
-      const mainHealthy = this.localVerify?.mainHealth() === 'healthy';
+      // A hand-off that names no current-main proof (a stacked tree) needs a healthy main.
+      const mainHealthy = this.localVerify?.mainHealth() === 'healthy'
+        || (proof === 'current-base' && this.admittedOnUnhealthyMain(target));
       if (proof === 'current-base' && !baseMatches) {
         // Still before any merge attempt: an unreadable main stays distinct from a moved one.
         const reason = live.baseRefName !== 'main' ? 'current-base-pr-not-main'
@@ -1498,6 +1510,22 @@ export class GreenPrAutoMerger extends EventEmitter {
     if (this.inFlight || this.inFlightDone) {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:busy-in-act', pr: target.number });
       return skip('skipped:busy-in-act');
+    }
+    // The same answers for both routes, read after the last await: a hold in the queue, an unhealthy
+    // main this change was not tested on, and a lease lost since the round began stop the merge.
+    if (floor === 'local' && this.localVerify) {
+      if (this.localVerify.isHeldByOperator?.(target.number)) {
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:operator-held', pr: target.number, via });
+        return skip('skipped:operator-held');
+      }
+      if (this.localVerify.mainHealth() !== 'healthy' && !this.admittedOnUnhealthyMain(target)) {
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:main-not-healthy', pr: target.number, via });
+        return skip('main-not-healthy');
+      }
+    }
+    if (!leaseCurrent()) {
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:lease-lost-before-merge', pr: target.number, via });
+      return skip('not-lease-holder');
     }
     // Spawn (the MergeRunner owns the durable in-flight record). The release is a local,
     // handed back on the result: the owning tick settles it after its saveState, never here.

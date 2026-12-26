@@ -348,7 +348,7 @@ export class StatusReconciler {
     const mh = this.service?.mainHealth() ?? null;
     return {
       floor: { configured: gate.configFloor, effective, reason, hold: this.heldReason, settingsState: gate.state, checkRequired: gate.checkRequired, settings: gate.settings, lastReadAt: gate.lastReadAt },
-      mainHealth: mh ? { state: mh.state, mainHead: mh.currentMainHead, redHead: mh.redHead, reason: mh.reason, lastGreenHead: mh.lastGreenHead, pendingMainHead: mh.pendingMainHead, mainInFlight: mh.mainInFlight } : null,
+      mainHealth: mh ? { state: mh.state, mainHead: mh.currentMainHead, redHead: mh.redHead, reason: mh.reason, lastGreenHead: mh.lastGreenHead, releaseAdmitted: mh.releaseAdmitted, pendingMainHead: mh.pendingMainHead, mainInFlight: mh.mainInFlight } : null,
       // The spec's pool-wide floor comparison on lease takeover reads the previous
       // holder's audit log, which is machine-local; it is not built (accepted).
       takeoverFloorCheck: 'not-built',
@@ -544,7 +544,7 @@ export class StatusReconciler {
           const { eligible, floor, hold } = this.floorOf(pr, enabled);
           if (floor !== 'local' || !eligible || hold) continue;
           const record = this.service?.getRecord(pr.number, head, pr.baseRefName) ?? null;
-          const base = projectLocal({ pr: { number: pr.number, headSha: head, baseRefName: pr.baseRefName, eligible, floor, hold }, repo: this.cfg.repo, record, verifying: false, mainHealth: { state: mh?.state ?? 'main-suspect', mainHeadSha: mh?.currentMainHead ?? null } });
+          const base = projectLocal({ pr: { number: pr.number, headSha: head, baseRefName: pr.baseRefName, eligible, floor, hold }, repo: this.cfg.repo, record, verifying: false, mainHealth: { state: mh?.state ?? 'main-suspect', mainHeadSha: mh?.currentMainHead ?? null, releaseAdmitted: mh?.releaseAdmitted } });
           if (base.state === 'success') candidates.push({ pr: pr.number, key: this.changeClassKey(pr, head) });
         }
       }
@@ -714,7 +714,7 @@ export class StatusReconciler {
         repo: this.cfg.repo,
         record: this.service?.getRecord(pr.number, head, pr.baseRefName) ?? null,
         verifying: this.service?.isVerifying(pr.number, head) ?? false,
-        mainHealth: { state: mh?.state ?? 'main-suspect', mainHeadSha: mh?.currentMainHead ?? null },
+        mainHealth: { state: mh?.state ?? 'main-suspect', mainHeadSha: mh?.currentMainHead ?? null, releaseAdmitted: mh?.releaseAdmitted },
         mirror: {
           floor: this.cfg.actionsFloor, protectionContexts, rulesetContexts,
           checkRuns: this.mirrorRuns.get(head)?.runs ?? null, evaluate: this.cfg.evaluate,

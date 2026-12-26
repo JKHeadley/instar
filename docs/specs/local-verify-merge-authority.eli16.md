@@ -59,3 +59,9 @@ The M5 exposed a separate test fixture assumption: tmux 3.7c sometimes leaves a 
 A first failure can leave a second test machine idle while the coordinator repeats the check. The coordinator may now offer that machine one full test run of an unrelated change already waiting when the failure happened. A known repair goes first. If a repair arrives after the machine accepts the work, it waits for the next free start.
 
 The coordinator needs a complete list of changed files and must still own the same check. It records the offer before sending it. If the other machine refuses or its reply disappears, the coordinator cannot send a second offer. A restart gives no new permission. A second failure that turns the main branch red stops this exception. The rules for accepting or merging a change stay the same.
+
+## December 26 amendment: one rule for both ways to land
+
+A finished change can land in two ways: at once, handed over by the test line, or in the regular round of the merge watcher. When we were not sure that the main branch was healthy, the two ways had different rules. So a change that was tested on exactly the main branch of that moment could be sent back by the one and landed by the other.
+
+Now both ask the same question: was this change tested in full on exactly the main branch as it is now, or have only finished releases landed since? If yes, it may land. If not, it waits. If the main branch cannot be read, nothing lands. Just before every merge the watcher also asks whether somebody has put the change on hold and whether this computer still leads.

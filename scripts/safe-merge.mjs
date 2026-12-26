@@ -219,13 +219,29 @@ export function stackedBaseRefusal(current, expectedBaseSha, pinnedHead, actualM
   return null;
 }
 
-/** A stacked handoff requires a fresh local-health read immediately before merge. */
-export function stackedMainHealthRefusal(health) {
-  return health?.state === 'healthy' ? null : 'refused:main-red';
+/**
+ * The one rule for a suspect or red main, mirrored from src/localVerify/statusProjection.ts
+ * (admittedOnUnhealthyMain): tested on exactly the live main, or the server proved that only
+ * certified releases landed since. Any unreadable part refuses.
+ */
+export function admittedOnUnhealthyMain(health, record) {
+  if (!record || !SHA40_RE.test(String(health?.mainHead ?? ''))) return false;
+  return record.baseSha === health.mainHead || (Array.isArray(health.releaseAdmitted) && health.releaseAdmitted
+    .some(a => a?.pr === record.pr && a.headSha === record.headSha && a.baseSha === record.baseSha));
+}
+
+/**
+ * A pinned handoff requires a fresh local-health read immediately before merge. `record` is the
+ * verify record admitted above; without one, only a healthy main passes.
+ */
+export function stackedMainHealthRefusal(health, record = null, expectedBaseSha = null) {
+  if (health?.state === 'healthy') return null;
+  return MAIN_HEALTH_STATES.has(health?.state) && health.mainHead === expectedBaseSha && admittedOnUnhealthyMain(health, record)
+    ? null : 'refused:main-red';
 }
 
 /** Reads PR and live main first, then health last; a non-null reason refuses. */
-async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead }) {
+async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, record }) {
   let current;
   let actualMainSha;
   try {
@@ -239,7 +255,7 @@ async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, 
   let health;
   try { health = await readMainHealth(); }
   catch { /* @silent-fallback-ok: unreadable final main health refuses the merge */ health = null; }
-  const healthReason = stackedMainHealthRefusal(health);
+  const healthReason = stackedMainHealthRefusal(health, record, expectedBaseSha);
   if (healthReason) return { reason: 'main-red', current, actualMainSha, health };
   return { reason: null, current, actualMainSha, health };
 }
@@ -249,8 +265,8 @@ async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, 
  * proof is checked before any write and again, fresh, immediately before merge;
  * a throwing `prepare` refuses with reason 'stack-protection'.
  */
-export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge, prepare }) {
-  const reads = { readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead };
+export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge, prepare, record = null }) {
+  const reads = { readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, record };
   let prepared;
   if (prepare) {
     const eligible = await stackedGuardCheck(reads);
@@ -511,8 +527,8 @@ export function evaluateLocalPredicate(a) {
   const mh = a.mainHealth;
   if (!mh || !MAIN_HEALTH_STATES.has(mh.state)) return refuse(UNMEASURABLE, 'main health unreadable');
   if (mh.state !== 'healthy') {
-    if (!SHA40_RE.test(String(mh.mainHead ?? '')) || r.baseSha !== mh.mainHead) {
-      return refuse('refused:main-red', `main is ${mh.state}; only a record verified against the current main head (${mh.mainHead ?? 'unknown'}) is admitted, this one was verified against ${r.baseSha}`);
+    if (!admittedOnUnhealthyMain(mh, r)) {
+      return refuse('refused:main-red', `main is ${mh.state}; only a record verified against the current main head (${mh.mainHead ?? 'unknown'}), or with only certified releases since, is admitted, this one was verified against ${r.baseSha}`);
     }
   }
   const failedChecks = (a.bodyChecks ?? []).filter(c => !c.ok);
@@ -692,7 +708,7 @@ export async function resolveFloorSelection({ repo, view }) {
  * @param {(args: string[]) => string|null} a.ghText  raw text, null on failure
  * @param {(p: string, body: object) => Promise<{status: number, body: any}>} [a.serverPost]  enqueues a verify when there is no record
  */
-export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, serverGet, serverPost, ghJson: readJson, ghText }) {
+export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, serverGet, serverPost, ghJson: readJson, ghText, onAdmitted }) {
   const refuse = (result, ...problems) => ({ ok: false, result, problems });
   let live;
   try { live = readJson(['pr', 'view', String(pr), '--repo', repo, '--json', 'headRefOid,baseRefName,state,title,body,author']); } catch (e) {
@@ -733,10 +749,12 @@ export async function checkLocalFloor({ repo, pr, pinnedHead, status, agent, ser
   });
   const authorType = live.author?.is_bot === true ? 'Bot' : 'User';
   const bodyChecks = runLocalBodyChecks({ title: live.title, body: live.body, authorLogin: live.author?.login ?? '', authorType, files, decisionRecords });
-  return evaluateLocalPredicate({
+  const verdict = evaluateLocalPredicate({
     repo, pr: Number(pr), livePr: { headRefOid: live.headRefOid, baseRefName: live.baseRefName }, record,
     mainHealth: status?.mainHealth ?? null, bodyChecks,
   });
+  if (verdict.ok) onAdmitted?.(record);
+  return verdict;
 }
 
 // ---------------------------------------------------------------------------
@@ -1401,6 +1419,7 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
         const mainRef = ghJson(['api', `repos/${repo}/git/ref/heads/main`]);
         return typeof mainRef?.object?.sha === 'string' && /^[0-9a-f]{40}$/i.test(mainRef.object.sha) ? mainRef.object.sha : null;
       },
+      record: args.admittedRecord ?? null,
       readMainHealth: () => args.stackedMainHealthRead?.(),
       prepare: protect,
       merge: runMerge,
@@ -1696,7 +1715,8 @@ async function main() {
         console.error(`safe-merge: REFUSING — review precheck failed: ${e.message}`);
         process.exit(1);
       }
-      const verdict = await checkLocalFloor({ repo, pr, pinnedHead, status: sel.status, agent, serverGet, serverPost, ghJson, ghText });
+      const verdict = await checkLocalFloor({ repo, pr, pinnedHead, status: sel.status, agent, serverGet, serverPost, ghJson, ghText,
+        onAdmitted: (record) => { args.admittedRecord = record; } });
       if (!verdict.ok) refuseLocal(verdict);
       console.log('safe-merge: local-verify record admitted (local floor).');
       if (args.expectedBaseSha) {

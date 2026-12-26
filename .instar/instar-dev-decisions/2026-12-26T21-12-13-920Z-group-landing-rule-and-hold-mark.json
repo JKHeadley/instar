@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-26T21:12:13.920Z",
+  "slug": "group-landing-rule-and-hold-mark",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 207,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/commands/server.ts",
+      "src/data/awareness/local-verify-queue-controls.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/StatusReconciler.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/statusProjection.ts",
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 155,
+    "deletedLines": 52
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35616d9a4f6d7eb09f5e7c29217a1d44e16e0deb025b672e103c97860c2e528f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "A second full test for a change whose proof still holds is a costly action nobody needs: the case \"a green with only a release in between lands at once\" fails if the line keeps the change back or tests it again while main is suspect or red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing rule moved into one function and used by both ways to land; what a passed test is stays unchanged. Two existing steps change places, and one reason joins an existing list.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T21-11-50-311Z-group-landing-rule-and-hold-mark-0fd1bb21.json",
+      "hash": "70b11c12fc4f19db9fa01ee7f61f524f7c1577ee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-landing-rule-and-hold-mark.md",
+      "hash": "3afb56fa4fb8aff08b3e1fcc5e275947258c2493",
+      "stagedHash": "3afb56fa4fb8aff08b3e1fcc5e275947258c2493"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 387
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2126
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 32,
+        "deleted": 12,
+        "baseBlob": "6a31606287534b68a710762eeca9ffbcd593e89a",
+        "stagedBlob": "b2a5a4a9ef78d2eee4e5faaa0eff022e62027666"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "601902457a152c9e9198bf83ae8613d875823f85",
+        "stagedBlob": "6e9b347f984119b7ad809e01f2aeb6fd92732ed4"
+      },
+      {
+        "path": "src/data/awareness/local-verify-queue-controls.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "483f82fe88dbe6718cac6e952e9fc88ef8193d41",
+        "stagedBlob": "15f5356362b34bbb2fdaa3ae6ba372b433593530"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 48,
+        "deleted": 10,
+        "baseBlob": "0c8dd512920386cd216b1b1481aa12c1ec51b3f4",
+        "stagedBlob": "5daa65e2386e333580acabf6280d2a8cf78be553"
+      },
+      {
+        "path": "src/localVerify/StatusReconciler.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "d047cb09669ff988b912fa2c9df6c5d51f3af520",
+        "stagedBlob": "f9fa09c32ff2ea9bf6f9ce87d3b4722a093a4b9a"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c4b50e83df9a0d1eb2f2468ec6f47adadd396b9b",
+        "stagedBlob": "5694c4c1d9880b785544cd829b8923abf916bfa6"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 18,
+        "deleted": 17,
+        "baseBlob": "02b0dc1cd09d875c95f7207409a33dc77708d145",
+        "stagedBlob": "7e6dd5cf3e43be5f027b93c58a1091ee74a354bb"
+      },
+      {
+        "path": "src/localVerify/statusProjection.ts",
+        "added": 17,
+        "deleted": 4,
+        "baseBlob": "07fc867ed8345cf8971bd1f1e55e3158d0a3d0b8",
+        "stagedBlob": "69bd9a197bb59963562ab891198a562bad11e809"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "74ca9b12dd13f1204762192548efca86942d232f",
+        "stagedBlob": "2b11fa2fd3276f36593c66390a6e451c6a6242b3"
+      }
+    ]
+  }
+}
