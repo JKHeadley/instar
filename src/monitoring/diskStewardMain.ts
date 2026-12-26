@@ -21,6 +21,7 @@ import { pruneUpdateLeftovers } from './diskSteward/pruneUpdateLeftovers.js';
 import { measureWholeDisk, agentsFromRegistry, type WholeDiskResult } from './diskSteward/wholeDisk.js';
 
 export interface PruneChildInput {
+  cachesOnly?: boolean;
   runId: string;
   agent: string;
   agentHome: string;
@@ -193,21 +194,23 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
   } finally {
     if (got) releaseCachesLock(lockPath, process.pid);
   }
-  // The transcript archive is this agent's own state (no shared lock): over its
-  // limit, oldest-superseded spans outside the current phase are evicted.
-  try {
-    categories.push(pruneContextArchive({
-      stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun,
-      maxGiB: input.contextArchiveMaxGiB ?? CONTEXT_ARCHIVE_DEFAULT_MAX_GIB, budgetMs: input.categoryBudgetMs,
-    }));
-  } catch (e) {
-    categories.push({ category: 'context-archive', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
-  }
-  // Interrupted update candidates are this agent's own state too (#4163 part B).
-  try {
-    categories.push(await pruneUpdateLeftovers(seams, { stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun, budgetMs: input.categoryBudgetMs }));
-  } catch (e) {
-    categories.push({ category: 'update-leftovers', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+  if (!input.cachesOnly) {
+    // The transcript archive is this agent's own state (no shared lock): over its
+    // limit, oldest-superseded spans outside the current phase are evicted.
+    try {
+      categories.push(pruneContextArchive({
+        stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun,
+        maxGiB: input.contextArchiveMaxGiB ?? CONTEXT_ARCHIVE_DEFAULT_MAX_GIB, budgetMs: input.categoryBudgetMs,
+      }));
+    } catch (e) {
+      categories.push({ category: 'context-archive', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    }
+    // Interrupted update candidates are this agent's own state too (#4163 part B).
+    try {
+      categories.push(await pruneUpdateLeftovers(seams, { stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun, budgetMs: input.categoryBudgetMs }));
+    } catch (e) {
+      categories.push({ category: 'update-leftovers', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    }
   }
   const result: PruneChildResult = {
     runId: input.runId, startedAt, finishedAt: 0, trigger: input.trigger, dryRun: input.dryRun, categories,

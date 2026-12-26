@@ -424,6 +424,13 @@ export type MeshCommand =
       path: string;
     }
   | {
+      type: 'disk-steward-prune';
+      machineId: MachineId;
+      dryRun: boolean;
+      post: boolean;
+      requestedBy: { sessionId?: string; topicId?: number } | null;
+    }
+  | {
       // disk-steward-ack. The lead posted (or could not post) the disk notice it read from this
       // machine's own GET /disk-steward: names that notice and the outcome. The handler applies it
       // only to this machine's own current notice, as POST /disk-steward/posted does.
@@ -871,6 +878,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'line-episodes-pull':
     case 'subscription-pool-pull':
     case 'pool-route-get':
+    // A registered sibling may request a cache cleanup. The recipient fixes the scope.
+    case 'disk-steward-prune':
     case 'disk-steward-ack':
     case 'topic-history-pull':
     case 'topic-row-pull':

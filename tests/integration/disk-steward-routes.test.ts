@@ -170,6 +170,52 @@ describe('Disk Steward routes', () => {
     expect(done.body.state).toBe('done');
   });
 
+  it('rejects malformed targets and flags before dispatch, signs live defaults and accepts a legacy delivery here', async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true, result: { status: 202, body: { dryRun: false, runId: 'remote' } } });
+    routeDeps.signedPrune = send;
+    const dial = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct call'));
+    const local = vi.spyOn(steward, 'manualPrune').mockReturnValue({ started: false, running: null });
+    try {
+      for (const body of [{ machineId: null }, { machineId: 7 }, { machineId: '' }, { machineId: ' ' },
+        { dryRun: 'true' }, { post: 0 }, { post: null }]) {
+        const r = await request(on.getApp()).post('/disk-steward/prune').set(auth).send({ machineId: 'm_dark', ...body });
+        expect(r.status).toBe(400);
+      }
+      expect(send).not.toHaveBeenCalled();
+      const live = await request(on.getApp()).post('/disk-steward/prune').set(auth).send({ machineId: 'm_dark' });
+      expect(live.status).toBe(202);
+      expect(send).toHaveBeenCalledWith({ type: 'disk-steward-prune', machineId: 'm_dark', dryRun: false, post: true, requestedBy: null });
+      expect(local).not.toHaveBeenCalled();
+      const legacy = await request(on.getApp()).post('/disk-steward/prune').set(auth).set('X-Disk-Steward-Forwarded', '1').send({ machineId: 'm_self' });
+      expect(legacy.status).toBe(409);
+      expect(local).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false, post: true, cachesOnly: true }));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(dial).not.toHaveBeenCalled();
+    } finally { delete routeDeps.signedPrune; dial.mockRestore(); local.mockRestore(); }
+  });
+
+  it('never retries a refused, unavailable or uncertain preview or runs it here', async () => {
+    const send = vi.fn().mockResolvedValueOnce({ ok: false, status: 501, reason: 'no-handler' })
+      .mockResolvedValueOnce({ ok: false, status: 403, reason: 'unknown-sender' })
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ ok: true, result: { status: 202, body: {} } });
+    routeDeps.signedPrune = send;
+    const dial = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct call'));
+    const local = vi.spyOn(steward, 'manualPrune');
+    try {
+      const ask = () => request(on.getApp()).post('/disk-steward/prune').set(auth).send({ machineId: 'm_dark', dryRun: true, post: false });
+      expect((await ask()).body.error).toContain('version');
+      expect((await ask()).status).toBe(403);
+      expect((await ask()).body.error).toContain('confirm');
+      expect((await ask()).status).toBe(502);
+      delete routeDeps.signedPrune;
+      expect((await ask()).status).toBe(503);
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(dial).not.toHaveBeenCalled();
+      expect(local).not.toHaveBeenCalled();
+    } finally { delete routeDeps.signedPrune; dial.mockRestore(); local.mockRestore(); }
+  });
+
   it('a forwarded request for another machine is refused, never forwarded again; unknown machines 404', async () => {
     const fwd = await request(on.getApp()).post('/disk-steward/prune').set(auth).set('X-Disk-Steward-Forwarded', '1').send({ machineId: 'm_dark' });
     expect(fwd.status).toBe(409);

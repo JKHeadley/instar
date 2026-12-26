@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-remote-disk-cache-cleanup",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:15:08.057Z",
+  "artifactPath": "upgrades/side-effects/group-remote-disk-cache-cleanup.md",
+  "artifactSha256": "0c1e441c55020ce0105a374b8a3f22620ceaf25103ed3eefebfe6e8d7c96aa29",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/MeshRpcClient.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "src/server/diskStewardRoutes.ts",
+    "tests/e2e/disk-steward-lifecycle.test.ts",
+    "tests/integration/disk-steward-routes.test.ts",
+    "tests/integration/pool-route-get-signed.test.ts",
+    "tests/unit/PostUpdateMigrator-diskSteward.test.ts",
+    "tests/unit/diskSteward.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing cleanup route and the signed peer command meet in the receiving server. Unit, integration and lifecycle cases cover the scope and delivery.",
+  "eli16Path": "upgrades/side-effects/remote-disk-cache-cleanup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-remote-disk-cache-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cfe3190d3caab1a21c64baf6d2890ada277913b3f0f60ab0d37f17b1b0e5986c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:15:08.787Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -86,6 +86,7 @@ export class MeshRpcClient {
       const res = await fetchFn(peer.url.replace(/\/$/, '') + '/mesh/rpc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        ...(command.type === 'disk-steward-prune' ? { redirect: 'error' as const } : {}),
         body: JSON.stringify(env),
         signal: controller.signal,
       });

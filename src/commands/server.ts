@@ -1,6 +1,6 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
-import { applyDiskStewardAck } from '../server/diskStewardRoutes.js';
+import { applyDiskStewardAck, applyDiskStewardPrune } from '../server/diskStewardRoutes.js';
 import { installPoolRouteGet, signedPoolRouteGet } from '../server/poolPeerFetch.js';
 import { postFollowMeAction } from '../core/followMeAction.js';
 import { resolveFollowMeBudgets } from '../server/middleware.js';
@@ -5102,7 +5102,9 @@ async function wireDiskSteward(h: {
     }), 60_000);
     bootTopic.unref?.();
     console.log(pc.green('  DiskSteward enabled (disk watch on this machine)'));
-    return () => ({ steward: diskSteward, runner: diskStewardRunner, machineId: _dsMachineId, peers: _dsPeers, recordRopeResult: _dsRecord, authToken: config.authToken });
+    return () => ({ steward: diskSteward, runner: diskStewardRunner, machineId: _dsMachineId, peers: _dsPeers, recordRopeResult: _dsRecord, authToken: config.authToken,
+      signedPrune: cmd => _meshSignedRead?.(cmd.machineId, cmd, 15_000) ?? null,
+    });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     console.error(`  DiskSteward failed to start: ${reason}`);
@@ -33123,6 +33125,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
             'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender),
+            'disk-steward-prune': (cmd) => applyDiskStewardPrune(_diskStewardRoutes?.(), cmd),
             // disk-steward-ack: the lead's answer to this machine's own disk notice (the peer half of POST /disk-steward/posted).
             'disk-steward-ack': (cmd) => ({ ok: applyDiskStewardAck(_diskStewardRoutes?.()?.steward, cmd) }),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),

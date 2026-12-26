@@ -1,0 +1,168 @@
+{
+  "ts": "2026-12-26T22:15:30.148Z",
+  "slug": "group-remote-disk-cache-cleanup",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 181,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/MeshRpcClient.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/diskSteward/pruneRunner.ts",
+      "src/monitoring/diskStewardMain.ts",
+      "src/server/diskStewardRoutes.ts"
+    ],
+    "addedLines": 130,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cfe3190d3caab1a21c64baf6d2890ada277913b3f0f60ab0d37f17b1b0e5986c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing cleanup route and the signed peer command meet in the receiving server. Unit, integration and lifecycle cases cover the scope and delivery.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-15-08-057Z-group-remote-disk-cache-cleanup-689d7dfe.json",
+      "hash": "d9bf6bdfae96d68bf6cb3c8d72813b50a4465d1a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-remote-disk-cache-cleanup.md",
+      "hash": "850f2b9c682883d08e0debb134dc8d39b6bc6eae",
+      "stagedHash": "850f2b9c682883d08e0debb134dc8d39b6bc6eae"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 87
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 179
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 117
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 157
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 122
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 202
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 131
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 656
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "601902457a152c9e9198bf83ae8613d875823f85",
+        "stagedBlob": "edef969112aa98021dd37162f423b56f8ba6eb28"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "d5b0af59f92b5556c89b22c5eceb5e3ad64a6270",
+        "stagedBlob": "1599ad9f4a6342bfbd146bf12dd1bc6a8a57a56e"
+      },
+      {
+        "path": "src/core/MeshRpcClient.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b1b78d68fb0d8b312456be9d105e94353c0f7f0a",
+        "stagedBlob": "7fb7e9a81358f72d16a3f4d8818d7cb2cf9a1461"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "4a32313ead3d043d153f16c44c1bc064ef025828",
+        "stagedBlob": "b9281bfa5a8c27ba27166d78fd585442366ebd88"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4f40f05f70b0fe4ddbf6a20dbd074a828311d922",
+        "stagedBlob": "8eb72f781fb9aa5575db3d05285fceb8e07100af"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "d4f476e3ae2ab7143f71e1ae89bc09fcabf0684b",
+        "stagedBlob": "1c17a914d80c6bc1c51defa9947e6265800388c7"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneRunner.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "60169d96724eee9c69db8963a11f6b80bc745c6c",
+        "stagedBlob": "313025ef9a73d6884dfdbf5923f8c375e4606185"
+      },
+      {
+        "path": "src/monitoring/diskStewardMain.ts",
+        "added": 18,
+        "deleted": 15,
+        "baseBlob": "55f8ffbf7952e2fdf93a644fe4df5c4a2b41ab88",
+        "stagedBlob": "b13f5b610c0fcb30eccddd6ff4a57fde8f84552c"
+      },
+      {
+        "path": "src/server/diskStewardRoutes.ts",
+        "added": 76,
+        "deleted": 26,
+        "baseBlob": "a85e0c5f22c3ccc6c01acff256140c9bcf0c71e3",
+        "stagedBlob": "2a8f65cb5e48f60d2d9e6694e9f5c7b5cc417fc7"
+      }
+    ]
+  }
+}

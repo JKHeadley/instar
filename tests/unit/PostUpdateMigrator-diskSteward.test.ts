@@ -32,8 +32,23 @@ describe('PostUpdateMigrator — Disk Steward', () => {
     const once = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
     expect(once).toContain('## Disk Steward');
     expect(once).toContain('http://localhost:4042/disk-steward');
+    expect(once).toContain('on the target machine for the result');
     run(migrator(), 'migrateClaudeMd');
     expect(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8').split('## Disk Steward').length).toBe(2);
+  });
+
+  it('updates only the stock remote cleanup instruction and locates the result on the target', () => {
+    const file = path.join(dir, 'CLAUDE.md');
+    const old = `- Someone replies "clear disk on <machine>" in the Disk space topic → find that machine's id in \`/disk-steward?scope=pool\`, then \`curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:4042/disk-steward/prune -d '{"machineId":"<id>","requestedBy":{"topicId":<topic>}}'\` (202 with a run id; \`GET /disk-steward/prune/<runId>\` for the result). It clears only the two caches, on that machine, and posts what it freed.`;
+    const custom = old + ' Local note.';
+    fs.writeFileSync(file, ['# CLAUDE.md', '## Disk Steward', old, custom, ''].join('\n'));
+    run(migrator(), 'migrateClaudeMd');
+    const once = fs.readFileSync(file, 'utf8');
+    expect(once.split('\n')).not.toContain(old);
+    expect(once.split('\n')).toContain(custom);
+    expect(once).toContain('on the target machine for the result');
+    run(migrator(), 'migrateClaudeMd');
+    expect(fs.readFileSync(file, 'utf8').split('on the target machine for the result').length).toBe(2);
   });
 
   it('a development agent gets cleanup on (explicit), plus the defaults; idempotent', () => {
