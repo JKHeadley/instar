@@ -122,7 +122,8 @@ export class WorkBoardPickupController {
     for (const id of this.deps.svc.cardIds()) {
       const v = this.deps.svc.view(id); if (!v || !include(v)) continue;
       for (const p of this.live(v)) {
-        if (p.status === 'parked') parked++;
+        // A quiet card is held back on purpose; it did not fail to be handed over.
+        if (p.status === 'parked') { if (v.status !== 'quiet') parked++; }
         else if (p.status === 'pending') {
           pending++;
           const w = this.deps.svc.capacityWait.get(p.cause.id);

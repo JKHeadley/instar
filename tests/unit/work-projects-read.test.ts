@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_WORDS, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -220,9 +220,18 @@ describe('topics with an active registry project that nobody tracks', () => {
   const compose = (rows: unknown[], cos: Parameters<typeof composeProjects>[0] = [proj()], over: Partial<Sources> = {}, cards = board([])) =>
     composeProjects(cos, cards, undefined, readRegistryTopics(sources(rows, over)));
 
-  it('one appears once, under its topic name, as recorded and not checked, with nothing to press', () => {
+  it('its state goes by the last message in its topic; a message nobody here knows is never called quiet', () => {
+    const now = Date.parse('2026-11-19T16:00:00Z'); const ago = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+    const read = (lastMessageAt?: RegistryTopicSources['lastMessageAt'], restartedOn: Record<string, string> = {}) => composeProjects(null, null, { here: false, tickMs: 1, now, timeZone: 'America/Los_Angeles', restartedOn },
+      readRegistryTopics(sources([record('101', 'harbour-lights')], { lastMessageAt }))).projects[0];
+    expect(read(() => ago(5))).toMatchObject({ state: 'moving', stateWords: 'Moving', stateSince: null, why: UNTRACKED_WHY });
+    expect(read((id) => (id === 101 ? ago(6 * 24) : null))).toMatchObject({ state: 'quiet', stateWords: 'Quiet since Nov 13', stateSince: ago(6 * 24), why: UNTRACKED_WHY });
+    expect(read(() => ago(5), { 'telegram:101': '2026-11-18' })).toMatchObject({ stateWords: 'Moving · Restarted by you, Nov 18' });
+    for (const unknown of [undefined, () => null, () => 'no date', () => { throw new Error('log'); }]) expect(read(unknown)).toMatchObject({ state: 'unknown', stateWords: UNTRACKED_UNKNOWN_WORDS, why: null });
+  });
+  it('one appears once, under its topic name, with nothing to press', () => {
     const row = compose([record('101', 'harbour-lights')]).projects.find((p) => p.key === 'telegram:101')!;
-    expect(row).toMatchObject({ title: '🌊 Harbour Lights', conversationKey: 'telegram:101', state: 'unknown', stateWords: UNTRACKED_WORDS, lastCheckAt: null, done: { items: [], total: 0 } });
+    expect(row).toMatchObject({ title: '🌊 Harbour Lights', conversationKey: 'telegram:101', state: 'unknown', stateWords: UNTRACKED_UNKNOWN_WORDS, lastCheckAt: null, done: { items: [], total: 0 } });
     for (const field of ['actions', 'checks', 'bindingRef', 'latestReport', 'waitingOnYou', 'stopped']) expect(row).not.toHaveProperty(field);
   });
   it('two records on one topic make one row; an id kept as a number counts the same', () => {
@@ -298,7 +307,7 @@ describe('topics with an active registry project that nobody tracks', () => {
   it('the console shows the row with its words and the way to the conversation, and offers nothing to press', async () => {
     const { projectsView } = await import('../../dashboard/console/projects-model.js');
     const row = projectsView(compose([record('101', 'harbour-lights')])).active.find((p: { key: string }) => p.key === 'telegram:101');
-    expect(row).toMatchObject({ title: '🌊 Harbour Lights', stateWords: UNTRACKED_WORDS, checkNow: null, phoneLine: null, checksLine: null, whyLine: null, doneLine: null, chatHref: '#/work/chats?c=telegram%3A101' });
+    expect(row).toMatchObject({ title: '🌊 Harbour Lights', stateWords: UNTRACKED_UNKNOWN_WORDS, checkNow: null, phoneLine: null, checksLine: null, whyLine: null, doneLine: null, chatHref: '#/work/chats?c=telegram%3A101' });
   });
   it('the route offers an app only on the tracked row: adding one to an untracked project would be refused', async () => {
     const app = express(); const router = express.Router();

@@ -92,6 +92,7 @@ describe('pickups', () => {
     expect(t.delivered).toHaveLength(3);
     const v = t.svc.view(c.cardId)!;
     expect(v.status).toBe('parked');
+    expect(t.ctl.status().parked).toBe(1);
     expect(t.lines.filter((l) => l.startsWith('Work board: this could not be handed to the agent'))).toHaveLength(1);
     expect(t.degr).toContain('work-board-pickup-parked');
     const parkId = v.pickups.find((p) => p.status === 'parked')!.parkId!;

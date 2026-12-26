@@ -121,9 +121,11 @@ export interface ProjectRow {
  * server gave: no checks and no actions, because every action needs a Chief of Staff binding.
  */
 export type UntrackedProjectRow = Omit<ProjectRow, 'latestReport' | 'waitingOnYou' | 'checks' | 'stopped' | 'bindingRef' | 'actions'>;
-export const UNTRACKED_WORDS = 'Recorded as active, no progress check';
+/** Nothing checks such a project, so its state goes by the last message in its conversation; the opened row says so. */
+export const UNTRACKED_WHY = 'Goes by the last message in its conversation; no done list is checked.';
+export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null; goal?: string }>; couldNotCheck: string[] }
+export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null; goal?: string; lastMessageAt?: string | null }>; couldNotCheck: string[] }
 
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
@@ -176,13 +178,27 @@ export function reportWords(note: string): string {
 }
 
 /** Context the read needs from the loop beyond the rows: whether checks run here, and the tick interval. */
-export interface ProjectsContext { here: boolean; tickMs: number; now: number; /** The owner's IANA zone for day words; absent = this machine's. */ timeZone?: string }
+export interface ProjectsContext { here: boolean; tickMs: number; now: number; /** The owner's IANA zone for day words; absent = this machine's. */ timeZone?: string;
+  /** The day (YYYY-MM-DD) the owner started a project again, by conversation key. */ restartedOn?: Record<string, string> }
 
 /** A project goes from quiet to stalled after this long with nothing happening while its done list is open. */
 export const STALLED_MIN_HOURS = 48;
 /** The quiet time after which an open project reads as stalled: two check cadences, at least two days. */
 export function stalledAfterMs(cadenceHours: number | undefined): number {
   return Math.max(STALLED_MIN_HOURS, 2 * (cadenceHours && cadenceHours > 0 ? cadenceHours : 24)) * 3_600_000;
+}
+
+/** Something happened within the last day: moving. Later: quiet since that day. */
+export const MOVING_MS = 24 * 3_600_000;
+function movingOrQuiet(since: string, ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null } {
+  if (ctx.now - Date.parse(since) < MOVING_MS) return { state: 'moving', stateWords: PROJECT_STATE_WORDS.moving, stateSince: null };
+  return { state: 'quiet', stateWords: `Quiet since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
+}
+
+/** The state's words, with the day the owner started the project again (said until it is paused or done). */
+function withRestart(words: string, state: ProjectState, key: string, ctx: ProjectsContext): string {
+  const day = state === 'paused' || state === 'done' ? NaN : Date.parse(ctx.restartedOn?.[key] ?? '');
+  return Number.isFinite(day) ? `${words} · Restarted by you, ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(day)}` : words;
 }
 
 /** A time as a person says it, in the owner's zone: "9:14 AM" today, "yesterday", else "Nov 13". */
@@ -201,7 +217,7 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
 
 /**
  * The state a person sees (pure). A verdict the judge could not call ("unknown") is settled from what the checks
- * did read: "Quiet since …" when nothing has happened lately, "Stalled since …" when nothing has happened for
+ * did read: "Moving" when something happened within the last day, "Quiet since …" when nothing did, "Stalled since …" when nothing has happened for
  * stalledAfterMs while the done list is still open, and "unknown" only when the newest check could not read the
  * project's evidence (or none has run yet), with the reason in the words. "Moving" needs evidence too: when the newest
  * check found nothing new, it is settled the same way. The words name the day of the last message in the project's
@@ -232,9 +248,8 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
   const open = items.some((i) => i.state !== 'pass' && !i.checkedByYou && !measuredMet(i));
-  const when = dayWords(since, ctx.now, ctx.timeZone);
-  if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${when}`, stateSince: since };
-  return { state: 'quiet', stateWords: `Quiet since ${when}`, stateSince: since };
+  if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
+  return movingOrQuiet(since, ctx);
 }
 
 /** "Waiting on us until Jan 5: the laptop has not been read yet", in the owner's zone. */
@@ -373,9 +388,11 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const cards = byKey.get(key) ?? [];
     return { cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT) };
   };
-  const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({
-    key: t.conversationKey, title: t.title ?? '', goal: t.goal ?? '', state: 'unknown', stateWords: UNTRACKED_WORDS, stateSince: null, lastCheckAt: null,
-    waitFacet: null, paused: null, why: null, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
+  const untrackedState = (at: string | null | undefined) => (at && Number.isFinite(Date.parse(at)) ? movingOrQuiet(at, ctx)
+    : { state: 'unknown' as const, stateWords: UNTRACKED_UNKNOWN_WORDS, stateSince: null });
+  const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({ ...t, ...untrackedState(t.lastMessageAt) })).map((t) => ({
+    key: t.conversationKey, title: t.title ?? '', goal: t.goal ?? '', state: t.state, stateWords: withRestart(t.stateWords, t.state, t.conversationKey, ctx), stateSince: t.stateSince, lastCheckAt: null,
+    waitFacet: null, paused: null, why: t.state === 'unknown' ? null : UNTRACKED_WHY, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
     ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
   }));
   const trackedRows: ProjectRow[] = rows.map((r) => {
@@ -384,8 +401,8 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const { items, ...extras } = rowExtras(r, base, ctx);
     const { state, stateWords, stateSince } = settleState(r, base, items, ctx);
     return {
-      key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords, stateSince, lastCheckAt: r.lastCheckAt,
-      waitFacet: state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
+      key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords: withRestart(stateWords, state, r.conversationKey, ctx), stateSince, lastCheckAt: r.lastCheckAt,
+      waitFacet: base === 'moving' && state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
       paused: state === 'paused' && r.pausedBy ? { at: r.pausedBy.at, quote: r.pausedBy.quote, via: r.pausedBy.messageRef.startsWith(APP_REF) ? 'app' as const : 'telegram' as const } : null,
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
@@ -406,7 +423,9 @@ const CLOSED_UNREAD = 'which projects are closed';
 /** What the server hands over to read the registry's topics. */
 export interface RegistryTopicSources {
   tracker: { list: (f: { kind: 'project' }) => readonly RegistryProjectRow[]; readStatus: () => { loadError: string | null; dropped: number } } | null;
-  topicName: (topicId: number) => unknown; chiefOfStaffTopicId: number | null; otherMachine: () => boolean;
+  topicName: (topicId: number) => unknown;
+  /** The newest message in the topic (null: not known on this computer). */
+  lastMessageAt?: (topicId: number) => string | null; chiefOfStaffTopicId: number | null; otherMachine: () => boolean;
   /** Conversations whose tracking was closed and not opened again, with the time (ms); throws when unreadable. */
   closedProjects: () => ReadonlyMap<string, number>;
 }
@@ -435,8 +454,10 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   const topics = [...activeRegistryTopics(open, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
     const conversationKey = `telegram:${topicId}`;
     let stored: unknown = null;
+    let lastMessageAt: string | null = null;
+    try { lastMessageAt = src.lastMessageAt?.(topicId) ?? null; } catch { /* @silent-fallback-ok: the row says that the last message is not known */ }
     try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in
-    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])), goal: purposes.get(topicId) ?? '' };
+    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])), goal: purposes.get(topicId) ?? '', lastMessageAt };
   });
   return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
@@ -453,7 +474,7 @@ export interface ProjectsDeps {
   /** Project apps for one project (docs/specs/project-apps.md §3.3); null/absent when the feature is off. */
   appsFor?: (conversationKey: string) => { apps: unknown[]; offers: unknown[]; answers: unknown[]; addable: unknown[] } | null;
   /** Whether this machine runs the checks, and the "Ask for an update" gap (work-door-project-rows §3.1.4, §3.2). */
-  checkContext?: () => { here: boolean; gapMs: number };
+  checkContext?: () => { here: boolean; gapMs: number; restartedOn?: Record<string, string> };
   /** The owner's IANA zone for "Quiet since …" day words; absent = this machine's zone. */
   timeZone?: () => string | undefined;
   /** "Ask for an update" (work-door-project-rows §3.2); absent ⇒ 503 chief-of-staff-off. */
@@ -491,11 +512,11 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
   const now = () => (deps.now ? deps.now() : Date.now());
   let last: { at: number; answer: Omit<ProjectsAnswer, 'viewer'> } | null = null;
   const ctxNow = (): ProjectsContext => {
-    let c = { here: false, gapMs: 14 * 60_000 };
+    let c: { here: boolean; gapMs: number; restartedOn?: Record<string, string> } = { here: false, gapMs: 14 * 60_000 };
     try { c = deps.checkContext?.() ?? c; } catch { /* @silent-fallback-ok: an unreadable context shows checks as not running here; the action routes answer for themselves */ }
     let timeZone: string | undefined;
     try { timeZone = deps.timeZone?.() || undefined; } catch { timeZone = undefined; } // @silent-fallback-ok: day words read in this machine's zone
-    return { here: c.here, tickMs: c.gapMs, now: now(), ...(timeZone ? { timeZone } : {}) };
+    return { here: c.here, tickMs: c.gapMs, now: now(), ...(timeZone ? { timeZone } : {}), ...(c.restartedOn ? { restartedOn: c.restartedOn } : {}) };
   };
   const handle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');

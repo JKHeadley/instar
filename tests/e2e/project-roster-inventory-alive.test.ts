@@ -28,7 +28,7 @@ afterAll(async () => {
 });
 
 let folds = 0;
-function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfStaffLoop {
+function loopWithOneProject(version: () => string | null = () => 'v1', restartProjects?: string[]): ChiefOfStaffLoop {
   const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
   const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
     const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_e2e' };
@@ -37,7 +37,7 @@ function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfS
     if (!v) return { outcome: 'dropped:schema' };
     entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin: 'm_e2e' }, origin: 'm_e2e' }); return { outcome: 'emitted', seq: ++seq };
   };
-  const cfg = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS });
+  const cfg = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, ...(restartProjects ? { restartProjects } : {}) });
   const deps: ChiefOfStaffLoopDeps = {
     now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => cfg,
     journal: { emit, loadUnion: () => entries.slice(), loadUnionCompleteReadOnly: () => { folds++; return entries.slice(); }, creationSourceVersion: version, awaitDurable: async () => {} },
@@ -55,7 +55,7 @@ function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfS
   return new ChiefOfStaffLoop(deps);
 }
 
-async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracker: InitiativeTracker) => Promise<void>) {
+async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracker: InitiativeTracker) => Promise<void>, telegram?: unknown) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'roster-inv-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -72,7 +72,7 @@ async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracke
   await initiativeTracker.create({ id: 'momentum', kind: 'project', title: 'Project Momentum', description: 'd', phases: [{ id: 'p', name: 'P' }] });
   await initiativeTracker.update('momentum', { telegramTopicId: CK.slice('telegram:'.length) });
   await prepare?.(initiativeTracker);
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker } as never);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker, ...(telegram ? { telegram } : {}) } as never);
   servers.push(server);
   return server.getApp();
 }
@@ -90,20 +90,22 @@ describe('project roster inventory — production wiring', () => {
   });
 
   it('the Work list shows a topic with an active project nobody tracks, once and without actions, and starts no tracking', async () => {
-    const loop = loopWithOneProject();
+    const loop = loopWithOneProject(undefined, ['telegram:202@2026-01-15']);
+    // The message log's own answer for a topic, newest entry only.
+    const log = { getTopicName: () => null, latestTopicEntries: (ids: number[]) => new Map(ids.map((id) => [id, id === 202 ? { timestamp: new Date().toISOString() } : null])) };
     const app = await boot(loop, async (tracker) => {
       for (const id of ['lights-web', 'lights-app']) {
         await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'Keep the harbour lit.', phases: [{ id: 'p', name: 'P' }] });
         await tracker.update(id, { telegramTopicId: '202' });
       }
-    });
+    }, log);
     const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const rows = r.body.projects as Array<Record<string, unknown>>;
     expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202']);
     expect(rows.find((p) => p.key === CK)).toHaveProperty('actions');
     const row = rows.find((p) => p.key === 'telegram:202')!;
-    expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'unknown', stateWords: 'Recorded as active, no progress check' });
+    expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'moving', stateWords: 'Moving · Restarted by you, Jan 15' });
     expect(row).not.toHaveProperty('actions');
     expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
   });

@@ -225,6 +225,7 @@ describe('clampLoopConfig', () => {
     // Not set, or not a list: every project, as before. A list keeps only its text entries.
     expect(c.restartProjects).toBeNull(); expect(clampLoopConfig({ restartProjects: 'all' as never }).restartProjects).toBeNull();
     expect(clampLoopConfig({ restartProjects: ['telegram:1', 5 as never] }).restartProjects).toEqual(['telegram:1']);
+    expect(clampLoopConfig({ restartProjects: ['telegram:1@2026-12-25', 'telegram:2', 'telegram:3@soon'] })).toMatchObject({ restartProjects: ['telegram:1', 'telegram:2', 'telegram:3'], restartedOn: { 'telegram:1': '2026-12-25' } });
   });
 });
 
