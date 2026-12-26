@@ -1338,6 +1338,11 @@ let _topicPinFoldView: import('../core/TopicPinFoldView.js').TopicPinFoldView | 
 /** U4.1 §2D: placement-seeding resolver (local pin ⊕ fold winner by HLC). Late-bound
  *  in the ws13 block; null ⇒ local-pin-only seeding (today's behavior). */
 let _pinPlacementMetadata: ((sessionKey: string) => import('../core/PlacementExecutor.js').TopicPlacement | undefined) | null = null;
+function hardPinOwner(key: string): string | null {
+  const pin = _pinPlacementMetadata ? _pinPlacementMetadata(key) : _topicPinStore?.asTopicMetadata(key);
+  return pin?.pinned === true && pin.preferredMachine ? pin.preferredMachine : null;
+}
+
 /** U4.1 §2E: sustained-online gate shared by the reconciler + the hard-pin placement path. */
 let _ws13SustainedOnline: ((machineId: string) => boolean) | null = null;
 /** Cross-machine secret-sync (spec Phase 4): route-facing handle (push lever + read-only status). */
@@ -27072,6 +27077,15 @@ export async function startServer(options: StartOptions): Promise<void> {
       const telegramRef = telegram ?? null; // may be null on a Slack-only server
       const slackRef = _slackAdapter; // narrow for closures
       _sessionRefresh = new SessionRefresh({
+        deadTopicPlacement: {
+          self: () => _meshSelfId,
+          activeOwner: key => {
+            const record = _ownershipReadForDrain?.(key);
+            return record?.status === 'active' ? record.ownerMachineId : null;
+          },
+          hardPin: hardPinOwner,
+          displayName: id => verifiedEntityName(id, machinePoolRegistry?.getCapacity(id)?.nickname) ?? 'another machine',
+        },
         sessionManager,
         state,
         telegram: telegramRef,
@@ -36168,8 +36182,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 isMachineAlive: seamIsAlive,
                 readHardPinOwner: (sk) => {
-                  const pin = _pinPlacementMetadata ? _pinPlacementMetadata(sk) : _topicPinStore?.asTopicMetadata(sk);
-                  return pin?.pinned === true && pin.preferredMachine ? pin.preferredMachine : null;
+                  return hardPinOwner(sk);
                 },
                 hasLiveSession: (sk) => {
                   // Liveness keeps legitimate respawns admissible while live duplicates remain visible.

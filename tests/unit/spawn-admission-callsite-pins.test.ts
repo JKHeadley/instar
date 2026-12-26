@@ -91,6 +91,18 @@ describe('SpawnAdmission callsite pins (src/commands/server.ts)', () => {
     expect(src).toContain("d.refusalAction === 'owner-dark-ladder' || d.refusalAction === 'rung3-notice'");
   });
 
+  it('wires refresh to the same active owner and effective hard pin as the other start paths', () => {
+    const start = src.indexOf('_sessionRefresh = new SessionRefresh({');
+    expect(start).toBeGreaterThan(0);
+    const wiring = src.slice(start, src.indexOf('topicResumeMap:', start));
+    expect(wiring).toContain('self: () => _meshSelfId');
+    expect(wiring).toContain('activeOwner: key => {');
+    expect(wiring).toContain('const record = _ownershipReadForDrain?.(key)');
+    expect(wiring).toContain('hardPin: hardPinOwner');
+    expect(wiring).toContain("return record?.status === 'active' ? record.ownerMachineId : null");
+    expect(src).toContain('return hardPinOwner(sk)');
+  });
+
   it('(g) respawn-dead graduation reads the effective hard pin and retains owner-dark fail-safe', () => {
     expect(src).toContain('readHardPinOwner: (sk) => {');
     expect(src).toContain("admitLocalSpawn('telegram-respawn-dead')");

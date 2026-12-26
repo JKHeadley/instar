@@ -122,6 +122,13 @@ export function ensureResumeTranscriptInConfigHome(uuid: string, targetConfigHom
 }
 
 export interface SessionRefreshDeps {
+  /** Read live placement only when reviving a dead Telegram topic. */
+  deadTopicPlacement?: {
+    self(): string | null;
+    activeOwner(key: string): string | null;
+    hardPin(key: string): string | null;
+    displayName(id: string): string;
+  };
   sessionManager: SessionManager;
   state: StateManager;
   telegram: TelegramAdapter | null;
@@ -267,6 +274,7 @@ export type RefreshResult =
     };
 
 export type RefreshFailureCode =
+  | 'topic_elsewhere'
   | 'rate_limited'
   | 'session_not_found'
   | 'not_telegram_bound'
@@ -432,14 +440,39 @@ export class SessionRefresh {
     return topicId;
   }
 
+  private deadTopicRefusal(topicId: number): Extract<RefreshResult, { ok: false }> | null {
+    const placement = this.deps.deadTopicPlacement;
+    if (!placement) return null;
+    const self = placement.self();
+    if (!self) return null;
+    const key = String(topicId);
+    // An unavailable reader is no evidence either way. The other can still be conclusive.
+    for (const source of ['activeOwner', 'hardPin'] as const) {
+      let target: string | null;
+      try {
+        target = placement[source](key);
+      } catch {
+        // @silent-fallback-ok — unreadable placement alone never prevents a revival.
+        continue;
+      }
+      if (!target || target === self) continue;
+      let name = 'another machine';
+      try {
+        name = placement.displayName(target) || name;
+      } catch { /* @silent-fallback-ok — a missing nickname does not change the assignment. */ }
+      const assignment = source === 'activeOwner' ? 'belongs to' : 'is pinned to';
+      return { ok: false, code: 'topic_elsewhere', message: `This conversation ${assignment} ${name}. It was not restarted here.` };
+    }
+    return null;
+  }
+
   /**
    * Respawn a dead-but-still-mapped topic session (see `deadBoundTopic`) through
    * the same respawner a refresh uses — `claude --resume` from the topic's saved
    * UUID, topic binding re-registered. No kill (nothing is running) and no work
    * gate (no live work to protect); the in-flight guard and the rate guard
-   * apply exactly as for a refresh. Called only from the explicit
-   * `POST /sessions/refresh` route — no automatic caller revives a session
-   * through this path.
+   * apply exactly as for a refresh. The restorer can also call
+   * `POST /sessions/refresh` with an old local mapping.
    */
   async respawnDeadBound(opts: Pick<RefreshOptions, 'sessionName' | 'followUpPrompt' | 'reason' | 'fresh'>): Promise<RefreshResult> {
     const { sessionName, followUpPrompt, reason, fresh } = opts;
@@ -447,6 +480,8 @@ export class SessionRefresh {
     if (topicId === null) {
       return { ok: false, code: 'session_not_found', message: `No running or dead-but-mapped topic session found for tmux name "${sessionName}".${this.displayNameHint(sessionName)}` };
     }
+    const refusal = this.deadTopicRefusal(topicId);
+    if (refusal) return refusal;
     if (this.inFlight.has(sessionName)) {
       return { ok: false, code: 'refresh_in_progress', message: `A refresh is already in progress for "${sessionName}".` };
     }
@@ -466,6 +501,8 @@ export class SessionRefresh {
       if (this.deadBoundTopic(sessionName) !== topicId) {
         return { ok: false, code: 'session_not_found', message: `Session "${sessionName}" came back up (or its topic was remapped) before the respawn; nothing to do.` };
       }
+      const latest = this.deadTopicRefusal(topicId);
+      if (latest) return latest;
       this.recordRefresh(sessionName);
       if (fresh) {
         this.deps.topicResumeMap?.remove(topicId);
