@@ -195,6 +195,7 @@ describe('rollback below the fence is refused (§4)', () => {
     fenceInForce(state({ everEnrolled: true, level: 'phone', policies: { minimumBuild: '1.3.1900' } }), ledger);
     fs.writeFileSync(path.join(dir, 'state', 'update-rollback.json'), JSON.stringify({ previousVersion: '1.3.1800', updatedVersion: '1.3.2000', updatedAt: new Date().toISOString() }));
     const checker = new UpdateChecker(dir);
+    checker.getInstalledVersion = () => '1.3.2000'; // the record counts only while it names the running version
     const r = await checker.rollback();
     expect(r.success).toBe(false);
     expect(r.message).toMatch(/minimum build \(1\.3\.1900\)/);

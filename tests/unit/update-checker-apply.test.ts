@@ -601,6 +601,7 @@ describe('UpdateChecker native rebuild runs under the runtime node', () => {
     fs.writeFileSync(path.join(tmpDir, 'state', 'update-rollback.json'), JSON.stringify({
       previousVersion: '1.0.1', updatedVersion: '1.0.2', updatedAt: new Date().toISOString(),
     }));
+    vi.mocked(checker.getInstalledVersion).mockReturnValue('1.0.2'); // the record counts only while it names the running version
 
     const result = await checker.rollback();
 

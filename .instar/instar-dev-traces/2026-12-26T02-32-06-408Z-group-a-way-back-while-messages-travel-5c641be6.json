@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-way-back-while-messages-travel",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T02:32:06.408Z",
+  "artifactPath": "upgrades/side-effects/group-a-way-back-while-messages-travel.md",
+  "artifactSha256": "26c30b2f70274e259f1905e20c4ef170702fb86a8ee3a7dfc49a2b0b6e824e9a",
+  "coveredFiles": [
+    "src/core/UpdateChecker.ts",
+    "src/core/deliveryReaderComparison.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/delivery-reader-comparison.test.ts",
+    "tests/unit/identity-piece2c-build-fence.test.ts",
+    "tests/unit/job-continuity-alert.test.ts",
+    "tests/unit/rollback-with-live-deliveries.test.ts",
+    "tests/unit/update-checker-apply.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of these gaps; no timer or route is added. The lock that refuses a step back keeps its authority; only a manual request gets a comparison, and every doubt refuses.",
+  "eli16Path": "upgrades/side-effects/a-way-back-while-messages-travel.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-way-back-while-messages-travel.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b6ec8e77753614140f333b1c44e431239a396cb17f71757a684b078a37307b70",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T02:32:06.903Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the comparison runs once per manual request."
+  }
+}
