@@ -125,16 +125,34 @@ describe('the page', () => {
     expect(main.textContent).not.toContain(NOT_STARTED_WORDS);
   });
 
-  it('nothing needs the reader: the empty Waiting on you lane, as before', async () => {
+  it('nothing needs the reader: no empty panel and no introduction stand before the projects', async () => {
     const main = await render(boardBody({ agent: [card('wc_c', { lane: 'with-agent', turn: 'agent' })], myBoard: { sections: ['approval', 'reply', 'own', 'added', 'held'].map((r) => section(r, [])) } }));
     expect(main.querySelector('.work-mine')).toBeNull();
-    expect(main.querySelector('#sec-waiting-on-you').textContent).toContain('No cards right now.');
+    expect(main.querySelector('#sec-waiting-on-you')).toBeNull();
+    const page = [...main.querySelector('.work-page').children];
+    expect(page[0].querySelectorAll('p')).toHaveLength(0);
+    expect(page[1].id).toBe('sec-projects');
+    expect(page[2].querySelector('a').getAttribute('href')).toBe('#/work/board?view=agent');
     expect(main.querySelector('#sec-with-agent [data-card="wc_c"]')).toBeTruthy();
   });
 });
 
 describe('explicit internal-agent board view', () => {
   beforeEach(() => installDom());
+  it('more waiting cards than the page was sent still show their lane; a note about the agent stays above the projects', async () => {
+    const body = boardBody({}); body.lanes.find((l) => l.lane === 'waiting-on-you').more = 2; body.pickups = { waiting: 0, parked: 2 };
+    const main = await render(body);
+    expect(main.querySelector('#sec-waiting-on-you').textContent).toContain('2 more waiting');
+    const note = [...main.querySelectorAll('.card-note')].find((n) => /2 cards could not be handed/.test(n.textContent));
+    expect(note.compareDocumentPosition(main.querySelector('#sec-projects')) & 4).toBe(4);
+  });
+  it('the way back stands at the top of the internal board', async () => {
+    location.hash = '#/work/board?view=agent';
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const main = document.createElement('main'); document.body.replaceChildren(main);
+    await renderWork(main, { get: vi.fn(async (p) => (p.startsWith('/work-board') ? ok(boardBody({})) : { ok: false, status: 404 })) });
+    expect(main.querySelector('.work-page').children[1].querySelector('a').getAttribute('href')).toBe('#/work/board');
+  });
   it('keeps private discovery on the ordinary board alongside the agent-view link', async () => {
     localStorage.setItem('instar_token', 'dst_fixture');
     const main = await render(boardBody());

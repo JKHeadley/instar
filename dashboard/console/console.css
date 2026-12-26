@@ -1679,17 +1679,22 @@ a.needs-row:hover { background: var(--surface-raised); }
 .desktop-fix p { margin: 0; }
 
 /* Projects on the Work door (work-front-doors stage 2a) */
-.projects-section .project-row { border: 1px solid var(--hairline); border-radius: var(--r-md, 12px); background: var(--surface); margin: 0 0 var(--s-2); }
-.projects-section .project-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
+.projects-section .project-row { border-top: 1px solid var(--hairline); }
+.projects-section .project-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 4px; cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
 .projects-section .project-summary::-webkit-details-marker { display: none; }
-.projects-section .project-summary .dot { margin-top: 6px; }
+.projects-section .project-mark { width: 1em; text-align: center; font-weight: 700; color: var(--text-muted); }
+.projects-section .tone-attn .project-mark { color: var(--attn); }
+.projects-section .tone-bad .project-mark { color: var(--bad); }
+.projects-section .tone-ok .project-mark { color: var(--ok); }
 .projects-section .project-summary .chev { color: var(--text-muted); font-size: 18px; line-height: 1.3; }
 .projects-section .project-row[open] > .project-summary .chev { transform: rotate(90deg); }
-.projects-section .project-text { display: flex; flex-direction: column; min-width: 0; }
+.projects-section .project-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.projects-section .project-text > * { flex: 0 0 100%; min-width: 0; }
+.projects-section .project-text > .project-title { flex: 1 1 0; }
 .projects-section .project-title { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
-.projects-section .project-state { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
-.projects-section .tone-attn .project-state, .projects-section .tone-bad .project-state { color: var(--text); }
-.projects-section .project-body { padding: 0 12px 12px 30px; }
+.projects-section .project-text > .project-state { flex: none; font-size: 13px; color: var(--text-muted); }
+@media (max-width: 599px) { .projects-section .project-text > .project-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+.projects-section .project-body { padding: 0 4px 12px 30px; }
 .projects-section .project-latest { margin: 6px 0 var(--s-2); overflow-wrap: anywhere; }
 .projects-section .project-goal { margin: 0 0 var(--s-2); color: var(--text); overflow-wrap: anywhere; }
 .projects-section .project-done, .projects-section .project-cards { list-style: none; padding: 0; margin: 0 0 var(--s-2); }
@@ -1722,7 +1727,6 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-app-pin.tone-quiet { color: var(--text-muted); }
 .projects-section .project-add-app > summary, .projects-section .project-app-answers > summary { cursor: pointer; list-style: none; min-height: 36px; display: inline-flex; align-items: center; }
 .projects-section .project-apps-status:empty { display: none; }
-@media (max-width: 480px) { .projects-section .project-body { padding-left: 12px; } }
 /* The project's app strip in an open conversation: fixed above the messages (which scroll on their own). */
 .chat-appstrip { display: flex; align-items: center; gap: var(--s-2); min-width: 0; padding: 6px 6px 6px 12px; border: 1px solid var(--hairline); border-left: 3px solid var(--accent); border-radius: var(--r-md); background: var(--surface-raised); }
 .chat-appstrip[hidden] { display: none; }

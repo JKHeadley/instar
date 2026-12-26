@@ -11,8 +11,8 @@ import { projectsView, appPath, appNavigation, checkAnswerWords } from './projec
 import { requestId } from './conversation-write-continuity.js';
 
 const DONE_MARK = { pass: '✓', fail: '✗', unknown: '·', waiting: '○' };
-/** The console's own dot classes (console.css .dot.attn / .bad / .unknown; plain .dot is ok; quiet is a muted ok). */
-const DOT = { attn: 'dot attn', bad: 'dot bad', unknown: 'dot unknown', ok: 'dot', quiet: 'dot quiet' };
+/** One sign per state, told apart by its shape as well as its colour; the state's words stand beside it (read aloud on a phone). */
+const STATE_MARK = { 'waiting-on-you': '!', 'stopped-retrying': '■', stalled: '×', drifting: '~', 'claims-done': '◐', moving: '→', quiet: '○', paused: '‖', done: '✓' };
 /** Rows the person opened stay open across the page's refresh and after a tap re-reads the projects. */
 const openRows = new Set();
 /** The Finished fold stays as the person left it across a refresh. */
@@ -154,8 +154,7 @@ function appsDetail(p, ctx) {
 
 function projectRow(p, ctx) {
   const v = p.apps;
-  // Folded, the row says only what it needs from you or why it stopped; the ordinary report stands in the opened row.
-  const why = p.waitingLine || p.stoppedLine;
+  // Folded, a row is its state, its name and what it needs from you; counts, reasons and the report stand in the opened row.
   let details;
   const more = v.more ? el('button', { type: 'button', class: 'btn-quiet btn-inline project-open', text: 'More apps', onclick: (ev) => {
     ev.preventDefault(); ev.stopPropagation();
@@ -166,11 +165,11 @@ function projectRow(p, ctx) {
     if (box && box.focus) box.focus();
   } }) : null;
   const summary = el('summary', { class: 'project-summary' },
-    el('span', { class: DOT[p.tone] || 'dot', 'aria-hidden': 'true' }),
+    el('span', { class: 'project-mark', 'aria-hidden': 'true', text: STATE_MARK[p.state] || (p.tracked ? '?' : '•') }),
     el('span', { class: 'project-text' },
       el('span', { class: 'project-title', text: p.title }),
-      el('span', { class: 'project-state', text: [p.stateWords, p.doneLine, p.cardsLine].filter(Boolean).join(' · ') }),
-      why ? el('span', { class: 'project-report', text: why }) : null,
+      el('span', { class: 'project-state', text: p.stateWords }),
+      p.waitingLine ? el('span', { class: 'project-report', text: p.waitingLine }) : null,
       v.headline ? summaryEl(v.headline, 'project-app-line') : null,
       v.hint ? el('span', { class: 'project-app-hint', text: v.hint }) : null,
       v.buttons.length ? el('span', { class: 'project-app-buttons' }, v.buttons.map((a) => openLink(p.key, a)), more) : null),
@@ -178,9 +177,11 @@ function projectRow(p, ctx) {
   details = el('details', { class: `project-row tone-${p.tone}`, 'data-project': p.key, open: openRows.has(p.key) },
     summary,
     el('div', { class: 'project-body' },
+      el('p', { class: 'need-sub project-facts', text: [p.stateWords, p.doneLine, p.cardsLine].filter(Boolean).join(' · ') }),
+      p.stoppedLine ? el('p', { class: 'card-line', text: p.stoppedLine }) : null,
       p.pausedLine ? el('p', { class: 'need-sub', text: p.pausedLine }) : null,
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,
-      p.reportLine && p.reportLine !== why ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
+      p.reportLine && p.reportLine !== p.waitingLine && p.reportLine !== p.stoppedLine ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
       p.goal ? el('p', { class: 'project-goal', text: p.goal }) : null,
       p.checksLine || p.checkNow ? checkNowRow(p) : null,
       p.phoneLine || p.finishWhy ? el('p', { class: 'need-sub project-phone', text: [p.phoneLine, p.finishWhy ? `Finish: ${p.finishWhy}` : null].filter(Boolean).join(' ') }) : null,
