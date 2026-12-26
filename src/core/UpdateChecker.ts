@@ -878,7 +878,11 @@ export class UpdateChecker {
    * Roll back to the previous version.
    * Only available after a successful update has saved rollback info.
    */
-  async rollback(opts: { reason?: DowngradeReason } = {}): Promise<RollbackResult> {
+  async rollback(opts: {
+    reason?: DowngradeReason;
+    /** Only `instar server rollback` sets this: no guard is registered there, so nothing below this version is taken. */
+    stoppedServerMinimum?: string;
+  } = {}): Promise<RollbackResult> {
     const rollbackInfo = this.rollbackTarget(opts.reason ?? 'manual');
     if (!rollbackInfo) {
       return {
@@ -890,6 +894,10 @@ export class UpdateChecker {
     }
 
     const currentVersion = this.getInstalledVersion();
+    if (opts.stoppedServerMinimum !== undefined) {
+      const refusal = this.stoppedServerRefusal(rollbackInfo.previousVersion, currentVersion, opts.stoppedServerMinimum);
+      if (refusal) return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: `Rollback refused: ${refusal}.` };
+    }
     // identity-security piece 2c §4: after enrolment, never roll back below the minimum build. The caller gets
     // one plain refusal; lowering the fence first (an owner decision) is the way back.
     const fence = lastVerifiedFenceAt(this.stateDir);
@@ -919,9 +927,10 @@ export class UpdateChecker {
     const lifecycleFloor = path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
     // While live delivery records exist, only a manual rollback request may go back, only to the copy on this disk, and only when
     // both builds treat those records the same (deliveryReaderComparison.ts). The records and the floor stay.
-    const onlyLocalCopy = fs.existsSync(lifecycleFloor);
+    const liveRecords = fs.existsSync(lifecycleFloor);
+    const onlyLocalCopy = liveRecords || opts.stoppedServerMinimum !== undefined;
     let comparedGeneration: string | null = null;
-    if (onlyLocalCopy) {
+    if (liveRecords) {
       const difference = await this.liveDeliveryObstacle(rollbackInfo.previousVersion, currentVersion, opts.reason ?? 'manual', (generation) => { comparedGeneration = generation; });
       if (difference) {
         return {
@@ -934,7 +943,7 @@ export class UpdateChecker {
     }
     /** Asked right before the swap, after the last await: what was compared must still be what is there. */
     const assertUnchanged = (): void => {
-      if (onlyLocalCopy ? readSwapGeneration(this.stateDir) !== comparedGeneration : fs.existsSync(lifecycleFloor)) {
+      if (liveRecords ? readSwapGeneration(this.stateDir) !== comparedGeneration : fs.existsSync(lifecycleFloor)) {
         throw new Error('the installs or the delivery records changed while the rollback was being prepared');
       }
     };
@@ -985,9 +994,9 @@ export class UpdateChecker {
           // Under the swap lock with a generation bump (held-in-service-copy.md).
           guardedSwap(this.stateDir, () => {
             // Another process may have swapped, or a first live record appeared, while this one waited for the lock.
-            const changed = onlyLocalCopy
-              ? this.runnableInstallVersion(shadowDir) !== currentVersion || this.runnableInstallVersion(previousDir) !== rollbackInfo.previousVersion
-              : fs.existsSync(lifecycleFloor);
+            const changed = (onlyLocalCopy
+              && (this.runnableInstallVersion(shadowDir) !== currentVersion || this.runnableInstallVersion(previousDir) !== rollbackInfo.previousVersion))
+              || (!liveRecords && fs.existsSync(lifecycleFloor));
             if (changed) {
               throw new Error('the installs changed while the rollback was being prepared');
             }
@@ -1007,7 +1016,7 @@ export class UpdateChecker {
           // candidateDir now holds the version rolled back from; the finally block retires it.
         }
       } else if (onlyLocalCopy) {
-        throw new Error('the local copy failed validation, and a fresh download was not compared with the running build');
+        throw new Error('the local copy is missing or failed validation, and a fresh download was not compared with the running build');
       } else {
         fs.mkdirSync(candidateDir, { recursive: true });
         fs.writeFileSync(path.join(candidateDir, 'package.json'), JSON.stringify({ name: 'instar-shadow', private: true }, null, 2));
@@ -1104,6 +1113,15 @@ export class UpdateChecker {
     if (reason !== 'manual') return null;
     const kept = this.runnableInstallVersion(path.join(this.stateDir, 'shadow-install.previous'));
     return kept && olderBuild(kept, current) ? { previousVersion: kept, updatedVersion: current, updatedAt: '' } : null;
+  }
+
+  /** Why a rollback with a stopped server may not happen, or null. The guards of a running server are not there to ask. */
+  private stoppedServerRefusal(target: string, running: string, minimum: string): string | null {
+    const installed = this.runnableInstallVersion(path.join(this.stateDir, 'shadow-install'));
+    if (installed === null || installed !== running) return `the installed version (${installed ?? 'unreadable'}) is not the one this command belongs to (v${running})`;
+    if (!olderBuild(target, running)) return `v${target} is not older than v${running}`;
+    if (!versionAtLeast(target, minimum)) return `v${target} is older than v${minimum}, and only a running server can check what that needs`;
+    return null;
   }
 
   /** Why a rollback may not happen while live delivery records exist, or null when nothing stands in the way. */

@@ -15,7 +15,7 @@ import {
   canSwitchDoor, profileKeyOf, DOOR, attachmentMessage, historyUrl, historyErrorWords, historyText, topicOf, topicHistoryUrl, topicHistoryEntry, TOPIC_HISTORY_PAGE, KEYS, STOP_KEY, frame, nextHistoryBatch, streamErrorWords, composerRows, modelWords, HISTORY_FIRST,
 } from './sessions-model.js';
 import { createInputTracker, WORDS } from './input-model.js';
-import { el, setKids, pageHead, sheet, closeSheet, story, details, note, noteLinked, cantTell, MACHINES_PAGE } from './ui.js';
+import { el, setKids, pageHead, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, noteLinked, cantTell, MACHINES_PAGE } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { topicNameMap } from './topic-names.js';
 import { openPasteSheet, pasteOnMessage } from './paste.js';
@@ -707,8 +707,8 @@ function closeBlock(view) {
       const x = await send(req.method, req.path, req.body);
       const w = closeResultWords(s, x.status, x.data);
       status.textContent = w.text;
-      if (w.ok) setTimeout(() => { closeSheet(); if (st.view === view) location.hash = listHref; else if (st.ctx) renderSessions(st.main, st.ctx); }, 900);
-      else if (w.unknown) setTimeout(() => { closeSheet(); renderSessions(st.main, st.ctx); }, 1500);
+      if (w.ok) setTimeout(() => { closeSheetOf(box); if (st.view === view && !sheetIsOpen()) location.hash = listHref; else if (st.ctx) renderSessions(st.main, st.ctx); }, 900);
+      else if (w.unknown) setTimeout(() => { closeSheetOf(box); renderSessions(st.main, st.ctx); }, 1500);
       else go.disabled = false;
     });
     setKids(box, el('div', { class: 'confirm' }, closeConfirmWords(s, title).map((t) => el('p', { class: 'confirm-text', text: t })), el('div', { class: 'confirm-row' }, back, go), status));
@@ -891,7 +891,7 @@ async function newSessionSheet() {
     const w = createResultWords(x.status, x.data, req.body.name);
     status.textContent = w.text;
     go.disabled = false;
-    if (w.ok) { setTimeout(() => { closeSheet(); renderSessions(st.main, st.ctx); }, w.warn ? 2500 : 1200); }
+    if (w.ok) { setTimeout(() => { closeSheetOf(status); renderSessions(st.main, st.ctx); }, w.warn ? 2500 : 1200); }
   });
 
   sheet({ title: 'New session' }, field('Name', name), field('Where to talk to it', platform), field(DOOR.Word, door, doorHint), field('Model', model), regime, machineField,

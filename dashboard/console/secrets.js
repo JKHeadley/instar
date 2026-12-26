@@ -9,7 +9,7 @@ import {
   topicNameMap, conversationChoices, requestCard, requestBody, testRequestBody, resultWords, shareWords,
   leftWords, TTL_CHOICES,
 } from './secrets-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, firstPaint, markNeed, askLink } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, firstPaint, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
 const RECORD_KEYS = ['token', 'topicId', 'createdAt', 'expiresAt'];
@@ -140,7 +140,7 @@ function cancelBlock(c, deps) {
       const x = await send('DELETE', `/secrets/pending/${encodeURIComponent(c.token)}`);
       const w = resultWords('cancel', x.status, x.data);
       status.textContent = w.text;
-      if (w.ok || w.gone) setTimeout(() => { closeSheet(); deps.refresh(); }, 900); else go.disabled = false;
+      if (w.ok || w.gone) setTimeout(() => { closeSheetOf(box); deps.refresh(); }, 900); else go.disabled = false;
     });
     setKids(box, el('div', { class: 'confirm' }, el('p', { class: 'confirm-text', text: 'The link stops working.' }), el('div', { class: 'confirm-row' }, back, go), status));
   });

@@ -168,6 +168,8 @@ export function closeSheet() {
   if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
   if (onClose) onClose();
 }
+/** A form that closes itself some time after its answer: only if it is still the open one. `node` is something in that form. */
+export function closeSheetOf(node) { if (openSheet && openSheet.root.contains(node)) closeSheet(); }
 export function sheetIsOpen() { return Boolean(openSheet); }
 
 /** Story lines: label + text pairs. */
@@ -243,7 +245,7 @@ export function actionButton({ label, kind = 'primary', confirm, reason, run, do
         if (input && !input.value.trim()) { status.textContent = 'A reason is needed.'; input.focus(); return; }
         go.disabled = true; status.textContent = 'Working…';
         const r = await run(input ? input.value.trim() : undefined);
-        if (r.ok) { status.textContent = r.message || 'Done.'; box.replaceChildren(status); if (done) done(); }
+        if (r.ok) { status.textContent = r.message || 'Done.'; box.replaceChildren(status); if (done) done(box); }
         else { status.textContent = r.message || 'That did not work.'; go.disabled = false; }
       });
       return;
@@ -251,7 +253,7 @@ export function actionButton({ label, kind = 'primary', confirm, reason, run, do
     (async () => {
       btn.disabled = true; status.textContent = 'Working…';
       const r = await run();
-      if (r.ok) { status.textContent = r.message || 'Done.'; btn.remove(); if (done) done(); }
+      if (r.ok) { status.textContent = r.message || 'Done.'; btn.remove(); if (done) done(box); }
       else { status.textContent = r.message || 'That did not work.'; btn.disabled = false; }
     })();
   });

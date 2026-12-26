@@ -14,7 +14,7 @@
 import {
   buildAgentsPage, threadModel, inviteResultWords, pinResultWords, bearerResultWords, enableWords, bindRequest, bindResultWords, localTime,
 } from './agents-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, details, note, cantTell, askPin, firstPaint, markNeed, askLink } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, cantTell, askPin, firstPaint, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
@@ -152,7 +152,7 @@ function waitingCard(w, deps) {
     body.pin = '';
     const words = pinResultWords(r.status, r.data, okText);
     status.textContent = words.text;
-    if (words.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 900); else button.disabled = false;
+    if (words.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); else button.disabled = false;
   };
   const plain = async (route, method, okText, button) => {
     button.disabled = true; status.textContent = 'Working…';
@@ -256,14 +256,14 @@ function openInvite(i, deps) {
     const body = { pin: pin.pin }; pin.pin = '';
     const r = await send(`/threadline/pairing/invites/${encodeURIComponent(i.iid)}/own-agent`, body); body.pin = '';
     const w = pinResultWords(r.status, r.data, 'Got it: when your other agent accepts this invite, I finish the pairing by myself.');
-    status.textContent = w.text; if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 900); else own.disabled = false;
+    status.textContent = w.text; if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); else own.disabled = false;
   });
   const cancel = el('button', { class: 'btn-quiet btn-danger-outline', type: 'button', text: 'Cancel this invite' });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true; status.textContent = 'Working…';
     const r = await send(`/threadline/pairing/invites/${encodeURIComponent(i.iid)}`, {}, 'DELETE');
     const w = bearerResultWords(r.status, r.data, 'Cancelled. That invite no longer works.');
-    status.textContent = w.text; if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 900); else cancel.disabled = false;
+    status.textContent = w.text; if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); else cancel.disabled = false;
   });
   sheet({ title: 'Unused invitation' }, story([{ label: 'State', text: 'not used yet' }, { label: 'Expires', text: localTime(i.exp) }]), el('div', { class: 'sheet-actions' }, own, cancel), status, details(i, ['iid', 'state', 'exp', 'createdAt']));
 }
@@ -329,7 +329,7 @@ function bindBlock(c, deps) {
     const r = await send('/threadline/hub/bind', bindRequest(action, c.id, t));
     const w = bindResultWords(r.status, r.data);
     status.textContent = w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1200); else button.disabled = false;
+    if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 1200); else button.disabled = false;
   };
   const open = el('button', { class: 'btn-quiet', type: 'button', text: 'Open as its own topic' });
   open.addEventListener('click', () => run(open, 'open'));

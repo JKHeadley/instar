@@ -73,12 +73,14 @@ function buildMigrator(projectDir: string) {
     migrateConfig: (result: MigrationResult) => void;
     migrateClaudeMd: (result: MigrationResult) => void;
     migrateBackupManifest: (result: MigrationResult) => void;
+    migrateFrameworkShadowCapabilities: (result: MigrationResult) => void;
   };
   return {
     stateDir,
     runConfig: internals.migrateConfig.bind(migrator),
     runClaudeMd: internals.migrateClaudeMd.bind(migrator),
     runBackupManifest: internals.migrateBackupManifest.bind(migrator),
+    runShadows: internals.migrateFrameworkShadowCapabilities.bind(migrator),
   };
 }
 
@@ -262,6 +264,84 @@ describe('Topic Profile migrations (TOPIC-PROFILE-SPEC §12/§12.5)', () => {
 
       const content = fs.readFileSync(claudeMdPath, 'utf-8');
       expect(countOccurrences(content, SECTION_MARKER)).toBe(1);
+    });
+  });
+
+  describe('a plain request is the confirmation', () => {
+    const OLD_ASK = 'propose the change back in plain words, confirm';
+    const UPGRADE = 'CLAUDE.md: a plain request to change this conversation is carried out without asking again';
+    const OLD_SENTENCES = [
+      'that IS the request — propose the change back in plain words, confirm, and the pin is durable from then on.',
+      'Other requests use the proposal flow.',
+      '**Propose a pin for the operator\'s "yes" (my write path):**',
+    ];
+    const expectNewRule = (content: string) => {
+      expect(content).not.toContain(OLD_ASK);
+      expect(content).not.toContain('(my write path)');
+      expect(content).toContain('(another conversation, another person, or a refused direct write)');
+      expect(content).toContain('that message IS the confirmation when it comes from the operator of this conversation. Do not ask them again');
+      expect(content).toContain('For another conversation, for a request from anyone else, or when the direct write is refused, use propose; never go around a refusal.');
+    };
+
+    it('new agents get the rule from the template, and the update has nothing to change there', () => {
+      const { runClaudeMd } = buildMigrator(projectDir);
+      const claudeMdPath = path.join(projectDir, 'CLAUDE.md');
+      const template = generateClaudeMd('test', 'TestAgent', 4042, false);
+      expectNewRule(template);
+      fs.writeFileSync(claudeMdPath, template);
+      const result = emptyResult();
+      runClaudeMd(result);
+      expect(result.upgraded).not.toContain(UPGRADE);
+    });
+
+    it('an agent without the section gets the new rule', () => {
+      const { runClaudeMd } = buildMigrator(projectDir);
+      const claudeMdPath = path.join(projectDir, 'CLAUDE.md');
+      fs.writeFileSync(claudeMdPath, '# CLAUDE.md — test\n');
+      runClaudeMd(emptyResult());
+      expectNewRule(fs.readFileSync(claudeMdPath, 'utf-8'));
+    });
+
+    it('an agent with the old wording is reworded once, its own lines stay', () => {
+      const { runClaudeMd } = buildMigrator(projectDir);
+      const claudeMdPath = path.join(projectDir, 'CLAUDE.md');
+      fs.writeFileSync(claudeMdPath, [
+        '# CLAUDE.md — test', '', 'My own line.', '',
+        `${SECTION_MARKER} — when the user says "pin this topic to Fable", ${OLD_SENTENCES[0]} Tail stays.`,
+        `- **Direct owner model orders.** ${OLD_SENTENCES[1]}`,
+        '- What is this topic pinned to? `curl http://localhost:4042/topic-profile/TOPIC_ID`',
+        `- ${OLD_SENTENCES[2]} \`POST http://localhost:4042/topic-profile/TOPIC_ID/propose\``, '',
+      ].join('\n'));
+      const first = emptyResult();
+      runClaudeMd(first);
+      expect(first.errors).toEqual([]);
+      expect(first.upgraded).toContain(UPGRADE);
+      const content = fs.readFileSync(claudeMdPath, 'utf-8');
+      expectNewRule(content);
+      for (const old of OLD_SENTENCES) expect(content).not.toContain(old);
+      expect(content).toContain('My own line.');
+      expect(content).toContain('Tail stays.');
+      expect(countOccurrences(content, SECTION_MARKER)).toBe(1);
+      const second = emptyResult();
+      runClaudeMd(second);
+      expect(second.upgraded).not.toContain(UPGRADE);
+    });
+
+    it('Codex and Gemini instructions with the old wording are reworded too', () => {
+      const { runClaudeMd, runShadows } = buildMigrator(projectDir);
+      fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), generateClaudeMd('test', 'TestAgent', 4042, false));
+      const files = ['AGENTS.md', 'GEMINI.md'].map((name) => path.join(projectDir, name));
+      for (const file of files) {
+        fs.writeFileSync(file, `# Instructions\n\nMy own line.\n\n${SECTION_MARKER} — ${OLD_SENTENCES[0]}\n- ${OLD_SENTENCES[2]} /topic-profile/TOPIC_ID/propose\n`);
+      }
+      runClaudeMd(emptyResult());
+      runShadows(emptyResult());
+      for (const file of files) {
+        const content = fs.readFileSync(file, 'utf-8');
+        expectNewRule(content);
+        expect(content).toContain('My own line.');
+        expect(countOccurrences(content, SECTION_MARKER)).toBe(1);
+      }
     });
   });
 

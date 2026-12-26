@@ -931,12 +931,29 @@ export function stripRetiredJevReviewFlagCard(raw: string, port: number): { cont
 }
 
 /**
+ * A plain request in the conversation itself is the confirmation: the older Topic Profile wording
+ * told agents to ask again. Exact old text -> new text, for instructions already on disk.
+ */
+const TOPIC_PROFILE_PLAIN_REQUEST_REWORDING: ReadonlyArray<readonly [string, string]> = [
+  ['that IS the request — propose the change back in plain words, confirm, and the pin is durable from then on.',
+    'that message IS the confirmation when it comes from the operator of this conversation. Do not ask them again: write it directly (`POST /topic-profile/TOPIC_ID`, same headers and fields as the propose call below), then tell them once the new model really answers. Accepted is not running, and a field listed under `shadowed` or `refusedFields` was not applied. Ask only when something is missing: no model named, a model this machine does not offer, or an idea instead of a request ("should we use Codex here?"). For another conversation, for a request from anyone else, or when the direct write is refused, use propose; never go around a refusal.'],
+  ['Other requests use the proposal flow.',
+    'Other requests about another conversation use the proposal flow.'],
+  ['**Propose a pin for the operator\'s "yes" (my write path):**',
+    '**Propose a pin for the operator\'s "yes" (another conversation, another person, or a refused direct write):**'],
+];
+
+function rewordTopicProfilePlainRequest(content: string): string {
+  return TOPIC_PROFILE_PLAIN_REQUEST_REWORDING.reduce((text, [before, after]) => text.replace(before, () => after), content);
+}
+
+/**
  * The Topic Profile card's propose bullet (spec retire-staged-features-2026-10-25): the agent's
  * write path, worded exactly as `POST /topic-profile/:topicId/propose` behaves (routes.ts). Byte-
  * identical to the generateClaudeMd bullet; content-sniff key `/topic-profile/TOPIC_ID/propose`.
  */
 export function topicProfileProposeBullet(port: number): string {
-  return `- **Propose a pin for the operator's "yes" (my write path):** \`curl -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-Request: 1" http://localhost:${port}/topic-profile/TOPIC_ID/propose -H 'Content-Type: application/json' -d '{"framework":"codex-cli"}'\` (fields: \`framework\` / \`model\` / \`modelTier\` / \`thinkingMode\` / \`effort\` / \`escalationOverride\`, a string or null each; \`messageOriginDisplay\`, an object or null). The server renders the echo into the topic; the operator's "yes" converts it into the operator-attributed write. Without \`X-Instar-Request: 1\` → 403; non-Telegram topic → 409; malformed field → 400; profiles not wired → 503; proposal churn → 429; echo undelivered → 502 and the slot is disarmed.`;
+  return `- **Propose a pin for the operator's "yes" (another conversation, another person, or a refused direct write):** \`curl -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-Request: 1" http://localhost:${port}/topic-profile/TOPIC_ID/propose -H 'Content-Type: application/json' -d '{"framework":"codex-cli"}'\` (fields: \`framework\` / \`model\` / \`modelTier\` / \`thinkingMode\` / \`effort\` / \`escalationOverride\`, a string or null each; \`messageOriginDisplay\`, an object or null). The server renders the echo into the topic; the operator's "yes" converts it into the operator-attributed write. Without \`X-Instar-Request: 1\` → 403; non-Telegram topic → 409; malformed field → 400; profiles not wired → 503; proposal churn → 429; echo undelivered → 502 and the slot is disarmed.`;
 }
 
 /**
@@ -18440,7 +18457,7 @@ Claude Code can report session events (tool used, subagent started/stopped, stop
     // idempotent and skips template-generated CLAUDE.md files.
     if (!content.includes('Topic Profile (per-topic model')) {
       const section = `
-**Topic Profile (per-topic model, thinking, framework pins)** — Every conversation topic can carry a durable profile pinning its BASELINE model (an explicit id OR a tier — never both), thinking depth (\`off\`/\`low\`/\`medium\`/\`high\`/\`max\`), and framework (\`claude-code\`/\`codex-cli\`/…). Pins survive restarts and follow the topic. **The conversational surface is PRIMARY** (PROACTIVE — these are the triggers): when the user says "use codex here", "pin this topic to Fable", or "set high thinking on this topic", that IS the request — propose the change back in plain words, confirm, and the pin is durable from then on. NEVER instruct the user to type \`/topic\`; the \`/topic\` command exists only as a power-user convenience.
+**Topic Profile (per-topic model, thinking, framework pins)** — Every conversation topic can carry a durable profile pinning its BASELINE model (an explicit id OR a tier — never both), thinking depth (\`off\`/\`low\`/\`medium\`/\`high\`/\`max\`), and framework (\`claude-code\`/\`codex-cli\`/…). Pins survive restarts and follow the topic. **The conversational surface is PRIMARY** (PROACTIVE — these are the triggers): when the user says "use codex here", "pin this topic to Fable", or "set high thinking on this topic", that message IS the confirmation when it comes from the operator of this conversation. Do not ask them again: write it directly (\`POST /topic-profile/TOPIC_ID\`, same headers and fields as the propose call below), then tell them once the new model really answers. Accepted is not running, and a field listed under \`shadowed\` or \`refusedFields\` was not applied. Ask only when something is missing: no model named, a model this machine does not offer, or an idea instead of a request ("should we use Codex here?"). For another conversation, for a request from anyone else, or when the direct write is refused, use propose; never go around a refusal. NEVER instruct the user to type \`/topic\`; the \`/topic\` command exists only as a power-user convenience.
 - What is this topic pinned to? \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/topic-profile/TOPIC_ID\` — Registry First: read it, never guess (no entry = the topic runs on defaults).
 ${topicProfileProposeBullet(port)}
 - Why/when did a pin change? Read \`logs/topic-profile-changes.jsonl\` — the per-change audit (who set what, when, old → new).
@@ -18456,7 +18473,7 @@ ${topicProfileProposeBullet(port)}
     if (content.includes('Topic Profile (per-topic model') && !content.includes('**Direct owner model orders.**')) {
       const at = content.indexOf('- What is this topic pinned to? `curl');
       if (at >= 0) {
-        content = content.slice(0, at) + '- **Direct owner model orders.** In a private Telegram conversation with live profile controls, the owner can say “All sessions using Opus 4.8 should swap to Opus 5.5” or replace “All sessions” with “Topic 23”. Use exact catalog versions. The server saves the model for the next launch of matching local conversations without interrupting them. Other requests use the proposal flow.\n' + content.slice(at);
+        content = content.slice(0, at) + '- **Direct owner model orders.** In a private Telegram conversation with live profile controls, the owner can say “All sessions using Opus 4.8 should swap to Opus 5.5” or replace “All sessions” with “Topic 23”. Use exact catalog versions. The server saves the model for the next launch of matching local conversations without interrupting them. Other requests about another conversation use the proposal flow.\n' + content.slice(at);
         patched = true;
         result.upgraded.push('CLAUDE.md: documented direct owner model orders');
       }
@@ -18475,6 +18492,15 @@ ${topicProfileProposeBullet(port)}
         patched = true;
         result.upgraded.push('CLAUDE.md: added the topic-profile propose bullet (POST /topic-profile/TOPIC_ID/propose) to the Topic Profile section');
       }
+    }
+
+    // Plain request = confirmation: reword the three sentences on agents that already have the
+    // section. Exact matches only, so an edited sentence is left alone; a second run finds nothing.
+    const plainRequestContent = rewordTopicProfilePlainRequest(content);
+    if (plainRequestContent !== content) {
+      content = plainRequestContent;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: a plain request to change this conversation is carried out without asking again');
     }
 
     // Dashboard door + model controls (docs/specs/dashboard-door-model-controls.md
@@ -19460,6 +19486,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         mirrored++;
       }
 
+      const plainRequestShadow = rewordTopicProfilePlainRequest(appended);
+      if (plainRequestShadow !== appended) {
+        appended = plainRequestShadow;
+        mirrored++;
+      }
       const refreshedInboxShadow = refreshFeedbackInboxTokenAwareness(appended);
       if (refreshedInboxShadow !== appended) {
         appended = refreshedInboxShadow;

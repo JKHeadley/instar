@@ -9,7 +9,7 @@ import {
   walkToEnabled, canTurnOff, canUndoOff, needsConsent, facts, applyText, refusalText, PROFILE_LABEL, PROFILE_SENTENCE, STATE_WORD,
 } from './allowed-model.js';
 import { buildServices } from './services-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, actionButton, askPin, operatorSession, forgetOperatorSession, firstPaint, arrivalScroll, markNeed } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, actionButton, askPin, operatorSession, forgetOperatorSession, firstPaint, arrivalScroll, markNeed } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
 const featureErrors = new Map(); // feature id → the server's last refusal, shown beside the row
@@ -132,7 +132,7 @@ function confirmProfile(profile, target, post, refresh) {
   go.addEventListener('click', async () => {
     go.disabled = true; status.textContent = 'Switching…';
     const r = await post('/autonomy/profile', { profile: target, reason: why.value.trim() || 'Changed in the console' });
-    if (r.ok) { status.textContent = `Switched to ${PROFILE_LABEL[target]}.`; setTimeout(() => { closeSheet(); refresh(); }, 700); }
+    if (r.ok) { status.textContent = `Switched to ${PROFILE_LABEL[target]}.`; setTimeout(() => { closeSheetOf(status); refresh(); }, 700); }
     else { status.textContent = r.reason; go.disabled = false; }
   });
   sheet({ title: `Switch to ${PROFILE_LABEL[target]}?` },
@@ -197,7 +197,7 @@ async function guardWrite(r, method, body, okText, refresh) {
   const x = await send(method, `/guards/${encodeURIComponent(r.guardKey)}/accept-fallback`, { ...body, pin: pin.pin });
   pin.pin = '';
   status.textContent = x.ok ? okText : x.status === 403 ? 'That PIN was not accepted.' : errWords(x);
-  if (x.ok) setTimeout(() => { closeSheet(); refresh(); }, 1000);
+  if (x.ok) setTimeout(() => { closeSheetOf(status); refresh(); }, 1000);
 }
 
 // ── Suggestions ───────────────────────────────────────────────────────────
@@ -300,7 +300,7 @@ function openFeature(f, refresh) {
         confirmChallenge: () => challenge(confirmBox),
         onStep: (s) => { status.textContent = `Now “${STATE_WORD[s] || s}”…`; },
       });
-      if (res.ok) { featureErrors.delete(f.id); status.textContent = res.message; setTimeout(() => { closeSheet(); refresh(); }, 1500); }
+      if (res.ok) { featureErrors.delete(f.id); status.textContent = res.message; setTimeout(() => { closeSheetOf(status); refresh(); }, 1500); }
       else { if (!res.cancelled) featureErrors.set(f.id, res.message); status.textContent = res.message; go.disabled = false; }
     });
     row.append(go);

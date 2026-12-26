@@ -1,0 +1,202 @@
+{
+  "ts": "2026-12-26T05:51:29.080Z",
+  "slug": "group-own-form-and-way-back",
+  "headCommit": "fc71b2ffc56e1127ddb99de5114bbcd30d6b06af",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: dashboard/console/secrets.js matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 261,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/agents.js",
+      "dashboard/console/allowed.js",
+      "dashboard/console/development.js",
+      "dashboard/console/mandates.js",
+      "dashboard/console/promises.js",
+      "dashboard/console/schedule.js",
+      "dashboard/console/secrets.js",
+      "dashboard/console/sessions.js",
+      "dashboard/console/ui.js",
+      "src/cli.ts",
+      "src/commands/serverRollback.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/UpdateChecker.ts",
+      "src/data/awareness/server-rollback.md",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 208,
+    "deletedLines": 53
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "077e3026d115d1154e51bd6428e2ef245cc785a3aec17aed2942a3c1fe606a6b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no timer or route is added; the one new command calls the rollback that exists already, or less.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T05-51-07-987Z-group-own-form-and-way-back-8cd725b5.json",
+      "hash": "8f11ccb201071f6917b05f49cd398628d493bc31",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-form-and-way-back.md",
+      "hash": "77c02a74ba3682fec7125a046b69d64ed2a5ee2f",
+      "stagedHash": "77c02a74ba3682fec7125a046b69d64ed2a5ee2f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 64
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 395
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 649
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/agents.js",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "4f4d56d553deaf27502d6a3bae823ce5b7d30d81",
+        "stagedBlob": "e61ceb2182007abe1b94c09ad8e921d13dd9845c"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "645daf78c22175452ee894a996b2e4e9c1116090",
+        "stagedBlob": "a2fd9895fd6794926f48a0ee4707b9bd5f31a891"
+      },
+      {
+        "path": "dashboard/console/development.js",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "e41f525ef7a5460c7e12ce7522cc6a78c46117b1",
+        "stagedBlob": "df476d776d266f8221a70a40e03cb37286e7d858"
+      },
+      {
+        "path": "dashboard/console/mandates.js",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "87e5282673ccb0f63f9d7da876cde4f136f7d977",
+        "stagedBlob": "7e8e6dfe4441f5ccfa52c3fdd47ed5b24acd0bc3"
+      },
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "198652c10e37cfcde066e1fc0a54ae8c1a15dbdc",
+        "stagedBlob": "717d174c5038cbac0f991f12ab6ba1260bea4eb2"
+      },
+      {
+        "path": "dashboard/console/schedule.js",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "4ec9a48cef00955a4cf6b7aaf6a5dabfdca370a0",
+        "stagedBlob": "326451c865ae0de55f4983a77895ce6fd95b3187"
+      },
+      {
+        "path": "dashboard/console/secrets.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "4c6eb5bc2e5116d1ee1b0453a5ce6c83406ff2bb",
+        "stagedBlob": "5d104cf332f5b0e4e4588cf13a32ef35d98420dc"
+      },
+      {
+        "path": "dashboard/console/sessions.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "7e0030857021cb0a52662fce1f33bc6bc2b81ae5",
+        "stagedBlob": "3ca0524c438dcd0db6fd60871dc00c497c91fe0f"
+      },
+      {
+        "path": "dashboard/console/ui.js",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "59376d5972c34f670937577d587c9fac52aec339",
+        "stagedBlob": "b784cbad72801c8f073cfe9e28996286e14e381e"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "dcc5da8fa4ef93f6f82ccd0dce9fb09b7bc0550e",
+        "stagedBlob": "b824d31bcd4ee384cb3341f85038ed600cbbf238"
+      },
+      {
+        "path": "src/commands/serverRollback.ts",
+        "added": 83,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "af7d537f834c1c0289d5a85a36fca09fd88bedc7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 34,
+        "deleted": 3,
+        "baseBlob": "c496f01ca1263bd31dfd7c9fbca8fa0e9cdacbe6",
+        "stagedBlob": "56898f50dbf19af4d4f38a90139831ed5d10e2db"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 26,
+        "deleted": 8,
+        "baseBlob": "051d48dc598e01771847b514d6e01d575a7369ad",
+        "stagedBlob": "3f037f63aff77720d662058821e01b4713341abd"
+      },
+      {
+        "path": "src/data/awareness/server-rollback.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a9547410d4c61815095b5828141b63ff97905beb"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "f19353366cb656fea11ed4ed7614c584d501ecc6",
+        "stagedBlob": "71177f7790574618ce8bc905c28f6de064fc8707"
+      }
+    ]
+  }
+}

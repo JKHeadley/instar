@@ -9,7 +9,7 @@ import {
   issueRequest, revokeRequest, grantRequest, approveRequest, denyRequest, resultWords,
   FLOOR_ACTIONS, GRANT_DURATIONS, AUTHORITIES_TEMPLATE, humanAction, defaultExpiryLocal,
 } from './mandates-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, story, details, note, cantTell, askPin, firstPaint, markNeed } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, askPin, firstPaint, markNeed } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 
@@ -117,7 +117,7 @@ function declineSheet(r, cardStatus, deps) {
     const w = resultWords('deny', x.status, x.data);
     panel.querySelector('.action-status').textContent = w.text;
     cardStatus.textContent = w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 900);
+    if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 900);
   });
   sheet({ title: 'Decline this request?' }, el('p', { class: 'confirm-text', text: r.headline }), why, el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go), status);
   setTimeout(() => why.focus(), 50);
@@ -181,7 +181,7 @@ function grantForm(c, deps) {
     req.body.pin = '';
     const w = resultWords('grant', x.status, x.data);
     panel.querySelector('.action-status').textContent = w.ok && req.clamped ? `${w.text} It ends with the slip, not after.` : w.text;
-    if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1000);
+    if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
   });
   return el('div', { class: 'sheet-block grant-form' },
     el('h3', { class: 'eyebrow sub-label', text: 'Let a person act' }),
@@ -210,7 +210,7 @@ function revokeBlock(c, deps) {
       body.pin = '';
       const w = resultWords('revoke', x.status, x.data);
       panel.querySelector('.action-status').textContent = w.text;
-      if (w.ok) setTimeout(() => { closeSheet(); deps.refresh(); }, 1000);
+      if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
     });
     setKids(box, el('div', { class: 'confirm' }, el('p', { class: 'confirm-text', text: `Ends this slip${n ? ` and the ${n === 1 ? '1 grant' : `${n} grants`} it carries` : ''}, now. Can’t be undone.` }), why, el('div', { class: 'confirm-row' }, cancel, go), status));
     why.focus();
@@ -271,7 +271,7 @@ function issueSheet(deps) {
     req.body.pin = '';
     const w = resultWords('issue', x.status, x.data);
     panel.querySelector('.action-status').textContent = w.text;
-    if (w.ok || w.issued) setTimeout(() => { closeSheet(); deps.refresh(); }, 1200);
+    if (w.ok || w.issued) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1200);
   });
   const field = (label, hint, input) => el('label', { class: 'limit-field' }, el('span', { text: label }), input, hint ? el('span', { class: 'card-note', text: hint }) : null);
   sheet({ title: 'Write a slip by hand' },
