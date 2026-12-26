@@ -797,6 +797,7 @@ import {
   suspendAutonomousTopicForMove,
   setAutonomousPreparationState,
   liveAutonomousRunGoal,
+  autonomousRunFileUnreadable,
   DEFAULT_MAX_CONCURRENT_AUTONOMOUS,
 } from '../core/AutonomousSessions.js';
 import { AutonomousRunStore, hashPathSet, type AutonomousRunRecord } from '../core/AutonomousRunStore.js';
@@ -8235,6 +8236,7 @@ export function createRoutes(ctx: RouteContext): Router {
   let stopGateShadowInFlight = 0;
   let stopGateShadowSkipped = 0;
   let stopGateShadowNotSampled = 0;
+  let stopGateShadowNotAsked = 0;
   // CMT-3286: shadow-only replay of a verdict for an unchanged judged input, so a
   // repeated identical stop does not pay a second model call on the shared login.
   const stopGateShadowReplay = new StopGateShadowReplay<AuthorityResult>();
@@ -8419,6 +8421,26 @@ export function createRoutes(ctx: RouteContext): Router {
         shortCircuit: 'continue-ceiling',
         priorCount,
       });
+      return;
+    }
+
+    // In shadow mode the hook never acts on the answer; only StopNotifier can
+    // tell somebody about it. With the self-deferral guard off the hook would
+    // still wait for the model, so do not ask when nobody could hear the answer.
+    // Whatever cannot be read counts as "could": then the model is asked.
+    const answerCouldBeHeard = (): boolean => {
+      if (ctx.stopNotifier === null) return false; // no Telegram, or switched off
+      try {
+        if (stopTopicId && !liveRunGoal && autonomousRunFileUnreadable(ctx.config.stateDir, stopTopicId)) return true;
+        return ctx.stopNotifier.nobodyToTell({ autonomousActive, topicId: stopTopicId, runGoal: liveRunGoal }) === null;
+      } catch {
+        // @silent-fallback-ok — an unknown listener is asked for, never skipped.
+        return true;
+      }
+    };
+    if (mode === 'shadow' && selfDeferralGuardOn === false && !answerCouldBeHeard()) {
+      stopGateShadowNotAsked += 1;
+      res.json({ eventId, decision: 'allow', rule: null, reminder: '', shortCircuit: 'shadow-not-asked' });
       return;
     }
 
@@ -8807,7 +8829,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const events = db.recentEvents(limit);
-    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped, notSampled: stopGateShadowNotSampled }, shadowReplays: stopGateShadowReplay.replayed() });
+    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped, notSampled: stopGateShadowNotSampled, notAsked: stopGateShadowNotAsked }, shadowReplays: stopGateShadowReplay.replayed() });
   });
 
   router.post('/internal/stop-gate/annotations', (req, res) => {

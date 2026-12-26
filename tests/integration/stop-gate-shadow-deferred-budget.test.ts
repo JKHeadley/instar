@@ -209,7 +209,7 @@ describe('stop-gate shadow mode — deferred recording on the wide budget', () =
     expect(rows).toHaveLength(4);
     expect(calls).toBe(4);
     const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: { Authorization: 'Bearer test-token' } })).json() as { shadow: { inFlight: number; skippedAtCapacity: number } };
-    expect(log.shadow).toEqual({ inFlight: 0, skippedAtCapacity: 1, notSampled: 0 });
+    expect(log.shadow).toEqual({ inFlight: 0, skippedAtCapacity: 1, notSampled: 0, notAsked: 0 });
   });
 
   it('a slot stays held while a timed-out provider call is still running', async () => {

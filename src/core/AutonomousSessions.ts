@@ -159,6 +159,23 @@ export function liveAutonomousRunGoal(stateDir: string, topic: string | number):
 }
 
 /**
+ * True when `topic` has a run file that cannot be read. liveAutonomousRunGoal
+ * answers null for that as well as for "no run"; a caller that would do less
+ * work without a run asks here first.
+ */
+export function autonomousRunFileUnreadable(stateDir: string, topic: string | number): boolean {
+  const t = String(topic).trim();
+  if (!/^[\w-]+$/.test(t)) return false;
+  try {
+    fs.readFileSync(path.join(autonomousDir(stateDir), `${t}.local.md`), 'utf8');
+    return false;
+  } catch (err) {
+    // @silent-fallback-ok — the answer itself says that the file cannot be read; only "no such file" means no run.
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
+/**
  * Honest-recycle helper (honest-session-recycle-spec): the ACTIVE autonomous run
  * for `topic` with the seconds remaining on its window — or null when there is no
  * active run for the topic, or its window is already over. This is the single

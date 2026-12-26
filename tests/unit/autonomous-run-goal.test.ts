@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { liveAutonomousRunGoal } from '../../src/core/AutonomousSessions.js';
+import { autonomousRunFileUnreadable, liveAutonomousRunGoal } from '../../src/core/AutonomousSessions.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 let stateDir: string;
@@ -48,5 +48,17 @@ describe('liveAutonomousRunGoal', () => {
   it('refuses a topic id that is not a plain token (no path traversal)', () => {
     writeRun('82', { active: 'true', goal: '"x"' });
     expect(liveAutonomousRunGoal(stateDir, '../autonomous/82')).toBeNull();
+  });
+});
+
+describe('autonomousRunFileUnreadable', () => {
+  it('tells a run file that cannot be read from no run at all', () => {
+    expect(autonomousRunFileUnreadable(stateDir, '83')).toBe(false); // no folder, no file
+    writeRun('84', { active: 'false', goal: '"Old run"' });
+    expect(autonomousRunFileUnreadable(stateDir, '84')).toBe(false);
+    fs.mkdirSync(path.join(stateDir, 'autonomous', '85.local.md')); // a folder in its place: reading fails
+    expect(liveAutonomousRunGoal(stateDir, '85')).toBeNull();
+    expect(autonomousRunFileUnreadable(stateDir, '85')).toBe(true);
+    expect(autonomousRunFileUnreadable(stateDir, '../autonomous/85')).toBe(false);
   });
 });

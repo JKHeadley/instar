@@ -187,3 +187,32 @@ describe('StopNotifier.maybeNotify', () => {
     expect(() => notifier.maybeNotify(stall({ decision: 'escalate' }))).not.toThrow();
   });
 });
+
+describe('StopNotifier.nobodyToTell', () => {
+  it('names what is missing, by the same conditions as the notice itself', () => {
+    const { notifier } = makeNotifier();
+    expect(notifier.nobodyToTell(stall())).toBeNull();
+    expect(notifier.nobodyToTell(stall({ autonomousActive: false }))).toBe('skipped-attended');
+    expect(notifier.nobodyToTell(stall({ topicId: null }))).toBe('logged-unnamed');
+    expect(notifier.nobodyToTell(stall({ runGoal: ' ' }))).toBe('logged-unnamed');
+    expect(makeNotifier({ enabled: false }).notifier.nobodyToTell(stall())).toBe('disabled');
+  });
+
+  it('with unattendedOnly off an attended session counts, but still needs its named run', () => {
+    const { notifier } = makeNotifier({ unattendedOnly: false });
+    expect(notifier.nobodyToTell(stall({ autonomousActive: false }))).toBeNull();
+    expect(notifier.nobodyToTell(stall({ autonomousActive: false, runGoal: null }))).toBe('logged-unnamed');
+  });
+
+  it('asking sends, logs and uses up nothing: the real stop afterwards is told exactly once', () => {
+    const { notifier, sent, logged } = makeNotifier();
+    for (let i = 0; i < 3; i++) notifier.nobodyToTell(stall());
+    notifier.nobodyToTell(stall({ runGoal: null }));
+    expect(sent).toHaveLength(0);
+    expect(logged).toHaveLength(0);
+    expect(notifier.maybeNotify(stall())).toBe('sent');
+    expect(notifier.nobodyToTell(stall())).toBeNull(); // the once-per-window limit is not part of the answer
+    expect(notifier.maybeNotify(stall())).toBe('skipped-dedup');
+    expect(sent).toHaveLength(1);
+  });
+});
