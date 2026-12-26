@@ -354,6 +354,22 @@ describe('exact handoff target lookup', () => {
   ])('does not project %s as an eligible exact target', async (_name, over) => {
     expect(await readHandoffPrRow(async () => response({ ...node(3714), state: 'OPEN', ...over }), 'o/r', 3714)).toBeNull();
   });
+  it('asks once more at once after a failed read, and never a third time', async () => {
+    const failed = { code: 1, stdout: '', stderr: 'i/o timeout' };
+    const run = async (answers: Array<typeof failed>) => {
+      const calls: string[][] = [];
+      const row = await readHandoffPrRow(async (args) => { calls.push(args); return answers[calls.length - 1] ?? response({ ...node(9999), state: 'OPEN' }); }, 'o/r', 3714).catch(() => 'failed' as const);
+      return { row, calls };
+    };
+    const recovered = await run([failed, response({ ...node(3714), state: 'OPEN' })]);
+    expect(recovered.row).toMatchObject({ number: 3714 });
+    expect(recovered.calls).toHaveLength(2); expect(recovered.calls[1]).toEqual(recovered.calls[0]);
+    const twice = await run([failed, failed]);
+    expect(twice.row).toBe('failed'); expect(twice.calls).toHaveLength(2);
+    // A real answer is final, also when it says the change is closed.
+    const closed = await run([response({ ...node(3714), state: 'CLOSED' })]);
+    expect(closed.row).toBeNull(); expect(closed.calls).toHaveLength(1);
+  });
   it('returns absent and fails closed on unreadable API responses', async () => {
     expect(await readHandoffPrRow(async () => response(null), 'o/r', 3714)).toBeNull();
     await expect(readHandoffPrRow(async () => response(node(3714), null), 'o/r', 3714)).rejects.toThrow();

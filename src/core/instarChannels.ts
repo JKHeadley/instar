@@ -50,10 +50,18 @@ export function buildChannelDefinitions(ctx: ChannelProbeContext): ChannelDefini
       probe: async (): Promise<ChannelProbeResult> => {
         if (ctx.agentRelayStatus) {
           const agent = await ctx.agentRelayStatus();
-          if (agent.state === 'reachable') return {
-            state: 'working', direction: 'bidirectional',
-            detail: `Agent reachable through ${agent.throughMachine}; ${agent.ifMachineAway}`,
-          };
+          if (agent.state === 'reachable') {
+            const local = ctx.relayStatus();
+            const localDetail = local === null
+              ? 'This machine has no server client at the moment.'
+              : local.connected
+                ? "This machine's own server client is connected."
+                : "This machine's own server client is not connected.";
+            return {
+              state: 'working', direction: 'bidirectional',
+              detail: `Agent reachable through ${agent.throughMachine}; ${agent.ifMachineAway} ${localDetail}`,
+            };
+          }
           if (agent.state === 'unknown') return {
             state: 'unknown', direction: 'none', detail: agent.reason,
           };

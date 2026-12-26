@@ -339,7 +339,10 @@ export async function listOpenPrRowsPaged(
 export async function readHandoffPrRow(exec: GhExecFn, repo: string, pr: number): Promise<Record<string, unknown> | null> {
   const parts = String(repo).split('/');
   if (parts.length !== 2 || !parts[0] || !parts[1] || !Number.isSafeInteger(pr) || pr < 1) throw new Error('handoff PR read: invalid target');
-  const r = await exec(['api', 'graphql', '-F', `owner=${parts[0]}`, '-F', `name=${parts[1]}`, '-F', `number=${pr}`, '-f', `query=${HANDOFF_PR_QUERY}`]);
+  const args = ['api', 'graphql', '-F', `owner=${parts[0]}`, '-F', `name=${parts[1]}`, '-F', `number=${pr}`, '-f', `query=${HANDOFF_PR_QUERY}`];
+  let r = await exec(args);
+  // One more read at once, while the line still waits for this landing: after a failed read the next run starts on a main that is about to move.
+  if (r.code !== 0) r = await exec(args);
   if (r.code !== 0) throw new Error('handoff PR read failed');
   const data = JSON.parse(r.stdout) as { errors?: unknown[]; data?: { viewer?: { login?: unknown }; repository?: { pullRequest?: (GqlOpenPrListNode & { state?: unknown }) | null } | null } };
   const viewer = data.data?.viewer?.login;
