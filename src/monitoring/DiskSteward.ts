@@ -329,7 +329,7 @@ export class DiskSteward {
   // ── heal, then decide ────────────────────────────────────────────────────
 
   /** Spec §3.4. Never throws to the caller. */
-  async cycle(opts: { firstCritical: boolean; prevLevel: Level; manual?: { dryRun: boolean; requestedBy?: PruneRequest['requestedBy']; post: boolean } }): Promise<{ runId: string | null }> {
+  async cycle(opts: { firstCritical: boolean; prevLevel: Level; manual?: { cachesOnly?: boolean; dryRun: boolean; requestedBy?: PruneRequest['requestedBy']; post: boolean } }): Promise<{ runId: string | null }> {
     if (this.cycleRunning) return { runId: null };
     this.cycleRunning = true;
     try {
@@ -352,7 +352,7 @@ export class DiskSteward {
         return { runId: null };
       }
       const started = this.deps.runner.start({
-        trigger, dryRun,
+        trigger, dryRun, ...(opts.manual?.cachesOnly ? { cachesOnly: true } : {}),
         measure: wantsMeasure || !!opts.manual,
         wholeDisk: wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
       });
@@ -427,7 +427,7 @@ export class DiskSteward {
     const total = last?.total ?? 0;
     const lp = this.state.lastPrune;
     const cleared = lp && !lp.dryRun ? lp.categories.filter((c) => c.bytesFreed > 0).map((c) => ({ category: c.category, bytes: c.bytesFreed })) : [];
-    const cacheReclaimableBytes = lp ? lp.categories.reduce((a, c) => a + Math.max(0, c.plannedBytes - c.bytesFreed), 0) : 0;
+    const cacheReclaimableBytes = lp ? lp.categories.filter(c => c.category === 'npm-cache' || c.category === 'derived-data').reduce((a, c) => a + Math.max(0, c.plannedBytes - c.bytesFreed), 0) : 0;
     return {
       postId: crypto.randomBytes(8).toString('hex'),
       machineId: this.deps.machineId, machineName: this.deps.machineName(),
@@ -534,10 +534,10 @@ export class DiskSteward {
   // ── manual and status ────────────────────────────────────────────────────
 
   /** POST /disk-steward/prune on this machine. */
-  manualPrune(req: { dryRun: boolean; post: boolean; requestedBy?: PruneRequest['requestedBy'] }): { started: boolean; running: RunRecord | null; promise?: Promise<{ runId: string | null }> } {
+  manualPrune(req: { cachesOnly?: boolean; dryRun: boolean; post: boolean; requestedBy?: PruneRequest['requestedBy'] }): { started: boolean; running: RunRecord | null; promise?: Promise<{ runId: string | null }> } {
     const running = this.deps.runner.running();
     if (running || this.cycleRunning) return { started: false, running };
-    const promise = this.cycle({ firstCritical: false, prevLevel: this.state.level.level, manual: { dryRun: req.dryRun, post: req.post, requestedBy: req.requestedBy } });
+    const promise = this.cycle({ firstCritical: false, prevLevel: this.state.level.level, manual: { cachesOnly: req.cachesOnly, dryRun: req.dryRun, post: req.post, requestedBy: req.requestedBy } });
     return { started: true, running: null, promise };
   }
 

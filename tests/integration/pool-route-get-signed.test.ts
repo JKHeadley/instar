@@ -20,7 +20,7 @@ import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
 import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
-import { applyDiskStewardAck } from '../../src/server/diskStewardRoutes.js';
+import { applyDiskStewardAck, applyDiskStewardPrune, type DiskStewardRouteDeps } from '../../src/server/diskStewardRoutes.js';
 import { DiskSteward } from '../../src/monitoring/DiskSteward.js';
 import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
@@ -43,7 +43,7 @@ afterEach(async () => {
 });
 
 /** The serving machine: only its own token opens its routes; /mesh/rpc is signed instead. */
-async function servingMachine(opts: { verb: boolean; steward?: DiskSteward }) {
+async function servingMachine(opts: { verb: boolean; steward?: DiskSteward; prune?: DiskStewardRouteDeps }) {
   const dir = fs.mkdtempSync(path.join(base(), 'prg-s-'));
   const hits: string[] = [];
   let selfUrl = '';
@@ -54,6 +54,7 @@ async function servingMachine(opts: { verb: boolean; steward?: DiskSteward }) {
     })(target);
     handlers['pool-route-get'] = (c) => routeGet((c as { path?: unknown }).path);
   }
+  if (opts.prune) handlers['disk-steward-prune'] = c => applyDiskStewardPrune(opts.prune, c);
   if (opts.steward) handlers['disk-steward-ack'] = (c) => ({ ok: applyDiskStewardAck(opts.steward, c) });
   const seen = new Set<string>();
   const dispatcher = new MeshRpcDispatcher({
@@ -108,6 +109,48 @@ describe('pool-route-get between machines with different tokens', () => {
     const { srv } = await servingMachine({ verb: true });
     const r = await fetch(`${srv.url}/jobs`, { headers: { Authorization: 'Bearer asker-token' } });
     expect(r.status).toBe(403);
+  });
+
+  it('the signed peer accepts a silent preview and a live cache cleanup only for itself', async () => {
+    const calls: unknown[] = [];
+    const GiB = 1024 ** 3;
+    const dir = fs.mkdtempSync(path.join(base(), 'prg-disk-'));
+    const low = new DiskSteward({
+      machineId: SERVER, machineName: () => 'Server', agentHome: dir, stateFile: path.join(dir, 'server.json'), now: () => Date.now(),
+      statfs: () => ({ free: 80 * GiB, total: 926 * GiB }), isHolder: () => false,
+      runner: { start: (req: { dryRun: boolean }) => {
+        calls.push(req);
+        const result = { runId: 'preview', dryRun: req.dryRun, categories: [], bytesFreed: 0, startedAt: 1, finishedAt: 2, trigger: 'manual' };
+        return { record: result, done: Promise.resolve(result) };
+      }, running: () => null } as never,
+      pruneEnabled: () => false, pruneDryRun: () => false, reaperArmed: () => null, pruneMinIntervalMs: () => 6 * 3_600_000,
+      thresholds: () => ({ warnPercent: 15, warnMinGiB: 100, escalatePercent: 10, escalateMinGiB: 60, forecastEscalateDays: 3 }),
+      peers: async () => [], send: async () => 'posted', log: () => {}, degrade: () => {},
+    });
+    const prune = { machineId: SERVER, steward: low, runner: { running: () => ({ runId: 'preview' }) } } as unknown as DiskStewardRouteDeps;
+    const { srv, hits } = await servingMachine({ verb: true, prune });
+    const cmd = { type: 'disk-steward-prune', machineId: SERVER, dryRun: true, post: false, requestedBy: { topicId: 7 } } as const;
+    const target = { machineId: SERVER, url: srv.url };
+    const client = new MeshRpcClient({ selfMachineId: ASKER, sign: c => sign(c, keys[ASKER].priv), nonce: () => 'one-preview' });
+    expect(await client.send(target, cmd, 0)).toMatchObject({ ok: true, result: { status: 202, body: { runId: 'preview', dryRun: true } } });
+    expect(await client.send(target, cmd, 0)).toMatchObject({ ok: false, reason: 'replayed-nonce' });
+    expect((await asker(srv, STRANGER).client.send(target, cmd, 0)).ok).toBe(false);
+    for (const change of [{ machineId: ASKER }, { post: 1 }, { dryRun: false }, { post: undefined },
+      { requestedBy: { sessionId: 'x'.repeat(121) } }]) {
+      const r = await asker(srv).client.send(target, { ...cmd, ...change } as MeshCommand, 0);
+      expect(r.result).toMatchObject({ status: expect.any(Number) });
+      expect((r.result as { status: number }).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ dryRun: true, cachesOnly: true, requestedBy: { topicId: 7 } });
+    expect(low.status().duePost).toBeNull();
+    const live = await asker(srv).client.send(target, { ...cmd, dryRun: false, post: true }, 0);
+    expect(live.result).toMatchObject({ status: 202, body: { dryRun: false } });
+    expect(calls[1]).toMatchObject({ dryRun: false, cachesOnly: true, requestedBy: { topicId: 7 } });
+    expect(low.status().duePost?.kind).toBe('manual');
+    const { MESH_VERB_FENCE_CLASS } = await import('../../src/core/meshVerbFenceClass.js');
+    expect(MESH_VERB_FENCE_CLASS[cmd.type].cls).toBe('authority');
+    expect(hits).toEqual([]);
   });
 
   it('an allowed read succeeds signed, redacted, and no token is sent', async () => {

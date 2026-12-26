@@ -1,5 +1,7 @@
+import { TranscriptArchive } from '../../src/monitoring/contextLayers/TranscriptArchive.js';
+import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 /** DiskSteward heal-then-notify cycle, cadence and holder delivery (spec docs/specs/disk-steward.md §3.4–§3.5). */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,6 +68,93 @@ function harness(o: { holder?: boolean; prune?: boolean; freeAfterPrune?: number
 }
 
 describe('DiskSteward', () => {
+  it('posts a manual cache cleanup even when automatic runs are disabled or preview only', async () => {
+    for (const preview of [false, true]) {
+      const h = harness({ prune: preview });
+      h.deps.pruneDryRun = () => preview;
+      const start = vi.spyOn(h.deps.runner, 'start');
+      const s = h.make();
+      await s.manualPrune({ dryRun: false, post: true, cachesOnly: true }).promise;
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false, cachesOnly: true }));
+      expect(s.status().duePost?.kind).toBe('manual');
+    }
+  });
+
+  it('counts only the two advertised caches in a cleanup offer', async () => {
+    const h = harness();
+    const start = h.deps.runner.start;
+    h.deps.runner.start = req => {
+      const run = start(req)!;
+      return { ...run, done: run.done.then(r => {
+        if (r) for (const category of ['derived-data', 'context-archive', 'update-leftovers'] as const) {
+          r.categories.push({ category, plannedBytes: GiB, plannedItems: 1, removedItems: 0, bytesFreed: 0 });
+        }
+        return r;
+      }) };
+    };
+    const s = h.make();
+    await s.manualPrune({ dryRun: true, post: true }).promise;
+    expect(s.status().duePost?.cacheReclaimableBytes).toBe(10 * GiB);
+  });
+
+  it('the cache-only child leaves eligible transcript spans and interrupted updates alone', async () => {
+    dir = fs.realpathSync(dir);
+    const stateDir = path.join(dir, '.instar');
+    fs.mkdirSync(path.join(stateDir, 'shadow-install'), { recursive: true });
+    const leftover = path.join(stateDir, 'shadow-install.pending-0f9d3a52-1c2b-4e5f-8a9b-0c1d2e3f4a5b');
+    fs.mkdirSync(leftover);
+    fs.utimesSync(leftover, 1, 1);
+    const archive = new TranscriptArchive({ stateDir, liveSecrets: () => [] });
+    archive.archiveSpan('t', 'old', [{ entryId: 'e', fields: { text: 'a synthetic old entry' } }]);
+    const store = new LayerStore({ stateDir, liveSecrets: () => [] });
+    store.writeDerived('t', 'h2', 'current', { text: 'phase' }, {
+      author: { sessionId: 's', machine: 'm', model: 'example', kind: 'derived' },
+      asOf: { at: 1000, lastMessageId: 1 }, spanIds: ['current'],
+    });
+    let argv: string[] = [];
+    const runner = new PruneRunner({
+      stateDir: dir, agent: 'test', agentHome: dir, mainScript: 'child', nodePath: 'node',
+      npmCacheMaxGiB: () => 5, auditPath: path.join(dir, 'audit'),
+    }, {
+      spawnChild(args) { argv = args; return { pid: undefined }; },
+      groupAlive: () => false, groupCommands: () => [], findGroupByArg: () => null,
+      killGroup: () => {}, readFile: () => null, writeFile: () => true,
+      now: Date.now, setTimer: () => ({ cancel() {} }),
+    });
+    runner.start({ trigger: 'manual', dryRun: false, measure: false, cachesOnly: true });
+    const { input } = parseArgs(argv)!;
+    input.contextArchiveMaxGiB = 1 / GiB;
+    const seams = { ...realPruneSeams(), home: dir, processes: async () => [],
+      run: async () => ({ stdout: path.join(dir, '.npm') }), sizeOf: async () => 1024,
+      remove: async () => { throw new Error('unexpected removal'); } };
+    const check = await runPruneChild({ ...input, dryRun: true, cachesOnly: false }, seams);
+    expect(check.categories.slice(2).map(c => c.plannedItems)).toEqual([1, 1]);
+    const result = await runPruneChild(input, seams);
+    expect(result.categories.map(c => c.category)).toEqual(['npm-cache', 'derived-data']);
+    expect(archive.spanState('t', 'old')).toBe('present');
+    expect(fs.existsSync(leftover)).toBe(true);
+  });
+
+  it('a silent manual preview never queues a notice on completion or timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const timeout of [false, true]) {
+        const h = harness({ prune: true });
+        if (timeout) {
+          const start = h.deps.runner.start;
+          h.deps.runner.start = req => ({ ...start(req)!, done: new Promise(() => {}) });
+        }
+        const s = h.make();
+        const preview = s.manualPrune({ dryRun: true, post: false });
+        if (timeout) await vi.advanceTimersByTimeAsync(45 * MIN);
+        await preview.promise;
+        expect(h.runs).toEqual([{ trigger: 'manual', dryRun: true }]);
+        expect(s.status().duePost).toBeNull();
+        expect(h.sent).toHaveLength(0);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it('is quiet on a healthy disk', async () => {
     const h = harness();
     const s = h.make();

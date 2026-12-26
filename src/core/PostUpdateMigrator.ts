@@ -2194,6 +2194,9 @@ A message someone sends to a conversation ends in exactly one of two things: a r
 `;
 }
 
+const oldDiskCleanupLine = (port: number | string) => `- Someone replies "clear disk on <machine>" in the Disk space topic → find that machine's id in \`/disk-steward?scope=pool\`, then \`curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:${port}/disk-steward/prune -d '{"machineId":"<id>","requestedBy":{"topicId":<topic>}}'\` (202 with a run id; \`GET /disk-steward/prune/<runId>\` for the result). It clears only the two caches, on that machine, and posts what it freed.`;
+const diskCleanupLine = (port: number | string) => oldDiskCleanupLine(port).replace(' for the result)', ' on the target machine for the result)');
+
 /**
  * The Disk Steward section, one definition for fresh agents and updated ones.
  * Sniff key for the migrator: `/disk-steward`. Spec: docs/specs/disk-steward.md
@@ -2205,7 +2208,7 @@ export function DISK_STEWARD_CLAUDEMD_SECTION(port: number | string): string {
 Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused. Before warning it clears two tool caches if its cleanup is on (npm cache over 5 GiB, Xcode build files older than a day) and stays quiet if that fixed it. Only the awake machine posts, for every machine; each post names the machine. Cleanup is off by default and on for development agents; it never touches worktrees, agent state or the operator's files.
 - Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/disk-steward\` (this machine: level, free bytes, forecast, last post, last cleanup, biggest folders, and \`wholeDisk\`: once a day, which agents and home folders use the whole disk, with what was not opened) and \`?scope=pool\` (every machine, read live; an unreachable one is listed with its error).
 - **When to use** (PROACTIVE): someone asks how full a machine is, why an upload was refused, or what is taking the space → read \`/disk-steward?scope=pool\` and answer from it in plain words.
-- Someone replies "clear disk on <machine>" in the Disk space topic → find that machine's id in \`/disk-steward?scope=pool\`, then \`curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:${port}/disk-steward/prune -d '{"machineId":"<id>","requestedBy":{"topicId":<topic>}}'\` (202 with a run id; \`GET /disk-steward/prune/<runId>\` for the result). It clears only the two caches, on that machine, and posts what it freed.
+${diskCleanupLine(port)}
 - Someone asks to turn on the worktree cleaner on a machine → set \`monitoring.agentWorktreeReaper\` to \`{ "enabled": true, "dryRun": false }\` in that machine's config, restart it, and report its first pass (\`GET /worktrees/agent-reaper\`). It keeps any worktree that is in use, linked to by another checkout, or holds anything it cannot prove is rebuildable.
 - Disk posts follow the "Disk space" notification choice (quiet by default); the operator turns pushes on through the category push route with their own recent message. Floor posts always come through. Audit: \`logs/disk-steward.jsonl\`.
 `;
@@ -16459,7 +16462,15 @@ Every session shutoff — and every REFUSED shutoff (protected, not-lease-holder
       patched = true;
       result.upgraded.push('CLAUDE.md: added Disk Steward section');
     } else {
-      result.skipped.push('CLAUDE.md: Disk Steward section already present');
+      const old = oldDiskCleanupLine(this.config.port ?? 4040);
+      const lines = content.split('\n');
+      if (lines.includes(old)) {
+        content = lines.map(line => line === old ? diskCleanupLine(this.config.port ?? 4040) : line).join('\n');
+        patched = true;
+        result.upgraded.push('CLAUDE.md: clarified where to check a remote cleanup');
+      } else {
+        result.skipped.push('CLAUDE.md: Disk Steward section already present');
+      }
     }
 
     // Machine self-maintenance, watch-only (machine-self-maintenance spec). Idempotent

@@ -30,6 +30,7 @@ describe('Disk Steward E2E lifecycle', () => {
   let wired: ReturnType<typeof createDiskSteward>;
   let peerTargets = () => [] as Array<{ machineId: string; url: string; kind: string; allowed: boolean; ropes: Array<{ url: string; kind: string }> }>;
   const recordRopeResult = vi.fn();
+  const signedPrune = vi.fn();
   let signedAck: Parameters<typeof createDiskSteward>[0]['signedAck'];
 
   beforeAll(async () => {
@@ -54,7 +55,7 @@ describe('Disk Steward E2E lifecycle', () => {
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
     };
     server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state,
-      diskSteward: () => ({ steward: wired.steward, runner: wired.runner, machineId: 'm_e2e', peers: () => peerTargets(), authToken: AUTH, ...{ recordRopeResult } }) });
+      diskSteward: () => ({ steward: wired.steward, runner: wired.runner, machineId: 'm_e2e', peers: () => peerTargets(), authToken: AUTH, signedPrune, ...{ recordRopeResult } }) });
     await server.start();
   });
 
@@ -62,6 +63,23 @@ describe('Disk Steward E2E lifecycle', () => {
     wired.steward.stop();
     await server.stop();
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/disk-steward-lifecycle.test.ts' });
+  });
+
+  it('the live preview route passes a bounded request to the signed transport only', async () => {
+    peerTargets = () => [{ machineId: 'm_other', url: 'https://fixture.invalid', kind: 'lan', allowed: true, ropes: [] }];
+    signedPrune.mockResolvedValueOnce({ ok: true, status: 200, result: { status: 202, body: { runId: 'remote', dryRun: true } } });
+    const dial = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct call'));
+    try {
+      const body = { machineId: 'm_other', dryRun: true, post: false, requestedBy: { topicId: 5, sessionId: 'example' } };
+      const res = await request(server.getApp()).post('/disk-steward/prune').set({ Authorization: `Bearer ${AUTH}` }).send(body);
+      expect(res.status).toBe(202);
+      expect(res.body).toEqual({ runId: 'remote', dryRun: true });
+      expect(signedPrune).toHaveBeenCalledWith({ type: 'disk-steward-prune', ...body });
+      expect(dial).not.toHaveBeenCalled();
+      const wiring = fs.readFileSync(path.resolve(__dirname, '../../src/commands/server.ts'), 'utf8');
+      expect(wiring).toContain('signedPrune: cmd => _meshSignedRead?.(cmd.machineId, cmd,');
+      expect(wiring).toContain("'disk-steward-prune': (cmd) => applyDiskStewardPrune(");
+    } finally { peerTargets = () => []; dial.mockRestore(); }
   });
 
   it('GET /disk-steward returns 200 with a real reading through the real server plumbing', async () => {

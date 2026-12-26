@@ -69,6 +69,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'line-episodes-pull': { cls: 'read', why: 'reads bounded line steward state from a peer' },
   'subscription-pool-pull': { cls: 'read', why: "reads this machine's own subscription account list for a peer's pool view" },
   'pool-route-get': { cls: 'read', why: "reads one of this machine's own allowlisted GET routes for a peer's pool view" },
+  'disk-steward-prune': { cls: 'authority', why: 'starts a cache cleanup or preview on another machine' },
   'disk-steward-ack': { cls: 'read', why: "an acknowledgement of this machine's own disk notice; carries no request" },
   'pool-stream-ticket': { cls: 'read', why: 'opens a view-only stream; remote input is blocked separately' },
   'org-state-pull': { cls: 'read', why: 'reads organisation state' },

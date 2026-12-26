@@ -4,15 +4,18 @@
  *
  *   GET  /disk-steward[?scope=pool]   this machine (and, pooled, each peer live)
  *   POST /disk-steward/posted         the holder's acknowledgement of a due post
- *   POST /disk-steward/prune          a manual cleanup here, or forwarded once to a peer
+ *   POST /disk-steward/prune          a local cleanup or a signed cache cleanup or preview on a peer
  *   GET  /disk-steward/prune/:runId   a run's record
  */
 import type { Router } from 'express';
 import type { DiskSteward, SendOutcome } from '../monitoring/DiskSteward.js';
-import { operatorError } from '../core/storageMachineName.js';
+import type { MeshCommand } from '../core/MeshRpc.js';
+import type { MeshRpcClientResult } from '../core/MeshRpcClient.js';
 import { poolRouteGoesSigned, type RopeResultRecorder } from './poolPeerFetch.js';
 import { readPeerDiskStatus, type DiskStewardPeer } from '../monitoring/diskSteward/peerRead.js';
 import type { PruneRunner } from '../monitoring/diskSteward/pruneRunner.js';
+
+type RemotePrune = Extract<MeshCommand, { type: 'disk-steward-prune' }>;
 
 export interface DiskStewardRouteDeps {
   steward: DiskSteward;
@@ -22,6 +25,7 @@ export interface DiskStewardRouteDeps {
   peers: () => DiskStewardPeer[];
   recordRopeResult?: RopeResultRecorder | null;
   authToken: string | undefined;
+  signedPrune?: (cmd: RemotePrune) => Promise<MeshRpcClientResult> | null;
 }
 
 const FORWARD_HEADER = 'x-disk-steward-forwarded';
@@ -38,8 +42,47 @@ export function applyDiskStewardAck(steward: Pick<DiskSteward, 'applyAck'> | und
   return !!steward && !!ack && steward.applyAck(ack.postId, ack.outcome);
 }
 
+// The HTTP lookup and a signed cleanup share the receiving steward's bounded run history.
+const runsBySteward = new WeakMap<DiskSteward, Map<string, { startedAt: number; done: boolean; result?: unknown }>>();
+
+function validAttribution(value: unknown): value is RemotePrune['requestedBy'] {
+  if (value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const { sessionId, topicId } = value as Record<string, unknown>;
+  return Object.keys(value).every(k => k === 'sessionId' || k === 'topicId')
+    && (sessionId === undefined || (typeof sessionId === 'string' && sessionId.length <= 120))
+    && (topicId === undefined || Number.isSafeInteger(topicId));
+}
+
+function startPrune(d: DiskStewardRouteDeps, { dryRun, post, requestedBy, cachesOnly }: Parameters<DiskSteward['manualPrune']>[0]) {
+  let runs = runsBySteward.get(d.steward);
+  if (!runs) { runs = new Map(); runsBySteward.set(d.steward, runs); }
+  const started = d.steward.manualPrune({ dryRun, post, requestedBy, cachesOnly });
+  if (!started.started) return { status: 409, body: { error: 'A cleanup is already running on this machine', runId: started.running?.runId ?? null } };
+  const key = `pending-${Date.now().toString(36)}`;
+  runs.set(key, { startedAt: Date.now(), done: false });
+  // The run id is assigned once the child starts; report it as soon as it exists.
+  const runIdP = started.promise!.then((r) => { const rec = runs.get(key)!; rec.done = true; rec.result = r; if (r.runId) runs.set(r.runId, rec); return r.runId; });
+  const early = d.runner.running();
+  if (early) runs.set(early.runId, runs.get(key)!);
+  while (runs.size > 50) runs.delete(runs.keys().next().value!);
+  void runIdP.catch(() => undefined);
+  return { status: 202, body: { runId: early?.runId ?? null, pending: early ? undefined : key, dryRun } };
+}
+
+export function applyDiskStewardPrune(d: DiskStewardRouteDeps | null | undefined, cmd: MeshCommand) {
+  if (!d) return { status: 503, body: { error: 'The disk watcher is off on that machine.' } };
+  if (cmd.type !== 'disk-steward-prune' || cmd.machineId !== d.machineId || typeof cmd.dryRun !== 'boolean'
+    || typeof cmd.post !== 'boolean' || (!cmd.dryRun && !cmd.post) || !validAttribution(cmd.requestedBy)) {
+    return { status: 400, body: { error: 'Expected a cache request for this machine.' } };
+  }
+  return startPrune(d, { dryRun: cmd.dryRun, post: cmd.post, requestedBy: cmd.requestedBy, cachesOnly: true });
+}
+
+const uncertain = 'I could not confirm whether the disk request started. Check on that machine before trying again.';
+
 export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRouteDeps | null): void {
-  const runs = new Map<string, { startedAt: number; done: boolean; result?: unknown }>();
+
 
   router.get('/disk-steward', async (req, res) => {
     const d = get();
@@ -74,7 +117,11 @@ export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRou
   router.post('/disk-steward/prune', async (req, res) => {
     const d = get();
     if (!d) { res.status(503).json({ error: 'The disk watcher is turned off on this machine' }); return; }
-    const machineId = typeof req.body?.machineId === 'string' && req.body.machineId ? req.body.machineId : d.machineId;
+    const { machineId = d.machineId, dryRun: dry, post: announce } = req.body ?? {};
+    if (typeof machineId !== 'string' || !machineId || machineId.trim() !== machineId ||
+        (dry !== undefined && typeof dry !== 'boolean') || (announce !== undefined && typeof announce !== 'boolean')) {
+      res.status(400).json({ error: 'Provide an exact machine id and boolean cleanup options.' }); return;
+    }
     const dryRun = req.body?.dryRun === true;
     const post = req.body?.post === true || !dryRun;
     const forwarded = req.headers[FORWARD_HEADER] === '1';
@@ -83,42 +130,45 @@ export function mountDiskStewardRoutes(router: Router, get: () => DiskStewardRou
       if (forwarded) { res.status(409).json({ error: 'This request was meant for another machine', machineId: d.machineId }); return; }
       const peer = d.peers().find((p) => p.machineId === machineId);
       if (!peer) { res.status(404).json({ error: 'Unknown machine', known: [d.machineId, ...d.peers().map((p) => p.machineId)] }); return; }
-      if (!peer.url || !peer.allowed) { res.status(502).json({ error: 'That machine has no address I may send credentials to', machineId }); return; }
+      if (!peer.url || !peer.allowed) { res.status(502).json({ error: 'That machine has no approved address. Ask on that machine.', machineId }); return; }
+      const requestedBy = req.body.requestedBy === undefined ? null : req.body.requestedBy;
+      if (!validAttribution(requestedBy)) { res.status(400).json({ error: 'Invalid request attribution.' }); return; }
       try {
-        const r = await fetch(`${peer.url.replace(/\/$/, '')}/disk-steward/prune`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', [FORWARD_HEADER]: '1', ...(d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}) },
-          body: JSON.stringify({ machineId, dryRun, post, requestedBy: req.body?.requestedBy ?? null }),
-          signal: AbortSignal.timeout(15_000),
-        });
-        res.status(r.status).json(await r.json().catch(() => ({})));
-      } catch (e) {
-        res.status(502).json({ error: 'Could not reach that machine', detail: operatorError(e, res.app?.locals?.stateDir) });
+        const reply = await d.signedPrune?.({ type: 'disk-steward-prune', machineId, dryRun, post, requestedBy });
+        if (!reply) { res.status(503).json({ error: 'Signed disk requests are unavailable. Ask on that machine.' }); return; }
+        if (!reply.ok) {
+          const unsupported = reply.status === 501 || reply.reason === 'claim-unauthorized';
+          if (!unsupported && (!reply.status || reply.status >= 500)) { res.status(502).json({ error: uncertain }); return; }
+          res.status(unsupported ? 501 : 403).json({ error: unsupported
+            ? 'That machine may need a newer version for remote disk requests. Ask on that machine.'
+            : 'The signed disk request was refused. Ask on that machine.' });
+          return;
+        }
+        const result = reply.result as ReturnType<typeof applyDiskStewardPrune> | undefined;
+        if (!result?.body || ![202, 400, 409, 503].includes(result.status)) { res.status(502).json({ error: uncertain }); return; }
+        if (result.status === 202 && (typeof result.body !== 'object' || !('dryRun' in result.body) || result.body.dryRun !== dryRun ||
+            !(result.body.runId || result.body.pending))) { res.status(502).json({ error: uncertain }); return; }
+        res.status(result.status).json(result.body);
+      } catch {
+        console.warn('[disk-steward] Could not confirm the signed disk request. No retry was attempted.');
+        res.status(502).json({ error: uncertain });
       }
       return;
     }
+    if (forwarded && !req.body?.machineId) { res.status(400).json({ error: 'A forwarded request must name this machine.' }); return; }
     const requestedBy = req.body?.requestedBy && typeof req.body.requestedBy === 'object'
       ? { sessionId: typeof req.body.requestedBy.sessionId === 'string' ? req.body.requestedBy.sessionId.slice(0, 120) : undefined,
           topicId: Number.isSafeInteger(req.body.requestedBy.topicId) ? req.body.requestedBy.topicId : undefined }
       : null;
-    const started = d.steward.manualPrune({ dryRun, post, requestedBy });
-    if (!started.started) { res.status(409).json({ error: 'A cleanup is already running on this machine', runId: started.running?.runId ?? null }); return; }
-    const key = `pending-${Date.now().toString(36)}`;
-    runs.set(key, { startedAt: Date.now(), done: false });
-    // The run id is assigned once the child starts; report it as soon as it exists.
-    const runIdP = started.promise!.then((r) => { const rec = runs.get(key)!; rec.done = true; rec.result = r; if (r.runId) runs.set(r.runId, rec); return r.runId; });
-    const early = d.runner.running();
-    if (early) runs.set(early.runId, runs.get(key)!);
-    while (runs.size > 50) runs.delete(runs.keys().next().value!);
-    res.status(202).json({ runId: early?.runId ?? null, pending: early ? undefined : key, dryRun });
-    void runIdP.catch(() => undefined);
+    const result = startPrune(d, { dryRun, post, requestedBy, cachesOnly: forwarded });
+    res.status(result.status).json(result.body);
   });
 
   router.get('/disk-steward/prune/:runId', (req, res) => {
     const d = get();
     if (!d) { res.status(503).json({ error: 'The disk watcher is turned off on this machine' }); return; }
     const running = d.runner.running();
-    const rec = runs.get(req.params.runId);
+    const rec = runsBySteward.get(d.steward)?.get(req.params.runId);
     const last = d.steward.status().prune.lastRun;
     if (running && running.runId === req.params.runId) { res.json({ runId: running.runId, state: 'running', deadline: running.deadline }); return; }
     if (last && last.runId === req.params.runId) { res.json({ runId: last.runId, state: 'done', record: last }); return; }
