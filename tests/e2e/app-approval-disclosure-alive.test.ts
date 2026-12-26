@@ -83,6 +83,8 @@ describe('App approval disclosure E2E', () => {
         episodes: accountIds.map(accountId => ({
           id: `repair-${accountId}`, accountId, state: 'suggested', mode: 'approval', machineId: 'm_mini',
         })),
+        // The Mini repairs sign-ins by itself, so its two rows are agent work.
+        pool: { failed: [], configs: [{ machineId: 'm_mini', mode: 'unattended' }] },
       }],
     ]);
     const listener = createServer((req, res) => {

@@ -8,6 +8,7 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 import request from 'supertest';
 import type { OwnerNeedsWithdrawal } from '../../src/core/OwnerNeedsWithdrawal.js';
@@ -36,6 +37,7 @@ afterAll(async () => {
 async function boot(
   ownerNeedsCandidate?: ConstructorParameters<typeof AgentServer>[0]['ownerNeedsCandidate'],
   ownerNeedsWithdrawalJournalFor?: ConstructorParameters<typeof AgentServer>[0]['ownerNeedsWithdrawalJournalFor'],
+  over: Record<string, unknown> = {},
 ) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'needs-e2e-'));
   dirs.push(dir);
@@ -49,6 +51,7 @@ async function boot(
     tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+    ...over,
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
@@ -261,9 +264,45 @@ describe('Needs-you in-place action floor — dark runtime', () => {
   });
 });
 
+describe('Needs-you on an ordinary agent — production wiring, no setting written', () => {
+  it('filters by default and still shows a question, an approval and a sign-in; an unreadable source is named', async () => {
+    const { server, config } = await boot(undefined, undefined, { developmentAgent: false });
+    const app = server.getApp();
+    // Real routes over the server's own loopback; only the reads this bare server has no store for are answered here.
+    const answers: Record<string, { status: number; body: unknown }> = {
+      '/authorization-requests?status=pending': { status: 200, body: { requests: [{ id: 'ar-1', status: 'pending', headline: 'Let the agent publish the test page.', reason: 'The page is ready.' }] } },
+      '/subscription-pool?scope=pool': { status: 200, body: { enabled: true, accounts: [{ id: 'solo', nickname: 'Solo', email: 'solo@x.io', framework: 'claude-code', status: 'active', loginCheck: 'missing',
+        machineId: 'm_self', machineNickname: 'Laptop', identityDrifted: true, identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: new Date().toISOString() } }] } },
+      '/docs/decisions/waiting': { status: 500, body: { error: 'test' } },
+    };
+    const listener = http.createServer((req, res) => {
+      const a = answers[req.url ?? ''];
+      if (!a) { app(req, res); return; }
+      res.statusCode = a.status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(a.body));
+    }).listen(0, '127.0.0.1');
+    closers.push(listener);
+    await new Promise<void>((resolve) => (listener.listening ? resolve() : listener.once('listening', () => resolve())));
+    config.port = (listener.address() as { port: number }).port;
+    expect(new LocalAttentionItems(config.stateDir).raise({ id: 'ask-1', title: 'Choose the page colour', summary: 'Two colours are ready.', category: 'decision', priority: 'HIGH', source: 'agent' })).toBe(true);
+    const read = () => request(app).get('/needs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
+    const older = (await read().expect(200)).body;
+    const newer = (await read().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200)).body;
+    expect(older.schemaVersion).toBe(1);
+    expect(newer.schemaVersion).toBe(2);
+    for (const body of [older, newer]) {
+      const sources = body.items.map((i: { source: string }) => i.source);
+      expect(sources).toEqual(expect.arrayContaining(['attention', 'approvals', 'accounts']));
+      expect(body.complete).toBe(false);
+      expect(body.sources.find((s: { id: string }) => s.id === 'document-decisions').state).toBe('failed');
+    }
+  });
+});
+
 describe('Needs-you read-only replay — production wiring (needs-you-owner-source-adapters §9)', () => {
   it('is alive with the flag off, bearer only, and leaves the live list ungated', async () => {
-    const { server, config } = await boot();
+    const { server, config } = await boot(undefined, undefined, { needsYou: { ownerAdmission: { enabled: false } } });
     const app = server.getApp();
     const listener = app.listen(0);
     closers.push(listener);

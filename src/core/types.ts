@@ -3941,7 +3941,7 @@ export interface ExternalServicePermissions {
 // ── Server Configuration ────────────────────────────────────────────
 
 export interface InstarConfig {
-  /** Owner-only Needs You projection. Enabled explicitly during acceptance. */
+  /** Needs You shows only what the owner must do. On when absent; `enabled: false` brings back the unfiltered list. */
   needsYou?: { ownerAdmission?: { enabled?: boolean } };
   /**
    * Voice transcription (docs/specs/backup-on-machine-voice.md). `local: false` turns off the free

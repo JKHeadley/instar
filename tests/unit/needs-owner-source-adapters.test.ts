@@ -138,6 +138,42 @@ describe('dispositions (§1, §2)', () => {
   });
 });
 
+describe('an ordinary agent: no trust path, no board service, no sign-in repair', () => {
+  const ordinary = (): Record<string, NeedsSelfRead> => ({
+    ...common,
+    '/authorization-requests?status=pending': { status: 200, body: { requests: [{ id: 'ar-1', status: 'pending', headline: 'Let the agent publish the test page.', reason: 'The page is ready.' }] } },
+    '/subscription-pool?scope=pool': { status: 200, body: { enabled: true, accounts: [{ id: 'solo', nickname: 'Solo', email: 'solo@x.io', framework: 'claude-code', status: 'active', loginCheck: 'missing',
+      machineId: 'm_self', machineNickname: 'Laptop', identityDrifted: true, identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-30) } }] } },
+    '/subscription-relogin?scope=pool': { status: 200, body: { enabled: true, scope: 'pool', episodes: [], blockers: [],
+      pool: { failed: [], blockersUnknown: [], episodesUnknown: [], configs: [{ machineId: 'm_self', mode: 'off' }] } } },
+    '/work-board': { status: 200, body: lanes([card('wc_b473f0d3db7fa5ab', 'Tidy the example list')]) },
+    '/trust/requests': { status: 200, body: { requests: [openTrust('tr-policy', 'board-policy')] } },
+  });
+  const bare = { ownerCardCandidate: createOwnerNeedsSourceProvider(null, () => null, () => null) };
+  const real = ['approvals', 'accounts', 'workBoard', 'trust-requests', 'attention'];
+
+  it('every real question of the unfiltered list is still there on both list formats', async () => {
+    const off = await request(app(ordinary())).get('/needs').expect(200);
+    expect(off.body.items.map((i: NeedItem) => i.source).sort()).toEqual([...real].sort());
+    const v1 = await request(app(ordinary(), bare)).get('/needs').expect(200);
+    expect(v1.text).toBe(off.text);
+    const v2 = await request(app(ordinary(), bare)).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(v2.body).toMatchObject({ schemaVersion: 2, divertedCount: 0 });
+    expect(v2.body.items.map((i: NeedItem) => [i.source, i.title]).sort()).toEqual(off.body.items.map((i: NeedItem) => [i.source, i.title]).sort());
+  });
+
+  it('a source that cannot be read is named, never read as nothing waiting', async () => {
+    for (const broken of ['/authorization-requests?status=pending', '/subscription-pool?scope=pool', '/work-board', '/trust/requests']) {
+      for (const contract of [undefined, 'in-place-v2']) {
+        const r = request(app({ ...ordinary(), [broken]: { status: 500, body: null } }, bare)).get('/needs');
+        const body = (await (contract ? r.set('X-Instar-Needs-Contract', contract) : r).expect(200)).body;
+        expect(body.complete, broken).toBe(false);
+        expect(body.couldNotCheck.length, broken).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
 describe('schema 1 noise filter (§1)', () => {
   const plain = (): Record<string, NeedsSelfRead> => ({
     ...common,

@@ -100,7 +100,7 @@ export function createOwnerNeedsSourceProvider(trust: TrustAccountPathRuntime | 
       }
       case 'accounts':
         // A pool repair episode describes operations, not an authenticated request to this owner (#3887): the console
-        // marks every sign-in row ownerAction false, and agents repair it. Adapter (c) stays for a row that is not so marked.
+        // marks a sign-in row ownerAction false where the machine repairs by itself. Any other row goes on to adapter (c).
         if (row?.ownerAction === false) return undefined;
         return accountsSignInCandidate(row, context, relogin);
       case 'trust-requests': {
