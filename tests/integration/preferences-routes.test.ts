@@ -21,6 +21,8 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { exec } from 'node:child_process';
+import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
@@ -86,6 +88,18 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
     const res = await request(app).get('/preferences/session-context').set(auth());
     expect(res.status).toBe(503);
     expect(res.body.error).toContain('correction-learning disabled');
+  });
+
+  it.each([[true, 0], [false, 1]])('the gate of the weekly corrections job: learning on is %s, the job starts only then', async (on, code) => {
+    const job = fs.readFileSync(path.join(process.cwd(), 'src/scaffold/templates/jobs/instar/correction-analyzer.md'), 'utf-8');
+    const gate = JSON.parse(job.split('\n').find((l) => l.startsWith('gate: '))!.slice(6)) as string;
+    const server = appWith(stateDir, on).listen(0);
+    try {
+      if (!server.listening) await new Promise((r) => server.once('listening', r));
+      const env = { ...process.env, INSTAR_PORT: String((server.address() as AddressInfo).port), INSTAR_AUTH_TOKEN: AUTH_TOKEN, INSTAR_AGENT_ID: 'prefs-test' };
+      const got = await new Promise<number>((r) => { exec(gate, { env, timeout: 20_000 }, (e) => r(e ? 1 : 0)); });
+      expect(got).toBe(code);
+    } finally { await new Promise((r) => server.close(r)); }
   });
 
   it('200 with { present: false } when enabled but no preferences exist', async () => {

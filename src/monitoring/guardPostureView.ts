@@ -298,7 +298,7 @@ export function deriveGuardRow(input: DeriveInput): GuardRow {
     effective = 'diverged-pending-restart';
   } else if (configEnabled === false) {
     effective = 'off';
-    offClass = defaultEnabled === false ? 'dark-default' : 'diverged-from-default';
+    offClass = defaultEnabled === false || manifest?.offIsAChoice ? 'dark-default' : 'diverged-from-default';
   } else if (dryRun && configEnabled === true) {
     effective = 'on-dry-run'; // watching but toothless; stale stays visible in the runtime block
   } else if (stale) {

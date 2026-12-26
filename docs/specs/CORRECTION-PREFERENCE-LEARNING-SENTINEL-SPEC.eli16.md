@@ -21,7 +21,7 @@ Telling those two apart, automatically, is the whole trick. Mixing them up would
 - **It never stores your actual messages.** Only a short, cleaned-up lesson. The real words live just long enough for one quick read, then they're gone.
 - **It never changes my behavior on its own.** It *proposes* — "hey, maybe save this," or "maybe report this tool gap" — and a human says yes or no. It can't quietly edit its own instructions.
 - **It waits for a pattern.** One correction isn't a pattern. It needs to see the same lesson a few times before it suggests anything, so we don't overreact to a single off day.
-- **It starts switched off.** Like the failure-watcher before it, it ships dark and only turns on when we choose.
+- **It is on for a new agent.** That is so since December 2026. An agent whose settings already say off stays off, and anyone can switch it off.
 
 ## How repeated wording is recognized now
 

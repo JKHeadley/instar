@@ -89,12 +89,13 @@ import { installBuiltinJobs } from '../scheduler/InstallBuiltinJobs.js';
 import { dashboardRefreshGateScript, dashboardRefreshScript } from '../server/DashboardRefreshDiagnostics.js';
 import { renderNonClaudeIdentityShadows } from '../core/IdentityRenderer.js';
 import { installCodexHooks } from '../core/installCodexHooks.js';
+import { withNewAgentFeatures } from '../config/ConfigDefaults.js';
 import { armCodexHooks, makeTmuxTrustDriver } from '../core/codexHookArm.js';
 import { ensureSlackReplyRelay, isSlackConfigured } from '../core/SlackReplyRelayInstaller.js';
 import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
-import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 
@@ -496,7 +497,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
   };
 
   const configFilePath = path.join(stateDir, 'config.json');
-  fs.writeFileSync(configFilePath, JSON.stringify(config, null, 2), { mode: 0o600 });
+  fs.writeFileSync(configFilePath, JSON.stringify(withNewAgentFeatures(config), null, 2), { mode: 0o600 });
   console.log(`  ${pc.green('✓')} Created .instar/config.json`);
 
   // Generate manifest signing key (machine-local, never transmitted)
@@ -873,7 +874,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
 
   const configPath = path.join(stateDir, 'config.json');
   if (!fs.existsSync(configPath)) {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+    fs.writeFileSync(configPath, JSON.stringify(withNewAgentFeatures(config), null, 2), { mode: 0o600 });
     console.log(pc.green('  Created:') + ' .instar/config.json');
   } else {
     console.log(pc.dim('  Exists:') + ' .instar/config.json (preserved)');
@@ -1237,7 +1238,7 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
     },
     enabledFrameworks: [...resolveEnabledFrameworks(options.framework)],
   };
-  writeConfigJsonOwnerOnly(path.join(stateDir, 'config.json'), JSON.stringify(config, null, 2));
+  writeConfigJsonOwnerOnly(path.join(stateDir, 'config.json'), JSON.stringify(withNewAgentFeatures(config), null, 2));
   console.log(`  ${pc.green('✓')} Created config.json`);
 
   // Write empty jobs and users
@@ -4088,7 +4089,7 @@ export function refreshHooksAndSettings(projectDir: string, stateDir: string): v
 
 function installSelectedCodexHooks(projectDir: string, enabledFrameworks: readonly IntelligenceFramework[]): boolean {
   if (!enabledFrameworks.includes('codex-cli')) return false;
-  installCodexHooks(projectDir);
+  installCodexHooks(projectDir, !enabledFrameworks.includes(CLAUDE_CODE_FRAMEWORK));
   return true;
 }
 

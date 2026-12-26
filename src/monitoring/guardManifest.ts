@@ -31,6 +31,9 @@ export interface GuardManifestEntry {
    *  for kind 'config' guards whose default is deliberately OMITTED from
    *  ConfigDefaults (runtime-fallback pattern, e.g. contextWedge autoRecovery). */
   defaultEnabled: boolean;
+  /** On by default for new agents while an older agent keeps its written `false`: off is a choice here,
+   *  so it is shown as off by design and raises no anomaly. */
+  offIsAChoice?: boolean;
   /** Dotted path to a dry-run flag, when the guard has one. */
   dryRunConfigPath?: string;
   /** Self-declared tick cadence; staleness threshold = 5 × this (spec §2.2). */
@@ -965,7 +968,8 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     key: 'monitoring.correctionLearning.enabled',
     kind: 'config',
     configPath: 'monitoring.correctionLearning.enabled',
-    defaultEnabled: false,
+    defaultEnabled: true,
+    offIsAChoice: true,
     process: 'server',
     expectRuntime: false,
     component: 'CorrectionLearningLoop',

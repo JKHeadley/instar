@@ -186,3 +186,12 @@ export function setManifestEnabled(stateDir: string, slug: string, enabled: bool
   }
   return true;
 }
+
+/** Turn on a job that is off as shipped. One switched off on this agent carries `disabledAtBodyHash` and stays. */
+export function turnOnUntouchedJob(stateDir: string, slug: string): boolean {
+  const manifestPath = path.join(stateDir, 'jobs', 'schedule', `${slug}.json`);
+  if (!fs.existsSync(manifestPath)) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { enabled?: unknown; disabledAtBodyHash?: unknown };
+  if (manifest.enabled !== false || manifest.disabledAtBodyHash !== undefined) return false;
+  return setManifestEnabled(stateDir, slug, true);
+}

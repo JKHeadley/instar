@@ -1168,11 +1168,6 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
     reason: 'injects autonomous checkpoint prompts and sends operator-facing Telegram synthesis reports; requires an explicit per-agent rollout choice',
   },
   {
-    configPath: 'autonomousSessions.codexTaskContinuation.enabled',
-    category: 'action-bearing',
-    reason: 'automatically continues bounded Codex turns through the Stop hook; requires an explicit per-agent rollout choice',
-  },
-  {
     configPath: 'subscriptionPool.assistedRelogin.enabled',
     category: 'action-bearing',
     reason: 'submits provider credentials and mutates a live Claude login; dark for everyone including development agents until reviewed approval and a disposable-identity canary',
@@ -1201,11 +1196,6 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
     configPath: 'mentor.autonomousFix.enabled',
     category: 'cost-bearing',
     reason: 'spawns full-tool Opus fix sessions; ongoing spend',
-  },
-  {
-    configPath: 'autonomousSessions.codexTaskContinuation.enabled',
-    category: 'cost-bearing',
-    reason: 'continues bounded autonomous Codex turns and therefore consumes model capacity; explicit opt-in even on development agents',
   },
   {
     configPath: 'monitoring.resumeQueue.enabled',
@@ -1307,12 +1297,6 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
     configPath: 'monitoring.geminiCapacityEscalation.enabled',
     category: 'action-bearing',
     reason: 'D4-grounded action-bearing: same pattern as apprenticeshipCycleSla — auto-ticks the TokenLedgerPoller cadence and, on a capacity-block deferral episode (>escalateAfterMinutes), auto-posts a user-facing Telegram attention topic (dedup-bounded per episode). The auto-send contradicts the observe-only claim — held off-on-dev, opt-in per agent.',
-  },
-  // ── cost-bearing addition (CMT-1438 D4 grounding) ──
-  {
-    configPath: 'monitoring.correctionLearning.enabled',
-    category: 'cost-bearing',
-    reason: 'D4-grounded cost-bearing: enabling the capture loop runs a per-message Tier-1 LLM distill (sharedIntelligence.evaluate model:fast via a dedicated LlmQueue, <=25c/day cap) on every preference/frustration-classified inbound message — ongoing LLM spend gated by the base loop, not a sub-flag. The earlier no-spend reason-string was disproved; held off-on-dev, opt-in per agent.',
   },
   // ── optional-integration — inert until per-deployment config/credential exists
   //    (must name the gating config); not unsafe, just nothing to dogfood. (CMT-1438) ──

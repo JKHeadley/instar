@@ -1691,9 +1691,9 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /corrections — list distilled, scrubbed correction/preference records (toApiView strips raw text; pagination: ?limit, ?before=<ISO> keyset cursor, ?since=<ISO> lower-bound, ?kind, ?status)',
         'GET /corrections/:id — one record (scrubbed_summary + metadata only)',
         'POST /corrections — agent-diagnosed one-tap (requires X-Instar-Request: 1)',
-        'POST /corrections/analyze — 3-pronged recurrence gate + closed-loop tick (driven by the off-by-default correction-analyzer job); response includes routed.overflow + routed.rateLimited',
+        'POST /corrections/analyze — 3-pronged recurrence gate + closed-loop tick (driven by the weekly correction-analyzer job); response includes routed.overflow + routed.rateLimited',
       ],
-      hint: 'Ships OFF; when disabled these routes 503. The session-start hook fetches /preferences/session-context on every boot and injects the <auto-learned-preference> block. The /corrections API never serves raw learning text. The Preferences dashboard tab is the human read surface (plain-language preferences + scrubbed corrections).',
+      hint: 'On for new agents; when disabled these routes 503. The session-start hook fetches /preferences/session-context on every boot and injects the <auto-learned-preference> block. The /corrections API never serves raw learning text. The Preferences dashboard tab is the human read surface (plain-language preferences + scrubbed corrections).',
     }),
   },
   {

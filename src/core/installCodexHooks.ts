@@ -33,6 +33,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 
 /** Marker that identifies an instar-owned hook command (for merge-safe replace). */
@@ -44,6 +45,34 @@ export const INSTAR_HOOK_PATH_MARKER = '.instar/hooks/instar/';
  * duplicate) the autonomous Stop group on every re-install.
  */
 export const CODEX_AUTONOMOUS_HOOK_MARKER = '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh';
+
+/**
+ * The same hook on an agent without Claude, which has no `.claude/` and so no autonomous skill. It lies
+ * as deep below the agent home as the skill's copy, because the hook finds the home from its own path.
+ */
+export const CODEX_OWN_STOP_HOOK = `${INSTAR_HOOK_PATH_MARKER}autonomous/autonomous-stop-hook.sh`;
+
+/**
+ * Bring the file of the Codex stop hook. A fresh Codex-only agent gets its own copy; an own copy is always
+ * renewed. On update an existing registration stays byte for byte, so a Codex-only agent that already names
+ * the skill's path gets the file there. Returns the path written, relative to the agent home, or null.
+ */
+export function installCodexStopHookFile(projectDir: string, opts: { codexOnly: boolean; fresh?: boolean }): string | null {
+  const named = (): boolean => {
+    try {
+      return fs.readFileSync(path.join(projectDir, '.codex', 'hooks.json'), 'utf-8').includes(path.join(projectDir, CODEX_AUTONOMOUS_HOOK_MARKER));
+    } catch { return false; } // @silent-fallback-ok — no registration names no file
+  };
+  const target = fs.existsSync(path.join(projectDir, CODEX_OWN_STOP_HOOK)) || (opts.codexOnly && opts.fresh) ? CODEX_OWN_STOP_HOOK
+    : opts.codexOnly && named() ? CODEX_AUTONOMOUS_HOOK_MARKER : null;
+  if (!target) return null;
+  const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const file = path.join(projectDir, target);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.copyFileSync(path.join(packageRoot, CODEX_AUTONOMOUS_HOOK_MARKER), file);
+  fs.chmodSync(file, 0o755);
+  return target;
+}
 
 /**
  * The external-operation gate's hook timeout (ms). It must exceed the hook's own in-script abort
@@ -90,13 +119,13 @@ export function buildInstarCodexHookGroups(
     command: `bash ${path.join(projectDir, INSTAR_HOOK_PATH_MARKER, script)}`,
     timeout: 5000,
   });
-  // The autonomous-loop driver lives in the autonomous SKILL (not .instar/hooks/instar),
-  // so it has its own path constant. `--codex` tells the shared hook it was invoked from
+  // The autonomous-loop driver lives in the autonomous SKILL, or in this agent's own copy where
+  // there is no skill. `--codex` tells the shared hook it was invoked from
   // codex (vs Claude's settings.json registration) so it can self-gate on the
   // autonomousSessions.codexLoopDriver flag (DARK by default → exits immediately).
   const autonomousLoopHook = (): CodexHookHandler => ({
     type: 'command',
-    command: `bash ${path.join(projectDir, CODEX_AUTONOMOUS_HOOK_MARKER)} --codex`,
+    command: `bash ${path.join(projectDir, fs.existsSync(path.join(projectDir, CODEX_OWN_STOP_HOOK)) ? CODEX_OWN_STOP_HOOK : CODEX_AUTONOMOUS_HOOK_MARKER)} --codex`,
     timeout: 10000,
   });
 
@@ -183,7 +212,8 @@ function groupIsInstarOwned(group: CodexHookGroup): boolean {
  * Write/merge instar gate hooks into `<projectDir>/.codex/hooks.json`.
  * Preserves any user-added hooks; replaces instar-owned entries.
  */
-export function installCodexHooks(projectDir: string): string {
+export function installCodexHooks(projectDir: string, codexOnly = false): string {
+  installCodexStopHookFile(projectDir, { codexOnly, fresh: true });
   const codexDir = path.join(projectDir, '.codex');
   fs.mkdirSync(codexDir, { recursive: true });
   const hooksPath = path.join(codexDir, 'hooks.json');

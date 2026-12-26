@@ -221,7 +221,7 @@ This closes the preference loop end-to-end in Slice 1: capture → preferences-e
 
 ## 4. Lifecycle / rollback / privacy / multi-machine
 
-- **Ships dark.** `monitoring.correctionLearning.enabled = false` by default; every sub-channel (`autoFeedback`, `telegramDigest`, drift canary) independently off. Layer-0 classification (free, metadata-only, no behavior change) ships always-on.
+- **On for new agents** since December 2026 (`monitoring.correctionLearning.enabled`, with the weekly `correction-analyzer` job). A `false` already written in an agent's settings stays. Every sub-channel (`autoFeedback`, `telegramDigest`, drift canary) independently off. Layer-0 classification (free, metadata-only, no behavior change) ships always-on.
 - **Rollback** = flip the flag; records stay inert; `.instar/preferences.json` entries added by the loop carry `provenance: correction-loop` for one-shot bulk removal (a single `jq`-style filter against the snapshot file + a paired ledger entry retraction).
 - **Privacy** = §3.3: raw text never persists; **pre-scrub** on egress to the LLM provider; **post-scrub** before persist; egress disclosed in-spec and in ELI16.
 - **Multi-machine** = machine-scoped IDs + fenced-lease discipline as other pollers; only the awake machine's sentinel runs.
@@ -266,6 +266,8 @@ Remaining for Justin (the only items requiring his call):
 - Ships dark; self-registers on the rollout board; all three test tiers green; the by-construction authority test confirms ZERO proposals + ZERO memory-file writes under autonomy.
 
 ## 9. Config (all default safe/off, with the corrections from Round 1)
+
+This was the first version. Since December 2026 `enabled` is on for new agents, see "On for new agents" in this document.
 
 ```jsonc
 "monitoring": {

@@ -70,10 +70,10 @@ describe('ConfigDefaults', () => {
       }
     });
 
-    it('ships the pre-admission carrier dark and backfills it without clobbering overrides', () => {
+    it('ships Codex continuation on, its pre-admission carrier dark, and backfills both without clobbering overrides', () => {
       for (const t of ['managed-project', 'standalone'] as const) {
         const continuation = (getInitDefaults(t).autonomousSessions as any).codexTaskContinuation;
-        expect(continuation.enabled).toBe(false);
+        expect(continuation.enabled).toBe(true);
         expect(continuation.preparationCarrierEnabled).toBe(false);
       }
       const existing: any = {

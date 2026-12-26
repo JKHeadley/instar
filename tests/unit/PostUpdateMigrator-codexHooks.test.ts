@@ -57,6 +57,44 @@ describe('PostUpdateMigrator — Codex project hook preservation', () => {
     expect(result.skipped).toContain('.codex/hooks.json (project registration skipped during update)');
   });
 
+  const SKILL_COPY = '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh';
+  const OWN_COPY = '.instar/hooks/instar/autonomous/autonomous-stop-hook.sh';
+  const register = (file: string): string => {
+    const hooksPath = path.join(projectDir, '.codex', 'hooks.json');
+    fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
+    const text = JSON.stringify({ hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: `bash ${path.join(projectDir, file)} --codex` }, { type: 'command', command: 'echo custom' }] }] } });
+    fs.writeFileSync(hooksPath, text);
+    return text;
+  };
+
+  it('a Codex-only agent that names the stop hook without having it gets the file; the registration stays byte for byte', () => {
+    setup(['codex-cli']);
+    const text = register(SKILL_COPY);
+    expect(runMigrateHooks().errors).toEqual([]);
+    expect(fs.readFileSync(path.join(projectDir, SKILL_COPY), 'utf-8')).toBe(fs.readFileSync(path.join(process.cwd(), SKILL_COPY), 'utf-8'));
+    expect(fs.readFileSync(path.join(projectDir, '.codex', 'hooks.json'), 'utf-8')).toBe(text);
+    expect(fs.existsSync(path.join(projectDir, OWN_COPY))).toBe(false);
+    // the folder alone does not make it a Claude agent: the settings decide, so no Claude settings are written
+    const later = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: false, projectName: 'migrate-test' }).migrate();
+    expect(later.skipped).toContain('.claude/settings.json (skipped — claude-code not in enabledFrameworks)');
+    expect(fs.existsSync(path.join(projectDir, '.claude', 'settings.json'))).toBe(false);
+  });
+
+  it('an own copy is renewed on update, also after Claude was added', () => {
+    setup(['claude-code', 'codex-cli']);
+    fs.mkdirSync(path.dirname(path.join(projectDir, OWN_COPY)), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, OWN_COPY), 'old');
+    runMigrateHooks();
+    expect(fs.readFileSync(path.join(projectDir, OWN_COPY), 'utf-8')).toContain('continuation_decision');
+  });
+
+  it('a Codex-only agent that does not name the hook gets no file', () => {
+    setup(['codex-cli']);
+    runMigrateHooks();
+    expect(fs.existsSync(path.join(projectDir, '.claude'))).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, OWN_COPY))).toBe(false);
+  });
+
   it.each(['codex-cli', 'claude-code'])('leaves an absent project registration alone on %s updates', (framework) => {
     setup([framework]);
     runMigrateHooks();

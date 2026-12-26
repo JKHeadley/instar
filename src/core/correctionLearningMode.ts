@@ -1,6 +1,6 @@
 import type { InstarConfig } from './types.js';
 
-/** Failure forensics are default-on; preference promotion remains opt-in.
+/** Both ship on; preference promotion stays off wherever its switch is not `true`.
  * Keep these switches independent: enabling a ledger must not authorize
  * automatic preference writes, and opting out must stop forensic retention.
  */

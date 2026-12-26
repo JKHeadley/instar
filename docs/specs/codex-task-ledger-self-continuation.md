@@ -98,7 +98,7 @@ Configuration lives at `autonomousSessions.codexTaskContinuation`:
 
 ```json
 {
-  "enabled": false,
+  "enabled": true,
   "maxDurationSeconds": 14400,
   "maxContinuations": 40,
   "auditRetentionDays": 14,
@@ -106,7 +106,7 @@ Configuration lives at `autonomousSessions.codexTaskContinuation`:
 }
 ```
 
-- Ships dark fleet-wide. The development agent can opt in explicitly for live testing.
+- On for every agent since December 2026. An update turns an untouched shipped block on once; a changed block, a ladder hold or a later `false` stays.
 - `enabled:false` is the instant hard off-switch and is read on every Stop invocation.
 - A ledger may request smaller bounds, never larger ones.
 - Duration is mandatory. Missing or unparseable duration/start time approves the stop.
