@@ -1065,6 +1065,12 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     const g = writeGate(req, res);
     if (!g) return;
     const b = rec(req.body);
+    // The signed line does not cover a kind of question, so it is refused by name and never dropped in silence
+    // (docs/specs/work-card-ask-kind.md): an approval without it would look like one that recorded the wish.
+    if (b.stopAskingAbout !== undefined || b.askKindShown !== undefined) {
+      audit.record({ event: 'refused', deviceId: g.deviceId, personId: g.personId, route: auditRoute(req), reason: 'ask-kind-console-only', status: 400 });
+      res.status(400).json({ error: 'ask-kind-console-only', message: 'Asking not to be asked again works on the Work page of the dashboard. Nothing was recorded.' }); return;
+    }
     const built = buildAction('work-card-tap', String(req.params.id), { ...actionExtras(b), tapAction: b.action });
     if (!built.ok) { audit.record({ event: 'refused', deviceId: g.deviceId, personId: g.personId, route: auditRoute(req), reason: built.error, status: 400 }); res.status(400).json({ error: built.error }); return; }
     if (!proven(req, res, g, built.action)) return;

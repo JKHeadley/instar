@@ -21,6 +21,9 @@ const CALLER_PATHS = [
   '/mobile/conversations/search?mode=meaning&limit=50&q=rain&ref=slack%3Am2%3A-7',
   `/mobile/conversations/search?mode=keyword&limit=10&q=${'z'.repeat(200)}&ref=app%3A12345678-abcd-4abc-8abc-123456789abc`,
   '/mobile/chat/app/12345678-abcd-4abc-8abc-123456789abc/messages?limit=100&before=2026-01-01T11%3A22%3A33.000Z%2Cmsg-1',
+  '/orders?scope=local&after=',
+  '/orders?scope=local&after=ord_0123456789abcdef0123&ref=PR%2012',
+  '/follow-through/sent?scope=local',
   '/jobs',
   `/jobs/coverage-snapshot?nonce=${'0a'.repeat(32)}`,
   '/provenance',
@@ -102,6 +105,10 @@ const CALLER_PATHS = [
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
 const MANAGED_REFUSED: Array<[string, string]> = [
+  ['the whole order list at once', '/orders?scope=local'],
+  ['the orders of every machine', '/orders?scope=pool&after='],
+  ['a page that starts after something else', '/orders?scope=local&after=ord_1'],
+  ['the reminders of every machine', '/follow-through/sent'],
   ['list without limit', '/mobile/conversations'],
   ['oversized list', '/mobile/conversations?limit=201'],
   ['unknown reader', '/mobile/conversations?limit=1&reader=other'],
@@ -206,7 +213,7 @@ const UNMANAGED: unknown[] = [
   // Nothing beside the snapshot under /jobs: no job file, approval, start or switch by a signed read.
   '/jobs/portable-bundle', '/jobs/portable/export/a', '/jobs/portable/import/m_a/a', '/jobs/portable/import/m_a/a/approve', '/jobs/portable/rearm',
   '/jobs/a/trigger', '/jobs/a/run', '/jobs/a/enable', '/jobs/a/history', '/jobs/coverage-snapshot/a',
-  '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state/tick', '/orders/ord_1', '/orders?scope=local', '/follow-through/sent?scope=local', '/follow-through/digest', '/subscription-pool/a1', '/mobile/secrets?scope=local', '/mobile/conversations/read', '/mobile/media/abc', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+  '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state/tick', '/orders/ord_1', '/follow-through/digest', '/subscription-pool/a1', '/mobile/secrets?scope=local', '/mobile/conversations/read', '/mobile/media/abc', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));

@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-wish-not-to-be-asked-bad-line-and-signed-orders",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:33:28.703Z",
+  "artifactPath": "upgrades/side-effects/group-wish-not-to-be-asked-bad-line-and-signed-orders.md",
+  "artifactSha256": "f6c7d9f6fa647bd8cd2410d144ba855323ced5ff979cda868b01190198346c74",
+  "coveredFiles": [
+    "dashboard/console/allowed.js",
+    "dashboard/console/console.css",
+    "dashboard/console/ui.js",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/poolRouteGet.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/work-board-cards-instead-of-asking.md",
+    "src/memory/TopicMemory.ts",
+    "src/server/mobilePermissionsRoutes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/work-card-closeout-alive.test.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/console-work-ask-kind.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/topic-rebuild-aborted-restore.test.ts",
+    "tests/unit/work-card-ask-kind.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small addition to a card with a specification and two corrections; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/wish-not-to-be-asked-bad-line-and-signed-orders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-wish-not-to-be-asked-bad-line-and-signed-orders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2279441268fcb92e17e5acca6a57da9a3743bb7b0dac746ea3c1cfbe9afccbf1",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2026-12-26T20:33:30.517Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

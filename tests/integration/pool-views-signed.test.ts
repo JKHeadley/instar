@@ -23,6 +23,7 @@ import { UsagePoolPuller } from '../../src/monitoring/UsagePoolPuller.js';
 import { peerAuthRefusals } from '../../src/core/peerAuthRefusals.js';
 import { PeerFanout } from '../../src/core/attribution/peerFanout.js';
 import { poolFanOut } from '../../src/server/poolFanOut.js';
+import { buildPeerLedgerReader, buildPeerOrderReader } from '../../src/orders/orderWiring.js';
 
 const ASKER = 'm_asker';
 const PEER = 'm_peer';
@@ -79,6 +80,8 @@ async function peerMachine(standDownOff = false) {
   });
   app.get('/completion-claim/audit', (_req, res) => { res.json({ records: [{ day: '2026-12-24', claimShapeId: 'shape-1', count: 3, message: 'never crosses' }] }); });
   app.get('/attribution/trace', (_req, res) => { res.json({ rows: [] }); });
+  app.get('/orders', (req, res) => { res.json(typeof req.query.after === 'string' ? { schemaVersion: 1, orders: [], more: false } : {}); });
+  app.get('/follow-through/sent', (_req, res) => { res.json({ schemaVersion: 1, rows: [{ key: 'seen-on-peer' }] }); });
   app.get('/quota-pacing', (_req, res) => { res.json({ logins: [] }); });
   app.get('/passkeys/pool-state', (req, res) => { res.json({ asker: req.headers['x-instar-machine-id'] ?? null }); });
   app.get('/usage/rollup', (req, res) => { res.json(peerUsage!.exportPage(Number(req.query.after))); });
@@ -168,6 +171,19 @@ describe('pool views between machines with different tokens', () => {
     const body = await askingMachine(peer.url, false)(v.ask);
     expect(body.pool.failed).toEqual([{ machineId: PEER, error: 'HTTP 403' }]);
     expect(peer.hits).toEqual([`foreign ${v.sent}`]);
+  });
+
+  it('the orders of another machine and what it already reminded of are read signed, with no token sent', async () => {
+    const peer = await peerMachine();
+    askingMachine(peer.url, true);
+    const deps = {
+      peers: () => [{ machineId: PEER, url: peer.url }],
+      fetchPeer: (p: { machineId: string; url: string }, route: string) => poolPeerFetch(undefined, { ...p, kind: 'lan' }, route, { headers: { Authorization: `Bearer ${ASKER_TOKEN}` } }),
+    };
+    expect(await buildPeerOrderReader(deps)({})).toEqual({ copies: [], unreadable: [] });
+    expect(await buildPeerOrderReader(deps)({ ref: 'PR 12' })).toEqual({ copies: [], unreadable: [] });
+    expect(await buildPeerLedgerReader(deps)()).toEqual([{ key: 'seen-on-peer' }]);
+    expect(peer.hits).toEqual(['own /orders?scope=local&after=', 'own /orders?scope=local&after=&ref=PR%2012', 'own /follow-through/sent?scope=local']);
   });
 
   it.each(SHOW_ONLY)('$ask shows the other machine, read signed, with no token sent', async (v) => {

@@ -172,6 +172,15 @@ export function closeSheet() {
 export function closeSheetOf(node) { if (openSheet && openSheet.root.contains(node)) closeSheet(); }
 export function sheetIsOpen() { return Boolean(openSheet); }
 
+/** One line at the foot of the page for six seconds or longer, for words whose place on the page is gone. */
+export function toast(text, action) {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const t = el('div', { class: 'toast', role: 'status' }, el('span', { text }));
+  if (action) t.append(el('button', { class: 'link-btn', type: 'button', text: action.label, onclick: () => { t.remove(); action.run(); } }));
+  document.body.append(t);
+  setTimeout(() => t.remove(), Math.max(6000, String(text).length * 80)); // long words stay long enough to read
+}
+
 /** Story lines: label + text pairs. */
 export function story(lines) {
   return el('dl', { class: 'story' }, lines.flatMap((l) => [el('dt', { text: l.label }), el('dd', { text: l.text })]));

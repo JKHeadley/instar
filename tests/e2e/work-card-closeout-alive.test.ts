@@ -154,5 +154,50 @@ describe('Work Board slice 3 E2E (feature is alive)', () => {
       expect(again.runtime.svc.dismissalLessons().map((l) => l.cardId)).toEqual([first]);
     } finally { again.runtime.stop(); again.journal.close(); }
   });
+
+  it('"don\'t ask me again about this kind": recorded with the PIN approval, read by the next agent, taken back on another card, kept across a restart', async () => {
+    const { config, stateDir } = mkConfig(true);
+    const boot = async () => {
+      const rig = mkRuntime(stateDir); rig.runtime.start();
+      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+      await server.start();
+      return { rig, server, app: server.getApp() };
+    };
+    const KIND = 'restarting our own machines';
+    const body = { title: 'Restart the test machine', need: 'It holds an old version', doneWhen: [{ id: 'd1', text: 'Restarted' }], outward: false, act: 'restart', askKind: KIND, recommendation: 'Restart it now.', whyYou: 'You asked to see restarts first.' };
+    let one = await boot(); let id = '';
+    try {
+      const made = await request(one.app).post('/work-board/cards').set(auth()).send(body);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body.card.askKind).toBe(KIND); expect(made.body.stopAsking).toEqual([]);
+      id = made.body.cardId;
+      const { materialHash, titleHash } = made.body.card;
+      const tap = { action: 'approve', materialHash, titleHash, askKindShown: KIND, stopAskingAbout: 'restarting test machines' };
+      expect((await request(one.app).post(`/work-board/cards/${id}/tap`).set(auth()).send(tap)).status).toBe(403);
+      const r = await request(one.app).post(`/work-board/cards/${id}/tap`).set(auth()).send({ ...tap, pin: PIN });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.card).toMatchObject({ approved: true, stopAsking: { about: 'restarting test machines' } });
+      // A second agent opening the same kind of card gets the entry, and its card still waits for the owner.
+      const next = await request(one.app).post('/work-board/cards').set(auth()).send({ ...body, title: 'Restart the second test machine' });
+      expect(next.status, JSON.stringify(next.body)).toBe(201);
+      expect(next.body.stopAsking).toHaveLength(1);
+      expect(next.body.stopAsking[0]).toMatchObject({ kind: 'stop-asking', about: 'restarting test machines', cardId: id });
+      expect(next.body.card.approved).toBe(false);
+      // On the second card the owner asks for the same thing and takes it back again.
+      const other = `/work-board/cards/${next.body.cardId}/tap`;
+      const wished = await request(one.app).post(other).set(auth()).send({ action: 'approve', materialHash: next.body.card.materialHash, titleHash: next.body.card.titleHash, askKindShown: KIND, stopAskingAbout: KIND, pin: PIN });
+      expect(wished.status, JSON.stringify(wished.body)).toBe(200);
+      expect((await request(one.app).get('/work-board/lessons').set(auth())).body.stopAsking).toHaveLength(2);
+      const back = await request(one.app).post(other).set(auth()).send({ action: 'ask-again', names: wished.body.card.stopAsking.tapId, titleHash: next.body.card.titleHash, pin: PIN });
+      expect(back.status, JSON.stringify(back.body)).toBe(200);
+      expect(back.body.card).toMatchObject({ approved: true, stopAsking: null });
+    } finally { await one.server.stop(); one.rig.runtime.stop(); one.rig.journal.close(); }
+
+    one = await boot();
+    try {
+      const read = await request(one.app).get('/work-board/lessons').set(auth());
+      expect(read.body.stopAsking.map((s: { about: string }) => s.about)).toEqual(['restarting test machines']);
+    } finally { await one.server.stop(); one.rig.runtime.stop(); one.rig.journal.close(); }
+  });
 });
 const _kind: JournalKind = WORK_CARD_RECORD_KIND as JournalKind; void _kind;

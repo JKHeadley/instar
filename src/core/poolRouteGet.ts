@@ -127,8 +127,10 @@ const ROUTES: readonly RouteRule[] = [
     path: /^\/attribution\/trace$/,
     shapes: [{ required: { scope: LOCAL }, optional: { claim: LONG, q: LONG, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED, archives: /^1$/ } }],
   },
-  // NOT here: /orders and /follow-through/sent. The order list holds 30 days and was 3.5 MB on 2026-12-25; past 4 MiB a
-  // signed answer is refused with no way back to the token. They join together, once the list is asked for in parts.
+  // The orders a machine holds, one page at a time (at most 2,000 of them), and what it already reminded of.
+  // One order (/orders/ID) and every change of one are not here: a change goes as `order-write`.
+  { path: /^\/orders$/, shapes: [{ required: { scope: LOCAL, after: /^(?:ord_[0-9a-f]{20})?$/ }, optional: { ref: LONG } }] },
+  { path: /^\/follow-through\/sent$/, shapes: [{ required: { scope: LOCAL } }] },
   { path: /^\/quota-pacing$/, shapes: [{ required: { scope: LOCAL } }] },
   {
     path: /^\/quota-pacing\/account-choice$/,

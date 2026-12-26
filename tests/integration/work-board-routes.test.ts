@@ -141,6 +141,18 @@ describe('phone taps (Face ID over the exact action line)', () => {
     return send(c.app, phone, 'POST', `/mobile/work-board/cards/${cardId}/tap`, { ...fields, challenge: ch.body.challenge, presenceSig });
   }
 
+  it('a kind of question sent from a phone is refused by name, and neither the wish nor an approval is recorded', async () => {
+    const c = setup(); const owner = c.pair(); const card = agentCard(c.svc, { act: 'restart', askKind: 'restarting our own machines' });
+    const tap = { action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash };
+    const r = await tapFlow(c, owner, card.id, { ...tap, askKindShown: 'restarting our own machines', stopAskingAbout: 'restarting our own machines' }, tap);
+    expect(r.status, JSON.stringify(r.body)).toBe(400); expect(r.body.error).toBe('ask-kind-console-only');
+    expect(c.svc.view(card.id)!.card.taps).toEqual([]);
+    // An app that does not know the choice approves exactly as before.
+    const plain = await tapFlow(c, owner, card.id, tap);
+    expect(plain.status, JSON.stringify(plain.body)).toBe(200);
+    expect(plain.body.card).toMatchObject({ approved: true, stopAsking: null });
+  });
+
   it('the owner\'s phone approves a card; the tap records the phone proof and leaves one transcript line', async () => {
     const c = setup(); const owner = c.pair(); const card = agentCard(c.svc);
     const r = await tapFlow(c, owner, card.id, { action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash });

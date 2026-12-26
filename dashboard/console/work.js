@@ -8,18 +8,18 @@
 // which is light Markdown: it only reaches the page as a DOM fragment DOMPurify produced from a
 // short allow-list (no images, no raw HTML). Without the formatter it is shown as plain text.
 
-import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin } from './ui.js';
+import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast } from './ui.js';
 import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
 import { hashFor } from './chats-model.js';
 import { projectsSection } from './projects.js';
 import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
-  LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
+  LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
   damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, yesNoProjectQuestion, rankActions, chatLines, messagesPathOf,
-  OUTWARD_WORDS, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
+  OUTWARD_WORDS, ASK_KIND_WORDS, ASK_KIND_MAX, askKindOf, stopAskingLine, askAgainLine, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
 const EYEBROW = 'Work · Work board';
@@ -248,6 +248,7 @@ function actionsNode(card, actions, status, refresh, { primaryFilled = false, qu
   const kids = [];
   for (const a of actions) {
     if (a.action === 'answer') { kids.push(answerControl(card, status, refresh)); continue; }
+    if (a.action === 'approve-kind') { kids.push(kindControl(card, a.label, status, refresh)); continue; }
     // The one main button of a tile or card is filled; the rest are outlined; Put on hold and Remove are plain text.
     const look = quiet ? `wc-text-btn${a.tone === 'danger' ? ' wc-text-danger' : ''}` : (primaryFilled || a.tone === 'primary') ? 'btn-primary btn-inline' : a.tone === 'danger' ? 'btn-danger btn-inline' : 'btn-quiet btn-inline';
     const b = el('button', { class: look, type: 'button', text: a.label });
@@ -302,6 +303,17 @@ function closeStep(card, action, status, refresh, { note = '', refused = '' } = 
   setTimeout(() => input.focus(), 0);
 }
 
+/** "Approve, and don't ask me again about this kind": the phrase stands on the card and can be changed before the tap. */
+function kindControl(card, label, status, refresh) {
+  const input = el('input', { class: 'reason-input', id: 'ask-kind', type: 'text', maxlength: String(ASK_KIND_MAX), 'aria-describedby': 'ask-kind-hint' });
+  input.value = askKindOf(card) || '';
+  const go = el('button', { class: 'btn-quiet btn-inline', type: 'button', text: label });
+  go.addEventListener('click', () => confirmTap(card, 'approve-kind', { about: input.value }, status, refresh));
+  return el('div', { class: 'work-ask-kind' },
+    el('label', { class: 'wc-label', for: 'ask-kind', text: ASK_KIND_WORDS.label }), input, go,
+    el('p', { class: 'need-sub', id: 'ask-kind-hint', text: ASK_KIND_WORDS.hint }));
+}
+
 function coversNode(lines) {
   return el('dl', { class: 'story' }, lines.flatMap((l) => [
     el('dt', { text: l.label }),
@@ -321,8 +333,10 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
     status.textContent = 'Working…';
     const res = await send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, pin: pin.pin });
     pin.pin = '';
-    if (res.status === 200) { status.textContent = 'Done.'; setTimeout(refresh, 600); return; }
-    status.textContent = refusalWords(res.status, res.data);
+    // The steps above took the place of an opened card, so its own line is no longer on the page.
+    const say = (words, elsewhere = false) => { status.textContent = words; if (!status.isConnected && !elsewhere) toast(words); };
+    if (res.status === 200) { say(action === 'ask-again' ? askAgainLine(card, true) : action === 'approve-kind' ? stopAskingLine(res.data?.card) || 'Approved. Your wish not to be asked again was not recorded, so agents may still ask.' : 'Done.'); setTimeout(refresh, 600); return; }
+    say(refusalWords(res.status, res.data), !!onRefused);
     if (onRefused) onRefused(status.textContent);
     if (res.data && (res.data.error === 'stale-card' || res.data.error === 'question-replaced')) setTimeout(refresh, 1500);
   });
@@ -334,6 +348,8 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
 function tapWordsTitle(action, card) {
   if (card && card.phoneOnly && action === 'withdraw-approval') return 'Stop this app';
   if (action === 'close-done' && yesNoProjectQuestion(card)) return 'Answer yes';
+  if (action === 'approve-kind') return 'Approve';
+  if (action === 'ask-again') return actionLabel(action);
   if (CLOSE_TITLES[action]) return CLOSE_TITLES[action];
   if (action === 'unarchive' && card && card.closeout) return 'Reopen';
   return { approve: 'Approve', answer: 'Answer', 'confirm-done': 'Confirm done', reopen: 'Reopen', unhold: 'Release hold', retry: 'Try again', 'withdraw-approval': 'Withdraw approval', archive: 'Archive', unarchive: 'Restore', hold: 'Put on hold', redact: 'Remove for good' }[action] || 'Confirm';
@@ -388,6 +404,7 @@ function openCard(card, refresh) {
       ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     ranked.primary || ranked.secondary.length ? actionsNode(card, [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean), status, refresh) : null,
+    stopAskingLine(card) ? el('p', { class: 'need-sub', text: stopAskingLine(card) }) : null,
     ranked.quiet.length ? actionsNode(card, ranked.quiet, status, refresh, { quiet: true }) : null,
     status);
 
@@ -457,7 +474,7 @@ function openCard(card, refresh) {
   if (requestApproval || taps.length) {
     detail.push(block('What people decided', el('ul', {},
       requestApproval ? el('li', { text: `Approved by ${requestApproval.by?.name || 'the owner'}’s original request, ${when(requestApproval.at)}` }) : null,
-      taps.map((t) => el('li', { text: `${tapWords(t.action)}: ${byWords(t.by)}, ${when(t.at)}` })))));
+      taps.map((t) => el('li', { text: `${tapWords(t.endsAskKind ? 'ask-again' : t.action)}: ${byWords(t.by)}, ${when(t.at)}` })))));
   }
   const details = el('details', { class: 'wc-details' }, el('summary', { class: 'wc-details-head' }, el('span', { text: 'Details' }), el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })), el('div', { class: 'wc-details-body' }, detail));
 

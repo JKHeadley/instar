@@ -335,7 +335,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     await afterCardCreate(deps, r.cardId, r.conversationKey, String(body.title ?? ''));
     const v = svc.view(r.cardId)!;
     // The agent sees the owner's recent "Not important" reasons at the moment it raises a card (work-front-doors §6).
-    const lessons = p.kind === 'agent' ? { lessons: lessonsJson(svc, deps.displayName, 10) } : {};
+    const lessons = p.kind === 'agent' ? { lessons: lessonsJson(svc, deps.displayName, 10), stopAsking: stopAskingJson(svc, deps.displayName, 10) } : {};
     res.status(201).json({ cardId: r.cardId, conversationKey: r.conversationKey, card: cardJson(svc, v, viewerFor(deps.caller(req))!, deps.displayName), ...(r.overSoftBudget ? { overSoftBudget: r.overSoftBudget } : {}), ...lessons });
   });
 
@@ -526,7 +526,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     const svc = gate(res); if (!svc) return;
     if (deps.caller(req).kind !== 'bearer') { res.status(403).json({ error: 'not-available-to-this-caller' }); return; }
     const limit = Math.max(1, Math.min(200, Number.parseInt(String(req.query?.limit ?? '50'), 10) || 50));
-    res.json({ lessons: lessonsJson(svc, deps.displayName, limit) });
+    res.json({ lessons: lessonsJson(svc, deps.displayName, limit), stopAsking: stopAskingJson(svc, deps.displayName, limit) });
   });
 
   // ── graduation (Maturation plan): the pilot's own measurement, written by the scheduled job ──
@@ -597,6 +597,18 @@ export function lessonsJson(svc: WorkBoardService, name: (personKey: string) => 
 }
 
 /**
+ * The kinds of question the owner asked not to be asked again, as the agent reads them (docs/specs/work-card-ask-kind.md).
+ * `about` is the owner's own text and stays a value of its own; `means` says what it does not do.
+ */
+export function stopAskingJson(svc: WorkBoardService, name: (personKey: string) => string, limit: number): Array<Record<string, unknown>> {
+  return svc.stopAskingKinds(limit).map((s) => ({
+    kind: 'stop-asking', about: s.about, at: s.at, cardId: s.cardId, cardTitle: s.title, tapId: s.tapId,
+    by: s.by.kind === 'person' ? { personKey: s.by.personKey, name: name(s.by.personKey) } : { kind: s.by.kind },
+    means: 'For a listed kind of work, skip only the separate question in chat or elsewhere. The preference grants no permission. Whenever the owner needs to decide or approve, write the card and wait for the answer.',
+  }));
+}
+
+/**
  * The steps after a card is written: its conversation (idempotent: the key is derived from the card id) and a
  * poke to the pickup controller. Shared by the console create and the owner phone's create, which also runs it
  * on a replay so an interrupted create finishes on retry (docs/specs/phone-work-cards.md).
@@ -633,7 +645,7 @@ export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayNam
       if (rec.d.action === 'redact') {
         await deps.removeConversation(v.card.conversationKey).catch((err) => deps.log?.('work-board-redact-conversation-failed', { cardId, error: (err as Error)?.message }));
       } else {
-        const line = transcriptLineFor('tap', rec.d, { name: deps.displayName, when: deps.when });
+        const line = transcriptLineFor('tap', rec.d, { name: deps.displayName, when: deps.when, endsAskKind: body.action === 'ask-again' });
         if (line) await deps.appendLine(v.card.conversationKey, lineIdFor(r.recordId), line).catch((err) => deps.log?.('work-board-line-failed', { cardId, error: (err as Error)?.message }));
       }
     }

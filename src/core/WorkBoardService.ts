@@ -24,7 +24,7 @@ import {
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type CardStatus, type Lane, type PickupState, type TapAction,
   type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
-  type PersonWriteBy,
+  type PersonWriteBy, isAskKind, ASK_KIND_MIN, ASK_KIND_MAX, ASK_KIND_ACTS, type StopAskingState,
 } from './WorkCardStore.js';
 
 export interface WorkBoardLimits { recordBytes: number; title: number; need: number; recommendation: number; doneItemText: number; optionText: number; /** agent-work-cards-default §2: a progress note's text ceiling (owner-set, hard-capped by `SCHEMA_MAX.noteText`). */ noteText: number }
@@ -213,6 +213,9 @@ export function agentArchivePeersFrom(
   try { caps = reg.getCapacities(); } catch { return { ok: false, reason: 'peers-unreadable' }; } // @silent-fallback-ok — fail closed: refused, never written blind
   return agentArchivePeerReadiness(caps.filter((c) => c.machineId !== selfId).map((c) => ({ machineId: c.machineId, advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined, reportedAt: c.seamlessnessFlagsReceivedAt })), nowMs);
 }
+function askKindRefusal(field: string): Refusal {
+  return refuse(400, 'ask-kind-invalid', { field, min: ASK_KIND_MIN, max: ASK_KIND_MAX, message: `Name the kind of question in one line of ${ASK_KIND_MIN} to ${ASK_KIND_MAX} characters, for example "restarting our own machines". Not one case, like "restart the laptop today". Nothing was recorded.` });
+}
 function withdrawMessage(code: string): Record<string, unknown> {
   switch (code) {
     case 'person-acted': return { message: 'A person has acted on this card, so it stays as they left it. Only a card no person has touched can be withdrawn by the agent.' };
@@ -230,7 +233,7 @@ export function lineIdFor(recordId: string): string {
 
 export function newCardId(): string { return `wc_${randomBytes(8).toString('hex')}`; }
 
-const CREATE_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'whyYou', 'covers', 'mirror', 'brief', 'refs', 'act', ...GATE_ONLY_FIELDS] as const;
+const CREATE_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'whyYou', 'covers', 'mirror', 'brief', 'refs', 'act', 'askKind', ...GATE_ONLY_FIELDS] as const;
 const EDIT_FIELDS = ['title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'whyYou', 'covers', 'mirror', 'brief', 'refs', 'act'] as const;
 
 /** An agent-work card (agent-work-cards-default §1) as the WRITE sees it: agent-carried, inward, no recommendation, no owner-confirms item. */
@@ -478,6 +481,36 @@ export class WorkBoardService {
     return out.slice(0, Math.max(0, limit));
   }
 
+  /**
+   * The phrase a card may offer beside its Approve button, or null. A list of what is allowed, so anything unclear is
+   * left out: the agent's own card, waiting for approval now, carried by the agent, nothing outward, asked for by
+   * nobody but the owner, an everyday act named on the card, no open decision, not a phone-only or server-owned card.
+   */
+  askKindOffer(v: CardView): string | null {
+    const c = v.card;
+    if (!c.askKind || (v.status !== 'needs-approval' && v.status !== 'not-started')) return null;
+    if (c.createdBy?.kind !== 'agent' || c.outward || c.carrier !== 'agent' || (c.requester && !c.requester.isOwner)) return null;
+    if (!c.act || !ASK_KIND_ACTS.includes(c.act)) return null;
+    if (c.decision || c.openQuestion?.decision || isServerOwnedCard(c) || this.isPhoneOnlyCard(c.cardId)) return null;
+    // Already asked for on another card: once is enough, and one place to take it back.
+    return this.stopAskingElsewhere(c.askKind, c.cardId) ? null : c.askKind;
+  }
+
+  /** The other cards on which the same wish is in force: how many, and the newest one's title. Taking it back on one card does not end it there. */
+  stopAskingElsewhere(about: string, cardId: string): { count: number; title: string } | null {
+    const same = (s: string) => s.replace(/\s+/g, ' ').toLowerCase();
+    const others = this.stopAskingKinds(Infinity).filter((s) => s.cardId !== cardId && same(s.about) === same(about));
+    return others.length ? { count: others.length, title: others[0].title } : null;
+  }
+
+  /** The kinds of question the owner asked not to be asked again, newest first, rechecked on every read. A wish about questions, never a permission. */
+  stopAskingKinds(limit = 50): Array<StopAskingState & { cardId: string; title: string }> {
+    const out: Array<StopAskingState & { cardId: string; title: string }> = [];
+    for (const [id, v] of this.views) if (v.card.stopAsking && !v.card.redacted) out.push({ ...v.card.stopAsking, cardId: id, title: v.card.title });
+    out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    return out.slice(0, Math.max(0, limit));
+  }
+
   private stoppedAppCheck: ((cardId: string) => boolean) | null = null;
 
   /**
@@ -619,7 +652,7 @@ export class WorkBoardService {
   private textFields(fields: Record<string, unknown>): Array<[string, string]> {
     const out: Array<[string, string]> = [];
     const push = (k: string, v: unknown) => { if (typeof v === 'string') out.push([k, v]); };
-    for (const k of ['title', 'need', 'recommendation', 'whyYou', 'reason', 'text', 'answer'] as const) push(k, fields[k]);
+    for (const k of ['title', 'need', 'recommendation', 'whyYou', 'reason', 'text', 'answer', 'askKind', 'stopAskingAbout'] as const) push(k, fields[k]);
     if (Array.isArray(fields.covers)) (fields.covers as unknown[]).forEach((c, i) => push(`covers[${i}]`, c));
     if (Array.isArray(fields.doneWhen)) (fields.doneWhen as Array<Record<string, unknown>>).forEach((d, i) => push(`doneWhen[${i}].text`, d?.text));
     if (Array.isArray(fields.links)) (fields.links as Array<Record<string, unknown>>).forEach((l, i) => { push(`links[${i}].label`, l?.label); push(`links[${i}].url`, l?.url); });
@@ -785,6 +818,7 @@ export class WorkBoardService {
     const fields: Record<string, unknown> = {};
     for (const k of CREATE_FIELDS) if (input[k] !== undefined) fields[k] = input[k];
     if (fields.act !== undefined) { const a = this.actRefusal(fields.act); if (a) return a; }
+    if (fields.askKind !== undefined && !isAskKind(fields.askKind)) return askKindRefusal('askKind');
     const own = this.ownershipRefusal(p, fields, null); if (own) return own;
     const gateOnly = this.gateOnlyRefusal(p, fields); if (gateOnly) return gateOnly;
     if (fields.carrier !== undefined) fields.carrier = this.resolveOwnerAlias(fields.carrier);
@@ -1087,14 +1121,18 @@ export class WorkBoardService {
    * `stale-card` (or `question-replaced`) when what they bind to is not current; restricting
    * taps are always accepted. The fold applies the same test and is the authority.
    */
-  tap(p: WorkPrincipal, cardId: string, input: { action?: unknown; materialHash?: unknown; questionId?: unknown; answer?: unknown; claimId?: unknown; retryOf?: unknown; names?: unknown; titleHash?: unknown; closeAs?: unknown; note?: unknown }): Result<{ recordId: string }> {
+  tap(p: WorkPrincipal, cardId: string, input: { action?: unknown; materialHash?: unknown; questionId?: unknown; answer?: unknown; claimId?: unknown; retryOf?: unknown; names?: unknown; titleHash?: unknown; closeAs?: unknown; note?: unknown; stopAskingAbout?: unknown; askKindShown?: unknown }): Result<{ recordId: string }> {
     if (p.kind !== 'person') return refuse(403, 'person-required');
     if (!p.isOwner) return refuse(403, 'owner-required', { message: 'In this phase only the team owner taps.' });
     if (!isCardId(cardId)) return refuse(404, 'not-found');
     const v = this.view(cardId);
     if (!v || !v.card.created) return refuse(404, 'not-found');
-    const action = input.action as TapAction;
+    // "Ask me about this kind again": ends the phrase one approval carries and nothing else. Stored as a release that
+    // names that approval, which an older build reads without any effect.
+    const askAgain = input.action === 'ask-again';
+    const action = (askAgain ? 'unhold' : input.action) as TapAction;
     const card = v.card;
+    if ((input.stopAskingAbout !== undefined || input.askKindShown !== undefined) && action !== 'approve') return refuse(400, 'ask-kind-only-with-approve', { message: 'The kind of question can only be recorded together with an approval.' });
     const restricting = isRestrictingTap(String(action));
     if (card.redacted && action !== 'redact') return refuse(409, 'card-removed');
     if (card.redacted && action === 'redact') return { ok: true, recordId: '' };
@@ -1103,6 +1141,15 @@ export class WorkBoardService {
     switch (action) {
       case 'approve':
         if (input.materialHash !== card.materialHash) return stale({ materialHash: card.materialHash });
+        if (input.stopAskingAbout !== undefined || input.askKindShown !== undefined) {
+          if (p.proof !== 'pin') return refuse(400, 'ask-kind-console-only', { message: 'Asking not to be asked again works on the Work page, with the dashboard PIN. Nothing was recorded.' });
+          const offered = this.askKindOffer(v);
+          if (!offered) return refuse(409, 'ask-kind-not-offered', { message: 'This card does not offer it: it is only for the agent\'s own everyday work inside your team. Nothing was recorded.' });
+          if (input.askKindShown !== offered) return stale({ askKind: offered });
+          if (!isAskKind(input.stopAskingAbout)) return askKindRefusal('stopAskingAbout');
+          const t = this.checkText({ stopAskingAbout: input.stopAskingAbout }); if (t) return t;
+          fields.stopAskingAbout = input.stopAskingAbout;
+        }
         fields.materialHash = card.materialHash; break;
       case 'answer': {
         const q = card.questions.find((x) => x.id === input.questionId);
@@ -1123,6 +1170,10 @@ export class WorkBoardService {
         if (!card.currentClaim || card.currentClaim.id !== input.claimId || input.materialHash !== card.materialHash) return stale();
         fields.claimId = card.currentClaim.id; fields.materialHash = card.materialHash; fields.reopens = card.reopens; break;
       case 'unhold':
+        if (askAgain) {
+          if (!card.stopAsking || input.names !== card.stopAsking.tapId) return stale({ stopAsking: card.stopAsking?.tapId ?? null });
+          fields.names = card.stopAsking.tapId; break;
+        }
         if (typeof input.names !== 'string' || !card.holds.includes(input.names)) return stale({ holds: card.holds });
         fields.names = input.names; break;
       case 'unarchive':
@@ -1461,18 +1512,18 @@ export function lineWorthy(r: FoldRecord): boolean {
 }
 
 /** Fixed `Work board:` templates (§2). Returns null when the record leaves no line. */
-export function transcriptLineFor(recordType: WorkRecordType, data: Record<string, unknown>, ctx: { name: (personKey: string) => string; when: (iso: string) => string; materialChanged?: string[]; voidedApproval?: boolean }): string | null {
+export function transcriptLineFor(recordType: WorkRecordType, data: Record<string, unknown>, ctx: { name: (personKey: string) => string; when: (iso: string) => string; materialChanged?: string[]; voidedApproval?: boolean; endsAskKind?: boolean }): string | null {
   const by = data.by as By;
   const who = by?.kind === 'person' ? ctx.name(by.personKey) : 'the agent';
   const when = typeof data.at === 'string' ? ctx.when(data.at) : '';
   switch (recordType) {
     case 'tap': {
       switch (data.action) {
-        case 'approve': return `Work board: approved by ${who} · ${when}`;
+        case 'approve': return `Work board: approved by ${who}${data.stopAskingAbout ? `, who asked not to be asked again about "${String(data.stopAskingAbout)}"` : ''} · ${when}`;
         case 'withdraw-approval': return `Work board: approval withdrawn by ${who} · ${when}`;
         case 'answer': { const a = String(data.answer ?? ''); return `Work board: ${who} answered "${a.length > 120 ? `${a.slice(0, 120)}…` : a}" · ${when}`; }
         case 'hold': return `Work board: held by ${who}`;
-        case 'unhold': return `Work board: hold released by ${who}`;
+        case 'unhold': return ctx.endsAskKind ? `Work board: ${who} may be asked about this kind again · ${when}` : `Work board: hold released by ${who}`;
         case 'confirm-done': return `Work board: confirmed done by ${who} · ${when}`;
         case 'reopen': return `Work board: reopened by ${who} · ${when}`;
         case 'archive': {
