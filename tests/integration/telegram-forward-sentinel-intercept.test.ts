@@ -316,6 +316,61 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.killed).toHaveLength(0);
   });
 
+  // The owner names a project (docs/specs/cos-owner-pause-record.md §3.2b). The loop here is a stand-in: what it answers is tested with it.
+  const judgedStop = async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const, reason: 'model judged an immediate stop' });
+  const withOrder = (order: object, decide: Parameters<typeof buildContext>[1] = judgedStop) => {
+    const judge = vi.fn(decide);
+    const ownerOrder = vi.fn(async () => order);
+    const ctx = buildContext(stateDir, judge, spies);
+    (ctx as unknown as { chiefOfStaffLoop: object }).chiefOfStaffLoop = { ownerOrder };
+    return { app: makeApp(ctx), judge, ownerOrder };
+  };
+
+  it('a pause of a project named from another conversation leaves this session running, and no judge is asked', async () => {
+    const { app, judge, ownerOrder } = withOrder({ kind: 'paused', here: false });
+    await forward(app, 'Please pause the Garden Planner project');
+    expect(ownerOrder).toHaveBeenCalledWith({ conversationKey: `telegram:${TOPIC}`, text: 'Please pause the Garden Planner project', messageId: '99' });
+    expect([judge.mock.calls.length, spies.killed, spies.routed]).toEqual([0, [], ['Please pause the Garden Planner project']]);
+  });
+
+  it('a pause of this conversation\'s project ends its session without a judge', async () => {
+    const { app, judge } = withOrder({ kind: 'paused', here: true });
+    const res = await forward(app, 'please pause work here');
+    expect(res.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect([judge.mock.calls.length, spies.killed, spies.routed]).toEqual([0, [SESSION], []]);
+  });
+
+  it('a name that fits no single project ends nothing, and the message arrives', async () => {
+    const { app, judge } = withOrder({ kind: 'unclear', reason: 'the name fits no single project' });
+    await forward(app, 'pause Paper Boats');
+    expect([judge.mock.calls.length, spies.killed, spies.paused, spies.routed.length]).toEqual([0, [], [], 1]);
+    expect(spies.routed[0]).toContain('pause Paper Boats');
+  });
+
+  it('another project only mentioned: a judged stop ends nothing here; in its own conversation it ends the session', async () => {
+    const text = 'STOP, you are deleting the Garden Planner folder!';
+    const elsewhere = withOrder({ kind: 'mention' });
+    await forward(elsewhere.app, text);
+    expect([elsewhere.judge.mock.calls.length, spies.killed, spies.routed.length]).toEqual([1, [], 1]);
+    expect(spies.routed[0]).toContain(text);
+  });
+
+  it('no order at all: a judged stop ends the session as before', async () => {
+    const own = withOrder({ kind: 'none' });
+    await forward(own.app, 'STOP, you are deleting the Garden Planner folder!');
+    expect([own.judge.mock.calls.length, spies.killed, spies.routed]).toEqual([1, [SESSION], []]);
+  });
+
+  it('an exact stop, a forwarded order and another person\'s order never reach the pause', async () => {
+    const { app, ownerOrder } = withOrder({ kind: 'paused', here: false }, async () => ({ disposition: 'route-through', category: 'normal' }));
+    await forward(app, 'pause Garden Planner', { id: 1, forwarded: true, verified: true });
+    await forward(app, 'pause Garden Planner', { id: 2, forwarded: false, verified: true });
+    expect(spies.killed).toEqual([]);
+    await forward(app, 'stop');
+    expect(spies.killed).toEqual([SESSION]);
+    expect(ownerOrder).not.toHaveBeenCalled();
+  });
+
   it('FAIL-OPEN: a throwing sentinel never blocks delivery — message still routes', async () => {
     const ctx = buildContext(stateDir, async () => { throw new Error('sentinel boom'); }, spies);
     const res = await forward(makeApp(ctx), 'Could you end the work now?');

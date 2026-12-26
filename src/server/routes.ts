@@ -777,6 +777,7 @@ import type { CanonicalState } from '../core/CanonicalState.js';
 import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { OperationMutability, OperationReversibility } from '../core/ExternalOperationGate.js';
 import { isExactStopMessage, resolveTelegramStopCommand, type MessageSentinel } from '../core/MessageSentinel.js';
+import { ownerOrderBeforeStop } from '../core/ownerOrderBeforeStop.js';
 import type { AdaptiveTrust } from '../core/AdaptiveTrust.js';
 import { APPROVABLE_CONFIG_PATCH_KEYS, configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
 import { askSentence } from '../core/trustJourney/admission.js';
@@ -35159,11 +35160,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const identify = ctx.telegram?.onSentinelSessionIdentity
           ?? (ctx.state.findSessionByTmux ? (name: string) => ctx.state.findSessionByTmux(name)?.id ?? null : undefined);
         const sessionId = sessionName ? identify?.(sessionName) ?? null : null;
-        const decision = existing || possibleStop ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
+        // A plain pause of a project is carried out for THAT project, before a stop is judged (cos-owner-pause-record §3.2b).
+        const order = store && !existing && !exactStop && verifiedTelegramStopOwner && stopText !== null
+          ? await ctx.chiefOfStaffLoop?.ownerOrder({ conversationKey: `telegram:${Number(topicId)}`, text: stopText, messageId: String(messageId ?? '') }) : null;
+        const judged = await ownerOrderBeforeStop(order, async () => existing ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
           ? { disposition: 'kill', method: 'fast-path', reason: 'Exact emergency command' }
-          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null;
+          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null);
+        const decision = judged.decision;
+        possibleStop = judged.possibleStop;
         if (verifiedTelegramStopOwner && ctx.sentinel && (existing?.judge === 'maybe-stop'
-          || (decision && 'degraded' in decision && decision.degraded && decision.method !== 'default'))) {
+          || (decision?.degraded && decision.method !== 'default'))) {
           possibleStop ??= maybeStop('Stop intent could not be judged');
         }
         if (decision?.disposition === 'kill' || decision?.disposition === 'pause') {

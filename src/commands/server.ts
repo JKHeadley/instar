@@ -387,6 +387,7 @@ import { ContextHierarchy, checkDeclaredIdentityDirectory } from '../core/Contex
 import { CanonicalState } from '../core/CanonicalState.js';
 import { ExternalOperationGate, AUTONOMY_PROFILES } from '../core/ExternalOperationGate.js';
 import { MessageSentinel } from '../core/MessageSentinel.js';
+import { ownerOrderBeforeStop } from '../core/ownerOrderBeforeStop.js';
 import { AdaptiveTrust } from '../core/AdaptiveTrust.js';
 import { AutonomyProfileManager, PROFILE_DEFAULTS } from '../core/AutonomyProfileManager.js';
 import { TrustElevationTracker } from '../core/TrustElevationTracker.js';
@@ -22870,7 +22871,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         // helper so a 'pause' consumes ONLY on a deterministic match — a bare-LLM or
         // capacity-shed 'pause' routes THROUGH (returns null), never consuming the
         // operator's message. Exact stop handling is independent of this classifier.
-        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey, true);
+        // First: a plain pause of a project is carried out for THAT project (cos-owner-pause-record §3.2b).
+        const order = await _cosLoop?.ownerOrder({ conversationKey: `telegram:${topicId}`, text, messageId: messageKey?.split(':').pop() ?? '' });
+        const { decision, possibleStop } = await ownerOrderBeforeStop(order, () => sentinel.decideInboundDisposition(text, topicId, messageKey, true));
+        if (possibleStop) return possibleStop;
+        if (!decision) return null;
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
@@ -34032,6 +34037,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                     save: (asks: Record<string, import('../core/ChiefOfStaffLoop.js').PauseAsk>) => { state.set('cos-pause-asks', asks); },
                   },
                   removeButtons: (chatId: string, messageId: number) => telegram!.clearInlineButtons(chatId, messageId),
+                  conversations: () => telegram!.getAllTopicMappings().flatMap((m) => (m.topicName ? [{ key: `telegram:${m.topicId}`, name: m.topicName }] : [])),
+                  loggedAt: (conversation: string, messageId: string) => telegram!.searchLog({ topicId: Number(conversation), messageId: Number(messageId), limit: 1 })[0]?.timestamp ?? null,
+                  // The steps of a stop written there (emergency-stop road): session, record, autonomous run, queued work.
+                  endWork: (conversationKey: string) => {
+                    const topic = normalizeStopTopicId(conversationKey.replace(/^telegram:/, ''));
+                    if (topic === null) return 'failed';
+                    const name = telegram!.getSessionForTopic(topic);
+                    const id = name ? telegram!.onSentinelSessionIdentity?.(name) ?? null : null;
+                    const ended = !!name && !!id && telegram!.onSentinelKillSession?.(name, id) === true;
+                    // One step that fails neither skips the next nor turns an ended session into "could not be ended".
+                    for (const step of [() => telegram!.onSentinelStopRecord?.(topic), () => stopAutonomousTopic(config.stateDir, String(topic), state.getCoherenceJournal()), () => telegram!.onSentinelStopCustody?.(topic)]) {
+                      try { step(); } catch (err) { /* @silent-fallback-ok: logged; the other steps still run, and the owner reads how the session ended */ console.error(`[chief-of-staff] a step of ending paused work failed: ${err instanceof Error ? err.message : err}`); }
+                    }
+                    if (ended) return 'ended';
+                    const owner = sessionOwnershipRegistry?.ownerOf(String(topic)) ?? null;
+                    return id ? 'failed' : owner && _meshSelfId && owner !== _meshSelfId ? 'elsewhere' : 'none';
+                  },
                   // Into the project's own conversation: there "resume" or "reopen" undoes it.
                   tell: async (conversationKey: string, text: string) => {
                     const topic = Number(/^telegram:(\d+)$/.exec(conversationKey)?.[1]);

@@ -34,7 +34,7 @@ import {
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
-import { clearOwnerComment, clearOwnerMessage, ownerWordId, ownerWordLine, plainlyAgrees, speaksOfDecision, type OwnerWordAction } from './cosOwnerWord.js';
+import { clearOwnerComment, clearOwnerMessage, readOwnerOrder, type NamedConversation, ownerWordId, ownerWordLine, plainlyAgrees, speaksOfDecision, type OwnerWordAction } from './cosOwnerWord.js';
 import type { ChiefOfStaffActionProtocol, CosProtocolOutcome } from './ChiefOfStaffActionProtocol.js';
 
 // ── config ───────────────────────────────────────────────────────────────────
@@ -575,6 +575,12 @@ export interface PauseAskDeps {
   conversationName: (conversation: string) => string | null;
   /** One plain line into the project's own conversation, once the owner's written word has decided. False when it failed. */
   tell?: (conversationKey: string, text: string) => Promise<boolean>;
+  /** Every conversation's name, tracked or not: a name in a message is compared with all of them (§3.2b). */
+  conversations?: () => NamedConversation[];
+  /** When a message was logged (its row's own time), or null when the log does not hold it. */
+  loggedAt?: (conversation: string, messageId: string) => string | null;
+  /** End the work running in a project's conversation, as a stop written there would. `elsewhere`: it runs on another machine. */
+  endWork?: (conversationKey: string) => 'ended' | 'none' | 'failed' | 'elsewhere';
   /** `chiefOfStaff.ownerPause.asks` (default on): off refuses pausing and closing only. */
   asksEnabled: () => boolean;
   /** Whether THIS machine receives the owner's button presses (it polls Telegram, or its lifeline does and forwards). */
@@ -676,8 +682,13 @@ function itemOf(bs: BindingState, itemId: string): { id: string; kind: string; t
 
 export type PauseAskResult =
   /** `decided`: the owner's written word was enough (§3.2a). `button`: it was not, and why; the owner was asked. */
-  | { ok: true; askId: string; olderMachines: string[]; button?: string; decided?: { line: string; told: boolean; already: boolean } }
+  | { ok: true; askId: string; olderMachines: string[]; button?: string; decided?: { line: string; told: boolean; already: boolean; projectLine?: string } }
   | { ok: false; status: 422 | 503; reason: string };
+
+/** What an owner's message did before a stop is judged (§3.2b). `here`: the project of the conversation it was written in. */
+export type OwnerOrderResult = { kind: 'none' | 'mention' } | { kind: 'unclear'; reason: string } | { kind: 'paused'; here: boolean };
+/** A stop must not wait: after this long nothing is entered any more. */
+const OWNER_ORDER_LIMIT_MS = 2_000;
 
 /** Re-check outcomes that mean "could not look", not "the source changed": they never block the owner's tap. */
 const RECHECK_UNAVAILABLE: ReadonlySet<string> = new Set(['unreachable', 'unverifiable', 'not-found', 'pinned-copy', 'owner-unknown', 'identity-unverified']);
@@ -2306,16 +2317,88 @@ export class ChiefOfStaffLoop {
    * conversation or on a document line naming it, every word clear, and nothing of his since that may change it.
    */
   private async ownerWordUnclear(conversationKey: string, action: OwnerWordAction, src: OwnerPauseSource & { ok: true }, names: string[]): Promise<string | null> {
-    if (src.ref && `telegram:${src.ref.conversation}` !== conversationKey) return 'other-conversation';
+    const written = src.ref ? `telegram:${src.ref.conversation}` : conversationKey;
+    const order = src.ref && action === 'pause' ? readOwnerOrder(src.ownerText, written, this.conversationNames()) : null;
+    const pausesThis = order?.kind === 'pause' && order.key === conversationKey;
+    // From another conversation only a pause whose own words name this project, and no other, counts.
+    if (written !== conversationKey && !pausesThis) return 'other-conversation';
+    // One message pauses one project: words that name another one, or fit several, are for the button here too.
+    if ((order?.kind === 'pause' || order?.kind === 'unclear') && !pausesThis) return 'another-project-named';
     const means = (text: string): OwnerWordAction | null => clearOwnerMessage(text, names);
-    if ((src.comment ? clearOwnerComment(src.comment.marked, src.ownerText, names) : means(src.ownerText)) !== action) return 'words-not-clear';
+    if (!pausesThis && (src.comment ? clearOwnerComment(src.comment.marked, src.ownerText, names) : means(src.ownerText)) !== action) return 'words-not-clear';
     let since: string[] | null = null;
-    try { since = await this.ownerTextsSince?.(conversationKey, src.at, src.ref?.message) ?? null; } catch { /* @silent-fallback-ok: later words that cannot be read mean the button, never "nothing later" */ since = null; }
+    let next: string[] = [];
+    try {
+      since = await this.ownerTextsSince?.(conversationKey, src.at, written === conversationKey ? src.ref?.message : undefined) ?? null;
+      // A "no, wait" may stand where the order was written.
+      const there = since && written !== conversationKey ? await this.ownerTextsSince?.(written, src.at, src.ref?.message) ?? null : [];
+      // A take-back stands right behind the word: the next message in each place, or any later entry on the same line, must agree.
+      next = src.comment ? src.comment.later : [...(there ?? []).slice(0, 1), ...(since ?? []).slice(0, 1)];
+      since = since && there ? [...there, ...since] : null;
+    } catch { /* @silent-fallback-ok: later words that cannot be read mean the button, never "nothing later" */ since = null; }
     if (!since) return 'later-words-unreadable';
-    // A take-back stands right behind the word: the next message, or any later entry on the same line, must agree.
-    const next = src.comment ? src.comment.later : since.slice(0, 1);
     if (next.some((t) => means(t) !== action && !plainlyAgrees(t))) return 'later-words';
     return since.some((t) => speaksOfDecision(t) && means(t) !== action) ? 'later-words' : null;
+  }
+
+  private conversationNames(): NamedConversation[] {
+    const titles = this.safe(() => boundProjects(this.unionMemo()).map((p) => ({ key: p.conversationKey, name: this.d.projectTitle?.(p) ?? '' })), []);
+    return [...this.safe(() => this.d.pauseAsk?.conversations?.() ?? [], []), ...titles];
+  }
+
+  /** The line where the owner wrote, and the unquoted one in the project's own conversation. True when the first arrived. */
+  private async tellOwner(written: string, line: string, project: string, projectLine?: string): Promise<boolean> {
+    const tell = async (key: string, text: string): Promise<boolean> => {
+      try { return await this.d.pauseAsk?.tell?.(key, text) ?? false; } catch { /* @silent-fallback-ok: the decision stands; the caller is told that the owner has not read the line yet */ return false; }
+    };
+    const told = await tell(written, line);
+    if (projectLine) await tell(project, projectLine);
+    return told;
+  }
+
+  /**
+   * The owner's own message, before a stop is judged (§3.2b): a plain pause of one project is entered at once, and a
+   * project named elsewhere ends its work while the conversation they write in goes on. The caller has proved the owner;
+   * the logged row is checked again here, so a forwarded or agent-written sentence enters nothing. For the project of
+   * this very conversation (`here`) the caller ends the session on its usual road for a stop.
+   */
+  async ownerOrder(input: { conversationKey: string; text: string; messageId: string }): Promise<OwnerOrderResult> {
+    try {
+      return await this.enterOwnerOrder(input);
+    } catch { /* @silent-fallback-ok: a stop must never be lost over this; it is judged as before */ return { kind: 'none' }; }
+  }
+
+  private async enterOwnerOrder(input: { conversationKey: string; text: string; messageId: string }): Promise<OwnerOrderResult> {
+    const pa = this.d.pauseAsk;
+    // Switched off, or not the machine that hears the owner: a stop is judged as before.
+    if (!pa || !this.pauseSourceCheck || !this.safe(() => pa.asksEnabled() && pa.receivesCallbacks(), false)) return { kind: 'none' };
+    const order = readOwnerOrder(input.text, input.conversationKey, this.conversationNames());
+    if (order.kind === 'none' || order.kind === 'mention') return { kind: order.kind };
+    if (order.kind === 'unclear') return { kind: 'unclear', reason: 'the name fits no single project' };
+    const conversation = input.conversationKey.replace(/^telegram:/, '');
+    const at = this.safe(() => pa.loggedAt?.(conversation, input.messageId) ?? null, null);
+    const marker = `[source: telegram ${conversation}/${input.messageId} ${at?.slice(0, 10)}]`;
+    const here = order.key === input.conversationKey;
+    let wanted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enter = async (): Promise<PauseAskResult | null> => {
+      const entered = await this.requestOwnerPause(order.key, 'pause', marker, { quiet: true, atTheDoor: { stillWanted: () => wanted } });
+      if (!entered.ok || !entered.decided || entered.decided.already) return entered;
+      // Also when the write that had begun ended late: the owner reads what was entered, and the work ends with it.
+      const work = here && wanted ? 'none' : this.safe(() => pa.endWork?.(order.key) ?? 'none', 'failed' as const);
+      const rest = work === 'elsewhere' ? ' Its session runs on another machine and goes on until it ends.'
+        : work === 'failed' ? ' Its session could not be ended and goes on until it ends.' : '';
+      void this.tellOwner(input.conversationKey, entered.decided.line + rest, order.key, entered.decided.projectLine);
+      return entered;
+    };
+    const entered = await Promise.race([
+      enter().catch(() => null),
+      new Promise<null>((resolve) => { timer = setTimeout(() => { wanted = false; resolve(null); }, OWNER_ORDER_LIMIT_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (entered?.ok && entered.decided) return { kind: 'paused', here };
+    // Another conversation's project is never this session. An order for this one that could not be entered is judged as before.
+    return !here ? { kind: 'unclear', reason: `the pause could not be entered (${entered && !entered.ok ? entered.reason : 'no answer in time'})` } : { kind: 'none' };
   }
 
   /** What each act needs: an open project to pause or close, a paused one to resume, a closed one to reopen. */
@@ -2325,7 +2408,7 @@ export class ChiefOfStaffLoop {
     return action === 'reopen' && !bs.closed ? 'not-closed' : null;
   }
 
-  async requestOwnerPause(conversationKey: string, action: OwnerWordAction, marker: string, opts: { note?: string; quiet?: boolean } = {}): Promise<PauseAskResult> {
+  async requestOwnerPause(conversationKey: string, action: OwnerWordAction, marker: string, opts: { note?: string; quiet?: boolean; atTheDoor?: { stillWanted: () => boolean } } = {}): Promise<PauseAskResult> {
     const pa = this.d.pauseAsk;
     if (!pa || !this.safe(() => pa.receivesCallbacks(), false)) return { ok: false, status: 503, reason: 'not-callback-machine' };
     const check = this.pauseSourceCheck;
@@ -2348,6 +2431,8 @@ export class ChiefOfStaffLoop {
     const older = this.safe(() => pa.olderMachines(), [] as string[]);
     const own = this.safe(() => pa.conversationName(conversationKey.replace(/^telegram:/, '')), null);
     let button = await this.ownerWordUnclear(conversationKey, action, src, [this.safe(() => this.d.projectTitle?.(project) ?? null, null), own].filter((n): n is string => !!n));
+    // Before a stop is judged nobody is asked, and nothing is entered once the time is up.
+    if (opts.atTheDoor && (button || !opts.atTheDoor.stillWanted())) return { ok: false, status: 422, reason: button ?? 'too-late' };
     if (!button) {
       this.memo = null;
       let fresh: UnionEntry[];
@@ -2359,17 +2444,22 @@ export class ChiefOfStaffLoop {
       if (late) return { ok: false, status: 422, reason: late };
       // A goal they confirmed after the word is the newer decision too; only here, never for a tap (spec §3.2a).
       if (src.at <= lastOwnerDecisionTime(fresh, conversationKey) || src.at <= String(now!.binding!.confirmedAt ?? '')) button = 'older-than-last-decision';
-      else {
+      if (button && opts.atTheDoor) return { ok: false, status: 422, reason: button };
+      if (!button) {
         // `at` is when he wrote it, so a decision he made after that always counts as the newer one.
         const rec: OwnerPauseRecord = { who: this.safe(() => pa.ownerName(), null) || 'owner', at: src.at, quote: (src.comment ? `${src.ownerText} (to: ${src.comment.marked})` : src.ownerText).slice(0, OWNER_PAUSE_QUOTE_MAX), messageRef: src.marker };
         const r = this.d.journal.emit(`lifecycle:${conversationKey}:${this.d.now()}`, buildOwnerWordEvent(conversationKey, `owner-word-${action}`, now!.bindingHlc!, src.comment ? 'owner-comment' : 'owner-message', rec, wordId!, opts.note));
         if (!(await this.durable(r))) return { ok: false, status: 503, reason: 'write-failed' };
         this.memo = null;
         this.clearAsksFor(conversationKey);
-        const line = ownerWordLine({ action, title: this.label(project), at: src.at, message: src.comment ? null : src.ownerText, note: opts.note });
+        const said = { action, title: this.label(project), at: src.at, message: src.comment ? null : src.ownerText, note: opts.note };
+        const written = src.ref ? `telegram:${src.ref.conversation}` : conversationKey;
+        const away = written !== conversationKey;
+        const line = ownerWordLine({ ...said, ...(away ? { place: 'where-written' as const } : {}) });
+        const projectLine = away ? ownerWordLine({ ...said, place: 'elsewhere' }) : undefined;
         let told = false;
-        if (!opts.quiet) { try { told = await pa.tell?.(conversationKey, line) ?? false; } catch { /* @silent-fallback-ok: the decision stands; the caller is told that the owner has not read the line yet */ told = false; } }
-        return { ok: true, askId: wordId!, olderMachines: older, decided: { line, told, already: false } };
+        if (!opts.quiet) told = await this.tellOwner(written, line, conversationKey, projectLine);
+        return { ok: true, askId: wordId!, olderMachines: older, decided: { line, told, already: false, ...(projectLine ? { projectLine } : {}) } };
       }
     }
     const ask = composePauseAsk({ action, title: this.label(project), ownerText: src.ownerText, ...(src.comment ? { marked: src.comment.marked } : {}), marker: src.marker, writtenIn, date: src.at.slice(0, 10), olderMachines: older });
