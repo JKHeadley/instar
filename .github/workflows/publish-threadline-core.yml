@@ -49,7 +49,7 @@ jobs:
           npx vitest run tests/unit/threadline-core tests/unit/threadline/threadline-core-compat.test.ts
 
   # Publishes only from main, only after the tests pass. The npm token is visible to the publish
-  # step alone; the release token only to the push of the version bump.
+  # step alone. Nothing is written back to main.
   publish:
     name: Publish threadline-core
     needs: test
@@ -82,9 +82,9 @@ jobs:
         working-directory: packages/threadline-core
         run: |
           LOCAL=$(node -p "require('./package.json').version")
-          REMOTE=$(npm view @sagemindai/threadline-core version 2>/dev/null || echo "0.0.0")
-          # Main can be behind npm: a publish whose version commit lost the race to another landing
-          # leaves it there. Count on from npm's number then, never publish a used one again.
+          REMOTE=$(npm view @sagemindai/threadline-core version)
+          # Main's number is only a floor, and being behind npm is normal: the job counts on from npm's
+          # number. For a minor or major release, raise main's number above npm's by hand.
           if [ "$(printf '%s\n' "$LOCAL" "$REMOTE" | sort -V | tail -n 1)" = "$REMOTE" ]; then
             npm version "$REMOTE" --no-git-tag-version --allow-same-version
             npm version patch --no-git-tag-version
@@ -109,15 +109,3 @@ jobs:
         run: npm publish --provenance --access public --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Commit version bump
-        if: steps.check.outputs.bumped == 'true'
-        env:
-          HUSKY: '0'
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add packages/threadline-core/package.json
-          git commit -m "chore: release threadline-core v${{ steps.check.outputs.version }} [skip ci]"
-          git push "https://x-access-token:${RELEASE_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main

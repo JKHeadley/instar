@@ -305,8 +305,6 @@ export class FollowThroughPass {
         if (cos && issuer !== cos && isOverdue(o.view, nowMs) && daysOverdue(o.view, nowMs) >= ORDER_LOUDER_AFTER_DAYS) louder.push(o);
       }
       if (!hourReached || where.state !== 'live') continue;
-      // A self-reported issuer's list is available by pull only, never pushed into a session.
-      if (mine.every((o) => !o.block.issuer.verified)) continue;
       const key = `d:${issuer}:${date}`;
       if (!this.d.ledger.shouldSend(key)) continue;
       const digest = buildIssuerDigest({ conversationKey: issuer, orders, nowMs, sinceMs: nowMs - DAY_MS, pickupNotes: this.pickupNotes, unreadable });

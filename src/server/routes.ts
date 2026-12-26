@@ -104,7 +104,7 @@ import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } fro
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, normalizeConversationKey, projectCommitmentDeadlines } from '../orders/orderModel.js';
+import { captureRetryId, cleanOrderText, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -538,8 +538,7 @@ import { annotateCompletionRealcheck } from '../core/AutonomousRealCheckAnnotato
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
-import { detectPromisedTime, splitSentences } from '../monitoring/promisedUpdateDetector.js';
-import { notAnOrder } from './orderCaptureSpeech.js';
+import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
 import { makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
 import { recordSessionsReadDiscrepancy } from '../monitoring/SessionsReadDiscrepancyProbe.js';
@@ -44108,10 +44107,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
-  /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
-  // Returns null when the message is not an order, else the record in flight and whether the
-  // send's answer may wait for it (only when the recipient was found on this machine).
-  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; report?: boolean }) => { waitForAnswer: boolean; record: Promise<string | null> } | null) | null = null;
+  /** Set below: records the order of a letter sent with `orderDueAt`, or says why there is none. */
+  let recordOrderOfLetter: ((m: { messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -44252,52 +44249,28 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       });
       ctx.orderRuntime = runtime;
-      orderCaptureFromSend = (m) => {
-        if (ftCfg<boolean>('enabled', true) === false) return null;
-        if (m.type !== 'handoff' && m.type !== 'request') return null;
-        if (!m.to.session || m.to.session === m.fromSession) return null;
-        if (/\bord_[0-9a-f]{20}\b/.test(`${m.subject}\n${m.body}`)) return null;
-        // B14: an order is the sender asking the receiver. A message marked as a report asks
-        // nothing; otherwise the FIRST dated sentence that is not the sender's own promise or a
-        // quoted deadline someone else set is the order (orderCaptureSpeech.ts), so a status line
-        // ahead of a real ask never hides the ask.
-        if (m.report === true) return null;
-        const zone = ftCfg<string | undefined>('timeZone', undefined);
-        let found: ReturnType<typeof detectPromisedTime> = null;
-        for (const sentence of splitSentences(m.body)) {
-          const hit = detectPromisedTime(sentence, Date.now(), zone);
-          if (hit && hit.dueAtMs > Date.now() && !notAnOrder({ sentence: hit.sentence })) { found = hit; break; }
-        }
-        if (!found) return null;
+      // The sender asked for an order with `orderDueAt`; a time in the text never makes one.
+      recordOrderOfLetter = async (m) => {
+        if (ftCfg<boolean>('enabled', true) === false) return { orderNotRecorded: 'orders are switched off on this agent' };
+        if (!m.to.session || m.to.session === m.fromSession) return { orderNotRecorded: 'a letter needs another session to be an order' };
         const issuer = conversationOfTmux(m.fromSession);
-        if (!issuer) return null;
-        const localAssignee = (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) ? conversationOfTmux(m.to.session) : null;
-        const record = (async (): Promise<string | null> => {
-          let assignee: string | null = localAssignee;
-          if (!assignee) {
-            const listing = await poolListing().catch((err: unknown) => {
-              // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
-              DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
-              return null;
-            }) as { sessions?: Array<Record<string, unknown>> } | null;
-            const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
-            assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
-          }
-          if (!assignee) return null;
-          // A message to the Chief of Staff is a report up, not an order the Chief owes. Harm it
-          // prevents: status reports ("Rung 1: ...", "done 23:33") were a quarter of open orders
-          // and buried the owed work in the Chief's list.
-          const cos = ftCfg<string | null>('chiefOfStaffConversation', null);
-          if (cos && normalizeConversationKey(cos) === normalizeConversationKey(assignee)) return null;
-          const dueAt = new Date(found.dueAtMs).toISOString();
-          const out = await runtime.service.create(
-            { assignee, softDeadlineAt: dueAt, expectedResult: m.subject, kind: 'routine', retryId: captureRetryId(m.subject, found.sentence, dueAt), body: found.sentence },
-            { session: m.fromSession, conversationKey: issuer, verified: false },
-            { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
-          );
-          return out.block.orderId;
-        })();
-        return { waitForAnswer: !!localAssignee, record };
+        if (!issuer) return { orderNotRecorded: 'the sending session has no conversation the order could come back to' };
+        const local = !m.to.machine || m.to.machine === 'local' || m.to.machine === selfId();
+        let assignee = local ? conversationOfTmux(m.to.session) : null;
+        if (!assignee) {
+          const listing = await poolListing() as { sessions?: Array<Record<string, unknown>> } | null;
+          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
+          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+        }
+        if (!assignee) return { orderNotRecorded: 'no conversation was found for the receiving session; POST /orders takes the conversation itself' };
+        const out = await runtime.service.create(
+          // The letter may be gone when the order falls due, so its beginning is kept (redacted before the cut).
+          { assignee, softDeadlineAt: m.dueAt, expectedResult: m.subject, kind: 'routine', retryId: captureRetryId(m.subject, m.body, m.dueAt, assignee), body: cleanOrderText(scrubCorrectionSecrets(m.body), 500) },
+          // The field says that this is an order, never who sent it.
+          { session: m.fromSession, conversationKey: issuer, verified: false },
+          { sourceMessageId: m.messageId, localOnly: true },
+        );
+        return { orderRecorded: out.block.orderId };
       };
       if (ordersBridge) {
         ordersBridge.applyForwarded = async (p) => (ftCfg<boolean>('enabled', true) !== false
@@ -49603,10 +49576,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     try {
       const { from, to, type, priority, subject, body, options } = req.body;
-      // B14: `"report": true` says this message asks nothing, so a time in it is never filed as an order.
+      // `"report": true` says this message asks nothing (an ended session is not started for it).
       const report: unknown = req.body?.report;
       if (report !== undefined && typeof report !== 'boolean') {
         res.status(400).json({ error: '"report" must be a boolean' });
+        return;
+      }
+      // `orderDueAt` makes this letter an order that comes back. Refused here, before anything is sent or stored.
+      const orderDue = req.body?.orderDueAt === undefined ? null : readOrderDueAt(req.body.orderDueAt, Date.now());
+      if (orderDue && 'error' in orderDue) {
+        res.status(400).json({ error: orderDue.error });
+        return;
+      }
+      if (orderDue && report === true) {
+        res.status(400).json({ error: 'a report asks nothing: send "orderDueAt" or "report": true, not both' });
         return;
       }
       if (!from || !to || !type || !priority || !subject || !body) {
@@ -49639,32 +49622,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(502).json({ ...result, error: result.failureReason ?? 'delivery failed' });
         return;
       }
-      // Orders come back: a dated handoff/request between two sessions is recorded as an
-      // unconfirmed order. Never fails or delays the send's answer beyond one local write.
-      let orderRecorded: string | undefined;
-      try {
-        const msgId = (result as { messageId?: unknown }).messageId;
-        const fromSession = (ctx.messageRouter.forceLocalSender(from) as { session?: unknown }).session;
-        if (orderCaptureFromSend && typeof msgId === 'string' && typeof fromSession === 'string' && typeof body === 'string' && typeof subject === 'string') {
-          // The send already happened. A recipient found on this machine needs only a local
-          // write, so the answer waits for it (bounded at 1.5 s as a safety net). A recipient on
-          // another machine needs the pool session listing, so the answer never waits for that:
-          // the record finishes in the background and the answer carries no orderRecorded.
-          const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body, report: report === true });
-          if (capture) {
-            capture.record.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
-            if (capture.waitForAnswer) {
-              orderRecorded = (await Promise.race([capture.record.catch(() => null /* @silent-fallback-ok — logged by the catch above */), new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
-            }
-          }
-        }
-      } catch (err) {
-        console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the message itself was sent
+      // The letter is sent; its order is recorded now, and the answer says when it was not.
+      let order: { orderRecorded: string } | { orderNotRecorded: string } | null = null;
+      if (orderDue) {
+        const fromSession = (forcedFrom as { session?: unknown }).session;
+        const failed = (err: unknown) => ({ orderNotRecorded: `the letter was sent, but its order was not recorded: ${operatorError(err, res.app?.locals?.stateDir)}` });
+        order = !recordOrderOfLetter
+          ? { orderNotRecorded: 'this agent keeps no orders' }
+          : await Promise.race([
+            recordOrderOfLetter({ messageId: String(result.messageId), fromSession: String(fromSession ?? ''), to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(failed),
+            // A receiver on another machine is looked up there; the answer waits 5 s for it at most.
+            new Promise<{ orderNotRecorded: string }>((r) => { setTimeout(() => r({ orderNotRecorded: 'not known yet: the receiver is still being looked up; read GET /orders' }), 5_000).unref?.(); }),
+          ]);
       }
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
       const senderNotice = ctx.messageRouter.senderSessionNotice?.(from) ?? undefined;
-      res.status(201).json({ ...result, ...(orderRecorded ? { orderRecorded } : {}), ...(senderNotice ? { senderNotice } : {}) });
+      res.status(201).json({ ...result, ...order, ...(senderNotice ? { senderNotice } : {}) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }

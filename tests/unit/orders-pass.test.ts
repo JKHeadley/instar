@@ -236,16 +236,53 @@ describe('FollowThroughPass', () => {
     expect(lookups.filter((k) => k === 'telegram:2')).toHaveLength(1);
   });
 
-  it('never pushes a list to a self-reported issuer', async () => {
+  const selfNamed = { session: 's', conversationKey: 'telegram:1', verified: false };
+  const morningLists = () => sends.filter((s) => s.subject.includes('morning list'));
+  const oldRow = { unconfirmed: true, localOnly: true };
+
+  it('sends the morning list to an issuer that only named itself: one a day, orders given on purpose only', async () => {
     const { svc, pass } = rig();
-    await svc.create(order({ softDeadlineAt: new Date(T0 + H).toISOString() }), { session: 's', conversationKey: 'telegram:1', verified: false });
-    live.set('telegram:1', { state: 'live', session: 's', machineId: 'local' });
-    now = T0 + 3 * H;
+    const early = new Date(T0 + H).toISOString();
+    const given = await svc.create(order({ softDeadlineAt: early }), selfNamed);
+    const read = await svc.create(order({ softDeadlineAt: early, retryId: 'old' }), selfNamed, oldRow);
+    now = T0 + 3 * H; // 09:00, past the hour; the issuer is not running yet
     await pass.run();
-    expect(sends.filter((s) => s.subject.includes('morning list'))).toHaveLength(0);
+    expect(morningLists()).toEqual([]);
+    live.set('telegram:1', { state: 'live', session: 's', machineId: 'local' });
+    now = T0 + 6 * H; // it runs later the same day: the list comes then
+    await pass.run(); await pass.run();
+    expect(morningLists()).toHaveLength(1);
+    expect(morningLists()[0].to.session).toBe('s');
+    expect(morningLists()[0].body).toContain(given.block.orderId);
+    expect(morningLists()[0].body).not.toContain(read.block.orderId);
   });
 
-  it('expires an unconfirmed order after seven days and lists it once', async () => {
+  it('sends no list for rows an older version read out of letters: open, closed by another, or ended', async () => {
+    const { svc, pass } = rig();
+    await svc.create(order({ retryId: 'old-1' }), selfNamed, oldRow);
+    const other = await svc.create(order({ retryId: 'old-2' }), selfNamed, oldRow);
+    await svc.act(other.block.orderId, 'withdraw', { reason: 'made up' }, { session: 'z', conversationKey: 'telegram:9', verified: false });
+    live.set('telegram:1', { state: 'live', session: 's', machineId: 'local' });
+    now = T0 + 6 * H;
+    await pass.run();
+    now = T0 + 7 * 24 * H + 3 * H;
+    await pass.run();
+    expect(sends).toEqual([]);
+  });
+
+  it('copies no such row to the Chief of Staff, however old it is', async () => {
+    const { svc, pass } = rig({ chiefOfStaffKey: () => 'telegram:50' });
+    live.set('telegram:50', { state: 'live', session: 'cos-x', machineId: 'local' });
+    await svc.create(order({ retryId: 'old-1' }), selfNamed, oldRow);
+    const given = await svc.create(order(), selfNamed);
+    now = T0 + 8 * 24 * H + 3 * H;
+    await pass.run();
+    const copies = sends.filter((s) => s.to.session === 'cos-x');
+    expect(copies).toHaveLength(1);
+    expect(copies[0].body.match(/ord_[0-9a-f]{20}/g)!.every((id) => id === given.block.orderId)).toBe(true);
+  });
+
+  it('expires an unconfirmed order after seven days', async () => {
     const { svc, pass, store } = rig();
     const { block } = await svc.create(order({ expectedResult: '' }), issuer, { unconfirmed: true, localOnly: true });
     now = T0 + 7 * 24 * H + 3 * H;

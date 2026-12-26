@@ -127,7 +127,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     const dueAt = new Date(Date.now() - 60 * 60_000).toISOString();
     const proposal = await svc.create(
       { assignee: 'telegram:22', softDeadlineAt: dueAt, expectedResult: 'review the draft', kind: 'routine', retryId: 'e2e-proposal' },
-      { session: 'echo-cos', conversationKey: 'telegram:11', verified: true },
+      { session: 'echo-cos', conversationKey: 'telegram:11', verified: false },
       { unconfirmed: true, sourceMessageId: 'e2e-handoff' },
     );
     const server = await bootServer();
@@ -149,12 +149,37 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     }
   });
 
+  it('a letter with orderDueAt is an order on the running server; a time in its text alone is not', async () => {
+    sessions.push({ id: 'sid-two', name: 'two', tmuxSession: 'echo-two', status: 'running', telegramTopicId: 33, startedAt: new Date().toISOString() });
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const send = (extra: Record<string, unknown>) => request(app).post('/messages/send').set(auth()).send({
+        from: { agent: 'e2e', session: 'echo-cos', machine: 'local' }, to: { agent: 'e2e', session: 'echo-two', machine: 'local' },
+        type: 'handoff', priority: 'medium', subject: 'made-up task', body: `Please have it ready by ${new Date(Date.now() + 2 * 60 * 60_000).toTimeString().slice(0, 5)}.`, ...extra,
+      });
+      const plain = await send({});
+      expect(plain.status).toBe(201);
+      expect(plain.body).not.toHaveProperty('orderRecorded');
+      const owed = async () => (await request(app).get('/orders?assignee=telegram:33').set(auth())).body.orders;
+      expect(await owed()).toEqual([]);
+      const given = await send({ orderDueAt: new Date(Date.now() + 4 * 60 * 60_000).toISOString() });
+      expect(given.status).toBe(201);
+      expect(await owed()).toEqual([expect.objectContaining({ orderId: given.body.orderRecorded, state: 'open' })]);
+      const closed = await request(app).post(`/orders/${given.body.orderRecorded}/withdraw`).set(auth()).set('X-Instar-Session', 'echo-cos').send({ reason: 'end of the case' });
+      expect(closed.status).toBe(200);
+    } finally {
+      await server.stop();
+      sessions.pop();
+    }
+  });
+
   it('a past-due order produces one morning list and one start request; a restart the same day sends neither again', async () => {
-    // A verified issuer is a memory-token caller; seed its order through the same store the route uses.
+    // The sender of a letter is never proven: its list must come all the same.
     const svc = new OrderService({ store: new OrderStore(tracker), selfMachineId: () => 'local', leaseHolder: () => 'local', conversationKnown: () => true });
     const created = await svc.create(
       { assignee: 'telegram:22', softDeadlineAt: new Date(Date.now() - 60 * 60_000).toISOString(), expectedResult: 'bench refreshed', kind: 'routine', retryId: 'e2e-1' },
-      { session: 'echo-cos', conversationKey: 'telegram:11', verified: true },
+      { session: 'echo-cos', conversationKey: 'telegram:11', verified: false },
     );
     (config as unknown as { followThrough: unknown }).followThrough = { enabled: true, digestHour: 0, timeZone: 'UTC' };
 

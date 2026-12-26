@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-26T20:20:48.212Z",
+  "slug": "group-marked-orders-and-publish-jobs-without-write-back",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 224,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/orders-come-back.md",
+      "src/messaging/MessageFormatter.ts",
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/orderModel.ts",
+      "src/server/routes.ts",
+      "src/server/orderCaptureSpeech.ts"
+    ],
+    "addedLines": 72,
+    "deletedLines": 152
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf338cb492072b3909090d5e13843cac135fb8228eeeef2b9eefaa0bb0a7855d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T20-20-21-056Z-group-marked-orders-and-publish-jobs-without-write-back-9d2e7305.json",
+      "hash": "63085f80c660e8b0ca655c79cffdc66499bf16ff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-marked-orders-and-publish-jobs-without-write-back.md",
+      "hash": "8b6688c14e22c10900ed89e0c7717530a7196aa6",
+      "stagedHash": "8b6688c14e22c10900ed89e0c7717530a7196aa6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 135
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 158
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3e0ca9bdcbb52706899262e4d0f48f6c99fcb87f",
+        "stagedBlob": "01afbe6846e2f48e9c056a9eae09f59033d25fa1"
+      },
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "31559f89317752c3ec7048766a78895afbb78a42",
+        "stagedBlob": "c8dd712911f6cd3dd38418fe4832f54f749bb135"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "43fdf4649ba4679f1f1ed1c9b13ebc83f17c7ffc",
+        "stagedBlob": "1cd5bbf1ae469c26baf6f2e72b66242f44f10f38"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "4705933893a178f7a95c2322beaad135a55d541b",
+        "stagedBlob": "1a127ad4af90581a61a366c3cb50aa7dea6ef5b5"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 19,
+        "deleted": 29,
+        "baseBlob": "d9be0882dd1733adbc8f67ba6edd24cb285d34e1",
+        "stagedBlob": "a15fef404798620a91296d47de75269ae65a7d62"
+      },
+      {
+        "path": "src/server/orderCaptureSpeech.ts",
+        "added": 0,
+        "deleted": 41,
+        "baseBlob": "f8b813869a12cca870237661c508fa0cdba5b536",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 49,
+        "deleted": 75,
+        "baseBlob": "c2e740b5253c1c91e996527e2611ea377ddf05d1",
+        "stagedBlob": "4fdb0c9f9cbdc29406ba167cb77491e6167253f3"
+      }
+    ]
+  }
+}

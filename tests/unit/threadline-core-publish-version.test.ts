@@ -1,6 +1,6 @@
 /**
- * The threadline-core publish job counts on from npm's number when main is behind it, so a version
- * commit that lost the race to another landing cannot break the next publish.
+ * The threadline-core and instar-witness publish jobs count on from npm's number when main is behind
+ * it, so they never have to write a number back to main.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
@@ -11,10 +11,9 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type Step = { name?: string; run?: string };
-const workflow = load(
-  fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/publish-threadline-core.yml'), 'utf8'),
-) as { jobs: { publish: { steps: Step[] } } };
-const chooseStep = workflow.jobs.publish.steps.find((step) => step.name === 'Check if version changed')?.run ?? 'exit 99';
+const readWorkflow = (file: string) => load(
+  fs.readFileSync(path.resolve(__dirname, '../../.github/workflows', file), 'utf8'),
+) as { jobs: { publish: { steps: Step[]; permissions: Record<string, string>; environment?: string } } };
 
 /** Answers `view` with the registry's number and `version` the way npm does, on ./package.json. */
 const NPM = `#!/bin/sh
@@ -30,7 +29,9 @@ esac
 printf '{"version":"%s"}' "$new" > package.json
 `;
 
-describe('threadline-core publish job', () => {
+describe.each(['publish-threadline-core.yml', 'publish-witness.yml'])('%s', (file) => {
+  const workflow = readWorkflow(file);
+  const chooseStep = workflow.jobs.publish.steps.find((step) => step.name === 'Check if version changed')?.run ?? 'exit 99';
   const folders: string[] = [];
   afterEach(() => {
     for (const folder of folders.splice(0)) {
@@ -38,7 +39,7 @@ describe('threadline-core publish job', () => {
     }
   });
 
-  function chooseVersion(main: string, registry: string) {
+  function chooseVersion(main: string, registry: string, status = 0) {
     const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tlc-publish-')));
     folders.push(folder);
     fs.writeFileSync(path.join(folder, 'npm'), NPM, { mode: 0o755 });
@@ -55,7 +56,7 @@ describe('threadline-core publish job', () => {
       timeout: 20_000,
     });
     expect(result.stderr).toBe('');
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(status);
     return fs.readFileSync(path.join(folder, 'output'), 'utf8').trim().split('\n');
   }
 
@@ -67,10 +68,20 @@ describe('threadline-core publish job', () => {
     expect(chooseVersion(main, registry)).toEqual(['bumped=true', `version=${next}`]);
   }, 30_000);
 
-  it.each([
-    ['main was raised by hand', '0.2.0', '0.1.10'],
-    ['npm does not answer', '0.1.2', ''],
-  ])('publishes the number main states when %s', (_case, main, registry) => {
-    expect(chooseVersion(main, registry)).toEqual(['bumped=false', `version=${main}`]);
+  it('writes nothing back to main', () => {
+    expect(JSON.stringify(workflow.jobs)).not.toMatch(/RELEASE_TOKEN|git (commit|push)/);
+    expect(workflow.jobs.publish.permissions.contents).toBe('read');
+  });
+
+  it('publishes from the protected environment', () => {
+    expect(workflow.jobs.publish.environment).toBe('npm-publish');
+  });
+
+  it('publishes the number main states when it was raised by hand', () => {
+    expect(chooseVersion('0.2.0', '0.1.10')).toEqual(['bumped=false', 'version=0.2.0']);
+  }, 30_000);
+
+  it('stops without a number when npm does not answer', () => {
+    expect(chooseVersion('0.1.2', '', 1)).toEqual(['']);
   }, 30_000);
 });

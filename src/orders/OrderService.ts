@@ -14,7 +14,7 @@
  */
 import {
   deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
-  mergeOrderCopies, buildIssuerDigest, renderIssuerDigest,
+  mergeOrderCopies, buildIssuerDigest, isEmptyDigest, renderIssuerDigest,
   validatePeerBlock, validatePeerEvent, validatePeerPatch, ORDER_CONV_KEY_RE, ORDER_DONE_CHECK_RE, ORDER_FORWARDED_EVENT_KINDS,
   ORDER_KINDS, type OrderBlock, type OrderEvent, type OrderEventKind, type OrderActor, type OrderKind, type OrderView,
 } from './orderModel.js';
@@ -394,7 +394,6 @@ export class OrderService {
       .filter((o) => o.view.state === 'open' && !o.view.unconfirmed && o.view.assigneeKey === conversationKey)
       .map((o) => ({ orderId: o.block.orderId, dueAt: o.view.dueAt, state: Date.parse(o.view.dueAt) <= nowMs ? 'overdue' : 'open' }));
     const issued = orders.filter((o) => o.block.issuer.conversationKey === conversationKey).length;
-    const hasLines = digest.overdue.length + digest.movedOften.length + digest.actedOnByOthers.length + digest.unrecorded.length + digest.expiredUnconfirmed.length + digest.pickupNotes.length > 0;
-    return { text: hasLines ? renderIssuerDigest(digest) : null, issued, owed, coverage: digest.coverage };
+    return { text: !isEmptyDigest(digest) ? renderIssuerDigest(digest) : null, issued, owed, coverage: digest.coverage };
   }
 }
