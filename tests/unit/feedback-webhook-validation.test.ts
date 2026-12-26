@@ -8,6 +8,11 @@
  * - Partial retry success (some items forward, others fail)
  */
 
+vi.mock('../../src/core/canonicalFeedback.js', async (original) => ({
+  ...await original<typeof import('../../src/core/canonicalFeedback.js')>(),
+  CANONICAL_FEEDBACK_URL: 'https://example.com/feedback',
+}));
+
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -108,6 +113,7 @@ describe('FeedbackManager webhook URL validation', () => {
   it('skips validation when no webhookUrl provided', () => {
     expect(() => new FeedbackManager({
       enabled: true,
+      webhookUrl: '',
       feedbackFile: '/tmp/test-feedback.json',
     })).not.toThrow();
   });
@@ -120,6 +126,10 @@ describe('FeedbackManager MAX_FEEDBACK_ITEMS cap', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-feedback-cap-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
   });
 
   afterEach(() => {
@@ -129,6 +139,7 @@ describe('FeedbackManager MAX_FEEDBACK_ITEMS cap', () => {
   it('caps stored feedback at 1000 items, keeping newest', async () => {
     const manager = new FeedbackManager({
       enabled: false, // No webhook — just local storage
+      webhookUrl: '',
       feedbackFile,
     });
 
@@ -191,6 +202,10 @@ describe('FeedbackManager webhook HTTP error handling', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-feedback-http-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
     originalFetch = global.fetch;
   });
 
@@ -286,13 +301,13 @@ describe('FeedbackManager webhook HTTP error handling', () => {
     // Should include identification fields for endpoint auth
     expect(parsed.feedbackId).toBeTruthy();
     expect(parsed.type).toBe('bug');
-    expect(parsed.title).toBe('Payload test');
-    expect(parsed.description).toBe('Check payload');
-    expect(parsed.submittedAt).toBeTruthy();
-    expect(parsed.agentName).toBe('test-agent');
+    expect(parsed.title).toBe('[REPORT] Instar');
+    expect(parsed.description).toBe('One report recorded locally.');
+    expect(parsed.submittedAt).toBeUndefined();
+    expect(parsed.agentName).toBe('automatic');
     expect(parsed.instarVersion).toBeTruthy();
-    expect(parsed.nodeVersion).toBeTruthy();
-    expect(parsed.os).toBe('darwin arm64');
+    expect(parsed.nodeVersion).toBeUndefined();
+    expect(parsed.os).toBe('unknown');
 
     // Should NOT include internal-only state
     expect(parsed.forwarded).toBeUndefined();
@@ -307,6 +322,10 @@ describe('FeedbackManager partial retry', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-feedback-retry-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
     originalFetch = global.fetch;
   });
 

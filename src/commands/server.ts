@@ -16702,7 +16702,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       feedback = new FeedbackManager({
         ...config.feedback,
         version: startupVersion,
-      });
+      }, config.stateDir);
       feedbackAnomalyDetector = new FeedbackAnomalyDetector();
       // Every machine retries its own un-forwarded feedback: standbys run no scheduled jobs, so the
       // feedback-retry job alone left their failed forwards unsent (2026-11-29).

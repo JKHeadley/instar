@@ -5,6 +5,11 @@
  * User-Agent format, X-Instar-Version header, webhook payload completeness.
  */
 
+vi.mock('../../src/core/canonicalFeedback.js', async (original) => ({
+  ...await original<typeof import('../../src/core/canonicalFeedback.js')>(),
+  CANONICAL_FEEDBACK_URL: 'https://example.com/feedback',
+}));
+
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +25,10 @@ describe('FeedbackManager security headers', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-fb-security-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
     originalFetch = global.fetch;
   });
 
@@ -151,6 +160,10 @@ describe('FeedbackManager webhook payload completeness', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-fb-payload-'));
     feedbackFile = path.join(tmpDir, 'feedback.json');
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'feedback-consent.json'), JSON.stringify({
+      version: 1, decision: 'yes', decidedAt: new Date(0).toISOString(),
+    }));
     originalFetch = global.fetch;
   });
 
@@ -191,7 +204,7 @@ describe('FeedbackManager webhook payload completeness', () => {
     expect(parsed.id).toBeUndefined();
   });
 
-  it('includes all identification fields in payload', async () => {
+  it('includes only summary fields in payload', async () => {
     let capturedPayload: string = '';
 
     global.fetch = vi.fn().mockImplementation(async (_url: string, opts: any) => {
@@ -220,14 +233,14 @@ describe('FeedbackManager webhook payload completeness', () => {
     const parsed = JSON.parse(capturedPayload);
     expect(parsed.feedbackId).toMatch(/^fb-/);
     expect(parsed.type).toBe('bug');
-    expect(parsed.title).toBe('Full payload test');
-    expect(parsed.description).toBe('All fields should be present');
-    expect(parsed.agentName).toBe('my-cool-agent');
+    expect(parsed.title).toBe('[REPORT] Instar');
+    expect(parsed.description).toBe('One report recorded locally.');
+    expect(parsed.agentName).toBe('automatic');
     expect(parsed.instarVersion).toBe('0.1.12');
-    expect(parsed.nodeVersion).toBeTruthy(); // Uses process.version
-    expect(parsed.os).toBe('linux arm64');
-    expect(parsed.context).toBe('Some error context here');
-    expect(parsed.submittedAt).toBeTruthy();
+    expect(parsed.nodeVersion).toBeUndefined();
+    expect(parsed.os).toBe('unknown');
+    expect(parsed.context).toBeUndefined();
+    expect(parsed.submittedAt).toBeUndefined();
   });
 
   it('does not include internal-only forwarded field', async () => {

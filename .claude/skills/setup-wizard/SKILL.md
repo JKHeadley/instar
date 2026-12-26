@@ -57,8 +57,7 @@ Display this brief notice at the very start, BEFORE collecting any data:
 
 > Before we begin: Instar stores your name, agent preferences, and
 > Telegram connection locally on this machine. If you enable GitHub
-> backup, config is synced to a private repo you control. We don't
-> collect telemetry or send data to external services.
+> backup, config is synced to a private repo you control. Instar keeps reports on this machine. It sends a short summary to the Instar maintainers only with your permission.
 
 ## Phase 0: Routing & Decision Tree
 

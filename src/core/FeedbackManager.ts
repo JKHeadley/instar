@@ -1,3 +1,4 @@
+import { CANONICAL_FEEDBACK_URL } from './canonicalFeedback.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Self-Hosting*
 
@@ -15,6 +16,7 @@
  * so the receiving endpoint can verify requests come from real Instar agents.
  */
 
+import { feedbackSummary } from './feedbackPayload.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHmac, createHash } from 'node:crypto';
@@ -65,13 +67,38 @@ export class FeedbackManager {
   /** One retry pass at a time: the in-process timer, the job and the route share it. */
   private retryInFlight: Promise<{ retried: number; succeeded: number }> | null = null;
 
-  constructor(config: FeedbackConfig) {
+  constructor(config: FeedbackConfig, private readonly stateDir = path.dirname(config.feedbackFile)) {
     if (config.webhookUrl) {
       FeedbackManager.validateWebhookUrl(config.webhookUrl);
     }
     this.config = config;
     this.feedbackFile = config.feedbackFile;
     this.version = config.version || '0.0.0';
+  }
+
+  /** Consult the owner record again for every attempt, including mid-batch revocation. */
+  canForward(item: FeedbackItem): boolean {
+    if (!this.config.enabled || this.config.webhookUrl !== CANONICAL_FEEDBACK_URL ||
+        typeof item.id !== 'string' || !/^fb-[a-f0-9]{8}-[a-f0-9]{3}$/.test(item.id)) return false;
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(this.stateDir, 'state', 'feedback-consent.json'), 'utf8'));
+      return record.version === 1 && record.decision === 'yes' &&
+        typeof record.decidedAt === 'string' && new Date(record.decidedAt).toISOString() === record.decidedAt &&
+        Date.parse(record.decidedAt) <= Date.parse(item.submittedAt) && Date.parse(item.submittedAt) <= Date.now();
+    } catch {
+      // @silent-fallback-ok — a missing or unreadable decision leaves the report on this machine.
+      return false;
+    }
+  }
+
+  private webhookBody(item: FeedbackItem): string {
+    // A caller label is not proof that a person asked to share text.
+    return JSON.stringify({
+      feedbackId: item.id,
+      type: ['bug', 'feature', 'improvement', 'question', 'hallucination', 'other'].includes(item.type) ? item.type : 'other',
+      ...feedbackSummary(item.title),
+      instarVersion: this.version,
+    });
   }
 
   /** Standard headers that identify this as a legitimate Instar agent. */
@@ -203,24 +230,12 @@ export class FeedbackManager {
     // Skip the POST entirely while we're in a rate-limit backoff window (L364):
     // hammering a 429-ing endpoint only makes it worse. The local record is still
     // written below, so retryUnforwarded() will pick it up once the window passes.
-    if (this.config.enabled && this.config.webhookUrl && Date.now() >= this.webhookNextRetryAtMs) {
+    if (this.canForward(feedback) && Date.now() >= this.webhookNextRetryAtMs) {
       try {
-        const payload = {
-          feedbackId: feedback.id,
-          type: feedback.type,
-          title: feedback.title,
-          description: feedback.description,
-          agentName: feedback.agentName,
-          agentPseudonym,
-          instarVersion: this.version,
-          nodeVersion: process.version,
-          os: feedback.os,
-          context: feedback.context,
-          submittedAt: feedback.submittedAt,
-        };
-        const body = JSON.stringify(payload);
+        const body = this.webhookBody(feedback);
         const response = await fetch(this.config.webhookUrl, {
           method: 'POST',
+          redirect: 'error',
           headers: this.getWebhookHeaders(body),
           body,
           signal: AbortSignal.timeout(10000), // 10s timeout
@@ -321,24 +336,14 @@ export class FeedbackManager {
     let succeeded = 0;
     let attempted = 0;
     for (const item of unforwarded) {
+      if (!this.canForward(item)) continue;
       attempted++;
       let decisionBreak = false;
       try {
-        const payload = {
-          feedbackId: item.id,
-          type: item.type,
-          title: item.title,
-          description: item.description,
-          agentName: item.agentName,
-          instarVersion: this.version,
-          nodeVersion: item.nodeVersion,
-          os: item.os,
-          context: item.context,
-          submittedAt: item.submittedAt,
-        };
-        const body = JSON.stringify(payload);
+        const body = this.webhookBody(item);
         const response = await fetch(this.config.webhookUrl, {
           method: 'POST',
+          redirect: 'error',
           headers: this.getWebhookHeaders(body),
           body,
           signal: AbortSignal.timeout(10000),

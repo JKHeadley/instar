@@ -204,7 +204,7 @@ export function buildFreshProjectInstall(): Record<string, WizardState> {
       prompt:
         'Before we begin: Instar stores your name, agent preferences, and ' +
         'messaging connection locally on this machine. If you enable GitHub ' +
-        'backup, your config syncs to a private repo you control. No telemetry.\n' +
+        'backup, your config syncs to a private repo you control. Instar keeps reports on this machine. It sends a short summary to the Instar maintainers only with your permission.\n' +
         '\n' +
         'Ready to get started?\n' +
         '\n' +
