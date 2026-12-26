@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-local-message-filed-with-its-sender",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:10:31.710Z",
+  "artifactPath": "upgrades/side-effects/group-local-message-filed-with-its-sender.md",
+  "artifactSha256": "6f2649248193a6796af95bcf34aca2e02f75775b99fb5d3736cf3d05bca35538",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/StandingPeerSend.ts",
+    "src/threadline/ThreadLog.ts",
+    "src/threadline/ThreadlineReapRecovery.ts",
+    "src/threadline/ThreadlineReplyValidation.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "src/threadline/recordThreadMessage.ts",
+    "tests/e2e/threadline-reap-mid-processing.test.ts",
+    "tests/e2e/threadline/relay-ingress-canonical-history-alive.test.ts",
+    "tests/integration/threadline-reap-recovery-wiring.test.ts",
+    "tests/integration/threadline-relay-send-priority.test.ts",
+    "tests/integration/threadline/canonical-history-wiring.test.ts",
+    "tests/integration/threadline/local-message-has-one-thread.test.ts",
+    "tests/integration/threadline/relay-ingress-canonical-history.test.ts",
+    "tests/unit/recordThreadMessage.test.ts",
+    "tests/unit/threadline-standing-peer-send.test.ts",
+    "tests/unit/threadline/ThreadlineReplyValidation.test.ts",
+    "tests/unit/threadline/relayIngressHistory.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "No new route and no new authority: an existing decision is asked before the filing instead of after it.",
+  "eli16Path": "upgrades/side-effects/local-message-filed-with-its-sender.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-message-filed-with-its-sender.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f27739234f199922fdaf672f5311d65728639a4a81634fbf8a1f5e18f01dd2f5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:10:32.736Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

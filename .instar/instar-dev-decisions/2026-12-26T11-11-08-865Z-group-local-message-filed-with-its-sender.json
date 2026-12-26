@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-26T11:11:08.865Z",
+  "slug": "group-local-message-filed-with-its-sender",
+  "headCommit": "7f85f14ca42493d74112f2d165924c3ba53bfada",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 355,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/ThreadLog.ts",
+      "src/threadline/ThreadlineReapRecovery.ts",
+      "src/threadline/ThreadlineReplyValidation.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/recordThreadMessage.ts"
+    ],
+    "addedLines": 208,
+    "deletedLines": 147
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f27739234f199922fdaf672f5311d65728639a4a81634fbf8a1f5e18f01dd2f5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "No new route and no new authority: an existing decision is asked before the filing instead of after it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T11-10-31-710Z-group-local-message-filed-with-its-sender-a566c00e.json",
+      "hash": "46c688a5115a5e4fbbf459d729952a238dc652b5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-message-filed-with-its-sender.md",
+      "hash": "419dd10d3c43b6f3e5e505109dd942e86c37592a",
+      "stagedHash": "419dd10d3c43b6f3e5e505109dd942e86c37592a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 146
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 173
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 172
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 171
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 214
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 126
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 801
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 31,
+        "deleted": 24,
+        "baseBlob": "a461ccaf680e4cbfdee123bc11ebec95d476f51a",
+        "stagedBlob": "376d10a4120129c6f389d8a5726326f668a3b2c2"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "1ff766c73244ff2a60c30adef20f5676af372cc4",
+        "stagedBlob": "3f20bab3cd2e02b14aa810da8bc5a7ba2e03640a"
+      },
+      {
+        "path": "src/threadline/ThreadLog.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "44f529a281ec6364a1037f1e3f4eab675cac4ee6",
+        "stagedBlob": "f1d2235f7eabd0b105d8d6c73520964834922e1a"
+      },
+      {
+        "path": "src/threadline/ThreadlineReapRecovery.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "166f1a5332450ac1d390181ae21cd0082ec583ac",
+        "stagedBlob": "8f10fa5b9ebf3e55df54dcda948cf82ee36e7ec9"
+      },
+      {
+        "path": "src/threadline/ThreadlineReplyValidation.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "587f3882ea14850a7279a604b9031f2e34329088",
+        "stagedBlob": "632480c336c42fdb53691dd14676b4c9823fc4c0"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 162,
+        "deleted": 116,
+        "baseBlob": "c9ebcf3e6e9c97d89e1ee7a5fed917643d9cc98d",
+        "stagedBlob": "c50524adaa88c78aa0069dfdce8b7d407ad01498"
+      },
+      {
+        "path": "src/threadline/recordThreadMessage.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "dc14d984a2e1a28bf20e97531dcc46f1c22a4c0b",
+        "stagedBlob": "63b18bcc3353e65bad33ce71f1671bfb402e1885"
+      }
+    ]
+  }
+}

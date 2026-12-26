@@ -415,6 +415,68 @@ export function buildBoundedHistorySection(
  */
 const TRUST_ORDER: ReadonlyArray<AgentTrustLevel> = ['untrusted', 'verified', 'trusted', 'autonomous'];
 
+/** What an entry point states about the sender of an inbound message. */
+export interface InboundOptions {
+  /**
+   * Resolved canonical fingerprint for the inbound sender, supplied by a
+   * LOCAL-delivery ingress where `message.from.agent` is a NAME (the relay
+   * path carries the fingerprint via relayContext). Consumed ONLY by the
+   * anti-hijack identity comparison below — a narrow hint, NOT a full
+   * relayContext, so it has zero effect on grounding, history depth,
+   * affinity, or persisted records. Null/absent → name-based fallback
+   * (fail-safe isolation). Spec:
+   * docs/specs/threadline-local-delivery-fingerprint-attribution.md
+   */
+  inboundSenderFingerprint?: string;
+  /**
+   * Memory privacy (memory-privacy-agent-places §1): the sender's AUTHENTICATED
+   * fingerprint from the entry point (relay-authenticated `msg.from`, a verified
+   * local envelope, a verified direct request, or a flagged recovery row). Never
+   * derived from a name. Absent on a multi-person agent → refused.
+   */
+  memoryPeerFingerprint?: string;
+  /**
+   * Inbound-id ledger §1: a fixed server notice ("resent copy — …") placed
+   * OUTSIDE the untrusted-message framing of the prompt / injected text.
+   * Only ever a server constant — never peer text.
+   */
+  resentNotice?: string | null;
+  /**
+   * Local-route trust (docs/specs/a2a-local-route-trust.md): the sender's
+   * trust level as the LOCAL route resolved it from the trust manager.
+   * Replaces the `verified` default ONLY where a local delivery (no
+   * relayContext) states a trust level — the live-inject grounding. Absent
+   * → the `verified` default, byte-for-byte.
+   */
+  localTrustLevel?: AgentTrustLevel;
+  /**
+   * Local route only: the fingerprint this message's own verified signature proved.
+   * Kept with a thread started by it, and the only thing that binding is compared with.
+   */
+  localSignerFingerprint?: string;
+  /**
+   * A relay probe (ping, health). A probe never opens a place, so on a multi-person
+   * agent it is refused; that refusal sends no refused-message notice, because nothing
+   * meant for a person was lost (refusedPeerNotice).
+   */
+  probe?: boolean;
+}
+
+/**
+ * The thread a message moves to when the one it names is not its sender's. Always the same for
+ * one message of one sender, so a repeated delivery is recorded once.
+ */
+function isolatedThreadId(
+  message: MessageEnvelope['message'],
+  presentedId: string,
+  opts?: Pick<InboundOptions, 'memoryPeerFingerprint' | 'localSignerFingerprint'>,
+  relayContext?: RelayMessageContext,
+): string {
+  const sender = relayContext?.senderFingerprint ?? opts?.memoryPeerFingerprint ?? opts?.localSignerFingerprint ?? `name:${message.from.agent}`;
+  const h = crypto.createHash('sha256').update(JSON.stringify(['isolated-thread', presentedId, message.id, sender])).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 /**
  * True when `level` meets or exceeds `floor` per the explicit TRUST_ORDER.
  * Pure + exported for unit testing both sides of the boundary.
@@ -715,6 +777,97 @@ export class ThreadlineRouter {
   }
 
   /**
+   * The thread a local message belongs to, asked before anything is stored or recorded.
+   * Same checks as handleInboundMessage, which repeats them when it delivers, because a
+   * thread can change hands in between. Changes no message and sends no notice.
+   */
+  async threadForLocalInbound(
+    message: MessageEnvelope['message'],
+    opts?: Pick<InboundOptions, 'inboundSenderFingerprint' | 'memoryPeerFingerprint' | 'localSignerFingerprint'>,
+  ): Promise<string | undefined> {
+    if (!message.threadId || message.from.agent === this.config.localAgent) return message.threadId;
+    const settled = await this.settleThread(message, undefined, opts);
+    // A refused sender adds nothing to the thread it named.
+    return settled.refusal ? isolatedThreadId(message, message.threadId, opts) : settled.threadId;
+  }
+
+  /** The two checks that decide whether a message stays on the thread it names. */
+  private async settleThread(
+    message: MessageEnvelope['message'],
+    relayContext: RelayMessageContext | undefined,
+    opts: InboundOptions | undefined,
+  ): Promise<{ threadId: string; placeFp: string | null; refusal?: { error: string; notify: boolean } }> {
+    const presentedId = message.threadId as string;
+    const localSigner = relayContext ? null : opts?.localSignerFingerprint ?? null;
+    let threadId = presentedId;
+
+    // SECURITY (KEYSTONE §2 / acceptance #8): a threadId is NOT a bearer token.
+    // If an UNVERIFIED peer presents a threadId that already resolves to a
+    // conversation owned by a DIFFERENT participant, it must NOT be resumed into
+    // / routed to that owner session — that is the hijack surface
+    // ContextThreadMap.agentIdentity defends. Crypto-verified peers are exempt
+    // (identity is already established); for unverified peers the inbound
+    // identity must match the thread's known participant, else we isolate the
+    // sender to a fresh first-contact thread and the victim's conversation is
+    // left untouched.
+    const belongsToAnother = (id: string): string | null => {
+      const presented = this.threadResumeMap.get(id);
+      // A thread started by a signed local message is stored under its sender's NAME, so the
+      // next one never matched by fingerprint. It keeps the verified signer that started it: a local message
+      // goes on by that signer alone, never by the name, also when the session is long gone
+      // (a fresh start loads what was said before).
+      const boundSigner = relayContext ? null : this.threadResumeMap.localSigner?.(id);
+      if (!presented && !boundSigner) return null;
+      const cryptoVerified = relayContext?.trust.kind === 'verified';
+      // Local-delivery ingress resolves the sender's NAME → canonical fingerprint
+      // and supplies it as `opts.inboundSenderFingerprint`, so the guard compares
+      // fingerprint-to-fingerprint against the (fingerprint-derived) owner instead
+      // of mismatching name-vs-fingerprint. Relay path (relayContext) still wins.
+      const inboundFp = relayContext?.senderFingerprint || opts?.inboundSenderFingerprint || message.from.agent || '';
+      const inboundName = relayContext?.senderName || '';
+      const peer = presented?.remoteAgent || '';
+      const identityMatches = boundSigner
+        ? boundSigner === localSigner
+        : !!peer && (peer === inboundFp || peer === inboundName);
+      return cryptoVerified || identityMatches ? null : peer;
+    };
+    const owner = belongsToAnother(threadId);
+    if (owner !== null) {
+      threadId = isolatedThreadId(message, presentedId, opts, relayContext);
+      if (belongsToAnother(threadId) !== null) threadId = crypto.randomUUID();
+      console.warn(
+        `[ThreadlineRouter] Anti-hijack: unverified sender ${relayContext?.senderName || relayContext?.senderFingerprint || opts?.inboundSenderFingerprint || message.from.agent || 'unknown'} presented threadId ${presentedId.slice(0, 8)} owned by ${owner.slice(0, 16)}; isolating to fresh thread ${threadId.slice(0, 8)}`,
+      );
+    }
+
+    // Memory privacy (memory-privacy-agent-places §2): on a multi-person agent a thread
+    // belongs to one authenticated peer. A thread the sender does not own (someone
+    // else's, an unowned legacy one, or an expired one with stored messages) is never
+    // reused: the message moves to a fresh id before anything is loaded or delivered.
+    if (!this.peerPlace?.active()) return { threadId, placeFp: null };
+    const placeFp = typeof opts?.memoryPeerFingerprint === 'string' && opts.memoryPeerFingerprint.trim()
+      ? opts.memoryPeerFingerprint.trim() : null;
+    if (!placeFp) return { threadId, placeFp, refusal: { error: AGENT_SESSIONS_REFUSED_REASON, notify: true } };
+    // A sender that may not open a place writes nothing: it may only continue a thread it
+    // already owns (a reply to a conversation the owner started), read without a write.
+    if (this.peerPlace.admit(placeFp).kind !== 'place' && this.threadResumeMap.ownership(threadId).owner !== placeFp) {
+      const refused = this.peerPlace.admit(placeFp);
+      this.peerPlace.endPlace?.(placeFp);
+      return { threadId, placeFp, refusal: { error: refused.kind === 'refused' ? refused.reason : AGENT_SESSIONS_REFUSED_REASON, notify: true } };
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const stored = await this.peerPlace.hasStoredMessages(threadId, message.id);
+      const claim = this.threadResumeMap.claimOwner(threadId, placeFp, { hasStoredMessages: stored });
+      if (claim.owner === placeFp) return { threadId, placeFp };
+      const isolated = isolatedThreadId(message, presentedId, opts, relayContext);
+      const freshId = threadId === isolated ? crypto.randomUUID() : isolated;
+      console.warn(`[ThreadlineRouter] Memory privacy: thread ${threadId.slice(0, 8)} is not the sender's; moving the message to ${freshId.slice(0, 8)}`);
+      threadId = freshId;
+    }
+    return { threadId, placeFp, refusal: { error: 'thread-ownership-unavailable', notify: false } };
+  }
+
+  /**
    * Handle an inbound cross-agent message that has a threadId.
    *
    * Decision tree:
@@ -725,51 +878,7 @@ export class ThreadlineRouter {
   async handleInboundMessage(
     envelope: MessageEnvelope,
     relayContext?: RelayMessageContext,
-    opts?: {
-      /**
-       * Resolved canonical fingerprint for the inbound sender, supplied by a
-       * LOCAL-delivery ingress where `message.from.agent` is a NAME (the relay
-       * path carries the fingerprint via relayContext). Consumed ONLY by the
-       * anti-hijack identity comparison below — a narrow hint, NOT a full
-       * relayContext, so it has zero effect on grounding, history depth,
-       * affinity, or persisted records. Null/absent → name-based fallback
-       * (fail-safe isolation). Spec:
-       * docs/specs/threadline-local-delivery-fingerprint-attribution.md
-       */
-      inboundSenderFingerprint?: string;
-      /**
-       * Memory privacy (memory-privacy-agent-places §1): the sender's AUTHENTICATED
-       * fingerprint from the entry point (relay-authenticated `msg.from`, a verified
-       * local envelope, a verified direct request, or a flagged recovery row). Never
-       * derived from a name. Absent on a multi-person agent → refused.
-       */
-      memoryPeerFingerprint?: string;
-      /**
-       * Inbound-id ledger §1: a fixed server notice ("resent copy — …") placed
-       * OUTSIDE the untrusted-message framing of the prompt / injected text.
-       * Only ever a server constant — never peer text.
-       */
-      resentNotice?: string | null;
-      /**
-       * Local-route trust (docs/specs/a2a-local-route-trust.md): the sender's
-       * trust level as the LOCAL route resolved it from the trust manager.
-       * Replaces the `verified` default ONLY where a local delivery (no
-       * relayContext) states a trust level — the live-inject grounding. Absent
-       * → the `verified` default, byte-for-byte.
-       */
-      localTrustLevel?: AgentTrustLevel;
-      /**
-       * Local route only: the fingerprint this message's own verified signature proved.
-       * Kept with a thread started by it, and the only thing that binding is compared with.
-       */
-      localSignerFingerprint?: string;
-      /**
-       * A relay probe (ping, health). A probe never opens a place, so on a multi-person
-       * agent it is refused; that refusal sends no refused-message notice, because nothing
-       * meant for a person was lost (refusedPeerNotice).
-       */
-      probe?: boolean;
-    },
+    opts?: InboundOptions,
   ): Promise<CompleteThreadlineHandleResult> {
     const notice = opts?.resentNotice ?? null;
     const localSigner = relayContext ? null : opts?.localSignerFingerprint ?? null;
@@ -795,83 +904,20 @@ export class ThreadlineRouter {
       }
     }
 
-    // SECURITY (KEYSTONE §2 / acceptance #8): a threadId is NOT a bearer token.
-    // If an UNVERIFIED peer presents a threadId that already resolves to a
-    // conversation owned by a DIFFERENT participant, it must NOT be resumed into
-    // / routed to that owner session — that is the hijack surface
-    // ContextThreadMap.agentIdentity defends. Crypto-verified peers are exempt
-    // (identity is already established); for unverified peers the inbound
-    // identity must match the thread's known participant, else we isolate the
-    // sender to a fresh first-contact thread and the victim's conversation is
-    // left untouched.
-    //
     // What the record says now, before anything waits: a session started for this message
     // must not write itself over a thread that went to somebody else in the meantime.
     const presentedId = message.threadId;
     const startingPoint = () => (localSigner && message.threadId ? this.threadResumeMap.startingPoint?.(message.threadId) ?? null : null);
     let began = startingPoint();
-    {
-      const presented = this.threadResumeMap.get(message.threadId);
-      // A thread started by a signed local message is stored under its sender's NAME, so the
-      // next one never matched by fingerprint. It keeps the verified signer that started it: a local message
-      // goes on by that signer alone, never by the name, also when the session is long gone
-      // (a fresh start loads what was said before).
-      const boundSigner = relayContext ? null : this.threadResumeMap.localSigner?.(message.threadId);
-      if (presented || boundSigner) {
-        const cryptoVerified = relayContext?.trust.kind === 'verified';
-        // Local-delivery ingress resolves the sender's NAME → canonical fingerprint
-        // and supplies it as `opts.inboundSenderFingerprint`, so the guard compares
-        // fingerprint-to-fingerprint against the (fingerprint-derived) owner instead
-        // of mismatching name-vs-fingerprint. Relay path (relayContext) still wins.
-        const inboundFp = relayContext?.senderFingerprint || opts?.inboundSenderFingerprint || message.from.agent || '';
-        const inboundName = relayContext?.senderName || '';
-        const peer = presented?.remoteAgent || '';
-        const identityMatches = boundSigner
-          ? boundSigner === localSigner
-          : !!peer && (peer === inboundFp || peer === inboundName);
-        if (!cryptoVerified && !identityMatches) {
-          const freshId = crypto.randomUUID();
-          console.warn(
-            `[ThreadlineRouter] Anti-hijack: unverified sender ${inboundName || inboundFp || 'unknown'} presented threadId ${message.threadId.slice(0, 8)} owned by ${peer.slice(0, 16)}; isolating to fresh thread ${freshId.slice(0, 8)}`,
-          );
-          message.threadId = freshId;
-        }
+    const settled = await this.settleThread(message, relayContext, opts);
+    message.threadId = settled.threadId;
+    const placeFp = settled.placeFp;
+    if (settled.refusal) {
+      // A probe carries no fingerprint by design and is not a lost message: no notice.
+      if (settled.refusal.notify && opts?.probe !== true) {
+        this.notePeerRefused(message, placeFp ?? (relayContext?.trust.kind === 'verified' ? relayContext.trust.senderFingerprint : null));
       }
-    }
-
-    // Memory privacy (memory-privacy-agent-places §2): on a multi-person agent a thread
-    // belongs to one authenticated peer. A thread the sender does not own (someone
-    // else's, an unowned legacy one, or an expired one with stored messages) is never
-    // reused: the message moves to a fresh id before anything is loaded or delivered.
-    let placeFp: string | null = null;
-    if (this.peerPlace?.active()) {
-      placeFp = typeof opts?.memoryPeerFingerprint === 'string' && opts.memoryPeerFingerprint.trim()
-        ? opts.memoryPeerFingerprint.trim() : null;
-      if (!placeFp) {
-        // A probe carries no fingerprint by design and is not a lost message: no notice.
-        if (opts?.probe !== true) this.notePeerRefused(message, relayContext?.trust.kind === 'verified' ? relayContext.trust.senderFingerprint : null);
-        return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: AGENT_SESSIONS_REFUSED_REASON };
-      }
-      // A sender that may not open a place writes nothing: it may only continue a thread it
-      // already owns (a reply to a conversation the owner started), read without a write.
-      if (this.peerPlace.admit(placeFp).kind !== 'place' && this.threadResumeMap.ownership(message.threadId).owner !== placeFp) {
-        const refused = this.peerPlace.admit(placeFp);
-        this.peerPlace.endPlace?.(placeFp);
-        this.notePeerRefused(message, placeFp);
-        return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: refused.kind === 'refused' ? refused.reason : AGENT_SESSIONS_REFUSED_REASON };
-      }
-      let owned = false;
-      for (let attempt = 0; attempt < 3 && !owned; attempt++) {
-        const stored = await this.peerPlace.hasStoredMessages(message.threadId, message.id);
-        const claim = this.threadResumeMap.claimOwner(message.threadId, placeFp, { hasStoredMessages: stored });
-        if (claim.owner === placeFp) { owned = true; break; }
-        const freshId = crypto.randomUUID();
-        console.warn(`[ThreadlineRouter] Memory privacy: thread ${message.threadId.slice(0, 8)} is not the sender's; moving the message to ${freshId.slice(0, 8)}`);
-        message.threadId = freshId;
-      }
-      if (!owned) {
-        return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: 'thread-ownership-unavailable' };
-      }
+      return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: settled.refusal.error };
     }
 
     const threadId = message.threadId;
