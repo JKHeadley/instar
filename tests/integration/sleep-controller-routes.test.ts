@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
-import { SleepController, type SleepInput } from '../../src/monitoring/SleepController.js';
+import { SleepController, nextLocalJobAt, sleepRequestWriter, type SleepInput } from '../../src/monitoring/SleepController.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function ctxWith(stateDir: string, sleepController: SleepController | null): RouteContext {
@@ -75,6 +75,29 @@ describe('GET /sleep (integration)', () => {
     expect(res.body.verdict.decision).toBe('would-sleep');
     expect(res.body.thresholds.deepIdleMs).toBe(900_000);
     expect(res.body.sleepRequested).toBe(false); // dry-run never arms
+  });
+
+  it('samples only enabled local jobs and stays awake on a missing or unreadable time', async () => {
+    const iso = (minutes: number) => new Date(deepIdle.now + minutes * 60_000).toISOString();
+    const times: Record<string, string | undefined> = { remote: iso(1), later: iso(15), first: iso(8) };
+    const scheduler = {
+      getJobs: () => ['disabled', 'remote', 'later', 'first'].map(slug => ({ slug, enabled: slug !== 'disabled' })),
+      isJobLocal: (slug: string) => slug !== 'remote',
+      getNextRunTimes: () => times,
+    };
+    const app = appWith(new SleepController({
+      sample: () => ({ ...deepIdle, nextScheduledJobAt: nextLocalJobAt(scheduler) }),
+      requestSleep: sleepRequestWriter(stateDir),
+    }, { enabled: true, dryRun: true }));
+    const read = async () => (await request(app).get('/sleep').expect(200)).body.verdict;
+    expect(await read()).toMatchObject({ decision: 'would-sleep', wakeAt: Date.parse(iso(8)) });
+    expect(fs.existsSync(path.join(stateDir, 'state', 'sleep-requested.json'))).toBe(false);
+    for (const value of [undefined, 'invalid', iso(1)]) {
+      times.first = value;
+      expect((await read()).decision).toBe('keep-awake');
+    }
+    scheduler.isJobLocal = () => false;
+    expect((await read()).decision).toBe('would-sleep');
   });
 
   it('surfaces the blocking guard reason when a guard holds the agent awake', async () => {

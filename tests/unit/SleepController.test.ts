@@ -108,6 +108,22 @@ describe('evaluateSleep', () => {
 });
 
 describe('SleepController', () => {
+  it('counts quiet time from startup until the first activity', () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const requestSleep = vi.fn();
+      const c = new SleepController({
+        sample: () => input({ now: Date.now(), lastInboundAt: null, lastActivityAt: null }), requestSleep,
+      }, { enabled: true, dryRun: false, thresholds: T });
+      vi.advanceTimersByTime(60_000);
+      expect(c.tick()).toMatchObject({ decision: 'awake', idleForMs: 60_000 });
+      expect(requestSleep).not.toHaveBeenCalled();
+      vi.setSystemTime(NOW + T.deepIdleMs);
+      expect(c.tick().decision).toBe('would-sleep');
+      expect(requestSleep).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('dry-run NEVER calls requestSleep even on would-sleep', () => {
     const requestSleep = vi.fn();
     const c = new SleepController(

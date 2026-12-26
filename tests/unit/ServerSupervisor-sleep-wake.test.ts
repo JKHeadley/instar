@@ -23,6 +23,7 @@ vi.mock('../../src/core/SleepWakeDetector.js', () => ({
   SleepWakeDetector: vi.fn().mockImplementation(() => ({ start: vi.fn(), stop: vi.fn(), on: vi.fn() })),
 }));
 
+import { SleepController, sleepRequestWriter } from '../../src/monitoring/SleepController.js';
 import { ServerSupervisor } from '../../src/lifeline/ServerSupervisor.js';
 
 function tmp(): string {
@@ -49,6 +50,57 @@ describe('ServerSupervisor — agent hard-sleep', () => {
   const flag = (name: string, body: object = {}) =>
     fs.writeFileSync(path.join(stateDir, 'state', name), JSON.stringify(body));
   const exists = (name: string) => fs.existsSync(path.join(stateDir, 'state', name));
+
+  it('wakes once before the scheduled job, even across a supervisor restart', async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+    const wakeAt = Date.now() + 600_000;
+    const wakeLeadMs = 90_000;
+    const spawn = vi.spyOn(sup as any, 'spawnServer').mockReturnValue(true);
+    vi.spyOn(sup as any, 'isServerSessionAlive').mockReturnValue(false);
+    try {
+      new SleepController({
+        sample: () => ({
+          now: Date.now(), lastActivityAt: Date.now() - 1_800_000, lastInboundAt: null,
+          runningSessions: 0, holdsLease: false, leaseActive: false, inflightWork: false, nextScheduledJobAt: wakeAt,
+        }),
+        requestSleep: sleepRequestWriter(stateDir),
+      }, { enabled: true, dryRun: false, thresholds: { wakeLeadMs } }).tick();
+      const read = (name: string) => JSON.parse(fs.readFileSync(path.join(stateDir, 'state', name), 'utf8'));
+      expect(read('sleep-requested.json')).toMatchObject({ wakeAt, wakeLeadMs });
+      (sup as any).checkSleepRequest();
+      expect(read('slept-marker.json')).toMatchObject({ wakeAt, wakeLeadMs });
+      const rebooted = new ServerSupervisor({ projectDir: dir, projectName: 'test-agent', port: 0, stateDir });
+      vi.spyOn(rebooted as any, 'isServerSessionAlive').mockReturnValue(false);
+      const restart = vi.spyOn(rebooted as any, 'spawnServer').mockReturnValue(true);
+      try {
+        await rebooted.start();
+        await vi.advanceTimersByTimeAsync(510_000 - 1);
+        expect(restart).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(restart).toHaveBeenCalledTimes(1);
+        expect(Date.now()).toBe(wakeAt - wakeLeadMs);
+        expect(exists('slept-marker.json')).toBe(false);
+        (rebooted as any).checkWakeRequest();
+        expect(restart).toHaveBeenCalledTimes(1);
+      } finally { (rebooted as any).stopHealthChecks(); }
+      expect(spawn).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('consumes a simultaneous message and timer in a single wake', () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+    try {
+      const spawn = vi.spyOn(sup as any, 'spawnServer').mockReturnValue(true);
+      flag('sleep-requested.json', { wakeAt: Date.now() + 180_000, wakeLeadMs: 120_000 });
+      (sup as any).checkSleepRequest();
+      vi.advanceTimersByTime(60_000);
+      flag('wake-requested.json');
+      (sup as any).checkWakeRequest();
+      (sup as any).checkWakeRequest();
+      expect(exists('wake-requested.json')).toBe(false);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
 
   it('checkSleepRequest stops the server + enters slept + writes the slept-marker', () => {
     flag('sleep-requested.json', { reason: 'deep-idle 30m', expiresAt: new Date(Date.now() + 60_000).toISOString() });

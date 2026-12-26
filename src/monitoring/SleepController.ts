@@ -32,8 +32,32 @@ export interface SleepInput {
   leaseActive: boolean;
   /** Any in-flight forward, recovery, or queued/undelivered message. */
   inflightWork: boolean;
-  /** Next scheduled cron job fire time (epoch ms), or null if none scheduled. */
-  nextScheduledJobAt: number | null;
+  /** Next scheduled cron job fire time (epoch ms), null if none, undefined if unreadable. */
+  nextScheduledJobAt: number | null | undefined;
+}
+
+/** The live cron timers know the next fire even when a job has never run. */
+export function nextLocalJobAt(scheduler?: {
+  getJobs(): readonly { slug: string; enabled: boolean }[];
+  isJobLocal(slug: string): boolean;
+  getNextRunTimes(): Record<string, string | undefined>;
+}): SleepInput['nextScheduledJobAt'] {
+  if (!scheduler) return null;
+  try {
+    const times = scheduler.getNextRunTimes();
+    let earliest: number | null = null;
+    for (const job of scheduler.getJobs()) {
+      if (!job.enabled || !scheduler.isJobLocal(job.slug)) continue;
+      const raw = times[job.slug];
+      if (!raw) return undefined;
+      const time = Date.parse(raw);
+      if (!Number.isFinite(time) || new Date(time).toISOString() !== raw) return undefined;
+      if (earliest === null || time < earliest) earliest = time;
+    }
+    return earliest;
+  } catch {
+    return undefined; // @silent-fallback-ok — an unreadable schedule keeps the server awake.
+  }
 }
 
 export interface SleepThresholds {
@@ -52,6 +76,9 @@ export interface SleepVerdict {
   reason: string;
   /** Idle duration in ms at evaluation time (Infinity if never any signal). */
   idleForMs: number;
+  /** Job fire time and the configured advance notice, both in milliseconds. */
+  wakeAt?: number;
+  wakeLeadMs?: number;
 }
 
 export const DEFAULT_SLEEP_THRESHOLDS: SleepThresholds = {
@@ -77,7 +104,7 @@ export function evaluateSleep(input: SleepInput, t: SleepThresholds): SleepVerdi
 
   // 2. Idle duration = time since the most recent inbound OR activity signal.
   const lastSignal = Math.max(input.lastInboundAt ?? 0, input.lastActivityAt ?? 0);
-  const idleForMs = lastSignal > 0 ? input.now - lastSignal : Number.POSITIVE_INFINITY;
+  const idleForMs = input.lastInboundAt !== null || input.lastActivityAt !== null ? input.now - lastSignal : Number.POSITIVE_INFINITY;
 
   if (idleForMs < t.idleGraceMs) {
     return { decision: 'awake', reason: `recent activity ${secs(idleForMs)} ago`, idleForMs };
@@ -102,6 +129,9 @@ export function evaluateSleep(input: SleepInput, t: SleepThresholds): SleepVerdi
     return { decision: 'keep-awake', reason: 'in-flight work (forward / recovery / queued message)', idleForMs };
   }
   if (input.nextScheduledJobAt !== null) {
+    if (input.nextScheduledJobAt === undefined || !Number.isFinite(input.nextScheduledJobAt)) {
+      return { decision: 'keep-awake', reason: 'next local job time unavailable', idleForMs };
+    }
     const until = input.nextScheduledJobAt - input.now;
     if (until <= t.wakeLeadMs) {
       return { decision: 'keep-awake', reason: `scheduled job fires in ${secs(Math.max(0, until))} (< wakeLead)`, idleForMs };
@@ -111,6 +141,7 @@ export function evaluateSleep(input: SleepInput, t: SleepThresholds): SleepVerdi
   // 4. Deep-idle and every guard clear ⇒ safe to sleep.
   return {
     decision: 'would-sleep',
+    ...(input.nextScheduledJobAt === null ? {} : { wakeAt: input.nextScheduledJobAt, wakeLeadMs: t.wakeLeadMs }),
     reason: `deep-idle ${secs(idleForMs)}; no sessions, no held lease, no in-flight work, no imminent job`,
     idleForMs,
   };
@@ -168,6 +199,8 @@ export function sleepRequestWriter(stateDir: string, ttlMs = 300_000): (verdict:
         JSON.stringify({
           requestedBy: 'SleepController',
           reason: verdict.reason,
+          wakeAt: verdict.wakeAt,
+          wakeLeadMs: verdict.wakeLeadMs,
           requestedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + ttlMs).toISOString(),
         }),
@@ -179,6 +212,7 @@ export function sleepRequestWriter(stateDir: string, ttlMs = 300_000): (verdict:
 }
 
 export interface SleepControllerOptions {
+  startedAt?: number;
   enabled: boolean;
   /** When true (default), evaluate + audit but NEVER write the sleep-request flag. */
   dryRun: boolean;
@@ -198,6 +232,7 @@ export interface SleepControllerDeps {
  * In dry-run it is pure observability — the foundation slice ships this way.
  */
 export class SleepController {
+  private readonly startedAt: number;
   private readonly thresholds: SleepThresholds;
   private lastDecision: SleepDecision | null = null;
   private lastVerdict: SleepVerdict | null = null;
@@ -208,6 +243,7 @@ export class SleepController {
     private readonly deps: SleepControllerDeps,
     private readonly opts: SleepControllerOptions & { tickIntervalMs?: number },
   ) {
+    this.startedAt = opts.startedAt ?? Date.now();
     this.thresholds = mergeDefaults(DEFAULT_SLEEP_THRESHOLDS, (opts.thresholds ?? {}));
   }
 
@@ -228,7 +264,11 @@ export class SleepController {
 
   /** Evaluate once. Returns the verdict (also used by tests + a status route). */
   tick(): SleepVerdict {
-    const verdict = evaluateSleep(this.deps.sample(), this.thresholds);
+    const sample = this.deps.sample();
+    const verdict = evaluateSleep({
+      ...sample,
+      lastActivityAt: sample.lastActivityAt ?? sample.lastInboundAt ?? this.startedAt,
+    }, this.thresholds);
     this.lastVerdict = verdict;
 
     if (verdict.decision !== this.lastDecision) {

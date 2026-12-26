@@ -237,6 +237,18 @@ export interface RegisteredRemediator {
   getCapabilityLeafKey: () => Buffer;
 }
 
+type WakePlan = { wakeAt?: number; wakeLeadMs?: number };
+
+// Older markers and agents without scheduled work have no timer. A broken plan wakes now.
+function wakeDeadline(plan: WakePlan): number {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return 0;
+  const { wakeAt, wakeLeadMs } = plan;
+  if (wakeAt === undefined && wakeLeadMs === undefined) return Infinity;
+  if (typeof wakeAt !== 'number' || !Number.isSafeInteger(wakeAt) ||
+      typeof wakeLeadMs !== 'number' || !Number.isSafeInteger(wakeLeadMs) || wakeLeadMs < 0) return 0;
+  return wakeAt - wakeLeadMs;
+}
+
 export class ServerSupervisor extends EventEmitter {
   private projectDir: string;
   private projectName: string;
@@ -353,6 +365,7 @@ export class ServerSupervisor extends EventEmitter {
   // sleep-request flag only in live mode (enabled + !dryRun). Always-off here until
   // a sleep-request flag is honored, so existing crash-recovery behavior is intact.
   private slept = false;
+  private wakeDue = Infinity;
 
   // Circuit breaker — give up after too many total failures, but retry periodically
   private totalFailures = 0;
@@ -500,6 +513,21 @@ export class ServerSupervisor extends EventEmitter {
     //     session itself: on 2026-10-26 that would have killed the 23-minute local verify
     //     the keep-server restart had just preserved.
     const sessionAlive = this.isServerSessionAlive();
+    // Restore intentional sleep before the missing-server branch can spawn it.
+    if (!this.detached && this.sleptMarkerPresent()) {
+      if (!sessionAlive) {
+        try {
+          this.wakeDue = wakeDeadline(JSON.parse(fs.readFileSync(path.join(this.stateDir!, 'state', 'slept-marker.json'), 'utf8')));
+        } catch {
+          this.wakeDue = 0; // @silent-fallback-ok — do not strand a job behind an unreadable marker.
+        }
+        this.slept = true;
+        this.startHealthChecks();
+        this.checkWakeRequest();
+        return true;
+      }
+      this.wakeFromSleep(); // A live server supersedes the stale marker.
+    }
     const responding = sessionAlive && (await this.verifyServerResponding());
     if (this.detached) { console.log('[Supervisor] detached while start() was probing — not re-arming supervision'); return true; }
     if (sessionAlive && (responding || this.isServerSessionAlive())) {
@@ -550,7 +578,7 @@ export class ServerSupervisor extends EventEmitter {
   /**
    * Operator-explicit wake from agent hard-sleep. Clears the `slept` state + the
    * slept-marker so a manual `/lifeline restart` (or `/restart`) actually brings the
-   * server back up — without this, startHealthChecks() re-reads the marker and the
+   * server back up — without this, start() re-reads the marker and the
    * supervisor immediately re-enters `slept`, leaving an un-monitored server and no
    * in-band recovery. Distinct from a fleet-watchdog auto-bounce (which intentionally
    * stays asleep via the boot-marker); this is reached only from an explicit command.
@@ -1538,14 +1566,6 @@ export class ServerSupervisor extends EventEmitter {
   private startHealthChecks(): void {
     if (this.healthCheckInterval) return;
 
-    // Agent hard-sleep: if a slept-marker survived from before this supervisor boot,
-    // the server was intentionally asleep — stay asleep (the health loop will only
-    // watch for a wake-request) rather than respawning it as if it had crashed.
-    if (this.sleptMarkerPresent()) {
-      this.slept = true;
-      console.log('[Supervisor] Booted with a slept-marker present — staying asleep until a wake-request');
-    }
-
     // Start SleepWakeDetector to catch short sleeps (10-30s) that the gap-based
     // detection below misses (its 2-minute threshold is too high for brief suspends).
     // On wake, reset failure counters so stale pre-sleep failures don't cascade.
@@ -1879,17 +1899,18 @@ export class ServerSupervisor extends EventEmitter {
     const flagPath = path.join(this.stateDir, 'state', 'sleep-requested.json');
     try {
       if (!fs.existsSync(flagPath)) return;
-      let data: { requestedBy?: string; reason?: string; expiresAt?: string } = {};
-      try { data = JSON.parse(fs.readFileSync(flagPath, 'utf-8')); } catch { /* tolerate */ }
-      // Consume the flag BEFORE acting so a malformed/processed request can't loop.
+      const data: WakePlan & { reason?: string; expiresAt?: string } = JSON.parse(fs.readFileSync(flagPath, 'utf-8'));
+      // Consume the flag before acting so a processed request cannot loop.
       try { SafeFsExecutor.safeUnlinkSync(flagPath, { operation: 'src/lifeline/ServerSupervisor.ts:checkSleepRequest' }); } catch { /* ignore */ }
-      if (data.expiresAt && new Date(data.expiresAt).getTime() < Date.now()) {
-        console.log('[Supervisor] Expired sleep request — ignoring');
+      const due = wakeDeadline(data);
+      if (due <= Date.now() || (data.expiresAt !== undefined && !(Date.parse(data.expiresAt) > Date.now()))) {
+        console.log('[Supervisor] Sleep request expired or wake already due — ignoring');
         return;
       }
       console.log(`[Supervisor] Sleep requested (${data.reason ?? 'deep-idle'}) — stopping server to save resources`);
       // Record the intentional sleep BEFORE stopping, so a reboot/watchdog sees it.
-      this.writeSleptMarker(data.reason ?? 'deep-idle');
+      this.writeSleptMarker(data.reason ?? 'deep-idle', data);
+      this.wakeDue = due;
       this.slept = true;
       this.isRunning = false;
       // Stop the server tmux session WITHOUT respawning (the wake path respawns).
@@ -1909,8 +1930,11 @@ export class ServerSupervisor extends EventEmitter {
     if (!this.stateDir || !this.slept) return;
     const flagPath = path.join(this.stateDir, 'state', 'wake-requested.json');
     try {
-      if (!fs.existsSync(flagPath)) return;
-      try { SafeFsExecutor.safeUnlinkSync(flagPath, { operation: 'src/lifeline/ServerSupervisor.ts:checkWakeRequest' }); } catch { /* ignore */ }
+      const requested = fs.existsSync(flagPath);
+      if (!requested && Date.now() < this.wakeDue) return;
+      if (requested) {
+        try { SafeFsExecutor.safeUnlinkSync(flagPath, { operation: 'src/lifeline/ServerSupervisor.ts:checkWakeRequest' }); } catch { /* ignore */ }
+      }
       console.log('[Supervisor] Wake requested — respawning server');
       this.clearSleptMarker();
       this.slept = false;
@@ -1926,13 +1950,10 @@ export class ServerSupervisor extends EventEmitter {
     }
   }
 
-  private writeSleptMarker(reason: string): void {
-    if (!this.stateDir) return;
-    try {
-      const dir = path.join(this.stateDir, 'state');
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'slept-marker.json'), JSON.stringify({ sleptAt: new Date().toISOString(), reason }));
-    } catch { /* @silent-fallback-ok — marker is best-effort observability */ }
+  private writeSleptMarker(reason: string, { wakeAt, wakeLeadMs }: WakePlan): void {
+    const dir = path.join(this.stateDir!, 'state');
+    // Let the caller abandon sleep if the supervisor cannot persist the wake plan.
+    fs.writeFileSync(path.join(dir, 'slept-marker.json'), JSON.stringify({ sleptAt: new Date().toISOString(), reason, wakeAt, wakeLeadMs }));
   }
 
   private clearSleptMarker(): void {
