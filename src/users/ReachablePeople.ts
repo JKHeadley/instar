@@ -9,6 +9,7 @@
  * State: `state/reachable-people.json` (atomic write). Machine-local operational state: each
  * machine sees only the inbound it served, and `GET /team/people?scope=pool` is the whole view.
  */
+import { backupHold, type BackupHold } from '../core/earlierBackup.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { deriveRole } from '../permissions/SlackPrincipalResolver.js';
@@ -222,8 +223,9 @@ export class ReachablePeople {
   }
 
   /** What this machine has raised, so a lease move does not reopen an item another machine raised. */
-  hold(): { lastRaisedCount: number; askedBothYou: boolean } {
-    return { lastRaisedCount: this.state.lastRaisedCount, askedBothYou: this.state.askedBothYou };
+  hold(): { lastRaisedCount: number; askedBothYou: boolean; earlierBackup?: BackupHold } {
+    const earlierBackup = backupHold(this.deps.stateDir);
+    return { lastRaisedCount: this.state.lastRaisedCount, askedBothYou: this.state.askedBothYou, ...(earlierBackup ? { earlierBackup } : {}) };
   }
 
   /** Take on a peer's hold, keeping the higher. */

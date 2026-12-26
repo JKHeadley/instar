@@ -303,6 +303,8 @@ import { createConversationSearchRouter, isMeaningSearchEnabled, type Conversati
 import { createWorkDiscoveryRouter } from './workDiscoveryRoutes.js';
 import { ChiefOfStaffPrSearch } from '../core/ChiefOfStaffPrSearch.js';
 import { resolveGitHubToken } from '../core/githubRuntime.js';
+import { EarlierBackupCheck } from '../core/earlierBackup.js';
+import { repoVisibility } from '../recommended/githubBackup.js';
 import { conversationIndexSources } from './conversationMeaningSearch.js';
 import { ConversationEmbeddingFeeder, ConversationEmbeddingIndex, type Embedder } from '../memory/ConversationEmbeddingIndex.js';
 import { telegramRowId } from '../core/ConversationReadMarkers.js';
@@ -898,18 +900,30 @@ export class AgentServer {
   private startReachNotices(options: { config: InstarConfig; reachablePeople?: import('../users/ReachablePeople.js').ReachablePeople; coordinator?: MultiMachineCoordinator; resolvePeerUrls?: () => Array<{ machineId: string; url: string; kind: import('./peerUrlGuard.js').PeerEndpointKind }>; meshSelfId?: string | null }): void {
     const people = options.reachablePeople;
     if (!people) return;
+    const earlierBackup = new EarlierBackupCheck({
+      stateDir: options.config.stateDir,
+      branch: (options.config as { git?: { branch?: string } }).git?.branch,
+      visibility: (repo) => repoVisibility(repo),
+      raise: (n) => this.raiseReachNotice(n),
+    });
     let last = 0;
     const pass = (): void => {
       const now = Date.now();
       if (now - last < 60_000) return;
       last = now;
-      void import('./teamPeople.js').then(({ runReachNotices }) => runReachNotices({
-        people, selfMachineId: options.meshSelfId ?? options.coordinator?.identity?.machineId ?? null,
-        authToken: () => options.config.authToken, peers: () => options.resolvePeerUrls?.() ?? [],
-        peerUrlAllowlist: () => (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
-        holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
-        raise: (n) => this.raiseReachNotice(n),
-      }));
+      void import('./teamPeople.js').then(async ({ runReachNotices, peerHolds }) => {
+        let holds: Array<Record<string, unknown>> | undefined;
+        const deps = {
+          people, selfMachineId: options.meshSelfId ?? options.coordinator?.identity?.machineId ?? null,
+          authToken: () => options.config.authToken, peers: () => options.resolvePeerUrls?.() ?? [],
+          peerUrlAllowlist: () => (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
+          holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
+          raise: (n: { conditionKey: string; title: string; text: string }) => this.raiseReachNotice(n),
+          onHolds: (h: Array<Record<string, unknown>>) => { holds = h; },
+        };
+        await runReachNotices(deps);
+        await earlierBackup.pass(deps.holdsLease, async () => holds ?? peerHolds(deps));
+      });
     };
     people.onNewSender = pass;
     const boot = setTimeout(timedTick('AgentServer:reachNoticePass(first)', pass), 3 * 60_000); boot.unref();
@@ -917,20 +931,23 @@ export class AgentServer {
   }
 
   /** With Telegram, an attention item keyed by condition; without, the local list and a push. */
-  private async raiseReachNotice(n: { conditionKey: string; title: string; text: string }): Promise<boolean> {
+  private async raiseReachNotice(n: { conditionKey: string; title: string; text: string; once?: boolean; urgent?: boolean }): Promise<boolean> {
     const id = `agent:${n.conditionKey}`;
+    const priority = n.urgent ? 'URGENT' : 'NORMAL';
+    // Told once for good: an item that is there was stored before its mark was. It is not raised again, only its post is made sure of.
+    const there = n.once === true && (this.telegramAdapter ? this.telegramAdapter.getAttentionItem(id) : this.localAttention?.get(id)) !== undefined;
     if (!this.telegramAdapter) {
-      const stored = this.localAttention?.raise({ id, title: n.title, summary: n.text, description: n.text, priority: 'NORMAL', category: 'privacy', source: 'agent', sourceContext: 'team-people' }) ?? false;
+      const stored = there || (this.localAttention?.raise({ id, title: n.title, summary: n.text, description: n.text, priority, category: 'privacy', source: 'agent', sourceContext: 'team-people' }) ?? false);
       if (stored) {
         try {
-          this.mobilePairing?.push?.onHubPost({ kind: 'item', itemId: id, dedupeKey: `local-attention:${id}:${Date.now()}`, priority: 'NORMAL' });
+          this.mobilePairing?.push?.onHubPost({ kind: 'item', itemId: id, dedupeKey: `local-attention:${id}${n.once ? '' : `:${Date.now()}`}`, priority });
         } catch { /* @silent-fallback-ok — the item is stored; the push is best-effort and reports its own degradation */ }
       }
       return stored;
     }
     try {
-      await this.telegramAdapter.createAttentionItem({ id, conditionKey: n.conditionKey, title: n.title, summary: n.text, description: n.text, priority: 'NORMAL', category: 'privacy', sourceContext: 'team-people' });
-      return true;
+      if (!there) await this.telegramAdapter.createAttentionItem({ id, conditionKey: n.conditionKey, title: n.title, summary: n.text, description: n.text, priority, category: 'privacy', sourceContext: 'team-people', ...(n.once ? { needsUser: true } : {}) });
+      return n.once !== true || await this.telegramAdapter.ensureAttentionPosted(id);
     } catch (err) {
       console.warn(`[team-people] notice not raised, the next pass retries: ${err instanceof Error ? err.message : String(err)}`);
       return false;

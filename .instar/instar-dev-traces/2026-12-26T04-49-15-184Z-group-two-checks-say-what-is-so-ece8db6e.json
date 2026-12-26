@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-two-checks-say-what-is-so",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:49:15.184Z",
+  "artifactPath": "upgrades/side-effects/group-two-checks-say-what-is-so.md",
+  "artifactSha256": "d56fd6b81d1d6cb5239bba5a399ae5a6de5eb5e0cff5618d7a30b47147bffe5b",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/GitStateManager.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/earlierBackup.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/recommended/githubBackup.ts",
+    "src/server/AgentServer.ts",
+    "src/server/teamPeople.ts",
+    "src/testing/selfActionRegistry.ts",
+    "src/users/ReachablePeople.ts",
+    "tests/unit/earlier-backup-notice.test.ts",
+    "tests/unit/state-integrity-skill.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/two-checks-say-what-is-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-checks-say-what-is-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "37ef2b9caf10c704578eb8608f86c14f98d6fd8281de8749494290751c7b58a4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:49:15.850Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new timer: the look runs in the existing hourly pass and a finished look is not made again."
+  }
+}

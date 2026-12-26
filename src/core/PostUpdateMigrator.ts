@@ -187,7 +187,7 @@ import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findR
 import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
 import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
-import { telegramIntegrityCheck, JOB_TOPIC_CHECK } from '../commands/init.js';
+import { telegramIntegrityCheck, JOB_TOPIC_CHECK, STATE_FILE_CHECK, STATE_ISSUE_ACTION } from '../commands/init.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
 import { getDefaultJobs, OLD_TEMPLATES_DRIFT_COMMAND, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
@@ -7888,16 +7888,31 @@ curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID"
 
 Check if the telegram field shows connected. If config says telegram but health says disconnected, report the discrepancy.`;
         if (port && section === stock) next = next.replace(section, () => telegramIntegrityCheck(Number(port)));
+        // Match the two stock instructions independently of the installed Telegram checks.
+        const oldSize = `### 3. State File Bloat
+
+Check sizes of all state files. Any file over 1MB is a bloat signal. Common culprits:
+- \\\`degradation-events.json\\\` growing unbounded
+- Activity logs accumulating
+
+Report bloated files and prune where safe.`;
+        const oldAction = '- Fix what you can automatically (delete orphaned active-job.json, prune bloated files)';
+        const updateSize = text.includes('\n' + oldSize + '\n\n### 4.') && text.includes('\n' + oldAction + '\n');
+        if (updateSize) next = next.replace(oldSize, STATE_FILE_CHECK).replace(oldAction, STATE_ISSUE_ACTION);
+        const stamp = text.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
         if (root === '.instar') {
           oldHash = skillBodyHash(text) ?? '';
-        } else if (oldHash && newHash && text.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1] === oldHash) {
+        } else if (oldHash && newHash && stamp === oldHash) {
           // Keep edits outside the check protected by the current canonical stamp.
           next = next.replace(SKILL_STAMP_LINE_RE, SKILL_STAMP_KEY + ': ' + newHash);
+        } else if (updateSize && stamp && skillBodyHash(next) === oldHash) {
+          // The canonical copy already advanced on a previous, interrupted pass.
+          next = next.replace(SKILL_STAMP_LINE_RE, SKILL_STAMP_KEY + ': ' + oldHash);
         }
         if (next === text) continue;
         fs.writeFileSync(file, next);
         if (root === '.instar') newHash = skillBodyHash(next) ?? '';
-        result.upgraded.push(relative + ' (check the local Telegram channel)');
+        result.upgraded.push(relative + (updateSize ? ' (report unbounded state growth)' : ' (check the local Telegram channel)'));
       } catch (err) {
         result.errors.push(relative + ' Telegram check migration: ' + String(err));
       }

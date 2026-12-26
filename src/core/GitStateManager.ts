@@ -109,6 +109,10 @@ const DEFAULT_CONFIG: GitStateConfig = {
   commitDebounceSeconds: 60,
 };
 
+/** The same files as Git patterns, to ask a history for them. */
+export const LOCAL_ONLY_HISTORY = ['log', '--full-history', '-m', '--format=', '--name-only', '--no-renames', '-z'];
+export const LOCAL_ONLY_PATTERNS = ['config.json*', 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE];
+
 function localOnly(namesNul: string): string[] {
   return [...new Set(namesNul.split('\0'))].filter(name => LOCAL_ONLY_PATHS.some(prefix => name.startsWith(prefix)));
 }
@@ -187,7 +191,7 @@ export class GitStateManager {
    * deleted one. Changes nothing; throws with the reason.
    */
   checkOutgoingHistory(ref: string): void {
-    const past = localOnly(this.git('log', ref, '--full-history', '-m', '--format=', '--name-only', '--no-renames', '-z', '--', 'config.json*', 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE));
+    const past = localOnly(this.git(...LOCAL_ONLY_HISTORY, ref, '--', ...LOCAL_ONLY_PATTERNS));
     if (past.length) {
       throw new Error(`Nothing was sent: the history of this copy holds ${named(past)}, which must stay on this machine. The copy was not changed.`);
     }

@@ -991,6 +991,16 @@ export class TelegramAdapter implements MessagingAdapter {
     if (this.pendingHubReposts.has(id)) return;
     this.pendingHubReposts.add(id); this.savePendingHubReposts();
   }
+  /** Whether the hub took this item's post, or it waits in the re-post queue or the quiet list. One whose post was missed is posted again. */
+  async ensureAttentionPosted(id: string): Promise<boolean> {
+    const item = this.getAttentionItem(id);
+    if (!item) return false;
+    this.loadPendingHubReposts();
+    const taken = (): boolean => !isOpenAttentionStatus(item.status) || item.hubHeld === true || this.attentionItemToTopic.has(id)
+      || this.attentionHubLastPost.has(id) || this.pendingHubReposts.has(id);
+    if (!taken()) await this.routeToAttentionHub(item);
+    return taken();
+  }
   deletePendingHubRepost(id: string): void {
     this.loadPendingHubReposts();
     this.hubRepostAttempts.delete(id);
