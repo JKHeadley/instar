@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-no-sleep-over-open-runs-and-promises",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:36:50.219Z",
+  "artifactPath": "upgrades/side-effects/group-no-sleep-over-open-runs-and-promises.md",
+  "artifactSha256": "ac80e4d87d473520128258b571d37fb6877ff9e142d0ae75d2675da4a55c028b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/PromiseBeacon.ts",
+    "src/monitoring/SleepController.ts",
+    "tests/e2e/check-in-reminder-tick-exactly-once.test.ts",
+    "tests/integration/sleep-controller-routes.test.ts",
+    "tests/unit/PromiseBeacon.test.ts",
+    "tests/unit/SleepController.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three source files, no new part, setting, route or stored value. Sleeping is off by default; the restart repair uses the ordinary limit and the ordinary quiet-hours check.",
+  "eli16Path": "upgrades/side-effects/no-sleep-over-open-runs-and-promises.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-sleep-over-open-runs-and-promises.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c6c678365c06dc0a0e9d57738c0a695e8df7293dc91da8196dc5df42adb0909d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:36:50.754Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

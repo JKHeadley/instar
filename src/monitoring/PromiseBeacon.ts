@@ -556,13 +556,17 @@ function capOutput(raw: string, maxBytes = 4096, maxLines = 200): string {
 
 // ─── Main class ─────────────────────────────────────────────────────────────
 
+type BeaconTimer = { timer: ReturnType<typeof setTimeout>; at: number; holdAwake?: boolean };
+
 export class PromiseBeacon extends EventEmitter {
   private config: PromiseBeaconConfig;
   private started = false;
   private stateDir: string;
-  private timers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+  // A timer leaves its map before the asynchronous send or retry finishes.
+  private inFlightTimers = 0;
+  private timers: Map<string, BeaconTimer> = new Map();
   /** One delayed aggregate flush per topic; commitment timers remain independent. */
-  private aggregateTimers: Map<number, ReturnType<typeof setTimeout>> = new Map();
+  private aggregateTimers: Map<number, BeaconTimer> = new Map();
   /** Serializes enqueue + flush so an in-flight send cannot clear a newer item. */
   private aggregateOps: Map<number, Promise<void>> = new Map();
   /** C1+C2 §4.4 — the periodic external-block staleness governor sweep timer. */
@@ -639,7 +643,8 @@ export class PromiseBeacon extends EventEmitter {
     // Re-arm any existing beacon-enabled pending commitments.
     const active = this.config.commitmentTracker
       .getActive()
-      .filter(c => c.beaconEnabled && c.status === 'pending' && !c.beaconSuppressed);
+      .filter(c => c.beaconEnabled && c.status === 'pending'
+        && (!c.beaconSuppressed || c.beaconSuppressionReason === 'quiet-hours'));
 
     // Boot-cap enforcement (spec Round 3 #2).
     // If the count of beacon-enabled pending commitments exceeds the cap,
@@ -667,7 +672,18 @@ export class PromiseBeacon extends EventEmitter {
       this.emit('boot-cap.exceeded', { cap: this.maxActiveBeacons, suppressed: overflow.map(c => c.id) });
     }
     for (const c of keep) {
-      this.schedule(c);
+      if (!c.beaconSuppressed) {
+        this.schedule(c);
+        continue;
+      }
+      // A restart lost the quiet-hours retry. fire() checks the current quiet window again.
+      this.inFlightTimers++;
+      this.config.commitmentTracker
+        .mutate(c.id, prev => prev.beaconSuppressionReason === 'quiet-hours'
+          ? { ...prev, beaconSuppressed: false, beaconSuppressionReason: undefined } : prev)
+        .then(updated => { if (updated.beaconEnabled) this.schedule(updated); })
+        .catch(err => console.warn(`[PromiseBeacon] quiet-hours recovery failed for ${c.id}:`, (err as Error).message))
+        .finally(() => { this.inFlightTimers--; });
     }
     // A close-out / escalation can be queued after its commitment becomes
     // terminal or paused, so aggregate recovery cannot rely on active rows.
@@ -724,9 +740,9 @@ export class PromiseBeacon extends EventEmitter {
   stop(): void {
     if (!this.started) return;
     this.started = false;
-    for (const t of this.timers.values()) clearTimeout(t);
+    for (const t of this.timers.values()) clearTimeout(t.timer);
     this.timers.clear();
-    for (const t of this.aggregateTimers.values()) clearTimeout(t);
+    for (const t of this.aggregateTimers.values()) clearTimeout(t.timer);
     this.aggregateTimers.clear();
     if (this.externalBlockSweepTimer) {
       clearInterval(this.externalBlockSweepTimer);
@@ -735,11 +751,26 @@ export class PromiseBeacon extends EventEmitter {
     console.log('[PromiseBeacon] Stopped');
   }
 
+  /** The next armed heartbeat, retry or grouped send. Cancelling a timer removes its date too. */
+  nextFireAt(): number | null {
+    if (this.inFlightTimers > 0) return this.now();
+    if (!this.started) return null;
+    let first: number | null = null;
+    for (const timers of [this.timers, this.aggregateTimers]) {
+      for (const { at, holdAwake } of timers.values()) {
+        // A restart loses both the daily spend counter and the retry that clears this hold.
+        if (holdAwake) return this.now();
+        if (first === null || at < first) first = at;
+      }
+    }
+    return first;
+  }
+
   /** Public for tests + delivery race: cancel the timer for one commitment. */
   stopFor(id: string): void {
     const t = this.timers.get(id);
     if (t) {
-      clearTimeout(t);
+      clearTimeout(t.timer);
       this.timers.delete(id);
     }
   }
@@ -764,19 +795,21 @@ export class PromiseBeacon extends EventEmitter {
     }
     const last = hot.lastHeartbeatAt ? new Date(hot.lastHeartbeatAt).getTime() : new Date(c.createdAt).getTime();
     const dueAt = last + cadence;
-    const delay = Math.max(minDelayMs, dueAt - this.now());
+    const now = this.now();
+    const delay = Math.max(minDelayMs, dueAt - now);
 
     const existing = this.timers.get(c.id);
-    if (existing) clearTimeout(existing);
+    if (existing) clearTimeout(existing.timer);
 
     const timer = setTimeout(() => {
       this.timers.delete(c.id);
+      this.inFlightTimers++;
       this.fire(c.id).catch(err => {
         console.error(`[PromiseBeacon] fire() error for ${c.id}:`, (err as Error).message);
-      });
+      }).finally(() => { this.inFlightTimers--; });
     }, delay);
     timer.unref?.();
-    this.timers.set(c.id, timer);
+    this.timers.set(c.id, { timer, at: now + delay });
   }
 
   /** Fire one heartbeat. Public for testing. */
@@ -1230,14 +1263,15 @@ export class PromiseBeacon extends EventEmitter {
     const reArmDelay = reason === 'quiet-hours' ? 10 * 60_000 : 60 * 60_000;
     const timer = setTimeout(() => {
       this.timers.delete(c.id);
+      this.inFlightTimers++;
       // Clear suppression flag on re-evaluation attempt.
       this.config.commitmentTracker
         .mutate(c.id, prev => ({ ...prev, beaconSuppressed: false, beaconSuppressionReason: undefined }))
         .then(updated => this.schedule(updated))
-        .catch(() => { /* ok — commitment may be terminal */ });
+        .catch(() => { /* ok — commitment may be terminal */ }).finally(() => { this.inFlightTimers--; });
     }, reArmDelay * this.timerMult);
     timer.unref?.();
-    this.timers.set(c.id, timer);
+    this.timers.set(c.id, { timer, at: this.now() + reArmDelay * this.timerMult, holdAwake: reason === 'daily-spend-cap' });
   }
 
   // ─── Escalation ladder (PROMISE-BEACON-ESCALATION-SPEC §3) ──────────────────
@@ -1894,21 +1928,22 @@ export class PromiseBeacon extends EventEmitter {
     const delay = Math.max(1, this.aggregateDueAt(state) - this.now());
     const timer = setTimeout(() => {
       this.aggregateTimers.delete(topicId);
+      this.inFlightTimers++;
       this.flushTopicAggregate(topicId).catch(err => {
         this.reportAggregateDegradation(
           'scheduled aggregate flush',
           'retain the durable batch and retry on its bounded cadence',
           (err as Error).message,
         );
-      });
+      }).finally(() => { this.inFlightTimers--; });
     }, delay);
     timer.unref?.();
-    this.aggregateTimers.set(topicId, timer);
+    this.aggregateTimers.set(topicId, { timer, at: this.now() + delay });
   }
 
   private clearAggregateTimer(topicId: number): void {
     const timer = this.aggregateTimers.get(topicId);
-    if (timer) clearTimeout(timer);
+    if (timer) clearTimeout(timer.timer);
     this.aggregateTimers.delete(topicId);
   }
 

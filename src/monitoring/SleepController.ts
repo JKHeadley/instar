@@ -13,6 +13,8 @@
  * `SleepController` class ticks it on a cadence and, in dry-run (the default),
  * only records what it WOULD do to an audit sink — it never stops anything.
  */
+import type { AutonomousJobSummary } from '../core/AutonomousSessions.js';
+import { isCheckInReminderDue, type DuePredicateInput } from './checkInReminderCore.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mergeDefaults } from '../core/mergeDefaults.js';
@@ -32,7 +34,9 @@ export interface SleepInput {
   leaseActive: boolean;
   /** Any in-flight forward, recovery, or queued/undelivered message. */
   inflightWork: boolean;
-  /** Next scheduled cron job fire time (epoch ms), null if none, undefined if unreadable. */
+  /** Active autonomous runs that are still within their window or have no duration. */
+  activeAutonomousRuns?: number;
+  /** Earliest local job, heartbeat or reminder time (epoch ms), null if none, undefined if unreadable. */
   nextScheduledJobAt: number | null | undefined;
 }
 
@@ -58,6 +62,30 @@ export function nextLocalJobAt(scheduler?: {
   } catch {
     return undefined; // @silent-fallback-ok — an unreadable schedule keeps the server awake.
   }
+}
+
+/** Only a known end time proves that an active run has finished, including legacy runs without a topic. */
+export function sleepWork(input: {
+  now: number;
+  runs: readonly Pick<AutonomousJobSummary, 'topic' | 'startedAt' | 'durationSeconds'>[];
+  commitments: readonly DuePredicateInput['commitment'][] | undefined;
+  selfMachineId?: string | null;
+  jobAt: SleepInput['nextScheduledJobAt'];
+  beaconAt: number | null;
+}) {
+  const { now, runs, commitments, selfMachineId, jobAt, beaconAt } = input;
+  const activeAutonomousRuns = runs.filter(({ startedAt, durationSeconds }) => {
+    const start = Date.parse(startedAt ?? '');
+    return !(durationSeconds != null && start + durationSeconds * 1000 <= now);
+  }).length;
+  if (!commitments || jobAt === undefined) return { activeAutonomousRuns, nextScheduledJobAt: undefined };
+  let next = Math.min(jobAt ?? Infinity, beaconAt ?? Infinity);
+  for (const commitment of commitments) {
+    if (!commitment.checkInAt) continue;
+    const at = Date.parse(commitment.checkInAt);
+    if (at < next && isCheckInReminderDue({ commitment, nowMs: at, selfMachineId }).due) next = at;
+  }
+  return { activeAutonomousRuns, nextScheduledJobAt: next === Infinity ? null : next };
 }
 
 export interface SleepThresholds {
@@ -100,6 +128,9 @@ export function evaluateSleep(input: SleepInput, t: SleepThresholds): SleepVerdi
       reason: `${input.runningSessions} running session(s)`,
       idleForMs: 0,
     };
+  }
+  if ((input.activeAutonomousRuns ?? 0) > 0) {
+    return { decision: 'awake', reason: `${input.activeAutonomousRuns} active autonomous run(s)`, idleForMs: 0 };
   }
 
   // 2. Idle duration = time since the most recent inbound OR activity signal.

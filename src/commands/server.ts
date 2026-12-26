@@ -18503,6 +18503,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // by PromiseBeacon to detect a restarted/replaced session and confirm a revive.
     const sessionEpochForName = (sessionName: string): string | null =>
       sessionManager.listRunningSessions().find(s => s.tmuxSession === sessionName)?.claudeSessionId ?? null;
+    let sleepBeacon: { nextFireAt(): number | null } | undefined;
     const commitmentTracker = new CommitmentTracker({
       stateDir: config.stateDir,
       liveConfig,
@@ -21684,6 +21685,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             });
           }
           promiseBeacon.start();
+          sleepBeacon = promiseBeacon;
           (globalThis as Record<string, unknown>).__instarPromiseBeacon = promiseBeacon;
         } catch (err) {
           console.warn('[PromiseBeacon] init failed:', (err as Error).message);
@@ -28637,14 +28639,21 @@ export async function startServer(options: StartOptions): Promise<void> {
     // inbound-message chokepoint (/internal/telegram-forward).
     const { AgentActivityState } = await import('../monitoring/AgentActivityState.js');
     const agentActivityState = new AgentActivityState();
-    const { SleepController, nextLocalJobAt, sleepAuditSink, sleepRequestWriter } = await import('../monitoring/SleepController.js');
+    const { SleepController, nextLocalJobAt, sleepWork, sleepAuditSink, sleepRequestWriter } = await import('../monitoring/SleepController.js');
     const _sleepCfg = config.monitoring?.agentSleep;
     const sleepController = new SleepController(
       {
         sample: () => {
           const act = agentActivityState.snapshot();
+          const now = Date.now();
+          const reminders = liveConfig.get<{ enabled?: boolean; tickEnabled?: boolean; dryRun?: boolean }>('commitments.checkInReminder', {}) ?? {};
+          let commitments: ReturnType<typeof commitmentTracker.getAll> | undefined;
+          try {
+            commitments = telegram && resolveDevAgentGate(reminders.enabled, config)
+              && reminders.tickEnabled !== false && reminders.dryRun === false ? commitmentTracker.getAll() : [];
+          } catch { /* @silent-fallback-ok — an unreadable reminder list keeps the server awake */ }
           return {
-            now: Date.now(),
+            now,
             runningSessions: sessionManager.listRunningSessions().length,
             lastInboundAt: act.lastInboundAt,
             lastActivityAt: act.lastActivityAt,
@@ -28652,7 +28661,10 @@ export async function startServer(options: StartOptions): Promise<void> {
             leaseActive: coordinator.enabled,
             holdsLease: coordinator.enabled ? coordinator.holdsLease() : false,
             inflightWork: (currentInboundByTopic?.size ?? 0) > 0,
-            nextScheduledJobAt: nextLocalJobAt(scheduler),
+            ...sleepWork({
+              now, runs: activeAutonomousJobs(config.stateDir), commitments, selfMachineId: _meshSelfId,
+              jobAt: nextLocalJobAt(scheduler), beaconAt: sleepBeacon?.nextFireAt() ?? null,
+            }),
           };
         },
         audit: sleepAuditSink(config.stateDir),
