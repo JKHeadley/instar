@@ -127,7 +127,22 @@ describe('PreferencesManager', () => {
   });
 
   describe('formatPreferencesForSessionStart — bounded bytes + priority order', () => {
-    it('orders by recency × confidence × dedupeCount (highest first)', () => {
+    it('a new preference stands before an older one that is surer and seen more often, also when the space is short', () => {
+      const entry = (learning: string, day: string, confidence: number, dedupeCount: number) =>
+        ({ learning, provenance: 'correction-loop' as const, dedupeKey: `k:${learning}`, recordedAt: `2026-05-${day}T00:00:00.000Z`, confidence, dedupeCount });
+      const store: PreferencesStore = { schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: [
+        ...Array.from({ length: 12 }, (_, i) => entry(`Old wish ${i} ${'x'.repeat(60)}`, '01', 0.99, 3)),
+        entry('Write recipes in grams.', '02', 0.9, 1),
+        entry('Same day, less sure.', '01', 0.5, 9),
+      ] };
+      const block = formatPreferencesForSessionStart(store, 1200);
+      expect(block.split('\n').find((line) => line.startsWith('  - '))).toContain('Write recipes in grams.');
+      expect(block).toContain('Where two disagree, the newer one holds');
+      const all = formatPreferencesForSessionStart(store, 4000);
+      expect(all.indexOf('Old wish 0')).toBeLessThan(all.indexOf('Same day, less sure.'));
+    });
+
+    it('orders newest first', () => {
       const store: PreferencesStore = {
         schemaVersion: PREFERENCES_SCHEMA_VERSION,
         preferences: [

@@ -182,8 +182,10 @@ export class CorrectionLoopDriver {
    *    `feedbackPostDelayMs` between them (the route's feedbackLimiter is 10/min/IP);
    *    on the FIRST 429 the batch stops — remaining infra-gap records stay `open`
    *    and are carried to the next run (no silent drop).
+   *
+   * `firstMentionOnly` routes nothing but groups that cross by their first mention, right after one was recorded.
    */
-  async route(): Promise<RouteResult> {
+  async route(options: { firstMentionOnly?: boolean } = {}): Promise<RouteResult> {
     const result: RouteResult = { routed: [], toFeedback: 0, toPreferences: 0, toAttention: 0, overflow: 0, rateLimited: false };
     const { crossed } = this.analyzer.analyze();
     const maxRoutesPerTick = this.deps.maxRoutesPerTick && this.deps.maxRoutesPerTick > 0
@@ -193,12 +195,13 @@ export class CorrectionLoopDriver {
     let routedThisTick = 0;
     let feedbackPostsThisTick = 0;
     for (const verdict of crossed) {
+      if (options.firstMentionOnly && !verdict.judged) continue;
       const rec = verdict.record;
       const newestRecord = verdict.clusterRecords[verdict.clusterRecords.length - 1] ?? rec;
       const policyRecord = rec.kind === 'user-preference'
         ? verdict.clusterRecords.find((member) => matchesPolicyRelaxation(member.learning))
         : undefined;
-      const preferenceRecord = rec.kind === 'user-preference' ? newestRecord : rec;
+      const preferenceRecord = verdict.judged ?? (rec.kind === 'user-preference' ? newestRecord : rec);
 
       // PER-TICK CEILING: stop routing once the ceiling is hit; the rest stay
       // `open` and re-route next run.

@@ -20,6 +20,7 @@ single-run-completable: true
 frontloaded-decisions: 11
 cheap-to-change-tags: 1
 contested-then-cleared: 5
+related-work-review-sha256: 5dd32f686bec424cfa8d0023a24440c6e10c8722dd2c3e4dda72dc671f006379
 ---
 
 # Project Momentum, step 1: priority register, milestone tree and wait records
@@ -233,7 +234,7 @@ There is no shadow period on Echo, per the owner's comment (owner:7899854f, §9)
   The replay tests all three refusals. The judge writes the wake brief. Waking is the default. The judge may decline a wake only with a recorded reason, such as a background run the session started itself. For an S10 binding, the trigger is the turn end itself: every turn end that leaves a runnable uncovered node opens an episode and runs the wake pass at once, whether or not the turn made progress (docs/specs/project-momentum-s10-continuation.md §5).
 - **A wake is checked back on.** Every wake writes a durable check-back assessment one wait-check interval later. If no turn has started by then, the check-back asks the owning machine's `settle()` to mark the attempt lost (only `settle()` writes `lost`), and the project is woken again within the brakes. For a Codex session, the check-back also confirms the brief was submitted from the composer. For an S10 binding, the check-back reads a receipt from the session's own turn record and the owning machine's reservation instead of comparing turn-end times, and a backed receipt settles the wake at once (docs/specs/project-momentum-s10-continuation.md §4.1).
 - **A node judged done is marked done.**
-- **Wake authority switches once per project, at once.** When a project is enrolled, the stopgap stops waking it and only observes it. The stopgap reads the enrolled list from `GET /work/projects/momentum/enrolled`, a bearer-readable route registered before the `:key` routes, as is `/work/projects/momentum/coverage`. If the stopgap can't read that list, it keeps using its last-known list. It goes back to waking enrolled projects whenever the Momentum lease heartbeat has been missing for 30 minutes, whatever the enrolled list says. That covers a lease holder that is on an older version or has the flag off. Whenever the server is reachable, a stopgap wake is sent through the same `wake-intent` route as Momentum's, so both paths claim the same durable stop episode before they dispatch. The receiver then accepts at most one wake per episode. With the flag off, the route returns an empty list. The stopgap change that makes it observe enrolled projects is part of this build. A healthy heartbeat doesn't prove the wait-check scheduler is running, so the stopgap also reads `GET /work/projects/momentum/coverage`. That route returns the lease heartbeat age and how long the next durable assessment is overdue, both worked out on the server in milliseconds, so the machines' clocks never need to agree. The stopgap reads those values, so a worker that freezes straight after an empty pass shows up as overdue once that deadline passes. If an assessment is overdue by more than two intervals while the lease is healthy, the stopgap reports stale coverage to the Chief of Staff and resumes waking the affected projects. It lives in Echo's agent home (`.instar/scripts/project-wall-idle-check.py`), not in the instar repo, so it is on the §11 completion list. When the flag is off, or the wake-request route answers 503, the stopgap wakes directly, as it does today. Before a direct wake, the stopgap writes the episode key to its log, and it sends the wake only after that write is durable. The wake message carries the key. This step adds inbox deduplication: the session-message intake drops a second wake carrying the same key. A direct wake carries the shared episode key, which both sides can compute: the `conversationKey` plus the start time of the idle stretch as the stopgap sees it (its own `since` value), and the server's stop episode stores the same idle-start time it observed. The server matches a stopgap key to its episode when the two start times fall within one wait-check interval of each other. Direct wakes happen only when the flag is off or the wake-request route answers 503. The stopgap needs the server to send any wake at all, so a local server that is down is outside its reach. Once the route answers again, the stopgap posts each logged direct wake to it, marked "already woken" with its episode key. The server closes any open `wake-intent` with the same key instead of sending it. The stopgap's log is a machine-local working file. The record that counts is the server's own record of those posts. If a wake request arrives for a project with no open episode, the server opens one only when the stall rule holds: the session has no live turn, and nothing linked has progressed since its last turn end. Otherwise it refuses the request.
+- **Wake authority switches once per project, at once.** When a project is enrolled, the stopgap stops waking it and only observes it. The stopgap reads the enrolled list from `GET /work/projects/momentum/enrolled`, a bearer-readable route registered before the `:key` routes, as is `/work/projects/momentum/coverage`. If the stopgap can't read that list, it keeps using its last-known list. It goes back to waking enrolled projects whenever the Momentum lease heartbeat has been missing for 30 minutes, whatever the enrolled list says. That covers a lease holder that is on an older version or has the flag off. Whenever the server is reachable, a stopgap wake is sent through the same `wake-intent` route as Momentum's, so both paths claim the same durable stop episode before they dispatch. The receiver then accepts at most one wake per episode. With the flag off, the route returns an empty list. The stopgap change that makes it observe enrolled projects is part of this build. A healthy heartbeat doesn't prove the wait-check scheduler is running, so the stopgap also reads `GET /work/projects/momentum/coverage`. That route returns the lease heartbeat age and how long the next durable assessment is overdue, both worked out on the server in milliseconds, so the machines' clocks never need to agree. The stopgap reads those values, so a worker that freezes straight after an empty pass shows up as overdue once that deadline passes. If an assessment is overdue by more than four intervals while the lease is healthy, the stopgap reports stale coverage to the Chief of Staff and asks for a wake of the affected projects. The server delivers that wake (§7, `staleIdle`), because a project whose last look was not a stall would otherwise be refused while nobody looks again. It lives in Echo's agent home (`.instar/scripts/project-wall-idle-check.py`), not in the instar repo, so it is on the §11 completion list. Only when the flag is off does the stopgap wake directly. While Momentum is on, an answer it can't use (a 503, an unknown turn state, a refusal) means it sends nothing and reports what it couldn't confirm. A direct wake logged by an older version of the stopgap is still posted. The wake message carries the key. This step adds inbox deduplication: the session-message intake drops a second wake carrying the same key. A direct wake carries the shared episode key, which both sides can compute: the `conversationKey` plus the start time of the idle stretch as the stopgap sees it (its own `since` value), and the server's stop episode stores the same idle-start time it observed. The server matches a stopgap key to its episode when the two start times fall within one wait-check interval of each other. Direct wakes happen only when the flag is off. The stopgap needs the server to send any wake at all, so a local server that is down is outside its reach. Once the route answers again, the stopgap posts each logged direct wake to it, marked "already woken" with its episode key. The server closes any open `wake-intent` with the same key instead of sending it. The stopgap's log is a machine-local working file. The record that counts is the server's own record of those posts. If a wake request arrives for a project with no open episode, the server opens one only when the stall rule holds: the session has no live turn, and nothing linked has progressed since its last turn end. Otherwise it refuses the request.
 - **Exactly one wake.** Each wake is a `wake-intent` record with a stable id, and that id survives a lease handoff. Wakes go through the existing Chief of Staff attempt path. That path sends the action to the machine that owns the conversation, and that machine re-checks ownership when the wake fires (`MeshRpc`). Each assessment is bound to the turn end that scheduled it. When the wake is accepted, the receiving side checks again that the project still has runnable work, hasn't been owner-paused since, and has no turn running now. A wake for a session whose new turn has started is dropped. It deduplicates by wake id, so a retry after a lost acknowledgement doesn't wake the session twice. A new lease holder reconciles open wake intents against their receipts before it sends anything new. For an S10 binding, every automated nudge goes through one reservation on the machine that runs the session, and a receipt proves which turn consumed it (docs/specs/project-momentum-s10-continuation.md §4).
 
 The owner's comment (owner:dac96059): "Projects should be able to be their own fallback judge when the 'judge' is unreachable." So the project acts as its own judge, but only while there is an open, server-recorded outage. An outage is recorded by a new Momentum outage recorder. It opens after 3 consecutive judge calls fail with a transport error or a timeout, whatever the number of projects, and it closes on the first answered call. While it's open, the recorder probes the judge every 5 minutes. If budget refusals block the probes, the outage stays open but frozen: no new self-judged dones are allowed until a probe can run. After 4 hours, self-judged dones stop entirely and self-judged keeps can no longer be renewed. The held nodes show `unjudged`, and the Chief of Staff gets one note. `LlmQueue` re-throws provider errors and doesn't record them, which is why the recorder is new and is built and tested in this step. Admission refusals (the spend cap, a lane reserve, a component budget), a couldn't-check on a single wait, and an answer the judge couldn't parse are never an outage. An admission refusal makes the call couldn't-check. The project session can't claim one on its own, and the server refuses a judgment posted through a project-session route unless an outage covers it. In that case:
@@ -289,8 +290,8 @@ As built (S6):
 As built (S7):
 - **Codex turn ends** (CMT-2416). Every 30 seconds, each running Codex (`codex-cli`) Telegram topic session's current rollout is found through a read-only lookup of the inbound delivery store's database (the certified store itself isn't changed): the rollout of the newest delivery to that session by its tmux name, bound since the session started (the delivery that spawned the session may be created just before the start), with the newest-created row winning over an older one a sweep touched later. Each new `task_complete` record goes into the same durable turn-end queue. A per-file cursor starts at the file's end on first look, commits after each queued turn end, and skips past a single line longer than its 2 MB read window. With the inbound delivery store off (Stage B inactive), Codex projects get no turn ends; they are still re-assessed by the lease holder, and still woken through the stopgap's wake request, which opens the episode on the server's stall rule.
 - **The heartbeat.** The lease holder's Momentum pass (re-assessments, then wakes, every interval) ends by writing a `momentum-state` heartbeat on the agent key with whether the pass completed. Coverage reports it; it doesn't change the health decision.
-- **Stopgap routes** (bearer only, mounted before the `:key` routes; flag on but no Momentum runtime on this machine answers 503, never "off"). `GET /work/projects/momentum/enrolled` lists enrolled projects. `GET /work/projects/momentum/coverage` gives the heartbeat age and pass completion, and each enrolled project's next assessment and how overdue it is, in this server's milliseconds. `POST /work/projects/:key/momentum/wake-request {idleStartMs, alreadyWoken?}` is planned on the server: it uses any open episode for the project (an episode keeps its first idle start while later stalled turns extend it, so the start times aren't compared, unlike the paragraph above); with none, it opens one only when the newest assessment is a stall (`stalled` or `drifting`) and the session's work state reads idle on this machine (a session on another machine is `turn-state-unknown`). `alreadyWoken` records the stopgap's direct wake as the episode's sent attempt, unless Momentum's own wake is sent and not yet checked back, or minted within the last interval: then it answers 409 `already-sent` and the stopgap doesn't wake. The stopgap's own earlier direct wake never blocks its retry, which is recorded as a new attempt. Off answers 503.
-- **The stopgap** (Echo's `.instar/scripts/project-wall-idle-check.py`) reads both lists once per run, keeping the last known enrolled list when it can't read it. For a healthy enrolled project (heartbeat under 30 minutes, assessment no more than four intervals overdue) it sends nothing itself: it asks the server to open or use the episode, so Momentum's wake pass wakes it, including a project idle without a stalled turn end. Only when the server answers `turn-state-unknown` (no episode, and a session the server can't see) does the stopgap wake it directly, on its own idle evidence; and when it answers `attempts-spent` (Momentum used all six wakes on the open episode), the stopgap's own ladder takes the project (one wake, one retry, the Chief of Staff alarm) and the hourly note names it. Four intervals rather than two: past that, the newest assessment is older than the 15 minutes Momentum's wake pass requires, so Momentum would re-assess before waking, and the two can't both wake inside the window. For an enrolled project Momentum isn't covering, the stopgap claims the stall (`alreadyWoken`) and then wakes directly with the server's episode key; `already-sent` or `turn-running` means no wake; `not-stalled` or `turn-state-unknown` on that stale fold lets the stopgap's own idle evidence win; if the claim can't be recorded, the episode key is written durably first and posted once the server answers. Its one retry after a wake that didn't take goes through the same decision. Projects that aren't enrolled are woken as before. Projects woken because Momentum wasn't covering them are named in one note to the Chief of Staff, at most hourly.
+- **Stopgap routes** (bearer only, mounted before the `:key` routes; flag on but no Momentum runtime on this machine answers 503, never "off"). `GET /work/projects/momentum/enrolled` lists enrolled projects. `GET /work/projects/momentum/coverage` gives the heartbeat age and pass completion, and each enrolled project's next assessment and how overdue it is, in this server's milliseconds. `POST /work/projects/:key/momentum/wake-request {idleStartMs, alreadyWoken?}` is planned on the server: it uses any open episode for the project (an episode keeps its first idle start while later stalled turns extend it, so the start times aren't compared, unlike the paragraph above); with none, it opens one only when the newest assessment is a stall (`stalled` or `drifting`) and the session's work state reads idle on this machine (a session on another machine is `turn-state-unknown`). `alreadyWoken` records the stopgap's direct wake as the episode's sent attempt, unless Momentum's own wake is sent and not yet checked back, or minted within the last interval: then it answers 409 `already-sent` and the stopgap doesn't wake. The stopgap's own earlier direct wake never blocks its retry, which is recorded as a new attempt. Off answers 503. `staleIdle` marks a fresh look at an idle session whose assessment is overdue (a receipt, `alreadyWoken`, never counts as one). The word alone changes nothing. Only when this server's own complete read shows the next assessment more than four intervals overdue, with a runnable step no wait holds, does the route act. By then the newest assessment is older than the 15 minutes Momentum's own wake pass accepts, so that pass would send nothing. A missing lease heartbeat (older than 30 minutes, or none at all for a project enrolled that long) counts the same way while the next assessment is still ahead, once the newest assessment is older than those 15 minutes. A last assessment that planned no next one (idle, waiting) never counts; a project never assessed is due from its enrollment. After a start of the server, assessments from before the start don't count until a pass has completed since, or until four intervals have gone by, whichever comes first: after a long pause everything looks overdue although nobody failed to look. The route uses the open episode, or opens one, and delivers one wake through the owning intake. It answers `{ action: 'wake-delivered', episodeKey, mode, delivery, recorded }`. `delivery` is `typed` for an S10 project (under its reservation, once per episode) and `router-accepted` otherwise: the message router took the message, which is not proof that the session read it. Outside S10 the attempt is written down before the send and marked sent afterwards, so a lost answer, a failed record or a restart can't send it twice inside its check-back time. A send that was refused or reported as failed is marked as not made and costs no attempt. When the outcome is unclear (a lost reply, a throw), the attempt stays held until its check-back and counts; if the router reports a failure although the message went out, one more message can follow at the stopgap's next look. A repeat is refused `already-sent` until the attempt's check-back, and after six attempts `attempts-spent`. Paused, parked, busy, unknown turn state, a wake refused less than 30 minutes ago and Momentum's own outstanding wake refuse as before, and a failed send answers 503. Known limit: when Momentum's own wake is recorded as sent and the whole wake pass has stopped, nothing checks it back, so this route keeps answering `already-sent`.
+- **The stopgap** (Echo's `.instar/scripts/project-wall-idle-check.py`) reads both lists once per run, keeping the last known enrolled list when it can't read it. For a healthy enrolled project (heartbeat under 30 minutes, assessment no more than four intervals overdue) it sends nothing itself: it asks the server to open or use the episode, so Momentum's wake pass wakes it, including a project idle without a stalled turn end. When the server answers `turn-state-unknown` (a session it can't see) nothing is sent. When it answers `attempts-spent` (all six wakes used on the open episode), the hourly note to the Chief of Staff names the project. Four intervals rather than two: past that, the newest assessment is older than the 15 minutes Momentum's wake pass requires, so Momentum would re-assess before waking, and the two can't both wake inside the window. For an enrolled project Momentum isn't covering, the stopgap reports its fresh look (`staleIdle`) and the server delivers the wake; only the answer `wake-delivered` counts as a wake, any refusal means none, and a delivery that can't be confirmed is named in the hourly note. `alreadyWoken` is only the receipt for a direct wake made earlier, never a request. Its one retry after a wake that didn't take goes through the same decision. Projects that aren't enrolled are woken as before. Projects woken because Momentum wasn't covering them are named in one note to the Chief of Staff, at most hourly.
 - **Receiver-side dedupe.** The Chief of Staff's inject executor, which carries every Momentum wake, drops a wake whose `[momentum-wake <id>]` was already delivered on that machine, or a second wake for the same `[momentum-episode <key>]` within five minutes. A wake is recorded only once delivered, so a refused or held-back claim retried under the same id still gets through. A dropped wake counts as delivered. Direct stopgap wakes go through the session-message path, which doesn't read the markers; the server's `already-sent` refusal and the recorded `alreadyWoken` attempt keep the two from both waking one episode.
 
 As built (S10):
@@ -458,7 +459,8 @@ Every number here is a starting value. The arbiter named in the table may overri
 | Near-term step size | about 2 hours (the owner's words) | project session |
 | Tree size | whatever fits `momentum-state` under the 80 KB line cap, paged beyond that | `momentum-state` builder |
 | Outbox rate | a self-paced budget of 50 writes and 10 a second, inside the journal's per-kind bucket (100, 50/s), ordered by project priority, then by record type (verdicts and wakes first), with a minimum share per project | outbox |
-| Stopgap fallback | the Momentum lease heartbeat missing for 30 minutes | the stopgap's own config |
+| Stopgap fallback | the Momentum lease heartbeat missing for 30 minutes | the stopgap's own config; the server uses the same 30 minutes for `staleIdle` |
+| Start-up pause for `staleIdle` | until the first completed pass, four intervals at most | with the assessment interval |
 | Tripwire | 20% review disagreement in a week, or reopened done nodes above the replay rate | maturation review (tighten only) |
 | Review trigger | 10 verified cases per judgment type | maturation reviewer, who may take a case up earlier with a reason |
 | Compaction | superseded `momentum-state` versions after 24 hours, every other record type after 30 days. Non-destructive, and the latest record per key is always kept live | Instar maintainers, through a reviewed change |
@@ -503,6 +505,100 @@ Unified. A new kind needs entries in `ReplicatedKindRegistry`, `JOURNAL_KINDS`, 
 - **F8. Tree ownership.** The tree belongs to the project record, not the session.
 - **F9. PR 3678.** This step only reads its priority. It adds no write path and doesn't wait for PR 3678 to merge. Resolving the PR's hold is Token Pacing's follow-on (§11).
 - **F10. Held plan parts built here.** The wait fields (`objective`, `accountableParty`, `reviewDeadline`), the closed evidence types and the progress definition (§8).
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T08:46:00Z",
+  "paths": [
+    "src/core/MomentumStopgapBridge.ts",
+    "src/server/projectMomentumStopgapRoutes.ts",
+    "src/server/projectMomentumCaptureRuntime.ts",
+    "src/server/projectMomentumS10Runtime.ts",
+    "src/server/projectMomentumRuntime.ts"
+  ],
+  "keywords": [
+    "momentum",
+    "stopgap",
+    "wake",
+    "heartbeat",
+    "staleIdle"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The live Work list was searched for the terms above. No row matches; the owning project stands in the project registry below.",
+      "locator": "evidence:work-projects-read-20261226",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Specifications in the tree at 5cf34a9b, by file name and by the terms above.",
+      "evidence": "Three specifications describe the wake, the stopgap or the states around them.",
+      "locator": "repo:docs/specs/project-momentum-s10-continuation.md",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "project-momentum-s10-continuation",
+          "decision": "reuse",
+          "reason": "Its owning intake and reservation deliver the wake; neither is changed."
+        },
+        {
+          "ref": "project-momentum-s12-states",
+          "decision": "set-aside",
+          "reason": "It governs waits and owner steps. A step held by a wait is still never woken."
+        },
+        {
+          "ref": "stall-wake-lease-reconfirm",
+          "decision": "set-aside",
+          "reason": "It covers the lease after a stalled wake of the machine, not the wake of a project."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All open pull requests were read by title and by changed file. None touches the subject.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Two commits of the last 14 days changed one of the listed files.",
+      "locator": "repo:5cf34a9b",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#4767",
+          "decision": "extend",
+          "reason": "It built the intake that delivers this wake."
+        },
+        {
+          "ref": "#5282",
+          "decision": "set-aside",
+          "reason": "In these files it only decides which machines count for the version gate, not when a project is woken."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The registry was searched for the terms above. One active record matches.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project-momentum",
+          "decision": "extend",
+          "reason": "It owns this specification and the outside check. It read the meaning of this change."
+        }
+      ]
+    }
+  }
+}
+```
 
 ## Open questions
 

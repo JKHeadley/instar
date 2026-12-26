@@ -25,6 +25,7 @@
  */
 import { CorrectionLedger, type CorrectionRecord } from './CorrectionLedger.js';
 import { LEARNING_DETERMINISTIC_THRESHOLD } from './HumanAsDetectorLog.js';
+import { matchesPolicyRelaxation } from './CorrectionLoopDriver.js';
 import type { GroupingReport, JevCorrectionGrouper, SameMeaning } from '../core/JevCorrectionGrouping.js';
 
 export interface CorrectionGates {
@@ -50,6 +51,8 @@ export interface CorrectionGates {
   windowDays?: number;
   /** Layer-0 weight a record's occurrences must reach to COUNT toward the gate. */
   deterministicThreshold?: number;
+  /** Let a preference judged lasting cross at its first mention (correctionFirstMention.ts). Default off. */
+  firstMention?: boolean;
 }
 
 export const DEFAULT_CORRECTION_GATES: CorrectionGates = {
@@ -77,6 +80,8 @@ export interface GateVerdict {
   /** Every open record whose key contributed evidence to this verdict. */
   clusterRecords: CorrectionRecord[];
   clusterDedupeKeys: string[];
+  /** Set when the group crosses only by its first mention: the one member that was judged, whose sentence is stored. */
+  judged?: CorrectionRecord;
   crosses: boolean;
   /** Why it did/didn't cross — for audit + the Tier-1 supervisor. */
   reason: string;
@@ -219,6 +224,7 @@ export class CorrectionAnalyzer {
       const supportOk = counts.qualifyingOccurrences >= this.gates.minSupport;
 
       let crosses = false;
+      let judged: CorrectionRecord | undefined;
       let reason: string;
       if (rec.kind === 'user-preference') {
         const daysOk = counts.distinctDays >= this.gates.minDistinctDaysPreference;
@@ -233,6 +239,12 @@ export class CorrectionAnalyzer {
         reason = crosses
           ? `preference gate crossed${via}: ${counts.qualifyingOccurrences} support / ${counts.distinctDays} days / ${counts.distinctSessions} sessions / ${counts.distinctTopics} topics / ${clusterRecords.length} keys`
           : `below preference gate (support ${counts.qualifyingOccurrences}/${this.gates.minSupport}, or ${spreadSupport} across ${counts.distinctTopics}/${spreadTopics} topics; days ${counts.distinctDays}/${this.gates.minDistinctDaysPreference}, sessions ${counts.distinctSessions}/${this.gates.minDistinctSessionsPreference}, keys ${clusterRecords.length})`;
+        // A group that also holds a sentence loosening a rule keeps the recurrence gate: one new wish must not put an
+        // approval question about an older one before the owner.
+        if (!crosses && this.gates.firstMention && !clusterRecords.some((member) => matchesPolicyRelaxation(member.learning))) {
+          judged = [...clusterRecords].reverse().find((member) => member.firstMention?.qualifies === true && member.deterministicWeight >= threshold);
+          if (judged) { crosses = true; reason = 'preference judged lasting at its first mention'; }
+        }
       } else {
         // infra-gap: minSupport AND minDistinctDays. The SECOND orthogonal prong
         // (cross-agent Rising Tide consensus) is delegated to the /feedback
@@ -250,6 +262,7 @@ export class CorrectionAnalyzer {
         record: rec,
         clusterRecords,
         clusterDedupeKeys,
+        ...(judged ? { judged } : {}),
         crosses,
         reason,
         qualifyingOccurrences: counts.qualifyingOccurrences,

@@ -158,6 +158,23 @@ The recurrence gate replaces the originally-asserted single-prong with a **three
 
 One cluster produces one route verdict. Before any external side effect, every supporting record is moved in one optimistic-concurrency-guarded SQLite transaction into the same verify window and assigned a durable `route_cluster_id`; any stale member aborts the whole transition and no side effect runs. Verification is cluster-scoped: recurrence of any durable member key reopens the whole cluster with a **fresh window start**, while preference persistence is checked against the one representative key actually written. Reopened clusters remain in the verification scan; the reset start prevents the old occurrence from consuming another reopen, while a genuinely new recurrence can advance the bounded reopen count. This prevents both duplicate routing after a partial lifecycle update and false verification when a sibling paraphrase recurs, while preserving every exact `dedupeKey`.
 
+### 3.5a A lasting wish counts at its first mention
+
+With `firstMention: true` (off by default, read live) a preference may cross without the recurrence gate. The gate stays for everything else.
+
+1. **First answer.** The distillation prompt also asks how long the wish holds (`lasting`, `limited`, `once`) and which words name its end. Switched off, the prompt is the same as before, byte for byte.
+2. **Checks in code.** The wish keeps the gate if it is not `lasting`, if the message or the stored sentence names an end, if the message is longer than the model saw, or if the stored sentence is longer than the start text shows.
+3. **Second answer.** Another model, `server:correction-learning/lasting`, sees the original and the stored sentence and answers four questions in one call: is it lasting, does it give a permission, is it clear alone, does it add anything or hold more widely than the original. Only the measured model counts (a Sonnet model). A missing or unreadable answer, or any answer against it, keeps the gate.
+4. **At once.** A qualifying record asks the gate at once, for first mentions only. If that run fails, the weekly run finds the record still open.
+
+**Switching on takes two settings.** `firstMention: true`, and `server:correction-learning/lasting` in `sessions.componentFrameworks.overrides` set to the engine that serves the measured model. With the first alone, another model may answer: the call is made and nothing ever qualifies. The audit log then says `second-model-not-measured`. Zero kept wishes with that word is a wrong setting, not a quiet week.
+
+The judged sentence itself is stored, with its own summary and confidence, under the group's key. If the same key later comes with another wording, for example the opposite, the first mention no longer counts. Known limit: the kept sentence stays, so a later opposite under the same key is not stored. This is to be solved before the switch is turned on. A group that holds a sentence loosening a rule stays with the recurrence gate. Tool faults never take this way.
+
+The record keeps both answers, both models, the topic, the message and the time. They stay on this machine: not in the HTTP answers and not in the copy for other machines.
+
+**Newest first, with the switch on or off.** At session start the newest preference stands first. Confidence and count decide only between entries of the same time. This part works at once and does not depend on `firstMention`.
+
 **Cadence.** The analyzer runs as a weekly Tier-1 supervised cron job (`schedule: "0 9 * * 3"`, mirrors `failure-analyzer.md`), `enabled: false` template default. NEVER runs synchronously on `onMessageLogged` — the hot path does capture+distill+ledger-write only.
 
 **Two-layer consensus.** (1) Single-agent: the 3-pronged gate above. (2) Cross-agent: the existing Rising Tide `/feedback` clustering is the second consensus layer for infra-gaps. The sentinel does not build a new cross-agent layer; it feeds the one that exists.
@@ -252,6 +269,7 @@ Remaining for Justin (the only items requiring his call):
 "monitoring": {
   "correctionLearning": {
     "enabled": false,
+    "firstMention": false,         // §3.5a: a lasting wish counts at its first mention
     "minSupport": 4,
     "minDistinctDaysInfraGap": 3,
     "minDistinctDaysPreference": 2,
@@ -268,7 +286,7 @@ Remaining for Justin (the only items requiring his call):
     "verifyWindowDaysInfraGap": 14,
     "verifyWindowDaysPreference": 7,
     "maxInjectedPreferencesBytes": 4000,
-    "preferencesInjectionPriority": "recency*confidence*dedupeCount",
+    "preferencesInjectionPriority": "newest first",
     "maxReopens": 2
   }
 }

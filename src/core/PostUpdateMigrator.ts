@@ -1582,6 +1582,9 @@ export function PREFERENCES_LIST_CLAUDEMD_LINE(port: number): string {
   return `- See every learned preference with its date: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/preferences\` → \`{ entries: [{ dedupeKey, learning, recordedAt, confidence, dedupeCount, origin? }], total, truncated, scope }\` (read only; newest first; the learning text is credential-scrubbed; 503 when disabled). Use it when the user asks "what have you learned about me, and when?" — it is what the console's "What I've learned about you" page reads.`;
 }
 export const PREFERENCES_LIST_MARKER = '/preferences` → `{ entries:';
+/** One bullet in the Preferences section, for new agents (templates.ts) and existing ones (migrateClaudeMd). */
+export const FIRST_MENTION_CLAUDEMD_LINE = '- **A lasting wish at its first mention** (off by default, `monitoring.correctionLearning.firstMention`): when on, a wish that two models call lasting is stored at once instead of after repeats, with the topic and message it came from. A wish that names an end, gives a permission, or gets an unclear answer still waits for repeats. The newest preference stands first at session start; where two disagree, the newer one holds.';
+export const FIRST_MENTION_MARKER = '**A lasting wish at its first mention**';
 /**
  * The native Messages to you / Insights reads and owner-phone removal (docs/specs/mobile-native-phones-messages.md),
  * one bullet in the Mobile app routes block after the plans-people bullet. Sniff: `GET /mobile/messages`.
@@ -17136,6 +17139,15 @@ That envelope is deliberate: learned preferences are **signals, not authoritativ
       }
       patched = true;
       result.upgraded.push('CLAUDE.md: added GET /preferences (dated learned preferences) line');
+    }
+
+    // The first-mention bullet goes behind that one, once.
+    if (content.includes(PREFERENCES_LIST_MARKER) && !content.includes(FIRST_MENTION_MARKER)) {
+      const lines = content.split('\n');
+      lines.splice(lines.findIndex((l) => l.includes(PREFERENCES_LIST_MARKER)) + 1, 0, FIRST_MENTION_CLAUDEMD_LINE);
+      content = lines.join('\n');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the line about lasting wishes at their first mention');
     }
 
     const authenticatedCapabilitiesCurl = `curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/capabilities`;

@@ -60,6 +60,12 @@ written. The rows also keep a shared group id during the check-back period, so a
 repeat of any original wording reopens the whole lesson instead of letting one
 wording look “fixed” while another keeps recurring.
 
+## A lasting wish can count the first time
+
+Waiting for repeats means a person has to say the same thing several times. With a switch that is off by default, a wish can count at once. Two different models must both call it lasting. The second one also sees the original message and checks that the kept sentence is clear, adds nothing and gives no permission. A wish with an end, such as "until June", still waits. So does anything unclear. If a later message under the same entry says something else, the early yes is taken back.
+
+At the start of a session the newest wish now stands first. Before, an old wish heard twice stood above every new one.
+
 ## Why this is the natural next step
 
 We just built the version of this for *code that breaks* (the failure-watcher). This is the exact same idea pointed at *conversations* instead of code — learn from the moment something went wrong, figure out whether it's a tool problem or a you-and-me problem, and make sure the lesson actually sticks instead of evaporating. The force-push nag you flagged today is literally the first thing it should catch.

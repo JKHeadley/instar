@@ -25,7 +25,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 
-function boot(enabled: boolean, localOwner = true, s12b = false) {
+function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[]) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -78,6 +78,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false) {
   if (s12b) entries.push({ origin: 'm1', data: { recordType: 'cos-request', writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:e2e', op: 'put', hlc: { physical: now, logical: 1, node: 'm1' }, body: { conversationKey: KEY, requestId: 'req.e2e', kind: 'approval', cause: 'owner-approval', lineage: 'a'.repeat(32), sendAttempts: 1, state: 'sent', sentTo: KEY, at: now } } });
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
     projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
+    ...(routed ? { messageRouter: { send: async (_from: unknown, _to: unknown, _type: string, _priority: string, _subject: string, body: string) => { routed.push(body); return { phase: 'delivered' }; } } } : {}),
     ...(ownerFix ? { projectMomentumOwnerFix: ownerFix, projectMomentumS12bGateOpen: () => true } : {}),
     chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
@@ -111,6 +112,22 @@ describe('Project Momentum — production wiring', () => {
     expect(entries.some((e) => e.data.recordType === 'stop-record')).toBe(true);
     // The priority register route is mounted and reads through the Chief of Staff this boot passes.
     expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(200);
+  });
+
+  it('a frozen look: a fresh idle request is delivered once through the mounted routes', async () => {
+    const routed: string[] = [];
+    const { app, entries } = boot(true, true, false, routed);
+    const look = entries.find((e) => e.data.recordType === 'momentum-freshness')!;
+    look.data.body = { ...(look.data.body as Record<string, unknown>), verdict: 'progress', stalledNodes: [], nextAssessmentAt: Date.now() - 20 * 60_000 };
+    // This server has just started: its first completed pass, which did not reach the project, ends the start-up pause.
+    entries.push({ origin: 'm1', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: 'momentum:agent', recordKey: 'momentum-state:heartbeat', op: 'put', hlc: { physical: Date.now(), logical: 1, node: 'm1' }, body: { kind: 'heartbeat', at: new Date().toISOString(), passComplete: true } } });
+    const ask = () => request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() - 25 * 60_000, staleIdle: true });
+    const first = await ask();
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ action: 'wake-delivered', mode: 's7', delivery: 'router-accepted', recorded: true });
+    expect((await ask()).body).toEqual({ error: 'already-sent' });
+    expect(routed).toHaveLength(1);
+    expect(routed[0]).toContain(`[momentum-episode ${first.body.episodeKey}]`);
   });
 
   it('an enabled runtime with no local ownership proof refuses a wake without triggering fallback', async () => {

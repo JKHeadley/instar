@@ -184,6 +184,33 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
     });
   });
 
+  describe('Phase 2b: a lasting wish counts at its first mention, on the production boot path', () => {
+    it.each([[true, 1], [undefined, 0]])('switch %s: %i stored after one mention, and the session start shows it', async (firstMention, count) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corr-e2e-first-'));
+      fs.mkdirSync(path.join(dir, '.instar', 'state', 'sessions'), { recursive: true });
+      fs.mkdirSync(path.join(dir, '.instar', 'state', 'jobs'), { recursive: true });
+      const server = new AgentServer({ config: {
+        projectName: 'corr-e2e-first', agentName: 'E2E', projectDir: dir, stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH,
+        monitoring: { correctionLearning: { enabled: true, ...(firstMention ? { firstMention } : {}) } },
+      } as InstarConfig, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
+      try {
+        const ledger = new CorrectionLedger({ dbPath: path.join(dir, '.instar', 'correction-ledger.db'), machineId: 'e2e' });
+        ledger.record({ kind: 'user-preference', learning: 'Write recipes in grams.', scrubbedSummary: 's', deterministicWeight: 3, topicId: 7,
+          ...{ firstMention: { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 41, at: new Date().toISOString() } } });
+        ledger.close();
+        const run = await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
+        expect(run.status).toBe(200);
+        expect(run.body.routed.toPreferences).toBe(count);
+        const start = await request(server.getApp()).get('/preferences/session-context').set(auth());
+        expect(start.status).toBe(200);
+        expect(String(start.body.block ?? '').includes('Write recipes in grams.')).toBe(count === 1);
+      } finally {
+        await server.stop();
+        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2b' });
+      }
+    });
+  });
+
   describe('Phase 3: force-push-nag infra-gap fixture → routed (acted-on, routedVia feedback)', () => {
     let dir: string, server: AgentServer, dbPath: string;
     beforeAll(() => {

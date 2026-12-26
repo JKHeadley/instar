@@ -75,7 +75,7 @@ describe('correction-meaning-grouping — migration parity and awareness', () =>
     expect(src).toMatch(/referee: groupingReferee,/);
     const routes = fs.readFileSync(path.join(__dirname, '../../src/server/routes.ts'), 'utf8');
     expect(routes).toMatch(/getJevCorrectionGrouper\(\)\);\s*\/\/ Meaning grouping/);
-    expect(routes).toMatch(/const grouping = await analyzer\.refreshMeaningGrouping\(\);/);
+    expect(routes).toMatch(/await analyzer\.refreshMeaningGrouping\(\);/);
   });
 });
 

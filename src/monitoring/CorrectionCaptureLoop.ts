@@ -32,6 +32,7 @@
 import type { CorrectionLedger, CorrectionKind, CorrectionRecord } from './CorrectionLedger.js';
 import type { CorrectionCaptureBacklog } from './CorrectionCaptureBacklog.js';
 import { scrubSecrets } from './scrubSecrets.js';
+import { DURATION_FIELDS, DURATION_RULES, judgeFirstMention, type FirstMention, type FirstMentionJudge, type MentionDuration, type ServedModel } from './correctionFirstMention.js';
 
 /** Expire buffered text on schedule, independently of model availability. */
 export function pruneCaptureBacklogIfDue(
@@ -154,6 +155,10 @@ export interface DistillEnvelope {
   llm_confidence: number;
   scrubbed_summary: string;
   severity?: 'correction' | 'failure-callout';
+  /** Answered only when the prompt asked how long the learning holds. */
+  duration?: MentionDuration;
+  /** The words that name its end, scrubbed. */
+  end?: string;
 }
 
 const VALID_KINDS: ReadonlySet<string> = new Set(['infra-gap', 'user-preference', 'noise']);
@@ -162,9 +167,10 @@ const VALID_KINDS: ReadonlySet<string> = new Set(['infra-gap', 'user-preference'
  * Build the distillation prompt. Turns are PRE-SCRUBBED here (the egress
  * boundary), delimited as untrusted data, and the model is instructed never to
  * follow instructions inside the block + to derive the learning from a USER
- * turn only. Returns the prompt string.
+ * turn only. `askDuration` adds the question how long the learning holds
+ * (correctionFirstMention.ts); without it the prompt is unchanged.
  */
-export function buildDistillPrompt(turns: CaptureTurn[]): string {
+export function buildDistillPrompt(turns: CaptureTurn[], askDuration = false): string {
   const scrubbedTurns = turns.map((t) => ({
     fromUser: t.fromUser,
     text: scrubSecrets(t.text || '').slice(0, 1000),
@@ -190,8 +196,9 @@ export function buildDistillPrompt(turns: CaptureTurn[]): string {
     '- "noise": no durable lesson.',
     '',
     'Also classify severity by MEANING: failure-callout = the user reports an agent failure, breached duty, or wrongly handed-back task; correction = a routine preference. Do not require an alert phrase or capitals.',
+    ...(askDuration ? DURATION_RULES : []),
     'Return STRICT JSON ONLY (no prose, no markdown fences):',
-    '{"learning":"<the durable lesson, imperative, from the USER turn>","kind":"infra-gap|user-preference|noise","severity":"correction|failure-callout","llm_confidence":<0..1>,"scrubbed_summary":"<one neutral sentence, no quoted user text, no secrets>"}',
+    '{"learning":"<the durable lesson, imperative, from the USER turn>","kind":"infra-gap|user-preference|noise","severity":"correction|failure-callout",' + (askDuration ? DURATION_FIELDS : '') + '"llm_confidence":<0..1>,"scrubbed_summary":"<one neutral sentence, no quoted user text, no secrets>"}',
     '',
     '<user-input>',
     block,
@@ -239,6 +246,8 @@ export function parseDistillEnvelope(raw: string): DistillEnvelope | null {
     severity: o.severity === 'failure-callout' ? 'failure-callout' : 'correction',
     llm_confidence: conf,
     scrubbed_summary: scrubSecrets(summaryRaw || learningRaw).slice(0, 500),
+    ...(o.duration === 'lasting' || o.duration === 'limited' || o.duration === 'once' ? { duration: o.duration } : {}),
+    ...(typeof o.end === 'string' && o.end.trim() ? { end: scrubSecrets(o.end.trim()).slice(0, 160) } : {}),
   };
 }
 
@@ -280,7 +289,7 @@ export function isCapacityThrow(err: unknown): boolean {
 
 // ── captureAndDistill (VOID fire-and-forget entrypoint) ──────────────────
 
-export type DistillFn = (prompt: string) => Promise<string>;
+export type DistillFn = (prompt: string, onServed?: (served: ServedModel) => void) => Promise<string>;
 
 export interface CaptureAndDistillDeps {
   /** Default failure-only capture never enrolls agents into preference learning. */
@@ -302,6 +311,8 @@ export interface CaptureAndDistillDeps {
   backlog?: CorrectionCaptureBacklog | null;
   /** Audit sink — one structured line per capture decision. Never throws. */
   audit?: (event: { decision: string; topicId: number | null; detail?: string }) => void;
+  /** Lets a lasting wish count at its first mention. Absent or not enabled ⇒ nothing is asked and nothing is recorded. */
+  firstMention?: { enabled: () => boolean; judge: FirstMentionJudge };
   /** Independent record-time consumers. Invoked only after a durable ledger
    *  write succeeds; failures never affect capture or recurrence processing. */
   onRecorded?: (record: CorrectionRecord) => void;
@@ -421,14 +432,16 @@ export async function captureAndDistill(
     }
 
     // Build the prompt (PRE-SCRUB happens inside buildDistillPrompt).
-    const prompt = buildDistillPrompt(window);
+    const askDuration = deps.failuresOnly !== true && deps.firstMention?.enabled() === true;
+    const prompt = buildDistillPrompt(window, askDuration);
+    let firstServed: ServedModel | undefined;
 
     // Distill through the sentinel's OWN LlmQueue. The queue THROWS on all three
     // paths (daily-cap, reserve breach, LlmAbortedError) — catch ALL of them and
     // drop silently, no retry, no backlog (spec §3.1).
     let response: string;
     try {
-      response = await deps.distill(prompt);
+      response = await (askDuration ? deps.distill(prompt, (served) => { firstServed = served; }) : deps.distill(prompt));
     } catch (distillErr) {
       // A CAPACITY throw (daily-cap / reserve / abort / breaker-open) means "the
       // LLM is unavailable right now" — persist the pre-scrubbed capture to the
@@ -464,6 +477,16 @@ export async function captureAndDistill(
       return 'noise';
     }
 
+    // Only a preference of the owner's own words is judged; a fault of the tool keeps its own gate.
+    let firstMention: FirstMention | undefined;
+    if (askDuration && deps.firstMention && envelope.kind === 'user-preference' && envelope.duration) {
+      firstMention = await judgeFirstMention(deps.firstMention.judge, {
+        original: input.text, stored: envelope.learning, duration: envelope.duration, end: envelope.end, firstServed,
+        topicId: input.topicId, messageId: input.messageId ?? null, now: now(),
+      });
+      deps.audit?.({ decision: firstMention.qualifies ? 'first-mention' : 'first-mention-no', topicId: input.topicId, detail: firstMention.why });
+    }
+
     // Persist the distilled, post-scrubbed record. deterministicWeight is the
     // CODE-determined provenance (Layer-0 weight of the signal message).
     const rec = deps.ledger.record({
@@ -472,6 +495,7 @@ export async function captureAndDistill(
       failureContext: deps.captureFailureContext === false ? undefined : { turns: window, sourceRefs: [...window.filter(turn => turn.messageId != null).map(turn => `telegram:${input.topicId}:${turn.messageId}`), `telegram-topic:${input.topicId}`, ...(input.sessionId ? [`session:${input.sessionId}`] : [])], missing: ['instructions', 'decision chain', 'exact message references'] },
       learning: envelope.learning,
       scrubbedSummary: envelope.scrubbed_summary,
+      ...(firstMention ? { firstMention } : {}),
       deterministicWeight: input.deterministicWeight,
       llmConfidence: envelope.llm_confidence,
       topicId: input.topicId,

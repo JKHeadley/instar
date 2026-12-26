@@ -1,0 +1,224 @@
+{
+  "ts": "2026-12-26T09:13:23.336Z",
+  "slug": "group-newest-wish-first-and-idle-project-woken",
+  "headCommit": "5cf34a9bec7dd68c7ad28c9f07a298ccf9ef0b33",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 431,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/MomentumStopgapBridge.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/PreferencesManager.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/CorrectionAnalyzer.ts",
+      "src/monitoring/CorrectionCaptureLoop.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/monitoring/correctionFirstMention.ts",
+      "src/scaffold/templates.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumS10Runtime.ts",
+      "src/server/projectMomentumStopgapRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 375,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2a8c587e1f96cba02cece3117b576226141c365860760be7935d6041aa4f041d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One question for each recorded wish, without a second try; one wake for each request, six attempts at most for one quiet stretch. No loop or timer is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; one switch that is off is added, and no authority, timer or route.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T09-12-52-383Z-group-newest-wish-first-and-idle-project-woken-e06715ce.json",
+      "hash": "6f8ff601258397a759cbe92ab7b5cd14e38acc61",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-newest-wish-first-and-idle-project-woken.md",
+      "hash": "87f1fca6f0942a57f6b63d68b35917c10b61e795",
+      "stagedHash": "87f1fca6f0942a57f6b63d68b35917c10b61e795"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 171
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 36,
+        "deleted": 4,
+        "baseBlob": "ceffa829e62481fd63a4e031262662f1ed1c314b",
+        "stagedBlob": "474ce9e57959eaa80e438f10beb607e9d7349b64"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "8e5ef2a9c6424297319126b62378d67db45d04ca",
+        "stagedBlob": "488c8863f6d29e0c270471d0236953730b6d070b"
+      },
+      {
+        "path": "src/core/MomentumStopgapBridge.ts",
+        "added": 52,
+        "deleted": 5,
+        "baseBlob": "4303f6921039c65f3b7a99d27845587d06375164",
+        "stagedBlob": "86333e0cefb4d9437da36c066a2b2fe51dfa696d"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "12c9af19cdcf6473c20285be2203ee83d0fe7aec",
+        "stagedBlob": "040aed4b68bf1144ef068c26765a3ddcdd728034"
+      },
+      {
+        "path": "src/core/PreferencesManager.ts",
+        "added": 12,
+        "deleted": 17,
+        "baseBlob": "5dc489000e4f69151af6ea77d8000c153f6d6bf2",
+        "stagedBlob": "4601e48679dc724fab1376d01a802c78a7bbbedf"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f2c65dd392d883ac353c7d797fe124d1c9cc747b",
+        "stagedBlob": "546539e065615c26cbb73ac4984366756c9a49c3"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "479189fa84190661033b7d294778936fa2df7478",
+        "stagedBlob": "d03352fca102c0a17dc4179a08789cacd74de4bf"
+      },
+      {
+        "path": "src/monitoring/CorrectionAnalyzer.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "94f362a4cbebdb2d12b6818ada75a9678a155b6e",
+        "stagedBlob": "d79f7938be2b4cd80d996a7ebd0b920685b99367"
+      },
+      {
+        "path": "src/monitoring/CorrectionCaptureLoop.ts",
+        "added": 30,
+        "deleted": 6,
+        "baseBlob": "05cb2ec29692e2b87758b74fa584d22f3925072f",
+        "stagedBlob": "b06c79166c809d259f5e0cecbb32a582c876b6d2"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "76a57d097e1f048e18512f9f9f6ddbd8ed130ab6",
+        "stagedBlob": "5bd7ae8dafc0cb3697bfb2f24ac814eb5cc9a329"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "5edee313b45b7ae271179f6bd28b94cf5f758b22",
+        "stagedBlob": "96e1384179a4cba159db19427a42b50d7d190dec"
+      },
+      {
+        "path": "src/monitoring/correctionFirstMention.ts",
+        "added": 120,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "949580d7b37867e54dfc38eb4dd457db6b9cc92b"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "f0f85104bea8d2c3dfac2e4937a046d7b8bb1f77",
+        "stagedBlob": "a9d6ec8a851f0e2eb4d32e366c640283da94699c"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "6a9f57bc79dbb55b11173cde118ae44332baacd1",
+        "stagedBlob": "25bcb7c76a6cc1cd9e48424685152e6f9c707a28"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "be65f621a7bf84e97f4120b6d18f4935d3f9b3e1",
+        "stagedBlob": "227e18e15d3f159925ff07caaaa8b878edfe4316"
+      },
+      {
+        "path": "src/server/projectMomentumS10Runtime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7ca1ec4254790f6eb7fbbdc704a1b097c55e019c",
+        "stagedBlob": "86afea0a8379310f5d313ea788be53b406dada24"
+      },
+      {
+        "path": "src/server/projectMomentumStopgapRoutes.ts",
+        "added": 50,
+        "deleted": 14,
+        "baseBlob": "bd70d18b8c96c305dd705c91920fadf6f3fb8a08",
+        "stagedBlob": "234a7cd659b7922d7759754fc1e0212caddeb134"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "7e3e3860682bec5d43610984d56ab63dc2c9d50e",
+        "stagedBlob": "36378b072def3c003cd905898c5b6791c0ae07a5"
+      }
+    ]
+  }
+}
