@@ -6,6 +6,7 @@
  * 6 and 8). A row from an older server (no `actions`) shows none of it.
  */
 // @ts-nocheck — the console modules are browser-native ESM (.js), no types.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
@@ -150,6 +151,37 @@ describe('the section', () => {
     const p = await section(row({ pausedBy: { who: 'owner', at: new Date(T0).toISOString(), quote: 'Hold it.', messageRef: '[source: x]' } }));
     expect(p.querySelector('.project-check-now')).toBeNull();
     expect(p.querySelector('.project-checks').textContent).toContain('It is paused.');
+  });
+
+  const report = 'Not confirmed: Both reads came back empty.';
+  const onlyReport = () => row({ lastVerdict: 'unknown', lastReport: { at: new Date(T0).toISOString(), note: 'Both reads came back empty.', verdict: 'unknown' } });
+  it('a row with only a report shows none of it folded; opened it stands there once, in full', async () => {
+    const s = await section(onlyReport());
+    expect(s.querySelector('.project-report')).toBeNull();
+    expect(s.querySelector('.project-summary').textContent).not.toContain('Both reads');
+    expect(s.querySelector('.project-latest').textContent).toBe(`Latest report: ${report}`);
+    expect(s.textContent.split('Both reads').length - 1).toBe(1);
+  });
+  it('every row carries one sign that it opens, which turns with the row and is not read aloud', async () => {
+    const s = await section(onlyReport());
+    const d = s.querySelector('.project-row');
+    for (const open of [false, true, false]) {
+      d.open = open;
+      const signs = s.querySelectorAll('.project-row > .project-summary > .chev');
+      expect([signs.length, signs[0].getAttribute('aria-hidden')]).toEqual([1, 'true']);
+    }
+    const css = readFileSync(path.join(CONSOLE, 'console.css'), 'utf8');
+    expect(css).toMatch(/\.project-row\[open\] > \.project-summary \.chev \{ transform: rotate\(90deg\); \}/);
+  });
+  it('the row stays a native fold the keyboard opens, and stays open when the page reads the projects again', async () => {
+    const s = await section(onlyReport());
+    const d = s.querySelector('.project-row');
+    expect([d.tagName, d.firstElementChild.tagName, d.open]).toEqual(['DETAILS', 'SUMMARY', false]);
+    d.open = true; d.dispatchEvent(new (window as any).Event('toggle'));
+    expect((await section(onlyReport())).querySelector('.project-row').open).toBe(true);
+    const again = document.querySelector('.project-row') as any;
+    again.open = false; again.dispatchEvent(new (window as any).Event('toggle'));
+    expect((await section(onlyReport())).querySelector('.project-row').open).toBe(false);
   });
 
   it('Ask for an update sends the key with no PIN and says what happened', async () => {

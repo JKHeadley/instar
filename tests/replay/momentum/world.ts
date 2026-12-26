@@ -35,6 +35,13 @@ export function runStopgap(input: Record<string, unknown>): { outcome: string; s
   return JSON.parse(out.trim().split('\n').pop()!);
 }
 
+/** When the paired fixtures' screens were read: noon Pacific, so a checkpoint they state for 11:59 pm is still ahead. */
+export const SCREEN_READ_AT = Date.parse('2026-11-29T20:00:00Z');
+/** The stopgap's own idle rule on a fixture's screen. `script` replaces the installed one (a stand-in, or one with another clock). */
+export function stopgapIdleDecision(p: { screen: string; idleMin: number }, script = STOPGAP_SCRIPT): { wake: boolean; statedCheckpoint: boolean } {
+  return runStopgap({ script, legacyDecision: { screen: p.screen, idleMin: p.idleMin, now: SCREEN_READ_AT / 1000 } }) as unknown as { wake: boolean; statedCheckpoint: boolean };
+}
+
 export const KEY = 'telegram:150870';
 export const MIN = 60_000;
 export const T0 = Date.parse('2026-11-29T08:00:00Z');

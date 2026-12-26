@@ -1680,14 +1680,17 @@ a.needs-row:hover { background: var(--surface-raised); }
 
 /* Projects on the Work door (work-front-doors stage 2a) */
 .projects-section .project-row { border: 1px solid var(--hairline); border-radius: var(--r-md, 12px); background: var(--surface); margin: 0 0 var(--s-2); }
-.projects-section .project-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
+.projects-section .project-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
 .projects-section .project-summary::-webkit-details-marker { display: none; }
 .projects-section .project-summary .dot { margin-top: 6px; }
+.projects-section .project-summary .chev { color: var(--text-muted); font-size: 18px; line-height: 1.3; }
+.projects-section .project-row[open] > .project-summary .chev { transform: rotate(90deg); }
 .projects-section .project-text { display: flex; flex-direction: column; min-width: 0; }
 .projects-section .project-title { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
 .projects-section .project-state { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
 .projects-section .tone-attn .project-state, .projects-section .tone-bad .project-state { color: var(--text); }
 .projects-section .project-body { padding: 0 12px 12px 30px; }
+.projects-section .project-latest { margin: 6px 0 var(--s-2); overflow-wrap: anywhere; }
 .projects-section .project-goal { margin: 0 0 var(--s-2); color: var(--text); overflow-wrap: anywhere; }
 .projects-section .project-done, .projects-section .project-cards { list-style: none; padding: 0; margin: 0 0 var(--s-2); }
 .projects-section .project-done li, .projects-section .project-cards li { padding: 4px 0; overflow-wrap: anywhere; }

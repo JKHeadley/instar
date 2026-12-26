@@ -28,6 +28,7 @@ import { transcriptObservationId, type TranscriptBatch, type TranscriptCheckpoin
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import type { UsageSnapshotInput } from './UsageLedgerSnapshot.worker.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import type { ServedAccountResolver, ServedAttribution, ServedBasis } from './servedAccount.js';
 
@@ -498,11 +499,21 @@ const FILE_SLICES_PER_TICK = 64;
 const FILE_TIME_PER_TICK_MS = 250;
 const WORKER_READ_DEADLINE_MS = 15_000;
 
-function openTranscriptWorker(): Worker {
-  const compiled = new URL('./UsageLedgerTranscript.worker.js', import.meta.url);
-  const workerUrl = fs.existsSync(compiled) ? compiled :
-    new URL('../../dist/monitoring/UsageLedgerTranscript.worker.js', import.meta.url);
-  return new Worker(workerUrl, { env: {}, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 256 } });
+function openLedgerWorker(file: string, workerData?: UsageSnapshotInput): Worker {
+  const compiled = new URL(`./${file}`, import.meta.url);
+  const workerUrl = fs.existsSync(compiled) ? compiled : new URL(`../../dist/monitoring/${file}`, import.meta.url);
+  return new Worker(workerUrl, { env: {}, execArgv: [], workerData, resourceLimits: { maxOldGenerationSizeMb: 256 } });
+}
+
+/** No timer ends a slow copy: the tick waits for it, starts no second one, and reports a long wait. */
+function runSnapshotWorker(input: UsageSnapshotInput): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const worker = openLedgerWorker('UsageLedgerSnapshot.worker.js', input);
+    let written = false;
+    worker.once('message', () => { written = true; });
+    worker.once('error', reject);
+    worker.once('exit', code => written ? resolve() : reject(new Error(`Usage ledger copy ended without a result (code ${code})`)));
+  });
 }
 
 // RULE 3: EXEMPT — This worker transport reads transcript bytes for local usage accounting.
@@ -512,7 +523,7 @@ class TranscriptReader {
 
   async read(request: TranscriptRequest): Promise<TranscriptBatch | null> {
     if (this.closed) return null;
-    const worker = this.worker ??= openTranscriptWorker();
+    const worker = this.worker ??= openLedgerWorker('UsageLedgerTranscript.worker.js');
     return new Promise((resolve, reject) => {
       const complete = (): void => {
         clearTimeout(deadline);
@@ -2078,42 +2089,33 @@ export class UsageLedger {
   /**
    * Write the slim snapshot (day rollups, bindings, checkpoints, open pairs, identity)
    * to `snapshotPath`, atomically. Never written while the live database is empty, so an
-   * empty restart can never overwrite a good snapshot.
+   * empty restart can never overwrite a good snapshot. The copy itself runs in a worker: on
+   * the server's thread it held every request for seconds, once an hour.
    */
-  writeSnapshot(snapshotPath: string): { written: boolean; bytes: number; ms: number } {
+  async writeSnapshot(snapshotPath: string): Promise<{ written: boolean; bytes: number; ms: number }> {
     const t0 = Date.now();
     const empty = !(this.db.prepare('SELECT 1 FROM rollup_day LIMIT 1').get() || this.db.prepare('SELECT 1 FROM checkpoints LIMIT 1').get());
     if (empty) return { written: false, bytes: 0, ms: 0 };
-    const tmp = `${snapshotPath}.tmp-${process.pid}`;
+    const tmp = `${snapshotPath}.tmp`; // one name, so what a restart left half written goes at the next copy
     try { SafeFsExecutor.safeRmSync(tmp, { force: true, operation: 'UsageLedger.writeSnapshot:stale-temp' }); } catch { /* @silent-fallback-ok: a stale temp file is overwritten below */ }
     fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
-    const snap = new Database(tmp);
-    try {
-      snap.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-      for (const ddl of SCHEMA) {
-        if (/CREATE TABLE IF NOT EXISTS (rollup_day|session_bindings|checkpoints|pairs) /.test(ddl)) snap.exec(ddl);
-      }
-      snap.exec('ALTER TABLE checkpoints ADD COLUMN extra TEXT');
-      const copy = (table: string, where = ''): void => {
-        const rows = this.db.prepare(`SELECT * FROM ${table} ${where}`).all() as Record<string, unknown>[];
-        if (!rows.length) return;
-        const cols = Object.keys(rows[0]);
-        const ins = snap.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(c => '@' + c).join(', ')})`);
-        snap.transaction(() => { for (const r of rows) ins.run(r); })();
-      };
-      copy('rollup_day');
-      copy('session_bindings');
-      copy('checkpoints');
-      copy('pairs', `WHERE state != 'settled'`);
-      const m = snap.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
-      m.run('agent_id', this.opts.agentId);
-      m.run('machine_id', this.opts.machineId);
-      m.run('generation_id', this.generationId);
-      m.run('snapshot_at', String(this.opts.now()));
-    } finally { snap.close(); }
+    await runSnapshotWorker({
+      dbPath: this.opts.dbPath,
+      target: tmp,
+      ddl: [
+        'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+        ...SCHEMA.filter(ddl => /CREATE TABLE IF NOT EXISTS (rollup_day|session_bindings|checkpoints|pairs) /.test(ddl)),
+        'ALTER TABLE checkpoints ADD COLUMN extra TEXT',
+      ],
+      meta: {
+        agent_id: this.opts.agentId, machine_id: this.opts.machineId,
+        generation_id: this.generationId, snapshot_at: String(this.opts.now()),
+      },
+    });
     fs.renameSync(tmp, snapshotPath);
     const bytes = fs.statSync(snapshotPath).size;
     const ms = Date.now() - t0;
+    if (this.closed) return { written: true, bytes, ms };
     this.metaSet('snapshot_bytes', String(bytes));
     this.metaSet('snapshot_ms', String(ms));
     this.metaSet('snapshot_written_at', String(this.opts.now()));

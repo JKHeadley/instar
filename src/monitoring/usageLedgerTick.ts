@@ -70,7 +70,7 @@ export function createUsageLedgerTick(deps: UsageLedgerTickDeps): UsageLedgerTic
       if (++completed % housekeepingEvery === 0) {
         ledger.prune();
         await ledger.dropMissingCheckpointsAsync();
-        if (deps.getLedger() === ledger) ledger.writeSnapshot(deps.snapshotPath);
+        if (deps.getLedger() === ledger) await ledger.writeSnapshot(deps.snapshotPath);
       }
       return 'ran';
     } catch (error) {

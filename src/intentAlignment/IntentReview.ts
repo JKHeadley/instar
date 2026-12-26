@@ -621,7 +621,12 @@ export class IntentReview {
   /** The owner summary: plain sentences; his words by link only, never copied; confined places never appear. */
   summaryMarkdown(fold: LedgerFold, metrics: Record<string, number | null>): string {
     const owner = [...fold.requests.values()].filter((r) => r.role === 'owner' && !r.confined);
-    const notDone = owner.filter((r) => isOpen(r) && !r.standingRule).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
+    const isOld = oldRequests(fold);
+    const hasMeasuredOutcome = (r: IntentRequest) => r.evidence.some((e) => e.measured && e.kind === 'outcome');
+    const isOldUnchecked = (r: IntentRequest) => isOld(r) && (r.state === 'open' || r.state === 'unknown') && !hasMeasuredOutcome(r);
+    const byRank = (a: IntentRequest, b: IntentRequest) => (a.rank ?? 1e9) - (b.rank ?? 1e9);
+    const oldUnchecked = owner.filter(isOldUnchecked).sort(byRank);
+    const notDone = owner.filter((r) => isOpen(r) && !r.standingRule && !isOldUnchecked(r)).sort(byRank);
     const changedFloor = new Date(this.now() - 86_400_000).toISOString();
     const changed = owner.filter((r) => r.lastOutcomeChangeAt && r.lastOutcomeChangeAt >= changedFloor);
     const linkOf = (r: IntentRequest) => {
@@ -643,12 +648,22 @@ export class IntentReview {
     if (last && !last.ok) lines.push(`> The last review did not finish (${last.at.slice(0, 16)}). This page shows the review before it.`, '');
     lines.push('## What changed today', changed.length ? changed.slice(0, 10).map((r) => `- ${linkOf(r)}: now ${stateWords[r.state]}.`).join('\n') : 'Nothing you asked for changed in what is actually live today.', '');
     lines.push(`## The ${SUMMARY_ITEMS} most important things not done`);
-    if (!notDone.length) lines.push('Everything you asked for is done or withdrawn.');
+    if (!notDone.length && !oldUnchecked.length) lines.push('Everything you asked for is done or withdrawn.');
+    if (!notDone.length && oldUnchecked.length) lines.push('I have no newer requests marked open.');
     for (const r of notDone.slice(0, SUMMARY_ITEMS)) {
       const shows = r.evidence.filter((e) => e.measured && e.kind === 'outcome').map((e) => e.summary.replace(/^\[cited\] /, '')).slice(0, 2).join('; ') || 'nothing measured yet';
       lines.push(`- ${linkOf(r)} is ${stateWords[r.state]}. You were ${told(r)}. The reads show: ${shows}. It belongs to ${r.ownerSession ? `the session "${r.ownerSession}"` : 'no session yet'}.`);
     }
     if (notDone.length > SUMMARY_ITEMS) lines.push('', `${notDone.length - SUMMARY_ITEMS} more are in the full list (GET /intent/requests).`);
+    if (oldUnchecked.length) {
+      lines.push('', '## Older messages, result not yet checked');
+      lines.push(oldUnchecked.length === 1
+        ? 'I don\'t have a verified result for 1 request from older messages.'
+        : `I don't have verified results for ${oldUnchecked.length} requests from older messages.`);
+      for (const r of oldUnchecked.slice(0, SUMMARY_ITEMS)) lines.push(`- ${linkOf(r)}`);
+      const more = oldUnchecked.length - SUMMARY_ITEMS;
+      if (more > 0) lines.push(`${more} more ${more === 1 ? 'is' : 'are'} in the full list.`);
+    }
     const noHandler = fold.episodes.filter((e) => e.status === 'no-handler');
     lines.push('', '## Stuck, no handler', noHandler.length ? `${noHandler.reduce((n, e) => n + e.requestIds.length, 0)} request(s) were sent to their session once and nothing moved; Project Momentum could not take them yet.` : 'None.');
     const withdrawn = owner.filter((r) => r.state === 'withdrawn' && r.withdrawnAt && r.withdrawnAt >= changedFloor);

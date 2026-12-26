@@ -123,6 +123,7 @@ const REGISTERED_STORES = [
  * each documented as a transient (closes itself) or a non-owning helper.
  */
 const TRANSIENT_SKIP: Record<string, string> = {
+  'src/monitoring/UsageLedgerSnapshot.worker.ts': 'worker makes one copy: its read-only handle and the new file both close in finally, then the worker ends',
   'src/import/ImportedHistoryStore.ts': 'withWriter registers its transaction-scoped writer-lock handle, then unregisters and closes it in finally',
   'src/core/GraphCustodyRetiredRoles.ts': 'Opens a retired role database briefly to purge or verify it, then closes it in the same call.',
   'src/messaging/telegram-origin/OriginStoreBackend.ts': 'worker-owned outbox handle is owned and registered by PendingRelayStore; archive handles close in finally',

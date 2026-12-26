@@ -291,25 +291,50 @@ describe('Slice 4 — snapshot restore rules', () => {
     return l;
   }
 
-  it('never writes a snapshot while the live database is empty', () => {
+  it('never writes a snapshot while the live database is empty', async () => {
     const l = mk('m1', path.join(tmp, 'empty.db'));
-    expect(l.writeSnapshot(path.join(tmp, 'snap.db')).written).toBe(false);
+    expect((await l.writeSnapshot(path.join(tmp, 'snap.db'))).written).toBe(false);
     expect(fs.existsSync(path.join(tmp, 'snap.db'))).toBe(false);
     l.close();
   });
 
-  it('restoring over a live database changes nothing', () => {
+  it('the copy is made while the calling thread does nothing else, and is complete once the promise settles', { timeout: 60_000 }, async () => {
     const l = seeded('m1', 'live.db');
-    l.writeSnapshot(path.join(tmp, 'snap.db'));
+    const target = path.join(tmp, 'snap.db');
+    const copy = l.writeSnapshot(target);
+    expect(fs.existsSync(target)).toBe(false); // the call has returned, nothing is in place yet
+    // This thread now gives nothing else a turn: work merely put off could not begin, a worker's can.
+    const still = new Int32Array(new SharedArrayBuffer(4));
+    for (let i = 0; i < 2_000 && !fs.existsSync(`${target}.tmp`); i++) Atomics.wait(still, 0, 0, 10);
+    expect(fs.existsSync(`${target}.tmp`)).toBe(true);
+    expect((await copy).written).toBe(true);
+    expect(fs.readdirSync(tmp).filter(name => name.startsWith('snap.db'))).toEqual(['snap.db']);
+    l.close();
+  });
+
+  it('a copy that fails says so and leaves the last good one in place', async () => {
+    const l = seeded('m1', 'live.db');
+    const target = path.join(tmp, 'snap.db');
+    await l.writeSnapshot(target);
+    const good = fs.readFileSync(target);
+    fs.mkdirSync(`${target}.tmp`); // no database can be opened there
+    await expect(l.writeSnapshot(target)).rejects.toThrow();
+    expect(fs.readFileSync(target).equals(good)).toBe(true);
+    l.close();
+  });
+
+  it('restoring over a live database changes nothing', async () => {
+    const l = seeded('m1', 'live.db');
+    await l.writeSnapshot(path.join(tmp, 'snap.db'));
     expect(l.importSnapshotIfEmpty(path.join(tmp, 'snap.db')).outcome).toBe('ignored-live-authoritative');
     expect(usageSummary(ctx(l), {}).total.tokens.total).toBe(1234);
     l.close();
   });
 
-  it('a lost live database is rebuilt from the snapshot with the same totals and a new generation', () => {
+  it('a lost live database is rebuilt from the snapshot with the same totals and a new generation', async () => {
     const l = seeded('m1', 'live.db');
     const gen = l.generationId;
-    l.writeSnapshot(path.join(tmp, 'snap.db'));
+    await l.writeSnapshot(path.join(tmp, 'snap.db'));
     l.close();
     const fresh = mk('m1', path.join(tmp, 'live2.db'));
     const r = fresh.importSnapshotIfEmpty(path.join(tmp, 'snap.db'));
@@ -320,18 +345,18 @@ describe('Slice 4 — snapshot restore rules', () => {
     fresh.close();
   });
 
-  it('a predecessor machine id imports re-keyed to this machine', () => {
+  it('a predecessor machine id imports re-keyed to this machine', async () => {
     const l = seeded('m-old', 'old.db');
-    l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
+    await l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
     const fresh = mk('m-new', path.join(tmp, 'new.db'));
     expect(fresh.importSnapshotIfEmpty(path.join(tmp, 'snap.db'), { isPredecessor: id => id === 'm-old' }).outcome).toBe('imported');
     expect(usageSummary(ctx(fresh), {}).machines.map(m => m.machineId)).toEqual(['m-new']);
     fresh.close();
   });
 
-  it('a replaced machine that is not a live member imports as a frozen slice, never exported', () => {
+  it('a replaced machine that is not a live member imports as a frozen slice, never exported', async () => {
     const l = seeded('m-gone', 'gone.db');
-    l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
+    await l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
     const fresh = mk('m-new', path.join(tmp, 'new.db'));
     expect(fresh.importSnapshotIfEmpty(path.join(tmp, 'snap.db')).outcome).toBe('imported-frozen');
     const s = usageSummary(ctx(fresh), {});
@@ -340,9 +365,9 @@ describe('Slice 4 — snapshot restore rules', () => {
     fresh.close();
   });
 
-  it('a live pool member\'s snapshot, or another agent\'s, is refused', () => {
+  it('a live pool member\'s snapshot, or another agent\'s, is refused', async () => {
     const l = seeded('m-live', 'live.db');
-    l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
+    await l.writeSnapshot(path.join(tmp, 'snap.db')); l.close();
     const fresh = mk('m-new', path.join(tmp, 'new.db'));
     expect(fresh.importSnapshotIfEmpty(path.join(tmp, 'snap.db'), { isLivePoolMember: id => id === 'm-live' }).outcome).toBe('refused-live-member');
     fresh.close();

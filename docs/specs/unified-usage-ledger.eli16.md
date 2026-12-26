@@ -25,7 +25,7 @@ Tests make sure each engine and each kind of conversation produces exactly one r
 ## Choices made for now (Justin can change them)
 
 1. Models with no published price stay marked "no price" rather than being estimated. An estimate can be added later, clearly labeled.
-2. Per-call detail is kept for 90 days (less if a machine passes about 2 GB of it). Hourly totals and per-conversation totals are kept for about 13 months. Daily totals are kept forever, so no day's total is ever lost; only the finer detail ages out.
+2. Per-call detail is kept for 90 days (less if a machine passes about 2 GB of it). Hourly totals and per-conversation totals are kept for about 13 months. Daily totals are kept forever, so no day's total is ever lost; only the finer detail ages out. Once an hour a small backup copy of the record is made by a helper beside the server, so the server goes on answering meanwhile.
 3. Only the owner's phone can see usage, and it never shows account or session ids.
 4. The old usage pages and the runaway-usage alerts are left exactly as they are. The bug where the old page reads the wrong folder gets its own small fix, so alerts don't suddenly change.
 

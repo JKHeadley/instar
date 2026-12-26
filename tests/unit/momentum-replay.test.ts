@@ -8,7 +8,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import cases from '../replay/momentum/cases.json';
 import { satisfies, type ReplayExpect, type ReplayLogLine } from '../../src/core/MomentumReplay.js';
-import { ReplayWorld, KEY, MIN, STOPGAP_SCRIPT, runStopgap } from '../replay/momentum/world.js';
+import { ReplayWorld, KEY, MIN, STOPGAP_SCRIPT, runStopgap, stopgapIdleDecision } from '../replay/momentum/world.js';
 import { MomentumWakeService } from '../../src/core/MomentumCaptureService.js';
 import { MomentumWakeLedger } from '../../src/core/MomentumWakeLedger.js';
 import { MomentumTurnEndQueue } from '../../src/core/MomentumTurnEndQueue.js';
@@ -23,6 +23,7 @@ import { mountProjectMomentumWriteRoutes } from '../../src/server/projectMomentu
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { MomentumCommandRunner, type CommandRunnerDeps } from '../../src/core/MomentumCommandRunner.js';
 import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { s12GateOpen, S12_RECORD_TYPES } from '../../src/core/ProjectMomentumRecords.js';
 import { chiefOfStaffRecordStoreSchema, buildLinkedProgressEvent, foldLinkedProgress, foldProjectCheckState } from '../../src/core/ChiefOfStaffStore.js';
 import { clampLoopConfig, checkStateConfigFor } from '../../src/core/ChiefOfStaffLoop.js';
@@ -1973,7 +1974,7 @@ describe('§10 scoring: wake decisions, Momentum vs the stopgap', () => {
       const momentum = w.claims.length > 0 ? 'wake' : 'leave';
       // The stopgap's decision: its own code on the fixture's screen when the script is present; otherwise its IDLE_MIN
       // rule alone (the checkpoint rule needs the script, so CI scores the simpler rule and says so in the log).
-      const legacy = STOPGAP_SCRIPT ? (runStopgap({ legacyDecision: { screen: p.screen, idleMin: p.idleMin } }) as unknown as { wake: boolean; statedCheckpoint: boolean }) : null;
+      const legacy = STOPGAP_SCRIPT ? stopgapIdleDecision(p) : null;
       const stopgap = legacy ? (legacy.wake ? 'wake' : 'leave') : p.idleMin >= STOPGAP_IDLE_MIN ? 'wake' : 'leave';
       if (momentum !== p.label) momentumWrong++;
       if (stopgap !== p.label) stopgapWrong++;
@@ -1982,6 +1983,39 @@ describe('§10 scoring: wake decisions, Momentum vs the stopgap', () => {
     }
     expect({ momentumWrong, rows }).toMatchObject({ momentumWrong: 0 });
     expect(momentumWrong).toBeLessThan(stopgapWrong);
+  });
+
+  // The total can stay the same while two fixtures swap their results, so each one is checked by name.
+  describe('the stopgap decides each paired fixture the same at any hour and in any time zone', () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'momentum-clock-')));
+    afterAll(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'momentum-replay clock test cleanup' }));
+    // The installed script's rules when it is present, else a stand-in with the same rule for a stated time: later on
+    // the same local day, at most 18 hours ahead.
+    const rules = STOPGAP_SCRIPT ? `exec(compile(open(${JSON.stringify(STOPGAP_SCRIPT)}).read(), ${JSON.stringify(STOPGAP_SCRIPT)}, "exec"))` : `
+import datetime, re
+IDLE_MIN = 20
+BUSY = re.compile(r"esc to interrupt")
+def stated_checkpoint(screen, now):
+    m = re.search(r"checkpoint at (\\d+):(\\d+) pm", screen)
+    if not m: return None
+    t = datetime.datetime.fromtimestamp(now).replace(hour=int(m.group(1)) + 12, minute=int(m.group(2)), second=0).timestamp()
+    return t if now < t <= now + 18 * 3600 else None
+`;
+    const hours = [
+      ['just before midnight Pacific', '2026-11-30T07:58:00Z'],
+      ['just after midnight Pacific', '2026-11-30T08:01:00Z'],
+      ['at noon Pacific', '2026-11-30T20:00:00Z'],
+    ] as const;
+    for (const zone of ['America/Los_Angeles', 'Asia/Tokyo']) {
+      for (const [name, clock] of hours) {
+        it(`${name}, computer set to ${zone}`, () => {
+          const script = path.join(dir, `${zone.replace('/', '-')}-${Date.parse(clock)}.py`);
+          fs.writeFileSync(script, `import os, time\nos.environ["TZ"] = "${zone}"; time.tzset()\ntime.time = lambda: ${Date.parse(clock) / 1000}\n${rules}\n`);
+          const decided = Object.fromEntries(PAIRED.map((p) => [p.id.slice(0, 2), stopgapIdleDecision(p, script).wake ? 'wake' : 'leave']));
+          expect(decided).toEqual({ P1: 'wake', P2: 'leave', P3: 'leave', P4: 'leave', P5: 'wake', P6: 'wake' });
+        }, 60_000);
+      }
+    }
   });
 });
 

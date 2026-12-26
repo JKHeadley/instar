@@ -4,7 +4,7 @@
  * tick frees the slot, housekeeping on completed ticks, and nothing is done for
  * a ledger that was closed or replaced while the tick was listing.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createUsageLedgerTick, type UsageLedgerTickLedger } from '../../src/monitoring/usageLedgerTick.js';
 import type { ScanReport } from '../../src/monitoring/UsageLedger.js';
 
@@ -67,6 +67,21 @@ describe('createUsageLedgerTick', () => {
     expect(await first).toBe('ran');
     expect(await tick()).toBe('ran');
     expect(scans).toBe(2);
+  });
+
+  it('waits for the hourly copy: no second one starts beside it, and a failed one is reported', async () => {
+    const gate = deferred<void>();
+    const ledger = fakeLedger(async () => report());
+    const started: string[] = [];
+    ledger.writeSnapshot = (p: string) => { started.push(p); return gate.promise; };
+    const { tick, seen } = harness(ledger, { housekeepingEvery: 1 });
+    const first = tick();
+    await vi.waitFor(() => expect(started).toEqual(['/snap.db']));
+    expect(await tick()).toBe('skipped');
+    gate.reject(new Error('no space'));
+    expect(await first).toBe('failed');
+    expect(started).toHaveLength(1);
+    expect(seen.errors).toEqual([new Error('no space')]);
   });
 
   it('reports a listing that does not end: at the fifth skipped tick and every fifth after, with how long it has run', async () => {

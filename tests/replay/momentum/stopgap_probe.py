@@ -3,7 +3,8 @@
 Input (stdin, JSON): {"script": path, "enrolled": {...}|null, "coverage": {...}|null, "post": [status, body],
 "cacheKeys": [...], "pending": [...], "topic": 5, "since": seconds,
 "session": {...}, "ownership": [status, body], "enrolledAgain": what the second list read answers (default: the same),
-"wakeIntake": [status, body] allows a request to the stopgap-wake intake and answers it}
+"wakeIntake": [status, body] allows a request to the stopgap-wake intake and answers it,
+"legacyDecision": {"screen": text, "idleMin": minutes, "now": seconds, when the screen was read}}
 Output (stdout, JSON): {"outcome", "sent": [suffixes], "posts": [bodies], "wakes": [stopgap-wake bodies], "pending": [rows], "stale": [...]}
 """
 import importlib.util, json, os, sys, tempfile, urllib.parse
@@ -49,9 +50,12 @@ def call(method, path, body=None):
 
 if cfg.get("legacyDecision"):
     # The script's own idle rule on a recorded screen (main(): not busy, idle for IDLE_MIN, no stated checkpoint).
+    # The fixture says when its screen was read. A stated time ("11:59 pm") means another thing at another hour or in
+    # another time zone, so neither the clock nor the zone of the computer that runs this may decide.
     import time as _t
+    os.environ["TZ"] = "America/Los_Angeles"; _t.tzset()
     screen = cfg["legacyDecision"]["screen"]; idle = cfg["legacyDecision"]["idleMin"]
-    now = _t.time()
+    now = cfg["legacyDecision"]["now"]
     tail = "\n".join(screen.strip().splitlines()[-25:])
     idle_kind = (not m.BUSY.search(tail)) and idle >= m.IDLE_MIN
     cp = m.stated_checkpoint(screen, now)

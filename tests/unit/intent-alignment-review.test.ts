@@ -291,6 +291,104 @@ describe('IntentReview — messages rescued later are old and stay silent', () =
     for (let day = 0; day < 3; day++) { judged = []; await review.run('full'); expect(judged).toHaveLength(1); now += DAY; }
     expect(ids.every((id) => store.fold(false).requests.get(id)!.checkedAt !== null)).toBe(true);
   });
+
+  it('summary separates an old unchecked request from the not-done list', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    expect(markdown).toContain('## Older messages, result not yet checked');
+    const sourceKey = store.fold(false).requests.get(old)!.sources[0]!.sourceKey;
+    expect(markdown).toContain("I don't have a verified result for 1 request from older messages.");
+    expect(markdown).toContain(sourceKey);
+    expect(markdown).not.toContain(`${sourceKey} is not started`);
+  });
+
+  it('keeps an old request with a measured outcome in the not-done list', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    const request = store.fold(false).requests.get(old)!;
+    store.put({
+      t: 'state', requestId: old, state: 'open', checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt: null,
+      outcomeHash: null, inputHash: 'test', evidence: [{ readId: 'outcome-read', kind: 'outcome', measured: true, summary: 'checked' }],
+      link: { project: null, card: null, commitment: null }, ownerSession: null, expectedAt: null, rank: request.rank,
+      rankReason: request.rankReason, fallback: false, challengeHoldHash: null,
+    });
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    expect(markdown).toContain(`${request.sources[0]!.sourceKey} is not started`);
+    expect(markdown).not.toContain('## Older messages, result not yet checked');
+  });
+
+  it('keeps an old in-progress request in the not-done list', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    const request = store.fold(false).requests.get(old)!;
+    store.put({
+      t: 'state', requestId: old, state: 'in-progress', checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt: null,
+      outcomeHash: null, inputHash: 'test', evidence: [], link: { project: null, card: null, commitment: null },
+      ownerSession: null, expectedAt: null, rank: request.rank, rankReason: request.rankReason,
+      fallback: false, challengeHoldHash: null,
+    });
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    expect(markdown).toContain(`${request.sources[0]!.sourceKey} is in progress`);
+    expect(markdown).not.toContain('I don\'t have a verified result');
+  });
+
+  it('a newer source makes a rescued request current', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    intake.receipt(row(2, 'Is the Devices page done?'));
+    await intake.queue.drain();
+    const latest = store.fold(false).receipts.find((r) => r.nativeId === '2')!;
+    store.put({ ...latest, asks: [{ kind: 'check-in', targetId: old, projectTag: null, dueAt: null, priorityWeight: 0 }] });
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    expect(markdown).toContain(`${store.fold(false).requests.get(old)!.sources[0]!.sourceKey} is not started`);
+    expect(markdown).not.toContain('older messages.');
+  });
+
+  it('keeps old and new requests in their separate lists', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    intake.receipt(row(2, 'Show the battery level on the tile'));
+    await intake.queue.drain();
+    const fold = store.fold(false);
+    const current = [...fold.requests.values()].find((r) => r.id !== old)!;
+    const oldKey = fold.requests.get(old)!.sources[0]!.sourceKey;
+    const markdown = review.summaryMarkdown(fold, {});
+    expect(markdown).toContain(`${current.sources[0]!.sourceKey} is not started`);
+    expect(markdown).toContain(oldKey);
+    expect(markdown).not.toContain(`${oldKey} is not started`);
+  });
+
+  it('lists the older requests by rank', async () => {
+    const texts = ['Rename the Phones page to Devices', 'Show the battery level on the tile', 'Sort the invoices by month'];
+    const keys: string[] = [];
+    for (const [i, text] of texts.entries()) {
+      const id = await rescued(i + 1, text);
+      const request = store.fold(false).requests.get(id)!;
+      keys.push(request.sources[0]!.sourceKey);
+      store.put({
+        t: 'state', requestId: id, state: 'open', checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt: null,
+        outcomeHash: null, inputHash: 'test', evidence: [], link: { project: null, card: null, commitment: null },
+        ownerSession: null, expectedAt: null, rank: 3 - i, rankReason: request.rankReason, fallback: false, challengeHoldHash: null,
+      });
+    }
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    const at = keys.map((key) => markdown.indexOf(key));
+    expect(at.every((place) => place > 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => b - a));
+  });
+
+  it('counts only older requests in the older full-list remainder', async () => {
+    await rescuedMany(11);
+    const markdown = review.summaryMarkdown(store.fold(false), {});
+    expect(markdown).toContain('1 more is in the full list.');
+  });
+
+  it('never shows a confined old request and says done when nothing remains', async () => {
+    confinedRoom = true;
+    await rescued(1, 'Rename the Phones page to Devices');
+    const confinedMarkdown = review.summaryMarkdown(store.fold(false), {});
+    expect(confinedMarkdown).not.toContain('## Older messages');
+    expect(confinedMarkdown).toContain('Everything you asked for is done or withdrawn.');
+    const empty = store.fold(false);
+    empty.requests.clear(); empty.receipts.length = 0;
+    expect(review.summaryMarkdown(empty, {})).toContain('Everything you asked for is done or withdrawn.');
+  });
 });
 
 describe('IntentReview routing and summary', () => {
