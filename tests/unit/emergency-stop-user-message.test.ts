@@ -18,6 +18,7 @@ import {
   emergencyStopUserMessage,
   EMERGENCY_STOP_USER_MESSAGES,
 } from '../../src/messaging/shared/emergencyStopUserMessage.js';
+import { EmergencyStopOutcomeStore, telegramStopKey } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -108,7 +109,7 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     // Tokenless adapter: no polling — but processUpdate runs. Capture what the
     // person in the topic would have been sent.
     adapter = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 4242 } as never, tmpDir);
-    adapter.sendToTopic = async (_topic: number, text: string) => { sent.push(text); };
+    adapter.sendToTopic = async (topicId: number, text: string) => { sent.push(text); return { topicId, messageId: sent.length }; };
     // reaper-open-work-revival D1.5: custody is known only on an explicit true
     // from the server's cleanup hook (an unbound hook reads as custody unknown).
     adapter.onSentinelStopCustody = () => true;
@@ -116,6 +117,19 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
 
   afterEach(() => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'emergency-stop-user-message:cleanup' });
+  });
+
+  it('keeps polling ordinary with the sentinel switched off', async () => {
+    const route = vi.fn();
+    adapter.onTopicMessage = route;
+    await (adapter as unknown as { processUpdate(u: unknown): Promise<void> }).processUpdate(textUpdate(123, 'Kill it. Now.'));
+    expect(route).toHaveBeenCalledOnce();
+    const store = new EmergencyStopOutcomeStore(tmpDir);
+    try {
+      expect(store.get(telegramStopKey(-1001, 123, 1))).toMatchObject({
+        judge: 'route-through', outcome: 'route-through', original: '',
+      });
+    } finally { store.close(); }
   });
 
   it('kill landed → the person is told "Session terminated."', async () => {

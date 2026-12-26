@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-a-possible-stop-reaches-the-session",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T10:40:20.489Z",
+  "artifactPath": "upgrades/side-effects/group-a-possible-stop-reaches-the-session.md",
+  "artifactSha256": "21ac5bfb9c2079d4d0b1ef8403e0d4cfb7fb30baea4490178f9de6e51543fa8e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MessageSentinel.ts",
+    "src/core/emergencyStopJudge.ts",
+    "src/core/maybeStop.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "tests/e2e/telegram-maybe-stop.test.ts",
+    "tests/integration/operator-channel-sacred-wiring.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts",
+    "tests/unit/emergency-stop-user-message.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It uses the two existing ways, the existing record and the existing key queue. No route, setting or stored format is added; one new small file holds the mark.",
+  "eli16Path": "upgrades/side-effects/a-possible-stop-reaches-the-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-possible-stop-reaches-the-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0ea3ba53b55daebdd4761aaa05dce427eab6a3730bbff8dfab861a6cce582002",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T10:40:21.250Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

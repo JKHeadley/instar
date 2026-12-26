@@ -1,3 +1,4 @@
+import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
@@ -1106,7 +1107,7 @@ export class TelegramAdapter implements MessagingAdapter {
     category: 'emergency-stop' | 'pause' | 'redirect' | 'normal';
     action: { type: string; message?: string };
     reason?: string;
-  } | null>) | null = null;
+  } | MaybeStop | null>) | null = null;
 
   onSentinelSessionIdentity?: (sessionName: string) => string | null;
   onSentinelSessionStartedAt?: (sessionId: string) => string | undefined;
@@ -7404,6 +7405,7 @@ export class TelegramAdapter implements MessagingAdapter {
     // kill/pause the session even when the session is mid-tool-call.
     const stopSender = msg as unknown as Record<string, unknown>;
     const couldStop = !msg.from.is_bot && !isForwarded && !stopSender.sender_chat && !stopSender.via_bot;
+    let possibleStop: MaybeStop | null = null;
     const stopOwner = this.getVerifiedOwner();
     if (couldStop && this.matchesStopSource(msg.chat.id, numericTopicId) && (stopOwner === undefined || msg.from.id === stopOwner)) {
       let consumed = false;
@@ -7480,8 +7482,10 @@ export class TelegramAdapter implements MessagingAdapter {
           const sessionName = this.topicToSession.get(numericTopicId);
           const sessionId = sessionName ? this.onSentinelSessionIdentity?.(sessionName) ?? null : null;
           const classification = existing ? null
-            : exact || botIdentityUnavailable ? { category: 'emergency-stop', reason: 'Exact emergency command' }
+            : exact || botIdentityUnavailable ? { category: 'emergency-stop' as const, reason: 'Exact emergency command' }
             : store && commandText !== null ? await this.onSentinelIntercept?.(commandText, numericTopicId, key) : null;
+          if (classification?.category === 'maybe-stop') possibleStop = classification;
+          if (existing?.judge === 'maybe-stop' && this.onSentinelIntercept) possibleStop = maybeStop('Saved warning');
           if (classification?.category === 'emergency-stop') {
             consumed = true;
             const reservation = { key, topicId: numericTopicId, messageId: String(msg.message_id),
@@ -7612,8 +7616,9 @@ export class TelegramAdapter implements MessagingAdapter {
             return;
           }
           if (!existing && store && !store.reserve({ key, topicId: numericTopicId, messageId: String(msg.message_id),
-            original: '', sessionName: null, sessionId: null, judge: 'route-through', startedAt: Date.now() }, true)) {
+            original: '', sessionName: null, sessionId: null, judge: possibleStop ? 'maybe-stop' : 'route-through', startedAt: Date.now() }, true)) {
             const winner = store.get(key);
+            if (winner && this.onSentinelIntercept) possibleStop = winner.judge === 'maybe-stop' ? maybeStop('Saved warning') : null;
             if (winner && winner.outcome !== 'route-through') {
               await acknowledge(winner);
               return;
@@ -7673,6 +7678,7 @@ export class TelegramAdapter implements MessagingAdapter {
         // The poll offset advances only after processUpdate returns. Await the
         // routing acknowledgment so restart redrive cannot race an unsettled
         // single-agent cross-machine forward.
+        if (possibleStop) deliverMaybeStop(message);
         await this.onTopicMessage(message);
       } catch (err) {
         console.error(`[telegram] Topic message handler error: ${err}`);

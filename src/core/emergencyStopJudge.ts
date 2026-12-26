@@ -48,7 +48,7 @@ export function buildEmergencyStopJudge(input: {
   /** The Codex account for the backup call (see pickStopJudgeAccount); absent or null ⇒ no backup call. */
   pickAccount?: () => { accountId: string; configHome: string } | null;
   provenance: () => JudgmentProvenanceLog | null;
-}): (message: string) => Promise<boolean | null> {
+}): (message: string) => Promise<boolean | null | 'not-attempted'> {
   const secrets = new SecretStore({ stateDir: input.stateDir, forceFileKey: input.forceFileKey });
   const gateway = new JevFirstDecision({
     readKey: () => {
@@ -60,9 +60,9 @@ export function buildEmergencyStopJudge(input: {
   });
   return async message => {
     const scrubbed = scrubForStore(message, { maxBytes: point.maxStateBytes });
-    if (scrubbed.error || scrubbed.truncated) return null;
+    if (scrubbed.error || scrubbed.truncated) return 'not-attempted';
     const state = JSON.stringify({ incomingMessage: scrubbed.text });
-    if (Buffer.byteLength(state, 'utf8') > point.maxStateBytes) return null;
+    if (Buffer.byteLength(state, 'utf8') > point.maxStateBytes) return 'not-attempted';
     let unavailable = false;
     const result = await gateway.decide({
       point,
@@ -100,6 +100,11 @@ export function buildEmergencyStopJudge(input: {
         return { answer: false, model: 'unavailable' };
       },
     });
-    return unavailable ? null : result.answer;
+    // A backup yes can stop work. A backup no settles an uncertain
+    // judgment, but cannot replace a missing or invalid Jev answer.
+    if (unavailable && ['no-key', 'scrub-error', 'oversize', 'off'].includes(result.reason)) return 'not-attempted';
+    if (unavailable) return null;
+    if (!result.answer && ['jev-error', 'wrong-model', 'invalid-answer'].includes(result.reason)) return null;
+    return result.answer;
   };
 }

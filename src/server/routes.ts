@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
+import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { normalizeStopTopicId, withdrawYieldSafetyCommitments } from '../monitoring/operatorStopTopic.js';
 import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
@@ -35163,6 +35164,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ ok: true, sentinel: 'stop-authority-unavailable', killed: false });
       return;
     }
+    let possibleStop: MaybeStop | null = null;
     const verifiedStopOwner = verifiedTelegramStopOwner || trust?.sender?.role === 'owner';
     const mayStopOwnConversation = typeof text === 'string' && (verifiedStopOwner || trust?.sender?.role === 'team');
     if (mayStopOwnConversation) {
@@ -35252,9 +35254,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const identify = ctx.telegram?.onSentinelSessionIdentity
           ?? (ctx.state.findSessionByTmux ? (name: string) => ctx.state.findSessionByTmux(name)?.id ?? null : undefined);
         const sessionId = sessionName ? identify?.(sessionName) ?? null : null;
-        const decision = existing ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
+        const decision = existing || possibleStop ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
           ? { disposition: 'kill', method: 'fast-path', reason: 'Exact emergency command' }
           : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null;
+        if (verifiedTelegramStopOwner && ctx.sentinel && (existing?.judge === 'maybe-stop'
+          || (decision && 'degraded' in decision && decision.degraded && decision.method !== 'default'))) {
+          possibleStop ??= maybeStop('Stop intent could not be judged');
+        }
         if (decision?.disposition === 'kill' || decision?.disposition === 'pause') {
           if (decision.disposition === 'kill') {
             consumed = true;
@@ -35465,8 +35471,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         }
         if (!existing && store && !store.reserve({ key, topicId: Number(topicId), messageId: String(trust?.eventId ?? messageId),
-          original: '', sessionName: null, sessionId: null, judge: 'route-through', startedAt: Date.now() }, true)) {
+          original: '', sessionName: null, sessionId: null, judge: possibleStop ? 'maybe-stop' : 'route-through', startedAt: Date.now() }, true)) {
           const winner = store.get(key);
+          if (verifiedTelegramStopOwner && ctx.sentinel && winner) possibleStop = winner.judge === 'maybe-stop' ? maybeStop('Saved warning') : null;
           if (winner && winner.outcome !== 'route-through') {
             const killed = await acknowledgeRecord(winner);
             res.json({ ok: true, sentinel: 'emergency-stop', killed });
@@ -35777,6 +35784,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // "✓ Delivered" for it (Echo Bugs 10000002533).
         let refused = false;
         try { refused = ctx.telegram.isInboundRefused?.(Number(topicId), typeof fromUserId === 'number' && Number.isSafeInteger(fromUserId) && fromUserId > 0 ? fromUserId : 0) === true; } catch { /* @silent-fallback-ok: an unreadable verdict leaves the reply as before; the gate itself still decides */ refused = false; }
+        if (possibleStop) deliverMaybeStop(message);
         const delivered = ctx.telegram.onTopicMessage(message) as unknown;
         if (trust) await delivered;
         if (credMask?.removed && credMask.team && !refused) {

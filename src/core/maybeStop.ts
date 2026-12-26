@@ -1,0 +1,32 @@
+import type { SessionManager } from './SessionManager.js';
+
+export function maybeStop(reason: string) {
+  return { category: 'maybe-stop', action: { type: 'deliver-now' }, reason } as const;
+}
+export type MaybeStop = ReturnType<typeof maybeStop>;
+
+// Only the two verified ingress paths can mark the actual Message. Neither
+// text nor copied metadata can authorize a key press. Keep the original text
+// intact for logging, signature verification and command handling.
+const pending = new WeakSet<object>();
+export function deliverMaybeStop(message: object): void {
+  pending.add(message);
+}
+
+export function maybeStopText(message: object, text: string): string {
+  return pending.has(message) ? 'This may be a stop. Read it first; if it is one, stop. If it is not, answer it and go on with your work.\n' + text : text;
+}
+
+// Only after local routing has selected a live target. Escape goes into the
+// same pane queue before submit. Idle and unreadable panes need no key.
+export async function interruptMaybeStop(
+  message: object, session: string, manager: Pick<SessionManager, 'checkSessionWorkState' | 'sendKey'>,
+): Promise<void> {
+  if (!pending.delete(message)) return;
+  try {
+    const state = await manager.checkSessionWorkState(session, { residentHelpersIdle: true, ownBackgroundIdle: true });
+    if (state === 'working') manager.sendKey(session, 'Escape');
+  } catch {
+    // @silent-fallback-ok — a failed probe or key must never prevent delivery with the warning.
+  }
+}

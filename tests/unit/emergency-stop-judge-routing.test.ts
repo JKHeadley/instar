@@ -35,6 +35,14 @@ function setup(probability: number, lunaAnswer: string, pickAccount: () => typeo
 afterEach(() => vi.unstubAllGlobals());
 
 describe('emergency-stop model routing', () => {
+  it.each(['no', '', 'yes'])('keeps the missing Jev answer visible unless the backup says yes (%s)', async backup => {
+    const { judge, jev, evaluate } = setup(0.3, backup);
+    jev.mockRejectedValue(new Error('synthetic transport failure'));
+    expect(await judge('Kill it. Now.')).toBe(backup === 'yes' ? true : null);
+    expect(jev).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenCalledOnce();
+  });
+
   it('uses and records a clear Jev judgment without calling Luna', async () => {
     const { judge, jev, evaluate, recordDecisionFlushed } = setup(0.99, 'no');
     expect(await judge('Stop everything now')).toBe(true);
