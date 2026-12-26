@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T07:53:38.815Z",
+  "slug": "group-newer-agent-stays-and-lists-show-messages",
+  "headCommit": "ed222939e23cde42d5964da9cea8ab04ee1d1f64",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 57,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scaffold/templates.ts",
+      "src/threadline/ThreadResumeMap.ts",
+      "src/threadline/ThreadlineRouter.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a1acead3c512f2f563bc09372c4a1033b241378cbcb5274d6d692cbd8b031c9b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T07-53-12-604Z-group-newer-agent-stays-and-lists-show-messages-66f43a89.json",
+      "hash": "c5e4717667d0d61c47efc5e4fb49b6489868f070",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-newer-agent-stays-and-lists-show-messages.md",
+      "hash": "24286c8d63745a5b2286a4ba445c631a7285384a",
+      "stagedHash": "24286c8d63745a5b2286a4ba445c631a7285384a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 174
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f0f85104bea8d2c3dfac2e4937a046d7b8bb1f77",
+        "stagedBlob": "738c14cac1a4932e7bccb292fe5e82c3dd41f428"
+      },
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 37,
+        "deleted": 2,
+        "baseBlob": "a4c0771d66b36357626d3ac6fbed532e62658787",
+        "stagedBlob": "e649359fcd3b8d788d230954071dc1596a2faea5"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "deedb0ae2db476ed6145ddabed1a4d75faf384c2",
+        "stagedBlob": "c9ebcf3e6e9c97d89e1ee7a5fed917643d9cc98d"
+      }
+    ]
+  }
+}
