@@ -30,7 +30,7 @@ import { verifyHistoricalOriginAttestation } from './OriginAttestation.js';
 import type { OriginVerificationKey } from './OriginAttestation.js';
 import { OriginUnrecordedReceipts } from './OriginUnrecordedReceipts.js';
 import { heldExpiryReportDue } from './TokenlessNoticeBrakes.js';
-import { definiteSessionLine, isStaleRelease, lateDeliverySessionBatch, lateLineForParseMode, lateRecoveredReplyNotice, LATE_REPLY_THRESHOLD_MS, ownerUnstatedSessionLine, retirementSessionLine, STALE_HELD_RELEASE_MS, uncertainSessionLine } from './SessionDeliveryNotice.js';
+import { definiteSessionLine, deliveryNoticeFailure, isStaleRelease, lateDeliverySessionBatch, lateLineForParseMode, lateRecoveredReplyNotice, LATE_REPLY_THRESHOLD_MS, ownerUnstatedSessionLine, retirementSessionLine, STALE_HELD_RELEASE_MS, uncertainSessionLine } from './SessionDeliveryNotice.js';
 import type { RetireResult, RetirementReason, RetirementRow } from './OriginStoreBackend.js';
 import type { DefiniteFailureCause } from './SessionDeliveryNotice.js';
 import { forwardExpiryArm } from './OriginForwardToHolder.js';
@@ -266,8 +266,7 @@ export class TelegramOriginRuntime {
           }
           Promise.resolve(options.onSessionDeliveryHeld?.({ source, operationId, reason, chatId: destination.chatId,
             threadId: destination.topicId === null ? null : Number(destination.topicId), state: uncertain ? 'outcome-unknown' : 'held', uncertain }))
-            .catch(error => console.warn('[telegram-origin] session delivery notice unavailable',
-              error instanceof Error ? error.name : 'unknown-error'));
+            .catch(error => console.warn('[telegram-origin] session delivery notice unavailable', deliveryNoticeFailure(error)));
         }
         if (!['all-durable-recording-sinks-unavailable', 'execution-admission-unavailable',
           'origin-execution-state-unavailable', 'held-payload-capacity-unavailable'].includes(reason)) return;
@@ -1186,8 +1185,7 @@ export class TelegramOriginRuntime {
         const awaitingAnswer = row.state === 'held' && readPolicyVerdict(row.policyVerdict ?? null)?.class === 'advisory';
         if (!row.ownerUnstated && !foreignPolicyEnding && !awaitingAnswer) {
           try { await this.options.onSessionDeliveryHeld({ ...row, source: 'scan' }); }
-          catch (error) { console.warn('[telegram-origin] session delivery notice retry retained',
-            error instanceof Error ? error.name : 'unknown-error'); }
+          catch (error) { console.warn('[telegram-origin] session delivery notice retry retained', deliveryNoticeFailure(error)); }
         }
         try { await this.scanSessionLine(row); } catch { /* retried on the next scan */ }
       }

@@ -124,3 +124,15 @@ export function retirementSessionLine(input: { operationId: string; ageMs: numbe
   return `Your reply \`${input.operationId}\`, written ${replyAge(input.ageMs)} ago, was not sent: it waited longer than ` +
     `${Math.round(STALE_HELD_RELEASE_MS / 60_000)} minutes (${why}) and is too old to send without your check. ${ref} Send it again only if it is still right.`;
 }
+
+/** Codes of the runtime and the database that say why a step failed and name nobody. Any other code stays unsaid. */
+const PLAIN_FAILURE_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EADDRNOTAVAIL', 'EMFILE', 'ENOSPC',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'SQLITE_BUSY', 'SQLITE_FULL', 'ERR_MODULE_NOT_FOUND']);
+
+/** For the log: the kind of the error, the step the reporter was at and a plain code. Never its message, which can name a destination. */
+export function deliveryNoticeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown-error';
+  const step: unknown = Reflect.get(error, Symbol.for('instar.delivery-notice-step'));
+  const code = [error, error.cause].map((e) => (e as { code?: unknown } | undefined)?.code).find((c) => typeof c === 'string' && PLAIN_FAILURE_CODES.has(c));
+  return `${error.name}, step: ${typeof step === 'string' ? step : 'not named'}${code ? `, code: ${code}` : ''}`;
+}

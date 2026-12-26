@@ -62,7 +62,7 @@ import type { SessionManager } from '../core/SessionManager.js';
 import type { StateManager } from '../core/StateManager.js';
 import type { QuotaTracker } from '../monitoring/QuotaTracker.js';
 import type { CanRunJobResult, IntelligenceProvider, MessagingAdapter, SkipReason } from '../core/types.js';
-import { TOPIC_STYLE } from '../messaging/TelegramAdapter.js';
+import { TOPIC_STYLE, TELEGRAM_RETRIED_HOLD_REASONS } from '../messaging/TelegramAdapter.js';
 import type { JobDefinition, JobSchedulerConfig, JobState, JobPriority, Session } from '../core/types.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import { TelegramOriginHoldError } from '../messaging/telegram-origin/types.js';
@@ -4418,6 +4418,23 @@ export class JobScheduler {
         });
       } catch (sendError) {
         if (!this.isCurrentFailureAlertAttempt(stateKey, attemptId)) return;
+        if (sendError instanceof TelegramOriginHoldError &&
+            ((sendError.outcome === 'held' && sendError.operationId !== null && TELEGRAM_RETRIED_HOLD_REASONS.includes(sendError.reason)) ||
+              sendError.outcome === 'accepted-unrecorded')) {
+          alertState.deliveryAttempts = 0;
+          alertState.recordedAt = new Date(now).toISOString();
+          alertState.nextEligibleAt = new Date(now + 24 * 60 * 60_000).toISOString();
+          delete alertState.activeAttemptId;
+          this.state.set(stateKey, alertState);
+          this.scheduleFailureAlert(job, alertState);
+          this.state.appendEvent({
+            type: 'job_alert_recorded',
+            summary: `Failure alert recorded for ${job.slug}`,
+            timestamp: new Date(now).toISOString(),
+            metadata: { slug: job.slug, deliveryOutcome: sendError.outcome },
+          });
+          return;
+        }
         this.recordFailureAlertDeliveryFailure(
           job,
           alertState,

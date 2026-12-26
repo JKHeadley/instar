@@ -12,7 +12,7 @@
  * parser output must contain NONE of them. Only role + KeyExpiry survive.
  */
 import { describe, it, expect } from 'vitest';
-import { parseTailscaleStatus, soonestKeyExpiry } from '../../src/core/tailscaleStatusParser.js';
+import { expiredKey, parseTailscaleStatus, soonestKeyExpiry } from '../../src/core/tailscaleStatusParser.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
 
 // Loaded per-test where the lint's realness contract requires it; shared here
@@ -134,10 +134,16 @@ describe('tailscaleStatusParser — mesh scoping', () => {
     expect(soonest!.inDays).toBeGreaterThan(90);
   });
 
-  it('un-scoped: the same input still reports the dead node (the pre-fix behaviour)', () => {
+  it('un-scoped: the dead node no longer hides the next key that will expire', () => {
     const soonest = soonestKeyExpiry(parseTailscaleStatus(raw), NOW);
-    expect(soonest?.expiresAtIso).toBe('2026-08-13T05:48:14.000Z');
-    expect(soonest!.inDays).toBeLessThan(0);
+    expect(soonest?.expiresAtIso).toBe('2026-12-11T18:50:57.000Z');
+  });
+
+  it('an expired peer key is named while it is recent, and no longer', () => {
+    const parse = parseTailscaleStatus(raw);
+    expect(expiredKey(parse, NOW, { peerDays: 17 })).toMatchObject({ role: 'peer', expiresAtIso: '2026-08-13T05:48:14.000Z' });
+    expect(expiredKey(parse, NOW, { peerDays: 14 })).toBeNull();
+    expect(expiredKey(parseTailscaleStatus(raw, new Set([MESH_IP])), NOW, { peerDays: 17, meshScopedOnly: true })).toBeNull();
   });
 
   it('no address set ⇒ every node backs a rope (back-compatible)', () => {

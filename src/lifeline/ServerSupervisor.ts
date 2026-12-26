@@ -719,22 +719,32 @@ export class ServerSupervisor extends EventEmitter {
 
     if (this.tmuxPath && this.isServerSessionAlive()) {
       this.captureCrashOutput();
-      this.cleanupChildProcesses();
+      // Only listed here: the server is one of them, and a second signal cuts its orderly shutdown short.
+      const children = this.listChildProcesses();
       try {
         // Send C-c for graceful shutdown
         execFileSync(this.tmuxPath, ['send-keys', '-t', `=${this.serverSessionName}:`, 'C-c'], {
           stdio: 'ignore', timeout: 5000,
         });
-        await new Promise(r => setTimeout(r, 3000));
-        if (this.detached) { console.log('[Supervisor] detached during graceful restart — leaving the server to the next lifeline'); return false; }
+      } catch { /* @silent-fallback-ok — the signals below still end it */ }
+      await new Promise(r => setTimeout(r, 3000));
+      if (this.detached) { console.log('[Supervisor] detached during graceful restart — leaving the server to the next lifeline'); return false; }
 
+      const tooSlow = this.isServerSessionAlive();
+      // Whatever outlived the Ctrl-C. A server among them closes its databases on this second signal and exits.
+      this.endProcesses(children);
+      if (tooSlow) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (this.detached) return false;
         // Force kill if still alive
         if (this.isServerSessionAlive()) {
-          execFileSync(this.tmuxPath, ['kill-session', '-t', `=${this.serverSessionName}`], {
-            stdio: 'ignore',
-          });
+          try {
+            execFileSync(this.tmuxPath, ['kill-session', '-t', `=${this.serverSessionName}`], {
+              stdio: 'ignore',
+            });
+          } catch { /* ignore */ }
         }
-      } catch { /* ignore */ }
+      }
     }
 
     // Wait for port release
@@ -2784,34 +2794,53 @@ export class ServerSupervisor extends EventEmitter {
    * but will become orphans when the tmux session is killed.
    */
   private cleanupChildProcesses(): void {
-    if (!this.tmuxPath) return;
+    this.endProcesses(this.listChildProcesses());
+  }
+
+  /** The processes below the server's pane, each with its start time: a number alone can be given to a new process. */
+  private listChildProcesses(): Map<number, string> {
+    if (!this.tmuxPath) return new Map();
     try {
       const panePid = execFileSync(this.tmuxPath, [
         'list-panes', '-t', `=${this.serverSessionName}`, '-F', '#{pane_pid}',
       ], { encoding: 'utf-8', timeout: 5000 }).trim().split('\n')[0];
 
-      if (!panePid) return;
+      if (!panePid) return new Map();
 
       const descendants = shellExec(
         `pgrep -P ${panePid} 2>/dev/null; pgrep -g ${panePid} 2>/dev/null`,
       ).trim().split('\n').filter(Boolean).map(Number).filter(n => !isNaN(n));
 
-      const unique = [...new Set(descendants)].filter(pid => pid !== parseInt(panePid));
-
-      if (unique.length > 0) {
-        console.log(`[Supervisor] Cleaning up ${unique.length} child process(es) before restart: ${unique.join(', ')}`);
-        for (const pid of unique) {
-          try { process.kill(pid, 'SIGTERM'); } catch { /* already dead */ }
-        }
-        setTimeout(() => {
-          if (this.detached) return; // the lifeline let go of the server (and its children) meanwhile
-          for (const pid of unique) {
-            try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch { /* dead */ }
-          }
-        }, 3000);
-      }
+      return this.processStartTimes([...new Set(descendants)].filter(pid => pid !== parseInt(panePid)));
     } catch { // @silent-fallback-ok — cleanup is best-effort
+      return new Map();
     }
+  }
+
+  private processStartTimes(pids: number[]): Map<number, string> {
+    if (pids.length === 0) return new Map();
+    const rows = shellExec(`ps -o pid=,lstart= -p ${pids.join(',')}`).trim().split('\n');
+    return new Map(rows.map(row => /^\s*(\d+)\s+(\S.*?)\s*$/.exec(row)).filter(m => m !== null).map(m => [Number(m[1]), m[2]]));
+  }
+
+  /** SIGTERM now and SIGKILL after 3 s, only to those that are still the same process. */
+  private endProcesses(listed: Map<number, string>): void {
+    const same = (): number[] => {
+      const now = this.processStartTimes([...listed.keys()]);
+      return [...listed.keys()].filter(pid => now.get(pid) === listed.get(pid));
+    };
+    const remaining = same();
+    if (remaining.length === 0) return;
+    console.log(`[Supervisor] Cleaning up ${remaining.length} child process(es) before restart: ${remaining.join(', ')}`);
+    for (const pid of remaining) {
+      try { process.kill(pid, 'SIGTERM'); } catch { /* already dead */ }
+    }
+    setTimeout(() => {
+      if (this.detached) return; // the lifeline let go of the server (and its children) meanwhile
+      for (const pid of same()) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* dead */ }
+      }
+    }, 3000);
   }
 
   // ── Legacy flag handling (backward compatibility) ──────────────
