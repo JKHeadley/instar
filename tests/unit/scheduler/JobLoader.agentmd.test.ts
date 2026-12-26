@@ -11,7 +11,7 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadJobs } from '../../../src/scheduler/JobLoader.js';
+import { loadJobs, loadJobsDetailed, rejectedJob } from '../../../src/scheduler/JobLoader.js';
 import {
   loadAgentMdJobs,
   validateManifest,
@@ -32,6 +32,64 @@ describe('JobLoader · agentmd (Phase 1a)', () => {
     agents.push(a);
     return a;
   }
+
+  // ── Rejected job projection ───────────────────────────────────────────
+
+  describe('rejected job projection', () => {
+    it('lists a broken schedule file while preserving a healthy job', () => {
+      const a = setup({
+        manifests: { healthy: mkManifest({ slug: 'healthy' }) },
+        instarMd: { healthy: mkAgentMd() },
+        extras: { 'jobs/schedule/broken-schedule.json': '{not-json' },
+        jobsJson: [],
+      });
+      const result = loadJobsDetailed(a.jobsFile, { quiet: true });
+      expect(result.jobs.map((job) => job.slug)).toEqual(['healthy']);
+      expect(result.rejectedJobs).toEqual([{ slug: 'broken-schedule', reason: 'invalid-job-file' }]);
+    });
+
+    it('lists an enabled job whose markdown file is missing', () => {
+      const a = setup({
+        manifests: { 'missing-body': mkManifest({ slug: 'missing-body', origin: 'user' }) },
+        jobsJson: [],
+      });
+      expect(loadJobsDetailed(a.jobsFile, { quiet: true }).rejectedJobs)
+        .toEqual([{ slug: 'missing-body', reason: 'invalid-job-file' }]);
+    });
+
+    it('does not list a loaded job when its lock mismatches', () => {
+      const a = setup({
+        manifests: { loaded: mkManifest({ slug: 'loaded' }) },
+        instarMd: { loaded: mkAgentMd() },
+        extras: { 'jobs/instar.lock.json': '{damaged' },
+        jobsJson: [],
+      });
+      const result = loadJobsDetailed(a.jobsFile, { quiet: true });
+      expect(result.jobs.map((job) => job.slug)).toEqual(['loaded']);
+      expect(result.rejectedJobs).toEqual([]);
+    });
+
+    it('does not list a damaged lock file without a job slug', () => {
+      const a = setup({
+        extras: { 'jobs/instar.lock.json': '{damaged' },
+        jobsJson: [],
+      });
+      expect(loadJobsDetailed(a.jobsFile, { quiet: true }).rejectedJobs).toEqual([]);
+    });
+
+    it('keeps the safe slug and reason for a peer rejection row', () => {
+      expect(rejectedJob(undefined, 'peer-job', 'invalid-job-file'))
+        .toEqual({ slug: 'peer-job', reason: 'invalid-job-file' });
+    });
+
+    it('lists a broken schedule file even when jobs.json is missing', () => {
+      const a = setup({
+        extras: { 'jobs/schedule/broken-only.json': '{not-json' },
+      });
+      expect(loadJobsDetailed(a.jobsFile, { quiet: true }).rejectedJobs)
+        .toEqual([{ slug: 'broken-only', reason: 'invalid-job-file' }]);
+    });
+  });
 
   // ── Happy path ────────────────────────────────────────────────────────
 

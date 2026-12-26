@@ -19,6 +19,7 @@ import {
   StaleOwnerReleaseEngine,
   advertSetFresh,
   DEFAULT_STALE_OWNER_RELEASE_CONFIG,
+  mergeStaleOwnerReleaseLiveSettings,
   validateStaleOwnerReleaseInvariants,
   deriveOwnershipLeaseState,
   type StaleOwnerReleaseDeps,
@@ -688,5 +689,42 @@ describe('leaveOutMachineIds: a machine that sleeps by nature is not emptied', (
 
   it('the server hands the setting to the engine', () => {
     expect(fs.readFileSync('src/commands/server.ts', 'utf-8')).toContain('leaveOutMachineIds: c.leaveOutMachineIds ?? []');
+  });
+});
+
+
+describe('mergeStaleOwnerReleaseLiveSettings — live mover settings', () => {
+  const start: StaleOwnerReleaseConfig = {
+    enabled: true, dryRun: true, deathEvidenceMs: 180_000, probeTimeoutMs: 8_000,
+    ambiguityCeilingMultiple: 3, maxClaimsPerTick: 2, bootstrapNonObservationMultiple: 3,
+    selfFenceTtlMs: 60_000, unroutableOwnerLive: true, leaveOutMachineIds: ['m-start'],
+  };
+
+  it('takes changed live values at the next round while keeping the boot gate', () => {
+    expect(mergeStaleOwnerReleaseLiveSettings(start, { ...start, enabled: true, dryRun: false, leaveOutMachineIds: ['m-live'] })).toMatchObject({
+      enabled: true, dryRun: false, leaveOutMachineIds: ['m-live'],
+    });
+    expect(mergeStaleOwnerReleaseLiveSettings({ ...start, dryRun: false }, { ...start, enabled: true, dryRun: true }).dryRun).toBe(true);
+  });
+
+  it('turning off now disables the mover, but turning it on cannot defeat a disabled boot', () => {
+    expect(mergeStaleOwnerReleaseLiveSettings(start, { ...start, enabled: false }).enabled).toBe(false);
+    expect(mergeStaleOwnerReleaseLiveSettings({ ...start, enabled: false }, { ...start, enabled: true }).enabled).toBe(false);
+  });
+
+  it('keeps the numbers of the start, which only the start checks against each other', () => {
+    const live = { ...start, deathEvidenceMs: 1, selfFenceTtlMs: 999_999, maxClaimsPerTick: 50, unroutableOwnerLive: false };
+    expect(mergeStaleOwnerReleaseLiveSettings(start, live)).toEqual(start);
+  });
+
+  it('a list that is no list keeps the machines left out at the start; an empty one counts', () => {
+    const broken = { ...start, leaveOutMachineIds: 'm-start' as unknown as string[] };
+    expect(mergeStaleOwnerReleaseLiveSettings(start, broken).leaveOutMachineIds).toEqual(['m-start']);
+    expect(mergeStaleOwnerReleaseLiveSettings(start, { ...start, leaveOutMachineIds: [] }).leaveOutMachineIds).toEqual([]);
+  });
+
+  it('the server reads the three settings again in each round', () => {
+    const server = fs.readFileSync('src/commands/server.ts', 'utf-8');
+    expect(server).toMatch(/const sorCfgRead = \(\) => \{\s+const now = sorFrom\(liveConfig\.get<[^;]+'multiMachine\.sessionPool', undefined\)\);\s+return mergeStaleOwnerReleaseLiveSettings\(sorStartConfig, now\);/);
   });
 });

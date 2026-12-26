@@ -158,6 +158,26 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     });
   });
 
+  it('keeps an indexless invalid-job-file row alongside indexed peer rows', async () => {
+    const url = await listenPeer([], 'm_b', [
+      { index: 3, slug: 'old-entry', reason: 'invalid-definition' },
+      { slug: 'broken-manifest', reason: 'invalid-job-file' },
+    ]);
+    const app = mount(tmpDir, { meshSelfId: 'm_a', rejectedJobs: [], peers: [{ machineId: 'm_b', url }] });
+    const res = await request(app).get('/jobs?scope=pool').set(auth()).expect(200);
+    expect(res.body.pool.rejectedJobsByMachine.m_b).toEqual([
+      { index: 3, slug: 'old-entry', reason: 'invalid-definition' },
+      { slug: 'broken-manifest', reason: 'invalid-job-file' },
+    ]);
+  });
+
+  it('marks a peer list unknown when an indexless row has another reason', async () => {
+    const url = await listenPeer([], 'm_b', [{ slug: 'broken-manifest', reason: 'invalid-definition' }]);
+    const app = mount(tmpDir, { meshSelfId: 'm_a', rejectedJobs: [], peers: [{ machineId: 'm_b', url }] });
+    const res = await request(app).get('/jobs?scope=pool').set(auth()).expect(200);
+    expect(res.body.pool.rejectedJobsByMachine.m_b).toBeNull();
+  });
+
   it('does not count missing diagnostics from an older peer or an absent scheduler as clean', async () => {
     const url = await listenPeer([], 'm_old');
     const app = mount(tmpDir, { schedulerless: true, meshSelfId: 'm_a', peers: [{ machineId: 'm_old', url }] });

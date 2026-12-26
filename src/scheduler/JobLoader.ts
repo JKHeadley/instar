@@ -135,23 +135,23 @@ const JOB_SLUG = /^[a-zA-Z0-9_-]{1,100}$/;
 class InvalidRequiredPaths extends Error {}
 
 export interface RejectedJob {
-  index: number;
+  index?: number;
   slug?: string;
-  reason: 'invalid-required-paths' | 'invalid-definition';
+  reason: 'invalid-required-paths' | 'invalid-definition' | 'invalid-job-file';
 }
 
 // Project local and peer diagnostics onto the same bounded fields. Never copy
 // arbitrary validator text (which can include paths, arguments or job values).
-export function rejectedJob(index: number, slug: unknown, reason: unknown): RejectedJob {
+export function rejectedJob(index: number | undefined, slug: unknown, reason: unknown): RejectedJob {
   return {
-    index,
+    ...(Number.isInteger(index) ? { index } : {}),
     ...(typeof slug === 'string' && JOB_SLUG.test(slug) ? { slug } : {}),
-    reason: reason === 'invalid-required-paths' ? reason : 'invalid-definition',
+    reason: reason === 'invalid-required-paths' || reason === 'invalid-job-file' ? reason : 'invalid-definition',
   };
 }
 
 export interface LoadJobsResult {
-  /** Invalid jobs.json entries only. Null when there was no file to inspect. */
+  /** Safe rejection rows for invalid legacy entries and unreadable per-job files. Null means no jobs.json file and no per-job rejection. */
   rejectedJobs: RejectedJob[] | null;
   jobs: JobDefinition[];
   rosterComplete: boolean;
@@ -220,9 +220,27 @@ export function loadJobsDetailed(jobsFile: string, opts: LoadJobsOptions = {}): 
   // cycle per INSTAR-JOBS-AS-AGENTMD spec §Rollout step 6.
   auditLegacyPromptDeprecation(legacyJobs, agentMdResult.jobs, jobsRootDir, emit);
 
+  const loadedAgentMdSlugs = new Set(agentMdResult.jobs.map(job => job.slug));
+  const seenRejectedSlugs = new Set<string>();
+  const rejectedJobFiles = agentMdResult.problems.flatMap((problem): RejectedJob[] => {
+    const perFileKind = ['manifest-invalid', 'agentmd-file-missing', 'agentmd-yaml-invalid',
+      'agentmd-frontmatter-invalid', 'agentmd-body-too-large', 'agentmd-symlink',
+      'slug-invalid', 'lock-mismatch'].includes(problem.kind);
+    if (!perFileKind || (problem.kind === 'lock-mismatch' && !problem.slug)) return [];
+    const fromPath = problem.kind === 'manifest-invalid' || problem.kind === 'slug-invalid';
+    const fileName = problem.slug ?? (fromPath && problem.path
+      ? path.basename(problem.path).replace(/\.json$/, '').replace(/\.md$/, '') : undefined);
+    if (!fileName || !JOB_SLUG.test(fileName) || loadedAgentMdSlugs.has(fileName) || seenRejectedSlugs.has(fileName)) return [];
+    seenRejectedSlugs.add(fileName);
+    return [rejectedJob(undefined, fileName, 'invalid-job-file')];
+  });
+  const rejectedJobs = legacy.rejectedJobs === null
+    ? (rejectedJobFiles.length ? rejectedJobFiles : null)
+    : [...legacy.rejectedJobs, ...rejectedJobFiles];
+
   return {
     jobs: merged,
-    rejectedJobs: legacy.rejectedJobs,
+    rejectedJobs,
     rosterComplete: !legacyJobsWithheld && agentMdResult.problems.length === 0
       && !diagnostics.some(diagnostic => diagnostic.level === 'error'),
     problems: agentMdResult.problems,

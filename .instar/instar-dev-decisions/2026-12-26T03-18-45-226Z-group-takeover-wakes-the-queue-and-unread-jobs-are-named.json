@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T03:18:45.226Z",
+  "slug": "group-takeover-wakes-the-queue-and-unread-jobs-are-named",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 75,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/StaleOwnerReleaseEngine.ts",
+      "src/data/awareness/rejected-jobs.md",
+      "src/scheduler/JobLoader.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 59,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "09a69c6b94b17a888958f05baea57720c5ef374cf1a5708847d31094a843cdb2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the wake after a takeover is one call for one conversation."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of two gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T03-18-15-279Z-group-takeover-wakes-the-queue-and-unread-jobs-are-named-fe83e108.json",
+      "hash": "a086f062e8d46424e3e03a6b64c9652640e1f874",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-takeover-wakes-the-queue-and-unread-jobs-are-named.md",
+      "hash": "79860fce6069fd21d4ad667f10bf1bc4ec80ae46",
+      "stagedHash": "79860fce6069fd21d4ad667f10bf1bc4ec80ae46"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 7,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "457c69994e0f9cd6944830c8f887a335d31e1de8"
+      },
+      {
+        "path": "src/core/StaleOwnerReleaseEngine.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "665f80ca3f90748079e27241636dfbf0aa432fda",
+        "stagedBlob": "ace88433d366c40370b643693f3377cbecfba71d"
+      },
+      {
+        "path": "src/data/awareness/rejected-jobs.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4a4fe55a1c33bbbe275ec1ea96b79f1d031f00db",
+        "stagedBlob": "63e4651601097074d29d53f787b926406e191e97"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 25,
+        "deleted": 7,
+        "baseBlob": "9c841382ffd7eeb4d082a549271ff192cf6f87b1",
+        "stagedBlob": "845f9a5440e2c105dd6907c54bac859e90e11af9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "400f371dc29837d5755ce4e2a385e6989cb27797"
+      }
+    ]
+  }
+}

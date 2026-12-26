@@ -84,6 +84,20 @@ export interface StaleOwnerReleaseConfig {
   leaveOutMachineIds?: string[];
 }
 
+/** Merge the three settings that are safe to change between mover rounds. */
+export function mergeStaleOwnerReleaseLiveSettings(
+  start: StaleOwnerReleaseConfig,
+  live: Pick<StaleOwnerReleaseConfig, 'enabled' | 'dryRun' | 'leaveOutMachineIds'>,
+): StaleOwnerReleaseConfig {
+  return {
+    ...start,
+    enabled: start.enabled && live.enabled,
+    // A missing dryRun is normalized by sorFrom to practice mode.
+    dryRun: live.dryRun,
+    leaveOutMachineIds: Array.isArray(live.leaveOutMachineIds) ? live.leaveOutMachineIds : (start.leaveOutMachineIds ?? []),
+  };
+}
+
 export const DEFAULT_STALE_OWNER_RELEASE_CONFIG: Omit<StaleOwnerReleaseConfig, 'enabled'> = {
   dryRun: true,
   deathEvidenceMs: 180_000,
