@@ -742,9 +742,8 @@ export class AutoUpdater {
         // Only notify once per detected version (avoid spam on every tick)
         if (!this.coalescingUntil) {
           await this.notify(
-            `There's a new version available (v${info.latestVersion}). I'm currently on v${info.currentVersion}.\n\n` +
-            `Auto-updates are off. Just say "update" or "apply the update" and I'll handle it. ` +
-            `Or to turn on auto-updates so this happens automatically, say "turn on auto-updates".`
+            `I'm running v${info.currentVersion}. Auto-updates are off. ` +
+            `Would you like me to install v${info.latestVersion} now? This would leave auto-updates off.`
           );
           // Set coalescingUntil as a "notified" marker to prevent re-notification
           this.coalescingUntil = 'notified';
