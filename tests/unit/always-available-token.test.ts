@@ -132,9 +132,25 @@ describe('the code overrides the pool', () => {
       expect(pick()).toEqual({ configHome: '/pool/one', accountId: 'acct-1' });
       sm.setAnthropicKey(CODE_A); // what the server's key watch does within a minute
       expect(pick()).toBeNull();
+      // Full accounts say nothing about a session that runs on the code; Codex sessions never do.
+      sm.setAllAccountsFullResolver(() => ({ nextResetMs: null }));
+      expect(sm.allAccountsFull('claude-code')).toBeNull();
+      expect(sm.allAccountsFull('codex-cli')).toEqual({ nextResetMs: null });
+      expect(sm.startsOnAnotherAccount('claude-code', 'acct-2')).toBe(false);
       clearAlwaysAvailableToken(s);
       sm.setAnthropicKey(null);
       expect(pick()).toEqual({ configHome: '/pool/one', accountId: 'acct-1' });
+      // After an end at a limit: another account than the ended one, or nothing is known.
+      expect(sm.startsOnAnotherAccount('claude-code', 'acct-2')).toBe(true);
+      expect(sm.startsOnAnotherAccount('claude-code', 'acct-1')).toBe(false);
+      sm.setSpawnAccountResolver(() => null);
+      expect(sm.startsOnAnotherAccount('claude-code')).toBe(false);
+      expect(sm.startsOnAnotherAccount('codex-cli', 'acct-3')).toBe(false);
+      sm.setCodexSpawnAccountResolver(() => ({ refused: 'every account is full' }));
+      expect(sm.startsOnAnotherAccount('codex-cli', 'acct-3')).toBe(false);
+      sm.setCodexSpawnAccountResolver(() => ({ configHome: '/pool/four', accountId: 'acct-4' }));
+      expect(sm.startsOnAnotherAccount('codex-cli', 'acct-3')).toBe(true);
+      expect(sm.allAccountsFull('claude-code')).toEqual({ nextResetMs: null });
     } finally { sm.stopMonitoring(); }
   });
 });

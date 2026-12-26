@@ -37,6 +37,8 @@ vi.mock('node:child_process', () => ({
 import { execFileSync } from 'node:child_process';
 import { SessionManager, RESUME_REOPEN_FAILED_NOTE } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { UsageWallRescue } from '../../src/core/UsageWallRescue.js';
+import type { SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 
 const UUID = '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2';
@@ -99,6 +101,34 @@ describe('Resume Follows the Account — pinned topic spawn (integration)', () =
     expect(args).toContain(UUID);
     expect(args).toContain(`CLAUDE_CONFIG_DIR=${path.join(home, '.claude-followme-sagemind-dawn')}`);
     expect(recorded[0]?.initialMessage).toBe('boot');
+  });
+
+  it('a conversation that ended at a usage limit continues on the other account with its history', async () => {
+    const reading = (utilizationPct: number) => ({
+      sevenDay: { utilizationPct, resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString() }, measuredAt: new Date().toISOString(),
+    });
+    const account = (id: string, login: string, used: number) => ({
+      id, nickname: id, provider: 'anthropic', framework: 'claude-code', status: 'active', configHome: path.join(home, login), lastQuota: reading(used),
+    } as SubscriptionAccount);
+    // The ended account's last reading still shows more room than the other one.
+    const rescue = new UsageWallRescue({
+      readConfig: () => ({}),
+      listAccounts: () => [account('ended', '.claude-ended', 10), account('other', '.claude-other', 47)],
+      getSession: () => undefined,
+      configHomeForSession: () => undefined,
+      resolveDefaultAccountId: async () => null,
+      swap: async () => ({ swapped: false, toAccountId: null, reason: 'unused' }),
+    });
+    manager.setSpawnAccountResolver((ctx) => rescue.spawnAccount(ctx));
+    const folder = path.basename(path.dirname(conversationUnder('.claude-ended')));
+    const expectedCopy = path.join(home, '.claude-other', 'projects', folder, `${UUID}.jsonl`);
+    await manager.spawnInteractiveSession('boot', 'garden-plan', { telegramTopicId: 32175, resumeSessionId: UUID, avoidAccountId: 'ended' });
+
+    expect(fs.existsSync(expectedCopy)).toBe(true);
+    const args = newSessionArgs();
+    expect(args).toContain('--resume');
+    expect(args).toContain(UUID);
+    expect(args).toContain(`CLAUDE_CONFIG_DIR=${path.join(home, '.claude-other')}`);
   });
 
   it('launches fresh with the in-band note when no login has the conversation', async () => {

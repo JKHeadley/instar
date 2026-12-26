@@ -33,6 +33,7 @@
 
 import type { SubscriptionAccount, SubscriptionFramework } from './SubscriptionPool.js';
 import { isLocallyExecutable } from './SubscriptionPool.js';
+import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import { accountAtPressure, bindingUtilization, measuredUnderLine, selectAccount, type SwapResult } from './QuotaAwareScheduler.js';
 import {
   decideWindowAwarePlacement,
@@ -666,14 +667,34 @@ export class UsageWallRescue {
   isKnownWalled(accountId: string): boolean {
     const acct = this.deps.listAccounts().find((a) => a.id === accountId);
     const nowMs = this.now();
-    if (acct && acct.lastQuota && bindingUtilization(acct.lastQuota) >= 100) {
-      // A full reading counts only while it can still be true: fresh, or its
-      // walled window has not reset yet.
-      const resetAt = this.walledWindowResetMs(acct, 100);
-      if (this.isFresh(acct, nowMs) || (resetAt !== null && resetAt > nowMs)) return true;
-    }
+    if (acct && this.readsFull(acct, nowMs)) return true;
     const seen = this.observedWalls.get(accountId);
     return seen !== undefined && nowMs - seen < (this.deps.wallMemoryMs ?? DEFAULT_WALL_MEMORY_MS);
+  }
+
+  /** Does the account's own reading say it is full, and can that still be true? */
+  private readsFull(acct: SubscriptionAccount, nowMs: number): boolean {
+    if (!acct.lastQuota || bindingUtilization(acct.lastQuota) < 100) return false;
+    // A full reading counts only while it can still be true: fresh, or its
+    // walled window has not reset yet.
+    const resetAt = this.walledWindowResetMs(acct, 100);
+    return this.isFresh(acct, nowMs) || (resetAt !== null && resetAt > nowMs);
+  }
+
+  /**
+   * Every account a session of this framework could start on reads full, with the
+   * next known reset (null = not known). Null when any of them has room, has no
+   * reading, or no account is connected: a missing reading is never "full". A Claude
+   * start can also land on the machine's default login, so an unknown one is not "full" either,
+   * unless starts are pinned to the connected accounts: then that login is not meant to be used.
+   */
+  allAccountsFull(framework: SubscriptionFramework): { nextResetMs: number | null } | null {
+    if (framework === CLAUDE_CODE_FRAMEWORK && this.cachedDefaultAccountId === null && this.deps.readConfig()?.pinSessionsToPool !== true) return null;
+    const nowMs = this.now();
+    const accounts = usableAccounts(this.deps.listAccounts(), framework).filter((a) => !this.excluded(a.id));
+    if (accounts.length === 0 || !accounts.every((a) => this.readsFull(a, nowMs))) return null;
+    const resets = accounts.map((a) => this.walledWindowResetMs(a, 100)).filter((t): t is number => t !== null && t > nowMs);
+    return { nextResetMs: resets.length ? Math.min(...resets) : null };
   }
 
   /**
@@ -768,9 +789,9 @@ export class UsageWallRescue {
       exclude = def;
     }
     const proactivePct = this.deps.proactiveSwapLinePct?.();
-    const oldPick = (preferId?: string | null) => {
+    const oldPick = (preferId?: string | null, avoidId?: string | null) => {
       const eligible = usableAccounts(accounts, framework)
-        .filter((a) => a.id !== exclude && this.hasSpawnRoom(a, nowMs, soft));
+        .filter((a) => a.id !== exclude && a.id !== avoidId && this.hasSpawnRoom(a, nowMs, soft));
       const anchor = resetGroupAnchor(eligible, nowMs);
       const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs, anchor) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
       // A resumed conversation keeps its previous account (same filters, under the line) only when the top pick is at the proactive swap's line.
@@ -782,7 +803,7 @@ export class UsageWallRescue {
     // quota-pacing step 2 (§3 "Both pickers"): keep this resolver's own filters (usable, not
     // walled, isFresh, default-login exclusion) and rank the fresh accounts with the shared
     // tiered score, both tiers, so a reset during a poll outage never empties this path.
-    const pick = windowAwareOn(wa)
+    const choose = (avoidId?: string | null) => windowAwareOn(wa)
       ? decideWindowAwarePlacement({
           accounts,
           framework,
@@ -792,11 +813,13 @@ export class UsageWallRescue {
           deps: wa!,
           caller: 'spawn-default',
           excludeId: exclude,
-          filter: (a) => !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs),
-          oldPick: () => oldPick(),
+          filter: (a) => a.id !== avoidId && !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs),
+          oldPick: () => oldPick(null, avoidId),
           proactivePct,
         })
-      : oldPick(ctx?.preferAccountId);
+      : oldPick(ctx?.preferAccountId, avoidId);
+    // A preference, not a ban: with no other account to use, the ended one is judged by its own reading as always.
+    const pick = (ctx?.avoidAccountId ? choose(ctx.avoidAccountId) : null) ?? choose();
     if (!pick && defaultExcluded) {
       // Observable, never silent: the start lands on an excluded login (no other account qualifies).
       // At most once per 10 minutes per login, since room probes call this resolver too.
@@ -868,7 +891,7 @@ export class UsageWallRescue {
     const codexCandidates = usable.filter((a) => this.hasSpawnRoom(a, nowMs, soft));
     const codexAnchor = resetGroupAnchor(codexCandidates, nowMs);
     const pick = codexCandidates
-      .sort((a, b) => compareCodexWeeklyReset(a, b, nowMs, codexAnchor) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
+      .sort((a, b) => Number(a.id === context?.avoidAccountId) - Number(b.id === context?.avoidAccountId) || compareCodexWeeklyReset(a, b, nowMs, codexAnchor) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }
 }

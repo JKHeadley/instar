@@ -117,6 +117,19 @@ describe('interactive session pinning (B1) — unit', () => {
     expect(ctxs[3]?.preferAccountId).toBe('acct-b');
   });
 
+  it('hands the account a session ended on to the resolver of its engine, and nothing otherwise', async () => {
+    const claude = vi.fn((_ctx?: { avoidAccountId?: string | null }) => null);
+    const codex = vi.fn((_ctx?: { avoidAccountId?: string | null }) => null);
+    manager.setSpawnAccountResolver(claude);
+    manager.setCodexSpawnAccountResolver(codex);
+    await manager.spawnInteractiveSession(undefined, 'ended-claude', { avoidAccountId: 'acct-ended' });
+    await manager.spawnInteractiveSession(undefined, 'ended-codex', { framework: 'codex-cli', avoidAccountId: 'acct-ended' });
+    await manager.spawnInteractiveSession(undefined, 'plain-claude');
+    await manager.spawnInteractiveSession(undefined, 'plain-codex', { framework: 'codex-cli' });
+    expect(claude.mock.calls.map(([ctx]) => ctx?.avoidAccountId)).toEqual(['acct-ended', undefined]);
+    expect(codex.mock.calls.map(([ctx]) => ctx?.avoidAccountId)).toEqual(['acct-ended', undefined]);
+  });
+
   it('an explicit caller configHome/accountId WINS over the resolver (account-swap path)', async () => {
     // Resolver would pick acct-a, but the caller explicitly pins acct-swap.
     manager.setSpawnAccountResolver(() => ({ configHome: '/h/.claude-pool-a', accountId: 'acct-a' }));

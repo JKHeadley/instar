@@ -124,6 +124,17 @@ describe('Resume Follows the Account — dead pane handling', () => {
     expect(spawn.mock.calls[0][2]).not.toHaveProperty('resumeSessionId');
   });
 
+  it('the fresh retry still avoids the account the conversation just ended on', async () => {
+    sessions.add('topic-a'); deadPanes.add('topic-a');
+    const spawn = vi.spyOn(manager, 'spawnInteractiveSessionUnlocked').mockResolvedValue('topic-a');
+
+    await (manager as unknown as Handle).handleReadyAndInject('topic-a', 'a', 'bootstrap', 1, {
+      resumeSessionId: '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2', telegramTopicId: 32175, avoidAccountId: 'ended',
+    });
+
+    expect(spawn.mock.calls[0][2]).toMatchObject({ avoidAccountId: 'ended' });
+  });
+
   it('an unprobeable pane-dead fact takes no fresh retry; a pane that reads ready is typed into', async () => {
     sessions.add('topic-b'); deadPanes.add('topic-b'); probeThrows = true;
     const spawn = vi.spyOn(manager, 'spawnInteractiveSessionUnlocked').mockResolvedValue('topic-b');

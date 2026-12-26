@@ -123,6 +123,20 @@ describe('UsageWallRescue.codexSpawnAccount', () => {
     }
   });
 
+  it('prefers another account than the one a session just ended on, and takes that one when it is the only one with room', () => {
+    const rescue = rescueWith([codex('ended', 10), codex('other', 47)]);
+    expect(rescue.codexSpawnAccount()).toMatchObject({ accountId: 'ended' });
+    expect(rescue.codexSpawnAccount({ avoidAccountId: 'ended' })).toMatchObject({ accountId: 'other' });
+    expect(rescueWith([codex('ended', 10), codex('full', 100)]).codexSpawnAccount({ avoidAccountId: 'ended' })).toMatchObject({ accountId: 'ended' });
+    expect(rescueWith([codex('ended', 10)]).codexSpawnAccount({ avoidAccountId: 'ended' })).toBeNull();
+  });
+
+  it('allAccountsFull names the next reset, and is null while one account has room or no reading', () => {
+    expect(rescueWith([codex('a', 100)]).allAccountsFull('codex-cli')).toEqual({ nextResetMs: Date.parse(WEEKLY_RESET) });
+    expect(rescueWith([codex('a', 100), codex('b', 34)]).allAccountsFull('codex-cli')).toBeNull();
+    expect(rescueWith([codex('a', 100), codex('b', null)]).allAccountsFull('codex-cli')).toBeNull();
+  });
+
   it('the incident pool: never the 100% account; the coolest account with room', () => {
     const pick = rescueWith(MAMA_POOL()).codexSpawnAccount();
     expect(pick).toEqual({ configHome: '/h/.codex-codex-a', accountId: 'codex-a' });

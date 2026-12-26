@@ -1433,6 +1433,7 @@ export class SessionManager extends EventEmitter {
    * is enabled, so it is a strict no-op by default). Returns null per-call when
    * no eligible account exists. */
   private spawnAccountResolver?: (ctx?: SpawnPlacementContext) => { configHome: string; accountId: string } | null;
+  private allAccountsFullResolver?: (framework: IntelligenceFramework) => { nextResetMs: number | null } | null;
   /**
    * Codex placement for a NEW headless `codex-cli` spawn (fb-39e55b95-f00): the
    * account with room to launch under, a refusal when every pool Codex account
@@ -2712,6 +2713,33 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!this.spawnAccountResolver) return null;
     if (this.config.stateDir && alwaysAvailableTokenInUse(this.config.stateDir, this.config.anthropicApiKey)) return null;
     return this.spawnAccountResolver(ctx);
+  }
+
+  setAllAccountsFullResolver(resolver: (framework: IntelligenceFramework) => { nextResetMs: number | null } | null): void {
+    this.allAccountsFullResolver = resolver;
+  }
+
+  /**
+   * Set when every connected account this framework could start on reads full. Null while Always
+   * available's code is the Claude sign-in: those sessions do not run on a connected account.
+   */
+  allAccountsFull(framework: IntelligenceFramework): { nextResetMs: number | null } | null {
+    if (framework === CLAUDE_CODE_FRAMEWORK && this.config.stateDir
+      && alwaysAvailableTokenInUse(this.config.stateDir, this.config.anthropicApiKey)) return null;
+    return this.allAccountsFullResolver?.(framework) ?? null;
+  }
+
+  /**
+   * Would a start now land on another connected account than the one a session just ended on at its
+   * limit? False when it would land on the same one, or on the machine's own login, of which nothing is known.
+   */
+  startsOnAnotherAccount(framework: IntelligenceFramework, endedOn?: string): boolean {
+    if (framework !== CLAUDE_CODE_FRAMEWORK && framework !== CODEX_CLI_FRAMEWORK) return true;
+    const avoid = endedOn ? { avoidAccountId: endedOn } : {};
+    const pick = framework === CODEX_CLI_FRAMEWORK
+      ? this.codexSpawnAccountResolver?.(avoid)
+      : this.poolAccountForSpawn({ ...avoid, shadow: false });
+    return !!pick && 'accountId' in pick && pick.accountId !== endedOn;
   }
 
   setCodexSpawnAccountResolver(resolver: (context?: RoutineCodexPlacementContext) => { configHome: string; accountId: string; validUntil?: number } | { refused: string } | null): void {
@@ -10665,6 +10693,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
      *  explicit value wins; otherwise B1 fills it from the resolver-pinned account
      *  (kept in lockstep with configHome). */
     subscriptionAccountId?: string;
+    /** The account the replaced session ended on at its usage limit: another account with room is chosen first. */
+    avoidAccountId?: string;
     /** Topic Profile §6 — per-topic thinking mode, threaded to the launch
      *  builder (claude `--effort` / codex `model_reasoning_effort`; no-op on
      *  frameworks without a reasoning knob). */
@@ -11072,9 +11102,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
           // A resumed conversation's previous account (same tmux name; the new record is saved later):
           // the resolver keeps it only when its normal pick is at the running proactive swap's line.
           preferAccountId: this.previousSessionAccount(tmuxSession, options?.resumeSessionId),
+          ...(options?.avoidAccountId ? { avoidAccountId: options.avoidAccountId } : {}),
         }) ?? null)
         : framework === CODEX_CLI_FRAMEWORK && !options?.codexLocalProvider
-          ? this.codexHeadlessPlacement()
+          ? this.codexHeadlessPlacement(options?.avoidAccountId ? { avoidAccountId: options.avoidAccountId } : undefined)
           : null;
     // Census #6: when the home comes from a pinned pool account, resolve its LIVE slot through the
     // ledger gate (an explicit caller-supplied home — the account-swap / SessionRefresh path — is a
@@ -11673,6 +11704,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
+      /** The account the conversation just ended on; the retry avoids it too. */
+      avoidAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
       strictCodexResume?: boolean;
       assertBootstrapAudience?: () => void;
@@ -11783,6 +11816,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           ...(options.effort ? { effort: options.effort } : {}),
           ...(options.configHome ? { configHome: options.configHome } : {}),
           ...(options.subscriptionAccountId ? { subscriptionAccountId: options.subscriptionAccountId } : {}),
+          ...(options.avoidAccountId ? { avoidAccountId: options.avoidAccountId } : {}),
         });
         console.log(`[SessionManager] Fresh-spawn fallback injected for "${tmuxSession}" (durable custody cleared only after verified acceptance).`);
       } catch (err) {

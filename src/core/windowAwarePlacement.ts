@@ -23,6 +23,8 @@ export interface SpawnPlacementContext {
   shadow?: false;
   /** A resumed conversation's previous account: kept only when the running proactive swap would move the normal pick off and not it. */
   preferAccountId?: string | null;
+  /** The account a session just ended on at its usage limit: another account with room is chosen first. Never a ban. */
+  avoidAccountId?: string | null;
 }
 
 /** The window-aware inputs a resolver reads live per decision. */

@@ -173,7 +173,7 @@ import { trimLogToTail } from '../core/trimLogToTail.js';
 import { handleOwnerModelOrder, parseOwnerModelOrder, remainingAfterModelOrder } from '../core/ownerModelOrder.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
-import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE, INBOUND_RECEIVED_NOTICE, telegramInboundStatusNotice } from '../messaging/userNotices.js';
+import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, allAccountsFullNotice, LIMIT_MAY_STILL_HOLD_NOTICE, SESSION_LIMITED_ACCESS_NOTICE, INBOUND_RECEIVED_NOTICE, telegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { handOffInterruptedMove, InterruptedMoveResumeReceiver, parseInterruptedMoveResume } from '../core/InterruptedMoveResume.js';
 /** The target answers within its 20 s ownership wait; the mesh route's own limit is 30 s. */
 const INTERRUPTED_MOVE_RESUME_TIMEOUT_MS = 28_000;
@@ -515,6 +515,8 @@ import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
 import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { formatAgyResetTime } from '../core/agyCapacityWait.js';
+import { localTzAbbreviation } from '../utils/localTime.js';
 import * as agyWiring from './antigravityWiring.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
@@ -1888,6 +1890,8 @@ export async function spawnSessionForTopic(
   spawnOpts?: {
     cwd?: string;
     awaitInitialInjection?: boolean;
+    /** The account the replaced session ended on at its usage limit: another one with room is chosen first. */
+    avoidAccountId?: string;
     /** dashboard-door-model-controls §3.3 step 4 — a dashboard-created topic
      *  starts IDLE: no bootstrap build (no context read, no temp file, no
      *  relay block) and no initial message, exactly what the raw
@@ -2317,6 +2321,7 @@ export async function spawnSessionForTopic(
     ...(accountSwap?.configHome ? { configHome: accountSwap.configHome } : {}),
     ...(accountSwap?.accountId ? { subscriptionAccountId: accountSwap.accountId } : {}),
     // R2.8/L13: per-spawn cwd from the resume-queue entry. Unset = projectDir.
+    ...(spawnOpts?.avoidAccountId ? { avoidAccountId: spawnOpts.avoidAccountId } : {}),
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
     ...(spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
   });
@@ -2408,6 +2413,8 @@ async function respawnSessionForTopic(
   userProfile?: UserProfile,
   recoveryPrompt?: string,
   options?: { silent?: boolean; quietAfterRespawn?: boolean; configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
+    /** The account the replaced session ended on at its usage limit: another one with room is chosen first. */
+    avoidAccountId?: string;
     /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
     internalNotice?: string;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
@@ -2477,8 +2484,9 @@ async function respawnSessionForTopic(
     userProfile,
     undefined,
     (options?.configHome || options?.accountId) ? { configHome: options?.configHome, accountId: options?.accountId } : undefined,
-    (options?.awaitInitialInjection || labelled || options?.internalNotice)
+    (options?.awaitInitialInjection || labelled || options?.internalNotice || options?.avoidAccountId)
       ? {
+        ...(options?.avoidAccountId ? { avoidAccountId: options.avoidAccountId } : {}),
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
         ...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === 'string' && latestMessage.length > 0) ? `${recoveryPrompt}\n\n${options.internalNotice}` : options.internalNotice } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
@@ -3374,6 +3382,8 @@ export function wireTelegramRouting(
   // a superseded spawn cannot delete a newer entry (the ABA fix). A hung spawn keeps its
   // entry (no timeout/sweep) so the verifier can SURFACE it — never auto-cleared.
   const spawningTopics = new SpawningTopicsRegistry();
+  /** Conversations told that a usage limit kept them from starting: their next message starts them unless every account reads full. */
+  const toldOfLimit = new Set<number>();
   _spawningTopicsRegistryRef = spawningTopics; // F7: expose to the outer-scope verifier
 
   _memoryTelegramOwner = () => telegram.getOwnerUserId();
@@ -4048,6 +4058,7 @@ export function wireTelegramRouting(
       // Session is mapped — check if it's alive, inject or respawn
       const generationlessCodex = sessionManager.requiresCodexGenerationRespawn(targetSession);
       if (sessionManager.isSessionAlive(targetSession) && !generationlessCodex) {
+        toldOfLimit.delete(topicId); // running again, however it was started
         // Use toInjection() — types guarantee sender identity is included in the tag
         const injection = toInjection(pipeline, targetSession);
         console.log(`[telegram→session] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
@@ -4097,10 +4108,7 @@ export function wireTelegramRouting(
             const classification = classifySessionDeath(output, quotaState);
             if (classification.cause === 'quota_exhaustion' && classification.confidence !== 'low') {
               isQuotaDeath = true;
-              withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId,
-                `🔴 Session died — quota limit reached.\n${classification.detail}\n\n` +
-                `Use /switch-account to switch, /login to add an account, or reply again to force restart.`
-              )).catch(() => {});
+              console.log(`[telegram→session] Session "${targetSession}" for topic ${topicId} may have ended at a usage limit: ${classification.detail}`);
             } else if (classification.cause === 'context_exhausted') {
               isContextExhausted = true;
               sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId,
@@ -4136,7 +4144,7 @@ export function wireTelegramRouting(
             .finally(() => {
               spawningTopics.clear(topicId, _spawnTokA);
             });
-        } else if (!isQuotaDeath) {
+        } else {
           if (!admitLocalSpawn('telegram-respawn-dead')) return;
           // Guard: skip respawn if one is already in progress for this topic.
           // Prevents the infinite respawn loop: dead session + rapid messages → each
@@ -4148,6 +4156,38 @@ export function wireTelegramRouting(
             });
             return;
           }
+          // Ended at a usage limit: start on another account. With every account full by its own reading
+          // nothing is started. Where neither is known, the person is told once, and the next message starts it.
+          let avoidAccountId: string | undefined;
+          if (isQuotaDeath) {
+            // The server's own repeat of a message is not a word from the person: once told, only they start it.
+            if (isReplay && toldOfLimit.has(topicId)) return;
+            let full: { nextResetMs: number | null } | null | undefined;
+            let another = false;
+            try {
+              const framework = resolveTopicFramework(topicId);
+              avoidAccountId = sessionManager.latestTopicSession(targetSession)?.subscriptionAccountId ?? undefined;
+              if (framework === CODEX_CLI_FRAMEWORK && !!_topicLocalModelStore?.get(topicId)?.provider) another = true;
+              else {
+                full = sessionManager.allAccountsFull(framework);
+                another = !full && sessionManager.startsOnAnotherAccount(framework, avoidAccountId);
+              }
+            } catch (err) {
+              // @silent-fallback-ok — logged, and the person is told below that the limit may still hold.
+              console.warn(`[telegram→session] Could not read the accounts for topic ${topicId}:`, err);
+            }
+            if (full || (!another && !toldOfLimit.has(topicId))) {
+              toldOfLimit.add(topicId);
+              const when = !full || full.nextResetMs === null ? null
+                : `${formatAgyResetTime(full.nextResetMs, Date.now())} ${localTzAbbreviation(new Date(full.nextResetMs))}`.trim();
+              console.log(`[telegram→session] Not starting topic ${topicId}: ${full ? 'every account reads full' : 'its usage limit may still hold'}`);
+              sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, full ? allAccountsFullNotice(when) : LIMIT_MAY_STILL_HOLD_NOTICE).catch((err) => {
+                console.error(`[telegram→session] Failed to send the usage-limit notice for topic ${topicId}:`, err);
+              });
+              return;
+            }
+          }
+          toldOfLimit.delete(topicId);
           const _spawnTokB = spawningTopics.add(topicId);
           sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, SESSION_RESTARTING_NOTICE).catch(() => {
             DegradationReporter.getInstance().report({
@@ -4158,7 +4198,7 @@ export function wireTelegramRouting(
               impact: 'The notice may be held or uncertain; no replacement send is authorized',
             });
           });
-          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
+          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...(avoidAccountId ? { avoidAccountId } : {}), ...liveFirstMessageLabel() }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(async (err) => {
               if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
@@ -27443,9 +27483,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (config.subscriptionPool?.pinSessionsToPool === true) {
         const { selectAccount, selectAccountKeeping } = await import('../core/QuotaAwareScheduler.js');
         const { decideWindowAwarePlacement, windowAwareOn } = await import('../core/windowAwarePlacement.js');
-        const pinnedAccount = (ctx?: import('../core/windowAwarePlacement.js').SpawnPlacementContext) => {
+        const pinnedAccountWithout = (ctx?: import('../core/windowAwarePlacement.js').SpawnPlacementContext, avoidId?: string | null) => {
           const nowMs = Date.now();
-          const accounts = subscriptionPool.list();
+          const accounts = subscriptionPool.list().filter((a) => a.id !== avoidId);
           const framework = 'claude-code' as const;
           const softThresholdPct = config.subscriptionPool?.swapSoftThresholdPct ?? 90;
           const oldPick = () => selectAccount(accounts, { nowMs, framework, softThresholdPct, placementExcluded });
@@ -27467,6 +27507,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             : selectAccountKeeping(accounts, { nowMs, framework, softThresholdPct, placementExcluded }, ctx?.preferAccountId, proactivePct);
           return acct ? { configHome: acct.configHome, accountId: acct.id } : null;
         };
+        // A preference, not a ban: with no other account to use, the ended one is judged by its own reading.
+        const pinnedAccount = (ctx?: import('../core/windowAwarePlacement.js').SpawnPlacementContext) =>
+          (ctx?.avoidAccountId ? pinnedAccountWithout(ctx, ctx.avoidAccountId) : null) ?? pinnedAccountWithout(ctx);
         sessionManager.setSpawnAccountResolver(pinnedAccount);
         // A locked-down reviewer call gets the account a new session would get: otherwise it runs on
         // the default login, which is signed out on a machine whose logins all live in the pool.
@@ -27481,6 +27524,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // session with one that has room, or refuse when none does. Same switch
       // and walled predicate as the rescue; no Codex accounts → unchanged.
       sessionManager.setCodexSpawnAccountResolver((context) => wallRescue.codexSpawnAccount(context));
+      sessionManager.setAllAccountsFullResolver((framework) => wallRescue.allAccountsFull(framework));
       // Framework match at spawn (2026-11-28, Mama topic 144319): a caller-supplied account or
       // home from another framework is dropped and placement re-selects for the session's own.
       sessionManager.setAccountFrameworkLookup((ref) => {
