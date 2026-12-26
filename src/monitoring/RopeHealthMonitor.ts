@@ -53,7 +53,9 @@ import { execFile } from 'node:child_process';
 import type { RopeHealthSnapshotRow } from '../core/PeerEndpointResolver.js';
 import {
   parseTailscaleStatus,
+  expiredKey,
   soonestKeyExpiry,
+  type TailscaleKeyDate,
 } from '../core/tailscaleStatusParser.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 
@@ -135,7 +137,7 @@ export interface RopeHealthMonitorConfig {
   urgentDebounceMs: number;
   /** Continuous health required before an episode ends. Default 600000. */
   clearSustainMs: number;
-  /** Tailscale key expiry warning horizon. Default 14. */
+  /** Tailscale key expiry warning horizon, and how long an expired peer key is named. Default 14. */
   keyExpiryWarnDays: number;
   /** The alive-but-rejecting tier master. Default true — near-zero false-positive
    *  evidence (a signed probe answered with a typed auth refusal). */
@@ -256,7 +258,10 @@ export interface RopeHealthStatus {
   keyExpiry: {
     /** false ⇒ CLI absent / never checked / unparseable — tier silently absent. */
     available: boolean;
-    soonest?: { role: 'self' | 'peer'; expiresAtIso: string; inDays: number };
+    /** The next key that will expire. */
+    soonest?: TailscaleKeyDate;
+    /** A key that has expired: this machine's own, or a peer's of the last days. `inDays` is negative. */
+    expired?: TailscaleKeyDate;
     warn?: boolean;
     lastCheckedAt?: number | null;
   };
@@ -318,7 +323,8 @@ export class RopeHealthMonitor {
   // Key-expiry tier state.
   private keyExpiryLastCheckedAt: number | null = null;
   private keyExpiryAvailable = false;
-  private keyExpirySoonest: { role: 'self' | 'peer'; expiresAtIso: string; inDays: number } | null = null;
+  private keyExpirySoonest: TailscaleKeyDate | null = null;
+  private keyExpired: TailscaleKeyDate | null = null;
   private keyExpiryAbsentLogged = false;
   private keyExpiryInFlight = false;
 
@@ -696,6 +702,7 @@ export class RopeHealthMonitor {
           // Absent CLI ⇒ the expiry tier is silently absent (ONE debug line).
           this.keyExpiryAvailable = false;
           this.keyExpirySoonest = null;
+          this.keyExpired = null;
           if (!this.keyExpiryAbsentLogged) {
             this.keyExpiryAbsentLogged = true;
             this.log('tailscale CLI absent/unavailable — key-expiry tier silently absent');
@@ -707,12 +714,13 @@ export class RopeHealthMonitor {
         if (!parse.parsed) {
           this.keyExpiryAvailable = false;
           this.keyExpirySoonest = null;
+          this.keyExpired = null;
           return;
         }
         this.keyExpiryAvailable = true;
-        this.keyExpirySoonest = soonestKeyExpiry(parse, this.now(), {
-          meshScopedOnly: scope !== undefined && scope.size > 0,
-        });
+        const meshScopedOnly = scope !== undefined && scope.size > 0;
+        this.keyExpirySoonest = soonestKeyExpiry(parse, this.now(), { meshScopedOnly });
+        this.keyExpired = expiredKey(parse, this.now(), { meshScopedOnly, peerDays: this.cfg.keyExpiryWarnDays });
         if (this.keyExpiryWarn()) this.metric('key-expiry-warning');
       })
       .catch((err) => {
@@ -746,10 +754,12 @@ export class RopeHealthMonitor {
 
   private keyExpiryWarn(): boolean {
     return (
-      this.keyExpiryAvailable &&
-      this.keyExpirySoonest !== null &&
-      this.keyExpirySoonest.inDays <= this.cfg.keyExpiryWarnDays
+      this.keyExpiryAvailable && (this.keyExpired !== null || this.keyExpiresSoon() !== null)
     );
+  }
+
+  private keyExpiresSoon(): TailscaleKeyDate | null {
+    return this.keyExpirySoonest && this.keyExpirySoonest.inDays <= this.cfg.keyExpiryWarnDays ? this.keyExpirySoonest : null;
   }
 
   /** The GET /mesh/rope-health read surface (content-scrubbed). */
@@ -787,6 +797,9 @@ export class RopeHealthMonitor {
         available: this.keyExpiryAvailable,
         ...(this.keyExpirySoonest
           ? { soonest: { ...this.keyExpirySoonest, inDays: Math.round(this.keyExpirySoonest.inDays * 10) / 10 } }
+          : {}),
+        ...(this.keyExpired
+          ? { expired: { ...this.keyExpired, inDays: Math.round(this.keyExpired.inDays * 10) / 10 } }
           : {}),
         warn: this.keyExpiryWarn(),
         lastCheckedAt: this.keyExpiryLastCheckedAt,
@@ -841,9 +854,14 @@ export class RopeHealthMonitor {
         }
       }
     }
-    if (this.keyExpiryWarn() && this.keyExpirySoonest) {
-      const who = this.keyExpirySoonest.role === 'self' ? 'this machine' : 'a peer machine';
-      sentences.push(`A Tailscale key (${who}) expires in ${Math.max(0, Math.floor(this.keyExpirySoonest.inDays))} days — re-authenticate before it drops the rope.`);
+    const who = (key: TailscaleKeyDate) => (key.role === 'self' ? 'this machine' : 'a peer machine');
+    const soon = this.keyExpiresSoon();
+    if (this.keyExpiryAvailable && this.keyExpired) {
+      const days = Math.floor(-this.keyExpired.inDays);
+      sentences.push(`A Tailscale key (${who(this.keyExpired)}) expired ${days < 1 ? 'less than a day' : `${days} day${days === 1 ? '' : 's'}`} ago — re-authenticate to bring its rope back.`);
+    }
+    if (this.keyExpiryAvailable && soon) {
+      sentences.push(`A Tailscale key (${who(soon)}) expires in ${Math.floor(soon.inDays)} days — re-authenticate before it drops the rope.`);
     }
     if (sentences.length === 0) return null;
     return sentences.slice(0, 3).join(' ');

@@ -128,6 +128,12 @@ function refusalText(error: unknown): string {
   return capUtf8(parts.join('\n'), CODEX_REFUSAL_TEXT_MAX_BYTES);
 }
 
+/**
+ * The whole refusal text when the app-server could not send its request to the provider. Nobody
+ * refused anything, so it carries no refusal. Any other or longer text stays a refusal to be judged.
+ */
+const CODEX_READ_NOT_SENT = /^failed to fetch codex rate limits: error sending request for url \([^()\s]+\)$/;
+
 /** True when an app-server JSON-RPC error names missing/invalid authentication. Exported for tests. */
 export function isCodexAuthError(error: unknown): boolean {
   const message = error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
@@ -299,7 +305,8 @@ export async function readLiveCodexRateLimitsDetailed(
         } else if (msg.id === 2) {
           if (msg.error) {
             const refusal: CodexReadRefusal = { stage: 'read', text: refusalText(msg.error) };
-            finish(isCodexAuthError(msg.error) ? { kind: 'auth-failed', refusal } : unavailable(refusal));
+            finish(isCodexAuthError(msg.error) ? { kind: 'auth-failed', refusal }
+              : unavailable(CODEX_READ_NOT_SENT.test(refusal.text) ? undefined : refusal));
             return;
           }
           if (!msg.result) {

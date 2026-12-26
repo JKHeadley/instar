@@ -9,6 +9,7 @@ import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { loadJobs } from '../../src/scheduler/JobLoader.js';
 import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
+import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
 
 vi.mock('node:child_process', () => ({
   execFileSync: vi.fn().mockReturnValue(''),
@@ -317,6 +318,65 @@ describe('JobScheduler bounded failure escalation', () => {
     expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(2);
     expect(state.get<AlertState>('job-failure-alert-health-check')?.nextEligibleAt)
       .toBe('2026-08-03T17:05:00.000Z');
+  });
+
+  it('records a Telegram hold once without scheduling a duplicate alert', async () => {
+    const sendToTopic = vi.fn().mockRejectedValue(new TelegramOriginHoldError('credential-capacity-unavailable', 'operation-1', 'held'));
+    (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [{ ...job, topicId: 88 }]; // a retry reads the loaded job
+    scheduler.setTelegram({ sendToTopic } as unknown as import('../../src/messaging/TelegramAdapter.js').TelegramAdapter);
+
+    await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void> })
+      .alertOnConsecutiveFailures({ ...job, topicId: 88 }, 2, 'spawn refused');
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(0);
+    expect(state.queryEvents({ type: 'job_alert_recorded' })).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries held errors without an operation or retried-hold reason', async () => {
+    const sendToTopic = vi.fn()
+      .mockRejectedValueOnce(new TelegramOriginHoldError('credential-capacity-unavailable', null, 'held'))
+      .mockRejectedValue(new TelegramOriginHoldError('unregistered-producer', 'operation-2', 'held'));
+    (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [{ ...job, topicId: 88 }]; // a retry reads the loaded job
+    scheduler.setTelegram({ sendToTopic } as unknown as import('../../src/messaging/TelegramAdapter.js').TelegramAdapter);
+
+    await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void> })
+      .alertOnConsecutiveFailures({ ...job, topicId: 88 }, 2, 'spawn refused');
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(sendToTopic).toHaveBeenCalledTimes(2);
+  });
+
+  it('records an accepted-unrecorded Telegram alert once', async () => {
+    const sendToTopic = vi.fn().mockRejectedValue(new TelegramOriginHoldError(
+      'receipt-write-failed', 'operation-3', 'accepted-unrecorded',
+      { messageId: '77', topicId: '88', fallbackRecorded: true },
+    ));
+    (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [{ ...job, topicId: 88 }]; // a retry reads the loaded job
+    scheduler.setTelegram({ sendToTopic } as unknown as import('../../src/messaging/TelegramAdapter.js').TelegramAdapter);
+
+    await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void> })
+      .alertOnConsecutiveFailures({ ...job, topicId: 88 }, 2, 'spawn refused');
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a Telegram error when custody is not confirmed', async () => {
+    const sendToTopic = vi.fn().mockRejectedValue(new Error('network down'));
+    (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [{ ...job, topicId: 88 }]; // a retry reads the loaded job
+    scheduler.setTelegram({ sendToTopic } as unknown as import('../../src/messaging/TelegramAdapter.js').TelegramAdapter);
+
+    await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, error: string): Promise<void> })
+      .alertOnConsecutiveFailures({ ...job, topicId: 88 }, 2, 'spawn refused');
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    expect(state.queryEvents({ type: 'job_alert_delivery_failed' })).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(sendToTopic).toHaveBeenCalledTimes(2);
   });
 
   it('uses exactly one sink when Telegram and messenger are both present', async () => {

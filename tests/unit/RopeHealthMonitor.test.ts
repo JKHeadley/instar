@@ -550,19 +550,20 @@ describe('RopeHealthMonitor — key-expiry tier (R-r2-3) + content scrub + diges
     expect(scoped.status().keyExpiry.warn).toBe(false);
     expect(scoped.status().keyExpiry.soonest!.expiresAtIso).toBe('2026-12-11T18:50:57.000Z');
 
-    // Same input, no scope wired ⇒ the previous tailnet-wide behaviour (the dead node wins).
+    // Same input, no scope wired ⇒ tailnet-wide. A key that expired 16 days ago is past the
+    // 14 days in which an expired peer is named, and it never hides the next one.
     const unscoped = build();
     unscoped.evaluate();
     await new Promise((r) => setTimeout(r, 10));
-    expect(unscoped.status().keyExpiry.warn).toBe(true);
-    expect(unscoped.status().keyExpiry.soonest!.inDays).toBeLessThan(0);
+    expect(unscoped.status().keyExpiry.warn).toBe(false);
+    expect(unscoped.status().keyExpiry.soonest!.expiresAtIso).toBe('2026-12-11T18:50:57.000Z');
   });
 
   it('a throwing / empty address source falls back to tailnet-wide, never to a silent empty scope', async () => {
     const nowMs = Date.parse('2026-08-29T19:00:00Z');
     const raw = JSON.stringify({
       BackendState: 'Running',
-      Peer: { dead: { TailscaleIPs: ['100.89.225.62'], KeyExpiry: '2026-08-13T05:48:14Z' } },
+      Peer: { dead: { TailscaleIPs: ['100.89.225.62'], KeyExpiry: '2026-08-23T05:48:14Z' } },
     });
     for (const source of [
       () => { throw new Error('registry unreadable'); },

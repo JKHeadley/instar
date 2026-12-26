@@ -101,32 +101,34 @@ export function parseTailscaleStatus(
   return { parsed: true, entries };
 }
 
+export interface TailscaleKeyDate { role: 'self' | 'peer'; expiresAtIso: string; inDays: number }
+
 /**
- * The days-until-soonest-expiry summary the monitor's degraded tier consumes.
- * Returns null when no entry carries an expiry.
- *
- * `opts.meshScopedOnly` restricts the scan to entries that back a mesh rope (self always
- * counts). Without it the scan is tailnet-wide, which is how a dead unrelated node warned
- * forever: an old device whose key expired months ago is the permanent global minimum, so
- * the warning never clears and stops carrying information (observed 2026-08-29 — a node
- * offline since 2026-08-13 kept the mesh digest warning while every real mesh machine's
- * key was months from expiry).
+ * Every key with a date. `opts.meshScopedOnly` restricts the scan to entries that back a mesh
+ * rope (self always counts); without it the scan is tailnet-wide.
  */
-export function soonestKeyExpiry(
-  parse: TailscaleStatusParse,
-  nowMs: number,
-  opts?: { meshScopedOnly?: boolean },
-): { role: 'self' | 'peer'; expiresAtIso: string; inDays: number } | null {
-  let best: { role: 'self' | 'peer'; expiresAtIso: string; inDays: number } | null = null;
-  for (const e of parse.entries) {
-    if (opts?.meshScopedOnly && !e.backsMeshRope) continue;
-    if (!e.keyExpiryIso) continue;
-    const t = Date.parse(e.keyExpiryIso);
-    if (!Number.isFinite(t)) continue;
-    const inDays = (t - nowMs) / 86_400_000;
-    if (!best || inDays < best.inDays) {
-      best = { role: e.role, expiresAtIso: e.keyExpiryIso, inDays };
-    }
-  }
-  return best;
+function datedKeys(parse: TailscaleStatusParse, nowMs: number, opts?: { meshScopedOnly?: boolean }): TailscaleKeyDate[] {
+  return parse.entries.flatMap((e) => {
+    if (opts?.meshScopedOnly && !e.backsMeshRope) return [];
+    const inDays = (Date.parse(e.keyExpiryIso ?? '') - nowMs) / 86_400_000;
+    return e.keyExpiryIso && Number.isFinite(inDays) ? [{ role: e.role, expiresAtIso: e.keyExpiryIso, inDays }] : [];
+  });
+}
+
+/**
+ * The next key that WILL expire, or null. A key that has already expired never counts: it would
+ * stay the minimum forever and hide every key that can still be renewed in time.
+ */
+export function soonestKeyExpiry(parse: TailscaleStatusParse, nowMs: number, opts?: { meshScopedOnly?: boolean }): TailscaleKeyDate | null {
+  return datedKeys(parse, nowMs, opts).filter((key) => key.inDays > 0).sort((a, b) => a.inDays - b.inDays)[0] ?? null;
+}
+
+/**
+ * The key that HAS expired and still needs somebody, or null: this machine's own first, else the
+ * latest among the peers. A peer is named for `peerDays` only; after that it is a machine that is gone.
+ */
+export function expiredKey(parse: TailscaleStatusParse, nowMs: number, opts: { peerDays: number; meshScopedOnly?: boolean }): TailscaleKeyDate | null {
+  return datedKeys(parse, nowMs, opts)
+    .filter((key) => key.inDays <= 0 && (key.role === 'self' || -key.inDays <= opts.peerDays))
+    .sort((a, b) => Number(b.role === 'self') - Number(a.role === 'self') || b.inDays - a.inDays)[0] ?? null;
 }

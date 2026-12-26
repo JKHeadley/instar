@@ -675,6 +675,11 @@ export type TelegramInboundMediaHook = (info: TelegramInboundMedia) => Promise<v
 /** docs/specs/topic-name-replication.md: the adapter's publish seam (see setTopicNameReplicationHook). */
 export type TopicNameReplicationHook = (topicId: number, name: string, source: 'rename' | 'fill', evidence: { atMs?: number; api?: boolean; seq?: number }) => string | null;
 
+export const TELEGRAM_RETRIED_HOLD_REASONS: readonly string[] = Object.freeze([
+  'all-durable-recording-sinks-unavailable', 'execution-admission-unavailable', 'destination-not-authorized', 'lease-not-held',
+  'credential-capacity-unavailable', 'lease-freshness-lapsed', 'lease-not-held-at-send',
+]);
+
 export class TelegramAdapter implements MessagingAdapter {
   public selectivity: NotificationSelectivityGate | null = null;
   /** The mandatory origin dispatcher classifies local, relayed and recovery operations. */
@@ -2838,10 +2843,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * within seconds once the lease is held again). Any other "held" error is a refusal with no retry behind it
    * (held is the error's default outcome).
    */
-  static readonly OWNER_DM_RETRIED_HOLDS: readonly string[] = Object.freeze([
-    'all-durable-recording-sinks-unavailable', 'execution-admission-unavailable', 'destination-not-authorized', 'lease-not-held',
-    'credential-capacity-unavailable', 'lease-freshness-lapsed', 'lease-not-held-at-send',
-  ]);
+  static readonly OWNER_DM_RETRIED_HOLDS: readonly string[] = TELEGRAM_RETRIED_HOLD_REASONS;
 
   /** What a caller that asked for `reportHeld` should make of a send error: a message id, OWNER_DM_HELD, or null. */
   static ownerDMOutcome(err: unknown): number | null {

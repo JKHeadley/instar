@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-a-failed-connection-is-no-refusal",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T00:49:50.191Z",
+  "artifactPath": "upgrades/side-effects/group-a-failed-connection-is-no-refusal.md",
+  "artifactSha256": "ec6cba1f5f61538066b3f0b29bc72df9f1c0407a2e9941d658091022ce234f27",
+  "coveredFiles": [
+    "src/core/tailscaleStatusParser.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/telegram-origin/SessionDeliveryNotice.ts",
+    "src/messaging/telegram-origin/SessionDeliveryReporter.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "src/monitoring/RopeHealthMonitor.ts",
+    "src/providers/adapters/openai-codex/observability/codexLiveRateLimitReader.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/integration/delivery-notice-failure-step.test.ts",
+    "tests/unit/RopeHealthMonitor.test.ts",
+    "tests/unit/codex-rate-read-not-sent.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts",
+    "tests/unit/lifeline/graceful-restart-one-signal.test.ts",
+    "tests/unit/rope-health-expired-key.test.ts",
+    "tests/unit/tailscaleStatusParser.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 5 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-failed-connection-is-no-refusal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-failed-connection-is-no-refusal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f8bb4e893a414d9d9a107a35626003624a4d124fdf0fa1add11e03c4a7324b53",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T00:49:50.923Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
