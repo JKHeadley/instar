@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-26T16:09:29.557Z",
+  "slug": "group-the-command-guard-asks-once-instead-of-thirty-times",
+  "headCommit": "b7c15f46a6b49921851f5cc71179bea56e910b10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/dangerousCommandAnchor.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 56,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3e44ff5d40ceaab56e2a659adf8ac8c03004d022075af75ffd795141d669873f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One helper in the shared text and two lines in front of each loop; no pattern, refusal or permission changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T16-08-51-867Z-group-the-command-guard-asks-once-instead-of-thirty-times-30b9e8fc.json",
+      "hash": "de0ef5785c2f430850bc10888c0e154c791610c6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-command-guard-asks-once-instead-of-thirty-times.md",
+      "hash": "bc640682616851bb372fa3cd467a62d89a81ed62",
+      "stagedHash": "bc640682616851bb372fa3cd467a62d89a81ed62"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 76
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 764
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 118
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 205
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 55
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 156
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 94
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1572
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "285c14b081cb780bf09b53887edc2d266105bef9",
+        "stagedBlob": "9ed8077622d5e820280bad28b1fff410db06bd4d"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "12a9fdf474b24b11100e7e0b4e0121d2a4281a19",
+        "stagedBlob": "7668f9ddc69721d9005b0d3918c2a7362d31fc41"
+      },
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "b1bae8d3dd01a0f32f1c074682b14a4ae1abb710",
+        "stagedBlob": "5596e38ab4bdc62285e6090eb3d70067136033e6"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "f4758dc2f883d2491f92082f39ca1ae0164a0232",
+        "stagedBlob": "fb7a4246c4bc934cf330e990c0c8689a102ef788"
+      }
+    ]
+  }
+}

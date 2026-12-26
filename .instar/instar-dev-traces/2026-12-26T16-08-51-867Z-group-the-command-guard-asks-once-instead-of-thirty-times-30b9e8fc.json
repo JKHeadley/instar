@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-the-command-guard-asks-once-instead-of-thirty-times",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T16:08:51.867Z",
+  "artifactPath": "upgrades/side-effects/group-the-command-guard-asks-once-instead-of-thirty-times.md",
+  "artifactSha256": "065350d4fa3e07247b77360ca94584601f63ba950073d40e349f189353f37ca5",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/unit/dangerous-command-guard-one-question.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One helper in the shared text and two lines in front of each loop; no pattern, refusal or permission changes.",
+  "eli16Path": "upgrades/side-effects/the-command-guard-asks-once-instead-of-thirty-times.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-command-guard-asks-once-instead-of-thirty-times.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3e44ff5d40ceaab56e2a659adf8ac8c03004d022075af75ffd795141d669873f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T16:08:52.761Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
