@@ -256,33 +256,39 @@ Triggered when the user selects an existing agent from the GitHub scan results. 
    ```bash
    ls "$TARGET/.instar/AGENT.md" "$TARGET/.instar/MEMORY.md" "$TARGET/CLAUDE.md" 2>/dev/null
    ```
-   If validation fails, tell the user what's missing and offer to start fresh instead.
+   All three are there → go on. Otherwise look which kind of copy it is, by its files and never by the repository's name:
+   ```bash
+   ls "$TARGET/AGENT.md" "$TARGET/MEMORY.md" 2>/dev/null; ls -d "$TARGET/.instar" 2>/dev/null
+   ```
+   - **`AGENT.md` at the top and no `.instar`**: a state-only copy. It holds the inside of `.instar`. Tell the user that the agent's identity was found in it, that this wizard cannot put such a copy in place yet, that nothing was changed, and to keep the old machine and the backup. Leave the clone as it is, do not offer a fresh start under this name, and stop the restore here.
+   - **Anything else**: tell the user what's missing and offer to start fresh instead, under another name.
 
-3. **Read the agent's identity** from `.instar/AGENT.md` and greet the user:
+3. **Make the settings if they are missing.** A copy from GitHub normally has no `.instar/config.json`:
+   ```bash
+   # Adds only what is missing: settings with a new key and a free port. Identity, memory, jobs and people stay as they are.
+   [ -f "$TARGET/.instar/config.json" ] || npx instar init --dir "$TARGET"
+   ```
+   Use exactly this form. The form that creates a new agent by name would start a new identity, and it refuses a restored folder.
+   If `config.json` is still missing afterwards, tell the user and stop here: without it the server runs without a key.
+
+4. **Read the agent's identity** from `.instar/AGENT.md` and greet the user:
    > Welcome back! [Agent name]'s identity and memory notes are here, from the GitHub copy.
    >
    > That copy usually leaves out open promises, settings, sign-ins and past conversations.
    > Look for them on the old machine or in a separate backup. Keep both until nothing is missing.
 
-4. **Re-detect prerequisites** — tmux and Claude CLI paths may differ on the new machine:
+5. **Fit the settings to this machine** — tmux and Claude CLI paths may differ:
    ```bash
    which tmux
    which claude
    ```
-   Update `config.json` with the correct paths for this machine.
-
-5. **Update config for new machine** — port allocation, paths:
-   ```bash
-   # Auto-allocate a fresh port (may differ from original machine)
-   npx instar init --standalone "$AGENT_NAME" --port auto 2>/dev/null || true
-   ```
-   Actually, don't re-run init — just update the paths in the existing config:
    ```javascript
-   // Read config, update machine-specific fields
+   // Read config.json, change only these fields
+   config.agentType = 'standalone';
    config.sessions.tmuxPath = detectedTmuxPath;
    config.sessions.claudePath = detectedClaudePath;
    config.projectDir = targetDir;
-   config.port = allocatedPort;
+   // Keep config.port, unless another agent on this machine already uses it
    ```
 
 6. **Register in local agent registry**:
@@ -357,7 +363,7 @@ If `instar-*` repos are found → switch to [Restore Flow](#restore-flow).
 1. Ask: "What's the git remote URL for your agent's state?"
    - Validate: only `https://` and `git@` URLs accepted.
 2. Clone: `git clone <url> ~/.instar/agents/<name>/`
-3. Validate the cloned state (AGENT.md, config.json, users.json).
+3. Validate the cloned state with step 2 of the [Restore Flow](#restore-flow). A missing `config.json` is normal; step 3 there makes it.
 4. Follow [Restore Flow](#restore-flow) steps 3-10 for the rest.
 
 **Step 3: Network pairing fallback** — if no git remote at all:

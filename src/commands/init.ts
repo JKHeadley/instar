@@ -1100,6 +1100,14 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
     process.exit(1);
   }
 
+  // A copy restored from GitHub has the identity but no config.json. Everything below would write over it.
+  if (fs.existsSync(path.join(stateDir, 'AGENT.md'))) {
+    console.log(pc.red(`  Refused: ${projectDir} already holds an agent, but its settings are missing.`));
+    console.log('  It looks like an agent restored from a backup. Nothing was changed.');
+    console.log(`  To add only the missing settings: ${pc.cyan(`instar init --dir "${projectDir}"`)}`);
+    process.exit(1);
+  }
+
   console.log(pc.bold(`\nCreating standalone agent: ${pc.cyan(agentName)}`));
   console.log(pc.dim(`  Location: ${projectDir}`));
   console.log();

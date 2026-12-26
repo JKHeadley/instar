@@ -351,6 +351,36 @@ describe('LineSteward lead half', () => {
     expect(notices(FLAPPING)[0].body).not.toMatch(/stop until acknowledged/);
   });
 
+  /** `n` updates that change the verifier: the lead moves first, the peer trails it for `minutes`, then follows. */
+  async function updates(n: number, minutes: number): Promise<LineSteward> {
+    let lead = { ...LEAD };
+    const s = build({ selfComponents: () => lead });
+    peerStatus.m_peer = status();
+    await s.tick();
+    for (let i = 0; i < n; i++) {
+      lead = { ...LEAD, instarVersion: `1.3.310${i}`, verifierVersion: 'vh3:' + String(i).repeat(32), verifierManifestHash: String(i).repeat(64) };
+      await advance(s, 1, minutes);
+      expect(s.view().skew.open.m_peer?.causes).toEqual(['instar-version']);
+      peerStatus.m_peer = status({ verifier: lead, verifierVersion: lead.verifierVersion });
+      await advance(s, 1, 1);
+      expect(s.view().skew.open.m_peer).toBeUndefined();
+      const last = s.view().skew.closed.m_peer[0];
+      expect(Date.parse(last.closedAt!) - Date.parse(last.openedAt)).toBe(minutes * 60_000);
+    }
+    return s;
+  }
+
+  it('six updates in a day, each followed within minutes, are not flapping', async () => {
+    const s = await updates(6, 4);
+    expect(s.view().skew.closed.m_peer).toHaveLength(6);
+    expect(notices(FLAPPING)).toHaveLength(0);
+  });
+
+  it('updates the machine follows only after more than 15 minutes still count as flapping', async () => {
+    await updates(4, 20);
+    expect(notices(FLAPPING)).toHaveLength(1);
+  });
+
   it('flapping tells once a day: more episodes while the auto-ack is in force send nothing; after it expires the next trip sends exactly one more', async () => {
     const s = build();
     const skewed = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });

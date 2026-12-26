@@ -23337,6 +23337,22 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.warn(pc.yellow(`  Messaging: rejected ${dropResult.rejected} dropped message(s): ${dropResult.rejections.map(r => r.reason).join(', ')}`));
     }
 
+    scheduler?.setFailureOwnerNotifier({
+      fallbackSession: () => {
+        const raw = liveConfig.get<unknown>('scheduler.failureOwnerSession', null);
+        return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+      },
+      send: async (session, subject, body) => {
+        const r = await messageRouter.send(
+          { agent: config.projectName, session: 'server', machine: machineId },
+          { agent: config.projectName, session, machine: 'local' },
+          'alert', 'high', subject, body,
+        );
+        // `queued` for a session that is not running may never be read, so it does not count.
+        return r.phase === 'delivered' || r.phase === 'read';
+      },
+    });
+
     // Pick up any messages received via git-sync while offline (Phase 4: cross-machine)
     const localMachineId = coordinator.identity?.machineId;
     if (localMachineId) {

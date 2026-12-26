@@ -261,6 +261,8 @@ export interface HealthSignal {
   impactWords?: string | null;
   at?: string | null;
   internalOnly?: boolean;
+  /** Explicit false for this occurrence only: an agent already has it. */
+  requiresUserAction?: false;
 }
 
 type Rec = Record<string, unknown>;
@@ -288,7 +290,8 @@ export function signalsFromHealth(health: unknown): HealthSignal[] {
   const max = num(sessions.max);
   if (current !== null && max !== null && current >= max) out.push({ id: 'health:sessions-full', detail: `All ${max} session slots are in use, so new work has to wait until one finishes.` });
   const failures = num(h.consecutiveJobFailures);
-  if (failures !== null && failures >= 5) out.push({ id: 'health:job-failures', detail: `${failures} failures in a row across scheduled jobs, so work that should run on its own is not getting done.` });
+  if (failures !== null && failures >= 5) out.push({ id: 'health:job-failures', detail: `${failures} failures in a row across scheduled jobs, so work that should run on its own is not getting done.`,
+    ...((num(h.jobFailuresNoAgentTold) ?? failures) < 5 ? { requiresUserAction: false as const } : {}) });
   if (rec(h.claudeKey).status === 'dead') out.push({ id: 'health:claude-key' });
   if (rec(h.whatsapp).state === 'disconnected') out.push({ id: 'health:whatsapp' });
   const review = rec(rec(h.systemReview).lastReview);
@@ -383,7 +386,7 @@ export function summarizeHealth(
     groups.set(key, {
       id: key,
       impact,
-      ...(rule?.requiresUserAction === false ? { requiresUserAction: false } : {}),
+      ...(rule?.requiresUserAction === false || s.requiresUserAction === false ? { requiresUserAction: false } : {}),
       title,
       detail: text(s.detail, EVIDENCE_MAX) ?? rule?.detail ?? (impact === 'internal'
         ? 'This is internal and doesn’t need you.'

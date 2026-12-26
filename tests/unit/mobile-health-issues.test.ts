@@ -263,3 +263,10 @@ describe('summarizeHealth', () => {
  expect(s.issues.find(i => i.id === 'iMessage')).not.toHaveProperty('requiresUserAction');
  expect(HEALTH_RULES.filter(r => r.requiresUserAction === false).map(r => r.key)).toEqual(expect.arrayContaining(['health:sessions-full', 'SessionManager.verifyInjection.unsubmitted']));
  });
+
+it('failing jobs ask nothing of the person only while an agent session has them', () => {
+  const row = (h: Record<string, unknown>) => summarizeHealth({ status: 'degraded', consecutiveJobFailures: 28, ...h }, []).issues.find((i) => i.id === 'health:job-failures');
+  expect(row({})).not.toHaveProperty('requiresUserAction');
+  expect(row({ jobFailuresNoAgentTold: 5 })).not.toHaveProperty('requiresUserAction');
+  expect(row({ jobFailuresNoAgentTold: 0 })).toMatchObject({ requiresUserAction: false, impact: 'user-affecting' });
+});

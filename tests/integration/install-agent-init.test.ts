@@ -77,4 +77,18 @@ describe('install: create the agent', () => {
     expect(agents).toContain('scout');
     expect(agents.some((name) => name.startsWith('scout.partial-'))).toBe(true);
   }, 120_000);
+
+  it('redoes one that stopped before its config was written, and keeps every file of the first try', async () => {
+    const agents = path.join(home, '.instar', 'agents'), first = path.join(agents, 'warden');
+    fs.mkdirSync(path.join(first, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(first, '.instar', 'AGENT.md'), '# half made');
+    fs.writeFileSync(path.join(first, 'notes.txt'), 'not from the installer');
+    const env = { logFile: path.join(home, 'install.log'), now: () => 7, initAgent: async (a) => { await initProject(installInitOptions(a)); } } as InstallEnv;
+
+    expect(await buildInstallHandlers(env)['agent-init']!({ agentName: 'warden', door: 'claude-code' as const }, newInstallProgress('do-init'))).toEqual({ kind: 'done' });
+
+    expect(fs.existsSync(path.join(first, '.instar', 'config.json'))).toBe(true);
+    expect(fs.readFileSync(path.join(agents, 'warden.partial-7', '.instar', 'AGENT.md'), 'utf8')).toBe('# half made');
+    expect(fs.readFileSync(path.join(agents, 'warden.partial-7', 'notes.txt'), 'utf8')).toBe('not from the installer');
+  }, 120_000);
 });

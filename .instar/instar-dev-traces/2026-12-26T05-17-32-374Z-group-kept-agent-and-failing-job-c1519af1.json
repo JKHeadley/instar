@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-kept-agent-and-failing-job",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:17:32.374Z",
+  "artifactPath": "upgrades/side-effects/group-kept-agent-and-failing-job.md",
+  "artifactSha256": "061ea7ef6607270587fa4658b5f8f832ac4b62ae448fcccd458392936cc94308",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "src/commands/init.ts",
+    "src/commands/install.ts",
+    "src/commands/server.ts",
+    "src/core/types.ts",
+    "src/data/awareness/job-failure-owner.md",
+    "src/localVerify/lineSteward/lineState.ts",
+    "src/monitoring/healthIssues.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/routes.ts",
+    "tests/e2e/job-failure-owner-alive.test.ts",
+    "tests/integration/health-stale-job-failures.test.ts",
+    "tests/integration/install-agent-init.test.ts",
+    "tests/unit/init-keeps-restored-agent.test.ts",
+    "tests/unit/job-failure-alert-escalation.test.ts",
+    "tests/unit/line-steward-lead.test.ts",
+    "tests/unit/mobile-health-issues.test.ts",
+    "tests/unit/setup-wizard-completeness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/kept-agent-and-failing-job.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-agent-and-failing-job.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8a7f5440b38858bf6765b6285dd6dc243a1d0d847b4f5562c81b8776e308b2aa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T05:17:33.276Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new timer: one message per outage from the existing failure notice; one that reached nobody is tried again only with the next notice."
+  }
+}

@@ -1018,6 +1018,9 @@ export interface JobSchedulerConfig {
   /** Agent HTTP port exposed to script-runner jobs as $INSTAR_PORT
    *  (job-cost-reduction §5.1). Falls back to `.instar/config.json` port. */
   port?: number;
+  /** Session told once per outage when a job keeps failing and names no owner (tag `owner:SESSION`)
+   *  or its owner is not running. Unset: only named owners are told. Read live. */
+  failureOwnerSession?: string;
   /** Wake-time job reaper — closes runs left pending after the host wakes from sleep. */
   wakeReaper?: {
     /** Minimum sleep duration (seconds) to trigger a reap pass. Defaults to 60. */

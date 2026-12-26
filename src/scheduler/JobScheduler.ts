@@ -136,6 +136,21 @@ interface JobFailureAlertState {
   recordedAt?: string;
   quietId?: string;
   activeAttemptId?: string;
+  /** This outage's one message to the job's owner session. Only `delivered` means an agent has it. */
+  ownerNotice?: 'pending' | 'delivered' | 'not-delivered';
+}
+
+/** Types one message into a running session; true only when it got there. */
+export interface JobFailureOwnerNotifier {
+  /** Session told when the job names no owner, or its owner is not running. Null: none set. */
+  fallbackSession: () => string | null;
+  send: (session: string, subject: string, body: string) => Promise<boolean>;
+}
+
+/** The owner a job names in its tags: `owner:SESSION`. */
+export function jobOwnerSession(job: Pick<JobDefinition, 'tags'>): string | null {
+  const tag = job.tags?.find((t) => typeof t === 'string' && t.startsWith('owner:'));
+  return tag?.slice('owner:'.length).trim() || null;
 }
 
 const FAILURE_ALERT_RETRY_BACKOFF_MS = [
@@ -348,6 +363,10 @@ export class JobScheduler {
 
   /** Startup composition has completed, even when its result is "no sink". */
   private failureAlertDeliveryActive = false;
+
+  private failureOwnerNotifier: JobFailureOwnerNotifier | null = null;
+  /** Jobs whose current outage reached an agent session. Kept in memory so /health reads no file for it. */
+  private readonly failureOwnersTold = new Set<string>();
 
   /** Optional quota tracker for death classification cross-reference */
   private quotaTracker: QuotaTracker | null = null;
@@ -754,7 +773,17 @@ export class JobScheduler {
     for (const job of this.jobs) {
       const alertState = this.state.get<JobFailureAlertState>(this.failureAlertStateKey(job.slug));
       if (alertState?.version === 1) this.scheduleFailureAlert(job, alertState);
+      if (alertState?.ownerNotice === 'delivered') this.failureOwnersTold.add(job.slug);
     }
+  }
+
+  setFailureOwnerNotifier(notifier: JobFailureOwnerNotifier): void {
+    this.failureOwnerNotifier = notifier;
+  }
+
+  /** Whether an agent session was told about this job's current outage. */
+  failureOwnerTold(slug: string): boolean {
+    return this.failureOwnersTold.has(slug);
   }
 
   /**
@@ -4374,6 +4403,8 @@ export class JobScheduler {
           deliveredCount: 0,
           nextEligibleAt: new Date(0).toISOString(),
         };
+    if (!sameEpisode) this.failureOwnersTold.delete(job.slug);
+    if (this.failureOwnerNotifier && !(await this.tellFailureOwner(this.failureOwnerNotifier, job, stateKey, alertState))) return;
 
     const now = Date.now();
     const nextEligible = Date.parse(alertState.nextEligibleAt);
@@ -4463,6 +4494,47 @@ export class JobScheduler {
     } finally {
       this.failureAlertsInFlight.delete(job.slug);
     }
+  }
+
+  /**
+   * One message per outage to the session that can repair the job. The notice below is for the person and
+   * is usually filed quietly, where no agent reads it (2026-12-25: a broken check went unnoticed).
+   * Answers false when the job recovered during the send: there is no outage left to report.
+   */
+  private async tellFailureOwner(
+    notifier: JobFailureOwnerNotifier, job: JobDefinition, stateKey: string, alertState: JobFailureAlertState,
+  ): Promise<boolean> {
+    if (alertState.ownerNotice === 'delivered') return true;
+    // Nobody reached: tried again only when the notice for the person is due again.
+    if (alertState.ownerNotice && Date.now() < Date.parse(alertState.nextEligibleAt)) return true;
+    const owner = jobOwnerSession(job);
+    const targets = [...new Set([owner, notifier.fallbackSession()])].filter((s): s is string => !!s);
+    if (targets.length === 0 || this.failureAlertsInFlight.has(job.slug)) return true;
+    // Saved first: a second failure, or a restart, during the send must not send it again at once.
+    alertState.ownerNotice = 'pending';
+    this.state.set(stateKey, alertState);
+    this.failureAlertsInFlight.add(job.slug);
+    let delivered = false;
+    for (const session of targets) {
+      const why = session === owner ? 'You are named as its owner.'
+        : owner ? `Its owner ${owner} could not be reached, so this comes to you.`
+          : 'It names no owner, so this comes to you.';
+      try {
+        delivered = await notifier.send(session, `Scheduled job keeps failing: ${job.slug}`,
+          `The scheduled job "${job.name}" (${job.slug}) has failed ${alertState.lastObservedFailures} times in a row. ${why} `
+          + `Its runs: GET /jobs/${job.slug}/history. Please find the cause and repair it. This is sent once per outage.`);
+      } catch (err) {
+        // @silent-fallback-ok — stored as not-delivered below, named in /health, and tried again with the next notice.
+        console.warn(`[scheduler] Could not tell ${session} that "${job.slug}" keeps failing: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (delivered) break;
+    }
+    this.failureAlertsInFlight.delete(job.slug);
+    if (!this.state.get(stateKey)) return false;
+    alertState.ownerNotice = delivered ? 'delivered' : 'not-delivered';
+    this.state.set(stateKey, alertState);
+    if (delivered) this.failureOwnersTold.add(job.slug);
+    return true;
   }
 
   /**
@@ -4679,6 +4751,7 @@ export class JobScheduler {
     if (timer) clearTimeout(timer);
     this.failureAlertTimers.delete(slug);
     this.state.delete(this.failureAlertStateKey(slug));
+    this.failureOwnersTold.delete(slug);
     try {
       const local = new LocalAttentionItems(this.stateDir);
       const kept = local.get(`job-failure:${slug}`);

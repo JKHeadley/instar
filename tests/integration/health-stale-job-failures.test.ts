@@ -27,7 +27,7 @@ afterEach(() => {
   }
 });
 
-interface JobFixture { slug: string; enabled: boolean; failures: number; lastRun: string | null; corrupt?: boolean; lastError?: string }
+interface JobFixture { slug: string; enabled: boolean; failures: number; lastRun: string | null; corrupt?: boolean; lastError?: string; told?: boolean }
 
 function healthRoute(jobs: JobFixture[], beforeRead?: (slug: string) => Promise<void>) {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-jobfail-'));
@@ -61,7 +61,10 @@ function healthRoute(jobs: JobFixture[], beforeRead?: (slug: string) => Promise<
       getJobStateAsync: read,
       getSession: () => null,
     },
-    scheduler: { getJobs: () => jobs.map((j) => ({ slug: j.slug, enabled: j.enabled })) },
+    scheduler: {
+      getJobs: () => jobs.map((j) => ({ slug: j.slug, enabled: j.enabled })),
+      failureOwnerTold: (slug: string) => jobs.some((j) => j.slug === slug && j.told === true),
+    },
     telegram: null, relationships: null, feedback: null, dispatches: null,
     updateChecker: null, autoUpdater: null, autoDispatcher: null, quotaTracker: null,
     publisher: null, viewer: null, tunnel: null, evolution: null, watchdog: null,
@@ -116,6 +119,17 @@ describe('GET /health — job-failure currency', () => {
         jobStateTelemetry: { status: 'ready', measuredAt: expect.any(String) },
       });
     });
+  });
+
+  it('names the part of the failures that no agent session was told about', async () => {
+    const read = (told: boolean) => health([
+      { slug: 'reached', enabled: true, failures: 28, lastRun: minutesAgo(1), told },
+      { slug: 'not-reached', enabled: true, failures: 2, lastRun: minutesAgo(1) },
+    ]);
+    expect(await read(true)).toMatchObject({ consecutiveJobFailures: 30, jobFailuresNoAgentTold: 2 });
+    const none = await read(false);
+    expect(none).toMatchObject({ consecutiveJobFailures: 30 });
+    expect(none).not.toHaveProperty('jobFailuresNoAgentTold');
   });
 
   it('reports a corrupt first file and still counts a later readable current failure', async () => {
