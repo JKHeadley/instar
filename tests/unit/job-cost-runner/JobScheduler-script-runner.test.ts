@@ -497,6 +497,23 @@ describe('overlap, cap, offset (F8)', () => {
     expect(new Set(['a', 'b', 'c', 'd', 'e'].map((x) => JobScheduler.scriptStartOffsetMs(x))).size).toBeGreaterThan(1);
   });
 
+  it('closes a queued capacity wait when a script runner starts', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', "console.log('JOB_RESULT ok')\n");
+    const { s } = mkScheduler(project);
+    scheduler = s;
+    project.state.set('job-capacity-episode', {
+      version: 1,
+      firstBlockedAt: new Date().toISOString(),
+      jobs: ['probe'],
+      blockedAtByJob: { probe: new Date().toISOString() },
+    });
+    s.start();
+    expect(await s.triggerJob('probe', 'queued:capacity-recovery')).toBe('triggered');
+    await waitFor(() => project!.state.getJobState('probe')?.lastResult === 'success');
+    expect(project.state.get('job-capacity-episode')).toBeNull();
+  });
+
   it('a script runner runs when every session slot is full (above the capacity check)', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe', "console.log('JOB_RESULT ok')\n");

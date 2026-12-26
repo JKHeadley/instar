@@ -72,6 +72,7 @@ import { buildStallAlertDecisionContext } from './shared/StallAlertDecisionConte
 import { DP_TELEGRAM_STALL_CONFIRM } from '../data/provenanceCoverage.js';
 import { AspAuthorshipJoin, type MessageAuthorship } from '../core/AspAuthorshipJoin.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
+import { anonymousAdminTopic, anonymousAdminNotice } from './anonymousTelegramAdmin.js';
 import { normalizeInboundThread, inboundTopicId, toWireParams, isIssuesTopicId, ISSUES_TOPIC_OFFSET } from './telegramTopicSpace.js';
 import { admitItemToHub, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
 import { topicRef } from './shared/topicRef.js';
@@ -7145,8 +7146,18 @@ export class TelegramAdapter implements MessagingAdapter {
     return { mainChatId: this.config.chatId, issuesChatId: this.config.issuesChatId };
   }
 
+  private readonly anonymousReplies = new Map<number, number>();
   private async processUpdate(update: TelegramUpdate): Promise<void> {
     const msg = update.message;
+    const anonymous = anonymousAdminTopic(msg, this.config, this.anonymousReplies);
+    if (anonymous === 'silent') return;
+    if (msg && anonymous !== null) {
+      this.selectivity?.observeInbound(anonymous, msg.message_id, false, msg.date * 1000);
+      await withNotificationEnvelope({ origin: 'automated', category: 'command-response',
+        sourceContext: 'telegram-inbound', inboundMessageId: String(msg.message_id) },
+        () => this.sendToTopic(anonymous, anonymousAdminNotice));
+      return;
+    }
     if (msg?.from && !msg.from.is_bot && this.isAuthorized(msg.from.id) && this.selectivity) {
       const topicId = inboundTopicId(String(msg.chat.id), msg.message_thread_id ?? 1, this.topicSpace()) ?? 1;
       this.selectivity.observeInbound(topicId, msg.message_id, msg.from.id === this.getOwnerUserId() && !('forward_origin' in msg || 'forward_from' in msg || 'forward_date' in msg), msg.date * 1000);
@@ -7226,9 +7237,8 @@ export class TelegramAdapter implements MessagingAdapter {
       return;
     }
 
-    // A pin by someone not authorized here (an anonymous admin, a stranger) is ignored quietly:
-    // it is a service message, not someone asking to talk (conversation-pinned-messages).
-    if (msg.pinned_message && !this.isAuthorized(msg.from.id)) return;
+    // A pin, topic creation or rename is a service event, never a request to join.
+    if ((msg.pinned_message || msg.forum_topic_created || msg.forum_topic_edited) && !this.isAuthorized(msg.from.id)) return;
 
     // Auth gating — handle messages from unauthorized/unknown users
     if (!this.isAuthorized(msg.from.id)) {

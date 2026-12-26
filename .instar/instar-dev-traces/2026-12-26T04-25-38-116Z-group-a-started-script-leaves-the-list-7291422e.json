@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-a-started-script-leaves-the-list",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:25:38.116Z",
+  "artifactPath": "upgrades/side-effects/group-a-started-script-leaves-the-list.md",
+  "artifactSha256": "621c5a6ca959bc7c39f51d1e98f960717ecddcceacbe65ccdd95c3c163cfb358",
+  "coveredFiles": [
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/anonymousTelegramAdmin.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/job-supervision-joined-test-agent.test.ts",
+    "tests/integration/telegram-anonymous-admin.test.ts",
+    "tests/unit/JobScheduler-script-job.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "tests/unit/topic-names-through-lifeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of these gaps; no timer or route is added. The answer to an anonymous admin gives no access to anybody.",
+  "eli16Path": "upgrades/side-effects/a-started-script-leaves-the-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-started-script-leaves-the-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb7b9dd6a62cf01e427e8988cc7419188c96e64b66441675388222637f765489",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:25:38.722Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the new sentence is sent at most once a minute in each topic."
+  }
+}

@@ -154,57 +154,78 @@ console.log(${JSON.stringify(secret)});
       }
 
       // A provider that times out must leave a visible unchecked result.
-      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => {
-            const error = new Error('mock provider timed out');
-            error.name = 'AbortError';
-            reject(error);
-          }, { once: true });
-        })) as typeof fetch;
-      expect(await scheduler.triggerJob(slug, 'joined-timeout-e2e')).toBe('triggered');
-      const timeoutDeadline = Date.now() + 30_000;
-      let timeoutRow = null;
-      while (Date.now() < timeoutDeadline) {
-        const runs = scheduler.getRunHistory().query({ slug, limit: 2 }).runs;
-        const later = runs.find(run => run.runId !== row!.runId);
-        timeoutRow = later ? scheduler.getJobSupervisionStore().findByRunId(later.runId) : null;
-        if (timeoutRow?.status === 'unchecked' && timeoutRow.reason === 'provider-timeout') break;
-        await new Promise(resolve => setTimeout(resolve, 50));
+      const timeoutAbort = new AbortController();
+      const timeoutSignals: number[] = [];
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        timeoutSignals.push(ms);
+        return timeoutAbort.signal;
+      });
+      let timeoutFetchStarted = false;
+      try {
+        globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            timeoutFetchStarted = true;
+            const signal = init?.signal;
+            signal?.addEventListener('abort', () => {
+              reject(signal.reason ?? new DOMException('mock provider timed out', 'TimeoutError'));
+            }, { once: true });
+          })) as typeof fetch;
+        expect(await scheduler.triggerJob(slug, 'joined-timeout-e2e')).toBe('triggered');
+        const timeoutDeadline = Date.now() + 30_000;
+        while (!timeoutFetchStarted && Date.now() < timeoutDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+        timeoutAbort.abort(new DOMException('mock provider timed out', 'TimeoutError'));
+        let timeoutRow = null;
+        while (Date.now() < timeoutDeadline) {
+          const runs = scheduler.getRunHistory().query({ slug, limit: 2 }).runs;
+          const later = runs.find(run => run.runId !== row!.runId);
+          timeoutRow = later ? scheduler.getJobSupervisionStore().findByRunId(later.runId) : null;
+          if (timeoutRow?.status === 'unchecked' && timeoutRow.reason === 'provider-timeout') break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        expect(timeoutRow).toMatchObject({ status: 'unchecked', reason: 'provider-timeout', verdict: null });
+        expect(timeoutSignals).toEqual([15_000]);
+        expect(scheduler.getJobSupervisionStore().callRows(timeoutRow!.attemptId)[0])
+          .toMatchObject({ settlement: 'failed', verdict: null });
+        expect(sessions._spawnCount).toBe(0);
+        // Retire this retryable mock case so it cannot consume the late-response probe.
+        scheduler.getJobSupervisionStore().markUnchecked(timeoutRow!.attemptId, 'evidence-withheld');
+      } finally {
+        timeoutSpy.mockRestore();
       }
-      expect(timeoutRow).toMatchObject({ status: 'unchecked', reason: 'provider-timeout', verdict: null });
-      expect(scheduler.getJobSupervisionStore().callRows(timeoutRow!.attemptId)[0])
-        .toMatchObject({ settlement: 'failed', verdict: null });
-      expect(sessions._spawnCount).toBe(0);
-      // Retire this retryable mock case so it cannot consume the late-response probe.
-      scheduler.getJobSupervisionStore().markUnchecked(timeoutRow!.attemptId, 'evidence-withheld');
 
       // A provider that ignores its abort signal can answer after its lease.
       // Keep that answer as audit, never as the current result's verdict.
       const priorRunIds = new Set(scheduler.getRunHistory().query({ slug, limit: 10 }).runs.map(run => run.runId));
-      globalThis.fetch = (async () => new Promise<Response>(resolve => {
-        setTimeout(() => resolve(Response.json({ model: TRIAGE_JEV_MODEL,
+      const late: { resolve?: (response: Response) => void } = {};
+      globalThis.fetch = (async () => new Promise<Response>(resolve => { late.resolve = resolve; })) as typeof fetch;
+      const realDateNow = Date.now;
+      expect(await scheduler.triggerJob(slug, 'joined-late-response-e2e')).toBe('triggered');
+      const fetchDeadline = realDateNow() + 30_000;
+      while (!late.resolve && realDateNow() < fetchDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      if (!late.resolve) throw new Error('late provider call did not start');
+      const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realDateNow() + 16_500);
+      try {
+        late.resolve(Response.json({ model: TRIAGE_JEV_MODEL,
           usage: { input_tokens: 31, output_tokens: 9 },
           answers: { triage: { choice: 'needs_session', probabilities: { needs_session: 0.99 } },
-            triage_rev: { choice: 'needs_session', probabilities: { needs_session: 0.99 } } } })), 16_500);
-      })) as typeof fetch;
-      expect(await scheduler.triggerJob(slug, 'joined-late-response-e2e')).toBe('triggered');
-      const lateDeadline = Date.now() + 35_000;
-      let lateRow = null;
-      let lateCall = null;
-      while (Date.now() < lateDeadline) {
-        const runs = scheduler.getRunHistory().query({ slug, limit: 10 }).runs;
-        const later = runs.find(run => !priorRunIds.has(run.runId));
-        lateRow = later ? scheduler.getJobSupervisionStore().findByRunId(later.runId) : null;
-        lateCall = lateRow ? scheduler.getJobSupervisionStore().callRows(lateRow.attemptId)[0] : null;
-        if (lateRow?.status === 'unchecked' && lateRow.reason === 'provider-timeout'
-          && lateCall?.settlement === 'late') break;
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      expect(lateRow).toMatchObject({ status: 'unchecked', reason: 'provider-timeout', verdict: null });
-      expect(lateCall).toMatchObject({ settlement: 'late', verdict: 'needs-session',
-        actual_model: TRIAGE_JEV_MODEL });
-      expect(sessions._spawnCount).toBe(0);
+            triage_rev: { choice: 'needs_session', probabilities: { needs_session: 0.99 } } } }));
+        let lateRow = null;
+        let lateCall = null;
+        const lateDeadline = realDateNow() + 30_000;
+        while (realDateNow() < lateDeadline) {
+          const runs = scheduler.getRunHistory().query({ slug, limit: 10 }).runs;
+          const later = runs.find(run => !priorRunIds.has(run.runId));
+          lateRow = later ? scheduler.getJobSupervisionStore().findByRunId(later.runId) : null;
+          lateCall = lateRow ? scheduler.getJobSupervisionStore().callRows(lateRow.attemptId)[0] : null;
+          if (lateRow?.status === 'unchecked' && lateRow.reason === 'provider-timeout'
+            && lateCall?.settlement === 'late') break;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        expect(lateRow).toMatchObject({ status: 'unchecked', reason: 'provider-timeout', verdict: null });
+        expect(lateCall).toMatchObject({ settlement: 'late', verdict: 'needs-session',
+          actual_model: TRIAGE_JEV_MODEL });
+        expect(sessions._spawnCount).toBe(0);
+      } finally { dateNowSpy.mockRestore(); }
 
       // Hold a second synthetic script while its async gate is still running.
       // The fire must switch to the old session route, which stays queued here

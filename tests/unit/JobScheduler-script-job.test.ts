@@ -86,6 +86,45 @@ describe('JobScheduler — script jobs run directly (no model session)', () => {
     expect(project.state.getJobState('script-job')?.lastResult).toBe('success');
   });
 
+  it('closes only its capacity episode when a queued script starts and keeps other waits across restart', async () => {
+    project = createTempProject();
+    const mockSM = createMockSessionManager();
+    const jobs: JobDefinition[] = [
+      {
+        slug: 'queued-script', name: 'Queued Script', description: 'script', schedule: '0 0 * * *',
+        priority: 'low', expectedDurationMinutes: 1, model: 'haiku', enabled: true,
+        execute: { type: 'script', value: 'echo queued' },
+      },
+      {
+        slug: 'blocked-job', name: 'Blocked Job', description: 'blocked', schedule: '0 0 * * *',
+        priority: 'low', expectedDurationMinutes: 1, model: 'haiku', enabled: true,
+        execute: { type: 'prompt', value: 'blocked' },
+      },
+    ];
+    const jobsFile = path.join(project.stateDir, 'queued-jobs.json');
+    fs.writeFileSync(jobsFile, JSON.stringify(jobs));
+    scheduler = new JobScheduler(config(jobsFile), mockSM as any, project.state, project.stateDir);
+    (scheduler as any).runScriptJob = vi.fn();
+    project.state.set('job-capacity-episode', {
+      version: 1,
+      firstBlockedAt: new Date().toISOString(),
+      jobs: ['queued-script', 'blocked-job'],
+      blockedAtByJob: { 'queued-script': new Date().toISOString(), 'blocked-job': new Date().toISOString() },
+    });
+    scheduler.start();
+
+    expect(await scheduler.triggerJob('queued-script', 'queued:capacity-recovery')).toBe('triggered');
+    expect((scheduler as any).runScriptJob).toHaveBeenCalledOnce();
+    expect(project.state.get('job-capacity-episode')?.jobs).toEqual(['blocked-job']);
+    expect(scheduler.getQueue().map((entry) => entry.slug)).toContain('blocked-job');
+
+    scheduler.stop();
+    scheduler = new JobScheduler(config(jobsFile), mockSM as any, project.state, project.stateDir);
+    scheduler.start();
+    expect(scheduler.getQueue().map((entry) => entry.slug)).toEqual(['blocked-job']);
+    expect(project.state.get('job-capacity-episode')?.jobs).toEqual(['blocked-job']);
+  });
+
   it('a script job does not count against session capacity (runs even at the parallel cap)', async () => {
     project = createTempProject();
     const mockSM = createMockSessionManager();
