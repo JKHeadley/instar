@@ -89,6 +89,19 @@ describe('composeNote — grouped confirm blocks', () => {
     expect(t).toContain('1. X\n'); expect(t).toContain('Tap "Done: 1" below');
     expect(t).toContain('Your calls:\n  "a"\n  "b"\n  +1 more on its page');
   });
+  it('a link into Telegram is called the conversation, a link to the console stays "Details"; the overflow says the same', () => {
+    const t = composeNote([
+      confirm('Monroe launch', 2, ['a', 'b', 'c'], 'https://t.me/c/1234/42'),
+      confirm('AI spend', 2, ['a', 'b', 'c'], 'https://cos.example/p/2'),
+    ], 5, null, null)!;
+    expect(t).toContain('  +1 more in its conversation\nConversation: https://t.me/c/1234/42');
+    expect(t).toContain('  +1 more on its page\nDetails: https://cos.example/p/2');
+  });
+  it('a third measured item is named the same way', () => {
+    const item = confirm('Monroe launch', 2, [], 'https://t.me/c/1234/42');
+    item.confirm!.measured = ['a', 'b', 'c'].map((text) => ({ text, evidence: 'seen' }));
+    expect(composeNote([item], 5, null, null)!).toContain('  +1 more in its conversation\nConversation: https://t.me/c/1234/42');
+  });
   it('"looks finished" is said only when nothing is left for the owner to judge', () => {
     const head = (blocks: NoteItem[]) => composeNote(blocks, 5, null, null)!.split('\n')[0];
     expect(head([confirm('X', 2, [], null)])).toBe('1 project looks finished and needs your OK');

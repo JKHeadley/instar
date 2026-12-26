@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-untracked-topics-listed-and-links-lead-home",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T08:45:05.808Z",
+  "artifactPath": "upgrades/side-effects/group-untracked-topics-listed-and-links-lead-home.md",
+  "artifactSha256": "8f6347fb9f07c0fd098862a6d4750a166d2603af59c547851ac947625295b735",
+  "coveredFiles": [
+    "dashboard/console/browser-device.js",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/messageLinks.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/data/awareness/work-projects.md",
+    "src/intentAlignment/runtime.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/unit/chief-of-staff-note-layout.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/intent-alignment-wiring.test.ts",
+    "tests/unit/message-links.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps in a list, a link and a page; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/untracked-topics-listed-and-links-lead-home.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-untracked-topics-listed-and-links-lead-home.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "869b694193c612f69cfa2901fe7615c36ec16351e80d0cecf489b9726fb79a3a",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T08:45:07.001Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -517,6 +517,7 @@ import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.
 import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
 import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 import { timedTick } from '../core/eventLoopSpans.js';
+import { projectConversationLink } from '../core/messageLinks.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -33920,7 +33921,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // §3 links open on a phone: the public tunnel origin into the console's Chief of Staff page, never localhost.
                 // No public link yet (no tunnel, or not up) ⇒ no link; the note still names every project.
                 statusUrl: () => { const o = operatorLinkOrigin(); return o.kind === 'public' ? `${o.origin}/dashboard/console/#/work/chats` : null; },
-                projectUrl: (conversationKey) => { const o = operatorLinkOrigin(); return o.kind === 'public' && /^(app|telegram|slack):[A-Za-z0-9-]+$/.test(conversationKey) ? `${o.origin}/dashboard/console/#/work/chats?c=${encodeURIComponent(conversationKey)}` : null; },
+                projectUrl: (conversationKey) => { const o = operatorLinkOrigin(); return projectConversationLink(conversationKey, { publicOrigin: o.kind === 'public' ? o.origin : null, telegramChats: originTelegramConfig?.config }); },
                 // A real short name: the linked initiative's title, else the conversation's own name, else (null) the loop derives one from the goal.
                 projectTitle: (p) => {
                   const fromInitiative = p.initiativeId ? initiativeTracker.get(p.initiativeId)?.title : undefined;

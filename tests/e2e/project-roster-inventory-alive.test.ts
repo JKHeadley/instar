@@ -50,7 +50,7 @@ function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfS
   return new ChiefOfStaffLoop(deps);
 }
 
-async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null) {
+async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null, prepare?: (tracker: InitiativeTracker) => Promise<void>) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'roster-inv-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -66,6 +66,7 @@ async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null) {
   const initiativeTracker = new InitiativeTracker(stateDir);
   await initiativeTracker.create({ id: 'momentum', kind: 'project', title: 'Project Momentum', description: 'd', phases: [{ id: 'p', name: 'P' }] });
   await initiativeTracker.update('momentum', { telegramTopicId: CK.slice('telegram:'.length) });
+  await prepare?.(initiativeTracker);
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker } as never);
   servers.push(server);
   return server.getApp();
@@ -81,6 +82,25 @@ describe('project roster inventory — production wiring', () => {
     expect(r.body.coverage.registry.state).toBe('current');
     expect(r.body.complete).toBe(true);
     expect(r.body.rows.some((x: { conversationKey: string; class: string }) => x.conversationKey === CK && x.class === 'both')).toBe(true);
+  });
+
+  it('the Work list shows a topic with an active project nobody tracks, once and without actions, and starts no tracking', async () => {
+    const loop = loopWithOneProject();
+    const app = await boot(loop, async (tracker) => {
+      for (const id of ['lights-web', 'lights-app']) {
+        await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'd', phases: [{ id: 'p', name: 'P' }] });
+        await tracker.update(id, { telegramTopicId: '202' });
+      }
+    });
+    const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const rows = r.body.projects as Array<Record<string, unknown>>;
+    expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202']);
+    expect(rows.find((p) => p.key === CK)).toHaveProperty('actions');
+    const row = rows.find((p) => p.key === 'telegram:202')!;
+    expect(row).toMatchObject({ title: 'Harbour Lights', state: 'unknown', stateWords: 'Recorded as active, no progress check' });
+    expect(row).not.toHaveProperty('actions');
+    expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
   });
 
   it('reports the roster off when no Chief of Staff loop is wired', async () => {

@@ -79,6 +79,23 @@ export function intentKeyVerbHandler(cmd: unknown, sender: string): unknown {
 
 type Row = { messageId?: unknown; topicId?: unknown; [k: string]: unknown };
 
+/** The review's projects: every registry record, then each project the Chief of Staff tracks (the Work list's rows with actions). */
+export function projectViews(registry: unknown, work: unknown): ProjectView[] {
+  const out: ProjectView[] = [];
+  for (const it of ((registry as { items?: Row[] })?.items ?? [])) {
+    const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
+    out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: typeof it.conversationKey === 'string' ? it.conversationKey : topic !== null ? `telegram:${topic}` : null, session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
+  }
+  for (const it of ((work as { projects?: Row[] })?.projects ?? [])) {
+    // A row without actions is a registry project nobody tracks: the first list holds it already.
+    if (it.actions === undefined) continue;
+    const ck = typeof it.conversationKey === 'string' ? it.conversationKey : null;
+    if (ck && out.some((x) => x.conversationKey === ck)) continue;
+    out.push({ key: String(it.key ?? it.conversationKey ?? it.title ?? ''), title: String(it.title ?? ''), conversationKey: ck, session: null, priority: it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.parked !== true });
+  }
+  return out.filter((x) => x.key);
+}
+
 export interface RuntimeDeps {
   config: { stateDir: string; port: number; authToken?: string; developmentAgent?: boolean; userIntentAlignment?: IntentAlignmentConfig; timezone?: string };
   liveConfig?: { get<T>(path: string, fallback: T): T };
@@ -203,17 +220,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const refresh = async () => {
     try {
       const [p, w] = await Promise.all([getLocal('/projects'), getLocal('/work/projects')]);
-      const out: ProjectView[] = [];
-      for (const it of ((p.body as { items?: Row[] })?.items ?? [])) {
-        const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
-        out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: typeof it.conversationKey === 'string' ? it.conversationKey : topic !== null ? `telegram:${topic}` : null, session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
-      }
-      for (const it of ((w.body as { projects?: Row[] })?.projects ?? [])) {
-        const ck = typeof it.conversationKey === 'string' ? it.conversationKey : null;
-        if (ck && out.some((x) => x.conversationKey === ck)) continue;
-        out.push({ key: String(it.key ?? it.conversationKey ?? it.title ?? ''), title: String(it.title ?? ''), conversationKey: ck, session: null, priority: it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.parked !== true });
-      }
-      projects = out.filter((x) => x.key);
+      projects = projectViews(p.body, w.body);
     } catch { /* @silent-fallback-ok — keep the previous project list; the watch list reports what it has */ }
     try {
       const c = await getLocal('/commitments?scope=mesh');

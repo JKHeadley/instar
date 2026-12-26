@@ -3,6 +3,9 @@
  * or says why it cannot. Both sides of each shape boundary.
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as links from '../../src/core/messageLinks.js';
 import {
   telegramMessageLink,
   slackMessageLink,
@@ -11,6 +14,43 @@ import {
   workCardLink,
   classifyAskLinks,
 } from '../../src/core/messageLinks.js';
+
+const { telegramTopicLink, opensTelegramConversation, projectConversationLink } = links as unknown as {
+  telegramTopicLink(i: { chatId?: unknown; issuesChatId?: unknown; topicId: number | string }): { ok: boolean; url?: string; reason?: string };
+  opensTelegramConversation(url: string | null): boolean;
+  projectConversationLink(key: string, o: { publicOrigin: string | null; telegramChats: { chatId?: unknown; issuesChatId?: unknown } | null }): string | null;
+};
+
+describe('the link to a project\'s conversation', () => {
+  const chats = { chatId: '-1001234', issuesChatId: '-100555' };
+  const page = (key: string) => `https://agent.example/dashboard/console/#/work/chats?c=${encodeURIComponent(key)}`;
+  it('a Telegram topic opens in Telegram, with or without a console address', () => {
+    expect(projectConversationLink('telegram:42', { publicOrigin: 'https://agent.example', telegramChats: chats })).toBe('https://t.me/c/1234/42');
+    expect(projectConversationLink('telegram:42', { publicOrigin: null, telegramChats: chats })).toBe('https://t.me/c/1234/42');
+  });
+  it('a topic of the Issues group opens there under its own number, never in the main group', () => {
+    expect(telegramTopicLink({ ...chats, topicId: 10_000_000_042 })).toEqual({ ok: true, url: 'https://t.me/c/555/42' });
+    expect(telegramTopicLink({ chatId: chats.chatId, topicId: 10_000_000_042 })).toEqual({ ok: false, reason: 'chat-not-linkable' });
+  });
+  it('without a chat Telegram has links for, the console page stays; without a console address there is no link', () => {
+    for (const telegramChats of [null, {}, { chatId: '123456' }, { chatId: '-4567' }]) {
+      expect(projectConversationLink('telegram:42', { publicOrigin: 'https://agent.example', telegramChats })).toBe(page('telegram:42'));
+      expect(projectConversationLink('telegram:42', { publicOrigin: null, telegramChats })).toBeNull();
+    }
+  });
+  it('app and Slack conversations stay on the console page; the General topic and a malformed key get no Telegram link', () => {
+    for (const key of ['app:0f8fad5b-d9cb-469f-a165-70867728950e', 'slack:C0123456789', 'telegram:1']) expect(projectConversationLink(key, { publicOrigin: 'https://agent.example', telegramChats: chats })).toBe(page(key));
+    expect(projectConversationLink('telegram:42/../x', { publicOrigin: 'https://agent.example', telegramChats: chats })).toBeNull();
+  });
+  it('tells a Telegram conversation from a page', () => {
+    expect(opensTelegramConversation('https://t.me/c/1234/42')).toBe(true);
+    for (const url of [page('telegram:42'), 'https://t.me/c/1234/42/7', 'https://t.me.example/c/1/2', '', null]) expect(opensTelegramConversation(url)).toBe(false);
+  });
+  it('the server hands its project links to this choice', () => {
+    const server = fs.readFileSync(path.resolve(__dirname, '../../src/commands/server.ts'), 'utf8');
+    expect(server.match(/projectUrl: \(conversationKey\) => [^\n]*/)?.[0]).toContain('projectConversationLink(conversationKey, { publicOrigin: o.kind === \'public\' ? o.origin : null, telegramChats: originTelegramConfig?.config })');
+  });
+});
 
 describe('telegramMessageLink', () => {
   it('a supergroup forum topic gets the thread form', () => {

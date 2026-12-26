@@ -1,7 +1,8 @@
 /**
  * Projects on the Work door (docs/specs/work-front-doors.md §7 stage 2, slice 2a; plan:
  * .instar/lanes/work-front-doors-1114/stage2-plan.md). One read for the console, the phones and the Mac app:
- * the Chief of Staff's bound projects, where each stands, its done list, and the work-board cards that belong
+ * the Chief of Staff's bound projects, where each stands, its done list, the topics with an active project in the
+ * registry that nobody tracks (without checks or actions), and the work-board cards that belong
  * to it (a card's `projectKey` is the project's conversation key). Cards with no project are listed apart.
  *
  * Read-only; no new store. A source that cannot be read is named in `couldNotCheck`, never shown as empty.
@@ -11,6 +12,8 @@ import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
+import { activeRegistryTopics, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
+import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 
 /** Stays 1: the row fields of docs/specs/work-door-project-rows.md §3.1 are additive; a client detects them by `actions`. */
 export const PROJECTS_SCHEMA_VERSION = 1;
@@ -111,9 +114,18 @@ export interface ProjectRow {
   actions: { checkNow: { allowed: boolean; why: string | null; notBefore: string | null }; pause: 'pause' | 'resume' | null; finish: { allowed: boolean; why: string | null } };
 }
 
+/**
+ * A topic with an active project in the registry that the Chief of Staff does not track. It has the shape an older
+ * server gave: no checks and no actions, because every action needs a Chief of Staff binding.
+ */
+export type UntrackedProjectRow = Omit<ProjectRow, 'latestReport' | 'waitingOnYou' | 'checks' | 'stopped' | 'bindingRef' | 'actions'>;
+export const UNTRACKED_WORDS = 'Recorded as active, no progress check';
+/** The registry's active topics with the name to show (null: none known), and what could not be read, in words. */
+export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null }>; couldNotCheck: string[] }
+
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
-  projects: ProjectRow[]; notInProject: ProjectCard[];
+  projects: Array<ProjectRow | UntrackedProjectRow>; notInProject: ProjectCard[];
   sources: Array<{ id: 'chiefOfStaff' | 'workBoard'; label: string; state: 'ok' | 'off' | 'failed'; detail?: string }>;
   complete: boolean; couldNotCheck: string[];
 }
@@ -328,7 +340,7 @@ function boardCards(board: { status: number; body: unknown } | null): { cards: A
  * Compose the owner's answer. `cos` is null when the Chief of Staff is off on this agent, 'failed' when its
  * record could not be read; `board` is the owner's board read (or null when the board is off).
  */
-export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: { status: number; body: unknown } | null, ctx: ProjectsContext = { here: false, tickMs: 15 * 60_000, now: Date.now() }): Omit<ProjectsAnswer, 'viewer'> {
+export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: { status: number; body: unknown } | null, ctx: ProjectsContext = { here: false, tickMs: 15 * 60_000, now: Date.now() }, registry: RegistryTopics = { topics: [], couldNotCheck: [] }): Omit<ProjectsAnswer, 'viewer'> {
   const b = boardCards(board);
   const sources: ProjectsAnswer['sources'] = [
     { id: 'chiefOfStaff', label: 'the projects', state: cos === 'failed' ? 'failed' : cos === null ? 'off' : 'ok' },
@@ -337,18 +349,29 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   const rows = Array.isArray(cos) ? cos : [];
   const byKey = new Map<string, ProjectCard[]>();
   const notInProject: ProjectCard[] = [];
-  const keys = new Set(rows.map((r) => r.conversationKey));
+  const tracked = new Set(rows.map((r) => r.conversationKey));
+  // When the tracked projects cannot be read, no topic can be called untracked: the answer already says it is incomplete.
+  const untracked = cos === 'failed' ? [] : registry.topics.filter((t) => !tracked.has(t.conversationKey));
+  const keys = new Set([...tracked, ...untracked.map((t) => t.conversationKey)]);
   for (const c of b.cards) {
     const { projectKey, ...card } = c;
     if (projectKey && keys.has(projectKey)) (byKey.get(projectKey) ?? byKey.set(projectKey, []).get(projectKey)!).push(card);
     else notInProject.push(card);
   }
-  const projects: ProjectRow[] = rows.map((r) => {
+  const cardsOf = (key: string) => {
+    const cards = byKey.get(key) ?? [];
+    return { cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT) };
+  };
+  const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({
+    key: t.conversationKey, title: t.title ?? '', goal: '', state: 'unknown', stateWords: UNTRACKED_WORDS, stateSince: null, lastCheckAt: null,
+    waitFacet: null, paused: null, why: null, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
+    ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
+  }));
+  const trackedRows: ProjectRow[] = rows.map((r) => {
     const base = projectState(r);
     // The extras (actions, waiting-on-you, stopped) key off the verdict's state; a settled quiet/stalled changes only the words.
     const { items, ...extras } = rowExtras(r, base, ctx);
     const { state, stateWords, stateSince } = settleState(r, base, items, ctx);
-    const cards = byKey.get(r.conversationKey) ?? [];
     return {
       key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords, stateSince, lastCheckAt: r.lastCheckAt,
       waitFacet: state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
@@ -356,18 +379,49 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
       done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou: items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved).length },
-      cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT),
+      ...cardsOf(r.conversationKey),
       conversationKey: r.conversationKey,
       ...extras,
     };
-  }).sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
-  const couldNotCheck = sources.filter((s) => s.state === 'failed').map((s) => s.label);
+  });
+  const projects = [...trackedRows, ...untrackedRows].sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
+  const couldNotCheck = [...sources.filter((s) => s.state === 'failed').map((s) => s.label), ...registry.couldNotCheck];
   return { schemaVersion: PROJECTS_SCHEMA_VERSION, projects, notInProject, sources, complete: couldNotCheck.length === 0, couldNotCheck };
+}
+
+const REGISTRY_UNREAD = 'the project records';
+
+/** What the server hands over to read the registry's topics. */
+export interface RegistryTopicSources {
+  tracker: { list: (f: { kind: 'project' }) => readonly RegistryProjectRow[]; readStatus: () => { loadError: string | null; dropped: number } } | null;
+  topicName: (topicId: number) => unknown; chiefOfStaffTopicId: number | null; otherMachine: () => boolean;
+}
+
+/**
+ * The registry's active topics, each once, under the topic's own name; where no real name is stored, the recorded
+ * project title. The registry is this machine's own: an empty one next to another machine is not "no projects".
+ */
+export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
+  if (!src.tracker) return { topics: [], couldNotCheck: [REGISTRY_UNREAD] };
+  const rows = src.tracker.list({ kind: 'project' });
+  const status = src.tracker.readStatus();
+  const couldNotCheck = status.loadError || status.dropped > 0 ? [REGISTRY_UNREAD]
+    : !rows.length && src.otherMachine() ? ['the project records of your other machines'] : [];
+  let namesFailed = false;
+  const topics = [...activeRegistryTopics(rows, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
+    const conversationKey = `telegram:${topicId}`;
+    let stored: unknown = null;
+    try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in
+    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])) };
+  });
+  return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
 
 export interface ProjectsDeps {
   /** The Chief of Staff's projects: null when it is off on this agent; throws or returns null-from-loop when unreadable. */
   projects: () => CosProjectRow[] | null | 'failed';
+  /** The registry's active topics (work-front-doors "Projects registry placement"); absent = none are added. */
+  registryTopics?: () => RegistryTopics;
   /** The board read as this caller (stage 1's exposeBoardRead); null when the board route is not up yet. */
   boardFor: (req: Request) => { status: number; body: unknown } | null;
   bearerOk: (req: Request) => boolean;
@@ -431,9 +485,12 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     if (!last || now() - last.at >= PROJECTS_CACHE_MS) {
       let cos: CosProjectRow[] | null | 'failed';
       try { cos = deps.projects(); } catch { cos = 'failed'; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
-      const composed = composeProjects(cos, deps.boardFor(req), ctxNow());
+      let registry: RegistryTopics | undefined;
+      try { registry = deps.registryTopics?.(); } catch { registry = { topics: [], couldNotCheck: [REGISTRY_UNREAD] }; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
+      const composed = composeProjects(cos, deps.boardFor(req), ctxNow(), registry);
       if (deps.appsFor) {
         for (const p of composed.projects) {
+          if (!('actions' in p)) continue; // an app can be added only to a tracked project
           let v: ReturnType<NonNullable<ProjectsDeps['appsFor']>> = null;
           try { v = deps.appsFor(p.key); } catch { v = null; } // @silent-fallback-ok — apps are additive; a failed read leaves the row without them
           if (v) Object.assign(p, v);
@@ -452,7 +509,8 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     let cos: CosProjectRow[] | null | 'failed';
     try { cos = deps.projects(); } catch { cos = 'failed'; } // @silent-fallback-ok — a failed re-read answers without a row; the write itself already answered
     const composed = composeProjects(cos, deps.boardFor(req), ctxNow());
-    const p = composed.projects.find((x) => x.key === key) ?? null;
+    // No registry rows were asked for here, so every row is a tracked one.
+    const p = (composed.projects as ProjectRow[]).find((x) => x.key === key) ?? null;
     if (p && deps.appsFor) { try { const v = deps.appsFor(p.key); if (v) Object.assign(p, v); } catch { /* @silent-fallback-ok — apps are additive */ } }
     return p;
   };

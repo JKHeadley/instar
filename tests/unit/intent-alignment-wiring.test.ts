@@ -12,7 +12,7 @@ import { JOURNAL_KINDS } from '../../src/core/CoherenceJournal.js';
 import { checkCommandRBAC } from '../../src/core/MeshRpc.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { INTENT_REQUEST_KIND_REGISTRATION, INTENT_RECEIPT_KIND_REGISTRATION } from '../../src/intentAlignment/IntentRecords.js';
-import { intentAlignmentEnabled, hasOwnerChannel, withIntentAlignmentStores, intentKeyVerbHandler, getIntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
+import { intentAlignmentEnabled, hasOwnerChannel, withIntentAlignmentStores, intentKeyVerbHandler, getIntentAlignmentRuntime, projectViews } from '../../src/intentAlignment/runtime.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { CAPABILITY_INDEX } from '../../src/server/CapabilityIndex.js';
@@ -45,6 +45,21 @@ describe('journal and replicated store', () => {
     expect(s).toContain('withIntentAlignmentStores(');
     expect(s).toContain("'intent-source-key': async (cmd, sender) =>");
     expect(s.match(/setIntentServerSeams\(/g)?.length).toBe(2);
+  });
+});
+
+describe('the review reads two project lists', () => {
+  const registry = { items: [
+    { id: 'harbour-lights', title: 'Harbour Lights', status: 'active', telegramTopicId: '101' },
+    { id: 'old-kites', title: 'Old kites', status: 'archived', telegramTopicId: '102' },
+  ] };
+  it('a registry project on the Work list without tracking is counted once, by its record', () => {
+    const views = projectViews(registry, { projects: [{ key: 'telegram:101', conversationKey: 'telegram:101', title: '🌊 Harbour Lights', state: 'unknown' }] });
+    expect(views.map((p) => p.key)).toEqual(['harbour-lights', 'old-kites']);
+  });
+  it('a tracked project stays, also when an archived record names the same topic', () => {
+    const views = projectViews(registry, { projects: [{ key: 'telegram:102', conversationKey: 'telegram:102', title: 'Kites', state: 'moving', actions: {} }] });
+    expect(views.find((p) => p.key === 'telegram:102')).toMatchObject({ active: true, conversationKey: 'telegram:102' });
   });
 });
 
