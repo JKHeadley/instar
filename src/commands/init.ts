@@ -1827,6 +1827,20 @@ export function canonicalSkillsRootFor(skillsDir: string): string | null {
   return path.join(path.dirname(path.dirname(resolved)), '.instar', 'skills');
 }
 
+export const JOB_TOPIC_CHECK = 'Skip this step unless Telegram is enabled and .instar/state/job-topic-mappings.json exists. Check each mapping against the local registry. A failed lookup or missing entry does not prove a topic was deleted.';
+
+export function telegramIntegrityCheck(port: number): string {
+  return `### 4. Config-Reality Match
+
+If the messaging list in .instar/config.json includes Telegram, check the local channel. Keep credentials private.
+
+\`\`\`
+curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" "http://localhost:\${INSTAR_PORT:-${port}}/channels?scope=local"
+\`\`\`
+
+Read only the state of the user-telegram entry in channels. A working channel passes. Report broken or reachable-no-credential as a problem, and not-configured as a mismatch when Telegram is configured. Treat unknown, a missing entry or a failed check as inconclusive. The lifeline may own polling. Never infer disconnection from a missing field.`;
+}
+
 export function installBuiltinSkills(skillsDir: string, port: number): void {
   const skills: Record<string, { name: string; description: string; content: string }> = {
     'iterative-converging-audit': {
@@ -2567,7 +2581,7 @@ Check if the session name matches. If the session is dead but active-job.json pe
 
 ### 2. Job-Topic Orphan
 
-Read \\\`.instar/state/job-topic-mappings.json\\\`. For each mapping, verify the topic ID is reachable:
+${JOB_TOPIC_CHECK}
 
 \\\`\\\`\\\`
 curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/telegram/topics
@@ -2583,15 +2597,7 @@ Check sizes of all state files. Any file over 1MB is a bloat signal. Common culp
 
 Report bloated files and prune where safe.
 
-### 4. Config-Reality Match
-
-Read \\\`.instar/config.json\\\`. If Telegram is configured, verify the bot is connected:
-
-\\\`\\\`\\\`
-curl -s -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/health
-\\\`\\\`\\\`
-
-Check if the telegram field shows connected. If config says telegram but health says disconnected, report the discrepancy.
+${telegramIntegrityCheck(port)}
 
 ### 5. Handoff Note Staleness
 

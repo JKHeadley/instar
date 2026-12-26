@@ -8,7 +8,7 @@
 // migration banner + file-issues card, each explained in a sentence).
 
 import {
-  buildSchedulePage, buildHistory, markText, storySentence, storyLines, jobActions, toggleConfirm, runStartWords, runFollowWords, saveRefusalWords, originWords, scheduleWords, ago, HISTORY_LIMIT, STRIP_LIMIT,
+  buildSchedulePage, buildHistory, markText, storySentence, storyLines, jobActions, toggleConfirm, runStartWords, runFollowWords, saveRefusalWords, originWords, scheduleWords, ago, HISTORY_LIMIT,
 } from './schedule-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, details, note, noteLinked, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
@@ -187,7 +187,7 @@ async function openJob(row, { get, refresh }) {
   if (acts.revert) more.push(actionBox({ label: 'Go back to the default', kind: 'danger', confirm: 'Go back to the instar default? Your version is kept for 30 days in case you change your mind, then removed.', run: async () => { const r = await send('POST', `/jobs/${encodeURIComponent(job.slug)}/unfork`, {}); return r.status >= 200 && r.status < 300 ? { ok: true, message: 'Back on the default. Your version is kept for 30 days.' } : { ok: false, message: r.data.error || `The server answered ${r.status}.` }; }, done: () => setTimeout(() => { closeSheet(); refresh(); }, 700) }));
   if (more.length) body.push(el('details', { class: 'raw more' }, el('summary', { text: '⋯ More' }), el('div', { class: 'more-actions' }, more)));
 
-  const histBlock = block(`Last ${STRIP_LIMIT} runs`, el('p', { class: 'card-line', text: 'Loading…' }));
+  const histBlock = block('Runs and skips', el('p', { class: 'card-line', text: 'Loading…' }));
   body.push(histBlock);
   body.push(details({ ...job, origin: originWords(job), scheduleWords: scheduleWords(job.schedule) }, [...JOB_KEYS, 'scheduleWords']));
   const panel = sheet({ title, onClose: stop }, ...body);
@@ -195,7 +195,7 @@ async function openJob(row, { get, refresh }) {
   const [hist, skips] = await Promise.all([get(`/jobs/${encodeURIComponent(job.slug)}/history?limit=${HISTORY_LIMIT}`), get(`/skip-ledger?slug=${encodeURIComponent(job.slug)}&sinceHours=720`)]);
   if (!panel.isConnected) return;
   const h = buildHistory(hist, skips, Date.now());
-  setKids(histBlock, el('h3', { class: 'eyebrow', text: `Last ${Math.min(STRIP_LIMIT, h.marks.length) || STRIP_LIMIT} runs` }), historyView(h));
+  setKids(histBlock, el('h3', { class: 'eyebrow', text: 'Runs and skips' }), historyView(h));
   // The sheet's summary gains the last run's duration once history is read.
   const lastRun = h.ok ? h.marks.find((m) => m.kind !== 'skipped' && m.kind !== 'pending') : null;
   if (lastRun && lastRun.record) summary.textContent = storySentence(row.worst.entry, row.worst.status, Date.now(), lastRun.record);

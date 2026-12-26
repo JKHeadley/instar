@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-the-state-review-and-a-job-history-say-what-is-so",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-25T22:40:18.893Z",
+  "artifactPath": "upgrades/side-effects/group-the-state-review-and-a-job-history-say-what-is-so.md",
+  "artifactSha256": "d3e02bd4f18511a75180df4273dca775129cc7ffa2b632751db4bfeeb46bf421",
+  "coveredFiles": [
+    "dashboard/console/schedule.js",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/PostUpdateMigrator-skillPortHardcoding.test.ts",
+    "tests/unit/console-schedule-history.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/the-state-review-and-a-job-history-say-what-is-so.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-state-review-and-a-job-history-say-what-is-so.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c124af37d9664bd16642356e33ae2d6bd57c75ab718a763491258f0e2a2893a2",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-25T22:40:19.440Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
