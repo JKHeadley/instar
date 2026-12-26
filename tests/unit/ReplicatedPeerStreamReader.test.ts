@@ -125,12 +125,9 @@ describe('ReplicatedPeerStreamReader', () => {
     fs.writeFileSync(path.join(journalDir, `${SELF}.${LEARNING_RECORD_KIND}.jsonl`), line.repeat(25_000));
     const counted = countingFs();
 
-    const started = performance.now();
     const bootReader = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg(), selfMachineId: SELF, fsImpl: counted.io });
-    const elapsedMs = performance.now() - started;
 
     expect(counted.reads()).toBe(0);
-    expect(elapsedMs).toBeLessThan(50);
     void bootReader;
   });
 

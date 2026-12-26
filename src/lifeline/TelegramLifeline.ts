@@ -392,6 +392,9 @@ export class TelegramLifeline {
     this.supervisor.on('serverUp', () => {
       // A server (re)start re-reads the secret: probe at once, not after the backoff.
       this.secretRefusedLastAt = 0;
+      // A new server has no proof yet: until one arrives, every replay round tries again.
+      this.lastIngressProofAt = 0;
+      this.ingressProofsLost = 0;
       void this.proveIngressSecret();
       console.log('[Lifeline] Server is up — replaying queued messages');
       if (this.hasNotifiedServerDown) {
@@ -638,9 +641,7 @@ export class TelegramLifeline {
       if (this.supervisor.healthy && this.queue.length > 0) {
         this.replayQueue();
       }
-      if (this.supervisor.healthy && Date.now() - this.lastIngressProofAt > 15 * 60_000) {
-        void this.proveIngressSecret();
-      }
+      void this.proveIngressSecretIfDue();
       // B1 — reconcile poll-ownership to the lease intent (no-op unless
       // pollFollowsLease is on; DRY-RUN by default — see reconcilePolling).
       this.reconcilePolling();
@@ -1994,7 +1995,10 @@ export class TelegramLifeline {
   }
 
   private lastSecretRefusalLogAt = 0;
+  /** When a proof last arrived (or the retries last paused); 0 = none since the server came up. */
   private lastIngressProofAt = 0;
+  private ingressProofInFlight = false;
+  private ingressProofsLost = 0;
   /** Start of the current secret-refusal episode (0 = none). */
   private secretRefusedSince = 0;
   private secretRefusedLastAt = 0;
@@ -2109,9 +2113,14 @@ export class TelegramLifeline {
    * start, whenever the server comes up, and every 15 minutes — so the
    * server's guard is armed within seconds instead of waiting for the next
    * Telegram message (a standby lifeline never forwards one at all).
-   * Best-effort: an older server answers 404 and nothing changes.
+   * Any answer below 500 counts as arrived (an older server says 404); no
+   * answer or a 5xx is tried again on the next replay round, never two at once.
+   * After 40 lost in a row (10 minutes) it rests 15 minutes, as after an arrival.
    */
   private async proveIngressSecret(): Promise<void> {
+    if (this.ingressProofInFlight) return;
+    this.ingressProofInFlight = true;
+    let lost: string | null = null;
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (this.projectConfig.authToken) headers['Authorization'] = `Bearer ${this.projectConfig.authToken}`;
@@ -2120,18 +2129,33 @@ export class TelegramLifeline {
         `http://127.0.0.1:${this.projectConfig.port}/internal/lifeline-proof`,
         { method: 'POST', headers, body: JSON.stringify({ lifelineVersion: this.lifelineVersion }), signal: AbortSignal.timeout(5_000) },
       );
-      this.lastIngressProofAt = Date.now();
       let response = await post();
       if (response.status === 401 && await this.isLifelineSecretRefusal(response)) {
         this.ingressSecret.reload();
         this.addIngressSecretHeader(headers);
         response = await post();
       }
+      if (response.status >= 500) lost = `HTTP ${response.status}`;
+      else this.lastIngressProofAt = Date.now();
       if (response.ok) this.observeStaleSecretHint(response);
-    } catch {
-      // @silent-fallback-ok — the proof is an optimisation; the first real
-      // forward carries the same secret and arms the guard just the same.
+    } catch (err) {
+      // @silent-fallback-ok — logged below and tried again on the next replay round.
+      lost = err instanceof Error ? err.name : 'no answer';
+    } finally {
+      this.ingressProofInFlight = false;
     }
+    if (lost) {
+      if (++this.ingressProofsLost === 1) console.warn(`[Lifeline] Startup proof did not reach the server (${lost}); trying again`);
+      if (this.ingressProofsLost % 40 === 0) this.lastIngressProofAt = Date.now();
+    } else {
+      if (this.ingressProofsLost > 0) console.log('[Lifeline] Startup proof reached the server');
+      this.ingressProofsLost = 0;
+    }
+  }
+
+  /** One replay round (15 s): prove again when no proof arrived in the last 15 minutes. */
+  private async proveIngressSecretIfDue(): Promise<void> {
+    if (this.supervisor.healthy && Date.now() - this.lastIngressProofAt > 15 * 60_000) await this.proveIngressSecret();
   }
 
   private async isLifelineSecretRefusal(response: Response): Promise<boolean> {

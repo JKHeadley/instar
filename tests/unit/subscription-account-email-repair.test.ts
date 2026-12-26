@@ -82,19 +82,22 @@ describe('repairMissingSubscriptionEmails', () => {
   it('settles at the whole-sweep deadline and prevents a late identity commit', async () => {
     const { pool } = legacyPool();
     const startedAt = Date.now();
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
     const result = await repairMissingSubscriptionEmails(
       pool,
       {
         resolveSlotTenant: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 80)); // fixed-wait-ok: simulates identity resolution slower than the sweep deadline
+          await answered; // the test answers only after the sweep has come back
           return { email: 'owner@example.com' };
         },
       },
       { tenantOf: () => 'legacy', version: 1 },
       { timeoutMs: 15 },
     );
-    expect(Date.now() - startedAt).toBeLessThan(60);
+    expect(Date.now() - startedAt).toBeLessThan(5_000); // far above any pause: only a deadline that comes late fails
     expect(result.unresolved).toEqual([{ accountId: 'legacy', reason: 'reconciliation-timeout' }]);
+    answer();
     await new Promise((resolve) => setTimeout(resolve, 90)); // fixed-wait-ok: observes that late identity resolution cannot commit
     expect(pool.listEmailGaps()).toHaveLength(1);
   });

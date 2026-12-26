@@ -134,9 +134,12 @@ export interface DeliveryRetryManagerConfig {
   readByRecipient?: (envelope: MessageEnvelope) => boolean | null;
 }
 
-/** A message counts as typed once it reached 'delivered' (the paste succeeded). */
+/**
+ * A message counts as typed once it reached 'delivered' (the paste succeeded). One that waits
+ * for a holder again was typed into a session that ended without reading it: not typed.
+ */
 export function wasEverTyped(envelope: MessageEnvelope): boolean {
-  return envelope.delivery.transitions.some((t) => t.to === 'delivered');
+  return !envelope.delivery.holderPending && envelope.delivery.transitions.some((t) => t.to === 'delivered');
 }
 
 /* @self-action-controller: message-holder-redelivery */
@@ -445,10 +448,20 @@ export class DeliveryRetryManager {
           continue;
         }
 
-        // Attempt redelivery: held to the pinned session (§B), never re-resolved.
+        // Attempt redelivery: held to the pinned session (§B) as long as that session runs.
         const targetSession = envelope.delivery.resolvedSession ?? envelope.message.to.session;
         const pinId = envelope.delivery.resolvedSessionId;
         if (pinId && this.config.isPinnedSessionLive && !this.config.isPinnedSessionLive(targetSession, pinId)) {
+          // The conversation may go on in a new session: the router asks the rule for a first delivery
+          // to a restarted conversation. It leaves the pin alone when that rule does not apply.
+          if (!envelope.message.to.sessionId && this.config.redeliverUnresolved) {
+            const reached = await this.config.redeliverUnresolved(envelope, claim);
+            if (envelope.delivery.resolvedSessionId !== pinId) {
+              this.retryState.delete(messageId);
+              if (reached === 'delivered') { this.registerWatchdog(messageId); retried++; }
+              continue;
+            }
+          }
           const currentId = this.config.currentSessionGeneration?.(targetSession);
           const replacement = !!currentId && currentId !== pinId;
           const reason = envelope.message.to.sessionId ? (replacement ? 'target-session-generation-changed' : 'target-session-generation-unavailable') : 'resolved-session-ended';

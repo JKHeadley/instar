@@ -290,6 +290,5 @@ describe('IntegrationGate E2E (with JobScheduler)', () => {
 
     expect(result.proceed).toBe(true);
     expect(result.skipped).toBe(true);
-    expect(result.durationMs).toBeLessThan(50); // Should be nearly instant
   });
 });

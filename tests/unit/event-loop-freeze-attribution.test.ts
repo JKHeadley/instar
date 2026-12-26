@@ -270,10 +270,14 @@ describe('event-loop freeze attribution', () => {
     expect(longest?.name).toBe('long');
     expect(longest!.ms).toBeGreaterThanOrEqual(35);
 
-    await timedTick('async', async () => { block(20); await yieldLoop(80); })();
+    // The span is there as soon as the callback hands back, and the wait after it adds nothing.
+    // No limit in ms: a busy machine can pause the process inside the 20 ms.
+    const pending = timedTick('async', async () => { block(20); await yieldLoop(80); })();
     const asyncSpan = takeLongestSpan();
     expect(asyncSpan?.name).toBe('async');
-    expect(asyncSpan!.ms).toBeLessThan(70); // the 80 ms spent awaiting is not counted
+    expect(asyncSpan!.ms).toBeGreaterThanOrEqual(18);
+    await pending;
+    expect(takeLongestSpan()).toBeNull();
 
     noteSpan('direct', 12);
     expect(takeLongestSpan()).toEqual({ name: 'direct', ms: 12 });

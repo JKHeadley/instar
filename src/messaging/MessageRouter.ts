@@ -1248,12 +1248,34 @@ export class MessageRouter implements IMessageRouter {
    */
   async redeliverSameAgentLocal(envelope: MessageEnvelope, claim?: DeliveryAttemptClaim): Promise<MessageEnvelope['delivery']['phase']> {
     try {
+      if (envelope.delivery.resolvedSessionId && !(await this.releaseEndedPin(envelope))) return envelope.delivery.phase;
       await this.deliverSameAgentLocal(envelope, claim);
     } catch (err) {
       // @silent-fallback-ok: deliverSameAgentLocal records its own outcome; a throw here is a store fault, logged
       console.warn(`[message-router] holder redelivery failed for ${envelope.message.id}: ${err instanceof Error ? err.message : err}`);
     }
     return (await this.store.get(envelope.message.id))?.delivery.phase ?? 'failed';
+  }
+
+  /**
+   * The session an unread message was pinned to has ended. When the message names a conversation
+   * (a Telegram topic) that goes on, or can go on, in a new session, the pin is dropped and the
+   * message waits for that session like a first delivery. Everything else (a job run, a session
+   * without a topic, a topic held on another machine) keeps its pin; the caller ends it as before.
+   */
+  private async releaseEndedPin(envelope: MessageEnvelope): Promise<boolean> {
+    if (envelope.message.to.sessionId || envelope.message.to.sessionGenerationRequired || !this.config.resolveSession) return false;
+    const asOf = typeof envelope.delivery.asOf === 'number' ? envelope.delivery.asOf : Date.parse(envelope.message.createdAt);
+    const res = this.config.resolveSession(envelope.message.to.session, asOf);
+    const goesOn = res.kind === 'exact' || res.kind === 'redirected'
+      ? res.session.telegramTopicId !== undefined && !res.session.jobSlug
+      : res.kind === 'none' && res.reason === 'topic-not-held-here' && res.known === true;
+    if (!goesOn) return false;
+    const { resolvedSession: _s, resolvedSessionId: _i, resolvedVia: _v, typingStartedAt: _t, holderRetryState: _h, ...rest } = envelope.delivery;
+    envelope.delivery = { ...rest, phase: 'received', holderPending: true, deliveryPending: false,
+      transitions: [...rest.transitions, { from: rest.phase, to: 'received', at: new Date().toISOString(), reason: 'its session ended before reading it: waiting for the next session of the conversation' }] };
+    await this.store.updateDelivery(envelope.message.id, envelope.delivery);
+    return true;
   }
 
   private recordGenerationEvidence(kind: 'fired' | 'held' | 'error', reason: string, messageId: string): void {

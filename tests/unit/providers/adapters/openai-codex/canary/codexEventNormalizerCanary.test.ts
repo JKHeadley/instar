@@ -18,8 +18,12 @@ describe('runCodexEventNormalizerCanary', () => {
   });
 
   it('runs fast (synchronous, no I/O)', () => {
-    const start = Date.now();
-    runCodexEventNormalizerCanary();
-    expect(Date.now() - start).toBeLessThan(100);
+    // The fastest of five: a busy machine can pause one run, not all of them.
+    const elapsed = [1, 2, 3, 4, 5].map(() => {
+      const start = Date.now();
+      runCodexEventNormalizerCanary();
+      return Date.now() - start;
+    });
+    expect(Math.min(...elapsed)).toBeLessThan(100);
   });
 });

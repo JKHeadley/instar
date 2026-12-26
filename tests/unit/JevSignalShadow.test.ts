@@ -174,9 +174,8 @@ describe('every closed-set not-compared reason is reachable, and none carries te
 describe('isolation from the message path', () => {
   it('observe() returns synchronously even while the network call hangs', () => {
     const s = make({ fetchImpl: (() => new Promise(() => {})) as never });
-    const t0 = performance.now();
-    s.observe(PATHY);
-    expect(performance.now() - t0).toBeLessThan(50);
+    // The network call never answers, so coming back without a promise is the proof.
+    expect(s.observe(PATHY)).toBeUndefined();
   });
 
   it('observe() never throws, even when config and key reads throw', () => {

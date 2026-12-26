@@ -11,6 +11,8 @@ import os from 'node:os';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageDelivery, type TmuxOperations } from '../../src/messaging/MessageDelivery.js';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
+import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { resolveSessionTarget, type ResolverSession } from '../../src/messaging/sessionAddressResolver.js';
 import {
   DeliveryRetryManager, READ_CHECK_AFTER_MS, UNREAD_RESEND_REASON, UNREAD_FAIL_REASON,
 } from '../../src/messaging/DeliveryRetryManager.js';
@@ -154,6 +156,95 @@ describe('delivered means read (rung 6 part B)', () => {
     expect((await store.get(env.message.id))!.delivery).toMatchObject({ phase: 'failed', failureReason: 'resolved-session-ended' });
     expect(deadLetters).toEqual([{ id: env.message.id, reason: 'resolved-session-ended' }]);
     expect(typed).toBe(0);
+  });
+
+  describe('typed into a session that ended before reading it', () => {
+    const OLD = { id: 'old-id', name: 'talk', tmuxSession: 'target-session', status: 'completed', startedAt: ago(60 * 60_000), telegramTopicId: 42 };
+    const NEXT = { ...OLD, id: 'next-id', status: 'running', startedAt: ago(2 * 60_000) };
+    let sessions: ResolverSession[];
+    let gone: DeliveryRetryManager;
+
+    const start = async (list: ResolverSession[]) => {
+      sessions = list;
+      const live = (name: string, id: string) => sessions.some((s) => s.tmuxSession === name && s.id === id && s.status === 'running');
+      const delivery = new MessageDelivery(new MessageFormatter(), {
+        getForegroundProcess: () => 'bash', isSessionAlive: () => true, isSessionGeneration: live, hasActiveHumanInput: () => false,
+        sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+      });
+      const router = new MessageRouter(store, delivery, {
+        localAgent: 'test-agent', localMachine: 'm1', serverUrl: 'http://x', isOwnSession: () => true,
+        resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions, sessionNameForTopic: () => null, isStandingDown: () => false, prefix: 'test-agent', asOf }),
+      });
+      gone = new DeliveryRetryManager(store, delivery, {
+        agentName: 'test-agent', readByRecipient: () => readAnswer, isPinnedSessionLive: live,
+        redeliverUnresolved: (e, claim) => router.redeliverSameAgentLocal(e, claim),
+        onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      });
+      const env = delivered(); env.delivery.resolvedSession = 'target-session'; env.delivery.resolvedSessionId = 'old-id';
+      await store.save(env);
+      return env.message.id;
+    };
+    afterEach(() => { gone.stop(); vi.restoreAllMocks(); });
+
+    it('reaches the next session of the same conversation, once', async () => {
+      readAnswer = false;
+      const id = await start([OLD, NEXT]);
+      await gone.tick(); await gone.tick();
+      const once = typed;
+      await gone.tick(); await gone.tick();
+      expect((await store.get(id))!.delivery).toMatchObject({ phase: 'delivered', resolvedSessionId: 'next-id' });
+      expect(once).toBeGreaterThan(0);
+      expect(typed).toBe(once);
+      expect(deadLetters).toEqual([]);
+    });
+
+    it('waits for a conversation that is not back yet', async () => {
+      readAnswer = false;
+      const id = await start([OLD]);
+      const real = Date.now; let skew = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+      await gone.tick(); await gone.tick();
+      expect((await store.get(id))!.delivery).toMatchObject({ phase: 'received', holderPending: true });
+      expect(deadLetters).toEqual([]);
+      sessions = [OLD, NEXT]; skew = 31_000;
+      await gone.tick();
+      expect((await store.get(id))!.delivery).toMatchObject({ phase: 'delivered', resolvedSessionId: 'next-id' });
+      expect(deadLetters).toEqual([]);
+    });
+
+    it('tells the sender once when the conversation never comes back', async () => {
+      readAnswer = false;
+      const id = await start([OLD]);
+      const real = Date.now; let skew = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+      await gone.tick(); await gone.tick();
+      expect(deadLetters).toEqual([]);
+      skew = 6 * 60_000;
+      await gone.tick(); await gone.tick();
+      expect(deadLetters.map((d) => d.id)).toEqual([id]);
+      expect(typed).toBe(0);
+    });
+
+    it('is not typed again when the old session had read it', async () => {
+      readAnswer = true;
+      const id = await start([OLD, NEXT]);
+      await gone.tick(); await gone.tick();
+      expect((await store.get(id))!.delivery.phase).toBe('read');
+      expect(typed).toBe(0);
+    });
+
+    it('still fails for a job run and for a session without a conversation of its own', async () => {
+      readAnswer = false;
+      for (const own of [{ telegramTopicId: undefined }, { telegramTopicId: undefined, jobSlug: 'nightly' }]) {
+        deadLetters = [];
+        const id = await start([{ ...OLD, ...own }, { ...NEXT, ...own, startedAt: ago(30 * 60_000) }]);
+        await gone.tick(); await gone.tick();
+        expect((await store.get(id))!.delivery).toMatchObject({ phase: 'failed', failureReason: 'resolved-session-ended' });
+        expect(deadLetters).toEqual([{ id, reason: 'resolved-session-ended' }]);
+        expect(typed).toBe(0);
+        gone.stop();
+      }
+    });
   });
 
   it('neither resends nor bounces a message whose ended session cannot tell (another framework)', async () => {

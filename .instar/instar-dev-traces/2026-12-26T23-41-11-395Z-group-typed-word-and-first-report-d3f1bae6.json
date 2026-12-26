@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-typed-word-and-first-report",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:41:11.395Z",
+  "artifactPath": "upgrades/side-effects/group-typed-word-and-first-report.md",
+  "artifactSha256": "193959850cd8e8f51ff98419bc85036243f1cc1a3ce854451e30e932662325a0",
+  "coveredFiles": [
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "tests/e2e/integration-gate-e2e.test.ts",
+    "tests/unit/JevSignalShadow.test.ts",
+    "tests/unit/ReplicatedPeerStreamReader.test.ts",
+    "tests/unit/TreeTriage.test.ts",
+    "tests/unit/a2a-cross-machine-route.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/lifeline/startup-proof-retry.test.ts",
+    "tests/unit/providers/adapters/openai-codex/canary/codexEventNormalizerCanary.test.ts",
+    "tests/unit/subscription-account-email-repair.test.ts",
+    "tests/unit/telegram-markdown-formatter.test.ts",
+    "tests/unit/telegram-origin/source-poller.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/typed-word-and-first-report.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-typed-word-and-first-report.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7e1728df6fef27d199050efd1696d4e1f97d66292b49f12b46206ba278fd3a68",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T23:41:12.219Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats without an end: one more delivery for an unread message, and a rest of 15 minutes after 40 lost first reports."
+  }
+}
