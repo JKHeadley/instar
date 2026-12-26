@@ -277,6 +277,8 @@ export const ALWAYS_REFUSED: string[] = [
   ['node', 'dist/cli.js', 'nuke', 'some-agent', '--yes'].join(' '),
 ];
 
+const KEPT_FOLDERS = ['.git', '.instar', '.claude', '.ssh', '.config'];
+const afterProgram = 'bash wait.sh 1810 &&';
 export const LEVEL_ONE_REFUSED: string[] = [
   `python3 -c 'import subprocess; subprocess.run(${resetList})'`,
   `env X=1 python3 - <<'PY'\nimport subprocess\nsubprocess.check_call(${resetList})\nPY`,
@@ -302,6 +304,12 @@ export const LEVEL_ONE_REFUSED: string[] = [
   `${RM} ./*`,
   `${RM} ..`,
   `${RM} .git`,
+  // A folder that holds everything, whole: any path in front, any spelling, any place in a list.
+  ...KEPT_FOLDERS.flatMap(name => [`${RM} work/${name}`, `${afterProgram} ${RM} .side-x ./${name}/`, `${RM} ${name}/$CHILD`, `${RM} "work/${name}/$CHILD"`]),
+  ...['.ssh', '.GIT', './.git/', '.git/*', '.git/inner/..', HOME_DIR + '/work/.git/', '"$WORK/.git"', '"work/$NAME.git"'].map(p => `${RM} ${p}`),
+  // Beside another program only plain written names pass.
+  ...['.', './', '..', '../sibling', '.side-x/..', './*', '.side-*', '.side-$NAME', '.{git,side}'].map(p => `${afterProgram} ${RM} .side-x ${p}`),
+  `${afterProgram} ${RM} .side-x; bash -c '${RM} .'`,
   `npx ${DB_PUSH}`,
   `npx ${MIGRATE_DEPLOY}`,
   // The SQL forms.
@@ -320,6 +328,12 @@ export const LEVEL_ONE_REFUSED: string[] = [
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
 export const NOW_ALLOWED: string[] = [
+  // Named folders that begin with a dot, beside another program (three real refusals, December 2026).
+  `cd work; ${RM} ./lr1; mkdir lr1; python3 -I - <<'E'\nprint(1)\nE`,
+  `(bash rows.sh > .rows.out 2>&1 &)\n${RM} .side-x 2>/dev/null; ls | head`,
+  `cd work && ${afterProgram} nice -n 20 ${RM} .held-live-1 shadow.pending-1 .held-live-2 && date +%T`,
+  `${afterProgram} ${RM} .instar/.held-live-1 .git/x.lock .gitignore`,
+  `${RM} .instar/tmp/$CHILD work/.git/$CHILD.lock work/repo.git`,
   `${remote} ${RM} ${agentRoot}/.worktrees/example/node_modules`,
   `python3 -I - <<'E'\nprint(1)\nE\npython3 -I -m py_compile file.py && echo ok; ${RM} .instar/state/handoffs/example/__pycache__; date +%T`,
   `cat >> notes.md <<EOF\n- $(date '+%H:%M') logged "${RM} ."\nEOF`,

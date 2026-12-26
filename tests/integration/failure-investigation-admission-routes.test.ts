@@ -46,6 +46,11 @@ describe('failure investigation admission through authenticated HTTP', () => {
       now += 365 * 86400_000;
       expect((await request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({})).status).toBe(409);
       expect(attention).toHaveBeenCalledTimes(1);
+      // The notice says which criticism it stands for; the title stays free of it.
+      expect(attention).toHaveBeenCalledWith(expect.objectContaining({
+        title: 'A failure investigation has reached its last automatic attempt',
+        summary: expect.stringContaining('The criticism: Handed setup back'),
+      }));
       const work = await request(app).get('/corrections?severity=failure-callout&unresolved=true&investigable=true').set(auth);
       expect(work.body.records).toEqual([]);
       const backlog = await request(app).get('/corrections?severity=failure-callout&unresolved=true').set(auth);

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-notice-names-its-criticism",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:18:22.822Z",
+  "artifactPath": "upgrades/side-effects/group-a-notice-names-its-criticism.md",
+  "artifactSha256": "5e8525fb2096f0a3346617426e46cc4fdb4ac04efc09a3230c6e4d65ad070815",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/failure-callout-process-lifecycle.test.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/integration/failure-investigation-admission-routes.test.ts",
+    "tests/unit/attention-lifecycle-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of these gaps; no timer or route is added. The guard keeps its existing authority to refuse.",
+  "eli16Path": "upgrades/side-effects/a-notice-names-its-criticism.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-notice-names-its-criticism.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f1b83f72a4edd62fc196ccf06f1d4921c6f286d21f0bced7a86dd0ee667814df",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:18:23.476Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

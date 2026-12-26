@@ -352,6 +352,24 @@ describe('attention store lifecycle', () => {
     expect(adapter.runAttentionLifecyclePass().firstPass).toBe(false);
   });
 
+  it('a notice whose producer answers "active" does not expire; one with the answer "unknown" does', async () => {
+    makeAdapter();
+    await adapter.stop();
+    const old = new Date(Date.now() - 40 * DAY).toISOString();
+    const row = { ...obs('x'), category: 'system', sourceContext: 'case', status: 'OPEN', createdAt: old, updatedAt: old };
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'state', 'attention-items.json'), JSON.stringify({ items: [
+      { ...row, id: 'case:unrepaired', title: 'One' }, { ...row, id: 'other', title: 'Two' },
+    ] }));
+    makeAdapter({}, tmpDir);
+    stubApi(adapter);
+    adapter.registerAttentionConditionResolver('case', (item) => item.id === 'case:unrepaired' ? 'active' : 'unknown');
+    adapter.runAttentionLifecyclePass(); // the first pass only lists
+    adapter.runAttentionLifecyclePass();
+    expect(adapter.getAttentionItem('case:unrepaired')?.status).toBe('OPEN');
+    expect(adapter.getAttentionItem('other')).toMatchObject({ status: 'DONE', closedBy: 'expired' });
+  });
+
   it('expiry.dryRun keeps expiry listed-only on every pass; dedupe and verified clears still run', async () => {
     makeAdapter({ attentionLifecycle: { expiry: { dryRun: true } } });
     stubApi(adapter);

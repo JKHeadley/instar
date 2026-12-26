@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-26T04:18:56.583Z",
+  "slug": "group-a-notice-names-its-criticism",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/dangerousCommandAnchor.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 68,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f1b83f72a4edd62fc196ccf06f1d4921c6f286d21f0bced7a86dd0ee667814df",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of these gaps; no timer or route is added. The guard keeps its existing authority to refuse.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-18-22-822Z-group-a-notice-names-its-criticism-43969910.json",
+      "hash": "c34e715e7ea839edb27eea5ef8a191d6c5a3da6c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-notice-names-its-criticism.md",
+      "hash": "cabd4e11c6112fae121c964a9767aa11c7ee47c1",
+      "stagedHash": "cabd4e11c6112fae121c964a9767aa11c7ee47c1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 52
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 21,
+        "deleted": 9,
+        "baseBlob": "5ff17d15dd242cc9da17c5e84326fb144353df04",
+        "stagedBlob": "b1bae8d3dd01a0f32f1c074682b14a4ae1abb710"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "5546c33c3f71a5a623a681484c47b14bcc8763dc",
+        "stagedBlob": "9a4d4df09eb21ea2124b0609e76f34d515304766"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "8a0957710ff119f077dd0a4177017ba90b0da32e",
+        "stagedBlob": "76a57d097e1f048e18512f9f9f6ddbd8ed130ab6"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f64c492d179bbb9600cdb026489c8628db1a10a2",
+        "stagedBlob": "e368cef84eaa175cb184c3bdd949cb738e161a65"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "40b493439a5bb7eab8a3e6707175129ccb2ddbde"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 21,
+        "deleted": 9,
+        "baseBlob": "0a2c1b13564a90b7148cbb2fa796144d153a7f60",
+        "stagedBlob": "f4758dc2f883d2491f92082f39ca1ae0164a0232"
+      }
+    ]
+  }
+}

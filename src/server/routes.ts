@@ -547,7 +547,7 @@ import { FailureLedger } from '../monitoring/FailureLedger.js';
 import { FailureAttributionEngine } from '../monitoring/FailureAttributionEngine.js';
 import { FailureAnalyzer } from '../monitoring/FailureAnalyzer.js';
 import { FailureLoopDriver } from '../monitoring/FailureLoopDriver.js';
-import { CorrectionLedger } from '../monitoring/CorrectionLedger.js';
+import { CorrectionLedger, FAILURE_NOTICE_LEAD } from '../monitoring/CorrectionLedger.js';
 import { failureInvestigationAdmissionSummary } from '../monitoring/FailureInvestigationAdmission.js';
 import { scrubSecrets as scrubCorrectionSecrets } from '../monitoring/scrubSecrets.js';
 import { redactSpawnError } from '../core/redactSpawnError.js';
@@ -39498,7 +39498,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // stable condition key persists/dedupes the one stalled-work notice.
       const key = `failure-investigation:${record.id}:${claim.admission.occurrenceCount}:${claim.token}`;
       const title = 'A failure investigation has reached its last automatic attempt';
-      const summary = 'The case stays open. This attempt will record the remaining blocker and repair action; further automatic attempts pause until new evidence or another occurrence.';
+      // The text goes into the summary, not the title: a word like "security" in the title would make the notice one that never closes by itself.
+      // bounded-input-reviewed: a notice a person reads, never a model's input; the whole text stays in the record.
+      const summary = `${FAILURE_NOTICE_LEAD}${record.scrubbedSummary.slice(0, 300)}\nThe case stays open. This attempt will record the remaining blocker and repair action; further automatic attempts pause until new evidence or another occurrence.`;
       if (ctx.telegram) void ctx.telegram.createAttentionItem({ id: key, conditionKey: key, title, summary,
         category: 'system', priority: 'HIGH', sourceContext: record.id, lane: 'agent-health', healthKey: key,
       }).catch(error => console.warn('[failure-callout] stalled attention unavailable:', error instanceof Error ? error.message : 'unknown'));

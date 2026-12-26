@@ -6721,22 +6721,23 @@ export class TelegramAdapter implements MessagingAdapter {
       }
     }
 
-    // 2. Verified clears: a producer that KNOWS says the condition is over.
+    // 2. Verified clears: a producer that KNOWS says the condition is over, or that it still holds.
+    const heldActive = new Set<string>();
     for (const row of this.attentionItems.values()) {
       if (!isOpenAttentionStatus(row.status) || sticky(row)) continue;
       for (const r of this.attentionConditionResolvers) {
         let verdict: 'cleared' | 'active' | 'unknown' = 'unknown';
         try { verdict = r.resolve(row); } catch { verdict = 'unknown'; }
         if (verdict === 'cleared') { closeRow(row, 'cause-cleared', `cleared: ${r.name} reports the condition is over`, true); report.causeCleared++; break; }
-        if (verdict === 'active') break;
+        if (verdict === 'active') { heldActive.add(row.id); break; }
       }
     }
 
     // 3. Expiry: bounded silence for the long tail.
     for (const row of this.attentionItems.values()) {
       if (!isOpenAttentionStatus(row.status)) continue;
-      let conditionActive = false;
-      try { conditionActive = this.attentionConditionActive?.(row) === true; } catch { conditionActive = false; }
+      let conditionActive = heldActive.has(row.id);
+      try { conditionActive = conditionActive || this.attentionConditionActive?.(row) === true; } catch { /* @silent-fallback-ok — keeps the producer's own answer */ }
       const d = decideAttentionExpiry(row, cfg, nowMs, { conditionActive });
       if (!d.expire || !d.resolution) continue;
       closeRow(row, 'expired', d.resolution, !expiryDry);

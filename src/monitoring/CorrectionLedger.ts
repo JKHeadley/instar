@@ -241,6 +241,20 @@ const SCHEMA = [
 
 // ── CorrectionLedger ──────────────────────────────────────────────────
 
+export const FAILURE_NOTICE_LEAD = 'The criticism: ';
+
+/**
+ * A stalled-investigation notice closes once the repair of its case is proven, and does not age out before that.
+ * Only the notice of the newest occurrence is held, and only if it names its criticism; every other one ages out.
+ */
+export function resolveFailureInvestigationNotice(item: { id: string; summary: string }, get: (id: string) => CorrectionRecord | null): 'cleared' | 'active' | 'unknown' {
+  const [, caseId, occurrence] = /^failure-investigation:([^:]+):(\d+):/.exec(item.id) ?? [];
+  const record = caseId ? get(caseId) : null;
+  if (!record?.failureCase) return 'unknown';
+  if (record.failureCase.state === 'verified') return 'cleared';
+  return Number(occurrence) === record.occurrenceCount && item.summary.startsWith(FAILURE_NOTICE_LEAD) ? 'active' : 'unknown';
+}
+
 export class CorrectionLedger {
   private db: BetterSqliteDatabase;
   private failureReplication: FailureReplicationEmitter | null = null;
