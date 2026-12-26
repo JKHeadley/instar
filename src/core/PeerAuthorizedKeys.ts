@@ -54,7 +54,9 @@ export class PeerAuthorizedKeys {
   revoke(agentId: string, machineId: string): { changed: boolean; dryRun: boolean } {
     return this.withLock(() => {
       const current = this.read();
-      const retained = current.split(/\r?\n/).filter(row => row.length > 0 && !isManagedForMachine(row, agentId, machineId, this.marker));
+      const rows = current.split(/\r?\n/).filter(row => row.length > 0);
+      const retained = rows.filter(row => !isManagedForMachine(row, agentId, machineId, this.marker));
+      if (retained.length === rows.length) return { changed: false, dryRun: this.dryRun };
       const next = retained.length > 0 ? `${retained.join('\n')}\n` : '';
       if (next === current) return { changed: false, dryRun: this.dryRun };
       if (!this.dryRun) this.write(next);
@@ -62,19 +64,32 @@ export class PeerAuthorizedKeys {
     });
   }
 
+  /** Withdraws exactly these machines. An empty or unreadable list of machines withdraws nothing. */
+  withdraw(agentId: string, machineIds: readonly string[]): { changed: boolean; dryRun: boolean } {
+    const changed = machineIds.map(id => this.revoke(agentId, id).changed).includes(true);
+    return { changed, dryRun: this.dryRun };
+  }
+
   revokeUnknown(agentId: string, activeMachineIds: ReadonlySet<string>): { changed: boolean; dryRun: boolean } {
     return this.withLock(() => {
       const current = this.read();
-      const retained = current.split(/\r?\n/).filter(row => {
-        if (row.length === 0) return false;
+      const rows = current.split(/\r?\n/).filter(row => row.length > 0);
+      const retained = rows.filter(row => {
         const identity = managedIdentity(row, this.marker);
         return !identity || identity.agentId !== agentId || activeMachineIds.has(identity.machineId);
       });
+      if (retained.length === rows.length) return { changed: false, dryRun: this.dryRun };
       const next = retained.length > 0 ? `${retained.join('\n')}\n` : '';
       if (next === current) return { changed: false, dryRun: this.dryRun };
       if (!this.dryRun) this.write(next);
       return { changed: true, dryRun: this.dryRun };
     });
+  }
+
+  /** The machines of this agent that hold a managed key now. */
+  machines(agentId: string): string[] {
+    const held = this.read().split(/\r?\n/).map(row => managedIdentity(row, this.marker));
+    return [...new Set(held.flatMap(row => row?.agentId === agentId ? [row.machineId] : []))];
   }
 
   has(key: PeerAuthorizedKey): boolean {

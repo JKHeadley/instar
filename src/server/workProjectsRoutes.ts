@@ -12,7 +12,7 @@ import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
-import { activeRegistryTopics, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
+import { activeRegistryTopics, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
 import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 
 /** Stays 1: the row fields of docs/specs/work-door-project-rows.md §3.1 are additive; a client detects them by `actions`. */
@@ -390,16 +390,21 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
 }
 
 const REGISTRY_UNREAD = 'the project records';
+const CLOSED_UNREAD = 'which projects are closed';
 
 /** What the server hands over to read the registry's topics. */
 export interface RegistryTopicSources {
   tracker: { list: (f: { kind: 'project' }) => readonly RegistryProjectRow[]; readStatus: () => { loadError: string | null; dropped: number } } | null;
   topicName: (topicId: number) => unknown; chiefOfStaffTopicId: number | null; otherMachine: () => boolean;
+  /** Conversations whose tracking was closed and not opened again, with the time (ms); throws when unreadable. */
+  closedProjects: () => ReadonlyMap<string, number>;
 }
 
 /**
  * The registry's active topics, each once, under the topic's own name; where no real name is stored, the recorded
  * project title. The registry is this machine's own: an empty one next to another machine is not "no projects".
+ * Closing a project ends its tracking but not its registry record, so a closed one is left out here; a record made
+ * after the closing is a new start and is shown, and so is one without a readable date.
  */
 export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   if (!src.tracker) return { topics: [], couldNotCheck: [REGISTRY_UNREAD] };
@@ -408,7 +413,13 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   const couldNotCheck = status.loadError || status.dropped > 0 ? [REGISTRY_UNREAD]
     : !rows.length && src.otherMachine() ? ['the project records of your other machines'] : [];
   let namesFailed = false;
-  const topics = [...activeRegistryTopics(rows, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
+  let closed: ReadonlyMap<string, number> = new Map();
+  try { closed = src.closedProjects(); } catch { couldNotCheck.push(CLOSED_UNREAD); } // @silent-fallback-ok — named in couldNotCheck; every topic is shown
+  const open = rows.filter((row) => {
+    const closedAt = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
+    return closedAt === undefined || !(Date.parse(String(row.createdAt)) <= closedAt); // no readable date: shown
+  });
+  const topics = [...activeRegistryTopics(open, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
     const conversationKey = `telegram:${topicId}`;
     let stored: unknown = null;
     try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in

@@ -5659,26 +5659,36 @@ rm()  { "${shimRunner}" rm  "$@"; }
           console.warn('[CodexRunningModel] Could not check the running model:', err instanceof Error ? err.name : 'unknown error');
         }
       }
-      // Stage-B observation shares the monitor's single-flight cadence. The
-      // observer has its own bounded row/byte budgets and never queues an
-      // overlapping sweep.
-      if (this.codexDeliveryObserver) {
-        void this.codexDeliveryObserver.sweep().then(() => {
-          this.dispatchPreparedInboundDeliveries();
-          for (const identity of this.telegramInboundHandoffs.takeConfirmed(
-            (conversationId, deliveryId) => this.inboundDeliveries?.get(conversationId, deliveryId) ?? null,
-          )) {
-            this.emit('telegramInboundConfirmed', identity);
-          }
-          for (const notice of this.inboundDeliveries?.pendingNotices(20) ?? []) {
-            this.emit('inboundDeliveryNotice', notice);
-          }
-        }).catch((err) => { // @silent-fallback-ok: logged async observer failure leaves all durable rows queued/fail-closed
-          console.error(`[SessionManager] Codex delivery observation sweep failed: ${err instanceof Error ? err.message : String(err)}`);
-        });
-      }
+      this.#observeDeliveries();
     } finally {
       this.monitoringInProgress = false;
+    }
+  }
+
+  /**
+   * Stage-B observation shares the monitor's single-flight cadence. The
+   * observer has its own bounded row/byte budgets and never queues an
+   * overlapping sweep.
+   *
+   * Apart from #monitorTick on purpose: the way back to an older build compares whole methods that name
+   * the delivery records (deliveryReaderComparison), and the tick changes often for other reasons.
+   * That comparison does not see where this is called; a test keeps it the tick's last step.
+   */
+  #observeDeliveries(): void {
+    if (this.codexDeliveryObserver) {
+      void this.codexDeliveryObserver.sweep().then(() => {
+        this.dispatchPreparedInboundDeliveries();
+        for (const identity of this.telegramInboundHandoffs.takeConfirmed(
+          (conversationId, deliveryId) => this.inboundDeliveries?.get(conversationId, deliveryId) ?? null,
+        )) {
+          this.emit('telegramInboundConfirmed', identity);
+        }
+        for (const notice of this.inboundDeliveries?.pendingNotices(20) ?? []) {
+          this.emit('inboundDeliveryNotice', notice);
+        }
+      }).catch((err) => { // @silent-fallback-ok: logged async observer failure leaves all durable rows queued/fail-closed
+        console.error(`[SessionManager] Codex delivery observation sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
   }
 

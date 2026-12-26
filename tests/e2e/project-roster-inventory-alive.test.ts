@@ -3,7 +3,7 @@
  * an AgentServer booted on its production path answers GET /projects/roster-inventory with a real join, and
  * reports the roster as off when no Chief of Staff loop is wired.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
 import { chiefOfStaffRecordStoreSchema, buildBindingPut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
+import { PROJECTS_CACHE_MS } from '../../src/server/workProjectsRoutes.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 
 const CK = 'telegram:144901';
@@ -45,6 +46,10 @@ function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfS
     judge: async () => ({ verdict: 'moving', citedIds: ['run'], reason: 'The PR is in review.' }),
     protocol: { claim: async () => ({ outcome: 'started', runId: 'r' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true } as unknown as ChiefOfStaffLoopDeps['protocol'],
     mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
+    pauseAsk: {
+      receivesCallbacks: () => true, asksEnabled: () => true, ownerName: () => 'Owner', olderMachines: () => [], conversationName: () => 'Project Momentum',
+      store: { load: () => ({}), save: () => {} }, send: async () => { throw new Error('a clear word needs no button'); }, tell: async () => true,
+    },
   };
   emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Rows that say something.', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'feel', kind: 'judgment', text: 'Feels right' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
   return new ChiefOfStaffLoop(deps);
@@ -101,6 +106,40 @@ describe('project roster inventory — production wiring', () => {
     expect(row).toMatchObject({ title: 'Harbour Lights', state: 'unknown', stateWords: 'Recorded as active, no progress check' });
     expect(row).not.toHaveProperty('actions');
     expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
+  });
+
+  it('a project the owner closes leaves the Work list although its registry record is still active, and comes back once when reopened', async () => {
+    const loop = loopWithOneProject();
+    let tracker!: InitiativeTracker;
+    const app = await boot(loop, async (t) => { tracker = t; });
+    const auth = { Authorization: 'Bearer e2e-token', 'X-Instar-AgentId': 'roster-inv-e2e', 'X-Instar-Request': '1' };
+    // The route keeps its answer for some seconds: each read here happens after that time.
+    const realNow = Date.now.bind(Date); let ahead = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ahead);
+    const list = async () => { ahead += PROJECTS_CACHE_MS + 1_000; const r = await request(app).get('/work/projects').set(auth); expect(r.status, JSON.stringify(r.body)).toBe(200); return r.body as { projects: Array<Record<string, unknown>>; couldNotCheck: string[] }; };
+    // The owner's words as the message log would give them.
+    const topic = CK.slice('telegram:'.length);
+    const words = new Map<string, { at: string; text: string }>();
+    loop.bindPauseSourceCheck(async (marker) => {
+      const w = words.get(marker)!;
+      return { ok: true, ref: { channel: 'telegram', conversation: topic, message: marker.split('/')[1].split(' ')[0], date: w.at.slice(0, 10) }, marker, at: w.at, ownerText: w.text };
+    }, async () => []);
+    const say = async (action: string, text: string) => {
+      const at = new Date().toISOString(); const marker = `[source: telegram ${topic}/${words.size + 1} ${at.slice(0, 10)}]`;
+      words.set(marker, { at, text });
+      const r = await request(app).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth).send({ action, marker });
+      expect([r.status, r.body.decided], JSON.stringify(r.body)).toEqual([200, true]);
+    };
+    try {
+      expect((await list()).projects.map((p) => [p.key, 'actions' in p])).toEqual([[CK, true]]);
+      await say('close', 'close this because it is finished');
+      expect(tracker.get('momentum')?.status).toBe('active');
+      const closed = await list();
+      expect(closed.projects.map((p) => [p.key, p.stateWords])).toEqual([]);
+      expect(closed.couldNotCheck).not.toContain('which projects are closed');
+      await say('reopen', 'reopen');
+      expect((await list()).projects.map((p) => [p.key, 'actions' in p])).toEqual([[CK, true]]);
+    } finally { clock.mockRestore(); }
   });
 
   it('reports the roster off when no Chief of Staff loop is wired', async () => {

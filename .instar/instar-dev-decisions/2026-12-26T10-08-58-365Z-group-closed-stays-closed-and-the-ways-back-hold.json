@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-26T10:08:58.365Z",
+  "slug": "group-closed-stays-closed-and-the-ways-back-hold",
+  "headCommit": "63624ddd5d0aa93ae0261c1ba9d024fe5d00cf93",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 217,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/MutualSshRuntime.ts",
+      "src/core/PeerAuthorizedKeys.ts",
+      "src/core/SessionManager.ts",
+      "src/core/types.ts",
+      "src/core/workFrontDoorsGraph.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 167,
+    "deletedLines": 50
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b94082de83c209de5162d9f00b61feed7d05cd0053d99a5cebeb755823c24b7a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T10-08-12-546Z-group-closed-stays-closed-and-the-ways-back-hold-3476fdde.json",
+      "hash": "6809f932e92b22d4ffd193f609ef96b2b810424a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-closed-stays-closed-and-the-ways-back-hold.md",
+      "hash": "8f58a76d8d9d7dbcba5c14223856bcc41de1ab0a",
+      "stagedHash": "8f58a76d8d9d7dbcba5c14223856bcc41de1ab0a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 129
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 241
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "f0bf11d0f91bdac2dd750ed4c02b59a87c64b08b",
+        "stagedBlob": "b00b6ac5fffe4f5db8e73bee870eacdffa8d6ee6"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "a7c4be7d299efe9b0a31f905523e46e0dcc8ad6a",
+        "stagedBlob": "ce9ec70391b386964d06914bb6abace764620863"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "bddf29bdfdf79557531210a85ceb2de6f30d6c23",
+        "stagedBlob": "fae50e31a54dc4634b826edf892753c423cf6443"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "0e00c93c80ef0f2b4c20d3a80f9a5af888df410d",
+        "stagedBlob": "2e74bc5cc8eb06b0a3012e979fb86a376288c48c"
+      },
+      {
+        "path": "src/core/MutualSshRuntime.ts",
+        "added": 54,
+        "deleted": 16,
+        "baseBlob": "fed63a26355400fbe15de121980345f63f0f0743",
+        "stagedBlob": "66f4af572abf5a822fb4e25d2c994f12540eafee"
+      },
+      {
+        "path": "src/core/PeerAuthorizedKeys.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "3e4b3ac4a814d7df1a09f9d32b3907bc299c514b",
+        "stagedBlob": "338a0080c361aa436a17443228f1dab321063884"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 28,
+        "deleted": 18,
+        "baseBlob": "ccb20cf918299adea868a5a85d98835a2f3f7bfb",
+        "stagedBlob": "7e85516d5d154379466458f39bed5544193bac5a"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "ac9d48c69e032bbef510f710d53ed2aa876060b1",
+        "stagedBlob": "ffadda5e3833ba5229efa121c021ad94eedc2781"
+      },
+      {
+        "path": "src/core/workFrontDoorsGraph.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5b6601f5f725f73875ebdfb4d5962290f8701860",
+        "stagedBlob": "0df8b577757e71092195f1a81df644322782936e"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 27,
+        "deleted": 6,
+        "baseBlob": "9d1e902ec873774da64e6321f8a786028a6fe844",
+        "stagedBlob": "4c1dc3598ab3ef9ee27070b83765a063b77388ca"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "dca6bfbb39040e8dac3f638f23fb6d9e323ca6bd",
+        "stagedBlob": "b3b26b7fb2c445cd6cd89ca2649814ea48a593bf"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "07205df8d14bf3b6cdf3c3fcd983a340471b38d5",
+        "stagedBlob": "a1837b8bd56aa3fc153aa4451344e6355ca6b005"
+      }
+    ]
+  }
+}

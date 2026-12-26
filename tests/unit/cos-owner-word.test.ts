@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, foldBindingState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildLifecycleEvent, foldBindingState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import * as source from '../../src/core/cosOwnerPauseSource.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, planDue, boundProjects, type ChiefOfStaffLoopDeps, type EvidenceBundle, type PauseAsk } from '../../src/core/ChiefOfStaffLoop.js';
 
@@ -23,6 +23,7 @@ type Calls = {
   requestOwnerPause: (key: string, action: string, marker: string, opts?: { note?: string; quiet?: boolean }) => Promise<Reply>;
   bindPauseSourceCheck: (check: (marker: string) => Promise<unknown>, later?: Later) => void;
   closedProjects: () => ReadonlySet<string>;
+  closedProjectTimes: () => ReadonlyMap<string, number>;
 };
 
 interface World {
@@ -162,6 +163,22 @@ describe('a clear message in the project\'s own conversation', () => {
     w.asksOn = false;
     for (const action of ['pause', 'close']) expect((await w.loop.requestOwnerPause(CK, action, message(w, action))).reason).toBe('asks-off');
     expect((await w.loop.requestOwnerPause(CK, 'resume', message(w, 'resume', '2026-11-04T18:00:00.000Z'))).decided).toBeTruthy();
+  });
+});
+
+describe('the time of a closing', () => {
+  it('is on record for a word and for a tap; a pause is no closing, and a reopening ends it', async () => {
+    const w = world();
+    await w.loop.requestOwnerPause(CK, 'pause', message(w, 'pause this'));
+    expect(state(w).pausedBy).not.toBeNull();
+    expect(w.loop.closedProjectTimes().size).toBe(0);
+    await w.loop.requestOwnerPause(CK, 'close', message(w, 'close this', '2026-11-04T18:00:00.000Z'));
+    expect([...w.loop.closedProjectTimes()]).toEqual([[CK, Date.parse('2026-11-04T18:00:00.000Z')]]);
+    await w.loop.requestOwnerPause(CK, 'reopen', message(w, 'reopen', '2026-11-11T18:00:00.000Z'));
+    expect(w.loop.closedProjectTimes().size).toBe(0);
+    w.emit('lifecycle:tap', buildLifecycleEvent(CK, 'closed', state(w).bindingHlc!, 'owner-tap', '2026-11-12T18:00:00.000Z'));
+    w.now += 3_000; // past the 2 s read memo
+    expect([...w.loop.closedProjectTimes()]).toEqual([[CK, Date.parse('2026-11-12T18:00:00.000Z')]]);
   });
 });
 

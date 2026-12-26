@@ -850,7 +850,12 @@ export class ChiefOfStaffLoop {
   /** Projects closed and not opened again: a list built from the projects registry leaves them out, so a project the
    *  owner closed never comes back as one that nobody tracks. Empty when the records cannot be read. */
   closedProjects(): ReadonlySet<string> {
-    return this.safe(() => new Set([...foldBindingState(this.unionMemo())].filter(([, bs]) => bs.closed).map(([key]) => key)), new Set<string>());
+    return this.safe(() => new Set(this.closedProjectTimes().keys()), new Set<string>());
+  }
+
+  /** The same projects with the time of their closing (ms). THROWS when the records cannot be read, so that a list can say so. */
+  closedProjectTimes(): ReadonlyMap<string, number> {
+    return new Map([...foldBindingState(this.unionMemo())].filter(([, bs]) => bs.closed).map(([key, bs]) => [key, bs.closedAtMs ?? 0]));
   }
 
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */

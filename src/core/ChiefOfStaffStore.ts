@@ -1020,6 +1020,8 @@ export interface BindingState {
   confirmed: boolean;
   /** Derived from the newest VALID lifecycle event. */
   closed: boolean;
+  /** While closed: when the closing was said or recorded, whichever is later (ms). */
+  closedAtMs?: number;
   /** A breaker/attempt park is cleared ONLY by an owner `unpark` (§2.7); this is the `at` of the newest valid unpark. */
   lastUnparkAt: string | null;
   /** The owner's pause (spec cos-owner-pause-record): the newest owner pause/resume tap wins; null when not paused. */
@@ -1132,8 +1134,8 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
         (closesBinding && isHlc(ev.data.bindingHlc) && compareHlc(ev.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0) ||
         ((ev.data.event === 'reopened' || ev.data.event === 'unpark') && ev.data.by === 'owner-tap');
       if (!valid) continue;
-      if (closesBinding) st.closed = true;
-      else if (ev.data.event === 'reopened') st.closed = false;
+      if (closesBinding) { st.closed = true; st.closedAtMs = Math.max(ev.hlc.physical, Date.parse(String(ev.data.at)) || 0); }
+      else if (ev.data.event === 'reopened') { st.closed = false; delete st.closedAtMs; }
       else if (ev.data.event === 'unpark' && isIso(ev.data.at) && (!st.lastUnparkAt || (ev.data.at as string) > st.lastUnparkAt)) st.lastUnparkAt = ev.data.at as string;
     }
   }

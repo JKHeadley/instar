@@ -84,6 +84,8 @@ export const STANDING_PACKET_FULL_TARGET_CHARS = 40_000;
 const POINTER_WORDS_CHARS = 70;
 /** The one-line pointers take at most this; older ones are counted, so the packet cannot grow with the topic's age. */
 const POINTER_LINES_MAX_CHARS = 10_000;
+/** The long-term view keeps at least this much in a full packet that is short of room; the operator's lasting messages come first. */
+export const LONG_VIEW_MIN_CHARS = 4_000;
 /** A full packet over this is refused outright (a sanity bound; never truncated). */
 export const STANDING_PACKET_FULL_MAX_CHARS = 1_000_000;
 /** Newest operator turns placed ahead of the ledger when the delivered variant must shed protected rows. */
@@ -215,7 +217,7 @@ function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'],
 }
 
 /** Build the packet's parts from the layers. Reads only; never throws on a missing layer (it is disclosed). */
-export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[] };
+export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[] };
 export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): BuiltParts {
   const topicId = Number(topicKey);
   const parts: Part[] = [];
@@ -384,7 +386,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   const group = (g: number) => rest.filter((id) => groupOf(id) === g);
   const byAge = (a: string, b: string) => ageOf(a) - ageOf(b);
   const protectedPriority = [...anchorIds, ...group(0).sort(byAge), ...group(1).sort(byAge), ...group(2), ...group(3)];
-  return { parts, notes, missingRows, protectedPriority };
+  return { parts, notes, missingRows, protectedPriority, lastingIds: group(1) };
 }
 
 const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'proposals', 'omitted'];
@@ -448,7 +450,7 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
  * messages stay whole whatever the size, further rows in priority order while
  * they fit, and every other row becomes one line that says where to read it.
  */
-function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['notes'], priority: readonly string[], measure: (parts: Part[]) => number, target: number): { parts: Part[]; notes: BuiltParts['notes'] } {
+function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['notes'], priority: readonly string[], lastingIds: readonly string[], measure: (parts: Part[]) => number, target: number): { parts: Part[]; notes: BuiltParts['notes'] } {
   if (measure(parts) <= target) return { parts, notes };
   const isRow = (p: Part) => p.kind === 'protected' && p.spans.length === 1;
   const byId = new Map(parts.filter(isRow).map((p) => [p.id, p]));
@@ -461,7 +463,26 @@ function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['note
     return `- #${s.messageId} · ${p.at ?? 'time unknown'}${p.brief ? ` · ${p.brief}` : ''} · begins: ${words.slice(0, POINTER_WORDS_CHARS)}${words.length > POINTER_WORDS_CHARS ? '…' : ''}`;
   };
   // Room for the lines first (measured as if every row were one), then whole rows while they fit.
-  let room = target - measure(parts.filter((p) => !isRow(p) || always(p))) - Math.min(POINTER_LINES_MAX_CHARS, ranked.reduce((n, p) => n + line(p).length + 1, 0)) - 1_500;
+  const linesRoom = Math.min(POINTER_LINES_MAX_CHARS, ranked.reduce((n, p) => n + line(p).length + 1, 0)) + 1_500;
+  let room = target - measure(parts.filter((p) => !isRow(p) || always(p))) - linesRoom;
+  // The long-term view is a model's paraphrase of any length: it gives way to the operator's lasting messages, never the other way round.
+  // Whole paragraphs go, from the oldest behind the opening: the opening names the subject, the end holds the latest state.
+  const wanted = ranked.filter((p) => !always(p) && lastingIds.includes(p.id)).reduce((n, p) => n + p.text.length + 1, 0);
+  const NOTE_ROOM = 200;
+  parts = parts.map((p) => {
+    if (p.section !== 'h3' || wanted === 0 || wanted <= room) return p;
+    const paragraphs = p.text.split('\n\n');
+    let freed = 0;
+    let n = 0;
+    for (const x of paragraphs.slice(2, -1)) {
+      if (freed >= wanted - room + NOTE_ROOM || p.text.length - freed - x.length - 2 < LONG_VIEW_MIN_CHARS) break;
+      freed += x.length + 2; n++;
+    }
+    if (freed <= NOTE_ROOM) return p;
+    room += freed - NOTE_ROOM;
+    paragraphs.splice(2, n, `(${freed} older characters of this view left out, so that the operator's own words fit; whole in .instar/state/context-layers/${topicKey}/h3/current.json)`);
+    return { ...p, text: paragraphs.join('\n\n') };
+  });
   const whole = new Set<Part>(ranked.filter(always));
   for (const p of ranked) {
     const n = p.text.length + 1;
@@ -497,12 +518,12 @@ function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['note
 export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): StandingPacket {
   const builtAt = o.now ?? Date.now();
   const budget = o.deliveredMaxChars ?? STANDING_PACKET_DELIVERED_MAX_CHARS;
-  const { parts, notes, missingRows, protectedPriority } = o.built ?? buildParts(store, rows, topicKey, o);
+  const { parts, notes, missingRows, protectedPriority, lastingIds } = o.built ?? buildParts(store, rows, topicKey, o);
   let topicName: string | null = null;
   try { topicName = rows.topicName && /^\d+$/.test(topicKey) ? rows.topicName(Number(topicKey)) : null; } catch { topicName = null; /* @silent-fallback-ok — the header omits the name */ }
   const all = new Set(parts.map((p) => p.id));
   const renderFull = (ps: Part[], ns: BuiltParts['notes'], extra: string[]) => renderPackets(topicKey, topicName, builtAt, ps, ns, new Set(ps.map((p) => p.id)), SECTION_ORDER, { readLine: null, extra });
-  const shown = shortenForFull(topicKey, parts, notes, protectedPriority, (ps) => renderFull(ps, notes, []).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
+  const shown = shortenForFull(topicKey, parts, notes, protectedPriority, lastingIds, (ps) => renderFull(ps, notes, []).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
   const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? [] : ['Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
   const readLine = `READ THE FULL PACKET NOW with the Read tool before continuing: ${o.fullPacketPath}`;
   // A line that only points at a quote elsewhere says nothing in the short text, and is wrong when that quote is left out.

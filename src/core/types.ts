@@ -3033,6 +3033,8 @@ export interface MultiMachineConfig {
     cadenceMs?: number;
     probeDeadlineMs?: number;
     concurrency?: number;
+    /** Machine ids SSH may connect, both ends included, the same list on each. No list means none. */
+    machineIds?: string[];
   };
   /** Standing peer execution via this agent account's authorized_keys. Dev-gated and dry-run-first. */
   peerExecution?: {
