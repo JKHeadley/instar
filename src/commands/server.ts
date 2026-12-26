@@ -31522,17 +31522,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           // dev-live-in-dryRun / dark fleet; subordinate to sessionPool live AND
           // ≥2 machines (the engine's own gates).
           {
-            const { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG } = await import('../core/StaleOwnerReleaseEngine.js');
+            const { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG, mergeStaleOwnerReleaseLiveSettings } = await import('../core/StaleOwnerReleaseEngine.js');
             const unroutableOwnerMod = await import('../core/unroutableOwner.js');
             const { MachineHeartbeat: SorHeartbeatReader } = await import('../core/MachineHeartbeat.js');
             const sorHeartbeatReader = new SorHeartbeatReader({ stateDir: config.stateDir, machineId: 'stale-owner-release-reader' });
-            const sorCfgRead = () => {
-              const c = config.multiMachine?.sessionPool?.staleOwnerRelease ?? {};
-              const poolLive =
-                config.multiMachine?.sessionPool?.enabled === true &&
-                (config.multiMachine?.sessionPool?.stage ?? 'dark') !== 'dark';
+            const sorFrom = (pool: NonNullable<typeof config.multiMachine>['sessionPool'] | undefined) => {
+              const c = pool?.staleOwnerRelease ?? {};
               return {
-                enabled: resolveDevAgentGate(c.enabled, config) && poolLive,
+                enabled: resolveDevAgentGate(c.enabled, config) && pool?.enabled === true && (pool?.stage ?? 'dark') !== 'dark',
                 dryRun: c.dryRun !== false,
                 deathEvidenceMs: c.deathEvidenceMs ?? DEFAULT_STALE_OWNER_RELEASE_CONFIG.deathEvidenceMs,
                 probeTimeoutMs: c.probeTimeoutMs ?? DEFAULT_STALE_OWNER_RELEASE_CONFIG.probeTimeoutMs,
@@ -31543,6 +31540,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                 unroutableOwnerLive: c.unroutableOwnerLive !== false,
                 leaveOutMachineIds: c.leaveOutMachineIds ?? [],
               };
+            };
+            const sorStartConfig = sorFrom(config.multiMachine?.sessionPool);
+            const sorCfgRead = () => {
+              const now = sorFrom(liveConfig.get<NonNullable<typeof config.multiMachine>['sessionPool'] | undefined>('multiMachine.sessionPool', undefined));
+              return mergeStaleOwnerReleaseLiveSettings(sorStartConfig, now);
             };
             const sorMachines = () => {
               try {
@@ -31618,6 +31620,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               },
               onClaimed: (topic, episodeId, prevOwner) => {
                 console.log(pc.yellow(`  [StaleOwnerRelease] claimed topic ${topic} from ${prevOwner} (episode ${episodeId}) — resume rides the paced queue`));
+                try { void _inboundQueue?.onOwnershipTransition(String(topic)).catch((err) => console.error('[StaleOwnerRelease] queue resume failed:', err)); } catch (err) { console.error('[StaleOwnerRelease] queue resume failed:', err); }
               },
               trace: (entry) => {
                 try {

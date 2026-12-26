@@ -430,3 +430,15 @@ describe('owner-scoped dwell (predecessor round-4 finding 7)', () => {
     } finally { h.cleanup(); }
   });
 });
+
+describe('stale-owner claim resumes the inbound queue', () => {
+  it('wakes only the claimed topic and observes a rejected queue wake', () => {
+    const source = fs.readFileSync('src/commands/server.ts', 'utf8');
+    const start = source.indexOf('onClaimed: (topic, episodeId, prevOwner) =>');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = source.slice(start, start + 700);
+    expect(body).toContain("onOwnershipTransition(String(topic))");
+    expect(body).toContain('.catch((err) => console.error');
+    expect(body).toContain('_inboundQueue?.onOwnershipTransition');
+  });
+});

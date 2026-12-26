@@ -22920,7 +22920,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           const nickname = cap?.nickname ?? null;
           const peerJobs = body.jobs ?? [];
           const rows = body.rejectedJobs;
-          if (Array.isArray(rows) && rows.every(r => Number.isSafeInteger(r?.index) && r.index >= 0)) {
+          const rowsAreSafe = Array.isArray(rows) && rows.every((row) => {
+            if (!row || typeof row !== 'object') return false;
+            const candidate = row as unknown as Record<string, unknown>;
+            const indexed = Number.isSafeInteger(candidate.index) && (candidate.index as number) >= 0;
+            const indexlessJobFile = !Object.prototype.hasOwnProperty.call(candidate, 'index')
+              && candidate.reason === 'invalid-job-file';
+            return indexed || indexlessJobFile;
+          });
+          if (rowsAreSafe) {
             rejections.set(p.machineId, rows.map(r => rejectedJob(r.index, r.slug, r.reason)));
           }
           perMachine.push({ machineId: p.machineId, nickname, jobs: peerJobs });

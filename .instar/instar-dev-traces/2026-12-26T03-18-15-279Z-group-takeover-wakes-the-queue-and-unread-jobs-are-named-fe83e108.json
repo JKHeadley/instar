@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-takeover-wakes-the-queue-and-unread-jobs-are-named",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T03:18:15.279Z",
+  "artifactPath": "upgrades/side-effects/group-takeover-wakes-the-queue-and-unread-jobs-are-named.md",
+  "artifactSha256": "4131b9d3f2838f2858ac395d57271052e2898acc4eab236bc2c3fcae4843b685",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/StaleOwnerReleaseEngine.ts",
+    "src/data/awareness/rejected-jobs.md",
+    "src/scheduler/JobLoader.ts",
+    "src/server/routes.ts",
+    "tests/integration/jobs-pool-scope.test.ts",
+    "tests/integration/standdown-producer-wiring.test.ts",
+    "tests/unit/StaleOwnerReleaseEngine.test.ts",
+    "tests/unit/queue-drain-loop.test.ts",
+    "tests/unit/scheduler/JobLoader.agentmd.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of two gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/takeover-wakes-the-queue-and-unread-jobs-are-named.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-takeover-wakes-the-queue-and-unread-jobs-are-named.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "09a69c6b94b17a888958f05baea57720c5ef374cf1a5708847d31094a843cdb2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T03:18:15.971Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; the wake after a takeover is one call for one conversation."
+  }
+}

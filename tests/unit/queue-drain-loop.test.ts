@@ -120,6 +120,24 @@ function advance(ms: number): void {
   clock.mono += ms;
 }
 
+describe('ownership transition wake (§3.2)', () => {
+  it('delivers the claimed conversation now while another future row still waits (control)', async () => {
+    const firstSeq = enqueue('conversation-a', 'message-a');
+    const secondSeq = enqueue('conversation-b', 'message-b');
+    const later = new Date(clock.wall + 5 * 60_000).toISOString();
+    store.setNextAttempt(firstSeq, later);
+    store.setNextAttempt(secondSeq, later);
+
+    const summary = await loop.onOwnershipTransition('conversation-a');
+
+    expect(summary?.delivered).toBe(1);
+    expect(deps.dispatchCalls.map((message) => message.messageId)).toEqual(['message-a']);
+    expect(store.getRow(secondSeq)?.state).toBe('queued');
+    expect(await loop.onOwnershipTransition('conversation-without-a-message')).toBeNull();
+    expect(deps.dispatchCalls).toHaveLength(1);
+  });
+});
+
 describe('enqueueLive (§2.2)', () => {
   it('lease-gated: a non-holder never takes custody', () => {
     deps.lease.holds = false;
