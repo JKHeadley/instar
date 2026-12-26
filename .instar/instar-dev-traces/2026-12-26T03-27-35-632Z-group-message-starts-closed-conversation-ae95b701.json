@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-message-starts-closed-conversation",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T03:27:35.632Z",
+  "artifactPath": "upgrades/side-effects/group-message-starts-closed-conversation.md",
+  "artifactSha256": "d417bbb177de356b599af3410a0d045eb1f382b974df4fefa39c75b314336250",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/sessionAddressResolver.ts",
+    "src/messaging/types.ts",
+    "src/messaging/wakeForMessage.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/e2e/relay-holder-retry-lifecycle.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/cos-owner-pause.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It starts sessions by itself, within stored limits and through an existing path. A revert undoes it; the two files are then read by nobody.",
+  "eli16Path": "upgrades/side-effects/message-starts-closed-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-message-starts-closed-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8174576d056d6c8b447cec29775e6f7e109f9f9ec5700d2a25b16be6b3c283af",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T03:27:36.387Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -131,6 +131,10 @@ describe('loop: a paused project is left alone', () => {
     expect((l.projectDetail(CK) as { pausedBy: unknown }).pausedBy).toEqual(rec);
     expect(l.actionGate(CK).paused).toBe(true);
     expect(l.isOwnerPaused(CK)).toBe(true);
+    // The message wake reads the pause from the complete record; without one the read throws.
+    expect(() => l.bindingSummary(CK)).toThrow('could not be read completely');
+    (l as unknown as { d: { journal: { loadUnionComplete: () => unknown } } }).d.journal.loadUnionComplete = () => w.j.entries.slice();
+    expect(l.bindingSummary(CK)).toEqual({ closed: false, paused: true });
   });
   it('derivedNeeds drops a paused, parked project', () => {
     const w = w0(); bind(w);

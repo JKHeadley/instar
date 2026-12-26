@@ -446,6 +446,7 @@ import type { TmuxOperations } from '../messaging/MessageDelivery.js';
 import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
 import { resolveSessionTarget } from '../messaging/sessionAddressResolver.js';
+import { MessageWaker, OperatorStopTimes } from '../messaging/wakeForMessage.js';
 import { SenderNotifier } from '../messaging/SenderNotifier.js';
 import { DEFAULT_TTL as MESSAGE_DEFAULT_TTL } from '../messaging/types.js';
 import { generateAgentToken } from '../messaging/AgentTokenManager.js';
@@ -10654,7 +10655,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     // at drain time (reaper-open-work-revival-cmt2813 D1.5).
     const operatorStopsByTopic = new Map<number, number>();
     let globalOperatorStopAt = 0;
+    // The same stops in a file, read only by the message wake: the map is empty after a restart.
+    const operatorStopTimes = new OperatorStopTimes(path.join(config.stateDir, 'state', 'operator-stop-times.json'));
     const recordOperatorStop = (topicId: number | null): void => {
+      operatorStopTimes.record(topicId);
       if (topicId == null) globalOperatorStopAt = Date.now();
       else operatorStopsByTopic.set(topicId, Date.now());
     };
@@ -10663,7 +10667,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // and by the drain-time stop check, so a stop-all whose flag write failed
     // still holds within this process's life.
     let stopAllOperatorStopAt = 0;
-    const recordStopAll = (): void => { stopAllOperatorStopAt = Date.now(); };
+    const recordStopAll = (): void => { stopAllOperatorStopAt = Date.now(); operatorStopTimes.record(null); };
     // Captured before the stop hooks bind: an agent with the revival queue
     // switched off in config has no queue to cancel, so its stop is clean.
     const resumeQueueConfigured = (config.monitoring?.resumeQueue?.enabled ?? true) !== false;
@@ -23201,7 +23205,37 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       log: (line) => console.log(line),
     });
+    // A message for a conversation whose last session did not end on purpose starts it once.
+    const messageWaker = new MessageWaker({
+      file: path.join(config.stateDir, 'state', 'message-wakes.json'),
+      prefix: path.basename(config.projectDir),
+      sessions: () => state.listSessions(),
+      machineStartMs: () => Date.now() - os.uptime() * 1000,
+      serverUptimeMs: () => process.uptime() * 1000,
+      project: (topicId) => {
+        const runPaused = listAutonomousJobs(config.stateDir).some((j) => j.topic === String(topicId) && j.paused);
+        // Without a Chief of Staff on this agent there is no pause record; switched on but not up is unreadable.
+        if (!_cosLoop && chiefOfStaffActiveGate(telegram, liveConfig, config)()) throw new Error('the project record is not up yet');
+        const project = _cosLoop?.bindingSummary(`telegram:${topicId}`);
+        return { paused: runPaused || project?.paused === true, closed: project?.closed === true };
+      },
+      lastStop: (topicId) => operatorStopTimes.lastStop(topicId),
+      operatorWroteAt: (topicId) => (telegram?.getTopicHistory(topicId, 200) ?? [])
+        .filter((e) => e.fromUser && !e.teamPhone && e.forwarded !== true)
+        .reduce((at, e) => Math.max(at, Date.parse(e.timestamp) || 0), 0),
+      places: () => ({ max: sessionManager.getMaxSessions(), running: sessionManager.listRunningSessions().length }),
+      start: () => _ordersBridge.startConversation,
+      tellChief: (text) => {
+        const topic = _cosTopicId();
+        const session = topic === null ? null : telegram?.getSessionForTopic(topic);
+        if (!session) { console.warn(`[message-wake] ${text}`); return; }
+        void messageRouter.send({ agent: config.projectName, session: 'instar-server', machine: machineId },
+          { agent: config.projectName, session, machine: 'local' }, 'alert', 'medium', 'Limit for started conversations reached', text, { report: true })
+          .catch((err) => console.warn(`[message-wake] the Chief of Staff was not told: ${err instanceof Error ? err.message : String(err)}`));
+      },
+    });
     const messageRouter = new MessageRouter(messageStore, messageDelivery, {
+      waker: messageWaker,
       // SEC-164 §3.5: masks live keys in a new same-agent message before it is saved or signed.
       credentialScrubEnabled: credentialScrubEnabledReader(config.projectDir),
       localAgent: config.projectName,

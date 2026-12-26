@@ -24,6 +24,17 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(routerBlock).toMatch(/prefix: path\.basename\(config\.projectDir\)/);
   });
 
+  it('a message for a closed conversation reaches the real start path, limits and stop record', () => {
+    expect(routerBlock).toMatch(/waker: messageWaker,/);
+    const wakerBlock = src.slice(src.indexOf('const messageWaker = new MessageWaker('), src.indexOf('const messageRouter = new MessageRouter('));
+    expect(wakerBlock).toMatch(/start: \(\) => _ordersBridge\.startConversation,/);
+    expect(wakerBlock).toMatch(/lastStop: \(topicId\) => operatorStopTimes\.lastStop\(topicId\)/);
+    expect(wakerBlock).toMatch(/_cosLoop\?\.bindingSummary\(`telegram:\$\{topicId\}`\)/);
+    expect(wakerBlock).toMatch(/max: sessionManager\.getMaxSessions\(\), running: sessionManager\.listRunningSessions\(\)\.length/);
+    expect(src).toMatch(/const recordOperatorStop = \(topicId: number \| null\): void => \{\s*operatorStopTimes\.record\(topicId\);/);
+    expect(src).toMatch(/const recordStopAll = \(\): void => \{ [^}]*operatorStopTimes\.record\(null\); \};/);
+  });
+
   it('both failure paths reach the sender notifier, and stats read its counter', () => {
     expect(routerBlock).toMatch(/onDeliveryFailure: \(envelope, reason\) => \{ void senderNotifier\.onFailure\(envelope, reason\); \}/);
     expect(routerBlock).toMatch(/undeliveredCounts: \(\) => Object\.fromEntries\(senderNotifier\.undelivered\)/);

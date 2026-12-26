@@ -49432,7 +49432,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         priority as MessagePriority,
         subject,
         body,
-        options,
+        report === true ? { ...options, report: true } : options,
       );
       // Honest outcome (messages-send-cross-machine-honest): a cross-machine
       // send that could not leave this machine is a failure, not a 201. The body

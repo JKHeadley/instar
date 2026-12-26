@@ -1,0 +1,350 @@
+/**
+ * A message for a conversation whose last session did not end on purpose starts it once, and
+ * the running retry delivers it. Real store, router, address lookup, retry manager and stored
+ * limits. The sessions are made up and the start is a stand-in: nothing is really started.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MessageStore } from '../../src/messaging/MessageStore.js';
+import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
+import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
+import { DeliveryRetryManager } from '../../src/messaging/DeliveryRetryManager.js';
+import { resolveSessionTarget } from '../../src/messaging/sessionAddressResolver.js';
+import { MessageWaker, OperatorStopTimes, type WakeSession } from '../../src/messaging/wakeForMessage.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+const NOT_NOW = 'no session holds it right now';
+
+describe('a message starts a conversation that was not closed on purpose', () => {
+  let dir: string, store: MessageStore, router: MessageRouter, retry: DeliveryRetryManager, waker: MessageWaker;
+  let sessions: WakeSession[], typed: Array<{ to: string; text: string }>, starts: Array<{ key: string; brief: string; since?: string }>, chief: string[];
+  let clock: number, uptime: number, machineStart: number, wroteAt: number;
+  let places: { max: number; running: number }, project: () => { paused: boolean; closed: boolean };
+  let startPath: boolean, comesUp: boolean, held: Promise<void> | undefined, stops: OperatorStopTimes;
+  const wakes = () => path.join(dir, 'state', 'wakes.json');
+  const stopFile = () => path.join(dir, 'state', 'stops.json');
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** A new waker over the same files: what a server restart leaves. */
+  const serverStarts = () => {
+    stops = new OperatorStopTimes(stopFile(), () => clock);
+    waker = new MessageWaker({
+      file: wakes(), prefix: 'demo', sessions: () => sessions, now: () => clock,
+      machineStartMs: () => machineStart, serverUptimeMs: () => uptime,
+      project: () => project(), lastStop: (t) => stops.lastStop(t), operatorWroteAt: () => wroteAt,
+      places: () => places, tellChief: (t) => { chief.push(t); },
+      start: () => (startPath ? async (key, brief, opts) => {
+        starts.push({ key, brief, since: opts?.since });
+        await held;
+        if (comesUp) running(Number(key.split(':')[1]), `demo-again-${starts.length}`);
+        return { started: true, reason: 'started its session' };
+      } : undefined),
+    });
+  };
+  const closed = (topic: number, over: Partial<WakeSession> = {}) => sessions.push({
+    id: `old-${topic}`, name: `part-${topic}`, tmuxSession: `demo-part-${topic}`, telegramTopicId: topic, status: 'completed',
+    startedAt: iso(clock - 10 * HOUR), endedAt: iso(clock - 2 * HOUR), endedReason: 'reaped-idle', ...over,
+  });
+  const running = (topic: number | undefined, tmuxSession: string, startedAt = clock) => sessions.push({
+    id: `id-${tmuxSession}`, name: tmuxSession, tmuxSession, telegramTopicId: topic, status: 'running', startedAt: iso(startedAt),
+  });
+  const send = (session: string, over: { from?: string; report?: boolean; type?: 'handoff' | 'delivery-notice' } = {}) => router.send(
+    { agent: 'demo', session: over.from ?? 'demo-sender', machine: 'here' }, { agent: 'demo', session, machine: 'local' },
+    over.type ?? 'handoff', 'medium', 'A made-up question', `Made-up text for ${session}`, over.report ? { report: true } : undefined);
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wake-'));
+    clock = Date.now(); uptime = HOUR; machineStart = clock - 100 * HOUR; wroteAt = 0;
+    sessions = []; typed = []; starts = []; chief = []; startPath = true; comesUp = true; held = undefined;
+    places = { max: 40, running: 10 }; project = () => ({ paused: false, closed: false });
+    running(undefined, 'demo-sender', clock - HOUR);
+    store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
+    const isUp = (name: string) => sessions.some((s) => s.tmuxSession === name && s.status === 'running');
+    const delivery = new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: isUp, hasActiveHumanInput: () => false,
+      isSessionGeneration: (name, id) => sessions.some((s) => s.tmuxSession === name && s.id === id && s.status === 'running'),
+      sendKeys: (to, text) => { typed.push({ to, text }); return true; },
+    });
+    serverStarts();
+    router = new MessageRouter(store, delivery, {
+      localAgent: 'demo', localMachine: 'here', serverUrl: 'http://localhost:0', isOwnSession: isUp,
+      resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions, prefix: 'demo', asOf, sessionNameForTopic: () => null, isStandingDown: () => false }),
+      waker: { noteSent: (e) => waker.noteSent(e), consider: (e) => waker.consider(e) },
+    });
+    retry = new DeliveryRetryManager(store, delivery, {
+      agentName: 'demo', isLocalEnvelope: () => true,
+      isPinnedSessionLive: (name, id) => sessions.some((s) => s.tmuxSession === name && s.id === id && s.status === 'running'),
+      redeliverUnresolved: (envelope, claim) => router.redeliverSameAgentLocal(envelope, claim),
+    });
+  });
+  afterEach(async () => {
+    retry.stop(); await store.destroy();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/message-starts-closed-conversation.test.ts' });
+  });
+
+  it('starts it once and the running retry delivers the message to the new session exactly once', async () => {
+    closed(501);
+    const sent = await send('demo-part-501');
+    expect(sent.phase).toBe('received');
+    expect(sent.notice).toContain('it is being started for this message');
+    expect(starts.map((s) => s.key)).toEqual(['telegram:501']);
+    expect(starts[0].brief).toContain('Do not write to the person about this start');
+    expect(starts[0].brief).not.toContain('Made-up text');
+    expect(typed).toHaveLength(0);
+    await retry.runRecoveryCycle();
+    await retry.runRecoveryCycle();
+    expect(typed.map((t) => t.to)).toEqual(['demo-again-1']);
+    expect(typed[0].text).toContain('Made-up text for demo-part-501');
+    expect((await store.get(sent.messageId))?.delivery.phase).toBe('delivered');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('is not started by a message sent as a report, which carries that mark with it', async () => {
+    closed(502);
+    const report = await send('demo-part-502', { report: true });
+    expect(report.notice).toContain(NOT_NOW);
+    expect(starts).toHaveLength(0);
+    expect((await store.get(report.messageId))?.message.report).toBe(true);
+    await send('demo-part-502', { type: 'delivery-notice' });
+    expect(starts).toHaveLength(0);
+    const question = await send('demo-part-502');
+    expect((await store.get(question.messageId))?.message.report).toBeUndefined();
+    expect(starts).toHaveLength(1);
+  });
+
+  it.each(['reaped-idle', 'idle-zombie', 'age-limit', 'boot-purge-dead'])('is started after the end %s', async (endedReason) => {
+    closed(503, { endedReason });
+    await send('demo-part-503');
+    expect(starts).toHaveLength(1);
+  });
+
+  it.each(['operator-kill', 'manual-kill', 'sentinel-complete', 'quota-shed', 'superseded', 'process-exited', 'process-exited-during-startup', 'some-later-word'])('is not started after the end %s', async (endedReason) => {
+    closed(504, { endedReason });
+    const sent = await send('demo-part-504');
+    expect(sent.notice).toContain(NOT_NOW);
+    expect(sent.notice).not.toContain('start');
+    expect(starts).toHaveLength(0);
+  });
+
+  it('is started after a lost process only when the machine itself started again meanwhile', async () => {
+    machineStart = clock - 3 * HOUR;
+    closed(505, { endedReason: 'process-exited' });
+    closed(506, { endedReason: 'process-exited', startedAt: iso(clock - 2.5 * HOUR) });
+    closed(507, { endedReason: 'process-exited', endedAt: iso(clock - 4 * HOUR) });
+    closed(508, { endedReason: 'process-exited', endedAt: undefined });
+    for (const t of [505, 506, 507, 508]) await send(`demo-part-${t}`);
+    expect(starts.map((s) => s.key)).toEqual(['telegram:505']);
+  });
+
+  it('is not started for a job, a name without a conversation, or while its newest session runs', async () => {
+    closed(509, { jobSlug: 'made-up-job' });
+    closed(510, { telegramTopicId: undefined });
+    closed(511);
+    sessions.push({ ...sessions[sessions.length - 1], id: 'newer', tmuxSession: 'demo-newer', startedAt: iso(clock - HOUR), endedReason: 'operator-kill' });
+    for (const t of [509, 510, 511]) await send(`demo-part-${t}`);
+    await send('demo-never-heard-of');
+    expect(starts).toHaveLength(0);
+  });
+
+  it('starts one conversation at most once an hour, also after a server restart', async () => {
+    comesUp = false;
+    closed(512);
+    await send('demo-part-512');
+    serverStarts();
+    const again = await send('demo-part-512');
+    expect(again.notice).toContain('a start was already tried for a waiting message within the last hour');
+    expect(starts).toHaveLength(1);
+    clock += HOUR + MINUTE;
+    await send('demo-part-512');
+    expect(starts).toHaveLength(2);
+  });
+
+  it('starts once for two messages at the same moment, and both arrive', async () => {
+    closed(513);
+    await Promise.all([send('demo-part-513'), send('demo-part-513')]);
+    expect(starts).toHaveLength(1);
+    await retry.runRecoveryCycle();
+    expect(typed.map((t) => t.to)).toEqual(['demo-again-1', 'demo-again-1']);
+  });
+
+  it('starts six in an hour for all together, tells the Chief of Staff once, and keeps to it after a restart', async () => {
+    for (let t = 520; t < 528; t++) closed(t);
+    for (let t = 520; t < 525; t++) await send(`demo-part-${t}`);
+    expect(chief).toHaveLength(0);
+    await send('demo-part-525');
+    expect(starts).toHaveLength(6);
+    serverStarts();
+    const seventh = await send('demo-part-526');
+    expect(seventh.notice).toContain('6 conversations were already started');
+    expect(starts).toHaveLength(6);
+    expect(chief).toHaveLength(1);
+    clock += HOUR + MINUTE;
+    await send('demo-part-526');
+    expect(starts).toHaveLength(7);
+  });
+
+  it('tells the Chief of Staff once an hour, also when the limit is reached again in between', async () => {
+    for (let t = 550; t < 558; t++) closed(t);
+    await send('demo-part-550');
+    clock += 50 * MINUTE;
+    for (let t = 551; t < 556; t++) await send(`demo-part-${t}`);
+    expect(chief).toHaveLength(1);
+    clock += 11 * MINUTE;
+    await send('demo-part-556');
+    expect(starts).toHaveLength(7);
+    expect(chief).toHaveLength(1);
+  });
+
+  it('keeps three session places free', async () => {
+    closed(530); closed(531);
+    places = { max: 14, running: 11 };
+    expect((await send('demo-part-530')).notice).toContain('too few session places are free');
+    expect(starts).toHaveLength(0);
+    places = { max: 14, running: 10 };
+    let release!: () => void;
+    held = new Promise((done) => { release = done; });
+    await send('demo-part-531');
+    expect(starts).toHaveLength(1);
+    expect((await send('demo-part-530')).notice).toContain('too few session places are free');
+    release();
+  });
+
+  it('is not started when the operator stopped it before it was closed as idle, also after a server restart', async () => {
+    closed(532); closed(533);
+    const now = clock;
+    clock = now - 5 * HOUR; stops.record(532); clock = now;
+    await send('demo-part-532');
+    serverStarts();
+    const later = await send('demo-part-532');
+    expect(later.notice).toContain(NOT_NOW);
+    expect(starts).toHaveLength(0);
+    await send('demo-part-533');
+    expect(starts.map((s) => s.key)).toEqual(['telegram:533']);
+  });
+
+  it('is started when the operator wrote again after the stop, but not because of the stop message itself', async () => {
+    closed(534);
+    const now = clock, stoppedAt = now - 5 * HOUR;
+    clock = stoppedAt; stops.record(534); clock = now;
+    wroteAt = stoppedAt + 1_000;
+    await send('demo-part-534');
+    expect(starts).toHaveLength(0);
+    wroteAt = stoppedAt + 30 * MINUTE;
+    await send('demo-part-534');
+    expect(starts.map((s) => s.since)).toEqual([iso(wroteAt)]);
+  });
+
+  it('is not started after a stop of everything, but is after a stop older than its last session', async () => {
+    closed(535);
+    const now = clock;
+    clock = now - 5 * HOUR; stops.record(null); clock = now;
+    await send('demo-part-535');
+    expect(starts).toHaveLength(0);
+    sessions.length = 1;
+    closed(535, { startedAt: iso(now - 4 * HOUR) });
+    await send('demo-part-535');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('is not started while paused, and the sender is told; a finished project stays closed', async () => {
+    closed(536);
+    project = () => ({ paused: true, closed: false });
+    expect((await send('demo-part-536')).notice).toContain('it is paused');
+    project = () => ({ paused: false, closed: true });
+    expect((await send('demo-part-536')).notice).toContain(NOT_NOW);
+    expect(starts).toHaveLength(0);
+    project = () => ({ paused: false, closed: false });
+    await send('demo-part-536');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('starts nothing when a fact cannot be read', async () => {
+    closed(537);
+    fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+    const unreadable: Array<[() => void, () => void]> = [
+      [() => { project = () => { throw new Error('made up'); }; }, () => { project = () => ({ paused: false, closed: false }); }],
+      [() => fs.writeFileSync(stopFile(), '{ broken'), () => fs.writeFileSync(stopFile(), '{}')],
+      [() => fs.writeFileSync(wakes(), '{ broken'), () => fs.writeFileSync(wakes(), '{"wakes":[]}')],
+      [() => { places = { max: Number.NaN, running: 1 }; }, () => { places = { max: 40, running: 1 }; }],
+      [() => { startPath = false; }, () => { startPath = true; }],
+    ];
+    for (const [spoil, mend] of unreadable) {
+      spoil(); serverStarts();
+      const sent = await send('demo-part-537');
+      expect(sent.phase).toBe('received');
+      expect(starts).toHaveLength(0);
+      mend();
+    }
+    serverStarts();
+    await send('demo-part-537');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('starts nothing after a stop that could not be stored, also after a restart, until the operator writes again', async () => {
+    closed(538);
+    const inTheWay = `${stopFile()}.${process.pid}.tmp`;
+    const now = clock;
+    fs.mkdirSync(inTheWay, { recursive: true });
+    clock = now - 5 * HOUR; stops.record(999); clock = now;
+    await send('demo-part-538');
+    serverStarts();
+    await send('demo-part-538');
+    expect(starts).toHaveLength(0);
+    SafeFsExecutor.safeRmSync(inTheWay, { recursive: true, force: true, operation: 'tests/integration/message-starts-closed-conversation.test.ts' });
+    serverStarts();
+    stops.record(998);
+    await send('demo-part-538');
+    serverStarts();
+    await send('demo-part-538');
+    expect(starts).toHaveLength(0);
+    clock = now + 5 * MINUTE; wroteAt = clock;
+    await send('demo-part-538');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('waits after a server start for what comes back by itself; a later pass of the retry starts it', async () => {
+    closed(539);
+    uptime = 89_000;
+    await send('demo-part-539');
+    expect(starts).toHaveLength(0);
+    uptime = 91_000;
+    await retry.runRecoveryCycle();
+    expect(starts).toHaveLength(1);
+  });
+
+  it('lets the first message of a started session wake nobody, on every retry; a second one may', async () => {
+    closed(540); closed(541); closed(542);
+    await send('demo-part-540');
+    const first = await send('demo-part-541', { from: 'demo-again-1' });
+    expect(first.notice).toContain(NOT_NOW);
+    await send('demo-part-542', { from: 'demo-again-1' });
+    expect(starts.map((s) => s.key)).toEqual(['telegram:540', 'telegram:542']);
+    serverStarts();
+    const again = (await store.get(first.messageId))!;
+    expect(waker.consider(again)).toBeNull();
+    expect(starts).toHaveLength(2);
+    await send('demo-part-541', { from: 'demo-again-1' });
+    expect(starts.map((s) => s.key)).toEqual(['telegram:540', 'telegram:542', 'telegram:541']);
+  });
+
+  it('delivers the first message of a started session to a session that is awake', async () => {
+    closed(543); running(544, 'demo-awake', clock - HOUR);
+    await send('demo-part-543');
+    const sent = await send('demo-awake', { from: 'demo-again-1' });
+    expect(sent.phase).toBe('delivered');
+    expect(typed.map((t) => t.to)).toEqual(['demo-awake']);
+  });
+
+  it('does not bar the session that replaces a started one', async () => {
+    closed(545); closed(546);
+    await send('demo-part-545');
+    Object.assign(sessions[sessions.length - 1], { status: 'completed', endedAt: iso(clock + MINUTE), endedReason: 'operator-kill' });
+    running(545, 'demo-replacement', clock + 2 * MINUTE);
+    await send('demo-part-546', { from: 'demo-replacement' });
+    expect(starts.map((s) => s.key)).toEqual(['telegram:545', 'telegram:546']);
+  });
+});

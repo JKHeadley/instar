@@ -95,6 +95,11 @@ function topicAlias(target: string, prefix: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/** The Telegram topic a target names: its alias, or the topic of its newest record. */
+export function topicOfTarget(target: string, sessions: readonly ResolverSession[], prefix: string): number | undefined {
+  return topicAlias(target, prefix) ?? pickSessionByTmux(sessions, target)?.telegramTopicId;
+}
+
 function pickNewest(records: ResolverSession[]): ResolverSession | undefined {
   return records.reduce<ResolverSession | undefined>((a, b) => (!a || startedMs(b) > startedMs(a) ? b : a), undefined);
 }
