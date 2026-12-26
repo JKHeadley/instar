@@ -25,8 +25,7 @@ import { featureEvidence } from './FeatureEvidenceLog.js';
  *      "X went quiet" topics).
  *
  * Signal-vs-authority: this is a delivery sink, not a gate. It introduces no
- * blocking authority. The escalation message is a fixed plain-English template
- * with a yes/no CTA; the system-topic sender it is wired to may still apply the
+ * blocking authority. It passes on the sentinels' own words; the system-topic sender it is wired to may still apply the
  * outbound tone gate.
  *
  * Spec: docs/specs/silently-stopped-trio.md
@@ -93,9 +92,15 @@ const DEFAULT_CONFIG: Required<SentinelNotifierConfig> = {
   coalesceWindowMs: 5_000,
 };
 
+interface PendingNotice { sessionName: string; text: string }
+
+/** Telegram refuses a message over 4096 characters. */
+const MAX_MESSAGE_CHARS = 3_500;
+
 export class SentinelNotifier {
   private readonly cfg: Required<SentinelNotifierConfig>;
-  private readonly pending = new Map<string, string>();
+  /** One notice per sentinel AND session: two sentinels on one session must not overwrite each other's question. */
+  private readonly pending = new Map<string, PendingNotice>();
   private flushHandle: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -134,7 +139,7 @@ export class SentinelNotifier {
       });
       return;
     }
-    this.pending.set(sessionName, text);
+    this.pending.set(`${sentinel}\n${sessionName}`, { sessionName, text });
     this.scheduleFlush();
   }
 
@@ -175,49 +180,41 @@ export class SentinelNotifier {
       this.pending.clear();
       return;
     }
-    const entries = Array.from(this.pending.entries());
+    const notices = Array.from(this.pending.values());
     this.pending.clear();
-    const message = this.composeMessage(entries);
+    for (const part of splitNotices(notices)) await this.sendPart(this.deps.sendConsolidated, part);
+  }
+
+  /** Send one message and record its own outcome, for exactly the sessions it names. */
+  private async sendPart(send: NonNullable<SentinelNotifierDeps['sendConsolidated']>, notices: PendingNotice[]): Promise<void> {
+    const names = sessionNames(notices);
     try {
-      const delivered = await this.deps.sendConsolidated(message);
-      if (isQuietReceipt(delivered)) { this.write('quiet-recorded', 'sentinel-notifier', entries.map(([name]) => name).join(','), delivered.quietId); return; }
+      const delivered = await send(composeMessage(notices));
+      if (isQuietReceipt(delivered)) { this.write('quiet-recorded', 'sentinel-notifier', names.join(','), delivered.quietId); return; }
       featureEvidence.record('monitoring.sentinelTelegramEscalation', {
         kind: delivered ? 'fired' : 'error',
         reason: delivered ? 'telegram-escalation-sent' : 'telegram-send-returned-false',
-        context: { sessions: entries.length },
+        context: { sessions: names.length },
       });
       this.write(
         delivered ? 'escalation-sent' : 'notify-error',
         'sentinel-notifier',
-        entries.map(([name]) => name).join(','),
-        delivered ? `consolidated ${entries.length} escalation(s)` : 'sendConsolidated returned false',
+        names.join(','),
+        delivered ? `consolidated ${notices.length} escalation(s)` : 'sendConsolidated returned false',
       );
     } catch (err) {
       featureEvidence.record('monitoring.sentinelTelegramEscalation', {
         kind: 'error',
         reason: 'telegram-send-threw',
-        context: { sessions: entries.length, errorName: err instanceof Error ? err.name : 'unknown' },
+        context: { sessions: names.length, errorName: err instanceof Error ? err.name : 'unknown' },
       });
       this.write(
         'notify-error',
         'sentinel-notifier',
-        entries.map(([name]) => name).join(','),
+        names.join(','),
         err instanceof Error ? err.message : String(err),
       );
     }
-  }
-
-  /** Build ONE plain-English, CTA-bearing message for all coalesced sessions. */
-  private composeMessage(entries: Array<[string, string]>): string {
-    if (entries.length === 1) {
-      return entries[0][1];
-    }
-    const names = entries.map(([name]) => `• ${friendly(name)}`).join('\n');
-    return (
-      `${entries.length} background sessions were working and then went quiet, and a gentle nudge didn't bring them back:\n` +
-      `${names}\n\n` +
-      `Want me to dig into them?`
-    );
   }
 
   private write(kind: SentinelEventKind, sentinel: string, sessionName: string, detail?: string): void {
@@ -236,6 +233,24 @@ export class SentinelNotifier {
   }
 }
 
-function friendly(sessionName: string): string {
-  return sessionName.replace(/^ai\.instar\./, '').replace(/-server$/, '').replace(/-lifeline$/, '');
+function sessionNames(notices: PendingNotice[]): string[] {
+  return [...new Set(notices.map((n) => n.sessionName))];
+}
+
+/** One message in the sentinels' own words. Nothing is judged or reworded, so a real question stays a question. */
+function composeMessage(notices: PendingNotice[]): string {
+  if (notices.length === 1) return notices[0].text;
+  const n = sessionNames(notices).length;
+  return [`Updates on ${n} background session${n === 1 ? '' : 's'}:`, ...notices.map((x) => `• ${x.text}`)].join('\n');
+}
+
+/** Everything in one message when it fits, else cut between whole notices, never inside one. */
+function splitNotices(notices: PendingNotice[]): PendingNotice[][] {
+  const parts: PendingNotice[][] = [];
+  for (const notice of notices) {
+    const last = parts[parts.length - 1];
+    if (last && composeMessage([...last, notice]).length <= MAX_MESSAGE_CHARS) last.push(notice);
+    else parts.push([notice]);
+  }
+  return parts;
 }

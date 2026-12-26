@@ -219,7 +219,7 @@ function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'],
 }
 
 /** Build the packet's parts from the layers. Reads only; never throws on a missing layer (it is disclosed). */
-export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[]; lastingMessages: number[] };
+export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[]; lastingMessages: number[]; /** Listed operator messages that stand in no part, each counted once. */ leftOut: number };
 export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): BuiltParts {
   const topicId = Number(topicKey);
   const parts: Part[] = [];
@@ -388,7 +388,10 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   const group = (g: number) => rest.filter((id) => groupOf(id) === g);
   const byAge = (a: string, b: string) => ageOf(a) - ageOf(b);
   const protectedPriority = [...anchorIds, ...group(0).sort(byAge), ...group(1).sort(byAge), ...group(2), ...group(3)];
-  return { parts, notes, missingRows, protectedPriority, lastingIds: group(1), lastingMessages: allOps.map((u) => u.rows![0].messageId).filter((m) => lasting.get(m) === true && !over.has(m)).reverse() };
+  // What the selection above left out is counted, never silent: a message quoted or named in any part is not left out.
+  const inPacket = new Set<number | undefined>([...missingRows, ...parts.flatMap((p) => [p.quotes, ...p.spans.map((s) => s.messageId)])]);
+  const leftOut = new Set(allOps.map((u) => u.rows![0].messageId).filter((m) => !inPacket.has(m))).size;
+  return { parts, notes, missingRows, protectedPriority, leftOut, lastingIds: group(1), lastingMessages: allOps.map((u) => u.rows![0].messageId).filter((m) => lasting.get(m) === true && !over.has(m)).reverse() };
 }
 
 const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'proposals', 'omitted'];
@@ -520,13 +523,14 @@ function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['note
 export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): StandingPacket {
   const builtAt = o.now ?? Date.now();
   const budget = o.deliveredMaxChars ?? STANDING_PACKET_DELIVERED_MAX_CHARS;
-  const { parts, notes, missingRows, protectedPriority, lastingIds } = o.built ?? buildParts(store, rows, topicKey, o);
+  const { parts, notes, missingRows, protectedPriority, lastingIds, leftOut } = o.built ?? buildParts(store, rows, topicKey, o);
   let topicName: string | null = null;
   try { topicName = rows.topicName && /^\d+$/.test(topicKey) ? rows.topicName(Number(topicKey)) : null; } catch { topicName = null; /* @silent-fallback-ok — the header omits the name */ }
   const all = new Set(parts.map((p) => p.id));
   const renderFull = (ps: Part[], ns: BuiltParts['notes'], extra: string[]) => renderPackets(topicKey, topicName, builtAt, ps, ns, new Set(ps.map((p) => p.id)), SECTION_ORDER, { readLine: null, extra });
-  const shown = shortenForFull(topicKey, parts, notes, protectedPriority, lastingIds, (ps) => renderFull(ps, notes, []).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
-  const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? [] : ['Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
+  const older = leftOut === 0 ? [] : [`${leftOut} older operator message${leftOut === 1 ? '' : 's'} in the available history ${leftOut === 1 ? 'was' : 'were'} left out by selection. Before you say that the operator never said or decided something, search them: GET /topic/search?topic=${topicKey}&q=WORDS on your agent server (bearer token); all WORDS must occur, so use one or two. No hit does not prove that it was never said.`];
+  const shown = shortenForFull(topicKey, parts, notes, protectedPriority, lastingIds, (ps) => renderFull(ps, notes, older).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
+  const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? older : [...older, 'Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
   const readLine = `READ THE FULL PACKET NOW with the Read tool before continuing: ${o.fullPacketPath}`;
   // A line that only points at a quote elsewhere says nothing in the short text, and is wrong when that quote is left out.
   // Such a line of the ledger also carries a kind and a status, so it is counted among what was left out.

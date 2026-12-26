@@ -150,7 +150,7 @@ describe('ActiveWorkSilenceSentinel — recovery + escalation', () => {
     deps.drainTimers();
     expect(sentinel.isRecoveryActive('agent-1')).toBe(false);
     // No escalation message
-    expect(deps.captured.some(c => /Want me to check/i.test(c.text))).toBe(false);
+    expect(deps.captured.some(c => /screen hasn't changed in/i.test(c.text))).toBe(false);
   });
 
   it('escalates when nudge fails to advance output', async () => {
@@ -166,7 +166,7 @@ describe('ActiveWorkSilenceSentinel — recovery + escalation', () => {
     deps.drainTimers();
     const states = sentinel.listActive();
     expect(states[0].status).toBe('escalated');
-    const esc = deps.captured.find(c => /Want me to check/i.test(c.text));
+    const esc = deps.captured.find(c => /screen hasn't changed in/i.test(c.text));
     expect(esc).toBeDefined();
   });
 
@@ -193,7 +193,7 @@ describe('ActiveWorkSilenceSentinel — recovery + escalation', () => {
     const sentinel = new ActiveWorkSilenceSentinel(deps);
     sentinel.tick();
     await new Promise(r => setImmediate(r));
-    const esc = deps.captured.find(c => /Want me to check/i.test(c.text));
+    const esc = deps.captured.find(c => /screen hasn't changed in/i.test(c.text));
     expect(esc).toBeDefined();
     const lower = esc!.text.toLowerCase();
     expect(lower).not.toMatch(/\btmux\b/);
@@ -235,7 +235,7 @@ describe('ActiveWorkSilenceSentinel — auto-heal ladder (dark)', () => {
   const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
   const baseSession = (now: number): SessionRegistryEntry => ({ sessionName: 'agent-1', lastOutputAt: now - 35 * 60_000 });
 
-  it('autoRecover OFF (default): a failed nudge asks the user, never respawns', async () => {
+  it('autoRecover OFF (default): a failed nudge tells the user, never respawns', async () => {
     const now = 1_000_000_000;
     const deps = makeDeps({ now, sessions: [baseSession(now)], nudgeAccept: false });
     const sentinel = new ActiveWorkSilenceSentinel(deps); // no config → autoRecover defaults false
@@ -243,7 +243,7 @@ describe('ActiveWorkSilenceSentinel — auto-heal ladder (dark)', () => {
     await flush();
     expect(deps.recoverCalls.length).toBe(0);
     expect(sentinel.listActive()[0].status).toBe('escalated');
-    expect(deps.captured.some(c => /Want me to check/i.test(c.text))).toBe(true);
+    expect(deps.captured.some(c => /screen hasn't changed in/i.test(c.text))).toBe(true);
   });
 
   it('autoRecover ON + respawn succeeds: respawns once, notifies recovery, clears state', async () => {
@@ -260,13 +260,13 @@ describe('ActiveWorkSilenceSentinel — auto-heal ladder (dark)', () => {
     expect(events).toContain('recovered');
     expect(deps.captured.some(c => /auto-recovering it now/i.test(c.text))).toBe(true);
     expect(deps.captured.some(c => /I recovered it/i.test(c.text))).toBe(true);
-    // No ask-the-user message on the success path.
-    expect(deps.captured.some(c => /Want me to check/i.test(c.text))).toBe(false);
+    // No stall message on the success path.
+    expect(deps.captured.some(c => /screen hasn't changed in/i.test(c.text))).toBe(false);
     // State cleared → the freshly respawned session is monitored anew.
     expect(sentinel.isRecoveryActive('agent-1')).toBe(false);
   });
 
-  it('autoRecover ON + respawn fails: falls back to asking, keeps state (no loop)', async () => {
+  it('autoRecover ON + respawn fails: falls back to telling, keeps state (no loop)', async () => {
     const now = 1_000_000_000;
     const deps = makeDeps({ now, sessions: [baseSession(now)], nudgeAccept: false, recoverResult: false });
     const sentinel = new ActiveWorkSilenceSentinel(deps, { autoRecover: true });
@@ -277,7 +277,7 @@ describe('ActiveWorkSilenceSentinel — auto-heal ladder (dark)', () => {
     expect(deps.recoverCalls).toEqual(['agent-1']);
     expect(failed).toEqual(['agent-1']);
     expect(sentinel.listActive()[0].status).toBe('recovery-failed');
-    expect(deps.captured.some(c => /couldn't auto-recover/i.test(c.text))).toBe(true);
+    expect(deps.captured.some(c => /my restart of it did not work/i.test(c.text))).toBe(true);
     // State NOT cleared — this is the loop-stopper.
     expect(sentinel.isRecoveryActive('agent-1')).toBe(true);
   });
@@ -304,6 +304,6 @@ describe('ActiveWorkSilenceSentinel — auto-heal ladder (dark)', () => {
     await flush();
     expect(errs).toEqual(['agent-1']);
     expect(sentinel.listActive()[0].status).toBe('recovery-failed');
-    expect(deps.captured.some(c => /couldn't auto-recover/i.test(c.text))).toBe(true);
+    expect(deps.captured.some(c => /my restart of it did not work/i.test(c.text))).toBe(true);
   });
 });

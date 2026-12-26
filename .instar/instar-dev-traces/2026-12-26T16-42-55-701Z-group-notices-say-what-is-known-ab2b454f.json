@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-notices-say-what-is-known",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T16:42:55.701Z",
+  "artifactPath": "upgrades/side-effects/group-notices-say-what-is-known.md",
+  "artifactSha256": "2b31975c247724c0eb0d3445d9831a9ddceeb65eef12890021463191a18b39db",
+  "coveredFiles": [
+    "src/monitoring/ActiveWorkSilenceSentinel.ts",
+    "src/monitoring/ContextWedgeSentinel.ts",
+    "src/monitoring/SentinelNotifier.ts",
+    "src/monitoring/SocketDisconnectSentinel.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/orphanedWorkGit.ts",
+    "tests/integration/context-wedge-sentinel-wiring.test.ts",
+    "tests/integration/silently-stopped-trio-wiring.test.ts",
+    "tests/unit/ActiveWorkSilenceSentinel-honest.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/monitoring/ActiveWorkSilenceSentinel.test.ts",
+    "tests/unit/monitoring/ContextWedgeSentinel.test.ts",
+    "tests/unit/monitoring/SentinelNotifier.test.ts",
+    "tests/unit/monitoring/SocketDisconnectSentinel.test.ts",
+    "tests/unit/orphanedWorkGit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Words in notices, one counted line and one question to git; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/notices-say-what-is-known.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notices-say-what-is-known.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6084605886e755fd35db446069f6d6227c5ba1b5213639b48d99c038dcb8f092",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T16:42:56.817Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

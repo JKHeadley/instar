@@ -161,6 +161,6 @@ describe('silently-stopped trio — end-to-end through SentinelNotifier', () => 
     expect(sent[0]).toMatch(/3 background sessions/);
     expect(sent[0]).toMatch(/agent-1/);
     expect(sent[0]).toMatch(/agent-2/);
-    expect(sent[0]).toMatch(/agent-3/);
+    expect(sent[0]).toContain('• agent-3 lost its connection.'); // its own cause, not the cause of the others
   });
 });

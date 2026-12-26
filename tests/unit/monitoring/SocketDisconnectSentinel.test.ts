@@ -141,8 +141,20 @@ describe('SocketDisconnectSentinel — lifecycle', () => {
     }
     const states = sentinel.listActive();
     expect(states[0].status).toBe('escalated');
-    const escalation = deps.captured.find(c => /Want me to dig in/i.test(c.text));
-    expect(escalation).toBeDefined();
+    const escalation = deps.captured.find(c => /not been able to reconnect/i.test(c.text));
+    expect(escalation!.text).toMatch(/^agent-1 lost its connection about \d+ minutes ago, and I have not been able to reconnect it\. It may not be working right now\.$/);
+  });
+
+  it('says the same, and asks nothing, when the nudge cannot be delivered at all', async () => {
+    const deps = makeDeps({ resumeAccept: false });
+    const sentinel = new SocketDisconnectSentinel(deps, { maxAttempts: 4, backoffScheduleMs: [10] });
+    sentinel.report('agent-1');
+    deps.drainTimers();
+    await new Promise(r => setImmediate(r));
+    expect(sentinel.listActive()[0]).toMatchObject({ status: 'escalated', attempts: 1 });
+    const last = deps.captured[deps.captured.length - 1].text;
+    expect(last).toMatch(/lost its connection about \d+ minutes ago, and I have not been able to reconnect it\. It may not be working right now\.$/);
+    expect(last).not.toMatch(/\?|attempts/);
   });
 
   it('escalation payload has no jargon (B12 compliance)', async () => {
@@ -153,7 +165,7 @@ describe('SocketDisconnectSentinel — lifecycle', () => {
       deps.drainTimers();
       await new Promise(r => setImmediate(r));
     }
-    const escalation = deps.captured.find(c => /Want me to dig in/i.test(c.text));
+    const escalation = deps.captured.find(c => /not been able to reconnect/i.test(c.text));
     expect(escalation).toBeDefined();
     const lower = (escalation!.text).toLowerCase();
     expect(lower).not.toMatch(/\bpid\b/);
