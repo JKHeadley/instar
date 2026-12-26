@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-26T14:07:09.533Z",
+  "slug": "group-larger-message-checks-are-kept-in-full",
+  "headCommit": "1e519b18040ee6b7224ac280c093b555e4b89659",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JudgmentProvenanceLog.ts",
+      "src/core/MessagingToneGate.ts"
+    ],
+    "addedLines": 46,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e120e84121c2cd0b07bc5592a6ca547f9fe8f1e1e0fa8dab13087755bba8d84c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two source files: a guessed limit goes, and one exact measure stands before an existing cut. No route, setting, stored form or notice is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T14-06-43-023Z-group-larger-message-checks-are-kept-in-full-0d51501a.json",
+      "hash": "00be39089b261e84176a824209d22cc55fc4402b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-larger-message-checks-are-kept-in-full.md",
+      "hash": "e905edbf1ff920a450d45fa72b328c90afff11e2",
+      "stagedHash": "e905edbf1ff920a450d45fa72b328c90afff11e2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 53
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 64
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 211
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 146
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 83
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 132
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 75
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1314
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JudgmentProvenanceLog.ts",
+        "added": 41,
+        "deleted": 26,
+        "baseBlob": "f9c9a74277604cd6696dbf9c076f01a007ff60f9",
+        "stagedBlob": "b19a26c8a5a0185d702306bcc9353f03acd8dd2e"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 5,
+        "deleted": 9,
+        "baseBlob": "677aba2f8c1b4d4b33acd8e75c390da2fd820ea8",
+        "stagedBlob": "301be50f49bfc4a706a7c574ce167db640893033"
+      }
+    ]
+  }
+}

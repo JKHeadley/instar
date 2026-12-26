@@ -17,6 +17,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {
   assessToneGateReplayEligibility,
+  buildToneDecisionContext,
   buildToneGateReplayCapture,
   MessagingToneGate,
   resolveToneGateOperatorConfig,
@@ -29,7 +30,7 @@ import {
   type ToneGatePromptParts,
   type ToneReviewContext,
 } from '../../src/core/MessagingToneGate.js';
-import { buildStructuredSha256Identity, CONTENT_FULL_KEY, JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
+import { buildStructuredSha256Identity, CONTENT_FULL_KEY, JudgmentProvenanceLog, PROVENANCE_ROW_BYTE_CLAMP } from '../../src/core/JudgmentProvenanceLog.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -259,6 +260,57 @@ describe('assessToneGateReplayEligibility refuses what it cannot prove', () => {
       const encoded = { ...parts, candidateJson: JSON.stringify(marker) };
       expect(assessToneGateReplayEligibility(buildToneGateReplayCapture(encoded, renderToneGatePrompt(encoded))))
         .toEqual({ eligible: false, reason: 'part-withheld' });
+    }
+  });
+
+  it.each([
+    { bytes: 53_500, largeBody: false, keep: true },
+    { bytes: 62_000, largeBody: false, keep: true },
+    { bytes: 59_000, largeBody: true, keep: false },
+  ])('writes a whole tone row for $bytes bytes of replay parts', async ({ bytes, largeBody, keep }) => {
+    // JSON encodes each control character in six bytes. The private body alone
+    // costs 19,000 bytes in the large case, in addition to its prompt copy.
+    const body = largeBody ? '\u0001'.repeat(3_000) + 'x'.repeat(1_000) : BODY_MARKER;
+    const sized = { ...parts, candidateJson: JSON.stringify(body) };
+    sized.contextSection = ' '.repeat(bytes - Buffer.byteLength(JSON.stringify(sized)));
+    const prompt = renderToneGatePrompt(sized);
+    const context = buildToneDecisionContext(body, reviewContext(), {
+      recordCandidateBody: true, replay: { parts: sized, prompt },
+    });
+    const local = context[CONTENT_FULL_KEY] as Record<string, unknown>;
+    expect(local.candidateBody).toBe(body);
+    expect(local.replayParts).toEqual(sized);
+    expect(Buffer.byteLength(JSON.stringify(local.replayParts))).toBe(bytes);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tone-replay-size-'));
+    const log = new JudgmentProvenanceLog({ dir });
+    try {
+      const id = await log.recordDecisionFlushed({
+        component: 'MessagingToneGate', decisionPoint: 'messaging-tone-gate', context,
+        optionsPresented: ['PASS', 'BLOCK'], decision: 'PASS', reason: 'test', floor: 'test', fallbackRung: 'llm',
+      });
+      const file = fs.readdirSync(dir).find(f => f.endsWith('.jsonl'))!;
+      const line = fs.readFileSync(path.join(dir, file), 'utf8').trim();
+      expect(Buffer.byteLength(line)).toBeLessThanOrEqual(PROVENANCE_ROW_BYTE_CLAMP);
+      const row = JSON.parse(line);
+      expect(row.truncated).toBeUndefined();
+      expect(row.id).toBe(id);
+      expect(row.contextFull[CONTENT_FULL_KEY].candidateBody).toBe(body);
+      expect(row.contextFull.candidate).toEqual(context.candidate);
+      expect(await log.readDeferralPatternObservations()).toHaveLength(1);
+      const result = assessToneGateReplayEligibility(row.contextFull, { rowTruncated: row.truncated });
+      if (keep) {
+        expect(result).toEqual({ eligible: true, exact: true, prompt });
+      } else {
+        expect(result).toEqual({ eligible: false, reason: 'capture-oversize' });
+        expect(row.contextFull.captureBytes).toBe(bytes);
+        expect(row.contextFull[CONTENT_FULL_KEY].replayParts).toBeUndefined();
+        expect(row.contextRedacted).toContain('capture-oversize');
+        expect(local.replayParts).toEqual(sized);
+      }
+    } finally {
+      await log.close();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test:tone-replay-size:cleanup' });
     }
   });
 

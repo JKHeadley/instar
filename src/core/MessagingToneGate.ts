@@ -34,7 +34,7 @@ import { detectSelfStopShape } from './self-stop-floor.js';
 import { detectDeferralShape } from './deferral-floor.js';
 import { DP_MESSAGING_TONE_GATE } from '../data/provenanceCoverage.js';
 import { scrubForStore } from './durableSecretScrub.js';
-import { buildStructuredSha256Identity, CONTENT_FULL_KEY } from './JudgmentProvenanceLog.js';
+import { buildStructuredSha256Identity, CONTENT_FULL_KEY, PROVENANCE_ROW_BYTE_CLAMP } from './JudgmentProvenanceLog.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
 /** Normalize volatile fields so repeated automated templates share one identity. */
@@ -577,15 +577,11 @@ export const TONE_REPLAY_CAPTURE_VERSION = 'tone-replay-input-v1';
  */
 export const TONE_REPLAY_SCRUB_VERSION = 'scrub-for-store-v1';
 /**
- * Largest stored capture, in UTF-8 bytes of the parts as they serialize into the
- * row (JSON.stringify of the scrubbed parts, so escaping and multi-byte text are
- * counted). The provenance log replaces a whole row over 64 KB with a truncated
- * head, which would also drop the row's identity fields that other readers use
- * (readDeferralPatternObservations). The rest of a tone row is at most about
- * 19 KB, so a 40,000-byte capture keeps the row under the clamp. A capture over
- * this bound is skipped and labelled instead, so the row stays whole.
+ * Parts larger than a whole row can never be stored, so they are not scrubbed at
+ * all. Counted in UTF-8 bytes of the parts as they serialize into the row. The
+ * log measures the finished tone row and drops the parts if the row is too large.
  */
-export const TONE_REPLAY_MAX_CAPTURE_BYTES = 40_000;
+export const TONE_REPLAY_MAX_CAPTURE_BYTES = PROVENANCE_ROW_BYTE_CLAMP;
 
 /** The string-valued parts of the prompt; each is scrubbed and each must be present on a replay. */
 const TONE_PROMPT_PART_KEYS = [
