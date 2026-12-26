@@ -28,6 +28,17 @@ describe('operator-channel-sacred wiring — both consume sites use the disposit
     expect(server).not.toContain('const classification = await sentinel.classify(message.content);');
   });
 
+  it('marks a degraded judgment and interrupts the live target before the ordinary submit', () => {
+    expect(server.includes("if (decision.degraded && decision.method !== 'default') return maybeStop(")).toBe(true);
+    const start = server.indexOf('telegram.onTopicMessage = async');
+    const route = server.indexOf('text = maybeStopText(msg, text)', start);
+    const escape = server.indexOf('await interruptMaybeStop(msg, targetSession, sessionManager)', start);
+    expect(route).toBeGreaterThan(start);
+    expect(route).toBeLessThan(server.indexOf('_inboundQueue.enqueueLive(', start));
+    expect(escape).toBeGreaterThan(route);
+    expect(escape).toBeLessThan(server.indexOf('sessionManager.injectTelegramMessage(', start));
+  });
+
   it('server.ts onSentinelIntercept decides via decideInboundDisposition and routes-through (returns null) otherwise', () => {
     expect(server).toContain('sentinel.decideInboundDisposition(text, topicId, messageKey, true)');
     // The polling path keys a message the same way as the forward route, so both

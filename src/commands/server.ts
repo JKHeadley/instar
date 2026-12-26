@@ -396,6 +396,7 @@ import { TrustRecovery } from '../core/TrustRecovery.js';
 import { DegradationReporter, reportToAgents } from '../monitoring/DegradationReporter.js';
 import { createGoalRealignmentDeliver } from '../monitoring/goalRealignmentDeliver.js';
 import { pairingPolicyFenceState as pairingPolicyFenceStateForConfig } from '../threadline/pairingPolicyServer.js';
+import { maybeStop, maybeStopText, interruptMaybeStop } from '../core/maybeStop.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { normalizeStopTopicId, withdrawYieldSafetyCommitments, yieldSafetyCommitmentKey } from '../monitoring/operatorStopTopic.js';
 import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
@@ -3838,6 +3839,7 @@ export function wireTelegramRouting(
     // Convert to PipelineMessage — types enforce that sender identity
     // and topic context are present at every stage downstream.
     const storedTopicName = telegram.getTopicName(topicId) || undefined;
+    text = maybeStopText(msg, text);
     const pipeline = messageToPipeline(msg, storedTopicName);
 
     // Route message to corresponding session. One session per topic: when the registered session
@@ -4051,6 +4053,7 @@ export function wireTelegramRouting(
         const injection = toInjection(pipeline, targetSession);
         console.log(`[telegram→session] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
         const sessionText = await sessionTextFor();
+        await interruptMaybeStop(msg, targetSession, sessionManager);
         const injected = sessionManager.injectTelegramMessage(
           targetSession, topicId, sessionText, pipeline.topicName, pipeline.sender.firstName, pipeline.sender.telegramUserId,
           parseInt(pipeline.id.replace('tg-', ''), 10) || undefined,
@@ -22839,6 +22842,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
+        if (decision.degraded && decision.method !== 'default') return maybeStop('Stop intent could not be judged');
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }

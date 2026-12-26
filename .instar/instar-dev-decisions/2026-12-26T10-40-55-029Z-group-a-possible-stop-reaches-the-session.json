@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-26T10:40:55.029Z",
+  "slug": "group-a-possible-stop-reaches-the-session",
+  "headCommit": "63624ddd5d0aa93ae0261c1ba9d024fe5d00cf93",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 87,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MessageSentinel.ts",
+      "src/core/emergencyStopJudge.ts",
+      "src/core/maybeStop.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 73,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0ea3ba53b55daebdd4761aaa05dce427eab6a3730bbff8dfab861a6cce582002",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It uses the two existing ways, the existing record and the existing key queue. No route, setting or stored format is added; one new small file holds the mark.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T10-40-20-489Z-group-a-possible-stop-reaches-the-session-c986f613.json",
+      "hash": "82a8746e7d1e5a34dc1929d1675dd5767c67771d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-possible-stop-reaches-the-session.md",
+      "hash": "fb25cefbf1ffad9a65b0f09f0855a9cfe6455f75",
+      "stagedHash": "fb25cefbf1ffad9a65b0f09f0855a9cfe6455f75"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 63
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 209
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 144
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 194
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 119
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 186
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1291
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f0bf11d0f91bdac2dd750ed4c02b59a87c64b08b",
+        "stagedBlob": "add7d17513f6495acb1801e1d7f877448f126758"
+      },
+      {
+        "path": "src/core/MessageSentinel.ts",
+        "added": 9,
+        "deleted": 5,
+        "baseBlob": "05f914453908c6b0b060641c07961d2b90b8c163",
+        "stagedBlob": "e3d7e575cdba26ebd85cc4dd33b81129f3e2a9b7"
+      },
+      {
+        "path": "src/core/emergencyStopJudge.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "8afec1e985b8a57e50a26448135f35890882aff6",
+        "stagedBlob": "5e7e9302e21ca927f544a91337587f4648cf9031"
+      },
+      {
+        "path": "src/core/maybeStop.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1141b991bc0c623b898c434a907cfb4ead53da41"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "665609593cc27fa25acbd7c5689679d3c0717db4",
+        "stagedBlob": "9e13feabcb764a11f4a5881d3e1696e42de40bdf"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "dca6bfbb39040e8dac3f638f23fb6d9e323ca6bd",
+        "stagedBlob": "edf506c42d56272a1c7d117dc044076a0624f805"
+      }
+    ]
+  }
+}

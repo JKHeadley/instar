@@ -111,7 +111,7 @@ export type SentinelAction =
 export interface MessageSentinelConfig {
   /** Intelligence provider for LLM classification */
   intelligence?: IntelligenceProvider;
-  judgeEmergencyStop?: (message: string) => Promise<boolean | null>;
+  judgeEmergencyStop?: (message: string) => Promise<boolean | null | 'not-attempted'>;
   /** Additional fast-path stop patterns (merged with defaults) */
   customStopPatterns?: string[];
   /** Additional fast-path pause patterns (merged with defaults) */
@@ -717,7 +717,7 @@ export class MessageSentinel {
     }
 
     if (useTelegramStopJudge && this.config.judgeEmergencyStop && !this.config.fastPathOnly) {
-      let answer: boolean | null = null;
+      let answer: boolean | null | 'not-attempted' = null;
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         answer = await Promise.race([
@@ -750,11 +750,15 @@ export class MessageSentinel {
       }
       const category = answer === true ? 'emergency-stop' : 'normal';
       const latencyMs = Date.now() - start;
-      this.recordStats(category, 'llm', latencyMs);
+      // A skipped judgment is a default pass-through. Keep it uncached,
+      // but distinguish it from a failed attempt for Telegram delivery.
+      const method = answer === 'not-attempted' ? 'default' : 'llm';
+      const degraded = typeof answer !== 'boolean';
+      this.recordStats(category, method, latencyMs);
       return {
-        category, method: 'llm', latencyMs, confidence: answer === null ? 0 : 0.9,
+        category, method, latencyMs, confidence: degraded ? 0 : 0.9,
         action: this.categoryToAction(category, message), continuePingIntent,
-        ...(answer === null ? { degraded: true } : {}),
+        ...(degraded ? { degraded: true } : {}),
       };
     }
 

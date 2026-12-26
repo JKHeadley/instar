@@ -274,6 +274,17 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.sent).not.toContain('Session paused.\n\nSend a message to resume.');
   });
 
+  it('remembers the warning on a forwarded route-through without storing the words again', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', degraded: true }), spies);
+    await forward(makeApp(ctx), 'Kill it. Now.');
+    const store = new EmergencyStopOutcomeStore(stateDir);
+    try {
+      expect(store.get(telegramStopKey(-1001, TOPIC, 99))).toMatchObject({
+        judge: 'maybe-stop', outcome: 'route-through', original: '',
+      });
+    } finally { store.close(); }
+  });
+
   it('routes an unjudged message normally without killing', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', degraded: true }), spies);
     const response = await forward(makeApp(ctx), 'Could you end the current work?');
