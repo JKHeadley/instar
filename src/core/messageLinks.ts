@@ -64,6 +64,40 @@ export function telegramMessageLink(input: {
   return { ok: true, url: `https://t.me/c/${internal}/${threadId}/${messageId}` };
 }
 
+/**
+ * A link that opens one Telegram topic: `https://t.me/c/<n>/<threadId>`. The same chats and topic numbers as
+ * telegramMessageLink. The General topic has no address of its own in this shape, so it gets none.
+ */
+export function telegramTopicLink(input: { chatId: string | number | undefined | null; issuesChatId?: string | number | undefined | null; topicId: number | string }): MessageLinkResult {
+  const topicId = positiveInt(input.topicId);
+  if (topicId === null) return { ok: false, reason: 'invalid-input' };
+  const issues = isIssuesTopicId(topicId);
+  const threadId = issues ? topicId - ISSUES_TOPIC_OFFSET : topicId;
+  if (threadId <= 1) return { ok: false, reason: 'invalid-input' };
+  const internal = supergroupInternalId(issues ? input.issuesChatId : input.chatId);
+  return internal ? { ok: true, url: `https://t.me/c/${internal}/${threadId}` } : { ok: false, reason: 'chat-not-linkable' };
+}
+
+/** Does a link open a Telegram conversation (and not a page of the console)? */
+export function opensTelegramConversation(url: string | null | undefined): boolean {
+  return /^https:\/\/t\.me\/c\/\d+\/\d+$/.test(url ?? '');
+}
+
+/**
+ * The link to a project's conversation: a Telegram topic opens in Telegram, where the owner already is. Everything
+ * else (app, Slack, a chat Telegram has no links for) opens on the console page, if the console has a public address.
+ */
+export function projectConversationLink(conversationKey: string, o: { publicOrigin: string | null; telegramChats: { chatId?: unknown; issuesChatId?: unknown } | null | undefined }): string | null {
+  const topic = /^telegram:(\d+)$/.exec(conversationKey);
+  if (topic) {
+    const c = o.telegramChats;
+    const r = telegramTopicLink({ chatId: c?.chatId as string | null, issuesChatId: c?.issuesChatId as string | null, topicId: topic[1] });
+    if (r.ok) return r.url;
+  }
+  return o.publicOrigin && /^(app|telegram|slack):[A-Za-z0-9-]+$/.test(conversationKey)
+    ? `${o.publicOrigin}/dashboard/console/#/work/chats?c=${encodeURIComponent(conversationKey)}` : null;
+}
+
 const SLACK_CHANNEL = /^[CDG][A-Z0-9]{2,30}$/;
 const SLACK_TS = /^\d{9,11}\.\d{6}$/;
 

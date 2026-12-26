@@ -377,6 +377,8 @@ export function createBrowserDevice({ bearer, fetchFn = (...a) => globalThis.fet
     const body = json !== undefined ? JSON.stringify(json) : bytes !== undefined ? bytes : undefined;
     const h = await signRequest({ record: captured, privateKey: captured.keyPair.privateKey, method, path, body, timeMs: clock.now() });
     const persisted = await readRecord(captured.machineId);
+    // Another part of the console (or another tab) already deleted this key: the caller asks the status route why, as after a 401.
+    if (!persisted && current()) throw Object.assign(new Error('browser-device-changed'), { code: 'browser-device-gone' });
     if (!sameDeviceIdentity(persisted, captured) || !current()) throw new Error('browser-device-changed');
     const ct = json !== undefined ? { 'Content-Type': 'application/json' } : bytes !== undefined ? { 'Content-Type': contentType || 'application/octet-stream' } : {};
     // This is the LAST asynchronous guard. An IDB read after it would reopen the logout gap.
@@ -390,6 +392,7 @@ export function createBrowserDevice({ bearer, fetchFn = (...a) => globalThis.fet
     let r;
     try { r = await signedFetch(method, path, opts); } catch (e) {
       if (e && e.name === 'AbortError') throw e;
+      if (e && e.code === 'browser-device-gone') return { ok: false, status: 401, data: null };
       return { ok: false, status: 0, data: null, networkError: true };
     }
     const retryAfter = Number(r.headers && r.headers.get ? r.headers.get('Retry-After') : NaN);

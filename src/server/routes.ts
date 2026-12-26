@@ -108,7 +108,7 @@ import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQu
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
-import { mountProjectsRoutes } from './workProjectsRoutes.js';
+import { mountProjectsRoutes, readRegistryTopics } from './workProjectsRoutes.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
 import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
 import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
@@ -3775,6 +3775,14 @@ export function createRoutes(ctx: RouteContext): Router {
     projects: () => {
       if (!ctx.chiefOfStaffLoop) return null;
       return ctx.chiefOfStaffLoop.projectsOverview() ?? 'failed';
+    },
+    // Topics with an active project in the registry and no Chief of Staff tracking; reading them starts none.
+    registryTopics: () => {
+      const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+      return readRegistryTopics({
+        tracker: ctx.initiativeTracker, topicName: (id) => ctx.telegram?.getTopicName(id) ?? null,
+        chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
+      });
     },
     // Every card, no lane cut: a card past the board page's cut must still appear under its project.
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req, { full: true }) : { status: 503, body: { error: 'work-board-starting' } }),

@@ -39,3 +39,5 @@ Around that:
 Nothing new. Justin approved the spec with option C on 2026-11-15; the board's approval rule (option C itself) ships separately with the trust-journey spec. This stage changes what you see, not what anything is allowed to do.
 
 **Projects from the projects registry (28 November).** The grouped chat list first learned which chats are projects only from the Chief of Staff's tracking, so chats linked to projects in the agent's separate projects registry showed under "Not in a group yet". It now reads the registry too, without changing it. A Chief of Staff project, or a place someone chose by hand (a group, or a hand-off from one chat to another), still wins over a registry link.
+
+**Untracked projects in the Work list (25 December).** The Work list first showed only projects that the Chief of Staff tracks. A chat with an active project in the registry was missing from it. Now each such chat is one row under the chat's own name, also when two active projects share it. The row says "Recorded as active, no progress check". It has nothing to press, and it does not start any tracking. If the registry cannot be read, the page says so.

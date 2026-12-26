@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { composeProjects, projectState, mountProjectsRoutes, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_WORDS, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -206,5 +206,94 @@ describe('Project Momentum wait facet on a row (s12 §1)', () => {
     expect(composeProjects([proj({})], board([])).projects[0]).toMatchObject({ stateWords: 'Moving', waitFacet: null });
     expect(composeProjects([proj({ lastWaitFacet: 'something-new' })], board([])).projects[0]).toMatchObject({ stateWords: 'Moving', waitFacet: null });
     expect(composeProjects([proj({ lastVerdict: 'stalled', lastWaitFacet: 'all-held' })], board([])).projects[0]).toMatchObject({ state: 'stalled', waitFacet: null });
+  });
+});
+
+describe('topics with an active registry project that nobody tracks', () => {
+  const record = (telegramTopicId: unknown, title: string, status = 'active') => ({ kind: 'project', status, title, telegramTopicId });
+  const names: Record<number, string> = { 101: '🌊 Harbour Lights', 102: '🎈 Balloon Post', 142909: '🤖 Android app' };
+  const sources = (rows: unknown[], over: Partial<RegistryTopicSources> = {}): RegistryTopicSources => ({
+    tracker: { list: () => rows as never, readStatus: () => ({ loadError: null, dropped: 0 }) },
+    topicName: (id) => names[id] ?? null, chiefOfStaffTopicId: 900, otherMachine: () => false, ...over,
+  });
+  const compose = (rows: unknown[], cos: Parameters<typeof composeProjects>[0] = [proj()], over: Partial<RegistryTopicSources> = {}, cards = board([])) =>
+    composeProjects(cos, cards, undefined, readRegistryTopics(sources(rows, over)));
+
+  it('one appears once, under its topic name, as recorded and not checked, with nothing to press', () => {
+    const row = compose([record('101', 'harbour-lights')]).projects.find((p) => p.key === 'telegram:101')!;
+    expect(row).toMatchObject({ title: '🌊 Harbour Lights', conversationKey: 'telegram:101', state: 'unknown', stateWords: UNTRACKED_WORDS, lastCheckAt: null, done: { items: [], total: 0 } });
+    for (const field of ['actions', 'checks', 'bindingRef', 'latestReport', 'waitingOnYou', 'stopped']) expect(row).not.toHaveProperty(field);
+  });
+  it('two records on one topic make one row; an id kept as a number counts the same', () => {
+    const a = compose([record('101', 'lights web'), record(101, 'lights app'), record(102, 'balloons')]);
+    expect(a.projects.map((p) => p.key).sort()).toEqual(['telegram:101', 'telegram:102', proj().conversationKey]);
+  });
+  it('a tracked topic stays exactly as it was and is not doubled', () => {
+    expect(compose([record('142909', 'android')]).projects).toEqual(composeProjects([proj()], board([])).projects);
+  });
+  it('a paused, finished or archived record, one without a topic, and the Chief of Staff topic give no row', () => {
+    const rows = [record('101', 'a', 'paused'), record('102', 'b', 'completed'), record('103', 'c', 'archived'), record(undefined, 'd'), record('', 'e'), record('900', 'f')];
+    expect(compose(rows).projects.map((p) => p.key)).toEqual([proj().conversationKey]);
+  });
+  it('a card of such a project stands under it, no longer among the loose ones', () => {
+    const a = compose([record('101', 'harbour-lights')], [proj()], {}, board([{ id: 'wc_7', title: 'Paint the lamp', projectKey: 'telegram:101' }]));
+    expect(a.projects.find((p) => p.key === 'telegram:101')!.cards.map((c) => c.id)).toEqual(['wc_7']);
+    expect(a.notInProject).toEqual([]);
+  });
+  it('without a stored topic name the recorded title stands in; with neither the title stays empty, never made up', () => {
+    const a = compose([record('555', 'Kite repair'), record('556', 'Untitled project')]);
+    expect(a.projects.find((p) => p.key === 'telegram:555')!.title).toBe('Kite repair');
+    expect(a.projects.find((p) => p.key === 'telegram:556')!.title).toBe('');
+  });
+  it('unreadable records or names are named as not checked, and the tracked rows stay', () => {
+    const damaged = { tracker: { list: () => [], readStatus: () => ({ loadError: 'bad file', dropped: 0 }) } };
+    for (const over of [damaged, { tracker: null }]) {
+      const a = compose([], [proj()], over);
+      expect(a).toMatchObject({ complete: false, couldNotCheck: ['the project records'] });
+      expect(a.projects.map((p) => p.key)).toEqual([proj().conversationKey]);
+    }
+    const noNames = compose([record('101', 'harbour-lights')], [proj()], { topicName: () => { throw new Error('closed'); } });
+    expect(noNames).toMatchObject({ complete: false, couldNotCheck: ['the topic names'] });
+    expect(noNames.projects.find((p) => p.key === 'telegram:101')!.title).toBe('harbour-lights');
+  });
+  it('an empty registry next to another machine is not "no projects"; on a single machine it is simply empty', () => {
+    expect(compose([], [proj()], { otherMachine: () => true })).toMatchObject({ complete: false, couldNotCheck: ['the project records of your other machines'] });
+    expect(compose([])).toMatchObject({ complete: true, couldNotCheck: [] });
+  });
+  it('while the tracked projects cannot be read, no topic is called untracked', () => {
+    expect(compose([record('101', 'harbour-lights')], 'failed')).toMatchObject({ projects: [], complete: false, couldNotCheck: ['the projects'] });
+  });
+  it('the console shows the row with its words and the way to the conversation, and offers nothing to press', async () => {
+    const { projectsView } = await import('../../dashboard/console/projects-model.js');
+    const row = projectsView(compose([record('101', 'harbour-lights')])).active.find((p: { key: string }) => p.key === 'telegram:101');
+    expect(row).toMatchObject({ title: '🌊 Harbour Lights', stateWords: UNTRACKED_WORDS, checkNow: null, phoneLine: null, checksLine: null, whyLine: null, doneLine: null, chatHref: '#/work/chats?c=telegram%3A101' });
+  });
+  it('the route offers an app only on the tracked row: adding one to an untracked project would be refused', async () => {
+    const app = express(); const router = express.Router();
+    mountProjectsRoutes(router, {
+      projects: () => [proj()], boardFor: () => board([]), bearerOk: () => true, registryTopics: () => readRegistryTopics(sources([record('101', 'harbour-lights')])),
+      appsFor: () => ({ apps: [], offers: [], answers: [], addable: [{ appRef: 'builtin:maturation-board', title: 'Board' }] }),
+    });
+    app.use(router);
+    const rows = (await request(app).get('/work/projects')).body.projects as Array<Record<string, unknown>>;
+    expect(rows.find((p) => p.key === proj().conversationKey)!.addable).toHaveLength(1);
+    const untracked = rows.find((p) => p.key === 'telegram:101')!;
+    for (const field of ['apps', 'offers', 'answers', 'addable']) expect(untracked).not.toHaveProperty(field);
+  });
+  it('the route: the owner gets the row, a registry that throws is named, a member still gets nothing', async () => {
+    const make = (registryTopics: () => ReturnType<typeof readRegistryTopics>) => {
+      const app = express(); const router = express.Router();
+      app.use((req, _res, next) => { if (req.get('x-member')) (req as never as { instarDevicePerson: unknown }).instarDevicePerson = { ok: true, role: 'team', tier: 'member', userId: 'p-1' }; next(); });
+      mountProjectsRoutes(router, { projects: () => [proj()], boardFor: () => board([]), bearerOk: (req) => req.get('authorization') === 'Bearer t', registryTopics });
+      app.use(router); return app;
+    };
+    const good = await request(make(() => readRegistryTopics(sources([record('101', 'harbour-lights')])))).get('/work/projects').set('Authorization', 'Bearer t');
+    expect(good.body.projects.map((p: { title: string }) => p.title)).toEqual(['Android app', '🌊 Harbour Lights']);
+    const member = await request(make(() => readRegistryTopics(sources([record('101', 'harbour-lights')])))).get('/mobile/work/projects').set('x-member', '1');
+    expect(member.body).toMatchObject({ viewer: { role: 'member' }, projects: [], notInProject: [], couldNotCheck: [] });
+    const bad = await request(make(() => { throw new Error('locked'); })).get('/work/projects').set('Authorization', 'Bearer t');
+    expect(bad.status).toBe(200);
+    expect(bad.body).toMatchObject({ complete: false, couldNotCheck: ['the project records'] });
+    expect(bad.body.projects).toHaveLength(1);
   });
 });

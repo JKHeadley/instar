@@ -334,3 +334,9 @@ skipped and its conversation is treated as in no project, instead of
 making the whole placement incomplete; a tracked project stays strict.
 An unreadable registry makes projects unknown and withholds all section
 placement; the tree still answers.
+
+The Work list (`GET /work/projects`) follows the same rule (a read of the list on
+2026-12-25 missed such topics): each topic with an active registry project and no tracking is one
+row under the topic's name, also when two active projects share the topic. It
+has no checks and no actions, says "Recorded as active, no progress check",
+and creates no tracking. An unreadable registry is named in `couldNotCheck`.

@@ -1012,6 +1012,31 @@ describe('Conversations page', () => {
     expect(idb.stores.get('device')?.has('m1')).toBe(false);
   });
 
+  it('a key the saved-message part deleted first still ends on the removed card, not on an error page', async () => {
+    const idb = fakeIndexedDB();
+    const bd = await import('../../dashboard/console/browser-device.js');
+    const { keyPair, publicKey } = await bd.generateDeviceKey();
+    idb.stores.set('device', new Map([['m1', { machineId: 'm1', deviceId: 'dev-b1234567', host: 'localhost:4040', status: 'active', keyPair, publicKey, keyHash: await bd.keyHashOf(publicKey) }]]));
+    // Hold the page's signed read back until the saved-message part has deleted the key: that read then never leaves.
+    const { subtle } = globalThis.crypto;
+    const realSign = subtle.sign.bind(subtle);
+    const sign = vi.spyOn(subtle, 'sign').mockImplementation(async (...args: Parameters<typeof realSign>) => {
+      await vi.waitFor(() => expect(idb.stores.get('device')?.has('m1')).toBe(false), { timeout: 8_000, interval: 5 });
+      return realSign(...args);
+    });
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: c.url.includes('keyHash') ? { ...STATUS, machineId: 'm2', key: { state: 'revoked' } } : STATUS };
+      if (c.url.startsWith('/mobile/conversations')) return { status: 401, body: { error: 'device-unauthorized' } };
+      return undefined;
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('This browser was removed.'), { timeout: 8_000, interval: 5 });
+    expect(sign).toHaveBeenCalled();
+    expect(calls.some((c) => c.url.startsWith('/mobile/conversations'))).toBe(false);
+    expect(doc.body.textContent).toContain('Set up this browser');
+    sign.mockRestore();
+    expect(idb.stores.get('device')?.has('m1')).toBe(false);
+  });
+
   it('an agent message shows its inline markdown as styling, built from elements, never markup', async () => {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');

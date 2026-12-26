@@ -24,6 +24,7 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
+import { opensTelegramConversation } from './messageLinks.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
@@ -402,18 +403,20 @@ function renderConfirmBlocks(blocks: NoteItem[], cap: number, statusUrl: string 
   const shown = blocks.slice(0, cap).map((i, idx) => {
     const c = i.confirm!;
     const lines = [`${idx + 1}. ${c.title}`];
+    // The words follow the link: Telegram opens the project's conversation, the console its page.
+    const chat = opensTelegramConversation(c.url); const where = chat ? 'in its conversation' : 'on its page';
     lines.push(c.checksPassed > 1 ? `All ${c.checksPassed} automatic checks pass.` : c.checksPassed === 1 ? 'Its one automatic check passes.' : 'No automatic checks for this one.');
     if (c.judgment.length) {
       lines.push(c.judgment.length === 1 ? 'Your call:' : 'Your calls:');
       for (const j of c.judgment.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(j, JUDGMENT_CHARS)}"`);
-      if (c.judgment.length > JUDGMENT_SHOWN) lines.push(`  +${c.judgment.length - JUDGMENT_SHOWN} more on its page`);
+      if (c.judgment.length > JUDGMENT_SHOWN) lines.push(`  +${c.judgment.length - JUDGMENT_SHOWN} more ${where}`);
     }
     if (c.measured?.length) {
       lines.push('Measured by agents:');
       for (const m of c.measured.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(m.text, JUDGMENT_CHARS)}": ${cutAtWord(m.evidence, JUDGMENT_CHARS)}`);
-      if (c.measured.length > JUDGMENT_SHOWN) lines.push(`  +${c.measured.length - JUDGMENT_SHOWN} more on its page`);
+      if (c.measured.length > JUDGMENT_SHOWN) lines.push(`  +${c.measured.length - JUDGMENT_SHOWN} more ${where}`);
     }
-    if (c.url) lines.push(`Details: ${c.url}`);
+    if (c.url) lines.push(`${chat ? 'Conversation' : 'Details'}: ${c.url}`);
     return lines.join('\n');
   });
   const more = n > cap ? `\n\n+${n - cap} more${statusUrl ? `: ${statusUrl}` : ' on the Chief of Staff page'}` : '';
@@ -522,7 +525,7 @@ export interface ChiefOfStaffLoopDeps {
   sentHistory?: () => Array<{ messageId: number; at: string; text: string }>;
   /** The Chief of Staff page as a link that opens on a phone (the public tunnel), or null when none exists. Never a localhost link. */
   statusUrl: () => string | null;
-  /** One project's page as a phone-openable link, or null (no public link yet / not a linkable conversation). */
+  /** One project's conversation (in Telegram) or page as a phone-openable link, or null (neither has an address yet). */
   projectUrl?: (conversationKey: string) => string | null;
   /** A real short name for a project (its initiative title or conversation name), or null to derive one from the goal. */
   projectTitle?: (project: BoundProject) => string | null;

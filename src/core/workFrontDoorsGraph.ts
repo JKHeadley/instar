@@ -85,23 +85,37 @@ export function treeProjects(sources: Array<{ ref: ConversationRef; title: strin
 export interface RegistryProjectRow { title?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown }
 
 /**
+ * The registry's active projects by Telegram topic: topic id → their titles. One rule for the tree and the Work
+ * list. Leaves out other statuses, a project without a topic, and the excluded topic (the Chief of Staff's own).
+ */
+export function activeRegistryTopics(rows: readonly RegistryProjectRow[], excludeTopicId: number | null = null): Map<number, string[]> {
+  const byTopic = new Map<number, string[]>();
+  for (const row of rows) {
+    if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
+    const topicId = registryTopicId(row.telegramTopicId);
+    if (topicId === null || topicId <= 1 || topicId === excludeTopicId) continue;
+    byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
+  }
+  return byTopic;
+}
+
+/** A stored topic id as a number: the registry keeps it as text, an older record as a number. Null for anything else. */
+export function registryTopicId(value: unknown): number | null {
+  const raw = typeof value === 'number' ? String(value) : value;
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/**
  * The projects registry as phone-tree projects: each active project bound to a Telegram topic, keyed
  * "telegram:<topic>". Read-only; it creates no Chief of Staff tracking. A topic bound to more than one active
  * project is left out (no guess), as is the excluded topic (the Chief of Staff conversation, the tree's root).
  */
 export function registryTreeProjects(rows: readonly RegistryProjectRow[], telegramChatId: string, excludeTopicId: number | null = null): Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> {
   if (!telegramChatId) return [];
-  const byTopic = new Map<number, string[]>();
-  for (const row of rows) {
-    if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
-    const raw = typeof row.telegramTopicId === 'number' ? String(row.telegramTopicId) : row.telegramTopicId;
-    if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) continue;
-    const topicId = Number(raw);
-    if (!Number.isSafeInteger(topicId) || topicId <= 1 || topicId === excludeTopicId) continue;
-    byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
-  }
   const out: Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> = [];
-  for (const [topicId, titles] of byTopic) {
+  for (const [topicId, titles] of activeRegistryTopics(rows, excludeTopicId)) {
     if (titles.length !== 1) continue;
     out.push({ ref: { kind: 'conversation', platform: 'telegram', chatId: telegramChatId, topicId }, title: titles[0], conversationKey: `telegram:${topicId}`, source: 'registry' });
   }

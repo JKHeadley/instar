@@ -42,7 +42,7 @@ A follow-up robot that restarts things forever would be worse than no robot. So:
 
 ## How it talks to Justin
 
-One short note a day, at 8am by default. It has at most three sections: what needs you, what changed (as counts, with detail only for failures), and what the Chief of Staff can't see. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes.
+One short note a day, at 8am by default. It has at most three sections: what needs you, what changed (as counts, with detail only for failures), and what the Chief of Staff can't see. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes. The link under a project opens its conversation in Telegram when it has one there, otherwise its page on the dashboard.
 
 Urgent messages are limited to three a day and only for things like "I can't restart anything because the quota gate keeps refusing."
 
