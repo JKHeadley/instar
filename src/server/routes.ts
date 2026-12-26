@@ -2334,6 +2334,7 @@ export interface RouteContext {
   /** F2 enforced-termination watchdog status getter. Null when dark/disabled.
    *  Powers GET /autonomous/enforced-termination (spec: enforced-termination-watchdog.md). */
   enforcedTerminationStatus?: (() => unknown) | null;
+  promiseStopHolds?: (topicId: number, createdAt: string) => boolean;
   /** Records an operator stop instruction (per-topic, or null = global) so the
    *  drainer's R2.6 operator-stop validation can see stops that post-date an
    *  entry's enqueue. Wired by the boot block alongside the queue. */
@@ -43941,6 +43942,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const dryRun = cfg?.dryRun !== false;
     const reconciler = new CheckInReminderReconciler(
       {
+        promiseStopHolds: ctx.promiseStopHolds,
         tracker,
         ...(quiet ? { log: () => {} } : {}),
         // Overdue-promise follow-through (docs/specs/overdue-promise-follow-through.md):
@@ -43972,7 +43974,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               userId: 'promised-update',
               content: `[promised update overdue] Earlier in this topic you told the user: "${said}". `
                 + `That time has passed and no message from you followed, so the user was just told the update is late. `
-                + `Send the promised update now: what was done, where it stands, and what is next. If the work stopped, resume it.`,
+                + `Send the promised update now: what was done, where it stands, and what is next. If the work stopped, resume it, unless the person stopped it; then say so briefly.`,
               channel: { type: 'telegram', identifier: String(topicId) },
               receivedAt: new Date().toISOString(),
               metadata: { messageThreadId: topicId, senderUnverified: true, viaPromisedUpdate: true, telegramMessageId: '' },

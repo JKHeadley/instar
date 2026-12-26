@@ -18,6 +18,8 @@ import { decideStandDown } from '../../src/core/ChiefOfStaffActionProtocol.js';
 import { STARTUP_DEATH_REASON, STARTUP_DEATH_RETRY_DELAYS_MS, wireStartupDeathRestart } from '../../src/core/startupDeathRestart.js';
 import * as wake from '../../src/messaging/wakeForMessage.js';
 import { AutonomousLivenessReconciler } from '../../src/monitoring/AutonomousLivenessReconciler.js';
+import { CheckInReminderReconciler } from '../../src/monitoring/CheckInReminderReconciler.js';
+import type { Commitment } from '../../src/monitoring/CommitmentTracker.js';
 import { ResumeQueue } from '../../src/monitoring/ResumeQueue.js';
 import { ResumeQueueDrainer } from '../../src/monitoring/ResumeQueueDrainer.js';
 import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
@@ -29,7 +31,7 @@ const UUID = '11111111-1111-4111-8111-111111111111';
 const iso = (ms: number) => new Date(ms).toISOString();
 type Ask = (topicId: number, sinceIso: string) => boolean;
 interface Row { fromUser: boolean; timestamp: string; teamPhone?: string; forwarded?: boolean }
-interface Server { recordOperatorStop: (topicId: number | null) => void; recordStopAll: () => void; asked: Ask }
+interface Server { recordOperatorStop: (topicId: number | null) => void; recordStopAll: () => void; asked: Ask; promiseStopHolds?: Ask }
 
 const source = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
 const between = (from: string, to: string): string => {
@@ -40,7 +42,7 @@ const between = (from: string, to: string): string => {
 const lines = ts.transpileModule(
   between('const operatorStopsByTopic = new Map', '// Captured before the stop hooks bind')
   + between('// D3: the shared operator-stop check reads only', '_sharedOperatorStopSince = sharedOperatorStopSince;')
-  + '\nreturn { recordOperatorStop, recordStopAll, asked: sharedOperatorStopSince };',
+  + '\nreturn { recordOperatorStop, recordStopAll, asked: sharedOperatorStopSince, promiseStopHolds: typeof promiseStopHolds === "function" ? promiseStopHolds : undefined };',
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
 ).outputText;
 
@@ -67,6 +69,73 @@ describe('a stop still counts after a server restart', () => {
   afterEach(() => {
     vi.useRealTimers();
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'saved-stop:cleanup' });
+  });
+
+  function promise(made: number, topicId = TOPIC) {
+    const initial = { id: 'p1', topicId, externalKey: 'promised-update:71:1', status: 'pending',
+      createdAt: iso(made), checkInAt: iso(made + 2 * MINUTE), agentResponse: 'I will check the parcel.' } as Commitment;
+    let row = { ...initial };
+    const send = vi.fn(async () => undefined), resume = vi.fn();
+    const pass = () => new CheckInReminderReconciler({
+      tracker: { getAll: () => [row], mutate: async (_, fn) => (row = await fn(row)) },
+      send, resumePromisedUpdate: resume, promiseStopHolds: server.promiseStopHolds,
+    }, { enabled: true, dryRun: false }).runPass();
+    return { pass, send, resume, unchanged: () => expect(row).toEqual(initial) };
+  }
+
+  it.each(['topic', 'all'])('a %s stop holds a due promise until the person writes, before and after restart', async scope => {
+    for (const restart of [false, true]) {
+      const p = promise(Date.now());
+      later(MINUTE);
+      if (scope === 'all') server.recordStopAll();
+      else personStops();
+      if (restart) server = serverStarts();
+      later(MINUTE); personWrites();
+      await p.pass();
+      p.unchanged();
+      expect(p.send).not.toHaveBeenCalled();
+      expect(p.resume).not.toHaveBeenCalled();
+      later(1); personWrites();
+      await p.pass();
+      expect(p.send).toHaveBeenCalledTimes(1);
+      expect(p.resume).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('allows a later promise, another topic and a negative conversation number', async () => {
+    const other = promise(Date.now(), OTHER);
+    later(MINUTE); personStops();
+    later(1);
+    const newer = promise(Date.now());
+    later(2 * MINUTE);
+    for (const p of [other, newer]) {
+      await p.pass();
+      expect(p.resume).toHaveBeenCalledOnce();
+    }
+    const app = promise(Date.now(), -71);
+    later(MINUTE); server.recordStopAll();
+    later(MINUTE); await app.pass();
+    expect(app.resume).toHaveBeenCalledOnce();
+  });
+
+  it('holds promises on unreadable stops, reports once and retries after repair', async () => {
+    const p = promise(Date.now());
+    later(HOUR);
+    fs.writeFileSync(stopFile(), 'not a record');
+    await p.pass(); await p.pass();
+    p.unchanged();
+    expect(p.send).not.toHaveBeenCalled();
+    expect(p.resume).not.toHaveBeenCalled();
+    expect(reports).toHaveLength(1);
+    fs.writeFileSync(stopFile(), '{}');
+    await p.pass();
+    expect(p.resume).toHaveBeenCalledOnce();
+  });
+
+  it('connects the saved stop check to the reminder routes through AgentServer', () => {
+    expect(source).toMatch(/new AgentServer\(\{ config,[^\n]*\n(?:[^\n]+\n){0,4}\s+promiseStopHolds,/);
+    expect(fs.readFileSync(path.join(process.cwd(), 'src/server/AgentServer.ts'), 'utf8'))
+      .toContain('promiseStopHolds: options.promiseStopHolds');
   });
 
   /** Does this part start the conversation, given work that began at `began`? */

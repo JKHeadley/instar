@@ -42,7 +42,7 @@ afterEach(() => {
   tmpDirs = [];
 });
 
-function appWith(opts: { commitments: Commitment[]; withSessionPath: boolean }) {
+function appWith(opts: { commitments: Commitment[]; withSessionPath: boolean; promiseStopHolds?: (topic: number, made: string) => boolean }) {
   const rows = new Map(opts.commitments.map((c) => [c.id, { ...c }]));
   const sent: Array<{ topicId: number; text: string }> = [];
   const handed: Array<{ content: string; topicId: unknown; senderUnverified: unknown }> = [];
@@ -73,6 +73,7 @@ function appWith(opts: { commitments: Commitment[]; withSessionPath: boolean }) 
     } as any,
     sessionManager: { listRunningSessions: () => [] } as any,
     state: { getJobState: () => null, getSession: () => null } as any,
+    promiseStopHolds: opts.promiseStopHolds,
     commitmentTracker: tracker as any,
     telegram: telegram as any,
     startTime: new Date(),
@@ -88,6 +89,24 @@ const auth = { Authorization: `Bearer ${AUTH}` };
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
 describe('POST /commitments/check-in-reminder/pass — promised update overdue', () => {
+  it('keeps a stopped promise unchanged until the next permitted pass', async () => {
+    const c = promised({ createdAt: new Date(Date.now() - 120_000).toISOString() });
+    let stopped = true;
+    const { app, sent, handed, rows } = appWith({
+      commitments: [c], withSessionPath: true,
+      promiseStopHolds: (id, made) => stopped && id === TOPIC && made === c.createdAt,
+    });
+    const pass = () => request(app).post('/commitments/check-in-reminder/pass').set(auth).send({}).expect(200);
+    await pass();
+    expect(sent).toHaveLength(0);
+    expect(handed).toHaveLength(0);
+    expect(rows.get(c.id)).toEqual(c);
+    stopped = false;
+    await pass();
+    expect(sent).toHaveLength(1);
+    expect(handed).toHaveLength(1);
+  });
+
   it('sends the late-update line and hands the promise to the topic session', async () => {
     const { app, sent, handed, rows } = appWith({ commitments: [promised()], withSessionPath: true });
     const res = await request(app).post('/commitments/check-in-reminder/pass').set(auth).send({});
@@ -105,6 +124,7 @@ describe('POST /commitments/check-in-reminder/pass — promised update overdue',
     expect(handed[0].topicId).toBe(TOPIC);
     expect(handed[0].senderUnverified).toBe(true); // never operator authority
     expect(handed[0].content).toContain('[promised update overdue]');
+    expect(handed[0].content).toContain('If the work stopped, resume it, unless the person stopped it; then say so briefly.');
     expect(handed[0].content).toContain('Next update by about 7 PM.');
     expect(rows.get('CMT-9')?.checkInReminderSentAt).toBeTruthy();
   });

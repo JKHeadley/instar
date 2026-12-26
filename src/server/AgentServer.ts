@@ -2133,6 +2133,7 @@ export class AgentServer {
     /** F2 enforced-termination watchdog status getter (spec: enforced-termination-watchdog.md).
      *  Powers GET /autonomous/enforced-termination. Function-typed to avoid a class import. */
     enforcedTerminationStatus?: (() => unknown) | null;
+    promiseStopHolds?: (topicId: number, createdAt: string) => boolean;
     /** Records operator stop instructions for the drainer's R2.6 validation. */
     operatorStopRecorder?: (topicId: number | null) => void;
     /** Records the time of an `/autonomous/stop-all` in memory (D1.3: the reconciler's future-run stop check). */
@@ -7670,6 +7671,7 @@ export class AgentServer {
       chiefOfStaffProtocol: options.chiefOfStaffProtocol ?? null,
       autonomousThroughputFloor: options.autonomousThroughputFloor ?? (globalThis as { __instarAutonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor }).__instarAutonomousThroughputFloor ?? null,
       enforcedTerminationStatus: options.enforcedTerminationStatus ?? null,
+      promiseStopHolds: options.promiseStopHolds,
       operatorStopRecorder: options.operatorStopRecorder ?? null,
       dropWaitingMessages: options.dropWaitingMessages ?? null,
       stopAllRecorder: options.stopAllRecorder ?? null,
