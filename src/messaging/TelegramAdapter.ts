@@ -377,8 +377,8 @@ interface LogEntry {
   telegramUserId?: number;
   /**
    * Forwarded provenance (BIAS-TO-ACTION-SPEC D10). Persisted EXPLICITLY on
-   * genuine inbound rows as `false` (NOT omitted) so the standing-authorization
-   * resolver can PROVE a row is non-forwarded — a forwarded operator message
+   * genuine inbound rows as `false` (NOT omitted) so an approval
+   * reader can PROVE a row is non-forwarded — a forwarded operator message
    * carries third-party content and must never count as a grant. A legacy row
    * with no `forwarded` field is forwarded-UNKNOWN and does not count (fail-safe).
    */
@@ -2046,8 +2046,8 @@ export class TelegramAdapter implements MessagingAdapter {
     senderUsername?: string;
     telegramUserId?: number;
     /** BIAS-TO-ACTION-SPEC D10: forwarded provenance from the lifeline wire.
-     *  Persisted EXPLICITLY (defaults to false) so the standing-authorization
-     *  resolver can prove a lifeline-ingested operator row is non-forwarded. */
+     *  Persisted EXPLICITLY (defaults to false) so an approval
+     *  reader can prove a lifeline-ingested operator row is non-forwarded. */
     forwarded?: boolean;
     /** A native-app message: recorded with forwarded UNKNOWN so no durable-evidence
      *  reader (standing authorization, approvals) ever counts it. */
@@ -7360,8 +7360,8 @@ export class TelegramAdapter implements MessagingAdapter {
     };
 
     // BIAS-TO-ACTION-SPEC D10: detect the platform forward markers and persist
-    // an EXPLICIT forwarded boolean (false on a genuine row, NOT omitted) so the
-    // standing-authorization resolver can prove non-forwarded provenance.
+    // an EXPLICIT forwarded boolean (false on a genuine row, NOT omitted) so an
+    // approval reader can prove non-forwarded provenance.
     const isForwarded = !!(
       (msg as unknown as Record<string, unknown>).forward_origin
       || (msg as unknown as Record<string, unknown>).forward_from

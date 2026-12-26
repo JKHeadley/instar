@@ -43,7 +43,6 @@ describe('local tone replay boundaries', () => {
         targetStyle: 'sample-style',
         signals: { surfaceReferral: { hasLink: true, hasOnScreenWords: true, renderConfirmed: false, phrase: 'sample-screen' } },
         agentState: { sessionElapsedMs: 12345, sessionRemainingMs: null, isTimeBoxed: false },
-        standingAuthorization: { present: true, grantedAt: now - 300000, evidenceQuote: 'sample-grant' },
         agentReach: {
           browserAccounts: [], omittedAccounts: 0, keyReads: ['sample-local'],
           otherMachines: [{ machineId: 'pine', nickname: 'SamplePeer', browser: {
@@ -59,7 +58,7 @@ describe('local tone replay boundaries', () => {
         },
       });
       for (const marker of [BODY_MARKER, TURN_MARKER, 'Channel: telegram', 'sample-style', 'sample-screen',
-        'B22_SURFACE_REFERRAL', '12345', 'sample-grant', 'granted ~5m ago', 'sample-local', 'SamplePeer',
+        'B22_SURFACE_REFERRAL', '12345', 'sample-local', 'SamplePeer',
         'last verified 7 min ago', 'sample-spec', 'sample-linked', 'sample-card', 'sample-path', 'source=jev',
         'HISTORICAL EVIDENCE SCOPE']) expect(seen.prompt).toContain(marker);
       await log.recordDecisionFlushed({

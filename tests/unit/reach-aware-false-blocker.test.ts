@@ -171,7 +171,10 @@ describe('MessagingToneGate — B17 REACH sub-clause', () => {
     expect(p).toContain('cite B17_FALSE_BLOCKER when it fires');
     expect(p).toContain('only your screen / your browser can see that list');
     expect(p).toContain("the agent's key reads data, not their device");
-    expect(p).toContain('covered ONLY when a STANDING AUTHORIZATION section shows a present grant');
+    expect(p).toContain("Any OTHER send through the operator's account is NOT covered.");
+    // The part that waited for a grant nobody ever attached is gone; what it said about approvals stays, inside B17.
+    expect(p).not.toMatch(/STANDING.AUTHORIZATION/i);
+    expect(p).toContain('An approval ask is NOT a false blocker; judge B17 by its existing carve-outs.');
     expect(p).toContain('does this feel right to you');
     expect(p).toContain('when you are UNSURE whether the listed reach covers this exact errand, do NOT fire');
   });

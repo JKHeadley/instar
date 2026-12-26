@@ -245,8 +245,8 @@ describe('loadBenchmarkMirror (FD1/FD9 — untrusted mirror clamps)', () => {
 
     // The production model serving the tone gate MUST be benched + mapped — its
     // absence is what made the one pair with real traffic unmeasurable.
-    expect(tone.perModel['gpt-5.4-mini']).toBeTruthy();
-    expect(normalizeModelId('gpt-5.4-mini')).toBe('gpt-5.4-mini');
+    expect(tone.perModel['gpt-6-luna']).toBeTruthy();
+    expect(normalizeModelId('gpt-6-luna')).toBe('gpt-6-luna');
 
     // The Q0 precondition: the benched prompt hash must match the LIVE template,
     // or the detector correctly refuses to draw conclusions from it.

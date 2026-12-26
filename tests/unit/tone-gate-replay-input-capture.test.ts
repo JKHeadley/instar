@@ -218,7 +218,6 @@ describe('assessToneGateReplayEligibility refuses what it cannot prove', () => {
     gateSignalsSection: '',
     styleSection: '',
     agentStateSection: '',
-    standingAuthSection: '',
     agentReachSection: '',
     boundary: 'MSG_BOUNDARY_0123456789abcdef',
     candidateJson: JSON.stringify(`hello ${BODY_MARKER}`),

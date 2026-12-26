@@ -1,5 +1,12 @@
 # Bias to Action — ELI16
 
+> **Withdrawn on 26 December 2026.** This part has been taken out. It never had anything to decide in live use, but its
+> text was read again with every message check. What it said about approvals, that asking for one is not a mistake, stays.
+> The plan was meant to do exactly what was asked for. In use that did not come true: tried out, it noticed one of twelve
+> cases. Where it was developed, a second session now looks up whether a question was already answered before it goes
+> out. The wish for more independence and fewer needless questions stays open. One revert brings the part back.
+> The text below describes what was built then.
+
 ## What went wrong
 
 Justin told me to fix the release pipeline "on your own — this is exactly the kind of
