@@ -236,6 +236,23 @@ describe('topics with an active registry project that nobody tracks', () => {
     const rows = [record('101', 'a', 'paused'), record('102', 'b', 'completed'), record('103', 'c', 'archived'), record(undefined, 'd'), record('', 'e'), record('900', 'f')];
     expect(compose(rows).projects.map((p) => p.key)).toEqual([proj().conversationKey]);
   });
+  it('it shows the purpose its active record gives; a paused record or a blank one adds none', () => {
+    const goal = (...rows: unknown[]) => compose(rows).projects.find((p) => p.key === 'telegram:101')!.goal;
+    const lamp = { ...record('101', 'lamp'), description: ' Keep the lamp lit.\nTarget: every night. ' };
+    expect(goal(lamp)).toBe('Keep the lamp lit.\nTarget: every night.');
+    expect(goal(lamp, { ...record('101', 'old lamp', 'paused'), description: 'An older aim.' }, { ...record(101, 'lamp app'), description: '  ' })).toBe('Keep the lamp lit.\nTarget: every night.');
+    expect(goal(record('101', 'lamp'))).toBe('');
+  });
+  it('a finished card of a project that is no longer listed is left out; an open one and a loose finished one stay', () => {
+    const cards = (lane: string) => board([{ id: 'wc_8', title: 'Paint the lamp', projectKey: 'telegram:101' }, { id: 'wc_9', title: 'Loose', projectKey: null }], lane);
+    const loose = (lane: string, cos: Parameters<typeof composeProjects>[0] = [proj()], rows: unknown[] = []) => compose(rows, cos, {}, cards(lane)).notInProject.map((c) => c.id);
+    expect(loose('done')).toEqual(['wc_9']);
+    expect(loose('waiting-on-you')).toEqual(['wc_8', 'wc_9']); expect(loose('with-agent')).toEqual(['wc_8', 'wc_9']);
+    // While the projects cannot be read, nobody can say that one is closed.
+    expect(loose('done', 'failed')).toEqual(['wc_8', 'wc_9']);
+    const listed = compose([record('101', 'harbour-lights')], [proj()], {}, cards('done'));
+    expect(listed.projects.find((p) => p.key === 'telegram:101')!.cards.map((c) => c.id)).toEqual(['wc_8']);
+  });
   it('a card of such a project stands under it, no longer among the loose ones', () => {
     const a = compose([record('101', 'harbour-lights')], [proj()], {}, board([{ id: 'wc_7', title: 'Paint the lamp', projectKey: 'telegram:101' }]));
     expect(a.projects.find((p) => p.key === 'telegram:101')!.cards.map((c) => c.id)).toEqual(['wc_7']);

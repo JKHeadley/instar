@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-project-shows-its-recorded-purpose",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:05:56.233Z",
+  "artifactPath": "upgrades/side-effects/group-project-shows-its-recorded-purpose.md",
+  "artifactSha256": "d6f18c3091693f1a0b6c91eb88019e43d7acf36d48be9c0575cd00c43b108703",
+  "coveredFiles": [
+    "src/core/workFrontDoorsGraph.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two source files, one read that builds a page. The text comes from a record that is already read, and one kind of card is left out. No route, setting, model call, timer, stored record or migration. One revert restores the old page.",
+  "eli16Path": "upgrades/side-effects/project-shows-its-recorded-purpose.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-shows-its-recorded-purpose.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "64950d8f791c692433b3b34dc6e7468a1fb088d383906dbe05446a675e2f0711",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:05:56.666Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one read of the Work page changes."
+  }
+}

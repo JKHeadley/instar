@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-26T13:06:21.942Z",
+  "slug": "group-project-shows-its-recorded-purpose",
+  "headCommit": "6c3d47eb53aeff55eed05e32242f70407993ca86",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/workFrontDoorsGraph.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "64950d8f791c692433b3b34dc6e7468a1fb088d383906dbe05446a675e2f0711",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one read of the Work page changes."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two source files, one read that builds a page. The text comes from a record that is already read, and one kind of card is left out. No route, setting, model call, timer, stored record or migration. One revert restores the old page.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T13-05-56-233Z-group-project-shows-its-recorded-purpose-197c3759.json",
+      "hash": "37d64e51271855dda1eee5ccd9e7ce1e25e522b5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-shows-its-recorded-purpose.md",
+      "hash": "722aec47f72c821136b6e24e1411728db6b8fa91",
+      "stagedHash": "722aec47f72c821136b6e24e1411728db6b8fa91"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 336
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 104
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 82
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 30
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 115
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 160
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 110
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 737
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/workFrontDoorsGraph.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0df8b577757e71092195f1a81df644322782936e",
+        "stagedBlob": "b359f86aa130c15e89510523d71448ffc22030cc"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "c8db2b67dcc1ac5dbfd08b7e42e5961c757cb420",
+        "stagedBlob": "6c8fa91ad56e8c328c7008d7a3bd1f7e53f44c4a"
+      }
+    ]
+  }
+}

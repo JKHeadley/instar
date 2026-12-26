@@ -93,7 +93,7 @@ describe('project roster inventory — production wiring', () => {
     const loop = loopWithOneProject();
     const app = await boot(loop, async (tracker) => {
       for (const id of ['lights-web', 'lights-app']) {
-        await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'd', phases: [{ id: 'p', name: 'P' }] });
+        await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'Keep the harbour lit.', phases: [{ id: 'p', name: 'P' }] });
         await tracker.update(id, { telegramTopicId: '202' });
       }
     });
@@ -103,7 +103,7 @@ describe('project roster inventory — production wiring', () => {
     expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202']);
     expect(rows.find((p) => p.key === CK)).toHaveProperty('actions');
     const row = rows.find((p) => p.key === 'telegram:202')!;
-    expect(row).toMatchObject({ title: 'Harbour Lights', state: 'unknown', stateWords: 'Recorded as active, no progress check' });
+    expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'unknown', stateWords: 'Recorded as active, no progress check' });
     expect(row).not.toHaveProperty('actions');
     expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
   });

@@ -339,9 +339,12 @@ The Work list (`GET /work/projects`) follows the same rule (a read of the list o
 2026-12-25 missed such topics): each topic with an active registry project and no tracking is one
 row under the topic's name, also when two active projects share the topic. It
 has no checks and no actions, says "Recorded as active, no progress check",
-and creates no tracking. An unreadable registry is named in `couldNotCheck`.
+shows the purpose written in the registry record when it is opened, and creates
+no tracking. An unreadable registry is named in `couldNotCheck`.
 Closing a project ends its tracking but leaves its registry record active, so
 a topic whose tracking was closed gets no such row. Reopening brings the tracked
 row back. A registry record made after the closing is a new start and is shown,
 and so is one without a readable date.
 If the closings cannot be read, the topics stay and the gap is named.
+A finished card whose project is not in the list is left out of the cards in no
+project; the board keeps it under Done. An open card of such a project stays there.

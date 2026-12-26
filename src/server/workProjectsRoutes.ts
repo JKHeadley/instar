@@ -122,8 +122,8 @@ export interface ProjectRow {
  */
 export type UntrackedProjectRow = Omit<ProjectRow, 'latestReport' | 'waitingOnYou' | 'checks' | 'stopped' | 'bindingRef' | 'actions'>;
 export const UNTRACKED_WORDS = 'Recorded as active, no progress check';
-/** The registry's active topics with the name to show (null: none known), and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null }>; couldNotCheck: string[] }
+/** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
+export interface RegistryTopics { topics: Array<{ conversationKey: string; title: string | null; goal?: string }>; couldNotCheck: string[] }
 
 export interface ProjectsAnswer {
   schemaVersion: number; viewer: { role: NeedsViewerRole };
@@ -366,14 +366,15 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   for (const c of b.cards) {
     const { projectKey, ...card } = c;
     if (projectKey && keys.has(projectKey)) (byKey.get(projectKey) ?? byKey.set(projectKey, []).get(projectKey)!).push(card);
-    else notInProject.push(card);
+    // A finished card goes with its project: once that is closed or paused it is on the board's Done only. An open one stays in sight.
+    else if (!projectKey || card.lane !== 'done' || cos === 'failed') notInProject.push(card);
   }
   const cardsOf = (key: string) => {
     const cards = byKey.get(key) ?? [];
     return { cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT) };
   };
   const untrackedRows: UntrackedProjectRow[] = untracked.map((t) => ({
-    key: t.conversationKey, title: t.title ?? '', goal: '', state: 'unknown', stateWords: UNTRACKED_WORDS, stateSince: null, lastCheckAt: null,
+    key: t.conversationKey, title: t.title ?? '', goal: t.goal ?? '', state: 'unknown', stateWords: UNTRACKED_WORDS, stateSince: null, lastCheckAt: null,
     waitFacet: null, paused: null, why: null, done: { items: [], met: 0, total: 0, checkedByYou: 0, waitingForYou: 0 },
     ...cardsOf(t.conversationKey), conversationKey: t.conversationKey,
   }));
@@ -429,11 +430,13 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
     const closedAt = closed.get(`telegram:${registryTopicId(row.telegramTopicId)}`);
     return closedAt === undefined || !(Date.parse(String(row.createdAt)) <= closedAt); // no readable date: shown
   });
+  const purposes = new Map<number | null, string>(); // the last active record that has one
+  for (const r of open) if (r.status === 'active' && typeof r.description === 'string' && r.description.trim()) purposes.set(registryTopicId(r.telegramTopicId), r.description.trim());
   const topics = [...activeRegistryTopics(open, src.chiefOfStaffTopicId)].map(([topicId, titles]) => {
     const conversationKey = `telegram:${topicId}`;
     let stored: unknown = null;
     try { stored = src.topicName(topicId); } catch { namesFailed = true; } // @silent-fallback-ok — named in couldNotCheck; the recorded title stands in
-    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])) };
+    return { conversationKey, title: topicDisplayName(topicId, stored, projectTitlesByTopic([{ conversationKey, title: titles[0] }])), goal: purposes.get(topicId) ?? '' };
   });
   return { topics, couldNotCheck: namesFailed ? [...couldNotCheck, 'the topic names'] : couldNotCheck };
 }
