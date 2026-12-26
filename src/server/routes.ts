@@ -601,6 +601,8 @@ import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { readProfileRequest } from '../core/citedProfileRequest.js';
+import { claimModelOrder } from '../core/ownerModelOrder.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { TopicCreationProvenanceStore, checkCitation, parseOnBehalfOf, crossTopicEligible, safeConversationName, CROSS_TOPIC_FIELDS, type CitationDeps } from '../core/topicCreationProvenance.js';
 import { StageTransitionWiringError, validateStageTransition } from '../core/StageTransitionValidator.js';
@@ -15428,6 +15430,11 @@ export function createRoutes(ctx: RouteContext): Router {
     // identity-security-creation-provenance v5: `confirmIn` — the owner asked for this change in
     // another conversation; the proposal and the owner's "yes" happen THERE, and the yes applies the
     // change here. Checked now and again when the yes arrives (crossTopicEligible).
+    const crossEnabled = () => {
+      const switchLive = ctx.liveConfig?.get<boolean | undefined>('security.crossTopicConfirm.enabled', undefined)
+        ?? (ctx.config as { security?: { crossTopicConfirm?: { enabled?: boolean } } }).security?.crossTopicConfirm?.enabled;
+      return resolveDevAgentGate(switchLive, ctx.config);
+    };
     let confirmIn: number | null = null;
     if (body.confirmIn !== undefined) {
       const raw = body.confirmIn;
@@ -15446,9 +15453,7 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
       // Ships behind the umbrella's per-piece switch: live on a development agent, dark on the fleet.
-      const switchLive = ctx.liveConfig?.get<boolean | undefined>('security.crossTopicConfirm.enabled', undefined)
-        ?? (ctx.config as { security?: { crossTopicConfirm?: { enabled?: boolean } } }).security?.crossTopicConfirm?.enabled;
-      if (!resolveDevAgentGate(switchLive, ctx.config)) {
+      if (!crossEnabled()) {
         res.status(503).json({ ok: false, reason: 'confirmIn-dark' });
         return;
       }
@@ -15512,6 +15517,61 @@ export function createRoutes(ctx: RouteContext): Router {
     const name = safeConversationName(ctx.telegram.getTopicName(Number(gate.key)), gate.key);
     const rendered = gate.surface.renderProposalEcho(gate.key, patch, name);
     if (!rendered.ok) { res.status(400).json({ ok: false, message: rendered.reply }); return; }
+    // Only a pointer comes from the caller. The server supplies both the words and the principal.
+    if (confirmIn !== null && remindId === undefined && Number.isSafeInteger(body.sourceMessageId)
+        && Number(body.sourceMessageId) > 0
+        && Object.keys(body).every(k => k === 'sourceMessageId' || k === 'confirmIn' || CROSS_TOPIC_FIELDS.includes(k))) {
+      const telegram = ctx.telegram;
+      const ref = { topicId: confirmIn, messageId: Number(body.sourceMessageId) };
+      const target = Number(gate.key);
+      const title = telegram.getTopicName(target);
+      const read = () => {
+        try {
+          const regime = gate.surface.currentRegime();
+          if (Object.keys(rendered.patch).some(k => k !== 'framework') && (!regime.enabled || regime.dryRun)) return null;
+          if (!crossEnabled() || ctx.topicOperatorStore?.getOperator(echoTopic)?.platform !== 'telegram'
+              || telegram.getTopicName(target) !== title || !crossTopicEligibilityFor(echoTopic, gate.key).ok
+              || profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, String(echoTopic), gate.key,
+                !!ctx.coordinator?.enabled) !== contextStamp) return null;
+          return readProfileRequest({ ref, target, patch: rendered.patch, citation: ownerCitationDeps(),
+            history: telegram.getTopicHistory(echoTopic, 20), names: telegram.listTopicNames(),
+            fresh: at => proposals.freshSource(at) });
+        } catch {
+          // @silent-fallback-ok: unreadable evidence never permits a write. The usual question remains.
+          return null;
+        }
+      };
+      const proof = read();
+      if (proof) {
+        try {
+          if (!claimModelOrder(ctx.config.stateDir, proof.uid, ref, { at: proof.at, target, patch: rendered.patch,
+            recommendation: proof.recommendation })) {
+            res.status(409).json({ ok: false, targetTopicId: gate.key, reason: 'source-already-used' });
+            return;
+          }
+          const result = await gate.surface.applyWrite({
+            topicKey: gate.key, patch: rendered.patch, origin: 'propose-confirm', discloseInReply: true,
+            principal: { kind: 'operator', platform: 'telegram', uid: proof.uid }, agentComposedPayload: true,
+            crossTopicConfirm: { sourceTopicId: echoTopic },
+            confirmation: { echo: rendered.echo, name, eligible: () => JSON.stringify(read()) === JSON.stringify(proof) },
+          });
+          const applied = result.ok && !result.shadowed?.length && !result.refusedFields?.length;
+          const reply = '“' + name + '” (' + gate.key + '). ' + result.reply;
+          const outcome = { ...result, targetTopicId: gate.key, applied, reply };
+          try {
+            requireTelegramDelivery(await withNotificationEnvelope(verifiedReplyEnvelope('profile-owner-request'),
+              () => telegram.sendToTopic(echoTopic, reply)));
+          } catch (err) {
+            res.status(502).json({ ...outcome, delivered: false, error: operatorError(err, res.app?.locals?.stateDir) });
+            return;
+          }
+          res.status(result.ok ? 200 : 409).json(outcome);
+        } catch (err) {
+          res.status(500).json({ ok: false, targetTopicId: gate.key, error: operatorError(err, res.app?.locals?.stateDir) });
+        }
+        return;
+      }
+    }
     const attempt = typeof remindId === 'string'
       ? proposals.remind(String(echoTopic), remindId, rendered.echo, contextStamp)
       : proposals.begin(String(echoTopic), gate.key, rendered.patch, rendered.echo, contextStamp);

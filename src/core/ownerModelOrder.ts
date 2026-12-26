@@ -45,6 +45,21 @@ export interface OwnerModelOrderInput {
   surface: Pick<TopicProfileWriteSurface, 'applyWrite' | 'currentRegime'>;
 }
 
+// Both paths consume the same Telegram message at most once, even across restarts.
+export function claimModelOrder(stateDir: string, sender: string, ref: { topicId: number; messageId: number },
+  details: Record<string, unknown>): boolean {
+  const folder = path.join(stateDir, 'local-state', 'owner-model-orders');
+  const id = createHash('sha256').update(JSON.stringify([sender, ref])).digest('hex');
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(path.join(folder, id + '.json'), JSON.stringify({ ...ref, ...details }), { flag: 'wx', mode: 0o600, flush: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+  return true;
+}
+
 /** Only the live first-party Telegram handler calls this. A citation in a POST grants nothing. */
 export async function handleOwnerModelOrder(input: OwnerModelOrderInput): Promise<string | null> {
   const order = parseOwnerModelOrder(input.text);
@@ -69,18 +84,10 @@ export async function handleOwnerModelOrder(input: OwnerModelOrderInput): Promis
 
   // One claim per original event, before the first await. Redelivery cannot expand
   // a partial batch to new sessions, including after a process restart.
-  const folder = path.join(input.stateDir, 'local-state', 'owner-model-orders');
-  const id = createHash('sha256').update(JSON.stringify([input.sender, ref])).digest('hex');
-  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  try {
-    fs.writeFileSync(path.join(folder, id + '.json'), JSON.stringify({
-      ...ref, at: original.cited.at, from: order.from, to: order.to,
-      targets: targets.map(t => [t.topic, t.generation]),
-    }), { flag: 'wx', mode: 0o600, flush: true });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return 'I already received this order. I did not repeat it.';
-    throw err;
-  }
+  if (!claimModelOrder(input.stateDir, input.sender, ref, {
+    at: original.cited.at, from: order.from, to: order.to,
+    targets: targets.map(t => [t.topic, t.generation]),
+  })) return 'I already received this order. I did not repeat it.';
 
   const unchanged: string[] = [];
   const saved: string[] = [];

@@ -435,6 +435,96 @@ describe('identity-security-creation-provenance v5: propose with confirmIn', () 
     };
   }
 
+  function cited(text: string, options: { advice?: string; overrides?: Record<string, unknown>;
+      names?: Array<[number, string]>; changed?: boolean; later?: string; destBinding?: number } = {}) {
+    const bundle = buildBundle({ enabled: true, dryRun: false }, { boundOperator: false });
+    const f = fakes({ destBinding: options.destBinding });
+    const row = { topicId: 4321, messageId: 41, timestamp: new Date().toISOString(), text,
+      fromUser: true, telegramUserId: OWNER, forwarded: false, authorship: 'human', ...options.overrides };
+    const history = [
+      ...(options.advice ? [{ topicId: 4321, messageId: 40, timestamp: row.timestamp, fromUser: false,
+        provenance: 'agent', text: options.advice }] : []), row,
+      ...(options.later ? [{ ...row, text: options.later, messageId: 42 }] : []),
+    ];
+    let epoch = 1;
+    const { getOperator, getBinding } = f.extra.topicOperatorStore;
+    const app = buildApp(bundle, { ...f.extra, meshSelfId: 'local',
+      topicOperatorStore: { ...f.extra.topicOperatorStore,
+        getOperator: (t: number | string) => (String(t) === '4321' ? { platform: 'telegram', uid: String(OWNER) } : getOperator(t)),
+        getBinding: (t: number | string) => (String(t) === '4321' ? null : getBinding(t)) },
+      sessionOwnershipRegistry: { read: () => ({ ownerMachineId: 'local', ownershipEpoch: epoch, status: 'active' }) },
+      telegram: { ...f.extra.telegram, getTopicName: (t: number) => (t === 23 ? 'Scaling' : t === 4321 ? 'Main' : null),
+        findTopicMessage: () => ({ entry: row }),
+        getTopicHistory: () => history, listTopicNames: () => options.names ?? [[23, 'Scaling'], [4321, 'Main']] } });
+    if (options.changed) {
+      const apply = bundle.surface.applyWrite.bind(bundle.surface);
+      bundle.surface.applyWrite = input => { epoch++; return apply(input); };
+    }
+    const submit = (patch: Record<string, string> = { framework: 'codex-cli' }) =>
+      request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+        .send({ ...patch, confirmIn: 4321, sourceMessageId: 41 });
+    return { bundle, submit, sends: f.sends };
+  }
+
+  const model = { framework: 'codex-cli', model: 'gpt-6.3-astra' };
+  const advice = 'I recommend delegating planning to a dedicated 📆 Scaling topic running GPT-6.3 Astra in Persistent Mode.';
+  const order = 'Switch Scaling to Codex.';
+
+  it('binds an explicit acceptance to the adjacent recommendation for a new topic and saves only engine and model', async () => {
+    const h = cited('Yes, let’s do what you recommend.', { advice });
+    const res = await h.submit(model);
+    expect(res.body).toMatchObject({ applied: true, targetTopicId: '23' });
+    expect(h.bundle.store.resolve(23)).toMatchObject(model);
+    expect(h.bundle.store.resolve(4321)).toBeNull();
+    expect(h.sends).toHaveLength(1);
+    expect(h.sends[0].text).toContain('Scaling');
+  });
+
+  it('uses the topic number to resolve duplicate titles and consumes the original once', async () => {
+    const h = cited('Use Codex for topic 23.', { names: [[23, 'Scaling'], [24, 'Scaling']] });
+    await h.submit().expect(200);
+    expect((await h.submit()).body.reason).toBe('source-already-used');
+    expect(h.bundle.store.resolve(23)?.framework).toBe('codex-cli');
+    expect(h.sends).toHaveLength(1);
+  });
+
+  it('rechecks the placement epoch inside the write', async () => {
+    const h = cited(order, { changed: true });
+    await h.submit().expect(409);
+    expect(h.bundle.store.resolve(23)).toBeNull();
+  });
+
+  it.each([
+    ['another person', order, { overrides: { telegramUserId: OWNER + 1 } }],
+    ['another conversation', order, { overrides: { topicId: 72 } }],
+    ['an expired request', order, { overrides: { timestamp: new Date(Date.now() - 3_600_000).toISOString() } }],
+    ['a forwarded request', order, { overrides: { forwarded: true } }],
+    ['an unrelated original', 'What is the plan?', {}],
+    ['a project selected by the agent later', 'This project should use GPT 6.3 Astra.', {}, model],
+    ['an ambiguous title', order, { names: [[23, 'Scaling'], [24, 'Scaling']] }],
+    ['a later reversal', order, { later: 'Wait.' }],
+    ['an unsupported extra setting', order, {}, { framework: 'codex-cli', effort: 'high' }],
+    ['yes without advice', 'Yes', {}],
+    ['a bare yes with no verified reply target', 'Yes', { advice }, model],
+    ['a condition after the recommendation', 'Do as you recommend.', { advice: 'I recommend switching Scaling to Codex. Only after the tests finish.' }],
+    ['a later date', 'Do as you recommend.', { advice: 'I recommend switching Scaling to Codex. Once Friday is over.' }],
+    ['a qualification inside the recommendation', 'Do as you recommend.', { advice: 'I recommend delegating only after tests finish to a dedicated Scaling topic running Codex.' }],
+    ['a longer project discussion', 'Do as you recommend.', { advice: advice + '\n\nThe other project can review it.' }, model],
+    ['advice for another destination', 'Do as you recommend.', { advice: 'I recommend switching Main to Codex.' }],
+    ['a different model', 'Do as you recommend.', { advice }, { framework: 'codex-cli', model: 'gpt-6.2-astra' }],
+  ] as Array<[string, string, Parameters<typeof cited>[1], Record<string, string>?]>)('keeps the question for %s', async (_, text, options, patch) => {
+    const h = cited(text, options);
+    const res = await h.submit(patch);
+    expect(res.body.requestId).toMatch(/^R-/);
+    expect(h.bundle.store.resolve(23)).toBeNull();
+    expect(h.bundle.confirmSlots.proposals.list('4321')).toHaveLength(1);
+  });
+
+  it('refuses a cited request for another operator or a model outside the catalog', async () => {
+    await cited(order, { destBinding: OWNER + 1 }).submit().expect(422);
+    await cited(order).submit({ framework: 'codex-cli', model: 'imaginary-model' }).expect(400);
+  });
+
   it('keeps two identified proposals and sends an explicit reminder without creating another', async () => {
     const bundle = buildBundle(FLEET_REGIME, { boundOperator: false });
     const f = fakes(); const app = buildApp(bundle, f.extra);

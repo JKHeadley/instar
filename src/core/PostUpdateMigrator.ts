@@ -946,6 +946,8 @@ const TOPIC_PROFILE_PLAIN_REQUEST_REWORDING: ReadonlyArray<readonly [string, str
     'that message IS the confirmation when it comes from the operator of this conversation. Do not ask them again: write it directly (`POST /topic-profile/TOPIC_ID`, same headers and fields as the propose call below), then tell them once the new model really answers. Accepted is not running, and a field listed under `shadowed` or `refusedFields` was not applied. Ask only when something is missing: no model named, a model this machine does not offer, or an idea instead of a request ("should we use Codex here?"). For another conversation, for a request from anyone else, or when the direct write is refused, use propose; never go around a refusal.'],
   ['Other requests use the proposal flow.',
     'Other requests about another conversation use the proposal flow.'],
+  ['Other requests about another conversation use the proposal flow.',
+    'For a change to another conversation, call POST /topic-profile/TARGET_ID/propose with confirmIn set to the source topic number and sourceMessageId set to the original Telegram message number. Include only the requested framework, model, modelTier, thinkingMode or effort. The server checks the owner’s request or acceptance of a specific recommendation and sends the result there. If the evidence is unclear it sends the usual question. A claimed message is used up on the first attempt. If the server explicitly refused the write and nothing changed, ask once through the ordinary proposal without sourceMessageId. A used message alone does not prove failure. If delivery failed or the outcome is uncertain, check the target first and do not repeat a completed change. Do not claim a saved setting is already running.'],
   ['**Propose a pin for the operator\'s "yes" (my write path):**',
     '**Propose a pin for the operator\'s "yes" (another conversation, another person, or a refused direct write):**'],
 ];
@@ -18588,7 +18590,7 @@ ${topicProfileProposeBullet(port)}
       }
     }
 
-    // Plain request = confirmation: reword the three sentences on agents that already have the
+    // Plain request = confirmation: reword the shipped sentences on agents that already have the
     // section. Exact matches only, so an edited sentence is left alone; a second run finds nothing.
     const plainRequestContent = rewordTopicProfilePlainRequest(content);
     if (plainRequestContent !== content) {
