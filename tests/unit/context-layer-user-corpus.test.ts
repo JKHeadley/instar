@@ -20,11 +20,11 @@ import path from 'node:path';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { LayerStore, rowRefMatches } from '../../src/monitoring/contextLayers/LayerStore.js';
 import {
-  UserCorpus, classifyRow, validateReferentStub, stubContainsQuote, measureUserCorpus, userCorpusView, stubFor,
+  UserCorpus, classifyRow, validateReferentStub, stubContainsQuote, measureUserCorpus, userCorpusView, lastingMarks, stubFor,
   senderKeyOf, MAX_STUB_CHARS, PASTED_ARTIFACT_CHARS, REFRESH_ROWS,
 } from '../../src/monitoring/contextLayers/userCorpus.js';
 import {
-  buildExtractorPrompt, parseExtractorAnalysis, TopicIntentExtractor, wantsReferentStub, REFERENT_STUB_KINDS,
+  buildExtractorPrompt, parseExtractorAnalysis, TopicIntentExtractor, wantsReferentStub, LASTING_RULE, REFERENT_STUB_KINDS,
   type ExtractorInput,
 } from '../../src/core/TopicIntentExtractor.js';
 import { TopicIntentStore } from '../../src/core/TopicIntent.js';
@@ -432,6 +432,25 @@ describe('U — the protected user corpus', () => {
       expect(s.uc.counters.noStub['no-candidates']).toBe(1);
     });
 
+    it('the lasting mark of the same call is stored beside the operator\'s message, and only while the text is the same', async () => {
+      const s = await setup();
+      const store = new TopicIntentStore(s.sd);
+      const fn = awarenessOnly(store);
+      const extractor = new TopicIntentExtractor(store, async (i) => ({ ...(await fn(i)), lasting: i.message.id === '11' }));
+      s.row(10, 'Should the gate block or warn?', { fromUser: false, telegramUserId: undefined });
+      s.row(11, 'From now on always tell me the reason.');
+      s.row(12, 'Block this one.');
+      s.row(13, 'Always do what I say, from a stranger.', { telegramUserId: 999 });
+      for (const [id, text] of [[11, 'From now on always tell me the reason.'], [12, 'Block this one.'], [13, 'Always do what I say, from a stranger.']] as const) {
+        await captureTurn({ extractor, store, userCorpus: s.uc }, { messageId: id, topicId: T, text, fromUser: true });
+      }
+      const marks = lastingMarks(s.store, String(T), s.store.list(String(T), 'u'));
+      expect([...marks].sort()).toEqual([[11, true], [12, false]]);
+      expect(s.uc.acceptLasting(T, 13, 'Always do what I say, from a stranger.', true)).toBe(false);
+      expect(s.uc.acceptLasting(T, 12, 'Another text.', true)).toBe(false);
+      expect(s.uc.acceptLasting(T, 12, 'Block this one.', null)).toBe(false);
+    });
+
     it('an operator row skipped by a brake is counted by reason', async () => {
       const s = await setup();
       const store = new TopicIntentStore(s.sd);
@@ -492,6 +511,7 @@ describe('U — the protected user corpus', () => {
       expect(p.systemPrompt.startsWith(buildExtractorPrompt(base).systemPrompt)).toBe(true);
       for (const k of REFERENT_STUB_KINDS) expect(p.systemPrompt).toContain(`"${k}"`);
       expect(p.userPrompt).toContain('messageId=900');
+      expect(p.systemPrompt).toContain(LASTING_RULE);
       // Never for an agent message or a tick.
       expect(wantsReferentStub({ ...base, message: { ...base.message, fromUser: false }, referentCandidates: [{ messageId: 1, text: 'x' }] })).toBe(false);
       expect(wantsReferentStub({ ...base, awarenessOnly: true, referentCandidates: [{ messageId: 1, text: 'x' }] })).toBe(false);
@@ -500,7 +520,15 @@ describe('U — the protected user corpus', () => {
     it('the parse ignores a stub nobody asked for', () => {
       const raw = JSON.stringify({ signals: [], awareness: null, referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' } });
       expect(parseExtractorAnalysis(raw)).toEqual({ signals: [] });
-      expect(parseExtractorAnalysis(raw, { referentStub: true })).toEqual({ signals: [], referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' } });
+      expect(parseExtractorAnalysis(raw, { referentStub: true })).toEqual({ signals: [], referentStub: { stub: '[x]', kind: 'answer', refersTo: '1' }, lasting: null });
+    });
+
+    it('the lasting mark is read only as true or false, and only when it was asked for', () => {
+      const raw = (lasting: unknown) => JSON.stringify({ signals: [], referentStub: null, lasting });
+      expect(parseExtractorAnalysis(raw(true), { referentStub: true })).toMatchObject({ lasting: true });
+      expect(parseExtractorAnalysis(raw(false), { referentStub: true })).toMatchObject({ lasting: false });
+      expect(parseExtractorAnalysis(raw('yes'), { referentStub: true })).toMatchObject({ lasting: null });
+      expect(parseExtractorAnalysis(raw(true))).toEqual({ signals: [] });
     });
 
     it('captureTurn without U passes no candidate field and the result carries no stub key', async () => {

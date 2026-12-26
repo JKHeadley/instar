@@ -39,8 +39,9 @@ import type { ContextLayerRecordType } from '../contextLayerKind.js';
 /**
  * `watermark`: the per-topic chunk coverage watermark (§6.5), a machine-local
  * sidecar: never replicated (each machine's transcripts are its own).
+ * `u-lasting`: whether a message of the operator still holds once it is answered; local, it only orders the short text.
  */
-export const DERIVED_TYPES = ['h1', 'h2', 'h3', 'chunk', 'c2', 'u-stub', 'probe', 'watermark'] as const;
+export const DERIVED_TYPES = ['h1', 'h2', 'h3', 'chunk', 'c2', 'u-stub', 'u-lasting', 'probe', 'watermark'] as const;
 export type DerivedType = typeof DERIVED_TYPES[number];
 /** `u-mark`: U's per-topic listing watermark (a row id on THIS machine's TopicMemory; never replicated). */
 export const PROTECTED_TYPES = ['anchor', 'ledger-entry', 'u', 'u-mark'] as const;
@@ -183,7 +184,7 @@ function protectedDataOk(v: unknown, depth = 0): boolean {
 
 /** The replicated record type for a stored type (U bodies are rows, only their stubs replicate). */
 const REPLICATED_TYPE: Record<string, ContextLayerRecordType | null> = {
-  h1: 'h1', h2: 'h2', h3: 'h3', chunk: 'chunk', c2: 'c2', 'u-stub': 'u-stub', probe: null, watermark: null,
+  h1: 'h1', h2: 'h2', h3: 'h3', chunk: 'chunk', c2: 'c2', 'u-stub': 'u-stub', 'u-lasting': null, probe: null, watermark: null,
   anchor: 'anchor', 'ledger-entry': 'ledger-entry', u: null, 'u-mark': null,
 };
 

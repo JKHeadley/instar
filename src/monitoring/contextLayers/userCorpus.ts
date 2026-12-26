@@ -197,6 +197,18 @@ export function stubFor(store: LayerStore, topicKey: string, messageId: number):
   return { text: String(stub!.data.stub ?? ''), kind: kind as ReferentStubKind, refersTo: stub!.data.refersTo };
 }
 
+/** The lasting marks that still belong to their message, by message id. Unmarked messages are absent. */
+export function lastingMarks(store: LayerStore, topicKey: string, us: readonly StoredRecord[]): Map<number, boolean> {
+  const marks = new Map(store.list(topicKey, 'u-lasting').map((r) => [r.entryKey, r.data]));
+  const out = new Map<number, boolean>();
+  for (const u of us) {
+    const m = marks.get(u.entryKey);
+    const r0 = u.rows?.[0];
+    if (r0 && typeof m?.lasting === 'boolean' && m.quoteSha256 === r0.sha256) out.set(r0.messageId, m.lasting);
+  }
+  return out;
+}
+
 export interface UserCorpusMeasure {
   topicKey: string;
   /** Rows listed in U, by label: messages and estimated tokens (chars/4). */
@@ -492,6 +504,15 @@ export class UserCorpus {
     if (!res.written) { this.counters.stubWriteFailed++; return { written: false, reason: 'write-failed' }; }
     this.counters.stubsWritten++;
     return { written: true };
+  }
+
+  /** Store the recorder's lasting mark beside the operator's message it was given for. Never throws. */
+  acceptLasting(topicId: number, messageId: number, userText: string, lasting: boolean | null): boolean {
+    if (lasting === null) return false;
+    const rec = this.o.store.read(String(topicId), 'u', entryKeyFor(messageId));
+    const r0 = rec?.rows?.[0];
+    if (rec?.data.label !== 'operator' || !r0 || rowRefFor(messageId, userText).sha256 !== r0.sha256) return false;
+    return this.o.store.writeDerived(String(topicId), 'u-lasting', entryKeyFor(messageId), { lasting, quoteSha256: r0.sha256 }, this.meta(messageId, this.now(), 'derived', 'derived')).written;
   }
 
   status(): { operatorBinding: 'wired' | 'unavailable'; backfilling: number[]; counters: UserCorpusCounters } {

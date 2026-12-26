@@ -78,6 +78,12 @@ export interface ExtractorInput {
 export const REFERENT_STUB_KINDS = ['answer', 'directive', 'question', 'hypothetical', 'rejection', 'other'] as const;
 export type ReferentStubKind = typeof REFERENT_STUB_KINDS[number];
 
+/**
+ * What makes a message of the operator lasting. One wording for every place
+ * that asks for the mark; it only orders what a short recovery text shows first.
+ */
+export const LASTING_RULE = `true when the message says something that should still guide the agent weeks later: how the operator wants things done in general, a standing permission, limit, priority or goal, or an ongoing request ("always", "never", "from now on", "in general", "regularly", or the same meaning without such words). false for everything that is over once it is done or answered: a question, a single order, a yes or no to one item, a status remark, a reaction. When one message holds both, true.`;
+
 /** An agent message a stub may name: its TopicMemory message id and its text. */
 export interface ReferentCandidate { messageId: number; text: string }
 
@@ -119,6 +125,8 @@ export interface ExtractorAnalysis {
   awareness?: AwarenessDraft;
   /** Present only when the input asked for a stub (`wantsReferentStub`); null when the model gave none. */
   referentStub?: ReferentStubProposal | null;
+  /** Asked for with the stub: does the operator's message still hold once it is answered? null when the model did not say. */
+  lasting?: boolean | null;
 }
 
 /** Legacy array results remain accepted for injected tests and rolling upgrades. */
@@ -140,6 +148,8 @@ export interface ExtractorResult {
    * message's own processing never depends on it.
    */
   referentStub?: ReferentStubProposal | null;
+  /** The model's lasting mark, asked for with the stub. */
+  lasting?: boolean | null;
 }
 
 export class TopicIntentExtractor {
@@ -221,7 +231,7 @@ export class TopicIntentExtractor {
       arcTransitioned,
       awarenessStaleIgnored,
       awarenessAnchorCorrected,
-      ...(wantsReferentStub(input) ? { referentStub: Array.isArray(raw) ? null : (raw.referentStub ?? null) } : {}),
+      ...(wantsReferentStub(input) ? { referentStub: Array.isArray(raw) ? null : (raw.referentStub ?? null), lasting: Array.isArray(raw) ? null : (raw.lasting ?? null) } : {}),
     };
   }
 
@@ -339,7 +349,9 @@ REFERENT STUB: this new message is the operator's own. In the SAME JSON object, 
 - stub: ONE line, at most 160 characters, starting with "[" and ending with "]". Describe the referent (the agent's question or proposal) in your own words. NEVER copy the operator's words into the stub; the stub is written beside their message, never into it.
 - kind: "answer" (answers the agent's question), "directive" (tells the agent to do something), "question" (asks the agent something), "hypothetical" (explores a what-if without deciding), "rejection" (declines or rejects the agent's proposal), "other".
 - refersTo: one of the candidate messageIds listed under "Agent messages this one may respond to".
-- If the message responds to none of them, set "referentStub":null.`;
+- If the message responds to none of them, set "referentStub":null.
+
+LASTING: also add a top-level field "lasting": true or false. ${LASTING_RULE}`;
 
   const refsBlock = input.existingRefs.length === 0
     ? '(no existing refs tracked yet)'
@@ -366,7 +378,7 @@ Return the JSON object with signals + all three awareness levels.`;
     .map((c) => `- messageId=${c.messageId} text=${FENCE}\n${truncate(c.text, MAX_REFERENT_CANDIDATE_CHARS)}\n${FENCE_END}`).join('\n');
   return {
     systemPrompt: systemPrompt + stubSystem,
-    userPrompt: `${userPrompt}\n\nAgent messages this one may respond to (oldest first):\n${candidatesBlock}\n\nAlso include "referentStub" (or null) in the same JSON object.`,
+    userPrompt: `${userPrompt}\n\nAgent messages this one may respond to (oldest first):\n${candidatesBlock}\n\nAlso include "referentStub" (or null) and "lasting" in the same JSON object.`,
   };
 }
 
@@ -422,13 +434,13 @@ export function parseExtractorAnalysis(raw: string, opts: { referentStub?: boole
         signals,
         ...(awareness ? { awareness } : {}),
         // Only an input that asked for a stub reads one: with the layers off the parse is unchanged.
-        ...(opts.referentStub ? { referentStub: pickReferentStub(parsed.referentStub) } : {}),
+        ...(opts.referentStub ? { referentStub: pickReferentStub(parsed.referentStub), lasting: typeof parsed.lasting === 'boolean' ? parsed.lasting : null } : {}),
       };
     } catch {
       // @silent-fallback-ok — malformed v2 model output is converted into the
       // structured invalid-awareness result that ingest() meters; capture stays
       // fail-open and the degradation is observable instead of breaking ingress.
-      return { signals: [], ...(opts.referentStub ? { referentStub: null } : {}) };
+      return { signals: [], ...(opts.referentStub ? { referentStub: null, lasting: null } : {}) };
     }
   }
 

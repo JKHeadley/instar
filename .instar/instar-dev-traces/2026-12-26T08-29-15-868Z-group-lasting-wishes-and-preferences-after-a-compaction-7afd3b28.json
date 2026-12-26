@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-lasting-wishes-and-preferences-after-a-compaction",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T08:29:15.868Z",
+  "artifactPath": "upgrades/side-effects/group-lasting-wishes-and-preferences-after-a-compaction.md",
+  "artifactSha256": "99dee34be58c30375d4dda718479461517d58026aefd84374afcb7a4e772e08b",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TopicIntentCapture.ts",
+    "src/core/TopicIntentExtractor.ts",
+    "src/monitoring/contextLayers/LayerStore.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/context-layer-user-corpus.test.ts",
+    "tests/unit/recovery-output-fit.test.ts",
+    "tests/unit/session-context-compaction-parity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/lasting-wishes-and-preferences-after-a-compaction.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lasting-wishes-and-preferences-after-a-compaction.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7900f03588705732be98e947bed97cf6bab65fe799d336a7e974711b8b2b3ead",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T08:29:16.466Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
