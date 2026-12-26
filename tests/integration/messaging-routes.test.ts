@@ -11,7 +11,7 @@
  * - Error handling for missing fields
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
@@ -263,6 +263,29 @@ describe('Inter-Agent Messaging API routes', () => {
       expect(res.body.messageId).toBeDefined();
       expect(res.body).toMatchObject({ phase: 'failed', delivered: false, failureReason: 'unknown-agent' });
       expect(res.body.notice).toContain('no agent named "other-agent"');
+    });
+
+    it('refuses a missing or invalid agent before storing the message', async () => {
+      injected.length = 0;
+      const save = vi.spyOn(messageStore, 'save');
+      try {
+        for (const agent of [undefined, '', '   ', null, 7]) {
+          const res = await request(app)
+            .post('/messages/send')
+            .set('Authorization', `Bearer ${AUTH_TOKEN}`)
+            .send({
+              from: { agent: 'test-agent', session: 'session-1', machine: 'test-machine' },
+              to: { agent, session: 'session-2', machine: 'local' },
+              type: 'info', priority: 'medium', subject: 'Missing agent', body: 'Do not store',
+            });
+          expect(save).not.toHaveBeenCalled();
+          expect(res.status).toBe(400);
+          expect(res.body.error).toContain('to.agent is required');
+        }
+        expect(injected).toHaveLength(0);
+      } finally {
+        save.mockRestore();
+      }
     });
 
     it('returns 400 for missing required fields', async () => {

@@ -563,6 +563,7 @@ export class TelegramLifeline {
     }
 
     const { bootTelegramOrigin } = await import('../messaging/telegram-origin/TelegramOriginBoot.js');
+    const { printChangedNotices } = await import('../messaging/telegram-origin/TelegramOriginOutageNotifier.js');
     const notificationLiveConfig = new LiveConfig(this.projectConfig.stateDir);
     const lifelineNotificationGate: NonNullable<import('../messaging/telegram-origin/TelegramOriginService.js').TelegramOriginService['notificationGate']> = {
       markAnswered: () => {},
@@ -605,7 +606,7 @@ export class TelegramLifeline {
         });
         if (response.status !== 202) throw new Error('origin diagnostic server unavailable');
       },
-      onNoticeState: notice => console.info('[Lifeline] origin notification state', notice),
+      onNoticeState: printChangedNotices(notice => console.info('[Lifeline] origin notification state', notice)),
     });
 
     // Ensure Lifeline topic exists (auto-recreate if deleted)

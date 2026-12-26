@@ -23,7 +23,7 @@ export const ACCOUNT_PAGE_SAFETY_SCRIPT = String.raw`/* Evaluated in Chrome's is
   }
   // Inspect the FULL visible text, never just the result the caller chose to read.
   const lockout = /(?:account.{0,80}(?:suspend|lock(?:ed|out))|temporar(?:y|ily).{0,40}suspend|security[\s-]+hold|\b\d+[\s-]*hour.{0,60}(?:hold|suspension)|(?:suspend|lock).{0,60}account)/i.test(text.replace(/\s+/g, ' '));
-  const recoveryPath = /\/(?:login|signin|sign-in|account|two-factor|2fa)\/(?:recovery|backup)(?:[/?#]|$)/i.test(new URL(url).pathname);
+  const recoveryPath = /\/(?:login|signin|sign-in|account|two-factor|2fa)\/(?:recovery|backup)(?:[/?#]|$)/i.test(parsedUrl.pathname); // not from url: about:blank has no origin, so url does not parse
   const visible = el => !el.hidden && el.getAttribute('type') !== 'hidden'
     && (!el.getClientRects || el.getClientRects().length > 0)
     && (typeof getComputedStyle !== 'function' || !['hidden', 'collapse'].includes(getComputedStyle(el).visibility));

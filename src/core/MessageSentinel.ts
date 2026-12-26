@@ -175,19 +175,21 @@ const MAX_PAUSE_DIRECTIVE_WORDS = 25;
 // ── Fast-Path Patterns ───────────────────────────────────────────────
 
 /**
+ * The ways one stop phrase is typed: with the straight or the curly apostrophe of a phone keyboard,
+ * and bare or with a full stop or exclamation marks at the end. Each form is its own list entry, so
+ * the match stays an exact match of the whole message ("stop the build." is not a stop).
+ */
+const typedForms = (phrase: string): string[] => [phrase, phrase.replaceAll("'", '\u2019')]
+  .flatMap((p) => ['', '.', '!', '!!', '!!!'].map((marks) => p + marks));
+
+/**
  * Exact-match patterns that bypass LLM classification.
  * These are unambiguous emergency signals.
  */
 export const FAST_STOP_EXACT: ReadonlySet<string> = new Set([
   'stop',
-  'stop.',
-  'stop!',
-  'stop!!',
-  'stop!!!',
   'abort',
-  'abort!',
   'cancel',
-  'cancel!',
   'kill',
   'kill it',
   'stop now',
@@ -217,7 +219,6 @@ export const FAST_STOP_EXACT: ReadonlySet<string> = new Set([
   'stop this',
   'stop that',
   'please stop',
-  'please stop!',
   'no stop',
   'no! stop',
   'no, stop',
@@ -227,7 +228,7 @@ export const FAST_STOP_EXACT: ReadonlySet<string> = new Set([
   'dont do this',
   "don't do anything",
   'dont do anything',
-]);
+].flatMap(typedForms));
 
 /**
  * Slash command patterns — always fast-path.

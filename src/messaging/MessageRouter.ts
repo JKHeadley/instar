@@ -472,6 +472,9 @@ export class MessageRouter implements IMessageRouter {
     priority: MessagePriority, subject: string, body: string, options?: SendMessageOptions,
   ): Promise<SendResult> {
     assertMessageDestinationMachine(to.machine);
+    if (typeof to.agent !== 'string' || !to.agent.trim()) {
+      throw new Error('to.agent is required: give the destination agent name and put the session name in to.session.');
+    }
     const { sessionId: _untrustedId, sessionGenerationRequired: _untrustedRequired, ...cleanAddress } = to;
     to = cleanAddress;
     const namedPeer = to.agent === this.config.localAgent && to.machine !== '*' && to.machine !== 'local'
