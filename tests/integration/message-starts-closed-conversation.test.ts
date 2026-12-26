@@ -18,6 +18,13 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const NOT_NOW = 'no session holds it right now';
+const TOLD = 'Do not open another session for it; send again after they have written there. The server will retry';
+/** The owner's stop as the sender reads it, in this machine's own time. */
+const stoppedAt = (ms: number, day: boolean) => {
+  const d = new Date(ms), two = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  return `The owner stopped this conversation at ${day ? `${date} ` : ''}${two(d.getHours())}:${two(d.getMinutes())}. ${TOLD}`;
+};
 
 describe('a message starts a conversation that was not closed on purpose', () => {
   let dir: string, store: MessageStore, router: MessageRouter, retry: DeliveryRetryManager, waker: MessageWaker;
@@ -369,5 +376,84 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     running(545, 'demo-replacement', clock + 2 * MINUTE);
     await send('demo-part-546', { from: 'demo-replacement' });
     expect(starts.map((s) => s.key)).toEqual(['telegram:545', 'telegram:546']);
+  });
+
+  describe('the sender hears that the owner stopped it', () => {
+    /** Noon of a made-up day, so that a stop some hours earlier is always on the same day. */
+    const atNoon = () => { clock = new Date(2031, 4, 14, 12, 0).getTime(); };
+    const ownerStops = (topic: number | null, ago: number) => { const now = clock; clock = now - ago; stops.record(topic); clock = now; };
+
+    it.each(['sentinel-complete', 'reaped-idle', 'process-exited', 'operator-kill'])('after a stop and the end %s, also after a server restart', async (endedReason) => {
+      atNoon(); closed(560, { endedReason });
+      ownerStops(560, 5 * HOUR);
+      expect((await send('demo-part-560')).notice).toContain(stoppedAt(clock - 5 * HOUR, false));
+      serverStarts();
+      expect((await send('demo-part-560')).notice).toContain(stoppedAt(clock - 5 * HOUR, false));
+      expect(starts).toHaveLength(0);
+    });
+
+    it('after a stop of everything', async () => {
+      atNoon(); closed(561, { endedReason: 'sentinel-complete' });
+      ownerStops(null, 5 * HOUR);
+      expect((await send('demo-part-561')).notice).toContain(stoppedAt(clock - 5 * HOUR, false));
+      expect(starts).toHaveLength(0);
+    });
+
+    it('with the day in front of the time when it was not today', async () => {
+      atNoon(); closed(562, { endedReason: 'sentinel-complete', startedAt: iso(clock - 60 * HOUR), endedAt: iso(clock - 50 * HOUR) });
+      ownerStops(562, 50 * HOUR);
+      expect((await send('demo-part-562')).notice).toContain(stoppedAt(clock - 50 * HOUR, true));
+    });
+
+    it('once more when the message is given up', async () => {
+      atNoon(); closed(563, { endedReason: 'sentinel-complete' });
+      ownerStops(563, 5 * HOUR);
+      const sent = await send('demo-part-563');
+      const given: string[] = [];
+      const lastPass = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+        getForegroundProcess: () => 'bash', isSessionAlive: () => false, hasActiveHumanInput: () => false, sendKeys: () => false,
+      }), {
+        agentName: 'demo', isLocalEnvelope: () => true, redeliverUnresolved: (envelope, claim) => router.redeliverSameAgentLocal(envelope, claim),
+        onDeadLetter: (_envelope, reason) => { given.push(reason); },
+      });
+      const envelope = (await store.get(sent.messageId))!;
+      envelope.delivery.holderRetryState = { firstAttemptAt: Date.now() - HOUR, attempts: 4, lastAttemptAt: Date.now() - HOUR };
+      await store.updateEnvelope(envelope);
+      await lastPass.runRecoveryCycle();
+      lastPass.stop();
+      expect(given).toHaveLength(1);
+      expect(given[0]).toContain('not delivered after 4 tries');
+      expect(given[0]).toContain('The owner stopped this conversation at 07:00. Do not open another session for it');
+    });
+
+    it('but not when it ended without a stop, runs, or the owner wrote there after the stop', async () => {
+      atNoon();
+      closed(564, { endedReason: 'operator-kill' });
+      expect((await send('demo-part-564')).notice).not.toContain('The owner stopped');
+      closed(565, { endedReason: 'sentinel-complete' });
+      ownerStops(565, 5 * HOUR);
+      const reopened = 'demo-reopened';
+      running(565, reopened, clock - 6 * HOUR);
+      expect((await send('demo-part-565')).notice ?? '').not.toContain('The owner stopped');
+      sessions = sessions.filter((s) => s.tmuxSession !== reopened);
+      wroteAt = clock - 4 * HOUR;
+      expect((await send('demo-part-565')).notice).not.toContain('The owner stopped');
+      expect(starts).toHaveLength(0);
+      closed(566);
+      ownerStops(566, 5 * HOUR);
+      const sent = await send('demo-part-566');
+      expect(sent.notice).toContain('it is being started for this message');
+      expect(sent.notice).not.toContain('The owner stopped');
+      expect(starts.map((s) => s.key)).toEqual(['telegram:566']);
+    });
+
+    it('but not in the answer to a report, nor when the stop record cannot be read', async () => {
+      atNoon(); closed(567, { endedReason: 'sentinel-complete' });
+      ownerStops(567, 5 * HOUR);
+      expect((await send('demo-part-567', { report: true })).notice).not.toContain('The owner stopped');
+      fs.writeFileSync(stopFile(), '{ broken');
+      expect((await send('demo-part-567')).notice).not.toContain('The owner stopped');
+      expect(starts).toHaveLength(0);
+    });
   });
 });

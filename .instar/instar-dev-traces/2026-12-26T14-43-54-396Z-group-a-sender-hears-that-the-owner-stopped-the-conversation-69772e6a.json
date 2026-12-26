@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-sender-hears-that-the-owner-stopped-the-conversation",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:43:54.396Z",
+  "artifactPath": "upgrades/side-effects/group-a-sender-hears-that-the-owner-stopped-the-conversation.md",
+  "artifactSha256": "ae779cc5596a431355ee62d6b0326b4dfab5c91cde432103d91cde24e896907c",
+  "coveredFiles": [
+    "src/messaging/wakeForMessage.ts",
+    "tests/e2e/a-sender-hears-of-the-owners-stop.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One method in one file gives a reason that the server already knew; nothing is started, stopped or stored differently.",
+  "eli16Path": "upgrades/side-effects/a-sender-hears-that-the-owner-stopped-the-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-sender-hears-that-the-owner-stopped-the-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "44514a4e1c44adfdf53b9b7ced2c4911635b0417e4baaad543ef97ebc9dda802",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T14:43:54.626Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
