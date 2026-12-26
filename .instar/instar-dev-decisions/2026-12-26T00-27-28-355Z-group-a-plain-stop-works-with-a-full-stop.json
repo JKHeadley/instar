@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T00:27:28.355Z",
+  "slug": "group-a-plain-stop-works-with-a-full-stop",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MessageSentinel.ts",
+      "src/data/accountPageSafetyScript.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/telegram-origin/TelegramOriginOutageNotifier.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e592c6c8086a886383f05afdc7d020e1dc20169ff20c0ce730faaa1f57dd4e1d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T00-27-08-003Z-group-a-plain-stop-works-with-a-full-stop-b03555fa.json",
+      "hash": "c7d558047002acfd5b5c4e9202f6ae458e5c60a2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-plain-stop-works-with-a-full-stop.md",
+      "hash": "22b7f52b0476b4e9683bc350b9d813ee3911e6f4",
+      "stagedHash": "22b7f52b0476b4e9683bc350b9d813ee3911e6f4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 109
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MessageSentinel.ts",
+        "added": 9,
+        "deleted": 8,
+        "baseBlob": "14fdd92de6f0cea49219fefe4a2d1f5176e06ff5",
+        "stagedBlob": "05f914453908c6b0b060641c07961d2b90b8c163"
+      },
+      {
+        "path": "src/data/accountPageSafetyScript.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4a79f9e1c781fa4b4807a29c17148ddf69457d95",
+        "stagedBlob": "3d9accdfc77f618aa94ecdde6d48acc10f5952af"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "371a5dea187248a3e967dd608fa09655a9773115",
+        "stagedBlob": "af83ff3f6307c0bc7c975fb57c7485fda754926a"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "4b6b9b5a7c44f344d94fb723bcc5472db66f30b5",
+        "stagedBlob": "4f5e14271163328f0fca1a0f2be36c8e09fa83fb"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginOutageNotifier.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "89347364401f7827360e91d9e946fba67676a868",
+        "stagedBlob": "769ff274f4bfaf5d57eac6d263c0fd4f489ba581"
+      }
+    ]
+  }
+}

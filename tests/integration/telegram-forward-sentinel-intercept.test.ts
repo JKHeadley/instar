@@ -184,6 +184,14 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.sent[0]).toContain('Your message:\nstop everything');
   });
 
+  it('kills on "Stop everything." without a model verdict and does not route it', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', reason: 'no model answered' }), spies);
+    const res = await forward(makeApp(ctx), 'Stop everything.');
+    expect(res.body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toContain(SESSION);
+    expect(spies.routed).toHaveLength(0);
+  });
+
   it('keeps the emergency-stop acknowledgment under enforced quiet routing', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop' }), spies);
     const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));

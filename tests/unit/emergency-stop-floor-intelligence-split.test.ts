@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { exactStopPhrases, MessageSentinel, normalizeTelegramStopCommand } from '../../src/core/MessageSentinel.js';
+import { exactStopPhrases, isExactStopMessage, MessageSentinel, normalizeTelegramStopCommand } from '../../src/core/MessageSentinel.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 
@@ -11,6 +11,30 @@ describe('emergency-stop intent', () => {
     expect(await sentinel.decideInboundDisposition(message, undefined, undefined, true)).toMatchObject({ disposition: 'kill', method: 'fast-path' });
     expect(judgeEmergencyStop).not.toHaveBeenCalled();
   });
+
+  it.each(['Stop everything.', 'STOP EVERYTHING!', 'Please stop.', 'Stop now!!!', 'Stop it.', 'Don\u2019t do that!', ' stop!!! '])(
+    'stops on %s as typed on a phone while no model answers',
+    async (message) => {
+      const judgeEmergencyStop = vi.fn(async () => null);
+      const sentinel = new MessageSentinel({ judgeEmergencyStop });
+      expect(await sentinel.decideInboundDisposition(message, undefined, undefined, true)).toMatchObject({ disposition: 'kill', method: 'fast-path' });
+      expect(judgeEmergencyStop).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lists every phrase with every end mark, for the server and for clients', () => {
+    const forms = exactStopPhrases();
+    const bare = forms.filter((entry) => !entry.startsWith('/') && !/[.!]$/.test(entry));
+    expect(bare.length).toBeGreaterThan(30);
+    for (const phrase of bare) {
+      expect(forms).toEqual(expect.arrayContaining(['.', '!', '!!', '!!!'].map((marks) => phrase + marks)));
+    }
+  });
+
+  it.each(['Stop the build.', 'stop?', 'Don\u2019t stop.', 'Stop. Then read the log.', 'stop everything but the build!', '...', '/stop the build.', 'Echo, stop'])(
+    'leaves %s to the model',
+    (message) => { expect(isExactStopMessage(message)).toBe(false); },
+  );
 
   it.each(['stop asking me', "don't stop", 'the emergency stop is broken'])(
     'routes through when the model finds ordinary intent in %s',

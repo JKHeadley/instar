@@ -34,6 +34,16 @@ export interface OutageNoticeState {
   materializationId: string | null;
   updatedAt: number;
 }
+/** Prints a destination's state only when something besides its time has changed. The state is renewed every few seconds. */
+export function printChangedNotices(print: (state: OutageNoticeState) => void): (state: OutageNoticeState) => void {
+  const printed = new Map<string, string>();
+  return state => {
+    const content = JSON.stringify({ ...state, updatedAt: 0 });
+    if (printed.get(state.alertDestinationId) === content) return;
+    printed.set(state.alertDestinationId, content);
+    print(state);
+  };
+}
 export interface ReservedNoticePreparation {
   admission: OriginAdmission;
   /** Index 0..7 is a presealed variant, never re-rendered during the outage. */

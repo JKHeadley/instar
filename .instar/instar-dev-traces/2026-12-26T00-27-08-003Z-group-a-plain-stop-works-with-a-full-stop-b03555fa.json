@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-plain-stop-works-with-a-full-stop",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T00:27:08.003Z",
+  "artifactPath": "upgrades/side-effects/group-a-plain-stop-works-with-a-full-stop.md",
+  "artifactSha256": "92268f3559907c84735be9f3f437f371b87d58210bc9a0ea24abc595dccabbfd",
+  "coveredFiles": [
+    "src/core/MessageSentinel.ts",
+    "src/data/accountPageSafetyScript.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/telegram-origin/TelegramOriginOutageNotifier.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/account-page-blank.test.ts",
+    "tests/unit/emergency-stop-floor-intelligence-split.test.ts",
+    "tests/unit/telegram-origin/notice-state-log.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-plain-stop-works-with-a-full-stop.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-plain-stop-works-with-a-full-stop.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e592c6c8086a886383f05afdc7d020e1dc20169ff20c0ce730faaa1f57dd4e1d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T00:27:08.532Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
