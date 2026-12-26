@@ -23,11 +23,34 @@ export interface SkillSentenceChange {
 
 export interface SkillTextChanges {
   /** Skill directory name under .instar/skills, .claude/skills and .agents/skills. */
-  skill: 'instar-dev' | 'spec-converge';
+  skill: 'instar-dev' | 'spec-converge' | 'autonomous';
   changes: SkillSentenceChange[];
 }
 
 export const APPROVAL_WHERE_REQUIRED_SKILL_TEXT: readonly SkillTextChanges[] = [
+  // These five autonomous lines are the same stock wording updated by the bounded-start migration.
+  {
+    skill: 'autonomous',
+    changes: [
+      {
+        prior: 'Generates stop conditions and confirms with user before starting.',
+        next: 'Starts a direct, bounded request at once; otherwise asks the user to confirm.',
+      },
+      {
+        prior: '\n4. **Wait for user confirmation** before activating the hook\n',
+        next: '\n4. **Use the confirmation gate below.** A direct operator request with a clear scope and bounded duration satisfies it; an agent proposal, incomplete instructions, quoted or forwarded order, or explicit request to ask first does not.\n',
+      },
+      { prior: '\nAfter user confirmation:\n', next: '\nAfter the confirmation gate is satisfied:\n' },
+      {
+        prior: '\nShall I proceed? (The stop hook will prevent me from exiting until all tasks are done)\n',
+        next: '\nStarting now. The stop hook keeps me working until all tasks are done or the 8 hours are over.\n',
+      },
+      {
+        prior: '\n**The user must confirm before the hook activates.** This is the safety gate.\n',
+        next: '\n**The user must confirm before the hook activates unless their current message is a direct autonomous-work request with a clear scope and bounded duration.** This is the safety gate. A direct request with both fields is the confirmation. The work this conversation is already about counts as a clear scope. If several pieces of work are open and it is unclear which one is meant, the question stays. An agent proposal, missing scope or duration, quoted or forwarded text, or an explicit request to ask first is not confirmation.\n',
+      },
+    ],
+  },
   {
     skill: 'instar-dev',
     changes: [

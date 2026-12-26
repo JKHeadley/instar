@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-clear-order-needs-no-second-yes",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:07:03.980Z",
+  "artifactPath": "upgrades/side-effects/group-a-clear-order-needs-no-second-yes.md",
+  "artifactSha256": "357069f2c93395d97f44bd0e40f6cdf72077438089dba4917fd12072d2a08134",
+  "coveredFiles": [
+    ".claude/skills/autonomous/SKILL.md",
+    ".claude/skills/autonomous/hooks/autonomous-stop-hook.sh",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/approvalWhereRequiredSkillText.ts",
+    "tests/unit/PostUpdateMigrator-autonomousHookPath.test.ts",
+    "tests/unit/approval-where-required-skill-text.test.ts",
+    "tests/unit/autonomous-stop-hook-notify.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Words in one instruction file, its copies and one notice, and exact replacements in the updater. When a run stops, the task list and every stop stay as they are, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/a-clear-order-needs-no-second-yes.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-clear-order-needs-no-second-yes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ec014b1012e1fca3b3aaf488ccb8af3a53624907b1ffdc6066db261f081fe9f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T20:07:04.473Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
