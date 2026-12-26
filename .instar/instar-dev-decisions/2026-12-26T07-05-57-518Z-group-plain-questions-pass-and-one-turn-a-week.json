@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-26T07:05:57.518Z",
+  "slug": "group-plain-questions-pass-and-one-turn-a-week",
+  "headCommit": "ce0a5481814f270a9459add41ff635d0c3130d8b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 313,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/ecosystem/EcosystemIdeaService.ts",
+      "src/remediation/audit/AuditProjection.ts"
+    ],
+    "addedLines": 97,
+    "deletedLines": 216
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a05b8080f7bd38902b48830c5b43e2f92e73f0246d00fba410a6ff4355f48177",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T07-05-00-415Z-group-plain-questions-pass-and-one-turn-a-week-fcd42aab.json",
+      "hash": "f5b8cd8e1f6db6dd91919549d8ed886bec7b29a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-plain-questions-pass-and-one-turn-a-week.md",
+      "hash": "cea674ac7675d3a16b9b8f1950698caff4efa70d",
+      "stagedHash": "cea674ac7675d3a16b9b8f1950698caff4efa70d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 76
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 160
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "f06e88abc4e347f813e39aa170a6dc9e4ab3edbc",
+        "stagedBlob": "3099ece797f64f3891ac029aeb66206ff23268b4"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "97d68d8d04e8d1de3dcf1f5f0132091e9cbf347a",
+        "stagedBlob": "c1c242899fc8450df4ccde9f79f5cc35807dafc2"
+      },
+      {
+        "path": "src/ecosystem/EcosystemIdeaService.ts",
+        "added": 81,
+        "deleted": 70,
+        "baseBlob": "b255acb0d0d87c86d25fb1a9ef0f7e8cb8a86d49",
+        "stagedBlob": "cf53de5d995bb79f331b68c8e54dfecab35fb550"
+      },
+      {
+        "path": "src/remediation/audit/AuditProjection.ts",
+        "added": 0,
+        "deleted": 140,
+        "baseBlob": "6c13ea412beda325d5979b6b77f7bfe6ccdf6e70",
+        "stagedBlob": null
+      }
+    ]
+  }
+}

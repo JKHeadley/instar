@@ -3,8 +3,8 @@ title: Ideas From Similar Projects
 description: A weekly review of similar agent projects that ranks their ideas against Instar's goals and changes nothing by itself.
 ---
 
-Other projects shaped like Instar sometimes find things worth learning from. This review reads a
-short watchlist of them each week, checks each idea against Instar's source and the Instar 2.0 goals,
+Other projects shaped like Instar sometimes find things worth learning from. This review takes one
+project from a short watchlist each week, in turn, checks its best five ideas against Instar's source and the Instar 2.0 goals,
 and ranks what is left. It gives advice only: it builds nothing, runs no outside code, and contacts no
 one. `GET /ecosystem-ideas` and the console's Ideas page show the result. It is limited to maintainer
 agents (`ecosystemIdeas.enabled`), and the routes answer 503 when it is off or has no source checkout.

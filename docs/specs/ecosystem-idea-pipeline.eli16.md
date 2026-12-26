@@ -3,8 +3,9 @@
 ## What this is
 
 Other people are building projects shaped like Instar, and some of their ideas would help us. Until now we
-have only looked when someone happened to think of it. This would check a short list of those projects every
-week, pull out their ideas, and give the operator a ranked list to decide from, on a phone.
+have only looked when someone happened to think of it. This takes one project from a short
+list each week, in turn, notes at most ten of its ideas, reviews the best five, and gives the operator a ranked
+list to decide from, on a phone.
 
 ## What already exists
 

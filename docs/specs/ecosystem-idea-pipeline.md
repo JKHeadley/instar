@@ -81,12 +81,16 @@ Trusted code clones outside the agent home with the hardened git config of `src/
 blobless (`--filter=blob:none`), capped at 2 GB and 10 minutes. A project over the cap is reported, not retried. Nothing from a clone is ever executed, and it never becomes any
 process's working directory, so project hooks and instruction files cannot load.
 
-Each project has a durable **review cursor**: `{ targetCommit, reviewedCommit, filesDone, attempt }`, and each idea a durable **stage** (`candidate`, `gap-first`, `gap-second`, `goal`, `done`), so a limit stops work at a stage and the next run resumes it.
+Each project has a durable **review cursor**: `{ reviewedCommit, lastRunAt, attempt }`, and each idea a durable **stage** (`candidate`, `gap-first`, `gap-second`, `goal`, `done`), so a review that failed or paused resumes at its stage within the same week. Ideas not reviewed by then are left.
 
-- A run pins `targetCommit` and reads the diff from `reviewedCommit`. With none, or if that commit has vanished (force
+- **One turn a week, for all projects together.** The project that waited longest goes first. One with nothing new passes the turn on, and one that reaches a limit ends only its own turn.
+- A turn reads the diff from `reviewedCommit` to the project's current commit. With none, or if that commit has vanished (force
   push), it does a **baseline review** of the project's changelog, README and docs at the target.
-- Progress is checkpointed after each file batch. `reviewedCommit` advances only after all of that project's candidates
-  are saved. A run stopped by a limit keeps its place and resumes next time.
+- A turn reads until it has noted ten ideas, or 60 files. It keeps the best five by how well the project itself has
+  proven them (tested code, then code, then prose) and reviews those. The rest are not kept, so no pile grows that
+  nobody reviews.
+- `reviewedCommit` advances after the kept ideas are saved. The next turn reads what changed since, never the rest of an
+  old commit.
 - Each run also compares the recorded HEAD to `git ls-remote`, so "nothing new" is known, not assumed.
 
 ### 4. Candidate
@@ -241,7 +245,7 @@ Posture: `unified`.
 
 Self-Heal Before Notify. Class: `recoverable`; nothing here is irreversible or affects a running agent.
 
-- **Remediation:** a failed project retries at the next tick with a re-fetch and resumes from its cursor. Saving is idempotent.
+- **Remediation:** a failed project retries at the next tick with a re-fetch; ideas already saved resume at their stage. Saving is idempotent.
 - **Brakes:** at most 3 attempts per project per weekly cycle, backing off 30 minutes, then 2 hours, then wait for next week; a run has a 30-minute wall clock; dedupe key `project + targetCommit`; breaker open after 3 failed cycles, reset by the next successful review of that project or the operator's retry on the page. `max-notification-latency`: the failure shows on the page and in `GET /ecosystem-ideas` at the next tick, within the registry's 300 s ceiling. It raises no attention item until the breaker opens, because a late idea review harms nobody and is not worth interrupting the operator for. Audit: `logs/ecosystem-ideas.jsonl`, ids and counts only.
 - **Escalation:** one attention item (`ecosystem-ideas:stalled`) only after the breaker opens, naming the project and last error. Never-run is shown as never-run, not stale.
 
@@ -253,7 +257,7 @@ Other failure modes:
 
 ## Cost
 
-Per run: at most 300k input tokens per project and 600k in total, at most 8 candidates carried through review per project, configurable under `ecosystemIdeas.limits`. The service pauses at the feedback triage's quota threshold (`QUOTA_PAUSE_PERCENT`, 75%) and resumes from its stages. Spend reports through `/metrics/features`, and the calls join `llmBenchCoverage` and the provenance census. The first baseline review of the very large projects will hit the limit and continue over several weeks through its cursor. That is expected.
+Per week: one project's turn, at most 300k input tokens, at most 5 candidates carried through review, configurable under `ecosystemIdeas.limits`. The service pauses at the feedback triage's quota threshold (`QUOTA_PAUSE_PERCENT`, 75%) and resumes from its stages within the week. Spend reports through `/metrics/features`, and the calls join `llmBenchCoverage` and the provenance census. A very large project is not read to its end: a turn takes the most telling files first and leaves the rest.
 
 ## Maturation plan
 

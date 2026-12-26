@@ -16,7 +16,7 @@
  *  12. Proxy messages don't clear stall detection
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -157,25 +157,23 @@ async function waitFor(
   }
 }
 
-// ── Tests ───────────────────────────────────────────────────────────────
-
-describe('PresenceProxy E2E', () => {
-  let tmpDir: string;
-  let cleanup: () => void;
-  let proxy: PresenceProxy;
-  let deps: MockDeps;
-
-  beforeEach(() => {
-    const tmp = createTempDir();
-    tmpDir = tmp.dir;
-    cleanup = tmp.cleanup;
-    deps = createMockDeps();
-  });
-
-  afterEach(() => {
+/** Everything one case needs, for that case alone; its proxy is stopped and its folder removed when it ends. */
+function ownCase(onTestFinished: (fn: () => void) => void) {
+  const { dir: tmpDir, cleanup } = createTempDir();
+  const deps = createMockDeps();
+  let proxy: PresenceProxy | undefined;
+  onTestFinished(() => {
     proxy?.stop();
     cleanup();
   });
+  return { tmpDir, deps, newProxy: (config: PresenceProxyConfig) => (proxy = new PresenceProxy(config)) };
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+// The cases wait side by side (vitest runs five at a time). Each has its own folder, stand-ins and proxy from ownCase()
+// and closes them itself; nothing may be shared between cases here.
+describe.concurrent('PresenceProxy E2E', () => {
 
   // ── Sanitizer ─────────────────────────────────────────────────────
 
@@ -278,9 +276,10 @@ describe('PresenceProxy E2E', () => {
   // ── Tier 1: Status Update ─────────────────────────────────────────
 
   describe('Tier 1 — Status Update', () => {
-    it('fires after configured delay when agent does not respond', async () => {
+    it('fires after configured delay when agent does not respond', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['TestAgent is reading through the codebase and analyzing files.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'Hey, can you check the auth module?'));
@@ -295,9 +294,10 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].metadata?.tier).toBe(1);
     });
 
-    it('uses LLM to generate status summary', async () => {
+    it('uses LLM to generate status summary', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['TestAgent is currently refactoring the authentication module.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'refactor auth'));
@@ -308,13 +308,14 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].text).toContain('refactoring the authentication module');
     });
 
-    it('uses templated fallback when LLM fails', async () => {
+    it('uses templated fallback when LLM fails', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       const failingConfig = createMockConfig(tmpDir, deps, {
         intelligence: {
           evaluate: async () => { throw new Error('LLM unavailable'); },
         },
       });
-      proxy = new PresenceProxy(failingConfig);
+      const proxy = newProxy(failingConfig);
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -325,9 +326,10 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].text).toContain('actively working');
     });
 
-    it('filters unsafe LLM output and uses fallback', async () => {
+    it('filters unsafe LLM output and uses fallback', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Check https://malicious.com for the latest update'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -340,8 +342,9 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].text).toContain('actively working');
     });
 
-    it('does not fire for lifeline topic (topic 2)', async () => {
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+    it('does not fire for lifeline topic (topic 2)', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(2, 'test'));
@@ -351,9 +354,10 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages.length).toBe(0);
     });
 
-    it('does not fire when no session is mapped', async () => {
+    it('does not fire when no session is mapped', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.topicSessionMap.clear();
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -367,8 +371,9 @@ describe('PresenceProxy E2E', () => {
   // ── Agent Response Cancellation ───────────────────────────────────
 
   describe('Agent response cancellation', () => {
-    it('cancels proxy when agent responds before Tier 1', async () => {
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps, {
+    it('cancels proxy when agent responds before Tier 1', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
+      const proxy = newProxy(createMockConfig(tmpDir, deps, {
         // Longer delay so we can cancel before it fires
         __dev_timerMultiplier: 0.1, // 2 seconds for Tier 1
       }));
@@ -394,9 +399,10 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages.length).toBe(0);
     });
 
-    it('does not cancel proxy for proxy messages', async () => {
+    it('does not cancel proxy for proxy messages', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working on something.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -414,9 +420,10 @@ describe('PresenceProxy E2E', () => {
   // ── Rapid Messages ────────────────────────────────────────────────
 
   describe('Rapid message handling', () => {
-    it('resets timer on new message — only latest triggers proxy', async () => {
+    it('resets timer on new message — only latest triggers proxy', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working on the latest request.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       // Send 3 messages rapidly
@@ -437,12 +444,13 @@ describe('PresenceProxy E2E', () => {
   // ── Tier 2: Progress Report ───────────────────────────────────────
 
   describe('Tier 2 — Progress Report', () => {
-    it('fires after Tier 1 with progress comparison', async () => {
+    it('fires after Tier 1 with progress comparison', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = [
         'Reading through files.',        // Tier 1
         'Made progress — now writing code compared to earlier file reading.', // Tier 2
       ];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'build it'));
@@ -455,7 +463,8 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[1].text).toContain('2-minute update');
     });
 
-    it('still fires Tier 2 and Tier 3 when Tier 1 finishes after both marks (a late, busy check)', async () => {
+    it('still fires Tier 2 and Tier 3 when Tier 1 finishes after both marks (a late, busy check)', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       // Tier 1's summary takes longer than the Tier 3 mark (proxyScaled(3000) at 0.01), as on a
       // loaded or just-woken machine. Before the fix the next tier was scheduled only
       // when its mark was still ahead, so the watch ended silently after Tier 1.
@@ -469,7 +478,7 @@ describe('PresenceProxy E2E', () => {
           return evaluate(prompt, opts);
         },
       } as PresenceProxyConfig['intelligence'];
-      proxy = new PresenceProxy(config);
+      const proxy = newProxy(config);
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'build it'));
@@ -482,10 +491,11 @@ describe('PresenceProxy E2E', () => {
   // ── Tier 3: Stall Assessment ──────────────────────────────────────
 
   describe('Tier 3 — Stall Assessment', () => {
-    it('classifies as working when active child processes exist', async () => {
+    it('classifies as working when active child processes exist', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.'];
       deps.processes = [{ pid: 1234, command: 'node /usr/bin/claude' }];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -499,10 +509,11 @@ describe('PresenceProxy E2E', () => {
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
-    it('classifies long-running processes as waiting', async () => {
+    it('classifies long-running processes as waiting', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.'];
       deps.processes = [{ pid: 5678, command: 'npm install' }];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -515,10 +526,11 @@ describe('PresenceProxy E2E', () => {
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
-    it('describes a stall without asking the user to unstick it', async () => {
+    it('describes a stall without asking the user to unstick it', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nNo output change for several minutes.'];
       deps.processes = []; // No child processes
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -530,11 +542,12 @@ describe('PresenceProxy E2E', () => {
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
-    it('does not let a tier-3 model override a fresh deterministic Codex live signal', async () => {
+    it('does not let a tier-3 model override a fresh deterministic Codex live signal', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nNo child process was visible.'];
       deps.processes = [];
       let captures = 0;
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps, {
+      const proxy = newProxy(createMockConfig(tmpDir, deps, {
         agentFramework: 'codex-cli',
         captureSessionOutput: () => `• Working (${++captures}m 17s • esc to interrupt)`,
       }));
@@ -550,11 +563,12 @@ describe('PresenceProxy E2E', () => {
       expect(deps.llmCallCount).toBe(2); // Tier 1 + Tier 2 only; tier 3 trusts the live signal.
     });
 
-    it('still assesses an unchanged live-looking pane as potentially stalled', async () => {
+    it('still assesses an unchanged live-looking pane as potentially stalled', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.capturedOutput = '• Working (2m 17s • esc to interrupt)';
       deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nThe pane has not changed.'];
       deps.processes = [];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps, { agentFramework: 'codex-cli' }));
+      const proxy = newProxy(createMockConfig(tmpDir, deps, { agentFramework: 'codex-cli' }));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -569,9 +583,10 @@ describe('PresenceProxy E2E', () => {
   // ── State Persistence ─────────────────────────────────────────────
 
   describe('State persistence', () => {
-    it('persists state to disk after Tier 1', async () => {
+    it('persists state to disk after Tier 1', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working on it.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -587,9 +602,10 @@ describe('PresenceProxy E2E', () => {
       expect(persisted.sessionName).toBe('test-session');
     });
 
-    it('cleans up state file when agent responds', async () => {
+    it('cleans up state file when agent responds', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -615,9 +631,10 @@ describe('PresenceProxy E2E', () => {
   // ── User Commands ─────────────────────────────────────────────────
 
   describe('User commands', () => {
-    it('quiet command silences proxy and sends acknowledgment', async () => {
+    it('quiet command silences proxy and sends acknowledgment', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       // Start proxy
@@ -632,9 +649,10 @@ describe('PresenceProxy E2E', () => {
       expect(quietMsg!.text).toContain('resume');
     });
 
-    it('resume command re-enables proxy', async () => {
+    it('resume command re-enables proxy', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -648,9 +666,10 @@ describe('PresenceProxy E2E', () => {
       expect(resumeMsg).toBeDefined();
     });
 
-    it('rejects commands from unauthorized users', async () => {
+    it('rejects commands from unauthorized users', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -660,9 +679,10 @@ describe('PresenceProxy E2E', () => {
       expect(handled).toBe(false);
     });
 
-    it('unstick command triggers manual triage', async () => {
+    it('unstick command triggers manual triage', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -678,10 +698,11 @@ describe('PresenceProxy E2E', () => {
   // ── Rate Limiting ─────────────────────────────────────────────────
 
   describe('Rate limiting', () => {
-    it('respects per-topic LLM call limit', async () => {
+    it('respects per-topic LLM call limit', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       // Set very low rate limit for testing
       deps.llmResponses = Array(30).fill('Working.');
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps, {
+      const proxy = newProxy(createMockConfig(tmpDir, deps, {
         llmRateLimit: { perTopicPerHour: 3, tier3MaxRechecks: 5, autoSilenceMinutes: 30 },
       }));
       proxy.start();
@@ -703,11 +724,12 @@ describe('PresenceProxy E2E', () => {
   // ── Multiple Topics ───────────────────────────────────────────────
 
   describe('Multiple concurrent topics', () => {
-    it('tracks independent state per topic', async () => {
+    it('tracks independent state per topic', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.topicSessionMap.set(200, 'other-session');
       deps.aliveSessions.add('other-session');
       deps.llmResponses = ['Working on topic 100.', 'Working on topic 200.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'task for 100'));
@@ -721,11 +743,12 @@ describe('PresenceProxy E2E', () => {
       expect(topic200Msgs.length).toBeGreaterThanOrEqual(1);
     });
 
-    it('cancels only the topic where agent responded', async () => {
+    it('cancels only the topic where agent responded', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.topicSessionMap.set(200, 'other-session');
       deps.aliveSessions.add('other-session');
       deps.llmResponses = ['Working 100.', 'Working 200.', 'Still working 200.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'task 100'));
@@ -747,10 +770,11 @@ describe('PresenceProxy E2E', () => {
   // ── Triage Mutex ──────────────────────────────────────────────────
 
   describe('Triage mutex coordination', () => {
-    it('getState exposes tier3FiredAt for StallTriageNurse coordination', async () => {
+    it('getState exposes tier3FiredAt for StallTriageNurse coordination', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Reading.', 'Progress.', 'stalled\nStuck.'];
       deps.processes = [];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -770,9 +794,10 @@ describe('PresenceProxy E2E', () => {
   // ── Prefix ────────────────────────────────────────────────────────
 
   describe('Message formatting', () => {
-    it('all proxy messages use 🔭 [Standby] prefix', async () => {
+    it('all proxy messages use 🔭 [Standby] prefix', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.', 'Progress.', 'working\nStill going.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
+      const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
@@ -784,9 +809,10 @@ describe('PresenceProxy E2E', () => {
       }
     });
 
-    it('supports custom prefix', async () => {
+    it('supports custom prefix', async ({ expect, onTestFinished }) => {
+      const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.llmResponses = ['Working.'];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps, { prefix: '🤖 [Deputy]' }));
+      const proxy = newProxy(createMockConfig(tmpDir, deps, { prefix: '🤖 [Deputy]' }));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
