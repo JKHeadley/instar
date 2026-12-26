@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-release-job-on-node-24",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:08:17.152Z",
+  "artifactPath": "upgrades/side-effects/group-release-job-on-node-24.md",
+  "artifactSha256": "b0d8631b0b137bab329f66d1d0a9bf7739100d85e6da81acfe0e93b8d864d7d9",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "tests/unit/publish-job-npm-version.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One version number and one check in the release job; no program code, no stored data, undone with one line.",
+  "eli16Path": "upgrades/side-effects/release-job-on-node-24.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-job-on-node-24.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9b5f2503f00c25f9f76f881d741a1e2c5df7424563a9b5035c59c9c3bc52a750",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T14:08:17.401Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
