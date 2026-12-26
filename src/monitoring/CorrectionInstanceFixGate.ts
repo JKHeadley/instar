@@ -31,7 +31,7 @@ export function evaluateCorrectionInstanceFix(input: {
   // this machine's operator-owned lifecycle (the store enforces that split).
   const review = input.classReviewStore.get(correction.dedupeKey);
   if (!review) return decision(input.dryRun, 'review-absent', correction.dedupeKey);
-  if (review.fillState === 'pending') return decision(input.dryRun, 'review-pending', correction.dedupeKey);
+  if (review.fillState === 'pending' && !review.readerDecision) return decision(input.dryRun, 'review-pending', correction.dedupeKey);
   if (review.fillState === 'dead-lettered') return { allow: true, wouldRefuse: false, classReviewRef: correction.dedupeKey, reason: 'review-dead-lettered' };
   return { allow: true, wouldRefuse: false, classReviewRef: correction.dedupeKey, reason: 'review-filled' };
 }

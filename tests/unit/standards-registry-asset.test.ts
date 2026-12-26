@@ -638,7 +638,8 @@ describe('the override is structurally unreachable in production', () => {
     // standardTitles() must still return an array (its callers require one), but the
     // emptiness must not be SILENT — an empty standards list is otherwise
     // indistinguishable from a legitimately empty constitution.
-    for (const rel of ['src/server/AgentServer.ts', 'src/commands/server.ts']) {
+    // One reader of the titles: the review engine is wired only here.
+    for (const rel of ['src/server/AgentServer.ts']) {
       const src = fs.readFileSync(path.join(ROOT, rel), 'utf-8');
       const idx = src.indexOf('standardTitles:');
       expect(idx, `${rel} no longer defines standardTitles`).toBeGreaterThan(-1);

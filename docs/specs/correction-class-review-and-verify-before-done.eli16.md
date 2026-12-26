@@ -28,11 +28,14 @@ into real outcomes."
 When a correction lands, a small reasoning step runs two questions (what standard is
 missing? what process gap let this through?) and writes down a durable *class-review*
 record with two proposals: a possible rule change and a possible process change. Crucially,
-it can only **propose** — it drafts a proposal for the operator to approve and opens a
-tracked build item. It can NEVER quietly rewrite the rulebook, my memory, or my own policy.
-That guard is the same one the existing correction pipeline already uses. And the actual
-one-off fix is *blocked* until the class-review exists — so "think about the whole class
-first" isn't willpower, it's a gate.
+it can only **propose**, and since 26 December 2026 that also means it cannot close anything.
+Before, "nothing to do here" from the model closed a review that nobody had read, and the rest
+became to-do items and cards for the owner that piled up. Now every review stays open until a
+**named reader**, one agent session chosen in the settings, has answered both questions and
+said why. The reader gets one collected note a day, not one per correction. Closing without a
+name, both answers and a reason is refused. If the change would make a rule softer, the reader
+can only mark it and pass it on: that decision stays the owner's. Reviews from before this
+change are left as they are.
 
 ## Mechanism 2 — verify before you claim "done"
 
@@ -58,14 +61,16 @@ Both start **off for the wider fleet and on only for the development agent, in d
 first** — meaning they *log what they would do* without doing it, so we can watch them be
 right (or wrong) before they touch anything real. Nothing here can block a message or
 rewrite a rule on its own. The riskiest new power — a gate that blocks creating a one-off
-fix until the class-review exists — ships in "would-block, just log it" mode first, and the
-decision to make it really block is the operator's, on evidence.
+fix until the class-review exists — has its own switch and stays in "would-block, just log it"
+mode, also when the reviews themselves are switched on.
 
 Class reviews follow the agent across its machines, while completion evidence stays on the
 machine that produced that turn and is shown to the pool only through a scrubbed read view.
 
 ## The honest limits
 
+- All sessions share one access key, so the reader's name on a decision is a statement, not a proof.
+  The record says so. That is why a reader can never approve a softer rule.
 - The completion-check runs on Claude Code (it reads that harness's session transcript for
   the tool-call evidence); on other engines it's a declared no-op until we extend it.
 - "Corroborated by a tool call" is a judgment, not proof — so it's a signal, tuned to avoid

@@ -3,7 +3,8 @@
  * correction-class-review-backstop.mjs — script port of `correction-class-review-backstop`.
  *
  * One POST /class-reviews/backfill with `{ "limit": 100 }`. The server-side
- * class-review engine owns proposal routing; this script validates the numeric
+ * engine asks the model again where it gave no answer and hands the open reviews
+ * to the named reader; this script validates the numeric
  * `considered`, `created` and `retried` fields.
  */
 
@@ -173,7 +174,7 @@ async function main() {
   if (!isCount(b.considered) || !isCount(b.created) || !isCount(b.retried)) {
     finish('failed', 'backfill-malformed-response: expected numeric considered, created, retried');
   }
-  finish('ok', `considered=${b.considered} created=${b.created} retried=${b.retried}`);
+  finish('ok', `considered=${b.considered} created=${b.created} retried=${b.retried}${isCount(b.handedOver) ? ` handedOver=${b.handedOver}` : ''}`);
 }
 
 main();

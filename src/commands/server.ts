@@ -132,9 +132,7 @@ import { rebalanceProofState } from '../core/StageAdvancer.js';
 import { buildHandoffContinuationInstruction, type HandoffCommitment } from '../core/handoffContinuation.js';
 import { BASELINE_PROCESS_PATTERNS } from '../core/baselineProcessPatterns.js';
 import { StandDownAudit } from '../core/StandDownAudit.js';
-import { resolveStandardsRegistry } from '../core/standardsRegistryPath.js';
 import { purposeReviewHub, mintPurposeRequestId, projectPurposeRequestId } from '../server/purposeReviewRuntime.js';
-import { parseStandardsRegistry } from '../core/StandardsRegistryParser.js';
 import { loadConfig, getInstarVersion, ensureStateDir, detectTmuxPath, detectGeminiPath, detectClaudePath, readConfiguredAnthropicKey } from '../core/Config.js';
 import { handleProcessLevelError } from '../core/uncaughtExceptionPolicy.js';
 import { guardProcessStdio } from '../core/pipeErrorGuard.js';
@@ -19444,12 +19442,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Census #8 (the E4a liar): when re-pointing is enabled and the ledger knows the `~/.claude`
     // tenant, the badge resolves from the ledger — NOT a stale `claude auth status` re-probe.
     const inUseAccountResolver = new InUseAccountResolver({ locationGate: credentialLocationGate });
-    // Late-bound across messaging-capture setup and the post-evolution
-    // class-review outcome wiring below.
-    let recordCorrectionClassReview:
-      | ((record: import('../monitoring/CorrectionLedger.js').CorrectionRecord) => void)
-      | undefined;
-    let correctionLedgerForClassReview: import('../monitoring/CorrectionLedger.js').CorrectionLedger | undefined;
+    // The class review lives in AgentServer. A correction captured before it exists waits here and is passed on at once then.
+    const earlyCorrections: import('../monitoring/CorrectionLedger.js').CorrectionRecord[] = [];
+    let recordCorrectionClassReview = (record: import('../monitoring/CorrectionLedger.js').CorrectionRecord): void => { earlyCorrections.push(record); };
 
     // EnrollmentWizard — mobile-first new-account login (P2.1 of the Subscription
     // & Auth Standard). Dark with the pool: the /subscription-pool/enroll routes
@@ -21140,7 +21135,6 @@ export async function startServer(options: StartOptions): Promise<void> {
               dbPath: path.join(config.stateDir, 'correction-ledger.db'),
             });
             if (replicatedRecordEmitter) correctionLedger.setFailureReplicationEmitter(failureReplicationEmitter(replicatedRecordEmitter));
-            correctionLedgerForClassReview = correctionLedger;
             // Per-sentinel LlmQueue — object opts (do NOT pass a bare number; that
             // is the latent PresenceProxy bug §2). Dedicated daily cap.
             const correctionLlmQueue = new LlmQueue({
@@ -21224,7 +21218,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // The gate normally runs once a week. A record that may count at once asks it at once, for first mentions
             // only; if that fails, the weekly run finds the record still open.
             const onCorrectionRecorded = (record: import('../monitoring/CorrectionLedger.js').CorrectionRecord) => {
-              recordCorrectionClassReview?.(record);
+              recordCorrectionClassReview(record);
               if (record.firstMention?.qualifies !== true || record.status !== 'open') return;
               void fetch(`http://localhost:${config.port}/corrections/analyze`, {
                 method: 'POST',
@@ -21266,7 +21260,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                       llmAvailable: () => llmCircuitAvailable(),
                       ttlMs: backlogTtlMs,
                       audit: (e) => correctionAudit({ decision: e.decision, topicId: e.topicId, detail: e.detail }),
-                      onRecorded: (record) => recordCorrectionClassReview?.(record),
+                      onRecorded: (record) => recordCorrectionClassReview(record),
                     },
                     backlogDrainPerTick,
                   );
@@ -26308,114 +26302,6 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     const { InitiativeTracker } = await import('../core/InitiativeTracker.js');
     const initiativeTracker = new InitiativeTracker(config.stateDir);
-
-    // Drive 7 WS1 — bind the automated operator-attributed capture path to the
-    // same record-time class-review store used by the HTTP surface. This seam is
-    // independent of recurrence: every successful durable CorrectionLedger
-    // write invokes it, including backlog-drain writes.
-    if (sharedIntelligence && resolveDevAgentGate(config.monitoring?.correctionClassReview?.enabled, config)) {
-      try {
-        const [{ ClassReviewStore }, { CorrectionClassReview }] = await Promise.all([
-          import('../monitoring/ClassReviewStore.js'),
-          import('../monitoring/CorrectionClassReview.js'),
-        ]);
-        const { evaluateCorrectionInstanceFix } = await import('../monitoring/CorrectionInstanceFixGate.js');
-        const classReviewCfg = config.monitoring?.correctionClassReview ?? {};
-        const classReviewStore = new ClassReviewStore({
-          dbPath: path.join(config.stateDir, 'class-reviews.db'),
-          machineId: coordinator.identity?.machineId ?? os.hostname(),
-        });
-        if (replicatedRecordEmitter) {
-          const { CLASS_REVIEW_STORE_KEY, buildClassReviewRecordData } = await import('../core/ClassReviewReplicatedStore.js');
-          classReviewStore.setReplicationEmitter({
-            emitPut: (record) => replicatedRecordEmitter.emit(
-              CLASS_REVIEW_STORE_KEY,
-              record.dedupeKey,
-              (hlc, origin, observed) => buildClassReviewRecordData({ record, hlc, op: 'put', origin, observed }),
-            ),
-          });
-        }
-        if (_stateSyncStoresResolved?.classReview?.enabled && replicatedPeerStreamReader) {
-          const { classReviewRemoteReader } = await import('../core/ClassReviewReplicatedStore.js');
-          classReviewStore.setRemoteReader(classReviewRemoteReader(replicatedPeerStreamReader));
-        }
-        const classReviewAuditPath = path.join(config.stateDir, 'logs', 'correction-class-review.jsonl');
-        const classReview = new CorrectionClassReview({
-          store: classReviewStore,
-          intelligence: sharedIntelligence,
-          dryRun: classReviewCfg.dryRun !== false,
-          maxAttempts: classReviewCfg.maxAttempts,
-          maxReviewsPerTick: classReviewCfg.maxReviewsPerTick,
-          maxOpenArtifacts: classReviewCfg.maxOpenArtifacts,
-          admitCorrectionAction: ({ correctionId, classReviewRef }) => evaluateCorrectionInstanceFix({
-            originCorrection: true, correctionId, claimedClassReviewRef: classReviewRef,
-            dryRun: classReviewCfg.dryRun !== false,
-            correctionLedger: correctionLedgerForClassReview ?? null,
-            classReviewStore,
-          }),
-          standardTitles: () => {
-            // Second copy of the same defect the AgentServer wiring carried: read
-            // the agent-home snapshot with a private `^###` regex, and swallow the
-            // failure into an empty list. On a deployed agent that file is stale at
-            // best and absent at worst, so this reported "no standards" and nothing
-            // said so. Now resolved + parsed through the shared path.
-            const resolution = resolveStandardsRegistry();
-            if (!resolution.usable) {
-              // NOT silent — see the twin in AgentServer.standardTitles.
-              console.warn(
-                `[standards] standardTitles() returning [] — the packed constitution is unusable ` +
-                `(${resolution.reason}: ${resolution.detail}). BROKEN INSTALL, not an empty constitution.`,
-              );
-              return [];
-            }
-            // Parse the bytes the resolution CARRIES. Re-opening `path` here meant
-            // the integrity check and the parse applied to different reads, and the
-            // trailing `catch { return [] }` then swallowed a read failure into a
-            // silent empty constitution — the same absence-reads-as-presence shape
-            // the branch above was fixed to make loud, still live one line below it.
-            // With the bytes in hand there is nothing left to throw, so the catch is
-            // deleted rather than kept as decoration.
-            return parseStandardsRegistry(resolution.markdown).map((a) => a.name).slice(0, 100);
-          },
-          createInitiative: async (input) => {
-            const created = await initiativeTracker.create({
-              id: String(input.id), title: String(input.title), description: String(input.description),
-              phases: [{ id: 'operator-ratification', name: 'Operator ratification' }],
-              needsUser: true,
-              needsUserReason: 'Standards amendments require explicit operator ratification.',
-            });
-            return { id: created.id };
-          },
-          addAction: (input) => {
-            const recovery = input.origin === 'correction-class-review-recovery';
-            const action = evolution.addAction({
-              title: String(input.title),
-              description: `Correction-derived process improvement. classReviewRef=${String(input.classReviewRef)}; autonomous execution is forbidden.`,
-              priority: 'medium',
-              source: { platform: 'correction-class-review', context: 'process-gap' },
-              tags: [recovery ? 'origin:class-review-recovery' : 'origin:correction', `class-review:${String(input.classReviewRef)}`],
-            });
-            return { id: action.id };
-          },
-          attentionRoute: async (input) => {
-            await telegram?.createAttentionItem({
-              id: `correction-class-review:${input.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}`,
-              title: input.title, summary: input.body, priority: input.priority === 'high' ? 'HIGH' : 'NORMAL',
-              category: 'general', sourceContext: 'correction-class-review',
-            });
-          },
-          audit: (event) => {
-            try {
-              fs.mkdirSync(path.dirname(classReviewAuditPath), { recursive: true });
-              fs.appendFileSync(classReviewAuditPath, `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
-            } catch { /* @silent-fallback-ok — audit is best-effort */ }
-          },
-        });
-        recordCorrectionClassReview = (record) => { classReview.record(record, 'operator-attributed'); };
-      } catch (error) {
-        console.warn('[CorrectionClassReview] automated capture wiring unavailable:', (error as Error).message);
-      }
-    }
 
     // Project-scope Phase 1.9 — wire the digest cache writer so every
     // project mutation re-renders `.instar/projects-digest.cache`. The
@@ -40187,6 +40073,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // wired before the server existed; from here on inbound binds use the
     // server's own store instance.
     _agentServerRef = server;
+    recordCorrectionClassReview = (record) => server.recordOperatorCorrection(record);
+    for (const record of earlyCorrections.splice(0)) server.recordOperatorCorrection(record);
     if (_emailForwardToHolder) server.setEmailForwarder(_emailForwardToHolder);
     // The mesh (and its lane transport) is wired before the server exists; apply it now.
     if (_meteredLaneSend) server.meteredLaneRuntime?.setSend(_meteredLaneSend);

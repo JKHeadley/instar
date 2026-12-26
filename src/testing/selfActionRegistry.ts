@@ -1416,14 +1416,13 @@ const stopGateAuthorityProbe: SelfActionController = {
   },
 };
 
-/** Correction pressure can mint operator-facing outcomes only until the shared
- * open-artifact cap is full; further reviews hold/coalesce and emit nothing. */
+/** However many corrections wait, the named reader gets one collected handoff a day. */
 const correctionClassReviewOutcomes: SelfActionController = {
   id: 'correction-class-review-outcomes',
-  actionVerb: 'class-review-escalate',
-  models: 'src/monitoring/CorrectionClassReview.ts (maxOpenArtifacts + semantic collapse)',
+  actionVerb: 'class-review-notify',
+  models: 'src/monitoring/CorrectionClassReview.ts (handOver: one collected handoff per 20 hours, stored)',
   modelsPath: 'src/monitoring/CorrectionClassReview.ts',
-  boundK: 50,
+  boundK: 1,
   perTargetBoundK: 1,
   ticks: 200,
   tickMs: 1_000,
@@ -1434,15 +1433,12 @@ const correctionClassReviewOutcomes: SelfActionController = {
     },
   },
   makeUnderPressure(f, sink) {
-    const durableKey = 'correction-class-review-open-artifacts';
-    const seen = new Set<string>((f.durableState.get(durableKey) as string[] | undefined) ?? []);
+    const durableKey = 'correction-class-review-handed-over';
     return { tick() {
       sink.considered += 1;
-      const target = `semantic-class-${sink.considered}`;
-      if (seen.size >= 50 || seen.has(target)) return;
-      seen.add(target);
-      f.durableState.set(durableKey, [...seen]);
-      sink.emit({ verb: 'class-review-escalate', target });
+      if (f.durableState.get(durableKey)) return;
+      f.durableState.set(durableKey, true);
+      sink.emit({ verb: 'class-review-notify', target: 'reader' });
     } };
   },
 };

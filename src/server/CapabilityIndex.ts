@@ -1705,10 +1705,11 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       endpoints: [
         'GET /class-reviews — scrubbed review lifecycle and backlog health',
         'GET /class-reviews/:dedupeKey — exact correction-correspondent review artifact',
-        'POST /class-reviews/backfill — bounded recovery sweep (requires X-Instar-Request)',
+        'POST /class-reviews/backfill — daily step: retries unanswered reviews and hands the open ones to the named reader (requires X-Instar-Request)',
+        'PATCH /class-reviews/:dedupeKey/decision — the named reader answers both questions, against the revision it read',
         'PATCH /class-reviews/:dedupeKey/outcome — operator-PIN disposition of one standards/process arm',
       ],
-      hint: 'Development-gated, dry-run first, and fleet-dark. The intelligence pass may propose but cannot ratify standards. Correction recurrence remains an independent consumer.',
+      hint: 'Development-gated, dry-run first, and fleet-dark. The intelligence pass only proposes: a review stays open until the named reader or the owner decides, and only the owner can ratify a standard or relax a rule. Correction recurrence remains an independent consumer.',
     }),
   },
   {

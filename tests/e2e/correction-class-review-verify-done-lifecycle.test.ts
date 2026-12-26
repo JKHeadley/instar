@@ -20,7 +20,7 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
   let dir: string;
   let server: AgentServer;
   let sharedQueue: LlmQueue;
-  const events: string[] = [];
+  const handoffs: string[][] = [];
   const initiatives: Array<Record<string, unknown>> = [];
   const actions: Array<Record<string, unknown>> = [];
 
@@ -33,7 +33,7 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
       port: 0, authToken: AUTH, dashboardPin: '123456', developmentAgent: true,
       monitoring: {
         correctionLearning: { enabled: true },
-        correctionClassReview: { enabled: true, dryRun: false },
+        correctionClassReview: { enabled: true, dryRun: false, readerSession: 'reader-one' },
         completionClaimVerification: { enabled: true, dryRun: true, generalObservationSampleRate: 1 },
       },
     } as InstarConfig;
@@ -50,20 +50,23 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
         corroborated: false, rationale: 'no matching push' }] })) } as any;
     const sessionManager = Object.assign(createMockSessionManager() as any, { on: vi.fn() });
     sharedQueue = new LlmQueue({ maxDailyCents: 100 });
-    server = new AgentServer({ config, intelligence, llmQueue: sharedQueue, sessionManager,
+    const messageRouter = { send: vi.fn(async (_from: unknown, to: { session: string }, _type: string, _priority: string, subject: string, body: string) => {
+      handoffs.push([to.session, subject, body]); return { messageId: 'm-1', phase: 'delivered' };
+    }) } as any;
+    server = new AgentServer({ config, intelligence, messageRouter, llmQueue: sharedQueue, sessionManager,
       state: new StateManager(path.join(dir, '.instar')),
       initiativeTracker: { create: vi.fn(async (input: Record<string, unknown>) => {
-        events.push('initiative'); initiatives.push(input); return { id: `INIT-${initiatives.length}` };
+        initiatives.push(input); return { id: `INIT-${initiatives.length}` };
       }) } as any,
       evolution: { addAction: vi.fn((input: Record<string, unknown>) => {
-        events.push('action'); actions.push(input); return { id: `ACT-${actions.length}` };
+        actions.push(input); return { id: `ACT-${actions.length}` };
       }) } as any,
     });
   });
 
   afterAll(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'ws1-review-e2e' }));
 
-  it('runs the founding correction through class review before creating its Initiative and Action', async () => {
+  it('reviews a correction, hands it to the named reader once and closes only on the answers of that reader', async () => {
     const app = server.getApp();
     const created = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1')
       .send({ learning: 'the instance was fixed before the missing standard and process gap were reviewed', kind: 'infra-gap' });
@@ -75,12 +78,18 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
         fillState: 'filled', reviewLifecycle: 'open',
         standardReview: expect.objectContaining({ verdict: 'needs-upgrade', standardRef: 'Class-Before-Instance' }),
         processReview: expect.objectContaining({ verdict: 'process-gap' }),
-        initiativeId: 'INIT-1', actionId: 'ACT-1',
       })]);
     });
-    expect(initiatives).toHaveLength(1);
-    expect(actions).toHaveLength(1);
-    expect(events).toEqual(['initiative', 'action']);
+    const daily = () => request(app).post('/class-reviews/backfill').set(auth()).set('X-Instar-Request', '1').send({ limit: 100 });
+    expect((await daily()).body).toMatchObject({ considered: 1, handedOver: 1, dryRun: false });
+    expect((await daily()).body).toMatchObject({ considered: 1, handedOver: 0 });
+    expect(handoffs.map(([session]) => session)).toEqual(['reader-one']);
+    const [review] = (await request(app).get('/class-reviews').set(auth())).body.records;
+    const decide = (body: Record<string, unknown>) => request(app).patch(`/class-reviews/${review.dedupeKey}/decision`).set(auth()).send(body);
+    const answer = { reader: 'reader-one', version: review.version, standard: 'needs-upgrade', process: 'process-gap', reason: 'no check asks for the class first' };
+    expect((await decide({ ...answer, process: undefined })).status).toBe(400);
+    expect((await request(app).get(`/class-reviews/${review.dedupeKey}`).set(auth())).body.reviewLifecycle).toBe('open');
+    expect((await decide(answer)).body).toMatchObject({ reviewLifecycle: 'resolved', standardOutcome: 'proposed', readerDecision: { selfReported: true } });
     const audit = fs.readFileSync(path.join(dir, '.instar', 'logs', 'correction-class-review.jsonl'), 'utf8')
       .trim().split('\n').map(line => JSON.parse(line));
     expect(audit.findIndex(row => row.event === 'shell-created')).toBeLessThan(audit.findIndex(row => row.event === 'filled'));
@@ -88,20 +97,27 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
     expect(corrections.body.records[0].status).toBe('open');
   });
 
-  it('closes a garbage correction as not-applicable with zero downstream artifacts', async () => {
+  it('keeps a garbage correction open for the reader and makes no work item or initiative', async () => {
     const created = await request(server.getApp()).post('/corrections').set(auth()).set('X-Instar-Request', '1')
       .send({ learning: 'discard low-value noise', kind: 'infra-gap' });
     expect(created.status).toBe(201);
     await vi.waitFor(async () => {
       const list = await request(server.getApp()).get('/class-reviews').set(auth());
       expect(list.body.records).toContainEqual(expect.objectContaining({
-        reviewLifecycle: 'resolved', standardOutcome: 'no-action', processOutcome: 'no-action',
+        reviewLifecycle: 'open', standardOutcome: 'no-action', processOutcome: 'no-action',
         standardReview: expect.objectContaining({ verdict: 'not-applicable' }),
         processReview: expect.objectContaining({ verdict: 'not-applicable' }),
       }));
     });
-    expect(initiatives).toHaveLength(1);
-    expect(actions).toHaveLength(1);
+    expect(initiatives).toEqual([]);
+    expect(actions).toEqual([]);
+  });
+
+  it('a correction captured from the owner reaches the same review', async () => {
+    const correction = { id: 'c-owner', dedupeKey: 'owner-said-it', detectedAt: '2026-01-02T00:00:00.000Z', scrubbedSummary: 'the owner corrected a step' };
+    server.recordOperatorCorrection(correction as never);
+    const read = await request(server.getApp()).get('/class-reviews/owner-said-it').set(auth());
+    expect(read.body).toMatchObject({ effectiveOrigin: 'operator-attributed', reviewLifecycle: 'open' });
   });
 
   it('records an uncorroborated signal without blocking the response', async () => {

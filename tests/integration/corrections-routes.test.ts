@@ -193,30 +193,37 @@ describe('/corrections routes (integration)', () => {
     await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.fillState).toBe('filled'));
     const listed = await request(app).get('/class-reviews').set(auth());
     expect(listed.status).toBe(200);
-    expect(listed.body.records[0]).toMatchObject({ dedupeKey: rec.dedupeKey, reviewLifecycle: 'resolved' });
+    expect(listed.body.records[0]).toMatchObject({ dedupeKey: rec.dedupeKey, reviewLifecycle: 'open' });
     expect(JSON.stringify(listed.body)).not.toContain('abcdefghijklmnop');
   });
 
-  it('creates process work through the HTTP route when review receipts exceed the artifact cap', async () => {
+  it('the named reader closes a review over HTTP without a PIN, and cannot reach an owner decision that way', async () => {
     ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
     const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 't' });
-    for (let i = 0; i < 3; i++) {
-      store.ensureShell({ dedupeKey: `old-${i}`, correctionId: `old-c-${i}`, origin: 'operator-attributed' });
-      store.fill(`old-${i}`, { standardReview: { verdict: 'covered', standardRef: 'Existing', isPolicyRelaxation: false },
-        processReview: { verdict: 'process-gap', proposedDelta: 'pending' }, rationale: 'r', confidence: 'high' });
-    }
-    const addAction = vi.fn(() => ({ id: 'ACT-from-route' }));
-    const engine = new CorrectionClassReview({ store, dryRun: false, maxOpenArtifacts: 1, addAction,
-      admitCorrectionAction: () => ({ allow: true, reason: 'review-filled' }),
-      intelligence: { evaluate: async () => JSON.stringify({ standardReview: { verdict: 'not-applicable', isPolicyRelaxation: false },
-        processReview: { verdict: 'process-gap', proposedDelta: 'route the process gap' }, rationale: 'r', confidence: 'high' }) } as any });
+    const sendToReader = vi.fn(async () => true);
+    const engine = new CorrectionClassReview({ store, dryRun: false, readerSession: () => 'reader-one', sendToReader,
+      intelligence: { evaluate: async () => JSON.stringify({ standardReview: { verdict: 'covered', standardRef: 'S', isPolicyRelaxation: false },
+        processReview: { verdict: 'covered' }, rationale: 'r', confidence: 'high' }) } as any });
     const ctx = ctxFor(stateDir, ledger); ctx.classReviewStore = store; ctx.correctionClassReview = engine;
-    const created = await request(appWith(ctx)).post('/corrections').set(auth()).set('X-Instar-Request', '1')
-      .send({ learning: 'The correction was captured but no work was assigned', kind: 'infra-gap' });
-    expect(created.status).toBe(201);
-    const rec = ledger.get(created.body.id)!;
-    await vi.waitFor(() => expect(store.get(rec.dedupeKey)?.actionId).toBe('ACT-from-route'));
-    expect(addAction).toHaveBeenCalledOnce();
+    const app = appWith(ctx);
+    const created = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1').send({ learning: 'a step was missing', kind: 'infra-gap' });
+    const key = ledger.get(created.body.id)!.dedupeKey;
+    await vi.waitFor(() => expect(store.get(key)?.fillState).toBe('filled'));
+    const daily = await request(app).post('/class-reviews/backfill').set(auth()).set('X-Instar-Request', '1').send({ limit: 100 });
+    expect(daily.body).toMatchObject({ considered: 1, created: 0, retried: 0, handedOver: 1 });
+    const read = await request(app).get(`/class-reviews/${key}`).set(auth());
+    const answer = { reader: 'reader-one', version: read.body.version, standard: 'covered', process: 'process-gap', reason: 'the step has no check' };
+    const decide = (body: Record<string, unknown>) => request(app).patch(`/class-reviews/${key}/decision`).set(auth()).send(body);
+    expect((await decide({ ...answer, outcome: 'ratified' })).status).toBe(400);
+    expect((await decide({ ...answer, reason: '' })).status).toBe(400);
+    expect(store.get(key)?.reviewLifecycle).toBe('open');
+    // A refused answer takes nothing from the correction itself: it stands in the ledger and is found by its id.
+    expect(ledger.get(created.body.id)).toMatchObject({ id: created.body.id, dedupeKey: key });
+    const decided = await decide(answer);
+    expect(decided.status).toBe(200);
+    expect(decided.body).toMatchObject({ reviewLifecycle: 'resolved', processOutcome: 'no-action', readerDecision: { reader: 'reader-one', selfReported: true } });
+    expect((await decide(answer)).status).toBe(409);
+    expect((await request(app).patch('/class-reviews/none/decision').set(auth()).send(answer)).status).toBe(404);
   });
 
   it('keeps outcome mutation operator-PIN bound and completion observation signal-only', async () => {
@@ -320,10 +327,13 @@ describe('/corrections routes (integration)', () => {
     const ctx = ctxFor(stateDir, ledger); ctx.classReviewStore = store;
     ctx.commitmentTracker = { record } as any;
     (ctx.config.monitoring as any).correctionClassReview = { dryRun: false };
+    // Live reviews alone refuse nothing; the refusal has its own switch.
     const app = appWith(ctx);
     const body = { type: 'one-time-action', userRequest: 'fix it', agentResponse: 'I will fix it',
       topicId: 7, origin: 'correction', correctionId: rec.id, classReviewRef: rec.dedupeKey,
       beaconEnabled: true, nextUpdateDueAt: '2099-01-01T00:00:00.000Z' };
+    expect((await request(app).post('/commitments').set(auth()).send(body)).status).toBe(201); record.mockClear();
+    (ctx.config.monitoring as any).correctionClassReview.refuseUnreviewedFixes = true;
     const absent = await request(app).post('/commitments').set(auth()).send(body);
     expect(absent.status).toBe(409); expect(record).not.toHaveBeenCalled();
     store.ensureShell({ dedupeKey: rec.dedupeKey, correctionId: rec.id, origin: 'agent-self' });

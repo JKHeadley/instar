@@ -36744,7 +36744,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       originCorrection,
       correctionId: typeof req.body.correctionId === 'string' ? req.body.correctionId : undefined,
       claimedClassReviewRef: typeof req.body.classReviewRef === 'string' ? req.body.classReviewRef : undefined,
-      dryRun: ctx.config.monitoring?.correctionClassReview?.dryRun !== false,
+      dryRun: ctx.config.monitoring?.correctionClassReview?.refuseUnreviewedFixes !== true,
       correctionLedger: ctx.correctionLedger ?? null,
       classReviewStore: ctx.classReviewStore ?? null,
     });
@@ -39625,22 +39625,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json(record);
   });
 
-  router.post('/class-reviews/backfill', (req, res) => {
-    if (!ctx.classReviewStore || !ctx.correctionClassReview || !ctx.correctionLedger) {
+  router.post('/class-reviews/backfill', async (req, res) => {
+    const ledger = ctx.correctionLedger;
+    if (!ctx.correctionClassReview || !ledger) {
       res.status(503).json({ error: 'correction-class-review disabled' }); return;
     }
     if (req.headers['x-instar-request'] !== '1') { res.status(403).json({ error: 'X-Instar-Request: 1 required' }); return; }
-    const limit = Math.max(1, Math.min(Number(req.body?.limit) || 100, 1000));
-    const result = ctx.correctionClassReview.backfill(ctx.correctionLedger.list({ limit }), {}, limit);
-    const agingDays = Math.max(1, ctx.config.monitoring?.correctionClassReview?.agingDays ?? 7);
-    const activeActionIds = new Set((ctx.evolution?.listActions({ status: 'in_progress' }) ?? []).map((action) => action.id));
-    const aged = ctx.classReviewStore.ageExpiredUnreviewed(new Date(Date.now() - agingDays * 86_400_000), limit, activeActionIds);
-    if (aged.length > 0) void ctx.telegram?.createAttentionItem({
-      id: 'correction-class-review:expired-unreviewed', title: 'Correction class reviews need disposition',
-      summary: `${aged.length} proposed correction class-review arm(s) aged into parked-open status. They remain unresolved and will re-surface on the slow review cadence.`,
-      priority: 'NORMAL', category: 'general', sourceContext: 'correction-class-review-aging',
-    });
-    res.json({ ...result, aged: aged.length, dryRun: ctx.config.monitoring?.correctionClassReview?.dryRun !== false });
+    const result = await ctx.correctionClassReview.daily((id) => ledger.get(id));
+    res.json({ ...result, dryRun: ctx.config.monitoring?.correctionClassReview?.dryRun !== false });
+  });
+
+  // The named reader's answers. No PIN, and so no owner decision: it can close or pass on an open review, nothing else.
+  router.patch('/class-reviews/:dedupeKey/decision', (req, res) => {
+    if (!ctx.correctionClassReview) { res.status(503).json({ error: 'correction-class-review disabled' }); return; }
+    if (refuseUnsupportedFields(res, req.body, ['reader', 'version', 'standard', 'process', 'reason', 'relaxation'])) return;
+    const result = ctx.correctionClassReview.decideAsReader(req.params.dedupeKey, req.body ?? {});
+    if (result.status === 200) res.json(result.record);
+    else res.status(result.status).json({ error: result.error });
   });
 
   router.patch('/class-reviews/:dedupeKey/outcome', (req, res) => {
@@ -44420,7 +44421,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       originCorrection: correctionDerived,
       correctionId: typeof correctionId === 'string' ? correctionId : undefined,
       claimedClassReviewRef: typeof classReviewRef === 'string' ? classReviewRef : undefined,
-      dryRun: ctx.config.monitoring?.correctionClassReview?.dryRun !== false,
+      dryRun: ctx.config.monitoring?.correctionClassReview?.refuseUnreviewedFixes !== true,
       correctionLedger: ctx.correctionLedger ?? null,
       classReviewStore: ctx.classReviewStore ?? null,
     });

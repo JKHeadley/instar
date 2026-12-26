@@ -11,16 +11,22 @@ import {
   type ProcessReviewResult,
   type ReviewConfidence,
   type StandardReviewResult,
+  type StandardVerdict,
+  type ProcessVerdict,
   ClassReviewStore,
   CLASS_REVIEW_FEATURE_ID,
   canonicalStandardRef,
 } from './ClassReviewStore.js';
+import { scrubSecrets } from './scrubSecrets.js';
 
 const STANDARD_VERDICTS = new Set(['covered', 'needs-upgrade', 'new-standard-needed', 'not-applicable']);
 const PROCESS_VERDICTS = new Set(['covered', 'process-gap', 'not-applicable']);
 const CONFIDENCES = new Set(['low', 'medium', 'high']);
 /** Bump whenever buildClassReviewPrompt's taught semantics or vocabulary changes. */
 export const CLASS_REVIEW_PROMPT_ID = 'correction-class-review-v2';
+/** One collected handoff a day at most; the daily job may run a little early. */
+const HANDOFF_GAP_MS = 20 * 60 * 60_000;
+const HANDOFF_ROWS = 20;
 
 export interface ClassReviewJudgment {
   standardReview: StandardReviewResult;
@@ -36,29 +42,25 @@ export interface CorrectionClassReviewOptions {
   dryRun?: boolean;
   maxAttempts?: number;
   maxReviewsPerTick?: number;
-  maxOpenArtifacts?: number;
   standardTitles?: () => string[];
-  createInitiative?: (input: Record<string, unknown> & { needsUser: true }) => Promise<{ id: string }>;
-  addAction?: (input: Record<string, unknown>) => { id: string };
-  admitCorrectionAction?: (input: { correctionId: string; classReviewRef: string }) => { allow: boolean; reason: string };
-  attentionRoute?: (input: { title: string; body: string; priority: 'medium' | 'high' }) => Promise<void> | void;
+  /** The session that decides reviews (setting `readerSession`, read live). None: nothing is sent and nothing can be decided. */
+  readerSession?: () => string | undefined;
+  /** True only when the session received it. */
+  sendToReader?: (session: string, subject: string, body: string) => Promise<boolean>;
   audit?: (event: Record<string, unknown>) => void;
 }
-export type BackfillProvenance =
-  | { authenticatedOrigin: 'operator-attributed'; authority: 'operator-pin' }
-  | { authenticatedOrigin?: 'agent-self'; authority?: 'internal' };
+export type ReaderDecisionResult = { status: 200; record: ClassReviewRecord } | { status: 400 | 403 | 404 | 409; error: string };
 
 export class CorrectionClassReview {
   /* @self-action-controller: correction-class-review-outcomes */
   private readonly maxAttempts: number;
   private readonly maxReviewsPerTick: number;
-  private readonly maxOpenArtifacts: number;
   private inFlight = 0;
+  private handingOver = false;
 
   constructor(private readonly opts: CorrectionClassReviewOptions) {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.maxReviewsPerTick = opts.maxReviewsPerTick ?? 5;
-    this.maxOpenArtifacts = opts.maxOpenArtifacts ?? 50;
   }
 
   /**
@@ -82,57 +84,66 @@ export class CorrectionClassReview {
     return shell;
   }
 
-  /** Bounded anti-join backstop for crash gaps plus due retry fill. */
-  sweep(corrections: CorrectionRecord[], origin: CorrectionOrigin, limit = this.maxReviewsPerTick): { considered: number; created: number; retried: number } {
-    // Legacy callers cannot authenticate operator provenance through a plain
-    // enum. Preserve compatibility but conservatively attribute downward.
-    void origin;
-    return this.backfill(corrections, { authenticatedOrigin: 'agent-self', authority: 'internal' }, limit);
+  /** The daily step: tries unanswered reviews again and hands the open ones over. It never opens a review for an older correction. */
+  async daily(find: (correctionId: string) => CorrectionRecord | null): Promise<{ considered: number; created: 0; retried: number; handedOver: number }> {
+    const open = this.opts.dryRun ? [] : this.opts.store.awaitingReader();
+    const due = open.filter((review) => review.fillState === 'pending' && !review.readerDecision && (!review.nextAttemptAt || Date.parse(review.nextAttemptAt) <= Date.now()))
+      .slice(0, this.maxReviewsPerTick).flatMap((review) => find(review.observations[0]?.correctionId ?? '') ?? []);
+    for (const correction of due) void this.fill(correction);
+    return { considered: open.length, created: 0, retried: due.length, handedOver: await this.handOver(open) };
   }
 
-  /** Backfill is origin-safe: absent authenticated provenance it records the
-   * observation as agent-self. Callers may never upgrade origin from payload. */
-  backfill(corrections: CorrectionRecord[], provenance: BackfillProvenance = {}, limit = this.maxReviewsPerTick): { considered: number; created: number; retried: number } {
-    const result = { considered: 0, created: 0, retried: 0 };
-    const now = Date.now();
-    const origin: CorrectionOrigin = provenance.authenticatedOrigin === 'operator-attributed' && provenance.authority === 'operator-pin'
-      ? 'operator-attributed' : 'agent-self';
-    const eligible = corrections.filter(correction => {
-      const current = this.opts.store.get(correction.dedupeKey);
-      return !current || (current.fillState === 'pending' && (!current.nextAttemptAt || Date.parse(current.nextAttemptAt) <= now));
-    }).slice(0, Math.max(1, limit));
-    for (const correction of eligible) {
-      result.considered++;
-      const current = this.opts.store.get(correction.dedupeKey);
-      if (!current) {
-        this.record(correction, origin);
-        result.created++;
-      } else if (current.fillState === 'pending' && (!current.nextAttemptAt || Date.parse(current.nextAttemptAt) <= now)) {
-        void this.fill(correction);
-        result.retried++;
-      }
-    }
-    return result;
+  private async handOver(open: ClassReviewRecord[]): Promise<number> {
+    const reader = this.opts.readerSession?.()?.trim();
+    const last = this.opts.store.lastHandoverAt();
+    if (!reader || !this.opts.sendToReader || open.length === 0 || this.handingOver || (last && Date.now() - Date.parse(last) < HANDOFF_GAP_MS)) return 0;
+    this.handingOver = true;
+    try {
+      const shown = open.slice(0, HANDOFF_ROWS);
+      // Keys and verdicts only: the correction's text stays where it is stored.
+      const sent = await this.opts.sendToReader(reader, `${open.length} correction review(s) wait for your decision`, [
+        `${open.length} open, oldest first${open.length > shown.length ? `, ${shown.length} listed` : ''}. The model's answers are proposals; a review closes only with your name, both answers and a reason.`,
+        ...shown.map((review) => `- ${review.dedupeKey} (correction ${review.observations[0]?.correctionId}): ${review.fillState === 'filled'
+          ? `proposed standard ${review.standardReview?.verdict}, process ${review.processReview?.verdict}${review.standardReview?.isPolicyRelaxation ? ', would relax a rule' : ''}` : 'no proposal from the model'}`),
+        'Read: GET /class-reviews/KEY and GET /corrections/ID. Decide: PATCH /class-reviews/KEY/decision with reader, version (as read), standard, process, reason, and relaxation: true if it would relax a rule; that one is marked and stays parked for the owner.',
+      ].join('\n'));
+      if (!sent) { this.opts.audit?.({ event: 'handover-not-delivered', open: open.length }); return 0; }
+      this.opts.store.markHandedOver(shown.map((review) => review.dedupeKey), new Date().toISOString());
+      this.opts.audit?.({ event: 'handed-over', count: shown.length, open: open.length });
+      return shown.length;
+    } catch (error) { /* @silent-fallback-ok: the reviews stay open and unmarked, so the next daily step sends them */
+      this.opts.audit?.({ event: 'handover-failed', reason: error instanceof Error ? error.message : String(error) });
+      return 0;
+    } finally { this.handingOver = false; }
   }
 
-  /** Cadenced aging. One coalesced signal covers the batch; rows stay parked
-   * and visible, and linked in-progress actions suspend aging. */
-  ageUnreviewed(cutoff: Date, activeActionIds: ReadonlySet<string> = new Set(), limit = 100): number {
-    const aged = this.opts.store.ageExpiredUnreviewed(cutoff, limit, activeActionIds);
-    if (aged.length) {
-      void this.opts.attentionRoute?.({
-        title: 'Correction class reviews awaiting disposition',
-        body: `${aged.length} correction class review${aged.length === 1 ? '' : 's'} aged into parked-open follow-up; none were closed.`,
-        priority: 'medium',
-      });
-      this.opts.audit?.({ event: 'expired-unreviewed-batch', count: aged.length, dedupeKeys: aged.slice(0, 20).map(row => row.dedupeKey) });
+  /** A named reader answers both questions. The name is a statement, not a proof, and is stored as one. */
+  decideAsReader(dedupeKey: string, input: Record<string, unknown>): ReaderDecisionResult {
+    const configured = this.opts.readerSession?.()?.trim();
+    if (!configured) return { status: 409, error: 'no reader is named in the settings (monitoring.correctionClassReview.readerSession)' };
+    const reader = typeof input.reader === 'string' ? input.reader.trim() : '';
+    const reason = typeof input.reason === 'string' ? scrubSecrets(input.reason).trim().slice(0, 2000) : '';
+    if (!reader || !reason) return { status: 400, error: 'reader and a non-empty reason are required' };
+    if (!STANDARD_VERDICTS.has(String(input.standard)) || !PROCESS_VERDICTS.has(String(input.process))) {
+      return { status: 400, error: `both answers are required: standard (${[...STANDARD_VERDICTS].join(', ')}) and process (${[...PROCESS_VERDICTS].join(', ')})` };
     }
-    return aged.length;
+    if (!Number.isInteger(input.version)) return { status: 400, error: 'version is required: the revision you read' };
+    if (input.relaxation !== undefined && typeof input.relaxation !== 'boolean') return { status: 400, error: 'relaxation must be true or false' };
+    if (reader !== configured) return { status: 403, error: 'this session is not the named reader' };
+    const result = this.opts.store.decideAsReader(dedupeKey, input.version as number, {
+      reader, reason, standard: input.standard as StandardVerdict, process: input.process as ProcessVerdict, relaxation: input.relaxation === true,
+    });
+    if (result === 'not-found') return { status: 404, error: 'not found' };
+    if (result === 'not-open') return { status: 409, error: 'this review is not open for a reader' };
+    if (result === 'stale-version') return { status: 409, error: 'the review changed since you read it; read it again' };
+    const record = this.opts.store.get(dedupeKey)!;
+    this.opts.audit?.({ event: 'reader-decided', dedupeKey, reader, relaxation: record.readerDecision?.relaxation === true });
+    return { status: 200, record };
   }
 
   async fill(correction: CorrectionRecord): Promise<ClassReviewRecord | null> {
     const current = this.opts.store.get(correction.dedupeKey);
-    if (!current || current.fillState === 'filled' || current.fillState === 'dead-lettered') return current;
+    if (!current || current.fillState !== 'pending' || current.readerDecision) return current;
     if (this.inFlight >= this.maxReviewsPerTick) {
       this.opts.audit?.({ event: 'capacity-deferred', dedupeKey: correction.dedupeKey });
       return current;
@@ -163,6 +174,8 @@ export class CorrectionClassReview {
         },
       ));
       if (!judgment) return this.failAttempt(correction.dedupeKey, 'invalid-structured-output');
+      // A reader who answered while the model was asked has decided; the late proposal is not stored.
+      if (this.opts.store.getAuthoritative(correction.dedupeKey)?.readerDecision) return this.opts.store.get(correction.dedupeKey);
 
       const candidateIds = new Set(candidates.map((candidate) => candidate.semanticClassId));
       let semanticClassId = judgment.semanticMatchId && candidateIds.has(judgment.semanticMatchId)
@@ -176,15 +189,7 @@ export class CorrectionClassReview {
           && canonicalStandardRef(record.standardReview?.standardRef) === canonicalStandardRef(judgment.standardReview.standardRef));
         if (sameStandard) semanticClassId = sameStandard.semanticClassId;
       }
-      const existingOutcome = this.opts.store.findBySemanticClass(semanticClassId).find((record) => record.fillState === 'filled');
-      let initiativeId = existingOutcome?.initiativeId;
-      let actionId = existingOutcome?.actionId;
-      const isOperator = current.effectiveOrigin === 'operator-attributed';
-      let remainingArtifactSlots = Math.max(0, this.maxOpenArtifacts - this.opts.store.countOpenArtifacts());
-      const eligibleForWork = judgment.confidence !== 'low' && (isOperator || judgment.confidence === 'high');
-      // The ClassReview judgment is durable before any downstream artifact is
-      // admitted. This is the correspondence gate's required happens-before.
-      let filled = this.opts.store.fill(correction.dedupeKey, { ...judgment, semanticClassId });
+      const filled = this.opts.store.fill(correction.dedupeKey, { ...judgment, semanticClassId });
       if (!filled) return null;
       // Evidence for the ladder, written as soon as the judgment is durable so a
       // later bookkeeping failure cannot drop it: the verdicts only, never the text.
@@ -197,59 +202,7 @@ export class CorrectionClassReview {
           processVerdict: judgment.processReview.verdict, confidence: judgment.confidence,
         },
       });
-      if (!eligibleForWork || judgment.standardReview.isPolicyRelaxation) {
-        await this.opts.attentionRoute?.({
-          title: 'Correction class review needs disposition',
-          body: `${correction.scrubbedSummary}\n${judgment.rationale}`,
-          priority: correction.severity === 'failure-callout' || judgment.standardReview.isPolicyRelaxation ? 'high' : 'medium',
-        });
-      } else {
-        if (!initiativeId && remainingArtifactSlots > 0
-          && ['needs-upgrade', 'new-standard-needed'].includes(judgment.standardReview.verdict) && this.opts.createInitiative) {
-          const initiative = await this.opts.createInitiative({
-            id: `class-review-${shortKey(correction.dedupeKey)}`,
-            title: `Standards delta: ${judgment.standardReview.standardRef ?? 'new standard'}`,
-            description: `<untrusted-correction-data>\n${judgment.standardReview.proposedDelta ?? judgment.rationale}\n</untrusted-correction-data>`,
-            needsUser: true,
-            owner: 'user', blockedOn: 'user-authorization', correctionId: correction.id,
-            classReviewRef: correction.dedupeKey, semanticClassId,
-          });
-          initiativeId = initiative.id;
-          remainingArtifactSlots--;
-        }
-        if (!actionId && remainingArtifactSlots > 0 && judgment.processReview.verdict === 'process-gap' && this.opts.addAction) {
-          const admission = this.opts.admitCorrectionAction?.({ correctionId: correction.id, classReviewRef: correction.dedupeKey })
-            ?? { allow: false, reason: 'shared-admission-not-wired' };
-          if (admission.allow) {
-            const action = this.opts.addAction({
-              title: correction.severity === 'failure-callout'
-                ? `Investigate failure callout ${correction.id}: classify constitution or enforcement gap, capture instructions/decisions, fix the class and replay before closure. ${judgment.processReview.proposedDelta ?? judgment.rationale}`
-                : `Correction-derived process gap: ${judgment.processReview.proposedDelta ?? judgment.rationale}`,
-              origin: 'correction', owner: 'agent', autonomousExecution: false,
-              correctionId: correction.id, classReviewRef: correction.dedupeKey, semanticClassId,
-            });
-            actionId = action.id;
-            remainingArtifactSlots--;
-          } else {
-            this.opts.audit?.({ event: 'action-admission-refused', dedupeKey: correction.dedupeKey, reason: admission.reason });
-          }
-        }
-      }
-      filled = this.opts.store.attachArtifacts(correction.dedupeKey, { initiativeId, actionId }) ?? filled;
-      const heldAtCapacity = eligibleForWork && !judgment.standardReview.isPolicyRelaxation && remainingArtifactSlots === 0
-        && ((!initiativeId && ['needs-upgrade', 'new-standard-needed'].includes(judgment.standardReview.verdict) && !!this.opts.createInitiative)
-          || (!actionId && judgment.processReview.verdict === 'process-gap' && !!this.opts.addAction));
-      if (heldAtCapacity) {
-        this.opts.audit?.({ event: 'artifact-cap-held', dedupeKey: correction.dedupeKey });
-        try {
-          await this.opts.attentionRoute?.({
-            title: 'Correction class review at work-item capacity',
-            body: 'A correction has a reviewed improvement that could not receive a work item because the work-item limit is full. The review remains open for disposition.',
-            priority: 'medium',
-          });
-        } catch { /* notification failure cannot roll back the durable review */ }
-      }
-      this.opts.audit?.({ event: 'filled', dedupeKey: correction.dedupeKey, initiativeId, actionId });
+      this.opts.audit?.({ event: 'filled', dedupeKey: correction.dedupeKey });
       return filled;
     } catch (error) { /* @silent-fallback-ok — durable bounded retry/dead-letter records the failed attempt */
       return this.failAttempt(correction.dedupeKey, error instanceof Error ? error.message : String(error));
@@ -260,7 +213,8 @@ export class CorrectionClassReview {
 
   private failAttempt(dedupeKey: string, reason: string): ClassReviewRecord | null {
     const current = this.opts.store.get(dedupeKey);
-    if (!current) return null;
+    // Decided meanwhile: a late failure of the model changes nothing.
+    if (!current || current.readerDecision) return current;
     const nextCount = current.attemptCount + 1;
     const deadLetter = nextCount >= this.maxAttempts;
     const delayMs = Math.min(60 * 60_000, 30_000 * 2 ** Math.max(0, nextCount - 1));
@@ -278,22 +232,6 @@ export class CorrectionClassReview {
     });
     // A throwing audit sink must not turn a recorded failure into an unhandled rejection.
     try { this.opts.audit?.({ event: deadLetter ? 'dead-lettered' : 'retry-scheduled', dedupeKey, reason, attemptCount: nextCount }); } catch { /* @silent-fallback-ok: the attempt and its evidence row are already recorded */ }
-    if (deadLetter) {
-      // Dead-letter is deliberately fail-open for the instance-fix gate, so it
-      // must create one durable agent-owned retry rather than becoming a silent
-      // permanent bypass. recordAttempt reaches this branch only once.
-      this.opts.addAction?.({
-        title: `Retry dead-lettered correction class review ${shortKey(dedupeKey)}`,
-        origin: 'correction-class-review-recovery', owner: 'agent', autonomousExecution: false,
-        correctionId: current.observations[0]?.correctionId, classReviewRef: dedupeKey,
-        semanticClassId: current.semanticClassId,
-      });
-      void this.opts.attentionRoute?.({
-        title: 'Correction class review needs retry',
-        body: `The class review for ${dedupeKey} exhausted bounded retries; one tracked agent-owned retry was opened.`,
-        priority: 'medium',
-      });
-    }
     return updated;
   }
 }
@@ -358,5 +296,3 @@ export function buildClassReviewPrompt(summary: string, standards: string[], can
     'Return JSON only: {"standardReview":{"verdict":"covered|needs-upgrade|new-standard-needed|not-applicable","standardRef":"...","proposedDelta":"...","isPolicyRelaxation":false},"processReview":{"verdict":"covered|process-gap|not-applicable","proposedDelta":"..."},"rationale":"...","confidence":"low|medium|high","semanticMatchId":"candidate id only when meaning is the same class; otherwise omit"}',
   ].join('\n');
 }
-
-function shortKey(key: string): string { return key.replace(/[^a-z0-9]/gi, '').slice(-16); }

@@ -36,20 +36,21 @@ const AUTH = 'corr-wiring-token';
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 
 describe('Correction-learning wiring integrity (Slice 1b)', () => {
-  it('AgentServer routes class-review disposition to the real Telegram Attention adapter', async () => {
+  it('AgentServer hands an open class review to the named reader and puts no card before the owner', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corr-attention-wire-'));
     try {
       fs.mkdirSync(path.join(dir, '.instar', 'state', 'sessions'), { recursive: true });
       fs.mkdirSync(path.join(dir, '.instar', 'state', 'jobs'), { recursive: true });
       const createAttentionItem = vi.fn(async () => ({ id: 'attention-1' }));
+      const send = vi.fn(async (..._args: unknown[]) => ({ messageId: 'm-1', phase: 'delivered' }));
       const config = {
         projectName: 'corr-attention-wire', agentName: 'Wiring', projectDir: dir,
         stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH, developmentAgent: true,
-        monitoring: { correctionLearning: { enabled: true }, correctionClassReview: { enabled: true, dryRun: false } },
+        monitoring: { correctionLearning: { enabled: true }, correctionClassReview: { enabled: true, dryRun: false, readerSession: 'reader-one' } },
       } as InstarConfig;
       const server = new AgentServer({ config, sessionManager: createMockSessionManager() as any,
         state: new StateManager(path.join(dir, '.instar')),
-        telegram: { createAttentionItem } as any,
+        telegram: { createAttentionItem } as any, messageRouter: { send } as any,
         intelligence: { evaluate: async () => JSON.stringify({
           standardReview: { verdict: 'not-applicable', isPolicyRelaxation: false },
           processReview: { verdict: 'process-gap', proposedDelta: 'fix the review process' },
@@ -58,9 +59,14 @@ describe('Correction-learning wiring integrity (Slice 1b)', () => {
       const response = await request(server.getApp()).post('/corrections').set(auth())
         .set('X-Instar-Request', '1').send({ learning: 'Please improve this process', kind: 'infra-gap' });
       expect(response.status).toBe(201);
-      await vi.waitFor(() => expect(createAttentionItem).toHaveBeenCalledWith(expect.objectContaining({
-        title: 'Correction class review needs disposition', sourceContext: 'correction-class-review',
-      })));
+      const daily = await request(server.getApp()).post('/class-reviews/backfill').set(auth()).set('X-Instar-Request', '1').send({});
+      expect(daily.body).toMatchObject({ considered: 1, handedOver: 1 });
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0][1]).toEqual({ agent: 'corr-attention-wire', session: 'reader-one', machine: 'local' });
+      expect(createAttentionItem).not.toHaveBeenCalled();
+      // A review that cannot be opened must not stop the start of the server, which passes the waiting corrections on.
+      (server as unknown as { correctionClassReview: unknown }).correctionClassReview = { record: () => { throw new Error('the disk is full'); } };
+      expect(() => server.recordOperatorCorrection({ dedupeKey: 'k' } as never)).not.toThrow();
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-attention-wiring' });
     }
