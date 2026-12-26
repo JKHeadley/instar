@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-stopped-message-is-not-taken-up-again",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:46:21.622Z",
+  "artifactPath": "upgrades/side-effects/group-a-stopped-message-is-not-taken-up-again.md",
+  "artifactSha256": "0f9ec84e5b780fcd2bc38e60cee1027f553b2531fc13df75e122c1ccb9e39a22",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/stuckMessageRecovery.ts",
+    "tests/unit/stuck-message-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two source files: one question in an existing pass, answered from an existing record. No route, setting, stored form or notice is added.",
+  "eli16Path": "upgrades/side-effects/a-stopped-message-is-not-taken-up-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stopped-message-is-not-taken-up-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "80d5aae0e2e16dfa7f4372bb56ab4c0b65366fbcd41b0c0376d5d731036b44b6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:46:21.884Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

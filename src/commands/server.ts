@@ -40857,6 +40857,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return false;
               }
             },
+            lastStop: (topicId) => operatorStopTimes.lastStop(topicId),
             logger: (m) => console.log(pc.dim(`  ${m}`)),
           });
           // Gap #2 (wedge-recovery-drops-messages): an entry whose re-run budget is
