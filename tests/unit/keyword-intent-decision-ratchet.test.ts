@@ -175,8 +175,9 @@ const ALLOWLIST: Record<string, string> = {
 
   // Agent's OWN outbound classified (not a user message) — signal-only, high-precision.
   'core/action-claim.ts': 'VERB_LEMMAS/FUTURE_LEAD — classifies the agent\'s own outbound "did I promise a future action"; audit "Related", not user-intent gating.',
-  // Guard over a call the session makes after reading the message in its context (docs/specs/cos-owner-pause-record.md §3.2a).
-  'core/cosOwnerWord.ts': 'clearOwnerMessage/clearOwnerComment — the session reads the message in its context and calls with the act; this file only guards that call. Every word must be known, it can start nothing by itself, and every doubt sends the button as before.',
+  // Guard over a call the session makes after reading the message in its context (docs/specs/cos-owner-pause-record.md §3.2a),
+  // and the one order the server hears by itself (§3.2b).
+  'core/cosOwnerWord.ts': 'clearOwnerMessage/clearOwnerComment — the session reads the message in its context and calls with the act; this file only guards that call. Every word must be known, and every doubt sends the button as before. readOwnerOrder — a plain pause whose every word is known, naming exactly one conversation, is carried out like the exact stop words; anything else goes to the model judge or to the session, which reads it.',
   // Process / error-message signature matchers (classify a thrown error, not user text).
   'core/storageMachineName.ts': 'isStorageError/isStorageFailure — recognizes local OS/SQLite error signatures only to name the originating machine; cosmetic diagnostic formatting, no user-intent or admission decision.',
   'core/crossModelReviewer.ts': 'classifyReviewFailure — classifies an error message (rate-limited/timeout); TIER_WORDS is a structured-output enum (survivor #3).',

@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T11:32:51.674Z",
+  "slug": "group-a-pause-that-names-a-project-pauses-that-project",
+  "headCommit": "87fadd05cfb964b94bc3e19516dcb182f7521541",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 272,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/cosOwnerWord.ts",
+      "src/core/ownerOrderBeforeStop.ts",
+      "src/data/awareness/chief-of-staff-owner-pause.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 244,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec9719bc2a0f3b53494a3e2cfa1202d1453b849b52547f8348be4796135f7f9a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes what a message of the owner ends, on both Telegram roads; undone by a switch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T11-32-22-684Z-group-a-pause-that-names-a-project-pauses-that-project-20786532.json",
+      "hash": "58abb2884e5d3a3757fbf5ec44c9494158f816f5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-pause-that-names-a-project-pauses-that-project.md",
+      "hash": "690e7da38d785bef7e61ffa3218a096685e77435",
+      "stagedHash": "690e7da38d785bef7e61ffa3218a096685e77435"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 146
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 209
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 136
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 264
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 162
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 283
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 108
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 979
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "745c08ebb90b952abc3d7f1635798362e8f8fd98",
+        "stagedBlob": "0e39ec51b810615d9315a0d042453d3911973b13"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 102,
+        "deleted": 12,
+        "baseBlob": "ce9ec70391b386964d06914bb6abace764620863",
+        "stagedBlob": "5723509b46065128a64b1acca50ea81618a77e86"
+      },
+      {
+        "path": "src/core/cosOwnerWord.ts",
+        "added": 87,
+        "deleted": 11,
+        "baseBlob": "14ad83ed8e318712b9456a30c4b8fe3c73172ca3",
+        "stagedBlob": "f150ee3718cf37db6455c9d3cfb81f833a0488bc"
+      },
+      {
+        "path": "src/core/ownerOrderBeforeStop.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "acdd6c784a5afa8d02a3ec0d75a938e244f6ba4f"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-owner-pause.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d9a5e1fc647b332a42b9546c6b115063fca9290e",
+        "stagedBlob": "7a883ea2a6be18209e4921707d62edb292c54417"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "7bbc8b2ec1456cefcc5b89ed7dd593f816b3e647",
+        "stagedBlob": "3597b4962c11d3c59948714e64c0baa3b71a74c1"
+      }
+    ]
+  }
+}

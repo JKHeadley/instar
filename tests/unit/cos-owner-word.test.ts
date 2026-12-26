@@ -3,16 +3,22 @@
  * words that nothing later touches pause, resume, close or reopen at once; anything else sends the button as before.
  * Every project, message and document here is made up, and nothing is sent anywhere.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildLifecycleEvent, foldBindingState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import * as source from '../../src/core/cosOwnerPauseSource.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, planDue, boundProjects, type ChiefOfStaffLoopDeps, type EvidenceBundle, type PauseAsk } from '../../src/core/ChiefOfStaffLoop.js';
+import * as word from '../../src/core/cosOwnerWord.js';
 
 const CK = 'telegram:4242';
 const NAME = '🌿 Garden Planner 2.0';
 const T0 = Date.parse('2026-12-20T18:00:00Z');
 const WROTE = '2026-11-03T18:00:00.000Z';
+/** Every conversation has a name; only the first one is a tracked project. */
+const NAMES = [
+  { key: CK, name: NAME }, { key: 'telegram:5151', name: '🪁 Kite Club' }, { key: 'telegram:6161', name: 'Paper Boats North' },
+  { key: 'telegram:6262', name: 'Paper Boats South' }, { key: 'telegram:7171', name: 'test' }, { key: 'telegram:8181', name: 'Garden Photos' },
+];
 const DOC = '11111111-2222-4333-8444-555555555555';
 const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
 
@@ -21,19 +27,20 @@ type Later = (key: string, since: string, except?: string) => Promise<string[] |
 /** The calls under test, with the arguments this change adds. */
 type Calls = {
   requestOwnerPause: (key: string, action: string, marker: string, opts?: { note?: string; quiet?: boolean }) => Promise<Reply>;
+  ownerOrder: (input: { conversationKey: string; text: string; messageId: string }) => Promise<{ kind: string; here?: boolean; reason?: string }>;
   bindPauseSourceCheck: (check: (marker: string) => Promise<unknown>, later?: Later) => void;
   closedProjects: () => ReadonlySet<string>;
   closedProjectTimes: () => ReadonlyMap<string, number>;
 };
 
 interface World {
-  entries: UnionEntry[]; now: number; refuse: boolean; sent: Array<{ text: string; id: string }>; told: string[]; tellFails: boolean; asksOn: boolean;
-  asks: Record<string, PauseAsk>; later: string[] | null; sources: Map<string, unknown>; loop: Omit<ChiefOfStaffLoop, keyof Calls> & Calls; emit: (key: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => { outcome: string; seq?: number };
+  entries: UnionEntry[]; now: number; refuse: boolean; durable: () => Promise<void>; sent: Array<{ text: string; id: string }>; told: string[]; tellFails: boolean; asksOn: boolean;
+  asks: Record<string, PauseAsk>; later: string[] | null; laterIn: Record<string, string[] | null>; ended: string[]; work: string; names: Array<{ key: string; name: string }>; sources: Map<string, unknown>; loop: Omit<ChiefOfStaffLoop, keyof Calls> & Calls; emit: (key: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => { outcome: string; seq?: number };
 }
 
 function world(): World {
   let clock = 1; let seq = 0;
-  const w = { entries: [], now: T0, refuse: false, sent: [], told: [], tellFails: false, asksOn: true, asks: {}, later: [], sources: new Map() } as unknown as World;
+  const w = { entries: [], now: T0, refuse: false, durable: async () => {}, sent: [], told: [], tellFails: false, asksOn: true, asks: {}, later: [], laterIn: {}, ended: [], work: 'ended', names: NAMES, sources: new Map() } as unknown as World;
   w.emit = (recordKey, build) => {
     if (w.refuse) return { outcome: 'refused' };
     const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_a' };
@@ -46,7 +53,7 @@ function world(): World {
   const bundle: EvidenceBundle = { conversationKey: CK, items: [], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: {}, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null } as unknown as EvidenceBundle;
   const deps = {
     now: () => w.now, machineId: 'm_a', enabled: () => true, holdsLease: () => true, config: () => config,
-    journal: { emit: w.emit, loadUnion: () => w.entries.slice(), awaitDurable: async () => {} },
+    journal: { emit: w.emit, loadUnion: () => w.entries.slice(), awaitDurable: () => w.durable() },
     verifyRenewal: () => true, gather: async () => bundle, judge: async () => null,
     protocol: { claim: async () => ({ outcome: 'rejected' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true },
     mirrorInitiativeStatus: () => { throw new Error('a close by his word completes nothing'); },
@@ -56,10 +63,11 @@ function world(): World {
       store: { load: () => JSON.parse(JSON.stringify(w.asks)), save: (a: Record<string, PauseAsk>) => { w.asks = JSON.parse(JSON.stringify(a)); } },
       send: async (text: string, button: { id: string }) => { w.sent.push({ text, id: button.id }); return { chatId: '-100', messageId: 900 + w.sent.length }; },
       tell: async (key: string, text: string) => { if (w.tellFails) throw new Error('not reachable'); w.told.push(`${key} ${text}`); return true; },
+      conversations: () => w.names, loggedAt: (_conversation: string, id: string) => (id === '0' ? null : WROTE), endWork: (key: string) => { w.ended.push(key); return w.work; },
     },
   } as unknown as ChiefOfStaffLoopDeps;
   w.loop = new ChiefOfStaffLoop(deps) as unknown as World['loop'];
-  w.loop.bindPauseSourceCheck(async (marker) => w.sources.get(marker) ?? { ok: false, reason: 'not-found' }, async () => w.later);
+  w.loop.bindPauseSourceCheck(async (marker) => w.sources.get(marker) ?? { ok: false, reason: 'not-found' }, async (key) => (key in w.laterIn ? w.laterIn[key] : w.later));
   w.emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Plan the garden', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: '2026-11-01T00:00:00.000Z' } as never));
   return w;
 }
@@ -265,5 +273,183 @@ describe('the comment as the server reads it', () => {
       [[{ ...row, body: ' ' }], 'message-unreadable'], [[{ ...row, quote: null }], 'message-unreadable'], [[{ ...row, at: null }], 'message-unreadable'], [[row], 'marker-malformed', `[source: document ${DOC}/owner:c1]`],
     ];
     for (const [rows, reason, marker] of refused) expect(check(rows, marker), reason).toEqual({ ok: false, reason });
+  });
+});
+
+describe('an order the server hears by itself (§3.2b)', () => {
+  const read = (text: string, here = 'telegram:5151') => (word as unknown as { readOwnerOrder: (t: string, h: string, all: typeof NAMES) => { kind: string; key?: string; named?: boolean } }).readOwnerOrder(text, here, NAMES);
+  /** The owner writes `text` in a conversation; the logged row is found under the same number. */
+  const write = async (w: World, text: string, conversation = '5151') => {
+    const messageId = /\/(\d+) /.exec(message(w, text, WROTE, conversation))![1];
+    const result = await w.loop.ownerOrder({ conversationKey: `telegram:${conversation}`, text, messageId });
+    // The lines to the owner are sent beside the answer: let the second one follow the first.
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    return result;
+  };
+
+  it('reads a plain pause of one project, whoever\'s conversation it stands in', () => {
+    for (const text of ['Please pause the Garden Planner project', 'pause work on Garden Planner 2.0', 'pause the work in Garden Planner 2.0', 'pause 🌿 Garden Planner 2.0', 'stop the Garden Planner 2.0 work', 'Stop work on the Garden Planner project until the seeds are here']) {
+      expect(read(text), text).toEqual({ kind: 'pause', key: CK, named: true });
+    }
+    for (const text of ['pause work here', 'please pause work here', 'lets pause here', 'Please pause this project', 'Please pause the work']) {
+      expect(read(text), text).toEqual({ kind: 'pause', key: 'telegram:5151', named: false });
+    }
+  });
+  it('takes no real stop, no question and no bare word for an order', () => {
+    const none = ['Stop.', 'Kill it. Now.', 'pause', 'pause this', 'stop the test', 'Stop the deploy', 'STOP the deploy', 'Stop everything right now', 'Everyone stop working', 'emergency, stop the run',
+      'Stop!! you are deleting the wrong folder', 'I need you to stop now, something is broken', 'please pause the music job tonight', 'do not pause this project', 'why is this project paused?', 'The Garden Planner looks nice'];
+    for (const text of none) expect(read(text), text).toEqual({ kind: 'none' });
+  });
+  it('a name that fits several conversations is unclear; another project in no plain order is only mentioned', () => {
+    expect(read('pause the Paper Boats project')).toEqual({ kind: 'unclear' });
+    expect(read('pause Kite Club here and Garden Planner 2.0').kind).not.toBe('pause');
+    for (const text of ['STOP, you are deleting the Garden Planner 2.0 folder!', 'should we pause Garden Planner 2.0?', 'pause the music project']) expect(read(text), text).toEqual({ kind: 'mention' });
+    expect(read('STOP, you are deleting the Garden Planner 2.0 folder!', CK)).toEqual({ kind: 'none' });
+    // One common word names a conversation only with "project" beside it.
+    expect(read('pause the test project')).toEqual({ kind: 'pause', key: 'telegram:7171', named: true });
+  });
+
+  it('words that only happen to stand in some name are no name, not even in that conversation', () => {
+    const names = [...NAMES, { key: 'telegram:9191', name: 'Please do not delete' }, { key: 'telegram:9292', name: 'Sent to the wrong topic' }];
+    const by = (word as unknown as { readOwnerOrder: (t: string, h: string, all: typeof NAMES) => { kind: string } }).readOwnerOrder;
+    for (const here of ['telegram:5151', 'telegram:9191', 'telegram:9292']) {
+      for (const text of ['do not stop', 'STOP. Wrong topic', 'Garden Planner, stop']) expect(by(text, here, names), `${here} ${text}`).toEqual({ kind: 'none' });
+    }
+  });
+  it('a pause with nothing but a part of another conversation\'s name is a mention: a judged stop then ends nothing here', () => {
+    const names = [...NAMES, { key: 'telegram:9191', name: 'Please do not delete' }, { key: 'telegram:9393', name: 'Paper Lantern Workshop' }];
+    const by = (word as unknown as { readOwnerOrder: (t: string, h: string, all: typeof NAMES) => { kind: string } }).readOwnerOrder;
+    expect(by('pause paper lantern', 'telegram:5151', names)).toEqual({ kind: 'mention' });
+    for (const [text, here] of [['pause paper lantern', 'telegram:9393'], ['pause, do not delete anything', 'telegram:5151'], ['stop paper lantern', 'telegram:5151']]) expect(by(text, here, names), text).toEqual({ kind: 'none' });
+  });
+  it('a long message among hundreds of names does not hold up the server', () => {
+    const names = Array.from({ length: 600 }, (_, i) => ({ key: `telegram:${i}`, name: `Planner number ${i} for the garden of house ${i + 1}` }));
+    const by = (word as unknown as { readOwnerOrder: (t: string, h: string, all: typeof NAMES) => { kind: string } }).readOwnerOrder;
+    const long = Array.from({ length: 800 }, (_, i) => ['the', 'planner', 'for', 'garden', 'number', `${i}`][i % 6]).join(' ');
+    // Before the search was bounded this took several seconds; the limit leaves a busy machine plenty of room.
+    for (const text of [`${long} stop`, `stop the project ${long}`, long]) {
+      const from = performance.now();
+      by(text, 'telegram:1', names);
+      expect(performance.now() - from).toBeLessThan(1_500);
+    }
+  });
+
+  it('pauses the named project from another conversation, ends its work, and tells both places', async () => {
+    const w = world();
+    expect(await write(w, 'Please pause the Garden Planner 2.0 project')).toEqual({ kind: 'paused', here: false });
+    expect([!!state(w).pausedBy, w.ended, w.sent.length]).toEqual([true, [CK], 0]);
+    expect(w.told).toEqual([
+      'telegram:5151 🌿 Garden Planner 2.0 is paused, as you wrote on 3 November: “Please pause the Garden Planner 2.0 project”. Write “resume” in that project\'s conversation to undo it.',
+      // Others may read there, so the message from another conversation is not quoted.
+      `${CK} 🌿 Garden Planner 2.0 is paused, as you wrote on 3 November in another conversation. Write “resume” here to undo it.`,
+    ]);
+  });
+  it('without a name the project of this conversation is paused, and the caller ends its session', async () => {
+    const w = world();
+    expect(await write(w, 'please pause work here', '4242')).toEqual({ kind: 'paused', here: true });
+    expect([!!state(w).pausedBy, w.ended, w.told.length]).toEqual([true, [], 1]);
+  });
+  it('enters nothing where the target is not one tracked project', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['Please pause the work', '5151', 'none'], ['pause work here', '5151', 'none'], ['pause the Paper Boats project', '5151', 'unclear'], ['pause Kite Club', '4242', 'unclear'],
+      // Named in its own conversation, which is no tracked project: the judge of stops keeps its word.
+      ['Stop work on Kite Club', '5151', 'none'],
+      // A part of a name that fits a tracked and an untracked conversation.
+      ['pause the Garden project', '5151', 'unclear'], ['STOP, you are deleting the Garden Planner 2.0 folder!', '5151', 'mention'],
+    ];
+    for (const [text, conversation, kind] of cases) {
+      const w = world();
+      expect((await write(w, text, conversation)).kind, text).toBe(kind);
+      expect([written(w).length, w.ended.length, w.told.length, w.sent.length], text).toEqual([0, 0, 0, 0]);
+    }
+  });
+  it('a sentence that is not the owner\'s own logged message enters nothing', async () => {
+    const w = world();
+    const at = (messageId: string, text: string) => w.loop.ownerOrder({ conversationKey: 'telegram:5151', text, messageId });
+    expect((await at('77', 'pause Garden Planner 2.0')).kind).toBe('unclear');
+    expect((await at('0', 'pause Garden Planner 2.0')).kind).toBe('unclear');
+    expect((await at('77', 'pause work here')).kind).toBe('none');
+    w.asksOn = false;
+    expect(await write(w, 'pause Garden Planner 2.0')).toEqual({ kind: 'none' });
+    expect([written(w).length, w.ended.length]).toEqual([0, 0]);
+  });
+  it('a later word in either conversation holds it back', async () => {
+    // Also behind a "thanks" in the other one.
+    for (const [key, other] of [['telegram:5151', CK], [CK, 'telegram:5151']]) {
+      const w = world(); w.laterIn[key] = ['hmm, let me think']; w.laterIn[other] = ['thanks'];
+      expect((await write(w, 'pause Garden Planner 2.0')).kind, key).toBe('unclear');
+      expect(written(w), key).toHaveLength(0);
+    }
+  });
+  it('a pause older than the owner\'s last decision enters nothing and asks nobody', async () => {
+    const w = world(); const old = /\/(\d+) /.exec(message(w, 'pause Garden Planner 2.0', '2026-11-02T18:00:00.000Z', '5151'))![1];
+    await w.loop.requestOwnerPause(CK, 'pause', message(w, 'pause this', '2026-11-03T18:00:00.000Z'));
+    await w.loop.requestOwnerPause(CK, 'resume', message(w, 'resume this', '2026-11-03T18:05:00.000Z'));
+    const before = [written(w).length, w.sent.length];
+    expect((await w.loop.ownerOrder({ conversationKey: 'telegram:5151', text: 'pause Garden Planner 2.0', messageId: old })).kind).toBe('unclear');
+    expect([[written(w).length, w.sent.length], !!state(w).pausedBy]).toEqual([before, false]);
+  });
+  it('the same message again neither enters, ends nor tells twice', async () => {
+    const w = world(); const text = 'pause Garden Planner 2.0';
+    const messageId = /\/(\d+) /.exec(message(w, text, WROTE, '5151'))![1];
+    for (let i = 0; i < 2; i++) expect(await w.loop.ownerOrder({ conversationKey: 'telegram:5151', text, messageId })).toEqual({ kind: 'paused', here: false });
+    expect([written(w).length, w.ended.length, w.told.length]).toEqual([1, 1, 2]);
+  });
+  it('says so when the project\'s session runs on another machine or could not be ended', async () => {
+    for (const [work, line] of [['elsewhere', 'Its session runs on another machine and goes on until it ends.'], ['failed', 'Its session could not be ended and goes on until it ends.']]) {
+      const w = world(); w.work = work;
+      expect(await write(w, 'pause Garden Planner 2.0')).toEqual({ kind: 'paused', here: false });
+      expect(w.told[0]).toContain(line);
+    }
+  });
+  it('a session cannot use "pause work here" or a close for another project', async () => {
+    for (const [action, text] of [['pause', 'pause work here'], ['pause', 'pause Kite Club'], ['close', 'close Garden Planner 2.0'], ['resume', 'resume Garden Planner 2.0']]) {
+      const w = world();
+      if (action === 'resume') await w.loop.requestOwnerPause(CK, 'pause', message(w, 'pause this', '2026-11-02T18:00:00.000Z'));
+      const before = written(w).length;
+      expect((await w.loop.requestOwnerPause(CK, action, message(w, text, WROTE, '5151'))).button, text).toBe('other-conversation');
+      expect(written(w), text).toHaveLength(before);
+    }
+  });
+  it('one message pauses one project: named from its own conversation, another project gets no pause from the same words', async () => {
+    const w = world(); const kites = 'telegram:5151';
+    w.names = [{ key: CK, name: 'Garden Planner' }, { key: kites, name: 'Garden Planner Tests' }];
+    w.emit(`binding:${kites}`, buildBindingPut({ conversationKey: kites, goal: 'Test the planner', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: '2026-11-01T00:00:00.000Z' } as never));
+    const marker = message(w, 'pause Garden Planner', WROTE, '5151');
+    const other = await w.loop.requestOwnerPause(kites, 'pause', marker);
+    expect([other.button, other.decided]).toEqual(['another-project-named', undefined]);
+    expect((await w.loop.requestOwnerPause(CK, 'pause', marker)).decided).toBeTruthy();
+    const paused = foldBindingState(w.entries);
+    expect([!!paused.get(CK)?.pausedBy, !!paused.get(kites)?.pausedBy]).toEqual([true, false]);
+  });
+  it('an error in here never holds up a stop: it is judged as before', async () => {
+    const w = world(); w.names = [{ key: 'telegram:5151', name: null as never }];
+    expect(await write(w, 'pause Garden Planner 2.0')).toEqual({ kind: 'none' });
+    expect(written(w)).toHaveLength(0);
+  });
+  it('a write that had begun and ends late is finished: the work ends and the owner reads it', async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world(); let release = (): void => {};
+      w.durable = () => new Promise<void>((r) => { release = r; });
+      const asked = write(w, 'pause Garden Planner 2.0');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await asked).kind).toBe('unclear');
+      expect([w.ended.length, w.told.length]).toEqual([0, 0]);
+      release(); await vi.advanceTimersByTimeAsync(1);
+      expect([!!state(w).pausedBy, w.ended, w.told.length]).toEqual([true, [CK], 2]);
+    } finally { vi.useRealTimers(); }
+  });
+  it('enters nothing any more once the stop has waited two seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world(); let release = (): void => {};
+      w.loop.bindPauseSourceCheck(async (m) => { await new Promise<void>((r) => { release = r; }); return w.sources.get(m); }, async () => []);
+      const asked = write(w, 'pause Garden Planner 2.0');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await asked).kind).toBe('unclear');
+      release(); await vi.advanceTimersByTimeAsync(1);
+      expect([written(w).length, w.ended.length]).toEqual([0, 0]);
+    } finally { vi.useRealTimers(); }
   });
 });

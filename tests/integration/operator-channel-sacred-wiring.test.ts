@@ -50,6 +50,13 @@ describe('operator-channel-sacred wiring — both consume sites use the disposit
     expect(server).not.toContain('const classification = await sentinel.classify(text);');
   });
 
+  it('both Telegram roads ask first whether the owner pauses a project, before a stop is judged', () => {
+    for (const road of [server, routes]) expect(road).toMatch(/hiefOfStaffLoop\?\.ownerOrder\(|_cosLoop\?\.ownerOrder\(/);
+    expect(server).toContain('ownerOrderBeforeStop(order, () => sentinel.decideInboundDisposition(');
+    expect(routes).toContain('await ownerOrderBeforeStop(order, async () => existing ? null');
+    expect(server).toContain('if (possibleStop) return possibleStop;');
+  });
+
   it('the disposition helper + hasStopToken are exported (single source of the standard)', () => {
     const ms = fs.readFileSync(path.join(SRC, 'core/MessageSentinel.ts'), 'utf8');
     expect(ms).toContain('async decideInboundDisposition(');

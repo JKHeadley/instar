@@ -19,7 +19,7 @@ single-run-completable: true
 frontloaded-decisions: 11
 cheap-to-change-tags: 0
 contested-then-cleared: 0
-related-work-review-sha256: f576a49cbec9b9429df66836f68ee2c019b1b0ac837120409dc9cab5363e4f64
+related-work-review-sha256: 326705901318ee1245d0913667cb177de127abd2e44af12c2751d98a3bb64d29
 ---
 
 # Chief of Staff owner-pause record
@@ -79,11 +79,11 @@ Harm seen: the owner was asked again, more than once, about projects they had al
 
 The same route takes `action: pause | resume | close | reopen` and one of two sources: their message (`[source: telegram TOPIC/MESSAGE DATE]`) or their comment on a document (`[source: document DOCUMENT/COMMENT version NUMBER]`). The source floor of §3.2 is unchanged for a message. For a comment the server's own record must name the author `owner` (only a row signed by their own phone or browser has that), and the comment must stand on the version cited. 
 
-**Who judges the meaning: the agent's session, never the server.** Nothing here listens to messages by itself. The session that serves the conversation reads the message in its context, takes it to mean this act for this project, and calls the route. The rules below are only a guard on that call. They can start nothing; all they can do is send the button instead (*Intelligence Infers, Keywords Only Guard*). So a lone "pause" about something else pauses nothing unless the session misreads it, and then the owner sees it in the line they get and undoes it with one word.
+**Who judges the meaning: the agent's session, not the server.** Nothing in this section listens to messages by itself (the one order the server does hear is in §3.2b). The session that serves the conversation reads the message in its context, takes it to mean this act for this project, and calls the route. The rules below are only a guard on that call. They can start nothing; all they can do is send the button instead (*Intelligence Infers, Keywords Only Guard*). So a lone "pause" about something else pauses nothing unless the session misreads it, and then the owner sees it in the line they get and undoes it with one word.
 
 The word decides at once, without a button, only if ALL of these hold:
 
-1. **It stands in the right place.** A message: in the project's own conversation, compared by number. A comment: the line they marked begins with the project's exact name, a colon and the act.
+1. **It stands in the right place.** A message: in the project's own conversation, compared by number. Only a pause may stand in another one, and only when its own words name this project and no other (§3.2b); a close, a resume and "pause work here" from elsewhere get the button. A comment: the line they marked begins with the project's exact name, a colon and the act.
 2. **Every word is known** (`src/core/cosOwnerWord.ts`). This does not say what a sentence means; it says when the session's reading may skip the button. A list of forbidden words would not do: "the pause button looks wrong" has none of them. So a message may hold one act word, a few filler words and words of the project's name, and nothing else. A pause may add a reason after "until", "because", "while" or "for now"; the other acts only after "because". The reason is the rest of that one sentence: a second sentence, or a word that takes it back ("actually", "keep it open"), means the button. A question mark anywhere, or one unknown word, means the button. A comment must only agree ("agreed", "yes", "ok", "approved"), and the rest of the marked line may name no other act and no condition. "Merge with another project" is a close: the project ends as one of its own, and an optional `note` says where the rest went.
 3. **Nothing later may change it.** Every later message of theirs in the project's conversation, and every later entry of theirs on the same document line, is looked at. A take-back usually stands right behind the word, in words no list can hold ("hmm, let me think"). So the very next message after a message, and any later entry on the line after a comment, means the button unless it is a clear word for the same act, plain agreement or thanks. Among all other later messages, one that speaks of pausing, resuming, closing, going on, stopping or taking back (also "wait", "ok, no", "I changed my mind", "keep it running") means the button, unless it is itself a clear word for the same act. The search reads the log of the machine that receives Telegram, where the route runs. A log that is missing, or begins after the word, means the button, never "nothing later". Accepted: a later word that lies only in another machine's log is not seen. The owner reads their own sentence and its date in the line they get, one word undoes it, and nothing is deleted.
 4. **It is their newest decision.** Older than the last recorded pause, resume, close or reopening, by tap, phone or word, or than the last goal they confirmed: the button. The record's `at` is when they wrote it, so any decision they made after that counts as the newer one.
@@ -98,11 +98,39 @@ Anything else sends the button of §3.2 with its reason in the answer (`why`). `
 
 **The record** has its own names: `owner-word-pause`, `-resume`, `-close`, `-reopen`, written `by` `owner-message` or `owner-comment`, never `owner-tap`. A new writer on the known names would not do: an older version refuses a known event from a writer it does not know, and one refused record stops that machine's whole stream of project records. An event NAME it does not know it stores and ignores. So an older machine goes on and shows the project as before; it keeps only the base fields, and after its update the name alone still decides. Every reader sees such a record as the same act by the owner (`ownerDecisionView`), so one set of rules decides what a pause or a close does.
 
+### 3.2b A plain pause is carried out at once (26 December 2026)
+
+Harm seen in the code: a message with "pause" or "stop" in it goes to the judge of stops (`MessageSentinel`), and that judge knows one act: end the session of the conversation the message stands in. So an order to pause project X, written in the conversation of project Y, could end Y's session and leave X running and unpaused.
+
+Now the owner's own message is read once before a stop is judged, on both Telegram roads (`onSentinelIntercept`, and the lifeline's forward in `routes.ts`), by code and without a model (`readOwnerOrder`, `ChiefOfStaffLoop.ownerOrder`, `ownerOrderBeforeStop`):
+
+| The message | What happens |
+|---|---|
+| A plain pause or stop that names exactly one tracked project | That project is entered as paused at once and its session ends. Written in another conversation, that conversation goes on. Nobody is asked, no judge runs. |
+| A plain pause without a name that points here ("pause work here", "please pause this project") | The same for the project of this conversation. Without a tracked project here: judged as before. |
+| A plain pause whose name fits several conversations, or another conversation that is no tracked project | Nothing is entered or ended. The message reaches the session at once as a possible stop. |
+| Another project is only mentioned beside "pause" or "stop", in no plain order, or a pause holds nothing but a part of another conversation's name ("pause paper lantern") | Judged as before, but a yes is not surely about this session: it interrupts and ends nothing. A no is an ordinary message. |
+| Everything else: "Stop.", "Stop the deploy", a bare "pause", this conversation's own project mentioned | As before. |
+
+*What this costs, openly.* A real emergency that mentions another project ("STOP, you are deleting the Garden Planner folder!", written in another conversation) no longer ends the session by the judge's yes; it interrupts it and puts the message in front of it. Exact stops ("stop", "stop everything") are untouched and end the session without any judge.
+
+**Plain** has the meaning of §3.2a, rule 2: every word is known. "Stop" counts as a pause only together with a project's name.
+
+**A name** must really stand in the sentence, before any reason ("until …"). It is compared with ALL conversation names, tracked or not. A whole name wins, the longest if one holds another; a part of a name, or a name of one common word, counts only with the word "project" beside it, and only if it fits exactly one of all of them. Otherwise any two words would name some conversation: "do not stop" and "STOP. Wrong topic" are no names. A part without "project" beside it therefore pauses nothing; the message is judged, and only a pause with two or more words of another conversation's name and nothing else counts as a mention of it. The search runs only for a message with "pause" or "stop" in it, and no part longer than the longest name is tried.
+
+**Who may do it** is unchanged: the road has proved the owner, and the logged row is checked again by the source floor of §3.2, so a forwarded, quoted or agent-written sentence enters nothing. All rules of §3.2a hold, with later words read in both conversations. One message pauses one project: words that name another project, or fit several, get the button in any conversation, also through the agent's call. Each message counts once: a repeat neither enters, ends nor tells again. What the road needs takes at most two seconds; after that nothing is entered any more: an order for another conversation's project is then a possible stop, one for this conversation is judged as before. (The checks read the message log a few times; where that takes longer than two seconds, the warning comes instead of the pause.) A write that had already begun is finished, with its line and the end of the work. An error anywhere in here means that the stop is judged as before.
+
+**What ends** is what a stop written in that conversation ends: its session, its autonomous run and its queued work. A session on another machine is not reached; the line says that it goes on until it ends.
+
+**What they see.** Where they wrote: the line of §3.2a with the project's name. In the project's own conversation: that it is paused, by a message from another conversation, without quoting it, because others may read there.
+
+`chiefOfStaff.ownerPause.asks: false` switches this off with the asks; every message is then judged as before.
+
 ### 3.3 What a pause stops
 
 - `planDue` skips a paused project: no gather, no judge spend, no restart, no redirect.
 - **Execution fence:** `actionGate` gains `paused: boolean`; the action protocol re-checks it on the ownership machine inside the conversation lock, just before the durable `executing` record, and refuses with `owner-paused` (a new `CosRejectReason`, recorded, not a pre-auth reason). A restart/redirect claimed before the pause, or by a holder whose fold lagged, does not run. The cutoff is that in-lock check: an action that passes it before the pause has reached the ownership machine's own fold (the pause write does not take that machine's conversation lock; replication normally takes seconds) may start. Accepted: no acknowledgement barrier is added, because the pause stops every later check, restart and respawn, and the owner was told a running session keeps going.
-- The Liveness Reconciler / silence backstop treat a `cosNoRespawn` run whose project is paused like an expired lease (`cos-owner-paused`): a run that ends is not respawned. Runs are keyed by Telegram topic id, mapped to `telegram:<topicId>`; Chief of Staff runs are Telegram-topic runs today. A pause does not kill a run already in progress.
+- The Liveness Reconciler / silence backstop treat a `cosNoRespawn` run whose project is paused like an expired lease (`cos-owner-paused`): a run that ends is not respawned. Runs are keyed by Telegram topic id, mapped to `telegram:<topicId>`; Chief of Staff runs are Telegram-topic runs today. A pause by the button or by the agent's call does not kill a run already in progress; one the server heard itself (§3.2b) ends it.
 - `derivedNeeds` skips a paused project (transient note lines are only created by checks, which a paused project no longer gets), and the dashboard's `chiefOfStaffNeedRows` (`dashboard/console/needs-model.js`) skips rows with `pausedBy`. The wording never says just "paused": it says "Paused by you" for a project (the lease state keeps its own "Your Chief of Staff is paused until you check in").
 - Resurfacing: each note that is sent lists paused projects in one line ("Paused by you: <title> since <date>"); a paused project alone never triggers a note.
 - `projectsSummary` and `projectDetail` gain `pausedBy`; `projectsOverview` already returns it.
@@ -132,6 +160,7 @@ Mixed-version window (checked in `JournalSyncApplier`): an older build refuses t
 | Decision point | Classification | Basis |
 |---|---|---|
 | Ask floor (may the agent ask the owner at all) | invariant; basis: external-constraint; evidence: the constitution's Attributed Statements Trace to Their Source — a "you wrote" shown to the owner must be their own logged words, which is a field fact of the record (hard-invariant validation), not a judgement | exact logged fields (`authorship`, `telegramUserId`, `provenance`, `forwarded`, conversation id) and normalised containment; it only gates whether the owner is asked, never the pause itself |
+| A plain pause is carried out before a stop is judged (§3.2b) | invariant; basis: enumerable-domain; evidence: a closed list of words, exact conversation names, the owner's id and the logged row | what is not plain is never decided here: it goes to the model judge, to the session, or to the button |
 | Their written word is enough (§3.2a) | invariant; basis: enumerable-domain; evidence: a closed list of words, their id or signed comment, and the time order of their own messages; the session has judged the meaning before it calls, this only guards the call, and every doubt goes to the tap | their own words are the authority |
 | Pause / resume by tap | invariant; basis: external-constraint; evidence: Telegram's callback `from.id` equals the verified owner (the proof the existing Unpark / Confirm-done buttons and lease renewal use), on the exact message of a server-written ask | the owner's tap is the authority |
 | Fold: newest owner decision wins | invariant; basis: enumerable-domain; evidence: two event values ordered by record HLC, as every lifecycle event in this store | order-independent merge |
@@ -169,6 +198,7 @@ Mixed-version window (checked in `JournalSyncApplier`): an older build refuses t
 
 - Unit: store validation (owner-pause with `by: chief-of-staff` refused; missing/oversized fields refused; unknown event names accepted and ignored by the fold; old events unchanged); fold (pause → pausedBy; resume → null; newest HLC wins regardless of arrival order; survives a re-bind); `planDue` skips paused; `derivedNeeds` and the note drop a paused project and list it in the paused line; `actionGate.paused` → `owner-paused` inside the lock; `ownerTap` with `cos:p:` / `cos:r:`: matching ask writes the verified owner text and marker and deletes the ask, mismatched message id or chat ignored, unknown nonce ignored, redelivered callback ignored, a crash between write and ask-delete followed by a resume and a replayed pause callback does not re-pause (askId dedupe in the tap and the fold), `asks` switch off → pause asks 503 `asks-off`, resume asks still work and existing pauses still hold, a new ask of either action replaces the project's open ask and a recorded decision clears them, the ask is deleted and "Done." answered only after the write is durable, resume while locally unpaused still records; an owner message too long for one ask is sent whole first and the ask points to it; a tap whose re-check finds the message edited or no longer the owner's writes nothing and keeps the ask, while an unavailable resolver still records; an old ask's tap that finishes after a replacement ask was sent is ignored; source floor refusals (malformed, non-telegram, not-found, not-human, agent-authored, forwarded, other sender incl. same-first-name member, numeric uid matches, no project) and the success path writes one ask and sends one button message showing the whole owner message; reader accepts a 4096-char quote; `chiefOfStaffNeedRows` skips paused; the PIN tap route refuses `action: pause`.
 - Written word (`tests/unit/cos-owner-word.test.ts`): clear words decide at once for all four acts; seventeen unclear sentences, a later word, unreadable later words, another conversation and an older word each send the button; two calls at once and a repeat after an undo; a reason with a second sentence; a comment that names project and act closes, and nine that do not send the button; the shortened copy of an older machine.
+- A plain pause (`tests/unit/cos-owner-word.test.ts`, `tests/integration/telegram-forward-sentinel-intercept.test.ts`, `tests/e2e/owner-pause-by-message-lifecycle.test.ts`): orders read and not read; another conversation; several fits; an untracked name; not logged, forwarded; later words in both conversations; a repeat; a session on another machine; "pause work here" and a close reused for another project; too late; a mention with a judged stop.
 - Integration: the ask route refuses on a non-callback machine (503 naming the poller); the ask to the owner's private chat records that chat's id and the tap matches it; a refused journal write keeps the ask and does not answer "Done."; the ask route through HTTP (422 sends nothing; success sends one message with the `cos:p:` button and returns the older-machine warning list); a simulated owner tap on that message pauses and `GET /chief-of-staff` shows `pausedBy`; a non-owner tap is refused by the adapter.
 - E2E: the ask route is alive (not 404/503) on the production init path.
 - Live-user-channel proof (Telegram; the Chief of Staff buttons exist only on Telegram, so Slack is n/a): on a throwaway agent with its own bot and demo group, a user-role session asks, taps Pause as the throwaway's owner, sees the project paused in `GET /chief-of-staff` and the Projects read, taps Resume, and a non-owner account's tap is refused; plus the Studio check: the ask for 102965 is refused for a forged and an agent-authored marker and accepted for Justin's message.
@@ -181,18 +211,23 @@ Pausing and closing are switchable: `chiefOfStaff.ownerPause.asks` (default on).
 
 ```related-work-json
 {
-  "observedAt": "2026-12-26T07:38:45Z",
+  "observedAt": "2026-12-26T10:15:00Z",
   "paths": [
     "src/core/ChiefOfStaffLoop.ts",
     "src/core/ChiefOfStaffStore.ts",
     "src/core/cosOwnerPauseSource.ts",
-    "src/core/cosOwnerWord.ts"
+    "src/core/cosOwnerWord.ts",
+    "src/core/ownerOrderBeforeStop.ts",
+    "src/commands/server.ts",
+    "src/server/routes.ts"
   ],
   "keywords": [
     "owner pause",
     "chief of staff",
     "written word",
-    "close a project"
+    "close a project",
+    "emergency stop",
+    "maybe stop"
   ],
   "semanticScope": "How the owner's decision to pause, resume, close or reopen a tracked project is recorded, and when their own written words are enough.",
   "mergedLookbackHours": 1200,
@@ -217,10 +252,20 @@ Pausing and closing are switchable: `chiefOfStaff.ownerPause.asks` (default on).
     },
     "open-specs": {
       "coverage": "checked",
-      "evidence": "git grep for owner-pause and ownerPause under docs/specs at the base commit; the matches were read.",
+      "evidence": "git grep for owner-pause, ownerPause and the emergency stop under docs/specs at the base commit; the matches were read.",
       "locator": "repo:docs/specs",
-      "matchCount": 6,
+      "matchCount": 8,
       "matches": [
+        {
+          "ref": "docs/specs/emergency-stop-forward-path-wiring.md",
+          "decision": "reuse",
+          "reason": "Both Telegram roads decide a stop the same way; the pause is read in the same place on both."
+        },
+        {
+          "ref": "docs/specs/emergency-stop-model-intent.md",
+          "decision": "reuse",
+          "reason": "The judge of stops stays as it is; it is only not asked about a plain pause of a project."
+        },
         {
           "ref": "docs/specs/cos-owner-decision-delivery.md",
           "decision": "reuse",
@@ -257,8 +302,14 @@ Pausing and closing are switchable: `chiefOfStaff.ownerPause.asks` (default on).
       "coverage": "checked",
       "evidence": "All open pull requests with their changed files, read with the command line tool.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
-      "matchCount": 0,
-      "matches": []
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "PR 5295",
+          "decision": "set-aside",
+          "reason": "Changes other parts of the same routes file; no shared lines."
+        }
+      ]
     },
     "recently-merged-prs": {
       "coverage": "partial",

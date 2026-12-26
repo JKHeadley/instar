@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-a-pause-that-names-a-project-pauses-that-project",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:32:22.684Z",
+  "artifactPath": "upgrades/side-effects/group-a-pause-that-names-a-project-pauses-that-project.md",
+  "artifactSha256": "72e3c7fb088a2de1b826450b4f71c52eb63090e3de2040c397e5b0c1cc74fedb",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/cosOwnerWord.ts",
+    "src/core/ownerOrderBeforeStop.ts",
+    "src/data/awareness/chief-of-staff-owner-pause.md",
+    "src/server/routes.ts",
+    "tests/e2e/owner-pause-by-message-lifecycle.test.ts",
+    "tests/integration/operator-channel-sacred-wiring.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/cos-owner-word.test.ts",
+    "tests/unit/keyword-intent-decision-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes what a message of the owner ends, on both Telegram roads; undone by a switch.",
+  "eli16Path": "upgrades/side-effects/a-pause-that-names-a-project-pauses-that-project.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-pause-that-names-a-project-pauses-that-project.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec9719bc2a0f3b53494a3e2cfa1202d1453b849b52547f8348be4796135f7f9a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:32:23.314Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
