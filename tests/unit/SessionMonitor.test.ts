@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SessionMonitor, isForeignTopicOwner, deadRecoveryDue, DEAD_RECOVERY_MAX_AGE_MS, type SessionMonitorDeps } from '../../src/monitoring/SessionMonitor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { OperatorStopTimes } from '../../src/messaging/wakeForMessage.js';
 
 /**
  * SessionMonitor tests — proactive session health monitoring.
@@ -130,6 +131,92 @@ describe('SessionMonitor', () => {
       expect(restartStoppedConversation).toHaveBeenCalledTimes(1);
       expect(deps.sendToTopic).toHaveBeenCalledTimes(1);
       expect(deps.sendToTopic).toHaveBeenCalledWith(100, expect.stringContaining("couldn't restore"));
+    });
+
+    describe('a conversation the operator stopped', () => {
+      let dir: string;
+      const file = () => path.join(dir, 'operator-stop-times.json');
+      beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-stop-')); });
+      afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/SessionMonitor.test.ts' }); });
+
+      /** A dead session, one unanswered message, and the stops as the server saves them. */
+      function stopped(messageAt: number, checkAndRecover = vi.fn(async () => ({ recovered: false }))) {
+        const messages = [{ text: 'a message', fromUser: true, timestamp: new Date(messageAt).toISOString() }];
+        const restartStoppedConversation = vi.fn(async () => true);
+        // Read anew each time, as after a server restart.
+        const saved = { operatorStoppedSince: (topicId: number, sinceMs: number) => new OperatorStopTimes(file()).lastStop(topicId) >= sinceMs };
+        const make = () => new SessionMonitor(createMockDeps({
+          getActiveTopicSessions: () => new Map([[100, 'dead']]),
+          isSessionAlive: () => false,
+          getTopicHistory: () => messages,
+          sendToTopic,
+          sessionRecovery: { checkAndRecover, restartStoppedConversation } as any,
+          ...saved,
+        }));
+        const sendToTopic = vi.fn(async () => ({ messageId: 1, topicId: 1 }));
+        return { messages, restartStoppedConversation, checkAndRecover, sendToTopic, make };
+      }
+
+      it('is not started again for the stop message, nor announced, also after a server restart', async () => {
+        const c = stopped(Date.now() - 1000);
+        new OperatorStopTimes(file()).record(100);
+        monitor = c.make();
+        for (let i = 0; i < 5; i++) { await monitor.poll(); vi.setSystemTime(Date.now() + 60_000); }
+        monitor.stop();
+        monitor = c.make();
+        await monitor.poll();
+        await monitor.poll();
+        expect(c.checkAndRecover).not.toHaveBeenCalled();
+        expect(c.restartStoppedConversation).not.toHaveBeenCalled();
+        expect(c.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it('is not started again for an older unanswered message when the stop came from elsewhere', async () => {
+        const c = stopped(Date.now() - 3 * 60 * 60_000);
+        new OperatorStopTimes(file()).record(null); // everything stopped, this conversation included
+        monitor = c.make();
+        await monitor.poll();
+        expect(c.restartStoppedConversation).not.toHaveBeenCalled();
+        expect(c.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it('is not started again when the stop arrives while a recovery is being tried', async () => {
+        const c = stopped(Date.now() - 1000, vi.fn(async () => { new OperatorStopTimes(file()).record(100); return { recovered: false }; }));
+        monitor = c.make();
+        await monitor.poll();
+        expect(c.checkAndRecover).toHaveBeenCalledOnce();
+        expect(c.restartStoppedConversation).not.toHaveBeenCalled();
+        expect(c.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it('is brought back for a message written after the stop', async () => {
+        const c = stopped(Date.now() - 1000);
+        new OperatorStopTimes(file()).record(100);
+        monitor = c.make();
+        await monitor.poll();
+        expect(c.restartStoppedConversation).not.toHaveBeenCalled();
+        vi.setSystemTime(Date.now() + 5000);
+        c.messages.push({ text: 'please go on', fromUser: true, timestamp: new Date().toISOString() });
+        await monitor.poll();
+        expect(c.restartStoppedConversation).toHaveBeenCalledWith(100, 'dead');
+      });
+
+      it('leaves other conversations alone: one that ended without a stop is still brought back', async () => {
+        const c = stopped(Date.now() - 1000);
+        new OperatorStopTimes(file()).record(200);
+        monitor = c.make();
+        await monitor.poll();
+        expect(c.restartStoppedConversation).toHaveBeenCalledWith(100, 'dead');
+      });
+
+      it('is asked for in the server with the saved stops, not only with those in memory', () => {
+        const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+        const monitorStart = server.indexOf('sessionMonitor = new SessionMonitor(');
+        const at = server.indexOf('operatorStoppedSince: (topicId, sinceMs)', monitorStart);
+        const asked = server.slice(at, server.indexOf('sessionRecovery', at));
+        expect(at).toBeGreaterThan(monitorStart);
+        expect(asked).toMatch(/operatorStoppedSince: \(topicId, sinceMs\) => \{[\s\S]*operatorStopTimes\.lastStop\(topicId\)[\s\S]*saved >= sinceMs \|\| _sharedOperatorStopSince\?\.\(/);
+      });
     });
 
     it('retries recovery after an older failure notice without repeating that notice', async () => {

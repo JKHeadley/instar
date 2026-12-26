@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-stopped-conversation-stays-stopped",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:18:45.288Z",
+  "artifactPath": "upgrades/side-effects/group-a-stopped-conversation-stays-stopped.md",
+  "artifactSha256": "d1d15727608162a5ac012b8eb2f81f0ce7afdeea12e5ed9f6482cec3b5ac0771",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/SessionMonitor.ts",
+    "tests/unit/SessionMonitor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two source files: one question asked at two places of an existing check, and its answer from an existing record. No route, setting, stored form or notice is added.",
+  "eli16Path": "upgrades/side-effects/a-stopped-conversation-stays-stopped.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stopped-conversation-stays-stopped.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c24db2445a9a2984296a104b7e897051771b6f24028698579f595563f4f0e80e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T12:18:45.586Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
