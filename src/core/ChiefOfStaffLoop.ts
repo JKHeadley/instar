@@ -56,13 +56,15 @@ export interface ChiefOfStaffLoopConfig {
   progressLinesThreshold: number;
   unknownStreakForNote: number;
   noteSectionCap: number;
+  /** The projects whose work the loop may start again by itself (conversation keys). Null (not set): every tracked project. */
+  restartProjects: string[] | null;
 }
 
 export const CHIEF_OF_STAFF_LOOP_DEFAULTS: ChiefOfStaffLoopConfig = {
   tickMinutes: 15, defaultCadenceHours: 24, minCadenceHours: 1, maxRunHours: 4, operatorLeaseHours: 72,
   noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5,
   immediateMessagesPerDay: 3, restartsPerTick: 2, dirtyGapMinutes: 30, progressLinesThreshold: 20,
-  unknownStreakForNote: 3, noteSectionCap: 5,
+  unknownStreakForNote: 3, noteSectionCap: 5, restartProjects: null,
 };
 
 /** Clamp any operator-supplied value to its floor (§Fixed limits). The floors are the invariants. */
@@ -90,6 +92,7 @@ export function clampLoopConfig(c: Partial<ChiefOfStaffLoopConfig>): ChiefOfStaf
     progressLinesThreshold: num(c.progressLinesThreshold, d.progressLinesThreshold, 1),
     unknownStreakForNote: num(c.unknownStreakForNote, d.unknownStreakForNote, 1),
     noteSectionCap: num(c.noteSectionCap, d.noteSectionCap, 1),
+    restartProjects: Array.isArray(c.restartProjects) ? c.restartProjects.filter((k): k is string => typeof k === 'string') : null,
   };
 }
 
@@ -458,6 +461,8 @@ type OwnerNeedsRecordBuilder = Parameters<ChiefOfStaffLoopDeps['journal']['emit'
 
 export interface ChiefOfStaffLoopDeps {
   now: () => number;
+  /** When the newest message in a project's conversation was written (ISO), or null when not known. Display only. */
+  lastMessageAt?: (conversationKey: string) => string | null;
   /**
    * Project Momentum (spec §5.3 "Fresh fold"): when this project is enrolled, the time (ms) of its newest
    * `momentum-freshness` record, or null. A fresh Momentum assessment counts as a fresh fold for the action
@@ -600,6 +605,8 @@ export interface ProjectOverviewRow {
   // ── project-state-quiet-stalled: what lets the Work door name a project the judge could not call (all display-only) ──
   /** The newest check that saw progress (a done item flipped, a merged PR, the diff grew), or null. */
   lastProgressAt: string | null;
+  /** The newest message in the project's own conversation; absent when it is not known. */
+  lastMessageAt?: string;
   /** The newest check whose read evidence differed from the check before it (the first readable check counts), or null. */
   lastEvidenceChangeAt: string | null;
   /** True when the newest check could not read the project's evidence at all (a failed gather). */
@@ -636,6 +643,17 @@ export function evidenceChange(checks: Array<{ at: string; hash: string; note: s
   }
   const newest = sorted.length ? sorted[sorted.length - 1]! : null;
   return { lastChangeAt, newestUnreadable: newest !== null && unread(newest) };
+}
+
+/**
+ * Whether the loop may start a project's work again by itself (chief-of-staff-topic §2.6): every project without
+ * `restartProjects`; with it, the ones it names, and any project its owner resumed or reopened. Their own decision
+ * needs no second entry in the list. (A later pause or close stops the checks themselves.)
+ */
+export function mayRestart(b: Pick<BindingState, 'conversationKey' | 'lastOwnerDecisionAt' | 'pausedBy' | 'measureEvents'>, list: string[] | null): boolean {
+  if (list === null || list.includes(b.conversationKey)) return true;
+  const resumed = !!b.lastOwnerDecisionAt && !b.pausedBy; // that field counts only pauses and resumes
+  return resumed || (b.measureEvents ?? []).some((e) => e.data.event === 'reopened');
 }
 
 /** Why "Ask for an update" did not run (work-door-project-rows §3.2). */
@@ -1232,17 +1250,20 @@ export class ChiefOfStaffLoop {
     return boundProjects(union).map((p) => {
       const cadenceHours = Math.max(cfg.minCadenceHours, p.checkCadenceHours || cfg.defaultCadenceHours);
       const ev = evidenceChange(checksBy.get(p.conversationKey) ?? []);
+      const may = mayRestart(p.binding, cfg.restartProjects);
+      const messageAt = this.safe(() => this.d.lastMessageAt?.(p.conversationKey) ?? null, null);
       // The same per-project jitter tick() uses, so the shown next check is the real one (work-door-project-rows §3.1.4).
       const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding, shared);
       const done = (Array.isArray(p.doneDefinition) ? p.doneDefinition : []).map((d: { id?: unknown; text?: unknown; kind?: unknown; certify?: unknown }) => ({ id: String(d.id ?? ''), text: String(d.text ?? ''), kind: d.kind === 'judgment' ? 'judgment' as const : 'deterministic' as const, ...(d.kind === 'judgment' ? { certify: d.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-confirms' as const } : {}) })).filter((d) => d.id && d.text);
       return {
-        conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: st.parked, doneDefinition: done, doneItems: st.lastDoneItems,
+        conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: may && st.parked, doneDefinition: done, doneItems: st.lastDoneItems,
         pausedBy: ownerPause(p.binding as unknown as Record<string, unknown>) ?? ownerPause(p.binding.binding), lastNote: notes.get(p.conversationKey)?.note ?? null,
-        nextCheckAt: st.nextCheckAt, breakerTripped: st.breakerTripped, restartsWithoutProgress: st.restartsWithoutProgress,
+        nextCheckAt: st.nextCheckAt, breakerTripped: may && st.breakerTripped, restartsWithoutProgress: st.restartsWithoutProgress,
         ownerChecks: { ...(p.binding.ownerChecks ?? {}) }, bindingRef: this.closeRef(p), ...this.measuredRow(p),
         // A queued "Ask for an update" newer (by HLC) than the last check (work-door-project-rows §3.1.4).
         checkRequested: p.binding.lastCheckRequestHlc !== null && (!st.lastCheckHlc || compareHlc(p.binding.lastCheckRequestHlc, st.lastCheckHlc) > 0),
         lastReport: notes.get(p.conversationKey) ?? null,
+        ...(messageAt ? { lastMessageAt: messageAt } : {}),
         lastProgressAt: st.lastProgressAt, lastEvidenceChangeAt: ev.lastChangeAt, lastCheckUnreadable: ev.newestUnreadable, cadenceHours,
         lastWaitFacet: st.lastWaitFacet,
         ...(activeAgentWait(p.binding, now.getTime()) ? { agentWait: p.binding.agentWait! } : {}),
@@ -2010,9 +2031,9 @@ export class ChiefOfStaffLoop {
     } else if (verdict === 'claims-done') {
       const n = (this.refuted.get(p.conversationKey) ?? 0) + 1; this.refuted.set(p.conversationKey, n);
       const missing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass').map((i) => i.text).join('; ');
-      if (n >= 2) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { project: p.conversationKey, until: 'verdict' } });
-      else if (leaseLive && restartsThisTick < cfg.restartsPerTick && !prev?.parked) { const r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action: 'redirect', payload: { text: `Your done claim was checked: still missing — ${missing}. Goal: ${p.goal}` } }); restarted = outcomeStarted(r); }
-    } else if (verdict === 'stalled' || verdict === 'drifting') {
+      if (n >= 2 && mayRestart(p.binding, cfg.restartProjects)) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { project: p.conversationKey, until: 'verdict' } });
+      else if (leaseLive && restartsThisTick < cfg.restartsPerTick && !prev?.parked && mayRestart(p.binding, cfg.restartProjects)) { const r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action: 'redirect', payload: { text: `Your done claim was checked: still missing — ${missing}. Goal: ${p.goal}` } }); restarted = outcomeStarted(r); }
+    } else if ((verdict === 'stalled' || verdict === 'drifting') && mayRestart(p.binding, cfg.restartProjects)) { // else: the page says it; nothing is started, nobody is asked
       if (prev?.parked || prev?.breakerTripped) {
         this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       } else if (!leaseLive) {
@@ -2159,7 +2180,7 @@ export class ChiefOfStaffLoop {
       // The owner paused it: the owner already decided, so it asks nothing of them (spec cos-owner-pause-record §3.3).
       if (p.binding?.pausedBy) continue;
       const st = states.get(p.conversationKey); if (!st) continue;
-      if (st.parked || st.breakerTripped) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
+      if ((st.parked || st.breakerTripped) && mayRestart(p.binding, cfg.restartProjects)) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       else if (st.lastVerdict === 'waiting-on-user') {
         const det = p.doneDefinition.filter((i) => i.kind === 'deterministic');
         const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));

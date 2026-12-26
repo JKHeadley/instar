@@ -22,7 +22,7 @@ To answer, it looks at facts first: merged code, checklist items, whether a sess
 
 Then it acts:
 
-- **Stalled** → it restarts the work. If a session is alive it tells it to continue toward the goal. If nothing is running, it starts a bounded work session (up to 4 hours by default). This is the job Justin does by hand today.
+- **Stalled** → it restarts the work. If a session is alive it tells it to continue toward the goal. If nothing is running, it starts a bounded work session (up to 4 hours by default). This is the job Justin does by hand today. An owner can name the projects this applies to (`chiefOfStaff.restartProjects`); the others are then only checked and shown, unless the owner resumes or reopens one.
 - **Drifting** → it reminds the project of its goal and what's left, and asks it to get back on track or explain.
 - **Waiting on Justin** → it collects the question into one daily note with a tap-to-answer button where possible.
 - **Says it's done** → it checks the claim against the checklist. Facts it can verify itself, it verifies. Anything that needs a human opinion goes to Justin as a one-tap confirm. Only then does the project close. One tap reopens it if that was wrong.

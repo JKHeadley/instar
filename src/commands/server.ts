@@ -33883,6 +33883,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 noteTime: liveConfig.get<string | undefined>('chiefOfStaff.noteTime', undefined),
                 maxRestartsWithoutProgress: liveConfig.get<number | undefined>('chiefOfStaff.maxRestartsWithoutProgress', undefined),
                 breakerRestartsPerWeek: liveConfig.get<number | undefined>('chiefOfStaff.breakerRestartsPerWeek', undefined),
+                restartProjects: liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined),
                 immediateMessagesPerDay: liveConfig.get<number | undefined>('chiefOfStaff.immediateMessagesPerDay', undefined),
               });
               const prCache = new Map<string, Promise<unknown>>();
@@ -33942,6 +33943,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                   fixWakesPerWeek: liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
                 } : null,
                 momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
+                // This machine's log can miss messages of a conversation another machine serves: then not known.
+                lastMessageAt: (key) => {
+                  const topic = Number(/^telegram:(\d+)$/.exec(key)?.[1]); if (!topic) return null;
+                  const owner = sessionOwnershipRegistry?.ownerOf(String(topic)) ?? null;
+                  return owner === null || owner === meshSelfId ? telegram?.latestTopicEntries([topic]).get(topic)?.timestamp ?? null : null;
+                },
                 now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), readDashboard: () => cosDashboard.read(dashboardMomentumEnabled()), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), loadMomentumEvidence: cosLoadMomentumEvidence, creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },

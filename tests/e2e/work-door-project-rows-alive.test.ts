@@ -16,7 +16,7 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 
 const CK = 'telegram:144900';
@@ -27,7 +27,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/work-door-project-rows-alive.test.ts' });
 });
 
-function loopWithOneProject(): ChiefOfStaffLoop {
+function loopWithOneProject(carried?: { lastMessageAt: string }): ChiefOfStaffLoop {
   const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
   const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
     const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_e2e' };
@@ -38,7 +38,7 @@ function loopWithOneProject(): ChiefOfStaffLoop {
   };
   const cfg = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS });
   const deps: ChiefOfStaffLoopDeps = {
-    now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => cfg,
+    ...(carried ? { lastMessageAt: () => carried.lastMessageAt } : {}), now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => cfg,
     journal: { emit, loadUnion: () => entries.slice(), awaitDurable: async () => {} },
     verifyRenewal: () => true,
     gather: async () => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'x', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
@@ -47,6 +47,11 @@ function loopWithOneProject(): ChiefOfStaffLoop {
     mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
   };
   emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Rows that say something.', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'feel', kind: 'judgment', text: 'Feels right' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+  // Two checks that read the same evidence, the newer one carrying `moving` forward.
+  if (carried) for (const hours of [20, 1]) {
+    const at = new Date(Date.now() - hours * 3_600_000).toISOString();
+    emit(`check:${CK}:${hours}`, buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'a'.repeat(64), evidenceIds: ['run'], progressSeen: false, netDiffHighWater: 0, machine: 'm_e2e', at, note: hours === 1 ? 'no new evidence' : 'The PR is in review.' }));
+  }
   return new ChiefOfStaffLoop(deps);
 }
 
@@ -94,6 +99,13 @@ describe('project rows — production wiring', () => {
     }
   }, 60_000);
 
+  it('a project whose newest check found nothing new is not called Moving, and names its last message', async () => {
+    const lastMessageAt = '2026-01-15T20:00:00.000Z';
+    const app = await boot(loopWithOneProject({ lastMessageAt }));
+    const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');
+    expect(r.status).toBe(200);
+    expect(r.body.projects[0]).toMatchObject({ state: 'quiet', stateWords: 'Quiet since Jan 15', stateSince: lastMessageAt });
+  });
   it('without a Chief of Staff the check route answers chief-of-staff-off, not 404', async () => {
     const app = await boot(null);
     const r = await request(app).post('/work/projects/check').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e').send({ key: CK });

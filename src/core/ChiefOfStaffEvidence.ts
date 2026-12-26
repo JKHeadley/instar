@@ -56,15 +56,18 @@ async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   try { return await Promise.race([p, timeout]); } finally { if (t) clearTimeout(t); }
 }
 
-/** Merged PRs into the default branch since `sinceIso` for one repo (shared per tick). */
-/** The merged PRs since the last check, counted and numbered (s12 §6 names progress evidence by `pr:<N>`). */
-async function mergedPrsListed(d: GatherDeps, repo: string, sinceIso: string | null): Promise<{ count: number; numbers: number[] } | null> {
+/**
+ * The PRs merged FROM one linked branch since the last check, counted and numbered (s12 §6 names progress evidence by
+ * `pr:<N>`). Asked per branch: a merge of another branch in the same repo is somebody else's work, and filtering the
+ * repo's newest 50 afterwards would lose an own merge on a busy day.
+ */
+async function mergedPrsListed(d: GatherDeps, repo: string, branch: string, sinceIso: string | null): Promise<{ count: number; numbers: number[] } | null> {
   if (!d.gh) return null;
-  const key = `merged-list:${repo}:${sinceIso ?? 'all'}`;
+  const key = `merged-list:${repo}:${branch}:${sinceIso ?? 'all'}`;
   if (!d.prCache.has(key)) {
     d.prCache.set(key, (async () => {
       const search = sinceIso ? `merged:>=${sinceIso.slice(0, 10)}` : 'is:merged';
-      const r = await withTimeout(d.gh!(['pr', 'list', '--repo', repo, '--state', 'merged', '--limit', '50', '--search', search, '--json', 'number,mergedAt,baseRefName']), d.probeTimeoutMs);
+      const r = await withTimeout(d.gh!(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'merged', '--limit', '50', '--search', search, '--json', 'number,mergedAt,baseRefName']), d.probeTimeoutMs);
       if (r.code !== 0) return null;
       // RULE 3: EXEMPT — parses gh's own `--json` output (a documented structured contract), not provider state text; a parse failure reads as `unknown` (P20), never as a state.
       const rows = JSON.parse(r.stdout) as Array<{ mergedAt?: string; number?: unknown }>;
@@ -157,17 +160,19 @@ export function buildGather(d: GatherDeps): (project: BoundProject, prev: Projec
     const add = (id: string, source: EvidenceItem['source'], value: unknown, ageMs: number | null = 0, conversation = false) => {
       items.push({ id, source, value, ageMs, unknown: value === null || value === undefined, ...(conversation ? { conversation: true } : {}) });
     };
-    // PRs merged + net diff on linked branches (shared per repo per tick).
-    let merged: number | null = project.linked.repos.length ? 0 : null;
-    let net: number | null = project.linked.branches.length && project.linked.repos.length ? 0 : null;
+    // PRs merged from, and net diff on, the linked branches (shared per repo and branch per tick). A repo linked without
+    // a branch says nothing about THIS project: no listing, no item (a null one would read as "could not check").
+    const hasBranch = project.linked.branches.length > 0 && project.linked.repos.length > 0;
+    let merged: number | null = hasBranch ? 0 : null;
+    let net: number | null = hasBranch ? 0 : null;
     const mergedNumbers: number[] = [];
     for (const repo of project.linked.repos) {
-      const listed = await mergedPrsListed(d, repo, sinceIso);
-      const m = listed === null ? null : listed.count;
-      if (listed) mergedNumbers.push(...listed.numbers);
-      if (m === null) merged = null; else if (merged !== null) merged += m;
-      add(`prs:${repo}`, 'prs', m);
       for (const br of project.linked.branches) {
+        const listed = await mergedPrsListed(d, repo, br, sinceIso);
+        const m = listed === null ? null : listed.count;
+        if (listed) mergedNumbers.push(...listed.numbers);
+        if (m === null) merged = null; else if (merged !== null) merged += m;
+        add(`prs:${repo}:${br}`, 'prs', m);
         const n = await netDiff(d, repo, br);
         if (n === null) net = null; else if (net !== null) net += n;
         add(`diff:${repo}:${br}`, 'diff', n);
