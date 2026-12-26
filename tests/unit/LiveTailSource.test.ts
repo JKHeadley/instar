@@ -485,3 +485,96 @@ describe('LiveTailSource — one pass at a time (guard 4)', () => {
     expect(src.skippedTickCount()).toBe(0);
   });
 });
+
+describe('LiveTailSource after a lost acknowledgment', () => {
+  function setup(failAt = 1, maxFlushBytes = 1024) {
+    let now = 0;
+    let text = '';
+    let version = 0;
+    const sent: Array<[number, string]> = [];
+    const buffer = new LiveTailBuffer({ outOfOrderTimeoutMs: 60_000, maxBytesPerTopic: 4096 });
+    const source = new LiveTailSource({
+      activeTopics: () => ['topic'],
+      getTopicContent: () => text,
+      getTopicVersion: () => version,
+      maxFlushBytes,
+      now: () => now,
+      failureBackoffBaseMs: 1000,
+      transport: {
+        broadcast: async (flush) => {
+          sent.push([flush.seq, flush.content]);
+          buffer.applyFlush(flush);
+          return sent.length !== failAt;
+        },
+      },
+    });
+    return {
+      source, sent, buffer,
+      write(value: string) { text = value; version++; },
+      tick() { now += 1001; return source.pushTick(); },
+    };
+  }
+
+  it('retries the same bytes and sends later text under the next number', async () => {
+    const h = setup();
+    h.write('AB');
+    expect(await h.tick()).toBe(0);
+    h.write('ABC');
+    await h.tick();
+    await h.tick();
+    expect(h.sent).toEqual([[1, 'AB'], [1, 'AB'], [2, 'C']]);
+  });
+
+  it('retains every line once when the buffer accepted the second send but the reply was lost', async () => {
+    const h = setup(2);
+    h.write('A\n');
+    await h.tick();
+    h.write('A\nB\n');
+    await h.tick();
+    h.write('A\nB\nC\n');
+    await h.tick();
+    await h.tick();
+    expect(h.buffer.getTail('topic').content).toBe('A\nB\nC\n');
+    expect(h.buffer.getLastAppliedSeq('topic')).toBe(3);
+  });
+
+  it('keeps the original capped suffix and advances over the full original prefix', async () => {
+    const h = setup(1, 2);
+    h.write('ABCDE');
+    await h.tick();
+    h.write('ABCDEF');
+    await h.tick();
+    await h.tick();
+    expect(h.sent).toEqual([[1, 'DE'], [1, 'DE'], [2, 'F']]);
+  });
+
+  it('finishes the outstanding sequence before sending a rewritten history', async () => {
+    const h = setup();
+    h.write('AB');
+    await h.tick();
+    h.write('XY');
+    await h.tick();
+    await h.tick();
+    expect(h.sent).toEqual([[1, 'AB'], [1, 'AB'], [2, 'XY']]);
+  });
+
+  it('sends the rest during the same forced handoff even inside backoff', async () => {
+    const h = setup();
+    h.write('AB');
+    await h.tick();
+    h.write('ABC');
+    expect(await h.source.flushAll({ force: true })).toEqual([{ topic: 'topic', seq: 2, flushed: true }]);
+    expect(h.sent).toEqual([[1, 'AB'], [1, 'AB'], [2, 'C']]);
+  });
+
+  it('does not mark the newer version seen until its own suffix is sent', async () => {
+    const h = setup();
+    h.write('A');
+    await h.tick();
+    h.write('AB');
+    await h.tick();
+    expect(await h.tick()).toBe(1);
+    expect(await h.tick()).toBe(0);
+    expect(h.sent.at(-1)).toEqual([2, 'B']);
+  });
+});

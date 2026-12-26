@@ -109,6 +109,13 @@ export interface FlushOpts {
   force?: boolean;
 }
 
+interface PendingFlush {
+  seq: number;
+  content: string;
+  full: string;
+  version: number | undefined;
+}
+
 const DEFAULT_MAX_FLUSH_BYTES = 256 * 1024;
 const DEFAULT_BACKOFF_BASE_MS = 5_000;
 const DEFAULT_BACKOFF_MAX_MS = 300_000;
@@ -118,6 +125,8 @@ export class LiveTailSource {
   private readonly d: LiveTailSourceDeps;
   /** Per-topic content already streamed (the prefix the standby has). */
   private streamed = new Map<string, string>();
+  /** A standby may already have accepted this sequence even if its reply was lost. */
+  private pending = new Map<string, PendingFlush>();
   /** Per-topic monotonic sequence (matches the standby's applied seq). */
   private seq = new Map<string, number>();
   /** Per-topic provider version at the last successful flush / confirmed no-op. */
@@ -172,22 +181,29 @@ export class LiveTailSource {
    * running pass on this topic's sequence and on the peer's request order.
    */
   async flushTopic(topic: string, opts?: FlushOpts): Promise<FlushOutcome> {
-    const noFlush: FlushOutcome = { topic, seq: this.currentSeq(topic), flushed: false };
+    let outcome: FlushOutcome = { topic, seq: this.currentSeq(topic), flushed: false };
     const now = this.now();
 
     if (!opts?.force) {
       // Guard 2 — failure backoff: a topic mid-backoff is skipped outright.
       const retryAt = this.nextAttemptAt.get(topic);
-      if (retryAt !== undefined && now < retryAt) return noFlush;
+      if (retryAt !== undefined && now < retryAt) return outcome;
 
       // Guard 1 — version gate: unchanged version + no pending retry → skip
       // WITHOUT building the content. (A pending retry means content changed but
       // the send failed — the version is unchanged since that attempt, yet we
       // still owe the retry.)
-      if (this.d.getTopicVersion && (this.failures.get(topic) ?? 0) === 0) {
+      if (this.d.getTopicVersion && !this.pending.has(topic)) {
         const v = this.d.getTopicVersion(topic);
-        if (this.lastSeenVersion.get(topic) === v) return noFlush;
+        if (this.lastSeenVersion.get(topic) === v) return outcome;
       }
+    }
+
+    const retry = this.pending.get(topic);
+    if (retry) {
+      outcome = await this.send(topic, retry, now);
+      if (!outcome.flushed || !opts?.force) return outcome;
+      // Handoff gets one pass. Check for a newer suffix after the retry succeeds.
     }
 
     const full = this.d.getTopicContent(topic) ?? '';
@@ -198,7 +214,7 @@ export class LiveTailSource {
       // Content is confirmed identical — record the version so the gate skips
       // this topic until it actually changes again.
       if (version !== undefined) this.lastSeenVersion.set(topic, version);
-      return noFlush;
+      return outcome;
     };
 
     let delta: string;
@@ -224,7 +240,13 @@ export class LiveTailSource {
       delta = delta.slice(-maxBytes);
     }
 
-    const nextSeq = this.currentSeq(topic) + 1;
+    const batch = { seq: this.currentSeq(topic) + 1, content: delta, full, version };
+    this.pending.set(topic, batch);
+    return this.send(topic, batch, now);
+  }
+
+  private async send(topic: string, batch: PendingFlush, now: number): Promise<FlushOutcome> {
+    const { seq: nextSeq, content: delta, full, version } = batch;
     const ok = await this.d.transport.broadcast({ topic, seq: nextSeq, content: delta });
     if (!ok) {
       // The standby was unreachable — do NOT advance our streamed/seq state, so
@@ -256,6 +278,7 @@ export class LiveTailSource {
       }
       return { topic, seq: this.currentSeq(topic), flushed: false };
     }
+    this.pending.delete(topic);
     this.failures.delete(topic);
     this.nextAttemptAt.delete(topic);
     this.failingSince.delete(topic);
