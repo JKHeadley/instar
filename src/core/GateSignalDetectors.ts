@@ -226,6 +226,10 @@ function detectCronOrSlug(text: string): GateSignal | null {
   // user are caught by the separate B20 internal-id-leak signal, not here.) The
   // uppercase tracker branch already requires a digit. A match must also contain a
   // LETTER: digits alone are a date or a phone number (2026-12-31, 415-555-0132).
+  // Only a complete delivery filename is exempt. Keep the original match
+  // offsets and keep scanning for unrelated identifiers in the same text.
+  text = text.replace(/(?:^|[\s("'`\[])[a-z]+-[a-fA-F0-9]{64}-[a-z]+\.zip(?=$|[\s)"'`\],!?;:]|\.(?:\s|$))/g,
+    name => ' '.repeat(name.length));
   const re = /(?<![\w-])(?:[A-Z]{2,5}-\d{2,}|[a-z0-9]+(?:-[a-z0-9]+){2,})(?![\w-])/g;
   return collect(re, text, 'cron-or-slug', (v) => /\d/.test(v) && /[a-z]/i.test(v));
 }

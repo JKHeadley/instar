@@ -222,10 +222,42 @@ export async function detectTailscaleIp(opts?: {
         if (/^\d{1,3}(\.\d{1,3}){3}$/.test(first) && isTailscaleCgnat(first)) return done(first);
         return done(null);
       });
-    } catch {
+    } catch { // @silent-fallback-ok: the CLI could not be started; no address is the same answer as "Tailscale is not here"
       done(null);
     }
   });
+}
+
+/** How often a machine that started without one of its own addresses looks for it again. */
+export const MISSING_ADDRESS_LOOK_MS = 30_000;
+
+let missingAddressTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * A server that starts before Tailscale or Wi-Fi is up announces an incomplete address set, and
+ * peers then cannot hear it until its next start. Look at the interface table (no exec) until a
+ * missing address is there, then announce once more. Each announcement replaces the pending look,
+ * so a look never repeats an older tunnel address.
+ */
+export function announceAgainWhenAddressAppears(opts: {
+  missing: { tailscale: boolean; lan: boolean };
+  announce: () => unknown;
+  readIfaces?: () => NetIfaces | null;
+}): void {
+  if (missingAddressTimer) clearInterval(missingAddressTimer);
+  missingAddressTimer = null;
+  const { missing, announce, readIfaces = readSelfInterfaces } = opts;
+  if (!missing.tailscale && !missing.lan) return;
+  const timer = setInterval(() => {
+    const ifaces = readIfaces();
+    if (!ifaces) return;
+    if (!(missing.tailscale && pickTailscaleIpFromInterfaces(ifaces)) && !(missing.lan && pickPrimaryLanIp(ifaces))) return;
+    clearInterval(timer);
+    if (missingAddressTimer === timer) missingAddressTimer = null;
+    void announce();
+  }, MISSING_ADDRESS_LOOK_MS);
+  timer.unref?.();
+  missingAddressTimer = timer;
 }
 
 /** A minimal os.networkInterfaces()-shaped input (keeps the picker pure/testable). */

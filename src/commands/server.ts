@@ -333,7 +333,7 @@ import { createSessionTranscriptPullHandler, findSessionTranscriptFile, sessionC
 import { redactForDevice, peerRowsMatch, PEER_LOOKUP_MAX, PEER_LOOKUP_TIMEOUT_MS } from '../server/mobileSessionTerminalRoutes.js';
 import { soleHolderMachine, type HolderAnswer } from '../messaging/holderElsewhere.js';
 import { LastingLinkLedger, lastingLinkUnproved } from '../core/lastingLink.js';
-import { resolveAdvertisedMeshUrl, advertiseSelfMeshUrl, detectTailscaleIp, pickPrimaryLanIp, computeSelfMeshEndpoints, advertiseSelfMeshEndpoints, resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
+import { resolveAdvertisedMeshUrl, advertiseSelfMeshUrl, detectTailscaleIp, pickPrimaryLanIp, announceAgainWhenAddressAppears, computeSelfMeshEndpoints, advertiseSelfMeshEndpoints, resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { PeerEndpointResolver } from '../core/PeerEndpointResolver.js';
 import {
   resolveMeshPeerUrl,
@@ -543,7 +543,8 @@ function ownIpv4Cidrs(): string[] {
  * endpoint set (Tailscale / LAN / Cloudflare) into its registry entry, co-located
  * with the lastKnownUrl advertise. Best-effort + idempotent: detection failures
  * fail silent (an absent rope is simply not advertised). No-op when the mesh
- * transport is disabled. Called at boot + on sleep/wake tunnel restart.
+ * transport is disabled. Called at boot, on sleep/wake tunnel restart, and once more when an
+ * address that was missing appears.
  */
 async function advertiseSelfMeshEndpointsNow(
   identityManager: MachineIdentityManager,
@@ -572,6 +573,10 @@ async function advertiseSelfMeshEndpointsNow(
     // tags); it adds NO new route. The mesh routes/fields shipped in the prior commit
     // (1cd2618e) with their integration + 2-server tests.
     advertiseSelfMeshEndpoints(identityManager as never, machineId, endpoints, (m) => console.log(pc.dim(m)));
+    announceAgainWhenAddressAppears({
+      missing: { tailscale: tailscaleEnabled && !tailscaleIp, lan: !lanIp },
+      announce: () => advertiseSelfMeshEndpointsNow(identityManager, machineId, cfg, cloudflareUrl),
+    });
   } catch {
     // @silent-fallback-ok: best-effort — endpoint advertisement must never break boot
     // (a Tailscale-detect/registry hiccup just means fewer advertised ropes this tick;

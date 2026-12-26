@@ -567,7 +567,9 @@ export class CapabilityMapper {
 
         const content = fs.readFileSync(fullPath, 'utf-8');
         const hash = this.hashContent(content);
-        const id = `hook:${file}`;
+        // A custom hook may share its name with a built-in one; one id for both reads as a change at every check.
+        const shared = subdir === 'custom' && fs.existsSync(path.join(hooksBase, 'instar', file));
+        const id = shared ? `hook:custom/${file}` : `hook:${file}`;
         const builtinEntry = this.builtinManifest[id];
 
         caps.push({
@@ -889,7 +891,7 @@ export class CapabilityMapper {
       }
 
       // 2. Check evolution linkage
-      const evoLink = evolutionProposals.get(cap.id);
+      const evoLink = evolutionProposals.get(cap.id) ?? (cap.type === 'hook' ? evolutionProposals.get(`hook:${cap.name}`) : undefined);
       if (evoLink) {
         return { ...cap, provenance: 'agent' as Provenance, evolutionProposal: evoLink };
       }

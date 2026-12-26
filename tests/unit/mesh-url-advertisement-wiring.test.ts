@@ -41,6 +41,13 @@ describe('mesh URL advertisement wiring', () => {
     expect(block).toContain('Mesh endpoint advertisement is independent of optional tunnel success');
   });
 
+  it('an announcement that lacks an own address is repeated when the address appears', () => {
+    const at = server.indexOf('async function advertiseSelfMeshEndpointsNow(');
+    const block = server.slice(at, server.indexOf('\n}\n', at));
+    expect(block).toContain('missing: { tailscale: tailscaleEnabled && !tailscaleIp, lan: !lanIp }');
+    expect(block).toContain('announce: () => advertiseSelfMeshEndpointsNow(identityManager, machineId, cfg, cloudflareUrl)');
+  });
+
   it('pool presence and session routing consume advertised endpoint sets', () => {
     const peerUrlIdx = server.indexOf('const peerUrl = (machineId: string): string | null =>');
     expect(peerUrlIdx).toBeGreaterThan(0);
