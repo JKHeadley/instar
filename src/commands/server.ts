@@ -30359,7 +30359,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
         const wa = _workAdmission;
         waMod.setActiveWorkAdmission(wa);
-        sessionManager.setAdmissionGate((kind, name) => wa.admit(kind, name), (name) => wa.releaseSlotFor(name));
+        sessionManager.setAdmissionGate((kind, name) => wa.admit(kind, name), (name) => wa.releaseSlotFor(name), () => wa.checkForOverflow());
         sessionManager.on('sessionComplete', (s) => { try { wa.releaseSlotFor(s.tmuxSession); } catch { /* @silent-fallback-ok — releaseEndedSlots() reclaims it on the next operator admit */ } });
         if (scheduler) {
           const priorCanRun = scheduler.canRunJob;

@@ -179,6 +179,22 @@ describe('audit', () => {
 });
 
 describe('second-pass fixes', () => {
+  it('requires a known fresh sample for the session-count overflow exception', () => {
+    let t = 1_000_000;
+    const { wa } = make({ dryRun: true }, { now: () => t });
+    expect(wa.checkForOverflow()).toMatchObject({ allowed: false, reason: 'overloaded' });
+    wa.observe('ok');
+    expect(wa.checkForOverflow()).toEqual({ allowed: true });
+    t += 60_001;
+    expect(wa.checkForOverflow()).toMatchObject({ allowed: false, reason: 'overloaded' });
+  });
+
+  it('does not treat a dry-run would-refusal as an allowed overflow', () => {
+    const { wa } = make({ dryRun: true });
+    wa.observe('saturated');
+    expect(wa.checkForOverflow()).toMatchObject({ allowed: true, wouldRefuse: true });
+  });
+
   it('a granted slot is not reclaimed as "ended" while its session is still booting (startup grace), but is after it', () => {
     let t = 1_000_000;
     const running: string[] = [];

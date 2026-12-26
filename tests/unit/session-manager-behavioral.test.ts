@@ -436,6 +436,73 @@ describe('SessionManager behavioral tests', () => {
 
       expect(session.maxDurationMinutes).toBe(30);
     });
+
+    it('allows an ordinary automatic overflow when the fresh load check is good', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'counted-auto', prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }), null, () => ({ allowed: true }));
+      await expect(manager.spawnSession({ name: 'automatic-overflow', prompt: 'p' })).resolves.toBeDefined();
+    });
+
+    it('leaves the scheduled extra start unchanged when no load check is wired', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'counted', prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }));
+      await expect(manager.spawnSession({ name: 'scheduled-overflow', prompt: 'p', jobSlug: 'job', triggeredBy: 'scheduler:job' })).resolves.toBeDefined();
+    });
+
+    it('refuses ordinary automatic overflow when no load check is wired', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'counted-no-check', prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }));
+      await expect(manager.spawnSession({ name: 'automatic-no-check', prompt: 'p' })).rejects.toThrow();
+    });
+
+    it('refuses an ordinary automatic start at three times the session count even with good load', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'cap-one', prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }), null, () => ({ allowed: true }));
+      await manager.spawnSession({ name: 'cap-two', prompt: 'p' });
+      await manager.spawnSession({ name: 'cap-three', prompt: 'p' });
+      await expect(manager.spawnSession({ name: 'cap-four', prompt: 'p' })).rejects.toThrow();
+    });
+
+    it.each(['high', 'critical'] as const)('refuses ordinary overflow under %s memory pressure', async (pressure) => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: `pressure-${pressure}-base`, prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }), null, () => ({ allowed: true }));
+      vi.spyOn(manager as unknown as { currentMemoryPressure: () => string }, 'currentMemoryPressure').mockReturnValue(pressure);
+      await expect(manager.spawnSession({ name: `pressure-${pressure}`, prompt: 'p' })).rejects.toThrow();
+    });
+
+    it('counts concurrent automatic starts toward the three-times limit', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'concurrent-base', prompt: 'p' });
+      manager.setAdmissionGate(() => ({ allowed: true }), null, () => ({ allowed: true }));
+      const results = await Promise.allSettled([
+        manager.spawnSession({ name: 'concurrent-a', prompt: 'p' }),
+        manager.spawnSession({ name: 'concurrent-b', prompt: 'p' }),
+        manager.spawnSession({ name: 'concurrent-c', prompt: 'p' }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    });
+
+    it('refuses an ordinary automatic start when the load decision is unknown, stale, failing or a dry-run would-refusal', async () => {
+      config.maxSessions = 1;
+      await manager.spawnSession({ name: 'counted', prompt: 'p' });
+      for (const [i, decision] of [
+        null,
+        { allowed: false, reason: 'overloaded' as const },
+        { allowed: true, wouldRefuse: true },
+      ].entries()) {
+        manager.setAdmissionGate(() => ({ allowed: true }), null, () => {
+          if (decision === null) throw new Error('load check failed');
+          return decision;
+        });
+        await expect(manager.spawnSession({ name: `automatic-${i}`, prompt: 'p' })).rejects.toThrow();
+      }
+    });
   });
 
   describe('killSession', () => {

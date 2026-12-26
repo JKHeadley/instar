@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-the-load-decides-not-the-count",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T08:23:15.760Z",
+  "artifactPath": "upgrades/side-effects/group-the-load-decides-not-the-count.md",
+  "artifactSha256": "016a92edc094536b669a0da12413554fb69053a77c85ba434268888292a91f83",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/workAdmission.ts",
+    "tests/unit/session-manager-behavioral.test.ts",
+    "tests/unit/work-admission.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition asks an existing check. No setting, stored format or page changes.",
+  "eli16Path": "upgrades/side-effects/the-load-decides-not-the-count.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-load-decides-not-the-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c931afa04fdc94f5c98e61fb4f3d73b68c94080b3bbad0ddf6aa1d758530cdd4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T08:23:16.085Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
