@@ -31,7 +31,7 @@ export interface EcosystemLimits {
 }
 
 export const DEFAULT_LIMITS: EcosystemLimits = {
-  tokensPerProject: 300_000, tokensPerRun: 600_000, candidatesPerProject: 8, charsPerPacket: 60_000, charsPerFile: 16_000, filesPerRun: 60,
+  tokensPerProject: 300_000, tokensPerRun: 600_000, candidatesPerProject: 5, charsPerPacket: 60_000, charsPerFile: 16_000, filesPerRun: 60,
 };
 
 export const QUOTA_PAUSE_PERCENT = 75;
@@ -44,6 +44,9 @@ const QUIET_NOTICE_MS = 8 * 7 * 86_400_000;
 const AUDIT_EVERY_MS = 30 * 86_400_000;
 const AUDIT_SAMPLE = 5;
 const EXCERPT_CHARS = 2_000;
+/** A turn notes at most this many ideas and keeps the best few, so no pile grows that nobody reviews. */
+const NOTED_PER_TURN = 10;
+const MATURITY_ORDER: Record<Sighting['maturity'], number> = { 'tested-in-their-code': 0, 'in-code-untested': 1, 'prose-only': 2 };
 const PURPOSE_CHARS = 24_000;
 
 export interface AttentionNotice {
@@ -191,8 +194,26 @@ export class EcosystemIdeaService {
     return !(c.cycleExhaustedUntil && Date.parse(c.cycleExhaustedUntil) > now);
   }
 
-  private hasUnfinishedIdeas(repo: string): boolean {
-    return [...this.opts.ledger.state().ideas.values()].some((i) => i.project === repo && i.stage !== 'done');
+  /** Ideas of this week's turn still under review, the best first, so a limit leaves the weaker ones. Older ones that were never reviewed stay where they are. */
+  private unfinishedIdeas(repo: string): Idea[] {
+    const since = this.clock() - this.cadenceMs();
+    const seenAt = (i: Idea) => Date.parse(i.sightings[i.sightings.length - 1]?.at ?? '') || 0;
+    const provenOf = (i: Idea) => MATURITY_ORDER[i.sightings[i.sightings.length - 1].maturity];
+    return [...this.opts.ledger.state().ideas.values()]
+      .filter((i) => i.project === repo && i.stage !== 'done' && seenAt(i) > since)
+      .sort((a, b) => provenOf(a) - provenOf(b) || seenAt(b) - seenAt(a));
+  }
+
+  /** One turn a week for all projects together: the one that waited longest goes first, a project due for its retry before it. */
+  private nextInTurn(now: number): string[] {
+    const { watchlist, cursors } = this.opts.ledger.state();
+    const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
+    const all = [...watchlist.keys()].map((repo) => ({ repo, cursor: cursors.get(repo) ?? emptyCursor() }));
+    if (all.some(({ cursor }) => at(cursor.lastRunAt) + this.cadenceMs() > now || at(cursor.nextAttemptAt) > now)) return [];
+    return all
+      .filter(({ repo }) => this.due(repo, now) || (this.unfinishedIdeas(repo).length > 0 && this.retryAllowed(repo, now)))
+      .sort((a, b) => Number(b.cursor.attempt > 0) - Number(a.cursor.attempt > 0) || at(a.cursor.lastRunAt) - at(b.cursor.lastRunAt))
+      .map(({ repo }) => repo);
   }
 
   private async runOnce(): Promise<RunRow | null> {
@@ -209,7 +230,7 @@ export class EcosystemIdeaService {
   private async runOwned(): Promise<RunRow | null> {
     this.seedWatchlist();
     const now = this.clock();
-    const projects = [...this.opts.ledger.state().watchlist.keys()].filter((r) => this.due(r, now) || (this.hasUnfinishedIdeas(r) && this.retryAllowed(r, now)));
+    const projects = this.nextInTurn(now);
     await this.housekeeping();
     if (projects.length === 0) return null;
 
@@ -233,6 +254,7 @@ export class EcosystemIdeaService {
       for (const repo of projects) {
         await this.quotaGate(callers);
         await this.runProject(repo, callers, commits, run, deadline);
+        if (this.tokensThisRun > 0) break; // that was the week's turn; a project with nothing new passes it on
       }
     } catch (error) {
       if (error instanceof StopRun) run.stoppedBy = error.why;
@@ -279,7 +301,7 @@ export class EcosystemIdeaService {
       const before = this.cursorOf(repo);
       const nowIso = this.nowIso();
       this.setCursor(repo, { lastCheckedAt: nowIso, lastRemoteHead: head });
-      const nothingNew = before.reviewedCommit === head && !before.targetCommit;
+      const nothingNew = before.reviewedCommit === head;
       const fetchDue = this.due(repo, this.clock());
       if (!nothingNew && fetchDue) {
         checkout = await cloneProject(repo, this.opts.fetch);
@@ -288,18 +310,22 @@ export class EcosystemIdeaService {
         row.outcome = 'nothing-new';
       }
       await this.reviewIdeas(repo, callers, commits, budget, deadline);
+      if (this.tokensThisRun > 0) this.setCursor(repo, { lastRunAt: this.nowIso() });
       // Only a due fetch that succeeded clears failure state and sets the next week; continuing a review does not.
       if (fetchDue) {
-        // A scan that stopped at its file limit keeps its target and carries on at the next hourly tick.
-        const scanOpen = !!this.cursorOf(repo).targetCommit;
         this.setCursor(repo, {
-          attempt: 0, failedCycles: 0, nextAttemptAt: null, lastError: null, cycleExhaustedUntil: null, lastRunAt: this.nowIso(),
-          nextDueAt: new Date(this.clock() + (scanOpen ? 3_600_000 : this.cadenceMs())).toISOString(), cycleStartedAt: null,
+          attempt: 0, failedCycles: 0, nextAttemptAt: null, lastError: null, cycleExhaustedUntil: null,
+          nextDueAt: new Date(this.clock() + this.cadenceMs()).toISOString(), cycleStartedAt: null,
         });
         await this.opts.closeAttention('ecosystem-ideas:stalled', 'the project reviewed cleanly again');
       }
     } catch (error) {
-      if (error instanceof StopRun || error instanceof EpochFencedError) { row.outcome = `stopped: ${error.message.slice(0, 60)}`; throw error; }
+      if (error instanceof StopRun || error instanceof EpochFencedError) {
+        row.outcome = `stopped: ${error.message.slice(0, 60)}`;
+        // A limit ends this project's turn and is no failure: with an attempt left standing it would go first again next week.
+        if (error instanceof StopRun) this.setCursor(repo, { attempt: 0, nextAttemptAt: null, lastRunAt: this.nowIso(), nextDueAt: new Date(this.clock() + this.cadenceMs()).toISOString() });
+        throw error;
+      }
       row.outcome = 'failed';
       await this.recordFailure(repo, error);
     } finally {
@@ -322,6 +348,7 @@ export class EcosystemIdeaService {
       nextAttemptAt: exhausted ? null : new Date(this.clock() + (RETRY_BACKOFF_MS[attempt - 1] ?? RETRY_BACKOFF_MS[1])).toISOString(),
       nextDueAt: exhausted ? new Date(this.clock() + this.cadenceMs()).toISOString() : c.nextDueAt,
       cycleExhaustedUntil: exhausted ? new Date(this.clock() + this.cadenceMs()).toISOString() : null,
+      ...(exhausted && this.tokensThisRun > 0 ? { lastRunAt: this.nowIso() } : {}),
     });
     this.opts.audit({ event: 'project-failed', project: repo, attempt, failedCycles });
     if (failedCycles >= BREAKER_FAILED_CYCLES) {
@@ -341,71 +368,63 @@ export class EcosystemIdeaService {
   }
 
   private async readCandidates(repo: string, head: string, checkout: ProjectCheckout, caller: ModelCaller, row: RunRow['projects'][number], budget: { tokens: number }, deadline: number): Promise<void> {
-    const start = this.cursorOf(repo);
-    const target = start.targetCommit ?? head;
-    const commitOk = await checkout.commitExists(target);
-    const pinned = commitOk ? target : head; // a pinned target that vanished re-pins
-    let baseline = !start.reviewedCommit;
-    let files: string[];
-    const all = await checkout.listFiles(pinned);
-    if (!baseline && await checkout.commitExists(start.reviewedCommit!)) {
-      files = orderFiles(await checkout.changedFiles(start.reviewedCommit!, pinned), false);
-    } else {
-      baseline = true; // no cursor yet, or it vanished in a force push
-      files = orderFiles(all, true);
-    }
-    const done = new Set(pinned === start.targetCommit ? start.filesDone : []);
-    this.setCursor(repo, { targetCommit: pinned, filesDone: [...done] });
+    const last = this.cursorOf(repo).reviewedCommit;
+    const all = await checkout.listFiles(head);
+    // With no commit read before, or one that vanished in a force push, the turn reads the project's documents instead of a diff.
+    const baseline = !last || !(await checkout.commitExists(last));
+    const files = orderFiles(baseline ? all : await checkout.changedFiles(last!, head), baseline);
     this.opts.audit({ event: 'project-start', project: repo, baseline, files: files.length });
 
-    let budgetFiles = this.limits.filesPerRun;
-    let remaining = files.filter((f) => !done.has(f));
-    while (remaining.length > 0 && budgetFiles > 0) {
+    const noted: Array<{ ideaId: string; sighting: Sighting }> = [];
+    let next = 0;
+    const end = Math.min(files.length, this.limits.filesPerRun);
+    while (next < end && noted.length < NOTED_PER_TURN) {
       const batch: PacketFile[] = [];
-      const names: string[] = [];
       let chars = 0;
-      for (const file of remaining) {
-        if (budgetFiles <= 0 || chars >= this.limits.charsPerPacket) break;
-        names.push(file);
-        budgetFiles--;
+      while (next < end && chars < this.limits.charsPerPacket) {
+        const file = files[next++];
         if (this.opts.testOnlySkipFileRead) continue;
-        const read = await checkout.read(pinned, file, this.limits.charsPerFile);
+        const read = await checkout.read(head, file, this.limits.charsPerFile);
         if (!read) continue;
         batch.push({ path: file, text: read.text, truncated: read.truncated });
         chars += read.text.length;
       }
-      if (batch.length > 0) {
-        row.filesRead += batch.length;
-        const ideas = [...this.opts.ledger.state().ideas.values()].filter((i) => i.project === repo);
-        const known = ideas.slice(-40).map((i) => ({ id: i.id, claim: i.sightings[i.sightings.length - 1]?.claim ?? '' }));
-        const raw = await this.callModel(caller, candidatePrompt(repo, batch, known), 'candidates', budget, deadline);
-        let parsed: ReturnType<typeof parseCandidates> | null = null;
-        try { parsed = parseCandidates(raw, new Set(known.map((k) => k.id)), this.limits.candidatesPerProject); } catch (error) {
-          if (!(error instanceof ModelOutputRejected)) throw error;
-          this.opts.audit({ event: 'output-rejected', project: repo, stage: 'candidates' });
-        }
-        if (parsed) {
-          for (const candidate of parsed.candidates) await this.saveCandidate(repo, pinned, candidate, checkout, all, row);
-          const state = this.opts.ledger.state();
-          for (const rel of parsed.relatedRepos) {
-            if (rel.repo !== repo && !state.watchlist.has(rel.repo) && !state.proposals.has(rel.repo)) this.append('watchlist-proposal', { repo: rel.repo, reason: rel.reason });
-          }
-        }
+      if (batch.length === 0) continue;
+      row.filesRead += batch.length;
+      const ideas = [...this.opts.ledger.state().ideas.values()].filter((i) => i.project === repo);
+      const known = ideas.slice(-40).map((i) => ({ id: i.id, claim: i.sightings[i.sightings.length - 1]?.claim ?? '' }));
+      const raw = await this.callModel(caller, candidatePrompt(repo, batch, known), 'candidates', budget, deadline);
+      let parsed: ReturnType<typeof parseCandidates>;
+      try { parsed = parseCandidates(raw, new Set(known.map((k) => k.id)), NOTED_PER_TURN - noted.length); } catch (error) {
+        if (!(error instanceof ModelOutputRejected)) throw error;
+        this.opts.audit({ event: 'output-rejected', project: repo, stage: 'candidates' });
+        continue;
       }
-      for (const n of names) done.add(n);
-      this.setCursor(repo, { filesDone: [...done] }); // checkpoint after each batch
-      remaining = remaining.filter((f) => !done.has(f));
+      for (const candidate of parsed.candidates) {
+        const found = await this.checkCandidate(repo, head, candidate, checkout, all, row);
+        if (found && !noted.some((n) => n.sighting.sightingId === found.sighting.sightingId)) noted.push(found);
+      }
+      const state = this.opts.ledger.state();
+      for (const rel of parsed.relatedRepos) {
+        if (rel.repo !== repo && !state.watchlist.has(rel.repo) && !state.proposals.has(rel.repo)) this.append('watchlist-proposal', { repo: rel.repo, reason: rel.reason });
+      }
     }
-    if (remaining.length === 0) {
-      // Advances only now, once every candidate from this commit is saved.
-      this.setCursor(repo, { reviewedCommit: pinned, targetCommit: null, filesDone: [] });
+    noted.sort((a, b) => MATURITY_ORDER[a.sighting.maturity] - MATURITY_ORDER[b.sighting.maturity]);
+    for (const { ideaId, sighting } of noted.slice(0, this.limits.candidatesPerProject)) {
+      const merged = this.opts.ledger.state().ideas.has(ideaId);
+      this.append('sighting', { ideaId, sighting });
+      row.candidates++;
+      this.opts.audit({ event: 'sighting', ideaId, project: repo, merged });
     }
+    this.opts.audit({ event: 'project-read', project: repo, filesRead: row.filesRead, filesLeft: files.length - next, noted: noted.length, kept: row.candidates });
+    // The turn is read once its ideas are saved; the next one starts from what changed since.
+    this.setCursor(repo, { reviewedCommit: head, targetCommit: null, filesDone: [] });
   }
 
-  private async saveCandidate(repo: string, commit: string, candidate: { claim: string; evidence: EvidenceRef[]; repeatsIdea: string | null }, checkout: ProjectCheckout, all: string[], row: RunRow['projects'][number]): Promise<void> {
+  private async checkCandidate(repo: string, commit: string, candidate: { claim: string; evidence: EvidenceRef[]; repeatsIdea: string | null }, checkout: ProjectCheckout, all: string[], row: RunRow['projects'][number]): Promise<{ ideaId: string; sighting: Sighting } | null> {
     const verified: EvidenceRef[] = [];
     for (const ref of candidate.evidence) if (await checkout.verifyEvidence(commit, ref)) verified.push(ref);
-    if (verified.length === 0) { row.dropped++; return; }
+    if (verified.length === 0) { row.dropped++; return null; }
     const excerpts: Sighting['excerpts'] = [];
     for (const ref of verified.slice(0, 3)) {
       const read = await checkout.read(commit, ref.path, 256 * 1024);
@@ -416,14 +435,12 @@ export class EcosystemIdeaService {
     const { maturity, ageDays } = await maturityOf(checkout, commit, verified, all, this.clock());
     const ideaId = candidate.repeatsIdea ?? ideaIdFor(repo, candidate.claim);
     const existing = this.opts.ledger.state().ideas.get(ideaId);
-    if (existing?.sightings.some((s) => s.commit === commit && s.claim === candidate.claim)) return;
+    if (existing?.sightings.some((s) => s.commit === commit && s.claim === candidate.claim)) return null;
     const sighting: Sighting = {
       sightingId: `s-${crypto.createHash('sha256').update(`${commit}\u0000${candidate.claim}`).digest('hex').slice(0, 16)}`,
       project: repo, commit, claim: candidate.claim, evidence: verified, excerpts, maturity, ageDays, at: this.nowIso(),
     };
-    this.append('sighting', { ideaId, sighting });
-    row.candidates++;
-    this.opts.audit({ event: 'sighting', ideaId, project: repo, merged: !!existing });
+    return { ideaId, sighting };
   }
 
   /** A wrong merge is corrected by splitting; the event log keeps both. */
@@ -439,13 +456,7 @@ export class EcosystemIdeaService {
   // ── Stages: each idea resumes where a limit stopped it ──
 
   private async reviewIdeas(repo: string, callers: ModelCaller[], commits: Record<string, string>, budget: { tokens: number }, deadline: number): Promise<void> {
-    let carried = 0;
-    for (const idea of [...this.opts.ledger.state().ideas.values()]) {
-      if (idea.project !== repo || idea.stage === 'done') continue;
-      if (carried >= this.limits.candidatesPerProject) break;
-      carried++;
-      await this.advanceIdea(idea.id, callers, commits, budget, deadline);
-    }
+    for (const idea of this.unfinishedIdeas(repo).slice(0, this.limits.candidatesPerProject)) await this.advanceIdea(idea.id, callers, commits, budget, deadline);
   }
 
   private async gapRead(caller: ModelCaller, claim: string, excerpts: PacketFile[], commits: Record<string, string>, singleFamily: boolean, budget: { tokens: number }, deadline: number): Promise<GapRead> {

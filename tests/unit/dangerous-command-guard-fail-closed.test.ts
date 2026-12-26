@@ -487,7 +487,23 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a read of another secret', `AUTH="${KEY_READ.replace('authToken', 'other')}"; echo "see gh" > note.txt`, G, 2],
     ['a key read with one more command inside', `AUTH="${KEY_READ.replace(/\)$/, '; cat next-action)')}"; echo "see gh" > note.txt`, G, 2],
     // Not clearly a literal read: refused as before.
-    ['a list asking for mergedAt inside a substitution', 'x=$(gh pr list -R o/r --json mergedAt); echo "$x"', G, 2],
+    // 26 Dec 2026: a field or filter that only reads the merge state is no merge, and a plain variable adds only
+    // arguments to a read that has no option that writes.
+    ['a list asking for mergedAt inside a substitution', 'x=$(gh pr list -R o/r --json mergedAt); echo "$x"', G, 0],
+    ['a list of merged pull requests beside a substitution', 'gh pr list -R o/r --state merged --json number,mergedAt; echo "$(cat a.txt | wc -l)"', G, 0],
+    ['the merge state fields beside a substitution', 'gh pr view 12 -R o/r --json mergeable,mergeStateStatus,mergeCommit,mergedBy,autoMergeRequest; echo "$(date)"', G, 0],
+    ['a loop that reads each number of a list', 'for n in $(gh pr list -R o/r --json number --jq ".[].number"); do gh pr view $n -R o/r --json mergedAt; done', G, 0],
+    ['a run read by a plain variable in braces', 'R=$(cat run-id); gh run view ${R} -R o/r', G, 0],
+    ['a saved answer that is printed behind the word merged', 'x=$(gh pr view 12 -R o/r --json mergedAt); echo "merged: $x"; echo "$x" | jq .mergedAt', G, 0],
+    ['an admin merge beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; echo "$(date)"; gh pr merge 12 -R o/r --admin', G, 2],
+    ['a merge inside a substitution beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; x=$(gh pr merge 12 -R o/r --admin)', G, 2],
+    ['a merge call of the api beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; echo "$(date)"; gh api -X PUT repos/o/r/pulls/12/merge', G, 2],
+    ['the word merge itself beside a read', 'gh pr view 12 -R o/r --json mergedAt; echo "$(date) merge"', G, 2],
+    ['a field name with one more letter', 'gh pr view 12 -R o/r --json mergedAtX; echo "$(date)"', G, 2],
+    ['an action from a variable beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; A=$(cat next-action); gh pr $A 12 -R o/r', G, 2],
+    ['a variable glued to the read', 'gh pr view$A 12 -R o/r; echo "$(date)"', G, 2],
+    ['a variable that is cut or changed by the shell', 'gh pr view ${A%x} -R o/r; echo "$(date)"', G, 2],
+    ['a long read with fifteen plain variables and a comment behind it', `echo "$(date)"; gh pr list -R o/r --search ${Array(15).fill('$REPO').join(' ')} # note`, G, 2],
     // A stale record can name merge where a read was expected, so an action from a record is refused in every form.
     ['an action read from a record', 'gh pr $(cat next-action) 12 -R o/r', G, 2],
     ['an action from a record through a variable', 'A=$(cat next-action); gh pr $A 12 -R o/r', G, 2],

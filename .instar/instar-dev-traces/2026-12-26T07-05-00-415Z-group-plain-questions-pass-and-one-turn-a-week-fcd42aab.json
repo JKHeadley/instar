@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-plain-questions-pass-and-one-turn-a-week",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:05:00.415Z",
+  "artifactPath": "upgrades/side-effects/group-plain-questions-pass-and-one-turn-a-week.md",
+  "artifactSha256": "1814264629a96c69ad3dce4da10b634353540b0b4bd0196027b8aa01a9d5663c",
+  "coveredFiles": [
+    "site/src/content/docs/features/ecosystem-ideas.md",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/ecosystem/EcosystemIdeaService.ts",
+    "src/remediation/audit/AuditProjection.ts",
+    "tests/e2e/presence-proxy.test.ts",
+    "tests/integration/ecosystem-idea-service.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/plain-questions-pass-and-one-turn-a-week.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-plain-questions-pass-and-one-turn-a-week.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a05b8080f7bd38902b48830c5b43e2f92e73f0246d00fba410a6ff4355f48177",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:05:01.090Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

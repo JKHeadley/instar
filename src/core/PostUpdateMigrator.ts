@@ -24011,8 +24011,8 @@ def excise_heredocs(text):
 # in it is followed by a literal read up to the end of that command. Anything else is refused: an action or argument
 # filled in at run time could turn out to be a merge.
 # 24 Dec 2026: the literal reads are pr list, pr view, pr checks, run list, run view, and api with an address that starts
-# with repos/ and no option but jq, paginate and slurp, so it can only be a GET. Arguments may be quoted. A plain variable
-# may stand inside double quotes only, where it stays one word. It could name an option, but
+# with repos/ and no option but jq, paginate and slurp, so it can only be a GET. Arguments may be quoted. In an
+# api call a plain variable may stand inside double quotes only, where it stays one word. It could name an option, but
 # none of these reads has one that writes. A name is matched whole, or a long read would take minutes to refuse.
 # Output may go to /dev/null.
 GH_END = r'(?=[ \\t]*(?:[;|&\\x29\\n]|\\Z))'
@@ -24020,9 +24020,10 @@ GH_SQ = r'\\x27[^\\x27$\\x60\\n]*\\x27'
 GH_DQ = r'(?:[^\\x22$\\x60\\\\\\n]|[$][A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|[$][{][A-Za-z_][A-Za-z0-9_]*[}])*\\x22'
 GH_OUT = r'>(?:&1|[ \\t]*/dev/null)(?=[ \\t;|&\\x29\\n]|\\Z)'
 GH_WORD = r'(?:[A-Za-z0-9_.,:/=-]+|' + GH_SQ + r'|\\x22' + GH_DQ + ')'
+GH_VAR = r'(?:[$][A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|[$][{][A-Za-z_][A-Za-z0-9_]*[}])'
 GH_READ = re.compile(
     r'[ \\t]+(?:(?:pr[ \\t]+(?:list|view|checks)|run[ \\t]+(?:list|view))(?=[ \\t;|&\\x29\\n]|\\Z)'
-    + r'(?:[A-Za-z0-9_./,:= \\t-]|' + GH_SQ + r'|\\x22' + GH_DQ + '|' + GH_OUT + ')*'
+    + r'(?:[A-Za-z0-9_./,:= \\t-]|' + GH_SQ + r'|\\x22' + GH_DQ + '|' + GH_VAR + '|' + GH_OUT + ')*'
     + r'|api[ \\t]+(?:/?repos/[A-Za-z0-9_.,:/=-]+|\\x27/?repos/[^\\x27$\\x60\\n]*\\x27|\\x22/?repos/' + GH_DQ + ')'
     + r'(?:[ \\t]+(?:(?:--jq|-q)[ \\t=]' + GH_WORD + '|--paginate|--slurp|[12]?' + GH_OUT + '))*)' + GH_END)
 # 24 Dec 2026: the key read that CLAUDE.md gives every session prints one key and never a command. This exact text, and no
@@ -24033,6 +24034,10 @@ sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authTok
 # could spell a command. %n, %t and spaces at an end would vanish in the shell and join two words; so only a quoted
 # format may hold spaces, inside it, and no letter, digit or underscore may touch the clock.
 sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_])[$]\\(date(?: -u)? (?:[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9:.,/_TZ-])*|([\\x27\\x22])[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9 :.,/_TZ-])*(?<=[A-Za-z])\\1)\\)(?![A-Za-z0-9_])', 'CLOCK', sys.argv[1])
+# 26 Dec 2026: where every gh is a literal read, the fields and the list filter that only read the merge state are read
+# as plain words. A plain variable may stand behind pr and run reads: it adds arguments, and none of them writes.
+if all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
+    sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_-])(?:merged(?:At|By)?|merge(?:able|Commit|StateStatus)|autoMergeRequest)(?![A-Za-z0-9_-])', 'FIELD', sys.argv[1])
 if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
     if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
         refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')

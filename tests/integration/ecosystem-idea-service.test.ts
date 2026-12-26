@@ -95,13 +95,13 @@ describe('the cursor', () => {
     const reviewed = s.ledger.state().cursors.get('o/project')!;
     expect(reviewed.reviewedCommit).toBe(s.project.head());
     expect(reviewed.targetCommit).toBeNull();
-    s.ledger.append('cursor', { project: 'o/project', cursor: { nextDueAt: null } }, 0);
+    s.ledger.append('cursor', { project: 'o/project', cursor: { nextDueAt: null, lastRunAt: null } }, 0);
     calls.length = 0;
     const second = await s.service.tick();
     expect(second?.projects[0].outcome).toBe('nothing-new');
     expect(calls.filter((c) => c === 'candidates')).toEqual([]);
     s.project.commit('docs.md', '# Docs\nnothing here\n');
-    s.ledger.append('cursor', { project: 'o/project', cursor: { nextDueAt: null } }, 0);
+    s.ledger.append('cursor', { project: 'o/project', cursor: { nextDueAt: null, lastRunAt: null } }, 0);
     const third = await s.service.tick();
     expect(third?.projects[0].filesRead).toBe(1); // only the changed file
     expect(s.ledger.state().cursors.get('o/project')!.reviewedCommit).toBe(s.project.head());
@@ -115,13 +115,18 @@ describe('the cursor', () => {
     expect(s.audit.find((a) => a.event === 'project-start')).toMatchObject({ baseline: true });
   });
 
-  it('a limit keeps its place: the commit does not advance, and the next run resumes', async () => {
-    const s = setup({ limits: { tokensPerRun: 50 } });
+  it('a limit ends the turn: the commit does not advance, and nothing runs again before next week', async () => {
+    let now = Date.parse('2026-11-01T00:00:00Z');
+    const s = setup({ clock: () => now, limits: { tokensPerProject: 50 } });
     const run = await s.service.tick();
-    expect(run?.stoppedBy).toBe('token-limit-run');
+    expect(run?.stoppedBy).toBe('token-limit-project');
     const c = s.ledger.state().cursors.get('o/project')!;
     expect(c.reviewedCommit).toBeNull();
-    expect(c.targetCommit).toBe(s.project.head());
+    expect(Date.parse(c.nextDueAt!) - now).toBe(7 * 86_400_000);
+    now += 3_600_000;
+    expect(await s.service.tick()).toBeNull();
+    now += 7 * 86_400_000;
+    expect((await s.service.tick())?.projects).toHaveLength(1);
   });
 
   it('an idea resumes at its stage after a stop mid-review', async () => {
@@ -295,18 +300,77 @@ describe('authority', () => {
     expect(await s.service.tick()).toBeNull();
     expect(calls).toEqual([]);
   });
-  it('a scan that hit its file limit carries on within the hour, not next week', async () => {
+  it('a large project gives one portion a week, and the next one reads what changed since', async () => {
     let now = Date.parse('2026-11-01T00:00:00Z');
     const s = setup({ clock: () => now, limits: { filesPerRun: 1 }, agentStartsSpecs: false });
     s.project.commit('docs.md', '# more\n');
-    await s.service.tick();
+    expect((await s.service.tick())?.projects[0].filesRead).toBe(1);
     const c = s.ledger.state().cursors.get('o/project')!;
-    expect(c.targetCommit).toBeTruthy();
-    expect(Date.parse(c.nextDueAt!) - now).toBe(3_600_000);
-    expect(c.reviewedCommit).toBeNull();
+    expect(c.reviewedCommit).toBe(s.project.head());
+    expect(Date.parse(c.nextDueAt!) - now).toBe(7 * 86_400_000);
     now += 2 * 3_600_000;
-    await s.service.tick(); now += 2 * 3_600_000; await s.service.tick(); now += 2 * 3_600_000; await s.service.tick();
-    expect(s.ledger.state().cursors.get('o/project')!.reviewedCommit).toBe(s.project.head());
+    expect(await s.service.tick()).toBeNull();
+    s.project.commit('news.md', '# news\n');
+    now += 7 * 86_400_000;
+    await s.service.tick();
+    expect(s.audit.filter((e) => e.event === 'project-start').at(-1)).toMatchObject({ baseline: false, files: 1 });
+  });
+  it('the projects take turns, one a week, and one at its limit does not take the turn of another', async () => {
+    let now = Date.parse('2026-11-01T00:00:00Z');
+    const box: { url?: string } = {};
+    const s = setup({ clock: () => now, limits: { tokensPerProject: 50 }, agentStartsSpecs: false, fetch: { testOnlyRepoUrl: () => box.url ?? null, scratchRoot: os.tmpdir() } });
+    box.url = `file://${s.project.dir}`;
+    s.ledger.append('watchlist-add', { repo: 'o/second', addedBy: 'test', reason: 't' }, 0);
+    const read: string[] = [];
+    for (let week = 0; week < 3; week++) {
+      read.push(...((await s.service.tick())?.projects.map((p) => p.project) ?? []));
+      now += 3_600_000;
+      expect(await s.service.tick()).toBeNull();
+      now += 7 * 86_400_000;
+    }
+    expect(read).toEqual(['o/project', 'o/second', 'o/project']);
+  });
+  it('an error and then a limit do not give one project the turn of the next week too', async () => {
+    let now = Date.parse('2026-11-01T00:00:00Z');
+    let fail = true;
+    const box: { url?: string } = {};
+    const caller = scriptedCaller({ framework: 'fw-a', onCall: (l) => { if (l === 'gap-classify' && fail) { fail = false; throw new Error('model down'); } } });
+    const s = setup({ clock: () => now, callers: () => [caller, scriptedCaller({ framework: 'fw-b' })], agentStartsSpecs: false, fetch: { testOnlyRepoUrl: () => box.url ?? null, scratchRoot: os.tmpdir() } });
+    box.url = `file://${s.project.dir}`;
+    s.ledger.append('watchlist-add', { repo: 'o/second', addedBy: 'test', reason: 't' }, 0);
+    expect((await s.service.tick())?.projects.map((p) => p.outcome)).toEqual(['failed']);
+    expect(s.ledger.state().cursors.get('o/project')!.attempt).toBe(1);
+    s.service.limits.tokensPerProject = 10;
+    now += 31 * 60_000;
+    expect((await s.service.tick())?.projects.map((p) => [p.project, p.outcome])).toEqual([['o/project', 'stopped: token-limit-project']]);
+    now += 7 * 86_400_000;
+    expect((await s.service.tick())?.projects.map((p) => p.project)).toEqual(['o/second']);
+  });
+  it('a project with nothing new passes the turn on in the same run', async () => {
+    let now = Date.parse('2026-11-01T00:00:00Z');
+    const box: { url?: string } = {};
+    const s = setup({ clock: () => now, agentStartsSpecs: false, fetch: { testOnlyRepoUrl: () => box.url ?? null, scratchRoot: os.tmpdir() } });
+    box.url = `file://${s.project.dir}`;
+    s.ledger.append('cursor', { project: 'o/project', cursor: { reviewedCommit: s.project.head() } }, 0);
+    s.ledger.append('watchlist-add', { repo: 'o/second', addedBy: 'test', reason: 't' }, 0);
+    expect((await s.service.tick())?.projects.map((p) => [p.project, p.outcome])).toEqual([['o/project', 'nothing-new'], ['o/second', 'ok']]);
+  });
+  it('notes at most ten ideas, keeps the best five, reviews the best first, and leaves the pile of earlier weeks alone', async () => {
+    let now = Date.parse('2026-11-01T00:00:00Z');
+    const model = scriptedCaller({ framework: 'fw-a' });
+    // Twelve ideas in one answer: the first seven rest on prose, the others on tested code.
+    const many = { ...model, call: async (prompt: string, o: Parameters<typeof model.call>[1]) => (o.label !== 'candidates' ? model.call(prompt, o)
+      : JSON.stringify({ candidates: Array.from({ length: 12 }, (_, i) => ({ claim: `idea number ${i}`, evidence: [{ path: i < 7 ? 'README.md' : 'src/rerun.ts', startLine: 1, endLine: 1 }], repeatsIdea: null })) })) };
+    const s = setup({ clock: () => (now += 10), callers: () => [many, scriptedCaller({ framework: 'fw-b' })], agentStartsSpecs: false });
+    const old = { sightingId: 's0', project: 'o/project', commit: 'c', claim: 'an old idea', evidence: [], excerpts: [], maturity: 'prose-only', ageDays: 90, at: '2026-10-01T00:00:00.000Z' };
+    s.ledger.append('sighting', { ideaId: 'idea-old', sighting: old }, 0);
+    await s.service.tick();
+    const ideas = [...s.ledger.state().ideas.values()];
+    expect(ideas.filter((i) => i.id !== 'idea-old').map((i) => [i.sightings[0].claim, i.stage])).toEqual([7, 8, 9, 0, 1].map((n) => [`idea number ${n}`, 'done']));
+    expect(s.ledger.state().ideas.get('idea-old')?.stage).toBe('candidate');
+    const claims = new Map(ideas.map((i) => [i.id, i.sightings[0].claim]));
+    expect(s.audit.filter((e) => e.event === 'idea-reviewed').map((e) => claims.get(String(e.ideaId)))).toEqual([9, 8, 7, 1, 0].map((n) => `idea number ${n}`));
+    expect(s.audit.find((e) => e.event === 'project-read')).toMatchObject({ noted: 10, kept: 5, filesLeft: 0 });
   });
   it('a retry mid-week is not mistaken for a used-up cycle', async () => {
     let now = Date.parse('2026-11-01T00:00:00Z');
