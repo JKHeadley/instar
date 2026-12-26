@@ -22,6 +22,8 @@ import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from '.
 import {
   PostUpdateMigrator, skillBodyHash, PR_LINK_REVIEW_SECTION_BODY, PR_LINK_REVIEW_SECTION_BODY_V1,
 } from '../../src/core/PostUpdateMigrator.js';
+import { installBuiltinSkills } from '../../src/commands/init.js';
+import { buildLearnEvidence } from '../../src/core/LearnSkillBridge.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -47,6 +49,48 @@ function priorText(skill: string): string {
   return text;
 }
 const stamp = (raw: string, hash: string) => raw.replace(/^(---\n[\s\S]*?)(\n---\n)/, `$1\nx-instar-stamp: ${hash}$2`);
+
+describe('memory-hygiene learning example', () => {
+  const old = `-d '{"category":"memory","insight":"...","confidence":"high"}'`;
+  const fresh = () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-example-'));
+    dirs.push(root);
+    installBuiltinSkills(path.join(root, '.claude', 'skills'), 4042);
+    return root;
+  };
+  const file = (root: string, folder: string) => path.join(root, folder, 'skills/memory-hygiene/SKILL.md');
+  const payload = (text: string) => text.split('/evolution/learnings')[1].match(/-d '([^']+)'/)![1];
+
+  it('supplies the required fields and enough context to derive evidence', () => {
+    const text = fs.readFileSync(file(fresh(), '.claude'), 'utf8');
+    const { title, description } = JSON.parse(payload(text));
+    expect(title).toMatch(/\S/);
+    expect(title.length).toBeLessThanOrEqual(500);
+    expect(description).toMatch(/\S/);
+    expect(buildLearnEvidence({ context: title + '\n\n' + description }).evidence.length).toBeGreaterThan(0);
+  });
+
+  it('updates all three copies once and preserves custom text', () => {
+    const root = fresh();
+    const text = fs.readFileSync(file(root, '.claude'), 'utf8');
+    const before = text.replace(payload(text), old.slice(4, -1)) + '\nMy notes';
+    const copies = ['.instar', '.claude', '.agents'].map(dir => file(root, dir));
+    for (const copy of copies) {
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.writeFileSync(copy, before);
+    }
+    expect(run(root).errors).toEqual([]);
+    for (const copy of copies) {
+      const updated = fs.readFileSync(copy, 'utf8');
+      expect(updated).not.toContain(old);
+      expect(updated).toBe(text + '\nMy notes');
+    }
+    const custom = before.replace('insight', 'custom');
+    fs.writeFileSync(copies[1], custom);
+    expect(run(root).upgraded).toEqual([]);
+    expect(fs.readFileSync(copies[1], 'utf8')).toBe(custom);
+  });
+});
 
 describe('bundled skills', () => {
   for (const entry of APPROVAL_WHERE_REQUIRED_SKILL_TEXT) {

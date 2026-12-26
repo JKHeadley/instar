@@ -1,0 +1,182 @@
+// safe-git-allow: fixture-only git commands build the made-up copies in temporary folders.
+/**
+ * The state copy keeps to its own ignore rules, also when an ignore file is already there, and
+ * asks Git itself what a commit or a new address would get. Made-up folders and contents only;
+ * a bare repository on this disk stands in for the other side, and nothing goes over a network.
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GitStateManager } from '../../src/core/GitStateManager.js';
+import { ensureGitignore } from '../../src/core/MachineIdentity.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { realGitHubBackupSurface } from '../../src/recommended/githubBackup.js';
+
+const LOCAL = ['config.json', 'config.json.bak', 'machine/signing-key.pem', 'secrets/store.enc', 'state/.manifest-key', 'identity.json', 'memory.db'];
+const ELSEWHERE = 'https://example.invalid/made-up/copy.git';
+let root: string, dir: string, other: string;
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const put = (file: string, text = 'made up\n') => {
+  fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+  fs.writeFileSync(path.join(dir, file), text);
+};
+const saved = (at = dir) => git(at, 'ls-tree', '-r', '--name-only', 'main').split('\n');
+/** The other side has received nothing at all. */
+const nothingSent = () => expect(git(other, 'for-each-ref')).toBe('');
+const backup = () => realGitHubBackupSurface(dir, { branch: 'main' }).pushState('not-a-real-token', other);
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-state-rules-'));
+  dir = path.join(root, 'home');
+  other = path.join(root, 'other.git');
+  fs.mkdirSync(dir);
+  for (const who of ['AUTHOR', 'COMMITTER']) {
+    vi.stubEnv(`GIT_${who}_NAME`, 'Made Up');
+    vi.stubEnv(`GIT_${who}_EMAIL`, 'made-up@example.invalid');
+  }
+  git(root, 'init', '--bare', '-b', 'main', other);
+  put('AGENT.md');
+  LOCAL.forEach((file) => put(file));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/git-state-own-rules.test.ts' });
+});
+
+/** A copy made earlier, by hand: it already holds a settings file. */
+function earlierCopy(): void {
+  git(dir, 'init', '-b', 'main');
+  git(dir, 'add', '-f', 'AGENT.md', 'config.json');
+  git(dir, 'commit', '-m', 'earlier');
+}
+
+describe('the state copy and its own ignore rules', () => {
+  it.each(['instar git init', 'the recommended backup'])('an ignore file that is already there gets the missing rules: %s', (entrance) => {
+    ensureGitignore(dir); // what an agent's folder is given when it is made: rules for the folder above
+    fs.appendFileSync(path.join(dir, '.gitignore'), '# mine\ndrafts/\n');
+    const before = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+    put('drafts/idea.md');
+    if (entrance === 'instar git init') new GitStateManager(dir).init();
+    else backup();
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+    expect(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8').startsWith(before)).toBe(true);
+  });
+
+  it('a new ignore file leaves out the machine folder too', () => {
+    new GitStateManager(dir).init();
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+  });
+
+  it('an ignore file shared by a link stays as it is, and the files stay out', () => {
+    fs.writeFileSync(path.join(root, 'shared'), '*.scratch\n');
+    fs.symlinkSync(path.join(root, 'shared'), path.join(dir, '.gitignore'));
+    new GitStateManager(dir).init();
+    expect(fs.readFileSync(path.join(root, 'shared'), 'utf8')).toBe('*.scratch\n');
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+  });
+
+  it('a rule that takes a file back in stops the first commit, and every try after it, until it is gone', () => {
+    const rules = path.join(dir, '.gitignore');
+    fs.writeFileSync(rules, 'config.json\nconfig.json*\n!config.json\n');
+    const manager = new GitStateManager(dir);
+    expect(() => manager.init()).toThrow(/Nothing was committed: config\.json must stay on this machine/);
+    expect(() => manager.commit('again')).toThrow(/Nothing was committed/);
+    expect(backup()).toBeNull();
+    nothingSent();
+    expect(fs.existsSync(path.join(dir, 'config.json'))).toBe(true);
+
+    fs.writeFileSync(rules, fs.readFileSync(rules, 'utf8').replace('!config.json\n', ''));
+    manager.commit('now it fits');
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+  });
+
+  it('a file staged by force is not committed and not sent, and the next commit goes on', () => {
+    const manager = new GitStateManager(dir);
+    manager.init();
+    git(dir, 'remote', 'add', 'origin', ELSEWHERE);
+    put('MEMORY.md');
+    git(dir, 'add', '-f', 'machine/signing-key.pem');
+    expect(backup()).toBeNull();
+    nothingSent();
+    expect(fs.existsSync(path.join(dir, 'machine/signing-key.pem'))).toBe(true);
+    manager.commit('the rest');
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md', 'MEMORY.md']);
+  });
+
+  it('a file that an earlier copy already holds is not committed again when it changed', () => {
+    earlierCopy();
+    put('.gitignore', LOCAL.slice(1).join('\n'));
+    put('config.json', 'changed\n');
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const manager = new GitStateManager(dir);
+    expect(() => manager.commit('changed')).toThrow(/Nothing was committed: config\.json must stay/);
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
+    expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).toBe('changed\n');
+    expect(git(dir, 'ls-files', 'config.json')).toBe('config.json');
+
+    // Taking it out of Git is always possible; the file stays.
+    fs.appendFileSync(path.join(dir, '.gitignore'), '\nconfig.json\n');
+    git(dir, 'rm', '-q', '--cached', 'config.json');
+    manager.commit('taken out');
+    expect(saved()).toEqual(['.gitignore', 'AGENT.md']);
+    expect(fs.existsSync(path.join(dir, 'config.json'))).toBe(true);
+  });
+
+  it('a history that holds such a file is not sent, also when the file was deleted since', () => {
+    earlierCopy();
+    git(dir, 'rm', '-q', '--cached', 'config.json');
+    put('.gitignore', LOCAL.join('\n'));
+    git(dir, 'add', '.gitignore');
+    git(dir, 'commit', '-m', 'taken out');
+    const head = git(dir, 'rev-parse', 'HEAD');
+
+    expect(backup()).toBeNull();
+    nothingSent();
+    expect(() => new GitStateManager(dir, { remote: ELSEWHERE }).push()).toThrow(/Nothing was sent: the history of this copy holds config\.json/);
+    expect(git(dir, 'remote')).toBe('');
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('an address that got the copy before does not get such a file later', () => {
+    const manager = new GitStateManager(dir);
+    manager.init();
+    git(dir, 'remote', 'add', 'origin', other);
+    const first = backup()!.head;
+    git(dir, 'add', '-f', 'secrets/store.enc');
+    git(dir, 'commit', '-m', 'by hand');
+    expect(backup()).toBeNull();
+    expect(git(other, 'rev-parse', 'main')).toBe(first);
+    expect(() => new GitStateManager(dir, { remote: ELSEWHERE }).push()).toThrow(/Nothing was sent: .*secrets\/store\.enc/);
+    expect(git(dir, 'remote', 'get-url', 'origin')).toBe(other);
+  });
+
+  it('another branch with such a file does not stop the one that is sent', () => {
+    new GitStateManager(dir).init();
+    git(dir, 'remote', 'add', 'origin', other);
+    git(dir, 'checkout', '-q', '-b', 'aside');
+    git(dir, 'add', '-f', 'config.json');
+    git(dir, 'commit', '-m', 'aside');
+    git(dir, 'checkout', '-q', 'main');
+    expect(backup()!.head).toBe(git(other, 'rev-parse', 'main'));
+  });
+
+  it('a name with signs that Git reads as a pattern is named exactly and taken off the stage', () => {
+    const manager = new GitStateManager(dir);
+    manager.init();
+    put('secrets/[a] *.enc');
+    git(dir, 'add', '-f', ':(literal)secrets/[a] *.enc');
+    put('MEMORY.md');
+    expect(() => manager.commit('x')).toThrow('secrets/[a] *.enc');
+    expect(git(dir, 'diff', '--cached', '--name-only')).toBe('MEMORY.md');
+  });
+
+  it('a clean copy is sent to a new address', () => {
+    new GitStateManager(dir).init();
+    git(dir, 'remote', 'add', 'origin', ELSEWHERE);
+    expect(backup()!.head).toBe(git(other, 'rev-parse', 'main'));
+    expect(saved(other)).toEqual(['.gitignore', 'AGENT.md']);
+  });
+});
