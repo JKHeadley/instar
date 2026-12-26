@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T04:28:10.156Z",
+  "slug": "group-no-half-answers",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PreCompactionFlush.ts",
+      "src/core/instarChannels.ts",
+      "src/monitoring/greenPrOpenPrList.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79b8c08501960c0a520d93c491f4f13b964c90c9aeaf8a3f96b637280629a6c3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer: one failed read is made once more at once, never a third time."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-27-43-111Z-group-no-half-answers-a9f275a0.json",
+      "hash": "d572eb1aca3b0d5ff29345795c900d895c9cae3a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-half-answers.md",
+      "hash": "4dd26c63b8d875856960829fe74377f441115daa",
+      "stagedHash": "4dd26c63b8d875856960829fe74377f441115daa"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 146
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PreCompactionFlush.ts",
+        "added": 20,
+        "deleted": 12,
+        "baseBlob": "9e04dfab7f265aa2cfd216e769d5bf727afa346f",
+        "stagedBlob": "8a8cbda619d0ad61ef038e3e2ac6d13d4bcb924f"
+      },
+      {
+        "path": "src/core/instarChannels.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "60060eb2706bc29300a75b433329aadbc5048e0f",
+        "stagedBlob": "fa62ed205d803f7e82390f3a629a09005409783c"
+      },
+      {
+        "path": "src/monitoring/greenPrOpenPrList.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "4aa7518588c341dbbb3e58a91a709d9d9458fe67",
+        "stagedBlob": "43e357de5e17ed0ebb3a32f20d5857e7846579e5"
+      }
+    ]
+  }
+}

@@ -275,6 +275,63 @@ describe('PreCompactionFlush', () => {
     });
   });
 
+  describe('links in the memory index', () => {
+    const TWO = JSON.stringify([
+      { slug: 'first-fact', body: 'The first made-up fact.' },
+      { slug: 'second-fact', body: 'The second made-up fact.' },
+    ]);
+    const instar = (...p: string[]) => path.join(projectDir, '.instar', ...p);
+    /** Every link target under the section, as it stands in the file. */
+    const links = () => [...fs.readFileSync(instar('MEMORY.md'), 'utf8').matchAll(/\]\((memory\/[^)]+)\)/g)].map((m) => m[1]);
+    /** A folder under the exact name of a fact's file: that file cannot be written. */
+    const block = (slug: string) => fs.mkdirSync(instar('memory', `learning_precompact_2026-05-13T19-00-00-000Z_${slug}.md`), { recursive: true });
+    const run = (now: () => Date) => {
+      const transcriptPath = path.join(claudeProjectsRoot, 'links.jsonl');
+      fs.writeFileSync(transcriptPath, '{"role":"user","content":"hi"}\n');
+      return new PreCompactionFlush(
+        { intelligence: makeStubIntelligence(TWO), projectDir, claudeProjectsRoot, now },
+        { ...DEFAULT_PRE_COMPACTION_FLUSH_CONFIG, enabled: true },
+      ).handle({ session_id: 'links', transcript_path: transcriptPath });
+    };
+
+    beforeEach(() => {
+      fs.mkdirSync(instar(), { recursive: true });
+      fs.writeFileSync(instar('MEMORY.md'), '# Memory\n\nAn older line.\n');
+    });
+
+    it('every new link leads to its file, also when the clock moves on between two facts', async () => {
+      let tick = 0;
+      const entry = await run(() => new Date(Date.UTC(2026, 4, 13, 19, 0, 0, 7 * tick++)));
+      expect(entry).toMatchObject({ outcome: 'ok', factsWritten: 2 });
+      expect(links().map((l) => (fs.existsSync(instar(l)) ? fs.readFileSync(instar(l), 'utf8').trim().split('\n').pop() : `no such file: ${l}`)))
+        .toEqual(['The first made-up fact.', 'The second made-up fact.']);
+    });
+
+    it('a fact whose file cannot be written gets no link, the other one does', async () => {
+      block('first-fact');
+      const entry = await run(fixedNow);
+      expect(entry).toMatchObject({ outcome: 'ok', factsWritten: 1 });
+      expect(links()).toEqual(['memory/learning_precompact_2026-05-13T19-00-00-000Z_second-fact.md']);
+      expect(fs.statSync(instar(links()[0])).isFile()).toBe(true);
+    });
+
+    it('when no file can be written the index stays as it was, byte for byte', async () => {
+      block('first-fact');
+      block('second-fact');
+      const entry = await run(fixedNow);
+      expect(entry).toMatchObject({ outcome: 'ok', factsWritten: 0 });
+      expect(fs.readFileSync(instar('MEMORY.md'), 'utf8')).toBe('# Memory\n\nAn older line.\n');
+    });
+
+    it('without an index none is created, and the facts are saved', async () => {
+      SafeFsExecutor.safeRmSync(instar('MEMORY.md'), { force: true, operation: 'tests/unit/PreCompactionFlush.test.ts:no-index' });
+      const entry = await run(fixedNow);
+      expect(entry).toMatchObject({ outcome: 'ok', factsWritten: 2 });
+      expect(fs.existsSync(instar('MEMORY.md'))).toBe(false);
+      expect(fs.readdirSync(instar('memory'))).toHaveLength(2);
+    });
+  });
+
   describe('audit log shape', () => {
     it('writes every outcome to audit jsonl with required fields', async () => {
       const flush = new PreCompactionFlush(

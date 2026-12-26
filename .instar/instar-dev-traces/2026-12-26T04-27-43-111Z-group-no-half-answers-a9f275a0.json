@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-no-half-answers",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:27:43.111Z",
+  "artifactPath": "upgrades/side-effects/group-no-half-answers.md",
+  "artifactSha256": "01b0f0fdeaee8237dd88ee53dfd8c0b96bcef6aa667cdfe13148028c675ffe2b",
+  "coveredFiles": [
+    "src/core/PreCompactionFlush.ts",
+    "src/core/instarChannels.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/unit/PreCompactionFlush.test.ts",
+    "tests/unit/green-pr-open-pr-list.test.ts",
+    "tests/unit/relay-withheld-by-policy-state.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/no-half-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-half-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79b8c08501960c0a520d93c491f4f13b964c90c9aeaf8a3f96b637280629a6c3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:27:43.727Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer: one failed read is made once more at once, never a third time."
+  }
+}

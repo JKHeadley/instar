@@ -81,6 +81,43 @@ describe('resolveAgentRelayStatus: the agent state union', () => {
   });
 });
 
+describe('channel report when another machine holds the relay connection', () => {
+  const agent: AgentRelayStatus = {
+    state: 'reachable', throughMachine: 'Pine', throughMachineId: 'pine',
+    reason: 'A peer holds the connection.',
+    ifMachineAway: 'The relay pauses until another machine takes over.',
+    peersChecked: 1, peersUnknown: 0,
+  };
+  const cases = [
+    { local: { ready: true, connected: true }, sentence: "This machine's own server client is connected." },
+    { local: { ready: false, connected: false }, sentence: "This machine's own server client is not connected." },
+    { local: null, sentence: 'This machine has no server client at the moment.' },
+  ];
+
+  function probe(local: typeof cases[number]['local']) {
+    const defs = buildChannelDefinitions({
+      agentRelayStatus: async () => agent, relayStatus: () => local,
+      mutualSshConstructed: () => false, mutualSshEnabled: () => false,
+      peerHttp: async () => ({ reachable: false, haveCredential: false, detail: '' }),
+    });
+    return defs.find(d => d.id === 'threadline-relay')!.probe();
+  }
+
+  const original = 'Agent reachable through Pine; The relay pauses until another machine takes over.';
+  it.each(cases)('adds the local status: $sentence', async ({ local, sentence }) => {
+    expect((await probe(local)).detail).toBe(`${original} ${sentence}`);
+  });
+
+  it('keeps the agent verdict, direction, machine and absence warning in all three cases', async () => {
+    for (const { local } of cases) {
+      const result = await probe(local);
+      expect(result.state).toBe('working');
+      expect(result.direction).toBe('bidirectional');
+      expect(result.detail.startsWith(original)).toBe(true);
+    }
+  });
+});
+
 describe('callers treat withheld as withheld', () => {
   const withheld: AgentRelayStatus = {
     state: 'withheld-by-policy', throughMachine: 'Mini', throughMachineId: 'mini',

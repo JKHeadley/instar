@@ -120,6 +120,11 @@ export interface ParsedFact {
   body: string;
 }
 
+/** A fact whose file was written, with the name of that file. */
+interface SavedFact extends ParsedFact {
+  fileName: string;
+}
+
 export type FlushOutcome =
   | 'ok'
   | 'disabled'
@@ -219,16 +224,17 @@ export class PreCompactionFlush {
       return audit('parse-failure', { reason: llmResponse.slice(0, 200) });
     }
 
-    let written = 0;
+    const saved: SavedFact[] = [];
     try {
       for (const fact of facts) {
-        if (this.writeFact(flushId, fact)) written++;
+        const fileName = this.writeFact(flushId, fact);
+        if (fileName) saved.push({ ...fact, fileName });
       }
-      this.appendMemoryIndex(facts, flushId);
+      this.appendMemoryIndex(saved, flushId);
     } catch (err) {
-      return audit('write-error', { reason: String(err).slice(0, 200), factsWritten: written });
+      return audit('write-error', { reason: String(err).slice(0, 200), factsWritten: saved.length });
     }
-    return audit('ok', { factsWritten: written });
+    return audit('ok', { factsWritten: saved.length });
   }
 
   /** Build the flush prompt. Exported as a member for test inspection. */
@@ -344,12 +350,13 @@ export class PreCompactionFlush {
     }
   }
 
-  private writeFact(flushId: string, fact: ParsedFact): boolean {
+  /** Returns the name of the written file, or null when it could not be written. */
+  private writeFact(flushId: string, fact: ParsedFact): string | null {
     try {
       const ts = (this.deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-');
       const memoryDir = path.join(this.deps.projectDir, '.instar', 'memory');
       fs.mkdirSync(memoryDir, { recursive: true });
-      const file = path.join(memoryDir, `learning_precompact_${ts}_${fact.slug}.md`);
+      const fileName = `learning_precompact_${ts}_${fact.slug}.md`;
 // bounded-input-reviewed: a one-line frontmatter description (120 chars) for a stored memory file; the full
 // fact body is written in the same file below it, so no reader loses content.
       const body = [
@@ -365,14 +372,15 @@ export class PreCompactionFlush {
         fact.body,
         '',
       ].join('\n');
-      fs.writeFileSync(file, body);
-      return true;
+      fs.writeFileSync(path.join(memoryDir, fileName), body);
+      return fileName;
     } catch {
-      return false;
+      return null;
     }
   }
 
-  private appendMemoryIndex(facts: ParsedFact[], flushId: string): void {
+  private appendMemoryIndex(facts: SavedFact[], flushId: string): void {
+    if (facts.length === 0) return;
     try {
       const indexPath = path.join(this.deps.projectDir, '.instar', 'MEMORY.md');
       if (!fs.existsSync(indexPath)) return;
@@ -380,7 +388,7 @@ export class PreCompactionFlush {
       // bounded-input-reviewed: a MEMORY.md index pointer line; the 120-char text is a label and the linked file
       // holds the full fact. Storage/display, not judgment input.
       const newLines = facts.map(
-        (f) => `- [precompact: ${f.slug}](memory/learning_precompact_*_${f.slug}.md) — ${f.body.split('\n')[0].slice(0, 120)} (flush ${flushId})`,
+        (f) => `- [precompact: ${f.slug}](memory/${f.fileName}) — ${f.body.split('\n')[0].slice(0, 120)} (flush ${flushId})`,
       );
       // Append under a "## Pre-Compaction Saves" section, creating it if missing.
       const SECTION = '## Pre-Compaction Saves';
