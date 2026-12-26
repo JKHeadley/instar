@@ -50,7 +50,9 @@ describe('historical scope advisory is alive in AgentServer', () => {
     const held = await request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-history').send({ text: 'None of the earlier sandbox trials have ever been executed.' });
     expect(held.status).toBe(422);
     expect(held.body).toMatchObject({ error: 'tone-gate-advisory', rule: 'B27_HISTORY_SCOPE', notSent: true });
+    expect(held.body.suggestion).toBe('Search 2-3 keywords first: GET /mobile/conversations/search?q=WORDS&scope=pool, then GET /work-board. If it says partial, failedMachines or unsearched, say what was not searched. State the evidence limits.');
     expect(prompts[0]).toContain('B27_HISTORY_SCOPE');
+    expect(prompts[0]).not.toContain('Search 2-3 keywords');
     expect(sent).toEqual([]);
     pass = true;
     const text = 'Earlier VM tests are recorded. No combined policy run was found in the records I checked.';
