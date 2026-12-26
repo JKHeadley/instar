@@ -16606,6 +16606,22 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
             return [];
           },
+          // The saved stops first: the ones in memory are gone after a server restart.
+          operatorStoppedSince: (topicId, sinceMs) => {
+            let saved = 0;
+            try {
+              saved = operatorStopTimes.lastStop(topicId);
+            } catch (err) {
+              DegradationReporter.getInstance().report({
+                feature: 'SessionMonitor.operatorStoppedSince',
+                primary: 'read the saved stops before a conversation is restarted',
+                fallback: 'use only the stops recorded since this server started',
+                reason: `the saved stops cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+                impact: 'A conversation stopped before the last server restart may be started again.',
+              });
+            }
+            return saved >= sinceMs || _sharedOperatorStopSince?.(topicId, new Date(sinceMs).toISOString()) === true;
+          },
           sendToTopic: async (topicId, text) => {
             const slackChId = slackProxyChannelMap.get(topicId);
             if (slackChId && _slackAdapter) {

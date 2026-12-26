@@ -107,6 +107,9 @@ export interface SessionMonitorDeps {
   getTopicHistory: (topicId: number, limit: number) => Array<{ text: string; fromUser: boolean; timestamp: string; messageId?: string | number; provenance?: string }>;
   /** Durable outbound log check; Slack's inbound ring may omit its bot replies. */
   hasAgentRepliedSince?: (topicId: number, sinceMs: number) => boolean;
+  /** The operator stopped this conversation, or everything, at or after this time (ms). What he
+   *  stopped stays stopped until a newer message arrives, also after a server restart. */
+  operatorStoppedSince?: (topicId: number, sinceMs: number) => boolean;
   /** Send a message to a topic */
   sendToTopic: (topicId: number, text: string) => Promise<any>;
   /** Trigger triage recovery for a session */
@@ -599,6 +602,9 @@ export class SessionMonitor extends EventEmitter {
       !this.deps.hasAgentRepliedSince?.(topicId, snap.lastUserMessageAt);
 
     if (!userExpectsResponse) return; // Session idle but no unanswered message — normal state
+    // A stop is the answer to everything written before it, the stop message included:
+    // nothing is recovered, restarted or announced. Asked before every recovery step below.
+    if (this.deps.operatorStoppedSince?.(topicId, snap.lastUserMessageAt)) return;
 
     // Try mechanical recovery first (fast, no LLM) before escalating to triage.
     // Run for ALL unhealthy statuses — context exhaustion can occur in alive sessions
@@ -630,6 +636,7 @@ export class SessionMonitor extends EventEmitter {
         const beforeRestart = this.deps.getActiveTopicSessions().get(topicId);
         if (this.deps.isSessionStarting?.(topicId) ||
             (beforeRestart && this.deps.isSessionAlive(beforeRestart)) ||
+            this.deps.operatorStoppedSince?.(topicId, snap.lastUserMessageAt) || // stopped while the step above ran
             this.deps.hasAgentRepliedSince?.(topicId, snap.lastUserMessageAt)) {
           snap.status = 'healthy';
           return;
