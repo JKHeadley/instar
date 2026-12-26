@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-own-key-answered-and-start-not-delayed",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T08:04:11.953Z",
+  "artifactPath": "upgrades/side-effects/group-own-key-answered-and-start-not-delayed.md",
+  "artifactSha256": "90d39648279af02dedbb0a95069073138a57592a855f24c65283ec584b25b8f7",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ConversationUnreadService.ts",
+    "src/core/MutualSshRuntime.ts",
+    "src/core/attribution/peerFanout.ts",
+    "src/core/eventLoopSpans.ts",
+    "src/core/poolRouteGet.ts",
+    "src/data/awareness/event-loop-freeze-attribution.md",
+    "src/server/poolFanOut.ts",
+    "src/server/quotaPacingRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/mutual-ssh-hardening.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/whole-src-scan-tests.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/own-key-answered-and-start-not-delayed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-key-answered-and-start-not-delayed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0cef4b23c52de227f6704e2075495ec78e0267c72eb0ff255e7f1e553ad79d08",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T08:04:12.879Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

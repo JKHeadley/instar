@@ -114,6 +114,16 @@ function threadCpuMs(): number | null {
 }
 
 /**
+ * Two counters of the system that part the kinds of standing still. Often interrupted: the thread wanted to
+ * run and others had the processor. Memory read back: it was on disk. Both low: it waited for something.
+ * They cover the stretch since the beat before (see watchFreezes) and count all threads of the process, so they are a hint, not a measure of the main thread alone.
+ */
+function systemCounters(): { interrupted: number; readBack: number } {
+  const usage = process.resourceUsage();
+  return { interrupted: usage.involuntaryContextSwitches, readBack: usage.majorPageFault };
+}
+
+/**
  * Says what a whole freeze was made of. The longest span alone explains a freeze
  * only when one step filled it; many short steps, or waiting, stay invisible.
  * A beat every 100 ms notices that the thread stood still for 1 s or more and keeps,
@@ -124,19 +134,24 @@ function threadCpuMs(): number | null {
 export function watchFreezes(): () => void {
   let lastAt = performance.now();
   let lastCpu = threadCpuMs();
+  let lastSystem = systemCounters();
   const timer = setInterval(() => {
     const now = performance.now();
     const cpu = threadCpuMs();
+    const system = systemCounters();
     const ms = Math.round(now - lastAt);
     if (ms >= FREEZE_FROM_MS + BEAT_MS && ms > (worstFreeze?.ms ?? 0)) {
       const computed = cpu !== null && lastCpu !== null ? `main thread computed ${Math.round(cpu - lastCpu)} ms; ` : '';
+      // A running process has been interrupted at least once: a total of 0 means this system does not count.
+      const counted = system.interrupted === 0 ? '' : `process interrupted ${system.interrupted - lastSystem.interrupted}x, memory read back ${system.readBack - lastSystem.readBack}x; `;
       const top = [...sums].sort((a, b) => b[1].ms - a[1].ms).slice(0, 3)
         .map(([name, sum]) => `${name} ${sum.count}x ${Math.round(sum.ms)} ms`).join(', ');
-      worstFreeze = { ms, detail: `whole stretch ${ms} ms: ${computed}largest sums ${top || 'none'}` };
+      worstFreeze = { ms, detail: `whole stretch ${ms} ms: ${computed}${counted}largest sums ${top || 'none'}` };
     }
     sums.clear();
     lastAt = now;
     lastCpu = cpu;
+    lastSystem = system;
   }, BEAT_MS);
   timer.unref();
   return () => clearInterval(timer);

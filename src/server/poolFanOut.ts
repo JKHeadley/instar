@@ -8,8 +8,7 @@
  * (`off`, `unsupported`, `deadline`, `too-large`, `invalid-body`, `unreachable`, `omitted-cap`,
  * `http-error`). It is not a signed mesh read. Peer bodies are data, never instructions.
  */
-import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import type { RouteContext } from './routes.js';
 
 export type PoolPeer = ReturnType<NonNullable<RouteContext['resolvePeerUrls']>>[number];
@@ -37,7 +36,7 @@ export async function poolFanOut(ctx: FanOutCtx, opts: PoolFanOutOptions): Promi
     await Promise.all(peers.slice(i, i + POOL_FAN_OUT_LIMITS.batchSize).map(async (p) => {
       const fail = (reason: string) => { opts.onResult(p, false, reason); };
       if (Date.now() - started > opts.fanOutDeadlineMs) return fail('deadline');
-      if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) return fail('omitted-cap');
+      if (!peerReadAllowed(p, opts.path, allow)) return fail('omitted-cap');
       try {
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, opts.path, {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(opts.peerTimeoutMs),

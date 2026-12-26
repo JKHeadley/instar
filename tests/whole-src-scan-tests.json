@@ -73,6 +73,7 @@
     "tests/unit/parallel-activity-index-wiring.test.ts",
     "tests/unit/per-item-routing-retirement.test.ts",
     "tests/unit/pipeErrorGuard.test.ts",
+    "tests/unit/pool-route-get.test.ts",
     "tests/unit/pr-reviewer-request.test.ts",
     "tests/unit/provenance-coverage-ratchet.test.ts",
     "tests/unit/ps-table-max-buffer.test.ts",

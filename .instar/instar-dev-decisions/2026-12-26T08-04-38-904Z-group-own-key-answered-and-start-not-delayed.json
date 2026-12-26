@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-26T08:04:38.904Z",
+  "slug": "group-own-key-answered-and-start-not-delayed",
+  "headCommit": "ce0a5481814f270a9459add41ff635d0c3130d8b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 106,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ConversationUnreadService.ts",
+      "src/core/MutualSshRuntime.ts",
+      "src/core/attribution/peerFanout.ts",
+      "src/core/eventLoopSpans.ts",
+      "src/core/poolRouteGet.ts",
+      "src/data/awareness/event-loop-freeze-attribution.md",
+      "src/server/poolFanOut.ts",
+      "src/server/quotaPacingRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0cef4b23c52de227f6704e2075495ec78e0267c72eb0ff255e7f1e553ad79d08",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T08-04-11-953Z-group-own-key-answered-and-start-not-delayed-3050f52e.json",
+      "hash": "11cd2c101883874b13b3e8860759c4db34a547f3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-key-answered-and-start-not-delayed.md",
+      "hash": "3373fa7c12731230a4ad5b32eaf30d076ce9b76e",
+      "stagedHash": "3373fa7c12731230a4ad5b32eaf30d076ce9b76e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 206
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "481dae1ad6cefb57b0e957c5881b3ed0bef65cfb",
+        "stagedBlob": "704487ac42f0cb7bb715fe0144f11e7bb3b8f414"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9ff9d49549a1f0417aff3accb046beb6c7a1fc33",
+        "stagedBlob": "947289d61a2558ad25f44c53375fb0e3b883e245"
+      },
+      {
+        "path": "src/core/MutualSshRuntime.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "54499d32ca7ac2e8dc85df9ee7bcf8be150c1fc5",
+        "stagedBlob": "fed63a26355400fbe15de121980345f63f0f0743"
+      },
+      {
+        "path": "src/core/attribution/peerFanout.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "93a7ecf8fb4e06718288b116ba5f983cc2949a0d",
+        "stagedBlob": "568fe7e1b901ccac37c8f3276a06f29a03fb1c02"
+      },
+      {
+        "path": "src/core/eventLoopSpans.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "5094474057132d681b3d6531f9965937c28c0232",
+        "stagedBlob": "bef0c54e0c4bbaad2d993df451613eb152169034"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 33,
+        "deleted": 3,
+        "baseBlob": "5bc1df2b659c4a419f0b1dfa2e4c0738a9169728",
+        "stagedBlob": "fff977770601bfaf1b1266fc7994ecaebfd7131f"
+      },
+      {
+        "path": "src/data/awareness/event-loop-freeze-attribution.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3d464be89a21d00c13c8824e509bc0544529469a",
+        "stagedBlob": "85384dba23734e6f4c1f0629ed4254a7e3fde05e"
+      },
+      {
+        "path": "src/server/poolFanOut.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "9fdf5e086f0e8ab250f070be57a3ee6312f92922",
+        "stagedBlob": "760446a8226d55e472aec1798520ef6aec7d0b39"
+      },
+      {
+        "path": "src/server/quotaPacingRoutes.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "ec8c6733b28863fdc136e4037267aea0a4c8aaa4",
+        "stagedBlob": "0e6aced31e74fd8cdf7e4b2d280f60f445689647"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "6753d07000b9a3005035a8e8c2ae8ebff13d6ffd",
+        "stagedBlob": "15c0b1180f29e0c0d3e00bcf8c89b9f37dc9236c"
+      }
+    ]
+  }
+}

@@ -16,8 +16,7 @@ import { Router, type Request, type Response } from 'express';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import type { RouteContext } from './routes.js';
 import { createPoolBuildLimiter, poolFanOut } from './poolFanOut.js';
-import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { isWindowAwareChoiceEnabled } from '../core/windowAwarePlacement.js';
 import {
   ACCOUNT_CHOICE_SHADOW_SCHEMA, pageShadowRows, readShadowRows, shadowLogPath, summarizeShadowRows,
@@ -186,11 +185,12 @@ export function createQuotaPacingRoutes(ctx: QuotaPacingCtx, timings: { peerTime
       const peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === machine);
       if (!peer) { res.status(404).json({ error: 'unknown-machine' }); return; }
       const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allow).ok) {
+      const choicePath = `/quota-pacing/account-choice?scope=local${pageParams() ? `&${pageParams()}` : ''}`;
+      if (!peerReadAllowed(peer, choicePath, allow)) {
         res.status(502).json({ error: 'peer-not-allowed', machineId: machine }); return;
       }
       try {
-        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/quota-pacing/account-choice?scope=local&${pageParams()}`, {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, choicePath, {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
         });
         const text = await r.text();

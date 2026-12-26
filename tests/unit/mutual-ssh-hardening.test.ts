@@ -15,6 +15,7 @@ import { canonicalDirectionalSshProof } from '../../src/core/MutualSshVerifier.j
 import { captureMutualSshFailure, classifyMutualSshFailure } from '../../src/core/MutualSshHealthController.js';
 import { MachineSshIdentity } from '../../src/core/MachineSshIdentity.js';
 import { MachineSshEndpoint } from '../../src/core/MachineSshEndpoint.js';
+import { waitFor } from '../helpers/setup.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'mutual-ssh-hardening.test.ts:cleanup' }); });
@@ -280,6 +281,60 @@ describe('mutual SSH hardened lifecycle', () => {
     for (const [name, bytes] of Object.entries(before)) expect(fs.readFileSync(path.join(personal, name))).toEqual(bytes);
   });
 
+  it('the start does not wait for a machine that never answers, and the round goes on beside it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-silent-peer-'));
+    roots.push(root);
+    const asked: string[] = [];
+    const rows: string[] = [];
+    let giveUp: () => void = () => {};
+    const runtime = new MutualSshRuntime({
+      stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'self-fp', observerBootId: 'self-boot',
+      bindHost: '127.0.0.1', bindPort: 0, dryRun: true,
+      listPeers: () => ['silent', 'next'].map(machineId => ({ machineId, pairingEpoch: 1, machineFingerprint: `${machineId}-fp`, endpoints: [] })),
+      send: (machineId) => {
+        asked.push(machineId);
+        return machineId === 'silent' ? new Promise((_, reject) => { giveUp = () => reject(new Error('timeout')); }) : Promise.resolve({});
+      },
+      sign: () => 'x'.repeat(64), verify: () => true, audit: event => { rows.push(String(event.type)); },
+    });
+    let started = false;
+    const start = runtime.start().then(() => { started = true; });
+    try {
+      await waitFor(() => asked.length > 0, 8_000);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(started).toBe(true);
+      expect(asked).toEqual(['silent']);
+      expect(rows).not.toContain('dry-run'); // the round is not through yet
+      giveUp();
+      await waitFor(() => rows.includes('dry-run'), 8_000);
+      expect(asked).toEqual(['silent', 'next']);
+    } finally {
+      giveUp();
+      await start;
+      await runtime.rollback();
+    }
+  }, 20_000);
+
+  it('a first round that fails is written down and does not end the start', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-failed-round-'));
+    roots.push(root);
+    const rows: Record<string, unknown>[] = [];
+    let broken = false;
+    const runtime = new MutualSshRuntime({
+      stateDir: root, agentId: 'agent', selfMachineId: 'self', selfMachineFingerprint: 'self-fp', observerBootId: 'self-boot',
+      bindHost: '127.0.0.1', bindPort: 0, dryRun: true,
+      listPeers: () => { if (broken) throw new Error('machine list unreadable'); return []; },
+      send: async () => ({}), sign: () => 'x'.repeat(64), verify: () => true, audit: event => { rows.push(event); },
+    });
+    broken = true;
+    await runtime.start();
+    await waitFor(() => rows.some(row => row.type === 'round-failed'), 8_000);
+    broken = false;
+    await runtime.tick();
+    expect(rows.at(-1)).toMatchObject({ type: 'dry-run', wouldProbe: 0 });
+    await runtime.rollback();
+  }, 20_000);
+
   it('surfaces a port collision as blocked and recovers on the next reconcile', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-ssh-port-recovery-'));
     roots.push(root);
@@ -291,7 +346,8 @@ describe('mutual SSH hardened lifecycle', () => {
     await runtime.start();
     expect(runtime.status().blockedReasons).toContain('port-collision');
     await new Promise<void>(resolve => blocker.close(() => resolve()));
-    await runtime.tick();
+    // The start's own first round may still be running; a second one does not begin before it ends.
+    await waitFor(async () => { await runtime.tick(); return runtime.status().listener; }, 8_000);
     expect(runtime.status().listener).toBe(true);
     expect(runtime.status().blockedReasons).not.toContain('port-collision');
     await runtime.rollback();

@@ -17,7 +17,7 @@ import { WriteAdmission } from '../../src/core/WriteAdmission.js';
 import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
 import { configureBlockingIntervalLog } from '../../src/core/BlockingIntervalLog.js';
 import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
-import { FreezeLog, noteSpan, spanMiddleware, takeFreezeDetail, takeLongestSpan, timedTick, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
+import { FreezeLog, noteSpan, spanMiddleware, takeFreezeDetail, takeLongestSpan, timedTick, watchFreezes, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
 
 const SELF = 'm_self';
 
@@ -103,7 +103,7 @@ describe('event-loop freeze attribution', () => {
       sample(wa);
 
       const line = freezeLines(warn)[0];
-      const m = /longest span .* \d+ ms; whole stretch (\d+) ms: main thread computed (\d+) ms; largest sums (.*)$/.exec(line);
+      const m = /longest span .* \d+ ms; whole stretch (\d+) ms: main thread computed (\d+) ms; process interrupted \d+x, memory read back \d+x; largest sums (.*)$/.exec(line);
       expect(m, line).not.toBeNull();
       expect(Number(m![1])).toBeGreaterThanOrEqual(1500);
       // Waiting for the started program is not computing.
@@ -116,6 +116,38 @@ describe('event-loop freeze attribution', () => {
       expect(takeFreezeDetail()).toBeNull();
     } finally {
       wa.stop();
+    }
+  }, 15_000);
+
+  it('a freeze says how often the process was interrupted and memory was read back in that stretch; a system that does not count adds nothing', async () => {
+    const real = process.resourceUsage();
+    let interrupted = 100;
+    let readBack = 5;
+    const usage = vi.spyOn(process, 'resourceUsage').mockImplementation(
+      () => ({ ...real, involuntaryContextSwitches: interrupted, majorPageFault: readBack }),
+    );
+    const stop = watchFreezes();
+    try {
+      await yieldLoop(250);
+      interrupted += 40; // before the freeze: must not be counted
+      await yieldLoop(250);
+      takeFreezeDetail();
+      await new Promise<void>((resolve) => {
+        setTimeout(() => { interrupted += 2300; readBack += 6; block(1200); resolve(); }, 0);
+      });
+      await yieldLoop(250);
+      expect(takeFreezeDetail()).toContain('process interrupted 2300x, memory read back 6x; largest sums');
+
+      interrupted = 0;
+      readBack = 0;
+      await yieldLoop(250);
+      takeFreezeDetail();
+      await new Promise<void>((resolve) => { setTimeout(() => { block(1200); resolve(); }, 0); });
+      await yieldLoop(250);
+      expect(takeFreezeDetail()).toMatch(/main thread computed \d+ ms; largest sums/);
+    } finally {
+      stop();
+      usage.mockRestore();
     }
   }, 15_000);
 

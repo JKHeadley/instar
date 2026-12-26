@@ -3,8 +3,8 @@
  * most 16 peers, 512KB per response, `redirect: 'manual'`. Anything but a 2xx JSON answer counts
  * as no answer, so an older peer's 404 reads `unreachable` and never as absence.
  */
-import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../../server/peerUrlGuard.js';
-import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../../server/poolPeerFetch.js';
+import type { PeerEndpointKind } from '../../server/peerUrlGuard.js';
+import { peerReadAllowed, poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import type { SourceRef } from './marker.js';
 import type { LocalLookup, PeerAnswer } from './SourceResolver.js';
 
@@ -55,7 +55,7 @@ export class PeerFanout {
     const signal = AbortSignal.timeout(this.deps.deadlineMs ?? PEER_DEADLINE_MS);
     const token = this.deps.authToken();
     const asked = peers.slice(0, MAX_PEERS).map(async (peer): Promise<PeerJson> => {
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind as PeerEndpointKind }).ok) {
+      if (!peerReadAllowed({ url: peer.url, kind: peer.kind as PeerEndpointKind }, pathWithQuery)) {
         return { machine: peer.machineId, answered: false };
       }
       try {

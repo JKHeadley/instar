@@ -7,6 +7,7 @@ import { MutualSshVerifier, canonicalDirectionalSshProof, type DirectionalSshPro
 import {
   MutualSshHealthController,
   captureMutualSshFailure,
+  classifyMutualSshFailure,
   type MutualSshFailureClass,
   type MutualSshPairHealth,
 } from './MutualSshHealthController.js';
@@ -153,9 +154,18 @@ export class MutualSshRuntime {
       if (result.changed) this.audit({ type: 'peer-authorized-key-stale-reconciled', dryRun: result.dryRun });
     }
     if (!this.d.dryRun) await this.ensureEndpoint();
-    await this.tick();
-    this.timer = setInterval(() => { void this.tick(); }, this.d.cadenceMs ?? 60_000);
+    // The server's start must not wait here: a round asks the other machines one after the other, and a busy one
+    // can take many seconds. Until the first round is through, status() shows the state as not proven yet.
+    this.runRound();
+    this.timer = setInterval(() => this.runRound(), this.d.cadenceMs ?? 60_000);
     this.timer.unref?.();
+  }
+
+  private runRound(): void {
+    this.tick().catch(error => {
+      // @silent-fallback-ok — the failed round is written down with its class, and the next one tries again in a minute.
+      this.audit({ type: 'round-failed', reason: classifyMutualSshFailure(error) });
+    });
   }
 
   async tick(): Promise<void> {
@@ -298,7 +308,7 @@ export class MutualSshRuntime {
     return {
       enabled: true,
       dryRun: this.d.dryRun,
-      listener: this.endpoint !== null,
+      listener: this.listen !== null, // open, not only being tried
       readinessRequired: combinedReadinessRequired,
       ready,
       enrollmentState,

@@ -36,6 +36,8 @@ const HOURS = /^\d{1,6}(?:\.\d{1,17})?$/; // a fraction of an hour is a caller s
 const MS = /^-?\d{1,15}(?:\.\d{1,17})?$/; // milliseconds, as a caller's Number prints them
 const NONE: readonly Shape[] = [{ required: {} }];
 const TYPED = /^[^\u0000-\u001f]{0,200}$/; // a filter passed on as the user typed it, empty included
+const LOCAL = /^local$/;
+const LONG = /^[^\u0000-\u001f]{0,500}$/; // a claim or a search as it was typed
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
 
 const ROUTES: readonly RouteRule[] = [
@@ -110,7 +112,30 @@ const ROUTES: readonly RouteRule[] = [
   { path: /^\/a2a\/inbound-ids$/, shapes: [{ required: { id: /^[\x20-\x7e]{1,128}$/ }, optional: { sender: /^[\x20-\x7e]{1,200}$/ } }] },
   { path: /^\/projects\/roster-inventory(?:\/history)?$/, shapes: [{ required: { scope: /^local$/ } }] },
   { path: /^\/evolution\/retention$/, shapes: [{ required: { scope: /^local$/ } }] },
+  // Who said this: each machine looks in its own records only (scope=local never asks further).
+  { path: /^\/attribution\/resolve$/, shapes: [{ required: { scope: LOCAL, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED } }] },
+  { path: /^\/attribution\/find$/, shapes: [{ required: { scope: LOCAL, person: TYPED, claim: LONG }, optional: { date: TYPED, topicId: /^-?\d{1,20}$/ } }] },
+  {
+    path: /^\/attribution\/trace$/,
+    shapes: [{ required: { scope: LOCAL }, optional: { claim: LONG, q: LONG, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED, archives: /^1$/ } }],
+  },
+  // NOT here: /orders and /follow-through/sent. The order list holds 30 days and was 3.5 MB on 2026-12-25; past 4 MiB a
+  // signed answer is refused with no way back to the token. They join together, once the list is asked for in parts.
+  { path: /^\/quota-pacing$/, shapes: [{ required: { scope: LOCAL } }] },
+  {
+    path: /^\/quota-pacing\/account-choice$/,
+    shapes: [{ required: { scope: /^local-summary$/ } }, { required: { scope: LOCAL }, optional: { since: TYPED, until: TYPED, limit: TYPED, cursor: TYPED } }],
+  },
+  { path: /^\/subscription-pool$/, shapes: NONE },
+  // The route refuses a machine that is no longer paired: it is told the verified sender (SENDER_ROUTES below).
+  { path: /^\/passkeys\/pool-state$/, shapes: NONE },
+  // The app's own pages: each machine's short summary, and the read marks a machine catches up on.
+  { path: /^\/mobile\/(?:resources|messages|insights|proposals|inside|permissions\/slips|permissions\/features|health-issues\/choices)$/, shapes: [{ required: { scope: LOCAL } }] },
+  { path: /^\/mobile\/conversations\/read-markers$/, shapes: [{ required: { limit: INT }, optional: { cursor: /^[0-9a-f]{64}$/ } }] },
 ];
+
+/** Routes that decide by the asking machine. They get the sender the mesh verified, never a name out of the request. */
+const SENDER_ROUTES: ReadonlySet<string> = new Set(['/passkeys/pool-state']);
 
 /** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */
 export const POOL_ROUTE_GET_MAX_BYTES = 4 * 1024 * 1024;
@@ -231,13 +256,18 @@ export function createPoolRouteGetHandler(o: {
   clean: (text: string) => string;
   fetchImpl?: typeof fetch;
   maxBytes?: number;
-}): (target: unknown) => Promise<PoolRouteGetAnswer> {
+}): (target: unknown, sender?: string) => Promise<PoolRouteGetAnswer> {
   const doFetch = o.fetchImpl ?? fetch;
   const maxBytes = o.maxBytes ?? POOL_ROUTE_GET_MAX_BYTES;
-  return async (target) => {
+  return async (target, sender) => {
     if (typeof target !== 'string' || !poolRouteGetAllowed(target)) return { ok: false, reason: 'path-not-allowed' };
+    const headers: Record<string, string> = { Authorization: `Bearer ${o.token}` };
+    if (SENDER_ROUTES.has(target)) {
+      if (!sender) return { ok: false, reason: 'sender-unknown' };
+      headers['X-Instar-Machine-Id'] = sender;
+    }
     try {
-      const r = await doFetch(`${o.baseUrl}${target}`, { method: 'GET', headers: { Authorization: `Bearer ${o.token}` }, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+      const r = await doFetch(`${o.baseUrl}${target}`, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(8_000) });
       const text = await readBounded(r, maxBytes);
       if (text === null) return { ok: false, reason: 'too-large' };
       const body = redactPoolRouteBody(text, o.clean);
