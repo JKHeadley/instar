@@ -945,11 +945,13 @@ export class UsageLedger {
     return out.sort();
   }
 
-  /** fileChanged() over a list, with the stats off the event loop. Same rule. */
+  /** fileChanged() over a list, with the stats off the event loop and one statement for the whole list. Same rule. */
   private async filterChangedAsync(files: string[], cov: CoverageRoot): Promise<string[]> {
+    if (this.closed || files.length === 0) return [];
+    const checkpoint = this.db.prepare('SELECT inode, offset FROM checkpoints WHERE path = ?');
     const keep = await mapInBatches(files, async (file) => {
       if (this.closed) return false;
-      const cp = this.db.prepare('SELECT inode, offset FROM checkpoints WHERE path = ?').get(file) as { inode: number; offset: number } | undefined;
+      const cp = checkpoint.get(file) as { inode: number; offset: number } | undefined;
       if (!cp) return true;
       try {
         const st = await fs.promises.stat(file);

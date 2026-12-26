@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { UsageLedger, encodeClaudeProjectDir } from '../../src/monitoring/UsageLedger.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -31,7 +32,7 @@ describe('UsageLedger.scanTickAsync', () => {
   let tmp: string; let home: string; let claudeA: string; let claudeB: string; let codexDir: string;
   const ledgers: UsageLedger[] = [];
 
-  function newLedger(opts: { filesPerTick?: number; dbPath?: string } = {}): UsageLedger {
+  function newLedger(opts: { filesPerTick?: number; dbPath?: string; databaseFactory?: () => Database.Database } = {}): UsageLedger {
     const ledger = new UsageLedger({
       dbPath: ':memory:', machineId: 'm_test', agentId: 'echo', agentHomes: [home],
       now: () => T0 + 3_600_000, ...opts,
@@ -125,6 +126,34 @@ describe('UsageLedger.scanTickAsync', () => {
       expect(await asyncLedger.scanTickAsync(), `tick ${tick}`).toEqual(expected);
     }
     expect(asyncLedger.totals(T0 - DAY)).toEqual(syncLedger.totals(T0 - DAY));
+  });
+
+  it('compares any number of files with one prepared question per root, and still sees the one that grew', async () => {
+    for (let i = 0; i < 40; i++) transcript(claudeA, home, `many-${i}.jsonl`, line(`many-${i}`, home));
+    const db = new Database(':memory:');
+    const ledger = newLedger({ databaseFactory: () => db });
+    expect((await ledger.scanTickAsync()).filesRead).toBe(45);
+
+    const prepare = vi.spyOn(db, 'prepare');
+    const asked = (): number => prepare.mock.calls.filter(([sql]) => sql === 'SELECT inode, offset FROM checkpoints WHERE path = ?').length;
+    expect((await ledger.scanTickAsync()).filesRead).toBe(0);
+    expect(asked()).toBe(3); // the three roots that hold files; the two empty ones ask nothing
+
+    fs.appendFileSync(path.join(claudeA, 'projects', encodeClaudeProjectDir(home), 'many-7.jsonl'), line('many-7', home));
+    expect((await ledger.scanTickAsync()).filesRead).toBe(1);
+    expect((await ledger.scanTickAsync()).filesRead).toBe(0);
+    expect(asked()).toBe(9);
+  });
+
+  it('ends without an error when the ledger closes while it lists', async () => {
+    const ledger = newLedger();
+    const stat = fs.promises.stat;
+    vi.spyOn(fs.promises, 'stat').mockImplementation((async (file: fs.PathLike) => {
+      const found = await stat(file);
+      ledger.close();
+      return found;
+    }) as typeof fs.promises.stat);
+    expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 0, rowsInserted: 0 });
   });
 
   it('lists without one synchronous directory read or stat', async () => {

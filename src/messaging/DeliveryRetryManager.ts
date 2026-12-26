@@ -60,6 +60,8 @@ function elapsedAckTimeout(type: MessageType, deliveredAt: string | undefined): 
  * after the resend: failed, and the sender is told.
  */
 export const READ_CHECK_AFTER_MS = 5 * 60_000;
+/** When the transcript cannot tell, it is asked again this much later, not on every tick. */
+const READ_CHECK_AGAIN_MS = 60_000;
 export const UNREAD_RESEND_REASON = 'not read 5 minutes after delivery: resending once';
 export const UNREAD_FAIL_REASON = 'not read: the recipient session did not take it in, even after one resend';
 
@@ -145,6 +147,8 @@ export class DeliveryRetryManager {
   private readonly delivery: MessageDelivery;
   private readonly config: DeliveryRetryManagerConfig;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Message id -> when its read check may ask again. An entry is dropped once that time is reached. */
+  private readonly readCheckAgainAt = new Map<string, number>();
 
   /** Track watchdog targets: messageId → injection timestamp */
   private readonly watchdogTargets = new Map<string, number>();
@@ -303,6 +307,7 @@ export class DeliveryRetryManager {
       ? await this.store.queryRetryInbox(this.config.agentName)
       : await this.store.queryInbox(this.config.agentName);
 
+    for (const [id, at] of this.readCheckAgainAt) if (Date.now() >= at) this.readCheckAgainAt.delete(id);
     for (const snapshot of inbox) {
       // These phases have no retry, expiry, or acknowledgement action in this loop.
       if (['read', 'failed', 'expired', 'dead-lettered'].includes(snapshot.delivery.phase)) continue;
@@ -311,7 +316,8 @@ export class DeliveryRetryManager {
       if (snapshot.delivery.phase === 'delivered' && 'lastDeliveredAt' in snapshot.delivery
         && !this.isExpired(snapshot)
         && elapsedAckTimeout(snapshot.message.type, snapshot.delivery.lastDeliveredAt) === null
-        && !this.readCheckDue(snapshot.message.type, snapshot.delivery.lastDeliveredAt)) continue;
+        && (this.readCheckAgainAt.has(snapshot.message.id)
+          || !this.readCheckDue(snapshot.message.type, snapshot.delivery.lastDeliveredAt))) continue;
       const claim = beginDeliveryAttempt(snapshot.message.id);
       if (!claim) continue;
       try {
@@ -606,9 +612,12 @@ export class DeliveryRetryManager {
   private async checkRead(envelope: MessageEnvelope): Promise<boolean> {
     let seen: boolean | null;
     try { seen = this.config.readByRecipient!(envelope); } catch { seen = null; } // @silent-fallback-ok: unknown keeps today's behaviour
-    if (seen === null) return false;
-    const at = new Date().toISOString();
     const messageId = envelope.message.id;
+    if (seen === null) {
+      this.readCheckAgainAt.set(messageId, Date.now() + READ_CHECK_AGAIN_MS);
+      return false;
+    }
+    const at = new Date().toISOString();
     if (seen) {
       envelope.delivery.transitions.push({ from: 'delivered', to: 'read', at, reason: 'found in the recipient session transcript' });
       envelope.delivery.phase = 'read';
