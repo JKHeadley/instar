@@ -2018,6 +2018,7 @@ export class AgentServer {
     oidcEnrolledRepos?: Array<{ owner: string; repo: string }>;
     /** UnjustifiedStopGate authority (PR3 — context-death spec). */
     unjustifiedStopGate?: import('../core/UnjustifiedStopGate.js').UnjustifiedStopGate;
+    stopCheckShadowDraw?: () => boolean;
     /** CMT-2538 Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
     stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint };
     /** Stop-gate SQLite persistence (PR3). */
@@ -7414,6 +7415,7 @@ export class AgentServer {
       sharedStateLedger: options.sharedStateLedger ?? null,
       ledgerSessionRegistry: options.ledgerSessionRegistry ?? null,
       unjustifiedStopGate: options.unjustifiedStopGate ?? null,
+      stopCheckShadowDraw: options.stopCheckShadowDraw,
       // CMT-2538: built here, not in startServer (which sits at tsc's TS2563 limit).
       stopCheckJevFirst: options.stopCheckJevFirst ?? (options.unjustifiedStopGate ? stopCheckJevFirstFor(options) : null),
       stopGateDb: options.stopGateDb ?? null,

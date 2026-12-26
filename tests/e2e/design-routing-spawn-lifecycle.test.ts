@@ -16,6 +16,7 @@
  *   Phase 4 — the fleet (no developmentAgent): today's behaviour, nothing recorded.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -176,5 +177,47 @@ describe('Design routing × spawn E2E lifecycle', () => {
     expect(spawnsByName.get('fleet-e2e').designRouting).toBeUndefined();
     expect(evidenceRows().length).toBe(before);
     expect(classifierPrompts.length).toBe(prompts);
+  });
+
+  it('records a session review and only its successful design attempt enables a later design spawn', async () => {
+    const isolated = path.join(tmpDir, 'writer', '.instar');
+    fs.mkdirSync(path.join(isolated, 'state', 'sessions'), { recursive: true });
+    fs.mkdirSync(path.join(isolated, 'state', 'jobs'), { recursive: true });
+    const doc = path.join(tmpDir, 'writer', 'plan.md');
+    fs.writeFileSync(doc, '# Example');
+    const dev = serverWith({ developmentAgent: true, stateDir: isolated });
+    const app = dev.getApp();
+    const post = (route: string) => request(app).post(route).set('Authorization', 'Bearer ' + AUTH);
+    const spawn = async (name: string) => {
+      await post('/sessions/spawn').send({ name, prompt: 'Design the export.', workKind: 'design' }).expect(201);
+      return spawnsByName.get(name).designRouting.designRouting;
+    };
+    const body = {
+      sessionId: 'example', framework: 'claude-code', path: doc,
+      reviewerHome: path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')),
+      fingerprint: crypto.createHash('sha256').update('# Example').digest('hex'),
+    };
+    const report = (ok: boolean) => ({
+      ...body, runId: crypto.randomBytes(16).toString('hex'),
+      passes: [{ family: 'claude', door: 'claude-code', modelBasis: 'requested',
+        ...(ok ? { status: 'ok', model: LANE, verdict: 'CLEAN', attempts: [{ askedModel: LANE, outcome: 'ok' }] }
+          : { status: 'degraded', model: null, reason: 'limit-reached', attempts: [{ askedModel: LANE, outcome: 'refused', reason: 'limit-reached' }] }),
+      }],
+    });
+    const endpoint = '/design/review/runs';
+    const unconfirmed = { decision: 'lane-refused', reason: 'not-confirmed' };
+    expect(await spawn('before-review')).toMatchObject(unconfirmed);
+    const manager = sm as any;
+    const previous = manager.getSessionById;
+    manager.getSessionById = (id: string) => id === body.sessionId ? { id, framework: body.framework } : undefined;
+    try {
+      await request(app).post(endpoint).send(report(true)).expect(401);
+      await post(endpoint).send(report(false)).expect(201);
+      expect(await spawn('after-refusal')).toMatchObject(unconfirmed);
+      await post(endpoint).send(report(true)).expect(201);
+      expect(await spawn('after-review')).toMatchObject({ decision: 'design-lane', model: LANE });
+    } finally {
+      manager.getSessionById = previous;
+    }
   });
 });

@@ -117,7 +117,7 @@ import { codexModelForCli, codexModelForCliAsync } from './codexCapabilities.js'
 import { resolveCliModelFlag as resolveGeminiModelFlag } from '../providers/adapters/gemini-cli/models.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 import { ClaudeForbiddenError } from './claudeForbiddenGuard.js';
-import { DESIGN_LANE_CLAUDE_CODE } from './designLane.js';
+import { DESIGN_LANE_CLAUDE_CODE, DESIGN_LANE_GEMINI_CLI } from './designLane.js';
 import {
   buildIntelligenceProvider,
   type IntelligenceFramework,
@@ -1453,6 +1453,10 @@ export interface ReviewerResult {
  * fleet (byte-identical `[codex, gemini]`) and LIVE on a development agent.
  */
 export interface ReviewerConfig {
+  /** During a recorded Codex review, a routine fallback must stay on this login. */
+  recordingCodexHome?: string;
+  /** Distinguish plan refusal only in the design review caller. */
+  designReview?: boolean;
   port?: number;
   /** antigravity-cli review door (§4.1): the model ladder; absent ⇒ ANTIGRAVITY_REVIEWER_MODELS. */
   antigravity?: { reviewerModels?: string[] };
@@ -1663,6 +1667,10 @@ const codexReviewer: SupportedReviewerFramework = {
     let raw: string;
     try {
       const lease = await routineCodexReviewLease(args.reviewerConfig, model);
+      const home = args.reviewerConfig?.recordingCodexHome;
+      if (lease && home && path.resolve(lease.accountOverride.configHome) !== home) {
+        return { status: 'degraded', model, reason: 'reviewer-login-mismatch', flag: tag };
+      }
       raw = await provider.evaluate(args.promptText, {
         ...(lease ? { accountOverride: lease.accountOverride, launchGuard: lease.launchGuard,
           requiredRoute: { framework: CODEX_CLI_FRAMEWORK as typeof CODEX_CLI_FRAMEWORK, modelId: model } } : {}),
@@ -1674,7 +1682,7 @@ const codexReviewer: SupportedReviewerFramework = {
         attribution: { component: 'crossModelReviewer' }, // attribution for /metrics/features
       });
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const reason = classifyReviewFailure(err, args.reviewerConfig?.designReview);
       return {
         status: 'degraded',
         framework: 'codex-cli',
@@ -1750,12 +1758,12 @@ const geminiReviewer: SupportedReviewerFramework = {
     let raw: string;
     try {
       raw = await provider.evaluate(args.promptText, {
-        model: REVIEW_MODEL_TIER,
+        model: model === DESIGN_LANE_GEMINI_CLI ? model as typeof REVIEW_MODEL_TIER : REVIEW_MODEL_TIER,
         timeoutMs: args.timeoutMs,
         attribution: { component: 'crossModelReviewer' }, // attribution for /metrics/features
       });
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const reason = classifyReviewFailure(err, args.reviewerConfig?.designReview);
       return {
         status: 'degraded',
         framework: 'gemini-cli',
@@ -1885,7 +1893,7 @@ const claudeReviewer: SupportedReviewerFramework = {
         attribution: { component: 'crossModelReviewer' },
       });
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const reason = classifyReviewFailure(err, args.reviewerConfig?.designReview);
       return {
         status: 'degraded',
         framework: 'claude-code',
@@ -2909,7 +2917,7 @@ export function detectAllCrossModelReviewers(
  * limits as thrown Errors; we classify on the message text the same way the
  * rate-limit classifier does.
  */
-export function classifyReviewFailure(err: unknown): string {
+export function classifyReviewFailure(err: unknown, designReview = false): string {
   // ROUND-19: branch on the error TYPE before falling back to its message.
   //
   // The grok adapter already types weekly-pool exhaustion as a terminal
@@ -2942,6 +2950,9 @@ export function classifyReviewFailure(err: unknown): string {
   // parameter refusal ("model X: response_format ... is not supported") is not taken.
   if (/not supported when using codex with a chatgpt account|auth rejected model|model ['"`]?[\w.:/-]+['"`]? (is not supported|is unsupported|does not exist)/.test(lower)) {
     return 'model-unsupported';
+  }
+  if (designReview && /may not exist or you may not have access|not have access to (the )?model|modelnotfound|model[^.\n]{0,60}(not found|does not exist|not available)|not (available )?on your (plan|subscription)/.test(lower)) {
+    return 'model-not-on-plan';
   }
   if (/weekly.?limit|out of usage/.test(lower)) {
     // Message-shaped fallback, deliberately NARROW: only the two wordings grok

@@ -1,0 +1,186 @@
+{
+  "ts": "2026-12-26T09:24:16.558Z",
+  "slug": "group-design-reviews-leave-a-record-and-stop-check-samples",
+  "headCommit": "5cf34a9bec7dd68c7ad28c9f07a298ccf9ef0b33",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 867,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/spec-converge/SKILL.md",
+      "skills/spec-converge/scripts/cross-model-review.mjs",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/StopGateDb.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/designReviewRecord.ts",
+      "src/core/designReviewRun.ts",
+      "src/data/state-coherence-registry.json",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/designReviewRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/stopGateShadowSampling.ts"
+    ],
+    "addedLines": 822,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2247aa79bfa157cb43f7474dbed42b21bc6b9e21e7b486cb25eea35f85c4a11a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One question for each reviewer and at most one ordinary second try after a refusal; the draw of the stop check only leaves calls out. No loop or timer is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; one route is added, which only the review program calls, and no timer or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T09-23-45-998Z-group-design-reviews-leave-a-record-and-stop-check-samples-d83833cd.json",
+      "hash": "5974c1eecf0876073ec8177e487f08186442042b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-design-reviews-leave-a-record-and-stop-check-samples.md",
+      "hash": "ea5a849cff6c49334db537a20ca7a1d072a0c713",
+      "stagedHash": "ea5a849cff6c49334db537a20ca7a1d072a0c713"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 195
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "e6d7c7b2d5937a4f7072fbe49bf27c70839b2d2e",
+        "stagedBlob": "51cc714a918553d2e89fc7a5f5c4916a6b230e8b"
+      },
+      {
+        "path": "skills/spec-converge/scripts/cross-model-review.mjs",
+        "added": 126,
+        "deleted": 2,
+        "baseBlob": "e562b522cc30c6867734446ef94e15fc3d58f4c1",
+        "stagedBlob": "64d0e3566929b1fcb328435de31ccc6ee96219de"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 58,
+        "deleted": 25,
+        "baseBlob": "12c9af19cdcf6473c20285be2203ee83d0fe7aec",
+        "stagedBlob": "f0bd56414841dc22424bc32cf23e6ee5cf50e8a4"
+      },
+      {
+        "path": "src/core/StopGateDb.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "f627d9722b4aeff6fe3ef68cee05354d332bf7f3",
+        "stagedBlob": "5960d0b5fcf54e16b99468b7bb12ff88613a339f"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "53cc14a4d8adf288607455a6012b1974953ffa61",
+        "stagedBlob": "ed27fe686afbce1b288d4ce40ec84389e90884bd"
+      },
+      {
+        "path": "src/core/designReviewRecord.ts",
+        "added": 194,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "296f276d42a0b06e5254cdff17c70eab46024699"
+      },
+      {
+        "path": "src/core/designReviewRun.ts",
+        "added": 157,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2b3d4e723cb6475a743bd816982dabd1f8eacc1e"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "933605d99476607c238110e0954745a6a675aea6",
+        "stagedBlob": "8fa53f685c0738311eda5c84062fbeec55c52242"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "25123188017db147785b7f6f8857514a34bd9ced",
+        "stagedBlob": "eba620cd7902a00ad00fb51c55d195b035e648bf"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "81edba9d8643de9088cedd11e65d0b5763df09ca",
+        "stagedBlob": "45cb43ccb74fb12360c18edc20b5b982c245ce9a"
+      },
+      {
+        "path": "src/server/designReviewRoutes.ts",
+        "added": 162,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fc6f058ec001c8608c2728f51fcd2295b32a0374"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 42,
+        "deleted": 3,
+        "baseBlob": "7e3e3860682bec5d43610984d56ab63dc2c9d50e",
+        "stagedBlob": "db6d1ae2d0bba177780adc5b8d13af10aa4acbb1"
+      },
+      {
+        "path": "src/server/stopGateShadowSampling.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c74a798634a7090d6e049edd72a7788f0431c823"
+      }
+    ]
+  }
+}

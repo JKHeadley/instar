@@ -58,6 +58,7 @@
  * exit 0. The skill reads `status` + `flag` to decide what to record.
  */
 
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -98,6 +99,8 @@ function parseArgs() {
     else if (a === '--context') out.context.push(args[++i]);
     else if (a === '--detect-only') out.detectOnly = true;
     else if (a === '--hash-only') out.hashOnly = true;
+    else if (a === '--all') out.all = true;
+    else if (a === '--record') out.record = true;
     else if (a === '--family') out.family = args[++i];
     else if (a === '--state-dir') out.stateDir = args[++i];
     else if (a === '--timeout-ms') out.timeoutMs = parseInt(args[++i], 10);
@@ -105,10 +108,12 @@ function parseArgs() {
     else if (a === '--round') out.round = parseInt(args[++i], 10);
     else fail(`Unknown arg: ${a}`);
   }
+  if (out.record && !out.all) fail('--record is accepted only together with --all');
+  if (out.all && (out.detectOnly || out.hashOnly || args.includes('--family'))) fail('--all requires a full review without --family');
   if (!out.detectOnly && !out.spec) {
     fail(
       'Usage: cross-model-review.mjs --spec PATH [--context PATH ...] ' +
-        '[--detect-only] [--hash-only] [--family ID] [--state-dir DIR] ' +
+        '[--detect-only] [--hash-only] [--family ID | --all [--record]] [--state-dir DIR] ' +
         '[--timeout-ms N] [--config PATH] [--round N]',
     );
   }
@@ -380,6 +385,7 @@ export function loadReviewerConfig(explicitPath) {
     }
     const cfg = JSON.parse(fs.readFileSync(resolved.path, 'utf-8'));
     const out = {};
+    if (cfg.sessions?.frameworkDefaultModels) out.sessions = { frameworkDefaultModels: cfg.sessions.frameworkDefaultModels };
     if (typeof cfg.developmentAgent === 'boolean') out.developmentAgent = cfg.developmentAgent;
     // gemini-payg §2: the local server port, for the loopback gemini-api door probe.
     if (Number.isInteger(cfg.port) && cfg.port > 0) out.port = cfg.port;
@@ -460,8 +466,124 @@ async function fetchGeminiApiDoor(reviewerConfig, resolvedConfigPath) {
   }
 }
 
+/** The agent's state dir: --state-dir, else the .instar folder holding the resolved config. */
+function resolveStateDir(explicit, resolvedConfigPath) {
+  if (explicit) return path.resolve(explicit);
+  if (resolvedConfigPath) return path.dirname(path.resolve(resolvedConfigPath));
+  return null;
+}
+
+/**
+ * The token to report with: the session's own INSTAR_AUTH_TOKEN. Only when the
+ * variable is not set at all is the agent's token read through secret-get.mjs.
+ * A variable that is set but empty marks a session started without authority:
+ * the run stops before a reviewer is called.
+ */
+function resolveReportToken(stateDir) {
+  if (Object.prototype.hasOwnProperty.call(process.env, 'INSTAR_AUTH_TOKEN')) {
+    const t = process.env.INSTAR_AUTH_TOKEN ?? '';
+    if (!t) fail("This session was started without the agent's authority (INSTAR_AUTH_TOKEN is empty), so it cannot record a review. Hand the review to an ordinary session.");
+    return t;
+  }
+  const getter = path.join(stateDir, 'scripts', 'secret-get.mjs');
+  let out = '';
+  try {
+    out = execFileSync(process.execPath, [getter, 'authToken'], { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], cwd: path.dirname(stateDir) }).trim();
+  } catch {
+    out = '';
+  }
+  // The agent's documented lookup (CLAUDE.md "API Authentication"): secret-get
+  // first, then a plain token in .instar/config.json (a placeholder object once
+  // secrets moved to the vault is not a token).
+  if (!out) {
+    try {
+      const v = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).authToken;
+      if (typeof v === 'string') out = v.trim();
+    } catch { /* reported below */ }
+  }
+  if (!out) fail('Could not read the agent token (secret-get and the agent config gave nothing).');
+  return out;
+}
+function serverUrl(stateDir) {
+  if (process.env.INSTAR_SERVER_URL) return process.env.INSTAR_SERVER_URL.replace(/\/$/, '');
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8'));
+    if (Number.isFinite(cfg.port)) return `http://localhost:${cfg.port}`;
+  } catch { /* fall through to the error below */ }
+  fail('No server address: INSTAR_SERVER_URL is not set and the agent config has no port.');
+}
+
+async function postReport(url, token, report) {
+  try {
+    const res = await fetch(`${url}/design/review/runs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...(report.sessionId ? { 'X-Instar-Session-Id': report.sessionId } : {}),
+      },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(30_000),
+    });
+    let body = null;
+    try { body = await res.json(); } catch { body = null; }
+    if (res.status >= 500) return { kind: 'unreachable', status: res.status, body };
+    return { kind: 'answered', status: res.status, body };
+  } catch {
+    return { kind: 'unreachable' };
+  }
+}
+
+async function runAllMode({ mod, resolvedModulePath, resolvedConfigPath, reviewerConfig, spec, context, timeoutMs, record, stateDir }) {
+  const coreDir = path.dirname(resolvedModulePath);
+  const runMod = await import(pathToFileURL(path.join(coreDir, 'designReviewRun.js')).href);
+  const recMod = await import(pathToFileURL(path.join(coreDir, 'designReviewRecord.js')).href);
+  const specAbs = resolveRepoFile(spec);
+  if (!specAbs) fail(`File not found: ${spec}`);
+  const realSpec = fs.realpathSync(specAbs);
+  const specMarkdown = fs.readFileSync(realSpec, 'utf-8');
+  const agentStateDir = resolveStateDir(stateDir, resolvedConfigPath);
+
+  // Authority is settled before anything is sent anywhere.
+  let token = null;
+  let url = null;
+  const sessionId = process.env.INSTAR_SESSION_ID;
+  const framework = process.env.INSTAR_FRAMEWORK;
+  const canRecord = record && sessionId && framework;
+  if (canRecord) {
+    const dir = agentStateDir ?? path.join(process.env.INSTAR_AGENT_HOME || process.cwd(), '.instar');
+    token = resolveReportToken(dir);
+    url = serverUrl(dir);
+  }
+  const reviewerHome = framework === 'codex-cli'
+    ? path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'))
+    : framework === 'claude-code' ? path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) : undefined;
+  const reviewerTemplate = fs.readFileSync(REVIEWER_TEMPLATE_PATH, 'utf-8');
+  const contextDocs = context.map((rel) => ({ path: rel, content: readRepoFile(rel) }));
+  const assembled = mod.assembleReviewerPrompt({ reviewerTemplate, specMarkdown, specPath: spec, context: contextDocs });
+  const outcome = await runMod.runRecordedDesignReview({
+    framework, assembled,
+    config: { ...reviewerConfig, recordingCodexHome: canRecord && framework === 'codex-cli' ? reviewerHome : undefined },
+    detectInputs: { ...reviewerConfig, geminiApiDoor: await fetchGeminiApiDoor(reviewerConfig, resolvedConfigPath) },
+    ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
+  });
+  const { runId, passes, answers } = outcome;
+  const fingerprint = recMod.designFingerprint(specMarkdown);
+  if (outcome.differentLogin) {
+    console.error('Review not recorded because the reviewer would use a different login.');
+    process.exitCode = 1;
+  }
+  const r = canRecord && !outcome.differentLogin ? await postReport(url, token, { runId, path: realSpec, fingerprint, sessionId, framework, reviewerHome, passes }) : null;
+  if (record && !canRecord) console.error('Review not recorded because the session ID or framework is missing.');
+  if (r?.kind === 'unreachable') console.error('Review not recorded because the server is unavailable.');
+  const refused = r?.kind === 'answered' && r.status !== 201 && r.status !== 200;
+  if (refused) console.error('Review not recorded because the server refused it (' + (r.body?.error ?? r.status) + ').');
+  process.stdout.write(JSON.stringify({ recorded: false, ...r?.body, passes, answers }) + '\n');
+  if (refused) process.exitCode = 1;
+}
+
 async function main() {
-  const { spec, context, detectOnly, hashOnly, family, stateDir, timeoutMs, config, round } = parseArgs();
+  const { spec, context, detectOnly, hashOnly, family, stateDir, timeoutMs, config, round, all, record } = parseArgs();
   const { mod, resolvedModulePath, moduleSkipped, moduleStale } = await loadModule();
   // Which built module served this run, and which were passed over, on EVERY
   // output (not only --detect-only): a stale copy must be visible in the
@@ -473,6 +595,8 @@ async function main() {
   };
   // Config-gate the Anthropic clean-door family (§1.5). Absent config ⇒ fleet-dark.
   const { config: reviewerConfig, resolvedConfigPath } = loadReviewerConfig(config);
+
+  if (all) return runAllMode({ mod, resolvedModulePath, resolvedConfigPath, reviewerConfig, spec, context, timeoutMs, record, stateDir });
 
   // ── --hash-only: the delta-gating hash of the spec's reviewable body ──
   if (hashOnly) {

@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 /** Mirrors the server.ts construction site (same helper, same option names). */
-function bootLikeServer(config: Record<string, unknown>, intelligence: IntelligenceProvider): UnjustifiedStopGate {
+function bootLikeServer(config: Record<string, unknown>, intelligence: IntelligenceProvider, selfDeferralGuardEnabled = false): UnjustifiedStopGate {
   db = new StopGateDb({ dbPath: path.join(dir, 'stop-gate.db') });
   const stopGateTime = stopGateTimeOptionsFromConfig(config);
   return new UnjustifiedStopGate({
@@ -50,21 +50,22 @@ function bootLikeServer(config: Record<string, unknown>, intelligence: Intellige
     clientTimeoutMs: stopGateTime.clientTimeoutMs,
     llmTimeoutMs: stopGateTime.llmTimeoutMs,
     onBreakerLongOpen: stopGateTime.onBreakerLongOpen,
-    selfDeferralGuardEnabled: false,
+    selfDeferralGuardEnabled,
     breakerStateStore: db,
     breakerKey: stopGateBreakerKey({ defaultFramework: 'claude-code' }),
   });
 }
 
-async function serve(gate: UnjustifiedStopGate, config: Record<string, unknown>): Promise<string> {
+async function serve(gate: UnjustifiedStopGate, config: Record<string, unknown>, developmentAgent = false, draw = true): Promise<string> {
   const app = express();
   app.use(express.json());
   app.use(authMiddleware('test-token', 'test-agent'));
   app.use(createRoutes({
-    config: { authToken: 'test-token', stateDir: dir, projectDir: dir, projectName: 'echo', port: 0, developmentAgent: false, ...config },
+    config: { authToken: 'test-token', stateDir: dir, projectDir: dir, projectName: 'echo', port: 0, developmentAgent, ...config },
     stateDir: dir,
     startTime: new Date(),
     unjustifiedStopGate: gate,
+    stopCheckShadowDraw: () => draw,
     stopGateDb: db,
   } as any));
   server = app.listen(0);
@@ -95,6 +96,19 @@ describe('Stop-gate time budget lifecycle E2E', () => {
     expect(await res.json()).toMatchObject({ decision: 'allow', rule: 'U_LEGIT_COMPLETION' });
     const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: AUTH })).json() as { events: Array<Record<string, unknown>> };
     expect(log.events[0]).toMatchObject({ decision: 'allow', rule: 'U_LEGIT_COMPLETION', failOpen: null });
+  });
+
+
+  it('deferred shadow sampling is wired through the lifecycle route', async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-gate-sampling-e2e-'));
+    const config = { monitoring: { unjustifiedStopGate: { timeBudgetMs: 6_000 }, selfDeferralGuard: { enabled: true } } };
+    const gate = bootLikeServer(config, { evaluate: async () => ALLOW }, true);
+    const url = await serve(gate, config, true, false);
+    setMode('shadow');
+    const res = await fetch(`${url}/internal/stop-gate/evaluate`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...AUTH }, body: JSON.stringify({ sessionId: 'e2e-sample', evidenceMetadata: { artifacts: [], signals: {}, sessionStartTs: 1 }, untrustedContent: { stopReason: 'done', recentTurns: [] } }) });
+    expect(await res.json()).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-sample' });
+    const log = await (await fetch(`${url}/internal/stop-gate/log`, { headers: AUTH })).json() as { shadow: { notSampled: number } };
+    expect(log.shadow.notSampled).toBe(1);
   });
 
   it('an unconfigured agent runs on the 14000 ms default', async () => {

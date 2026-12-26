@@ -177,6 +177,7 @@ describe('StopGateDb — fail-open trace columns migrate onto an old events tabl
     const cols = (raw.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols.filter((c) => c === 'fail_open')).toHaveLength(1);
     expect(cols.filter((c) => c === 'breaker_json')).toHaveLength(1);
+    expect(cols.filter((c) => c === 'shadow_chance')).toHaveLength(1);
     first.recordEvent({
       eventId: 'e1', sessionId: 's', agentId: 'a', ts: 1, mode: 'shadow', decision: null, rule: null,
       invalidKind: 'timeout', evidencePointerJson: null, latencyMs: 8_000, reasonPreview: '', failOpen: 'timeout', breakerJson: '{"open":false}',
