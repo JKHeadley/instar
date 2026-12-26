@@ -481,6 +481,11 @@ describe('while auto-merging is stopped', () => {
     const stuck = buildShipping({ watcher: ok(watcher({ gate: { rollback: ['L1'] }, snapshot: { at: minsAgo(1), entries: [] }, episodes: [], armed: [], stuckRed: [{ pr: 9, redForMs: 3600000 }] })), verify: ok(verify({ queue: [] })), release: ok(release()) }, NOW);
     expect(stuck.tone).toBe('bad');
   });
+  it('a machine that took over and does not know the earlier state: the same card and button, with its own reason', () => {
+    const s = ship({ rollback: [], mergeAllowed: false, reason: 'lead-state-unknown' });
+    expect(stoppedLead(s)).toMatchObject({ button: 'Turn auto-merge back on', why: expect.stringContaining('took over from another one') });
+  });
+
   it('not stopped, or the watcher unread: no card, no stopped words, the headline unchanged', () => {
     const s = ship({ rollback: [], poolArmed: true });
     expect(s.stopped).toBe(false);

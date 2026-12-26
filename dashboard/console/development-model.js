@@ -93,6 +93,8 @@ export function watcherLine(w, now = Date.now()) {
   if (stops.length && stops.every((s) => s && s.class === 'agent')) return { text: 'Auto-merging is stopped by the agent for its own reason. It releases this itself when its condition is met; you can also turn it back on here.', tone: 'attn', stopped: true };
   // warning-path: askLink
   if (Array.isArray(gate.rollback) && gate.rollback.length) return { text: 'Auto-merging is stopped (you or the agent rolled it back).', tone: 'attn', stopped: true };
+  // warning-path: askLink
+  if (gate.reason === 'lead-state-unknown') return { text: 'Auto-merging waits: this computer took over from another one and cannot tell whether merging had been stopped. If you did not stop it, turn it back on.', tone: 'attn', stopped: true };
   if (!w.lastTickAt) return { text: 'Merge watcher has not checked yet.', tone: 'unknown' };
   const age = now - w.lastTickAt;
   // warning-path: askLink
