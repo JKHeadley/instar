@@ -46,9 +46,15 @@ export function makeOrphanedWorkSentinelDeps(opts: {
   instarRepo: string;
   worktreesDir: string;
   stateDir: string;
-  raiseAttention: (event: OrphanedWorkEvent) => void;
+  raiseAttention?: (event: OrphanedWorkEvent) => void;
   readGit?: ReadGit;
   cwdRoots?: () => Set<string>;
+  inboundLinks?: () => Promise<Set<string> | null>;
+  notifyReader?: (events: OrphanedWorkEvent[], olderThan72Hours?: number) => Promise<boolean>;
+  readerName?: () => string | null;
+  deferSurface?: boolean;
+  passesInWorker?: boolean;
+  record?: (event: OrphanedWorkEvent) => void;
   now?: () => number;
 }): OrphanedWorkSentinelDeps {
   const readGit = opts.readGit ?? defaultReadGit;
@@ -58,11 +64,21 @@ export function makeOrphanedWorkSentinelDeps(opts: {
     worktreesDir: opts.worktreesDir,
     readGit,
     cwdRoots: opts.cwdRoots,
+    inboundLinks: opts.inboundLinks,
     now: opts.now,
   });
 
   const eventsLog = path.join(opts.stateDir, 'orphaned-work.jsonl');
   const patchesDir = path.join(opts.stateDir, 'orphaned-work-patches');
+  const loadReported = (): Set<string> => {
+    const out = new Set<string>();
+    try {
+      for (const line of fs.readFileSync(eventsLog, 'utf8').split('\n')) {
+        try { const e = JSON.parse(line) as OrphanedWorkEvent; if (e?.deliveredTo && e.path && e.workSig) out.add(`${e.path}::${e.workSig}`); } catch { /* skip malformed history */ }
+      }
+    } catch { /* first pass has no history */ }
+    return out;
+  };
 
   const porcelain = (p: string): string => {
     try { return readGit(['-C', p, 'status', '--porcelain'], p); }
@@ -70,8 +86,25 @@ export function makeOrphanedWorkSentinelDeps(opts: {
   };
 
   const slug = (p: string): string => path.basename(p).replace(/[^a-z0-9-]+/gi, '-');
+  const workDetails = (p: string) => {
+    const lines = porcelain(p).split('\n').filter(Boolean);
+    let newest = 0;
+    for (const line of lines) {
+      const rel = line.slice(3).trim();
+      if (!rel) continue;
+      try { newest = Math.max(newest, fs.statSync(path.join(p, rel.includes(' -> ') ? rel.split(' -> ')[1] : rel)).mtimeMs); } catch { /* omit unreadable file */ }
+    }
+    return { changedFiles: lines.filter((line) => !line.startsWith('?? ')).length, newFiles: lines.filter((line) => line.startsWith('?? ')).length, lastChangeAt: newest || null };
+  };
 
   return {
+    preparePass: base.preparePass,
+    notifyReader: opts.notifyReader,
+    readerName: opts.readerName,
+    deferSurface: opts.deferSurface,
+    passesInWorker: opts.passesInWorker,
+    loadReported,
+    workDetails,
     listWorktrees: (): WorktreeEnumeration<OrphanedWorktreeInfo> => base.listWorktrees(),
 
     // The timed scan's listing: git runs off the main thread (the blocking read
@@ -145,12 +178,12 @@ export function makeOrphanedWorkSentinelDeps(opts: {
       fs.writeFileSync(file, header + diff, 'utf-8');
     },
 
-    record: (event: OrphanedWorkEvent): void => {
+    record: opts.record ?? ((event: OrphanedWorkEvent): void => {
       try {
         fs.mkdirSync(opts.stateDir, { recursive: true });
         fs.appendFileSync(eventsLog, JSON.stringify(event) + '\n', 'utf-8');
       } catch { /* recording is best-effort; never throw the scan pass */ }
-    },
+    }),
 
     raiseAttention: opts.raiseAttention,
 

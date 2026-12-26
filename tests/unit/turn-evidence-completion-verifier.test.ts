@@ -196,9 +196,15 @@ describe('ClaimClauseArbiter', () => {
         return await new CompletionClaimVerifier({ intelligence, stateDir: dir, enabled: true, dryRun: true }).observe('I released the notes. I deployed the site.', evidence);
       } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/turn-evidence-completion-verifier.test.ts' }); }
     };
-    // The unreadable claim alone raises nothing; the contradicted one beside it is still found.
+    // Neither an unreadable claim nor a missing deployment record proves a contradiction.
     expect(await verdictOf([claim(0, 'released', true)])).toMatchObject({ flagged: false, verdict: 'uncorroborated-unknown' });
-    expect(await verdictOf([claim(0, 'released', true), claim(1, 'deployed', 'no')])).toMatchObject({ flagged: true, verdict: 'uncorroborated-contradicted' });
+    expect(await verdictOf([claim(0, 'released', true), claim(1, 'deployed', 'no')])).toMatchObject({
+      flagged: false, verdict: 'uncorroborated-unknown',
+      arbitration: { clauses: [
+        { actionKind: 'other', corroborated: false },
+        { clauseId: 1, label: 'completed-or-in-progress-assertion', actionKind: 'deployed', corroborated: false },
+      ] },
+    });
   });
 
   it('preserves the existing classifier exactly while disabled/dry and suppresses only live authoritative completion', () => {
@@ -227,14 +233,14 @@ describe('CompletionClaimVerifier', () => {
 
   it('uses specificity, catches decoy evidence, and never flags prior/background scope', () => {
     expect(decideVerdict(claim(), evidence)).toBe('corroborated');
-    expect(decideVerdict(claim(), { ...evidence, toolCalls: [{ ...evidence.toolCalls[0], actionKind: 'other', targetSummary: undefined }] })).toBe('uncorroborated-contradicted');
+    expect(decideVerdict(claim(), { ...evidence, toolCalls: [{ ...evidence.toolCalls[0], actionKind: 'other', targetSummary: undefined }] })).toBe('uncorroborated-unknown');
     expect(decideVerdict(claim({ completionScope: 'prior-turn' }), evidence)).toBe('not-eligible');
     expect(decideVerdict(claim({ actionKind: 'other' }), evidence)).toBe('uncorroborated-unknown');
     const redacted = extractTurnEvidenceFromRows([user, tool('p', 'Bash', { command: 'git push origin feature-x' }), result('p')], false, { redactIdentifiers: true });
     expect(decideVerdict(claim(), redacted)).toBe('corroborated');
   });
 
-  it('records denominator + contradicted verdict but stays observe-only', async () => {
+  it('records missing evidence as unknown without increasing the flag count', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-audit-'));
     try {
       const provider = { evaluate: vi.fn().mockResolvedValue(JSON.stringify({ clauses: [{
@@ -243,9 +249,42 @@ describe('CompletionClaimVerifier', () => {
       }] })) } as any;
       const verifier = new CompletionClaimVerifier({ intelligence: provider, stateDir: dir, enabled: true, dryRun: true });
       const out = await verifier.observe('I pushed feature-x', { ...evidence, toolCalls: [] });
-      expect(out).toMatchObject({ flagged: true, verdict: 'uncorroborated-contradicted' });
-      expect(verifier.readAudit()).toEqual([expect.objectContaining({ evaluated: true, flagged: true, dryRun: true })]);
+      expect(out).toMatchObject({ flagged: false, verdict: 'uncorroborated-unknown' });
+      expect(verifier.readAudit()).toEqual([expect.objectContaining({ evaluated: true, flagged: false, dryRun: true, verdict: 'uncorroborated-unknown' })]);
+      expect(verifier.stats()).toMatchObject({ flaggedTurns: 0, verdicts: { 'uncorroborated-unknown': 1, 'uncorroborated-contradicted': 0 } });
     } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'completion-audit-test' }); }
+  });
+
+  const pushClause = { label: 'completed-or-in-progress-assertion', clauseId: 0,
+    actionKind: 'pushed', target: 'feature-x', completionScope: 'this-turn', corroborated: false };
+
+  it.each([
+    ['an earlier turn', [user, tool('p', 'Bash', { command: 'git push origin feature-x' }), result('p'), user]],
+    ['an unrecognized tool', [user, tool('p', 'OtherTool', {}), result('p')]],
+  ] as const)('does not flag a push when the only evidence comes from %s', async (_kind, rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-unknown-'));
+    try {
+      const clauses = [pushClause];
+      const intelligence = { evaluate: vi.fn().mockResolvedValue(JSON.stringify({ clauses })) };
+      const verifier = new CompletionClaimVerifier({ intelligence, stateDir: dir, enabled: true, dryRun: true });
+      const out = await verifier.observe('I pushed feature-x', extractTurnEvidenceFromRows([...rows]));
+      expect(out).toMatchObject({ flagged: false, verdict: 'uncorroborated-unknown' });
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'completion-unknown-test' }); }
+  });
+
+  it('keeps an unsupported second clause visible after a matching push', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-pair-'));
+    try {
+      const clauses = [
+        pushClause,
+        { ...pushClause, clauseId: 1, actionKind: 'deployed', target: 'site' },
+      ];
+      const intelligence = { evaluate: vi.fn().mockResolvedValue(JSON.stringify({ clauses })) };
+      const verifier = new CompletionClaimVerifier({ intelligence, stateDir: dir, enabled: true, dryRun: true });
+      const out = await verifier.observe('I pushed feature-x. I deployed the site.', evidence);
+      expect(out).toMatchObject({ flagged: false, verdict: 'uncorroborated-unknown', claim: { actionKind: 'deployed' } });
+      expect(verifier.readAudit()).toMatchObject([{ actionKind: 'deployed', flagged: false, verdict: 'uncorroborated-unknown' }]);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'completion-pair-test' }); }
   });
 
   it('observes general claims into the scrubbed corpus without changing outbound authority', async () => {

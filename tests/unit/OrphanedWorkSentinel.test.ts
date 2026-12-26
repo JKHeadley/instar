@@ -29,6 +29,8 @@ interface FakeState {
   preserved: string[];
   recorded: OrphanedWorkEvent[];
   attention: OrphanedWorkEvent[];
+  reported: Set<string>;
+  readerAttempts: number;
   now: number;
 }
 
@@ -43,6 +45,8 @@ function makeDeps(s: FakeState): OrphanedWorkSentinelDeps {
     record: (e) => { s.recorded.push(e); },
     raiseAttention: (e) => { s.attention.push(e); },
     now: () => s.now,
+    loadReported: () => s.reported,
+    notifyReader: async () => { s.readerAttempts++; return true; },
   };
 }
 
@@ -57,6 +61,8 @@ function freshState(): FakeState {
     recorded: [],
     attention: [],
     now: 10_000_000,
+    reported: new Set(),
+    readerAttempts: 0,
   };
 }
 
@@ -134,6 +140,36 @@ describe('OrphanedWorkSentinel.scan — side effects', () => {
     await sentinel.scan();
     await sentinel.scan();
     expect(s.attention).toHaveLength(1); // still just one
+  });
+
+  it('retries a failed reader handoff and does not record it as reported until delivered', async () => {
+    const wt = WT();
+    s.worktrees = [wt]; s.dirty.add(wt.path); s.lastActivity.set(wt.path, s.now - 100_000);
+    let attempts = 0;
+    const deps = { ...makeDeps(s), notifyReader: async () => ++attempts > 1 };
+    const sentinel = new OrphanedWorkSentinel(deps, { settleMs: 1000 });
+    expect((await sentinel.scan()).flagged).toHaveLength(0);
+    expect(s.recorded).toHaveLength(0);
+    expect((await sentinel.scan()).flagged).toHaveLength(1);
+    expect(s.recorded).toHaveLength(1);
+  });
+
+  it('does not repeat a reported path and signature after a restart', async () => {
+    const wt = WT();
+    s.worktrees = [wt]; s.dirty.add(wt.path); s.lastActivity.set(wt.path, s.now - 100_000); s.sig.set(wt.path, 'sigA');
+    const first = new OrphanedWorkSentinel(makeDeps(s), { settleMs: 1000 });
+    const event = (await first.scan()).flagged[0]!;
+    s.reported.add(`${event.path}::${event.workSig}`);
+    const restarted = new OrphanedWorkSentinel(makeDeps(s), { settleMs: 1000 });
+    expect((await restarted.scan()).flagged).toHaveLength(0);
+    expect(s.attention).toHaveLength(1);
+  });
+
+  it('sends nothing while there are only old copies to count', async () => {
+    const s2 = freshState();
+    const sentinel = new OrphanedWorkSentinel(makeDeps(s2), { settleMs: 1000 });
+    expect(await sentinel.acceptWorkerEvents([], 3)).toBe(true);
+    expect(s2.readerAttempts).toBe(0);
   });
 
   it('RE-flags when the work signature changes (new edits stranded)', async () => {

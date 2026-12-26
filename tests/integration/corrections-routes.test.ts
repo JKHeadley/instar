@@ -247,7 +247,7 @@ describe('/corrections routes (integration)', () => {
         turnEvidence: { hadToolCalls: false, toolCalls: [], truncated: false, unavailable: false, canaryOk: true } });
     expect(observed.status).toBe(202);
     expect(observed.body).toMatchObject({ observed: true, queued: true, blocked: false });
-    await vi.waitFor(() => expect(verifier.readAudit()).toEqual([expect.objectContaining({ flagged: true })]));
+    await vi.waitFor(() => expect(verifier.readAudit()).toEqual([expect.objectContaining({ evaluated: true, flagged: false, verdict: 'uncorroborated-unknown' })]));
   });
 
   it('a PIN-gated decision on a proposal writes its grade to the evidence log; a refused PIN writes none', async () => {

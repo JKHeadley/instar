@@ -21,7 +21,11 @@
  * asker send its token (SEC-114). Once the signed transport is wired, managed reads go signed only.
  */
 
-type Shape = { required: Record<string, RegExp>; optional?: Record<string, RegExp> };
+import { APP_CONVERSATION_KEY_PATTERN } from './appConversationText.js';
+import { canonicalConversationRef, isReaderKey } from './ConversationReadMarkers.js';
+
+type ValueRule = Pick<RegExp, 'test'>;
+type Shape = { required: Record<string, ValueRule>; optional?: Record<string, ValueRule> };
 
 interface RouteRule {
   path: RegExp;
@@ -39,6 +43,10 @@ const TYPED = /^[^\u0000-\u001f]{0,200}$/; // a filter passed on as the user typ
 const LOCAL = /^local$/;
 const LONG = /^[^\u0000-\u001f]{0,500}$/; // a claim or a search as it was typed
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
+
+const INSTANT = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
+const LIST_CURSOR = new RegExp(`^(?:${INSTANT})?[|](?:app:${APP_CONVERSATION_KEY_PATTERN}|telegram:[1-9][0-9]{0,15}|slack:-[1-9][0-9]{0,15})$`);
+const MESSAGE_CURSOR = new RegExp(`^${INSTANT},[a-zA-Z0-9_.:-]{1,80}$`);
 
 const ROUTES: readonly RouteRule[] = [
   { path: /^\/jobs$/, shapes: NONE },
@@ -131,6 +139,32 @@ const ROUTES: readonly RouteRule[] = [
   { path: /^\/passkeys\/pool-state$/, shapes: NONE },
   // The app's own pages: each machine's short summary, and the read marks a machine catches up on.
   { path: /^\/mobile\/(?:resources|messages|insights|proposals|inside|permissions\/slips|permissions\/features|health-issues\/choices)$/, shapes: [{ required: { scope: LOCAL } }] },
+  // These reads always ask for the peer's own page. Never forward scope=pool.
+  {
+    path: /^\/mobile\/conversations\/search$/,
+    shapes: [{
+      required: {
+        mode: /^(?:keyword|meaning)$/, limit: /^(?:[1-9]|[1-4]\d|50)$/,
+        q: { test: (v) => v === v.trim() && /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/.test(v) },
+      },
+      optional: { ref: { test: (v) => canonicalConversationRef(v) === v } },
+    }],
+  },
+  {
+    path: /^\/mobile\/conversations$/,
+    shapes: [{
+      required: { limit: /^(?:[1-9]\d?|1\d\d|200)$/ },
+      optional: { cursor: LIST_CURSOR, reader: { test: isReaderKey } },
+    }],
+  },
+  {
+    path: new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/messages$`),
+    family: /^\/mobile\/chat\/app\/[^/]+\/messages$/,
+    shapes: [{
+      required: { limit: /^(?:[1-9]\d?|100)$/ },
+      optional: { before: MESSAGE_CURSOR },
+    }],
+  },
   { path: /^\/mobile\/conversations\/read-markers$/, shapes: [{ required: { limit: INT }, optional: { cursor: /^[0-9a-f]{64}$/ } }] },
 ];
 

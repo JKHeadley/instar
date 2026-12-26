@@ -19,16 +19,38 @@
 import { Worker } from 'node:worker_threads';
 import { AgentWorktreeReaper, type WorktreeEvaluation, type WorktreeEnumeration } from './AgentWorktreeReaper.js';
 import { makeAgentWorktreeReaperDeps } from './agentWorktreeGit.js';
+import { OrphanedWorkSentinel, type OrphanedWorkEvaluation, type OrphanedWorkEvent } from './OrphanedWorkSentinel.js';
+import { makeOrphanedWorkSentinelDeps } from './orphanedWorkGit.js';
 
 export interface AgentWorktreeEvaluationInput {
   instarRepo: string;
   worktreesDir: string;
   githubMergeCheck: boolean;
   gateRecordArchiveDir?: string;
+  orphanedWork?: { stateDir: string; settleMs?: number; maxFlagsPerPass?: number };
 }
 
 /** The whole off-thread half. Async only for the link index; a test can run it in-process. */
-export async function runAgentWorktreeEvaluation(input: AgentWorktreeEvaluationInput): Promise<WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null }> {
+export async function runAgentWorktreeEvaluation(input: AgentWorktreeEvaluationInput): Promise<WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null; orphanedEvents?: OrphanedWorkEvent[]; orphanedOldCount?: number; orphanedEvaluations?: OrphanedWorkEvaluation[] }> {
+  if (input.orphanedWork) {
+    const deps = makeOrphanedWorkSentinelDeps({
+      instarRepo: input.instarRepo,
+      worktreesDir: input.worktreesDir,
+      stateDir: input.orphanedWork.stateDir,
+      inboundLinks: async () => new Set(),
+      notifyReader: async () => true,
+      record: () => {},
+      deferSurface: true,
+    });
+    const sentinel = new OrphanedWorkSentinel(deps, { enabled: true, settleMs: input.orphanedWork.settleMs, maxFlagsPerPass: Number.MAX_SAFE_INTEGER });
+    const pass = await sentinel.scan();
+    const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+    const old = pass.flagged.filter((event) => event.lastChangeAt != null && event.lastChangeAt < cutoff);
+    const events = pass.flagged.filter((event) => !(event.lastChangeAt != null && event.lastChangeAt < cutoff));
+    const status = sentinel.guardStatus();
+    if (status.verdictUnknown) return { ok: false, error: status.verdictUnknownReason ?? 'orphaned-work listing failed' };
+    return { ok: true, worktrees: [], orphanedEvents: events, orphanedOldCount: old.length, orphanedEvaluations: pass.evaluations };
+  }
   const deps = {
     ...makeAgentWorktreeReaperDeps({
       instarRepo: input.instarRepo,
@@ -71,12 +93,13 @@ export const DEFAULT_EVALUATION_TIMEOUT_MS = 30 * 60 * 1000;
  * the reaper records exactly like an enumeration failure (reclaimable unknown,
  * keep everything). Never rejects.
  */
-export function evaluateAgentWorktreesInWorker(options: AgentWorktreeEvaluationWorkerOptions): Promise<WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null }> {
+export function evaluateAgentWorktreesInWorker(options: AgentWorktreeEvaluationWorkerOptions): Promise<WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null; orphanedEvents?: OrphanedWorkEvent[]; orphanedOldCount?: number; orphanedEvaluations?: OrphanedWorkEvaluation[] }> {
   const input: AgentWorktreeEvaluationInput = {
     instarRepo: options.instarRepo,
     worktreesDir: options.worktreesDir,
     githubMergeCheck: options.githubMergeCheck,
     ...(options.gateRecordArchiveDir ? { gateRecordArchiveDir: options.gateRecordArchiveDir } : {}),
+    ...(options.orphanedWork ? { orphanedWork: options.orphanedWork } : {}),
   };
   return new Promise((resolve) => {
     let worker: Worker;
@@ -90,7 +113,7 @@ export function evaluateAgentWorktreesInWorker(options: AgentWorktreeEvaluationW
       return;
     }
     let settled = false;
-    const settle = (result: WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null }): void => {
+    const settle = (result: WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null; orphanedEvents?: OrphanedWorkEvent[]; orphanedOldCount?: number; orphanedEvaluations?: OrphanedWorkEvaluation[] }): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -102,7 +125,7 @@ export function evaluateAgentWorktreesInWorker(options: AgentWorktreeEvaluationW
       void worker.terminate();
     }, timeoutMs);
     timer.unref?.();
-    worker.once('message', (message: WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null }) => {
+    worker.once('message', (message: WorktreeEnumeration<WorktreeEvaluation> & { archiveBytes?: number | null; orphanedEvents?: OrphanedWorkEvent[]; orphanedOldCount?: number; orphanedEvaluations?: OrphanedWorkEvaluation[] }) => {
       settle(message && typeof message === 'object' && 'ok' in message ? message : { ok: false, error: 'evaluation worker returned no result' });
     });
     worker.once('error', (error) => settle({ ok: false, error: `evaluation worker failed: ${error instanceof Error ? error.message : String(error)}` }));

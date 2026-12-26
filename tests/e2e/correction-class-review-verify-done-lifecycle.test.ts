@@ -114,7 +114,7 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
     expect(observed.body).toMatchObject({ blocked: false, queued: true });
     await vi.waitFor(async () => {
       const audit = await request(server.getApp()).get('/completion-claim/audit').set(auth());
-      expect(audit.body.records).toEqual([expect.objectContaining({ evaluated: true, flagged: true, dryRun: true })]);
+      expect(audit.body.records).toEqual([expect.objectContaining({ evaluated: true, flagged: false, verdict: 'uncorroborated-unknown', dryRun: true })]);
 
       const doc = new JSDOM('<div id="reviews"></div><div id="claims"></div>').window.document;
       const reviews = await request(server.getApp()).get('/class-reviews').set(auth());

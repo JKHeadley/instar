@@ -14,6 +14,13 @@ import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js
 
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
 const CALLER_PATHS = [
+  '/mobile/conversations?limit=200&reader=owner',
+  '/mobile/conversations?limit=1&cursor=%7Cslack%3A-9&reader=msp%3Am2%3Atest',
+  '/mobile/conversations?limit=50&cursor=2026-01-01T11%3A22%3A33.000Z%7Capp%3A12345678-abcd-4abc-8abc-123456789abc',
+  '/mobile/conversations/search?mode=keyword&limit=1&q=rain%20cloud&ref=telegram%3A12',
+  '/mobile/conversations/search?mode=meaning&limit=50&q=rain&ref=slack%3Am2%3A-7',
+  `/mobile/conversations/search?mode=keyword&limit=10&q=${'z'.repeat(200)}&ref=app%3A12345678-abcd-4abc-8abc-123456789abc`,
+  '/mobile/chat/app/12345678-abcd-4abc-8abc-123456789abc/messages?limit=100&before=2026-01-01T11%3A22%3A33.000Z%2Cmsg-1',
   '/jobs',
   `/jobs/coverage-snapshot?nonce=${'0a'.repeat(32)}`,
   '/provenance',
@@ -95,6 +102,24 @@ const CALLER_PATHS = [
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
 const MANAGED_REFUSED: Array<[string, string]> = [
+  ['list without limit', '/mobile/conversations'],
+  ['oversized list', '/mobile/conversations?limit=201'],
+  ['unknown reader', '/mobile/conversations?limit=1&reader=other'],
+  ['malformed list cursor', '/mobile/conversations?limit=1&cursor=other'],
+  ['recursive list', '/mobile/conversations?limit=50&scope=pool'],
+  ['search without mode', '/mobile/conversations/search?limit=1&q=rain'],
+  ['search without text', '/mobile/conversations/search?mode=keyword&limit=1'],
+  ['search without limit', '/mobile/conversations/search?mode=keyword&q=rain'],
+  ['unrecognized mode', '/mobile/conversations/search?mode=other&limit=1&q=rain'],
+  ['oversized search', '/mobile/conversations/search?mode=keyword&limit=51&q=rain'],
+  ['search control', '/mobile/conversations/search?mode=keyword&limit=1&q=a%0Ab'],
+  ['untrimmed search', '/mobile/conversations/search?mode=meaning&limit=1&q=%20rain'],
+  ['long search', `/mobile/conversations/search?mode=meaning&limit=1&q=${'z'.repeat(201)}`],
+  ['noncanonical ref', '/mobile/conversations/search?mode=keyword&limit=1&q=rain&ref=telegram:001'],
+  ['invalid conversation key', '/mobile/chat/app/other/messages?limit=1'],
+  ['zero message limit', '/mobile/chat/app/12345678-abcd-4abc-8abc-123456789abc/messages?limit=0'],
+  ['oversized message limit', '/mobile/chat/app/12345678-abcd-4abc-8abc-123456789abc/messages?limit=101'],
+  ['invalid message cursor', '/mobile/chat/app/12345678-abcd-4abc-8abc-123456789abc/messages?limit=1&before=other'],
   ['the full profile listing (can seed the registry)', '/playwright-profiles'],
   ['an empty query', '/playwright-profiles?'],
   ['an empty view', '/playwright-profiles?view='],
