@@ -54,3 +54,13 @@ async function instarFetch(hook, held, call) {
   return res;
 }
 `;
+
+/** Generated hooks on the tool path must not launch a secret reader on every call. */
+export const HOOK_SESSION_TOKEN_JS = String.raw`
+function instarSessionToken(saved) {
+  for (const value of [process.env.INSTAR_AUTH_TOKEN, saved]) {
+    if (typeof value === 'string' && value.trim() && value.trim() !== '[object Object]') return value.trim();
+  }
+  return '';
+}
+`;

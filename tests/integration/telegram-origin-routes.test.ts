@@ -424,6 +424,9 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect(response.body).toMatchObject({ nativeSessionId: 'native-hook-fixture', guardDigest: originToolGuardDigest(),
       sessionIncarnation: h.runtime.sessions.getBinding('source-session')!.sessionIncarnation });
     expect(h.runtime.observer.getNativeHookProof('source-session')).toBeUndefined();
+    // No proof was read yet: the same challenge is not handed out a second time right away.
+    expect((await request(h.app).post(endpoint).set('Authorization', 'Bearer agent-test')
+      .set('X-Instar-Origin-Session', h.sessionToken).send(body)).status).toBe(204);
     expect((await request(h.app).get('/telegram/origins').set('Authorization', 'Bearer agent-test')
       .set('X-Instar-Origin-Session', h.sessionToken)).status).toBe(403);
     expect(h.network).not.toHaveBeenCalled();

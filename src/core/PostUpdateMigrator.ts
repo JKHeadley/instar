@@ -17,7 +17,7 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, type AntigravityCliFr
 import { migrateConversationSearchGuidance } from '../scaffold/conversationSearchGuidance.js';
 import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from './approvalWhereRequiredSkillText.js';
 import { OrgPolicyGateHooks } from './OrgPolicyGateHooks.js';
-import { HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
+import { HOOK_SESSION_TOKEN_JS, HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
 import { beginRecoveryAutostartUpdate } from '../recovery/RecoveryAutostartUpdate.js';
 import { beginRecoveryFleetUpdate } from '../recovery/RecoveryFleetUpdate.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
@@ -27052,6 +27052,7 @@ function uuidv7() {
 // ESM-safe: node: imports INSIDE the async handler (works in BOTH CJS and ESM host agents); a
 // bare top-level require(...) crashes an ESM-mode agent — see the 2026-05-27 silent-stall postmortem.
 
+${HOOK_SESSION_TOKEN_JS}
 let data = '';
 process.stdin.on('data', (chunk) => (data += chunk));
 process.stdin.on('end', async () => {
@@ -27066,10 +27067,10 @@ process.stdin.on('end', async () => {
     try {
       const cfg = JSON.parse(readFileSync(join(projectDir, '.instar', 'config.json'), 'utf-8'));
       serverPort = cfg.port || 4040;
-      authToken = cfg.authToken || '';
+      authToken = instarSessionToken(cfg.authToken);
       enabled = !!(cfg.coherenceJournal && cfg.coherenceJournal.workingSet && cfg.coherenceJournal.workingSet.recordInteractive);
     } catch {}
-    if (!enabled) process.exit(0);
+    if (!enabled || !authToken) process.exit(0);
 
     const input = JSON.parse(data);
     const tool = input.tool_name || '';

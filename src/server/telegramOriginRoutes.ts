@@ -65,6 +65,7 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
     }
     const challenge = runtime.sessions.challengeNativeHook(token, body.nativeSessionId, body.guardDigest);
     if (!challenge) { res.sendStatus(403); return; }
+    if (!runtime.sessions.claimNativeHookHandout(verified.binding.sessionId)) { res.sendStatus(204); return; }
     res.json(challenge);
   });
   router.post('/telegram/setup/greeting', async (req, res) => {
