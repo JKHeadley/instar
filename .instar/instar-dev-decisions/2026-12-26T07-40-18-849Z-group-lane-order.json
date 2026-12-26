@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-26T07:40:18.849Z",
+  "slug": "group-lane-order",
+  "headCommit": "ed222939e23cde42d5964da9cea8ab04ee1d1f64",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 46,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "537bee48ce51630b7c427ed1b4e04ba525e2eb6bfca3a8e2f6fd94592a827945",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer, message or retry. A change is passed over during one run of the second machine at most, proved by a test."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Order of waiting changes only, behind a setting that is off by default; the check at the landing is unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T07-39-56-936Z-group-lane-order-04150fa9.json",
+      "hash": "a6feac81229cb3b62e5b88515a4ed35bc8947780",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lane-order.md",
+      "hash": "66e16457bc25902ab810f16f688ea6857e318fdb",
+      "stagedHash": "66e16457bc25902ab810f16f688ea6857e318fdb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 206
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1226
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 38,
+        "deleted": 8,
+        "baseBlob": "ef244552ea85cb1b7ac9b304a75c29c532ee9fdc",
+        "stagedBlob": "42599a7a96cf1e8504622a49e2ccbc243cc5d7a0"
+      }
+    ]
+  }
+}
