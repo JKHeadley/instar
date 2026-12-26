@@ -1876,6 +1876,25 @@ a.needs-row:hover { background: var(--surface-raised); }
 .notice-body p { margin: 0; overflow-wrap: anywhere; }
 .notice-disclosure summary { min-height: 44px; padding: 10px 0; cursor: pointer; color: var(--text); }
 .notice-disclosure[open] .notice-full { white-space: pre-wrap; margin-top: var(--s-2); }
+/* Notifications: the overview drawn by dashboard/glance.js, and the page's own buttons. */
+.notifications-page .glance-headline { color: var(--text-strong); font-weight: 600; }
+.notifications-page .glance-tiles { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-3); }
+.notifications-page .glance-tile {
+  flex: 1 1 140px; max-width: 280px; min-width: 0; min-height: 76px; padding: var(--s-3) var(--s-4);
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1);
+  text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  border: 1px solid var(--hairline); border-radius: var(--r-lg); background: var(--surface);
+}
+.notifications-page .glance-tile-value { font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--text-strong); }
+.notifications-page .glance-tile-label { font-size: 13.5px; color: var(--text-muted); }
+.notifications-page .glance-drilldown { margin-top: var(--s-3); }
+.notifications-page .glance-drill-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.notifications-page :is(.btn-secondary, .glance-drill-back) {
+  min-height: 44px; padding: 0 var(--s-4); cursor: pointer; font-weight: 600; color: var(--text);
+  border: 1px solid var(--hairline-strong); border-radius: var(--r-md); background: transparent;
+}
+.notifications-page :is(.glance-tile, .btn-secondary, .glance-drill-back):hover { border-color: var(--accent); }
+.notifications-page .detail-card-grid ~ .btn-secondary { margin: var(--s-3) var(--s-3) 0 0; }
 
 
 /* A long approval inbox stays within the screen; all received actions remain reachable. */

@@ -45,7 +45,7 @@
  *
  * Config:
  *   Reads `authToken` and `port` from `.instar/config.json` relative to cwd.
- *   `INSTAR_PORT` env var overrides the config port.
+ *   `INSTAR_PORT` env var overrides the config port. A config without `port` means 4040.
  *
  * Exit codes:
  *   0 — value or names printed successfully
@@ -100,7 +100,8 @@ try {
   const config = JSON.parse(fs.readFileSync('.instar/config.json', 'utf-8'));
   if (!authToken && typeof config.authToken === 'string') authToken = config.authToken;
   if (!agentId && typeof config.projectName === 'string') agentId = config.projectName;
-  port = config.port;
+  // An installation that never chose a port has none in its config: the server then listens on 4040 (Config.ts).
+  port = config.port ?? 4040;
 } catch (e) {
   if (!authToken) {
     process.stderr.write('cannot read .instar/config.json: ' + e.message + '\n');
@@ -108,7 +109,7 @@ try {
   }
 }
 
-// Port resolution: env > config. Mirrors the telegram-reply.sh precedence
+// Port resolution: env > config (4040 when a readable config names none). Mirrors the telegram-reply.sh precedence
 // so a single explicit INSTAR_PORT override flows through every agent script.
 const resolvedPort = process.env.INSTAR_PORT || port;
 if (!resolvedPort) {

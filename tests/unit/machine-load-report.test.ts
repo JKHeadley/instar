@@ -2,7 +2,10 @@
  * machineLoadReport (trustworthy-machine-load-and-mesh-floor spec, Part B1–B2):
  * every verdict row on both sides, the receive clamp, freshness, and the sampler.
  */
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clampLoadReport,
   deriveLoadVerdict,
@@ -359,5 +362,93 @@ describe('swap-out rate', () => {
     expect(s.read()!.swapActive).toBe(false);
     await s.sampleOnce(); // counter went backwards (restart of the counter): unknown
     expect(s.read()!.swapActive).toBeNull();
+  });
+});
+
+// ── Disk space of the agent home's volume, in every report ─────────────────
+
+describe('disk space in the report', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const GB = 1024 ** 3;
+  type Deps = NonNullable<ConstructorParameters<typeof MachineLoadSampler>[0]>;
+  const sampler = (over: Deps) => new MachineLoadSampler({
+    platform: 'darwin', readMemAvailablePct: async () => 55, readNativePressure: async () => 'normal', readSwap: async () => null,
+    // Made-up processors, never the test machine's own load.
+    cpus: () => [{ times: { user: 1, nice: 0, sys: 1, idle: 1, irq: 0 } }], loadavg: () => [0.1, 0.1, 0.1], bootId: 'b', ...over,
+  });
+  const reportOf = async (over: Deps) => { const s = sampler(over); await s.sampleOnce(); return s.read()!; };
+
+  it('the real reader: free and total bytes of the volume that holds the agent home', async () => {
+    const r = await reportOf({ agentHome: os.tmpdir() });
+    const now = fs.statfsSync(os.tmpdir());
+    expect(r.diskTotalBytes).toBe(now.blocks * now.bsize);
+    expect(r.diskFreeBytes).toBeGreaterThanOrEqual(0);
+    expect(r.diskFreeBytes!).toBeLessThanOrEqual(r.diskTotalBytes!);
+  });
+
+  it('a folder that is not there, and no folder at all: null, and the rest of the report stands', async () => {
+    const gone = path.join(os.tmpdir(), 'load-report-no-such-folder', 'home');
+    expect(await reportOf({ agentHome: gone })).toMatchObject({ diskFreeBytes: null, diskTotalBytes: null, memAvailablePct: 55 });
+    expect(await reportOf({})).toMatchObject({ diskFreeBytes: null, diskTotalBytes: null, memAvailablePct: 55 });
+  });
+
+  it('a full disk is a true 0, never null', async () => {
+    expect(await reportOf({ readDisk: async () => ({ freeBytes: 0, totalBytes: 100 * GB }) })).toMatchObject({ diskFreeBytes: 0, diskTotalBytes: 100 * GB });
+  });
+
+  it('a reading that makes no sense is null', async () => {
+    expect(await reportOf({ readDisk: async () => ({ freeBytes: Number.NaN, totalBytes: 0 }) })).toMatchObject({ diskFreeBytes: null, diskTotalBytes: null });
+  });
+
+  it('a full disk changes neither the verdict nor the memory flag', async () => {
+    const s = sampler({ readDisk: async () => ({ freeBytes: 0, totalBytes: 100 * GB }) });
+    for (let i = 0; i < 3; i++) await s.sampleOnce();
+    expect(s.read()).toMatchObject({ verdict: 'ok', memoryPressured: false });
+  });
+
+  it('a read that never ends: start() returns with the rest of the report, and no second read opens beside it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const open: Array<(v: { freeBytes: number; totalBytes: number }) => void> = [];
+    const s = sampler({ readDisk: () => new Promise((resolve) => { open.push(resolve); }) });
+    let started = false;
+    const start = s.start().then(() => { started = true; });
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect([open.length, started]).toEqual([1, false]);
+    await vi.advanceTimersByTimeAsync(1);
+    await start;
+    s.stop();
+    expect(s.read()).toMatchObject({ seq: 0, diskFreeBytes: null, diskTotalBytes: null, memAvailablePct: 55, memPressureNative: 'normal' });
+
+    await s.sampleOnce(); // the first read is still open: no wait, no second one
+    expect(s.read()).toMatchObject({ seq: 1, diskFreeBytes: null, memAvailablePct: 55 });
+    expect(open.length).toBe(1);
+
+    open[0]!({ freeBytes: 1 * GB, totalBytes: 9 * GB }); // it ends at last: its old numbers are not used, the next sample reads again
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.read()!.diskFreeBytes).toBeNull();
+    const next = s.sampleOnce();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open.length).toBe(2);
+    open[1]!({ freeBytes: 2 * GB, totalBytes: 9 * GB });
+    await next;
+    expect(s.read()).toMatchObject({ diskFreeBytes: 2 * GB, diskTotalBytes: 9 * GB });
+  });
+
+  it('on receipt: good numbers and a true 0 stay, bad ones become null', () => {
+    const base = { bootId: 'b1', seq: 1, sampleAgeMs: 0 };
+    expect(clampLoadReport({ ...base, diskFreeBytes: 0, diskTotalBytes: 9 * GB })).toMatchObject({ diskFreeBytes: 0, diskTotalBytes: 9 * GB });
+    expect(clampLoadReport({ ...base, diskFreeBytes: -1, diskTotalBytes: 'much' })).toMatchObject({ diskFreeBytes: null, diskTotalBytes: null });
+    expect(clampLoadReport({ ...base, diskFreeBytes: null, diskTotalBytes: null })).toMatchObject({ diskFreeBytes: null, diskTotalBytes: null });
+  });
+
+  it('on receipt: a report from older code stays without the fields', () => {
+    const r = clampLoadReport({ bootId: 'b1', seq: 1, sampleAgeMs: 0 })!;
+    expect('diskFreeBytes' in r || 'diskTotalBytes' in r).toBe(false);
+  });
+
+  it('the server gives the agent home at every place where it builds the sampler', () => {
+    const built = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8').split('new loadMod.MachineLoadSampler({').slice(1);
+    expect(built.length).toBeGreaterThan(0);
+    for (const b of built) expect(b.trimStart().split('\n')[0]).toBe('agentHome: path.dirname(config.stateDir),');
   });
 });
