@@ -64,9 +64,9 @@ function rig(o: { tap?: boolean | 'default'; group?: string } = {}) {
     kind: 'tap', receiptId: `tg-callback:q${n}`, uniqueKey: `tg-callback:q${n}`, adapter: 'telegram', senderId: String(OWNER), chatId: o.group ?? GROUP, chatType: 'supergroup',
     topicId: String(card.topicId ?? 1), messageId: String(card.messageId), text: card.button!.data, senderIsBot: false, forwarded: false,
     receivedAt: new Date().toISOString(), receivedBy: 'self', ...over }; };
-  const ask = (change: TrustChange = openPr('one'), raisedBy = 'sid:asker') => box.rt.service.proposeForAdmission(change, 'owner', { raisedBy });
+  const ask = (change: TrustChange = openPr('one'), raisedBy = 'sid:asker') => box.rt.service.proposeForAdmission(change, 'owner', { raisedBy, originConversation: `telegram:topic:${TOPIC}` });
   // Before the owner has accepted this chat a tool call saves nothing; a request the owner raises still waits for it.
-  const propose = (change: TrustChange = openPr('one')) => box.rt.service.propose(change, 'owner', { raisedBy: 'sid:asker' });
+  const propose = (change: TrustChange = openPr('one')) => box.rt.service.propose(change, 'owner', { raisedBy: 'sid:asker', originConversation: `telegram:topic:${TOPIC}` });
   const cards = () => topics.filter((t) => t.button);
   const records = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   const approvals = () => records().filter((r) => r.recordType === 'consumption');
@@ -307,7 +307,7 @@ describe('the tap', () => {
   });
   it('a withdrawn request is refused, and the card is told so in its topic', async () => {
     const { r, card, req } = await carded();
-    expect(await r.rt.service.withdraw(req.requestId)).toMatchObject({ ok: true, cardTold: true });
+    expect(await r.rt.service.withdraw(req.requestId, `telegram:topic:${TOPIC}`)).toMatchObject({ ok: true, cardTold: true });
     expect(r.topics.at(-1)).toMatchObject({ topicId: TOPIC, replyTo: card.messageId });
     expect(await r.rt.tap(r.tapOn(card), true)).toContain('closed');
   });

@@ -20,7 +20,7 @@ import {
   proofCovers, proposalHashOf, slackRoleRaises, type OperatorProof,
 } from '../TrustRaiseGuard.js';
 import { AccountPathService, proofSubject, type DeviceDirectory, type DirectChatPort, type ProposeResult, type ReceiptOutcome } from './AccountPathService.js';
-import { baselineClaimKey, LocalFileTrustSink, TrustJourneyStore, TRUST_JOURNEY_STORE_KEY, TRUST_GRANT_RECORD_KIND, type TrustChange, type TrustRecord, type TrustRecordSink } from './TrustJourneyStore.js';
+import { baselineClaimKey, LocalFileTrustSink, TrustJourneyStore, TRUST_JOURNEY_STORE_KEY, TRUST_GRANT_RECORD_KIND, recordConversation, type TrustChange, type TrustRecord, type TrustRecordSink } from './TrustJourneyStore.js';
 import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from './proofCheck.js';
 import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
@@ -164,6 +164,10 @@ export interface AdmitOptions {
   startedAt?: number;
   /** Who raised the request, as the calling session named itself: recorded on the card's request as a label only (main's admission origin). */
   raisedBy?: string;
+  /** Durable conversation key that owns the request, when the server verified one. */
+  originConversation?: string;
+  /** Resolve the conversation only when this admission needs to store a request or deferred record. */
+  resolveConversation?: () => Promise<string | undefined>;
 }
 
 export interface TrustAccountPathRuntime {
@@ -173,7 +177,7 @@ export interface TrustAccountPathRuntime {
   holdsLease(): boolean;
   /** The server binds its paired-device registry here once it exists (app-trust-approval). */
   bindDevices(devices: DeviceDirectory | null): void;
-  propose(change: TrustChange): Promise<ProposeResult>;
+  propose(change: TrustChange, opts?: { originConversation?: string }): Promise<ProposeResult>;
   /** A receipt from an adapter's own inbound path on this machine. */
   ingest(r: Receipt): Promise<ReceiptOutcome>;
   /** An Approve tap from Telegram; answers the words to show the person who tapped. */
@@ -187,7 +191,7 @@ export interface TrustAccountPathRuntime {
    * Section 3, server-carried split parts: stores the remaining parts and proposes part 0's card. Each later part is proposed
    * automatically once the previous part reads back as `match` (onDescriptionMatch), and each still needs the owner's approval.
    */
-  proposeSplit(toolName: string, repository: string, prNumber: number, parts: string[], raisedBy?: string): Promise<SplitResult>;
+  proposeSplit(toolName: string, repository: string, prNumber: number, parts: string[], raisedBy?: string, originConversation?: string): Promise<SplitResult>;
   /** Called with every `match` readback: proposes the next part of a server-carried split, if this approval was a part. */
   onDescriptionMatch(approvalId: string): Promise<ProposeResult | null>;
   /**
@@ -699,10 +703,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       `tj:pr-description-caller-capability:${ask.requestId}`);
     return w.ok ? { ...ask, callerCapability: capability } : ask;
   };
-  const timedProposeForAdmission = async (change: TrustChange, raisedBy: string | undefined, describes = false): Promise<ProposeResult> => {
+  const timedProposeForAdmission = async (change: TrustChange, raisedBy: string | undefined, describes = false, originConversation?: string): Promise<ProposeResult> => {
     const t0 = Date.now();
     let ask: ProposeResult;
-    try { ask = await service.proposeForAdmission(change, 'owner', { raisedBy }); } finally {
+    try { ask = await service.proposeForAdmission(change, 'owner', { raisedBy, originConversation }); } finally {
       const ms = Date.now() - t0;
       const keep = tuned('deliveryReserveSamples');
       deliverySamples.push(ms);
@@ -724,7 +728,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
 
   /** Description route: the description diff card, with the most context that fits, or `too-large-change` saying how much fit. */
   const proposeDescriptionDiff = async (toolName: string, effect: DerivedEffect, edit: DescriptionTarget, pr: LivePullRequest, why?: string, raisedBy?: string, replaces?: string[],
-    split?: { splitId: string; part: number; of: number; predecessor?: string }, mint = true, queueOnFull = true): Promise<ProposeResult> => {
+    split?: { splitId: string; part: number; of: number; predecessor?: string }, mint = true, queueOnFull = true, originConversation?: string): Promise<ProposeResult> => {
     const header = diffCardHeader(edit.prNumber, pr.title, edit.repository);
     const fit = fitDiffCard(pr.body, edit.body, header, MAX_CARD_SUMMARY_CHARS, replaces?.length ? BASELINE_REPLACES_NOTICE : undefined);
     let entries: string[];
@@ -747,11 +751,11 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       prNumber: edit.prNumber, title: escapedTitle(pr.title), oldBodySha: bodySha(pr.body), newBodySha: bodySha(edit.body), entries,
       ...(replaces?.length ? { replaces: [...replaces].sort() } : {}),
       ...(split ? { split } : {}), ...(fullDiff ? { fullDiff } : {}),
-    }, raisedBy, mint);
+    }, raisedBy, mint, originConversation);
     if (ask.status === 'too-large') return { status: 'too-large-change', message: ask.message };
     // Round 7: the open-request cap is a display budget for this route, not a rejection. A description request over it is
     // kept and sent by the server when the person's queue has room (drainWaiting).
-    if (ask.status === 'too-many-open' && queueOnFull) return keepWaiting(toolName, edit, bodySha(pr.body), raisedBy, 'queue-full', split);
+    if (ask.status === 'too-many-open' && queueOnFull) return keepWaiting(toolName, edit, bodySha(pr.body), raisedBy, 'queue-full', split, undefined, originConversation);
     return why ? { ...ask, message: [why, 'message' in ask ? ask.message : undefined].filter(Boolean).join(' ') } as ProposeResult : ask;
   };
 
@@ -793,7 +797,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     : reason === 'baseline-unreadable' ? { status: 'baseline-unreadable', message: BASELINE_UNREADABLE_KEPT }
     : reason === 'handover-pending' ? { status: 'handover-pending', message: HANDOVER_PENDING_KEPT } : { status: 'baseline-taken', message: BASELINE_TAKEN_WAITING };
   const notKept = (why: 'too-large-to-keep' | 'waiting-full' | 'not-recorded', detail: string): ProposeResult => ({ status: 'not-kept', reason: why, message: NOT_KEPT_MESSAGES[why](detail) });
-  const keepWaiting = async (toolName: string, edit: DescriptionTarget, heldSha: string, raisedBy?: string, reason: WaitReason = 'baseline-held', split?: SplitBinding, parts?: string[]): Promise<ProposeResult> => {
+  const keepWaiting = async (toolName: string, edit: DescriptionTarget, heldSha: string, raisedBy?: string, reason: WaitReason = 'baseline-held', split?: SplitBinding, parts?: string[], originConversation?: string): Promise<ProposeResult> => {
     const identity = parts
       ? `split:${edit.repository.toLowerCase()}#${edit.prNumber}:${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`
       : deriveEffect(toolName, { repository_full_name: edit.repository, pr_number: edit.prNumber, body: edit.body })?.actionIdentity ?? `${edit.repository}#${edit.prNumber}`;
@@ -817,23 +821,27 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       d.log?.('pr-description-waiting-full', { count: totals.count, bytes: totals.bytes, adding: bytes });
       return notKept('waiting-full', `${totals.count} requests and ${totals.bytes} bytes are already kept`);
     }
+    await recordConversation(store, waitId, originConversation, d.log);
     const w = await store.write('pr-description-waiting', full, key);
     if (!w.ok) { d.log?.('pr-description-waiting-not-recorded', { waitId }); return notKept('not-recorded', 'the journal write failed'); }
     return waitAnswer(reason);
   };
 
   /** The rest of a split once its baseline is read: the record (one replicated entry) and part 1's card. */
-  const startSplit = async (toolName: string, repository: string, prNumber: number, parts: string[], livePr: LivePullRequest, raisedBy?: string, mint = true): Promise<SplitResult> => {
+  const startSplit = async (toolName: string, repository: string, prNumber: number, parts: string[], livePr: LivePullRequest, raisedBy?: string, mint = true, originConversation?: string): Promise<SplitResult> => {
     const bad = (status: number, error: string, detail: string): SplitResult => ({ ok: false, status, error, detail });
     const live = { pr: livePr };
     const effects = parts.map((body) => deriveEffect(toolName, { repository_full_name: repository, pr_number: prNumber, body }));
     const oldBodySha = bodySha(live.pr.body);
     const splitId = `split-${createHash('sha256').update(JSON.stringify({ repository: repository.toLowerCase(), prNumber, oldBodySha, parts })).digest('hex').slice(0, 24)}`;
     if (!store.split(splitId)) {
+      await recordConversation(store, splitId, originConversation, d.log);
       const w = await store.write('pr-description-split', { splitId, toolName, repository, prNumber, oldBodySha, parts, ...(raisedBy ? { raisedBy } : {}) }, `tj:pr-description-split:${splitId}`);
       if (!w.ok) return bad(500, 'not-recorded', 'The split could not be saved, so no card was sent.');
     }
-    const first = await proposeDescriptionDiff(toolName, effects[0]!, { repository, prNumber, body: parts[0]! }, live.pr, undefined, raisedBy, undefined, { splitId, part: 0, of: parts.length }, mint);
+    // Only the saved record names the owner: a failed write or a concurrent creator never makes this caller the owner of one part.
+    const savedConversation = store.requestConversation(splitId)?.originConversation;
+    const first = await proposeDescriptionDiff(toolName, effects[0]!, { repository, prNumber, body: parts[0]! }, live.pr, undefined, raisedBy, undefined, { splitId, part: 0, of: parts.length }, mint, true, savedConversation);
     return { ok: true, splitId, first };
   };
 
@@ -933,7 +941,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const live = await readPr(w.repository, w.prNumber, PR_ADMISSION_DEADLINE_LOCAL_MS);
         if (!live.ok) { await failed(live.why === 'failed' ? 'baseline-unreadable' : 'no-read-access'); return; }
         if (parts) {
-          const r = await startSplit(w.toolName, w.repository, w.prNumber, parts, live.pr, w.raisedBy, false);
+          const r = await startSplit(w.toolName, w.repository, w.prNumber, parts, live.pr, w.raisedBy, false, store.requestConversation(w.waitId)?.originConversation);
           if (r.ok && 'first' in r) asks.push(r.first);
           if (r.ok) await close('proposed', 'first' in r ? r.first.status : 'kept'); else await failed(r.error);
           return;
@@ -950,8 +958,8 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         // The original caller's request has ended, so no caller capability is minted: a non-match result reaches the Chief
         // at once, and after a restart the Chief's capability is re-issued (section 4).
         const ask = hold.held
-          ? await proposeDescriptionDiff(w.toolName, effect, edit, live.pr, BASELINE_TAKEN_REPLACEMENT_CARD, w.raisedBy, hold.holders, split, false, false)
-          : await proposeDescriptionDiff(w.toolName, effect, edit, live.pr, undefined, w.raisedBy, undefined, split, false, false);
+          ? await proposeDescriptionDiff(w.toolName, effect, edit, live.pr, BASELINE_TAKEN_REPLACEMENT_CARD, w.raisedBy, hold.holders, split, false, false, store.requestConversation(w.waitId)?.originConversation)
+          : await proposeDescriptionDiff(w.toolName, effect, edit, live.pr, undefined, w.raisedBy, undefined, split, false, false, store.requestConversation(w.waitId)?.originConversation);
         // Still no room in the person's queue: no attempt is counted; checked again at the cap. Past waitingQueueMaxMs it
         // pauses the same way (the Chief told once), and stays kept until room frees or a decision retires it.
         if (ask.status === 'too-many-open') {
@@ -1072,12 +1080,18 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     return { reinvoked, unreached };
   };
 
-  const baselineTakenAnswer = async (toolName: string, effect: DerivedEffect, edit: DescriptionTarget, pr: LivePullRequest, holders: string[], settled: boolean, raisedBy?: string): Promise<ProposeResult> => {
-    if (!settled) return keepWaiting(toolName, edit, bodySha(pr.body), raisedBy);
-    return proposeDescriptionDiff(toolName, effect, edit, pr, BASELINE_TAKEN_REPLACEMENT_CARD, raisedBy, holders);
+  const baselineTakenAnswer = async (toolName: string, effect: DerivedEffect, edit: DescriptionTarget, pr: LivePullRequest, holders: string[], settled: boolean, raisedBy?: string, originConversation?: string): Promise<ProposeResult> => {
+    if (!settled) return keepWaiting(toolName, edit, bodySha(pr.body), raisedBy, 'baseline-held', undefined, undefined, originConversation);
+    return proposeDescriptionDiff(toolName, effect, edit, pr, BASELINE_TAKEN_REPLACEMENT_CARD, raisedBy, holders, undefined, true, true, originConversation);
   };
 
   const admitInner = async (toolName: string, toolInput: unknown, opts: AdmitOptions): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }> => {
+    let resolvedConversation = opts.originConversation;
+    let conversationResolved = opts.originConversation !== undefined;
+    const resolveOrigin = async (): Promise<string | undefined> => {
+      if (!conversationResolved) { conversationResolved = true; resolvedConversation = await opts.resolveConversation?.(); }
+      return resolvedConversation;
+    };
       const started = opts.startedAt ?? Date.now();
       const effect = deriveEffect(toolName, toolInput);
       const { rawInput, uncardable, edit, smallEdit } = descriptionEligibility(toolName, toolInput);
@@ -1174,14 +1188,14 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         // (`handover-pending`) and the approval stays unused; the server re-invokes the caller once it can be made.
         // Single-machine installations (no lease epoch, or epoch 0 with no lease coordinator) are not affected.
         if (handoverPending(epoch)) {
-          return { decision: { verdict: 'ask', why: 'handover-pending' }, effect, ask: await keepWaiting(toolName, edit, bodySha(live.pr.body), opts.raisedBy, 'handover-pending') };
+          return { decision: { verdict: 'ask', why: 'handover-pending' }, effect, ask: await keepWaiting(toolName, edit, bodySha(live.pr.body), opts.raisedBy, 'handover-pending', undefined, undefined, await resolveOrigin()) };
         }
         const liveSha = bodySha(live.pr.body);
         // One dispatch per baseline: another dispatch holds this baseline until the evidence releases it.
         const hold = store.baselineHold(edit.repository, edit.prNumber, pending.oldBodySha, pending.approvalId);
         if (hold.held) {
           await resolveDescription(pending, effect, edit, 'void', opts.caller, 'baseline-taken');
-          return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: await baselineTakenAnswer(toolName, effect, edit, live.pr, hold.holders, hold.settled, opts.raisedBy) };
+          return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: await baselineTakenAnswer(toolName, effect, edit, live.pr, hold.holders, hold.settled, opts.raisedBy, await resolveOrigin()) };
         }
         // The single-winner baseline key, under the same epoch: two machines can never both dispatch against one baseline.
         claimsInFlight.add(pending.approvalId);
@@ -1214,15 +1228,15 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (decision.verdict === 'ask' && effect) {
         // Round 7, No Manual Work: a transient read failure keeps the request (drainWaiting reads again with backoff); only a
         // missing access, which no retry fixes, is answered as such.
-        if (edit && budgetSpent) return { decision, effect, ask: await keepWaiting(toolName, edit, 'unread', opts.raisedBy, 'baseline-unreadable') };
+        if (edit && budgetSpent) return { decision, effect, ask: await keepWaiting(toolName, edit, 'unread', opts.raisedBy, 'baseline-unreadable', undefined, undefined, await resolveOrigin()) };
         if (edit && live) {
-          if (!live.ok) return { decision, effect, ask: live.why === 'failed' ? await keepWaiting(toolName, edit, 'unread', opts.raisedBy, 'baseline-unreadable') : { status: 'baseline-unreadable', message: BASELINE_UNREADABLE_NO_ACCESS } };
+          if (!live.ok) return { decision, effect, ask: live.why === 'failed' ? await keepWaiting(toolName, edit, 'unread', opts.raisedBy, 'baseline-unreadable', undefined, undefined, await resolveOrigin()) : { status: 'baseline-unreadable', message: BASELINE_UNREADABLE_NO_ACCESS } };
           const liveSha = bodySha(live.pr.body);
           if (liveSha === bodySha(edit.body)) return { decision, effect, ask: { status: 'no-change', message: NO_CHANGE } };
           // A card against a description another approved edit holds would be voided at dispatch: refuse while that edit is
           // unsettled, or offer the replacement card once it was not seen to land.
           const hold = store.baselineHold(edit.repository, edit.prNumber, liveSha, pending?.approvalId ?? null);
-          if (hold.held && !hold.settled) return { decision, effect, ask: await keepWaiting(toolName, edit, liveSha, opts.raisedBy) };
+          if (hold.held && !hold.settled) return { decision, effect, ask: await keepWaiting(toolName, edit, liveSha, opts.raisedBy, 'baseline-held', undefined, undefined, await resolveOrigin()) };
           // An unused approval made against an earlier description is voided before a fresh card.
           let why: string | undefined;
           if (pending && pending.oldBodySha !== bodySha(live.pr.body)) {
@@ -1230,12 +1244,12 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
             await resolveDescription(pending, effect, edit, 'void', opts.caller, 'baseline-changed');
             why = BASELINE_CHANGED;
           }
-          if (hold.held) return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, [why, BASELINE_TAKEN_REPLACEMENT_CARD].filter(Boolean).join(' '), opts.raisedBy, hold.holders) };
-          return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, why, opts.raisedBy) };
+          if (hold.held) return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, [why, BASELINE_TAKEN_REPLACEMENT_CARD].filter(Boolean).join(' '), opts.raisedBy, hold.holders, undefined, true, true, await resolveOrigin()) };
+          return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, why, opts.raisedBy, undefined, undefined, true, true, await resolveOrigin()) };
         }
         if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
         // A small description edit is read back too, so its card's caller gets a closure capability (section 4).
-        const ask = await timedProposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, opts.raisedBy, !!smallEdit);
+        const ask = await timedProposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, opts.raisedBy, !!smallEdit, await resolveOrigin());
         return { decision, effect, ask };
       }
       return { decision, effect };
@@ -1249,13 +1263,13 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     ...(d.notifyOwner ? { notifyOwner: d.notifyOwner } : {}),
     holdsLease: () => d.holdsLease(),
     bindDevices: (devices) => service.bindDevices(devices),
-    propose: async (c) => {
+    propose: async (c, opts = {}) => {
       // SEC-162: settings are per machine, and an approval is applied on the lease holder (the only
       // machine that consumes receipts). A settings card asked elsewhere would change the wrong machine.
       if (c.kind === 'config-patch' && !d.holdsLease()) {
         return { status: 'other-machine', message: 'This machine does not take approvals, and an approved change would be made on the lead machine instead of this one. Ask for this change on the lead machine.' };
       }
-      return service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c);
+      return service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c, 'owner', opts);
     },
     async ingest(r) {
       if (!service.claims(r)) return 'not-for-us';
@@ -1281,7 +1295,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
     },
     readPullRequest: (repository, prNumber, deadlineMs) => readPr(repository, prNumber, deadlineMs),
-    async proposeSplit(toolName, repository, prNumber, parts, raisedBy) {
+    async proposeSplit(toolName, repository, prNumber, parts, raisedBy, originConversation) {
       const bad = (status: number, error: string, detail: string): SplitResult => ({ ok: false, status, error, detail });
       if (!d.holdsLease()) return bad(409, 'not-holder', 'Only the lead machine carries a split; try again there.');
       // Round 7: no part count ceiling. The parts are approved one card at a time, and the only limit is the journal floor
@@ -1303,13 +1317,13 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (!live.ok) {
         if (live.why !== 'failed') return bad(503, 'baseline-unreadable', BASELINE_UNREADABLE_NO_ACCESS);
         // Round 7: a transient read failure keeps the split; drainWaiting starts it with its own bounded retry.
-        const kept = await keepWaiting(toolName, { repository, prNumber, body: '' }, 'unread', raisedBy, 'baseline-unreadable', undefined, parts);
+        const kept = await keepWaiting(toolName, { repository, prNumber, body: '' }, 'unread', raisedBy, 'baseline-unreadable', undefined, parts, originConversation);
         // Round 8: "kept" only when the split is a durable record; otherwise the refusal and its reason.
         if (kept.status === 'not-kept') return bad(kept.reason === 'waiting-full' ? 429 : kept.reason === 'too-large-to-keep' ? 413 : 503, kept.reason, kept.message);
         const waitId = store.waitingRequests().find((w) => w.repository === repository && w.prNumber === prNumber && Array.isArray(w.parts))?.waitId ?? '';
         return { ok: true, kept: true, waitId, detail: ('message' in kept && kept.message) ? kept.message : BASELINE_UNREADABLE_KEPT };
       }
-      return startSplit(toolName, repository, prNumber, parts, live.pr, raisedBy);
+      return startSplit(toolName, repository, prNumber, parts, live.pr, raisedBy, true, originConversation);
     },
     async onDescriptionMatch(approvalId) {
       const consumption = store.consumption(approvalId);
@@ -1327,10 +1341,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (store.unusedDescriptionApproval(actionIdentityOf(sp.toolName, input))) return null;
       const live = await readPr(sp.repository, sp.prNumber, PR_ADMISSION_DEADLINE_LOCAL_MS);
       // Round 7: an unreadable description keeps the next part (drainWaiting reads again with its own backoff), never drops it.
-      if (!live.ok) { d.log?.('pr-description-split-next-unreadable', { splitId: sp.splitId, part: next }); return keepWaiting(sp.toolName, { repository: sp.repository, prNumber: sp.prNumber, body }, 'unread', undefined, 'baseline-unreadable', { splitId: sp.splitId, part: next, of: sp.parts.length, predecessor: approvalId }); }
+      if (!live.ok) { d.log?.('pr-description-split-next-unreadable', { splitId: sp.splitId, part: next }); return keepWaiting(sp.toolName, { repository: sp.repository, prNumber: sp.prNumber, body }, 'unread', undefined, 'baseline-unreadable', { splitId: sp.splitId, part: next, of: sp.parts.length, predecessor: approvalId }, undefined, store.requestConversation(sp.splitId)?.originConversation); }
       return proposeDescriptionDiff(sp.toolName, effect, { repository: sp.repository, prNumber: sp.prNumber, body }, live.pr, undefined, undefined, undefined,
         // No caller request answers here, so no caller capability is minted: its result reaches the Chief at once.
-        { splitId: sp.splitId, part: next, of: sp.parts.length, predecessor: approvalId }, false);
+        { splitId: sp.splitId, part: next, of: sp.parts.length, predecessor: approvalId }, false, true, store.requestConversation(sp.splitId)?.originConversation);
     },
     async onDescriptionSettled() {
       // Round 7: a settlement is only a nudge. Every kept request has its own bounded drain, so a settlement drains the

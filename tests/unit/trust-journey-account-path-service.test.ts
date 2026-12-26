@@ -213,6 +213,63 @@ describe('AccountPathService', () => {
     const a = await svc.propose(change);
     expect((a as { deduped?: boolean }).deduped).toBe(true);
   });
+
+  it('binds the first request to its conversation and refuses withdrawal from another one', async () => {
+    await svc.onReceipt(receipt(statement()));
+    const first = await svc.propose(change, 'owner', { originConversation: 'telegram:topic:first' });
+    expect(first.status).toBe('sent');
+    const id = (first as { requestId: string }).requestId;
+    expect(store.requestConversation(id)?.originConversation).toBe('telegram:topic:first');
+    const repeat = await svc.propose(change, 'owner', { originConversation: 'telegram:topic:second' });
+    expect((repeat as { deduped?: boolean }).deduped).toBe(true);
+    expect(store.requestConversation(id)?.originConversation).toBe('telegram:topic:first');
+    expect(await svc.withdraw(id, 'telegram:topic:second')).toMatchObject({ ok: false, reason: 'wrong-conversation' });
+    expect(await svc.withdraw(id, 'telegram:topic:first')).toMatchObject({ ok: true, status: 'withdrawn' });
+  });
+
+  it('keeps the first origin while delivery is still running, and a refused withdrawal leaves approval usable', async () => {
+    await svc.onReceipt(receipt(statement()));
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const originalSend = chat.sendDirect.bind(chat);
+    chat.sendDirect = async (...args: Parameters<FakeChat['sendDirect']>) => { await blocked; return originalSend(...args); };
+    const firstPromise = svc.propose(change, 'owner', { originConversation: 'telegram:topic:first' });
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = await svc.propose(change, 'owner', { originConversation: 'telegram:topic:second' });
+    expect((second as { deduped?: boolean }).deduped).toBe(true);
+    const id = (second as { requestId: string }).requestId;
+    expect(store.requestConversation(id)?.originConversation).toBe('telegram:topic:first');
+    release();
+    const first = await firstPromise;
+    expect(first.status).toBe('sent');
+    const card = chat.sent.at(-1)!;
+    const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
+    expect(await svc.withdraw(id, 'telegram:topic:second')).toMatchObject({ ok: false, reason: 'wrong-conversation' });
+    expect(await svc.onReceipt(receipt(`approve ${code}`, { replyToMessageId: card.messageId }))).toBe('approved');
+  });
+
+  it('sends the request when the conversation companion write fails, but cannot withdraw it', async () => {
+    await svc.onReceipt(receipt(statement()));
+    const originalWrite = store.write.bind(store);
+    store.write = async (recordType, fields, key) => recordType === 'request-conversation'
+      ? { ok: false, recordKey: key ?? '' }
+      : originalWrite(recordType, fields, key) as Promise<{ ok: boolean; recordKey: string }>;
+    const p = await svc.propose(change, 'owner', { originConversation: 'telegram:topic:first' });
+    expect(p.status).toBe('sent');
+    const id = (p as { requestId: string }).requestId;
+    expect(await svc.withdraw(id, 'telegram:topic:first')).toMatchObject({ ok: false, reason: 'wrong-conversation' });
+  });
+
+  it('leaves requests without a conversation unwithdrawable', async () => {
+    await svc.onReceipt(receipt(statement()));
+    const p = await svc.propose(change);
+    expect(p.status).toBe('sent');
+    const id = (p as { requestId: string }).requestId;
+    const repeat = await svc.propose(change, 'owner', { originConversation: 'telegram:topic:second' });
+    expect((repeat as { deduped?: boolean }).deduped).toBe(true);
+    expect(store.requestConversation(id)).toBeNull();
+    expect(await svc.withdraw(id, 'telegram:topic:first')).toMatchObject({ ok: false, reason: 'wrong-conversation' });
+  });
 });
 
 describe('SEC-141: chat cards and request records cannot show one change and apply another', () => {

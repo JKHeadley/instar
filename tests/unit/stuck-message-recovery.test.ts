@@ -255,6 +255,29 @@ describe('recoverStuckMessages — Part D per-topic owner gate', () => {
     expect(entry.state).toBe('processing');
   });
 
+  it('gives a message in again when its conversation went to another machine, once per change', () => {
+    const led = MessageProcessingLedger.openMemory();
+    claim(led);
+    const reinjected: string[] = [];
+    let changed = true;
+    const pass = () => recoverStuckMessages({
+      ledger: led, holdsLease: () => true, epoch: 2, maxProcessingMs: -1,
+      reinject: (_t, _k, text) => reinjected.push(text),
+      ownerElsewhereReachable: () => true, ownerChangedSince: () => changed,
+    });
+    expect(pass().recovered).toBe(1);
+    changed = false; // the entry now counts from this second try
+    expect(pass().skipped).toBe(1);
+    expect(reinjected).toEqual(['do the thing']);
+  });
+
+  it('server.ts asks the placement record since the last try, for both holds', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf-8');
+    expect(src).toContain('ownerChangedSince(placed, entry.processingStartedAt ?? entry.receivedAt)');
+    expect(src).toContain('!failed, ownerChanged.has(entry.dedupeKey))');
+    expect(src).toContain('ownerChangedSince: entry => ownerChanged.has(entry.dedupeKey)');
+  });
+
   it('does NOT skip a topic this machine owns / unowned (re-feeds as today)', () => {
     const led = MessageProcessingLedger.openMemory();
     claim(led);

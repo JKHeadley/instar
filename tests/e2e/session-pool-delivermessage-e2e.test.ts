@@ -18,6 +18,10 @@ import { MeshRpcDispatcher, signEnvelope, type MeshCommand } from '../../src/cor
 import { createDeliverMessageHandler } from '../../src/core/DeliverMessageHandler.js';
 import { SessionOwnershipRegistry, InMemorySessionOwnershipStore } from '../../src/core/SessionOwnershipRegistry.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
+import { SessionRouter, type SessionRouterDeps } from '../../src/core/SessionRouter.js';
+import { PlacementExecutor } from '../../src/core/PlacementExecutor.js';
+import { ownerChangedSince } from '../../src/core/ForwardedTopicContext.js';
+import { recoverStuckMessages } from '../../src/messaging/stuckMessageRecovery.js';
 import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -110,6 +114,40 @@ describe('Session Pool deliverMessage — Tier-3 feature alive (§L4)', () => {
     const stale = await deliverMessage('evt-3', 'moved', epoch - 1);
     expect(stale.status).toBe(200);
     expect(stale.body.result.accepted).toBe('stale-ownership');
+  });
+
+  it('an unanswered message travels to the machine its conversation went to, once', async () => {
+    registry.cas({ type: 'place', machineId: 'OWNER' }, { sessionKey: '4242', sender: 'ROUTER', nonce: 'p2' });
+    registry.cas({ type: 'claim', machineId: 'OWNER' }, { sessionKey: '4242', sender: 'OWNER', nonce: 'c2' });
+    const routerLedger = MessageProcessingLedger.openMemory();
+    routerLedger.record('telegram:4242:7', { platform: 'telegram', topic: '4242', input: 'question' });
+    routerLedger.beginProcessing('telegram:4242:7', 1);
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const placed = [{ ts: at(-60_000), data: { owner: 'OLD' } }, { ts: at(20), data: { owner: 'OWNER' } }];
+    const router = new SessionRouter({
+      selfMachineId: 'ROUTER', placement: new PlacementExecutor(), machineRegistry: () => [],
+      resolveOwnership: () => ({ owner: 'OWNER', epoch: registry.read('4242')!.ownershipEpoch, status: 'active' }),
+      isMachineAlive: () => true, casClaimOwnership: () => ({ ok: false, epoch: 0 }),
+      deliverMessage: async (_target: string, m: { messageId: string; ownershipEpoch: number }) =>
+        (await deliverMessage(m.messageId, '4242', m.ownershipEpoch)).body.result,
+      handleLocally: async () => {}, spawnOnMachine: async () => { throw new Error('not expected'); },
+      queueMessage: () => 'refused', raiseAttention: () => {}, markOwnerSuspect: () => {}, sleep: async () => {},
+    } as unknown as SessionRouterDeps);
+    const sent: Array<Promise<{ action: string }>> = [];
+    const pass = () => recoverStuckMessages({
+      ledger: routerLedger, holdsLease: () => true, epoch: 2, maxProcessingMs: -1,
+      ownerElsewhereReachable: () => true, remoteReplyEvidence: () => 'unanswered',
+      ownerChangedSince: (e) => ownerChangedSince(placed, e.processingStartedAt!),
+      reinject: (topic, key, text) => { sent.push(router.route({ sessionKey: topic, messageId: `replay-${key}`, payload: text })); },
+    });
+    expect(pass().recovered).toBe(1);
+    expect(await sent[0]).toMatchObject({ action: 'forwarded', owner: 'OWNER', acked: true });
+    expect(ledger.get('replay-telegram:4242:7')).not.toBeNull(); // the new owner has it
+    await new Promise((r) => setTimeout(r, 40));
+    routerLedger.beginProcessing('telegram:4242:7', 2); // counted from the second try, later than the change
+    expect(pass().recovered).toBe(0);
+    expect(sent).toHaveLength(1);
+    routerLedger.close?.();
   });
 
   it('a non-router sender is refused by RBAC (403) — deliverMessage is router-only', async () => {

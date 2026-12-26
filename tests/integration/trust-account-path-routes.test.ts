@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { authMiddleware } from '../../src/server/middleware.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER, LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF } from '../../src/core/LifelineIngressSecret.js';
@@ -30,6 +31,7 @@ let app: express.Express;
 let nextId: number;
 let holder = true;
 let runtime: ReturnType<typeof createTrustJourneyRuntime>;
+let sessions: Array<{ id: string; tmuxSession: string }>;
 
 function boot() {
   const runtime = createTrustJourneyRuntime({
@@ -43,15 +45,19 @@ function boot() {
   });
   const ctx = {
     config: { projectName: 'test-project', projectDir: tmp, stateDir, port: 0, authToken: AUTH, sessions: {} as never, scheduler: {} as never },
-    sessionManager: { listRunningSessions: () => [] }, state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] },
+    sessionManager: { listRunningSessions: () => sessions, liveSessionHasId: async (tmux: string, id: string) => sessions.some((s) => s.tmuxSession === tmux && s.id === id) }, state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] },
     telegram: {
       isPolling: false, onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false,
       isAuthorizedSender: () => true, sendToTopic: async () => ({}), getOwnerUserId: () => OWNER, getChatId: () => '-100', getLifelineTopicId: () => 3,
+      getTopicForSession: (name: string) => name === 'session-a' || name === 'session-a-new' ? 42 : name === 'session-b' ? 43 : null,
+      getSessionForTopic: (topic: number) => sessions.find((s) => (s.tmuxSession === 'session-a' || s.tmuxSession === 'session-a-new') && topic === 42)?.tmuxSession
+        ?? sessions.find((s) => s.tmuxSession === 'session-b' && topic === 43)?.tmuxSession ?? null,
     },
     adaptiveTrust: trust, trustAccountPath: runtime, startTime: new Date(),
   } as unknown as RouteContext;
   app = express();
   app.use(express.json());
+  app.use(authMiddleware(AUTH)); // marks a full-key call, as in the real server; without it no caller has a conversation
   app.use('/', createRoutes(ctx));
   return runtime;
 }
@@ -65,6 +71,7 @@ beforeEach(() => {
   sent = [];
   nextId = 500;
   holder = true;
+  sessions = [{ id: 'id-a', tmuxSession: 'session-a' }, { id: 'id-b', tmuxSession: 'session-b' }];
   ProcessIntegrity.reset();
   ProcessIntegrity.initialize(VERSION, null);
   runtime = boot();
@@ -89,6 +96,7 @@ function forward(text: string, o: { secret?: boolean; serverSelf?: boolean; chat
 
 const statement = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'test-project' });
 const change = { kind: 'trust-grant', service: 'gmail', operation: 'write', level: 'autonomous' };
+const sessionHeaders = (id: string, name: string) => ({ 'X-Instar-Session-Id': id, 'X-Session-Name': name });
 
 async function openAndAccept(): Promise<{ code: string; cardId: number }> {
   const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
@@ -106,6 +114,36 @@ async function openAndAccept(): Promise<{ code: string; cardId: number }> {
 }
 
 describe('trust account path over HTTP', () => {
+  it('binds creation and withdrawal to the asking conversation through the real routes', async () => {
+    const first = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).set(sessionHeaders('id-a', 'session-a')).send({ change });
+    expect(first.status).toBe(202);
+    await forward(statement);
+    const card = sent.find((m) => m.text.includes('reply to this message with: approve'))!;
+    const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
+    const second = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).set(sessionHeaders('id-b', 'session-b')).send({ change });
+    expect(second.status).toBe(202);
+    expect(second.body.deduped).toBe(true);
+    const refused = await request(app).delete(`/trust/requests/${first.body.requestId}`).set('Authorization', `Bearer ${AUTH}`).set(sessionHeaders('id-b', 'session-b'));
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain('conversation that raised');
+    const approved = await forward(`approve ${code}`, { replyTo: card.messageId });
+    expect(approved.body.trustAccountPath).toBe('approved');
+  });
+
+  it('allows a restarted session in the same topic and refuses calls without a conversation', async () => {
+    const first = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).set(sessionHeaders('id-a', 'session-a')).send({ change: { ...change, operation: 'delete' } });
+    expect(first.status).toBe(202);
+    sessions = [{ id: 'id-a-new', tmuxSession: 'session-a-new' }, { id: 'id-b', tmuxSession: 'session-b' }];
+    const restarted = await request(app).delete(`/trust/requests/${first.body.requestId}`).set('Authorization', `Bearer ${AUTH}`).set(sessionHeaders('id-a-new', 'session-a-new'));
+    expect(restarted.status).toBe(200);
+    const noConversation = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change: { ...change, operation: 'modify' } });
+    expect(noConversation.status).toBe(202);
+    const refused = await request(app).delete(`/trust/requests/${noConversation.body.requestId}`).set('Authorization', `Bearer ${AUTH}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain('conversation that raised');
+    expect((await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`)).body.requests.find((r: { requestId: string }) => r.requestId === noConversation.body.requestId).status).toBe('open');
+  });
+
   it('the token alone cannot raise; the request lands as a card; approve <code> from the owner\'s private chat raises', async () => {
     const direct = await request(app).post('/trust/grant').set('Authorization', `Bearer ${AUTH}`).send({ ...change, statement: 'self' });
     expect(direct.status).toBe(403);

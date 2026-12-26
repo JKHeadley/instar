@@ -18,6 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { reviewWithinBudget } from '../../src/server/outboundGateBudget.js';
 import {
+  MessagingToneGate,
   buildDegradedToneResult,
   type ToneReviewResult,
 } from '../../src/core/MessagingToneGate.js';
@@ -99,6 +100,14 @@ describe('reviewWithinBudget — outbound gate budget', () => {
     expect(result.rule).toBe('');
   });
 
+  it('makes no retry promise when the provider fails before the budget expires', async () => {
+    const gate = new MessagingToneGate({ evaluate: async () => { throw new Error('provider unavailable'); } },
+      { failClosedOnExhaustion: true });
+    const result = await gate.review('Here is the answer.', { channel: 'telegram' });
+    expect(result).toMatchObject({ pass: false, failedClosed: true, rule: 'GATE_UNAVAILABLE',
+      suggestion: 'The review could not finish. This attempt did not send the message.' });
+  });
+
   it('FAILS CLOSED (holds) on budget-exceed when failClosedOnBudget=true (§Design 6 — closes the easiest bypass)', async () => {
     // Attacker-induced latency must not deliver an ungated message: the route
     // opts into fail-closed (gated by the failClosedOnExhaustion kill-switch).
@@ -116,6 +125,7 @@ describe('reviewWithinBudget — outbound gate budget', () => {
       true, // failClosedOnBudget
     );
     expect(result.pass).toBe(false); // HELD, not delivered
+    expect(result.suggestion).toBe('The review could not finish. This attempt did not send the message.');
     expect(result.failedClosed).toBe(true);
     expect(result.budgetExceeded).toBe(true);
   });

@@ -1,0 +1,58 @@
+{
+  "version": 2,
+  "slug": "group-held-kept-and-moved",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:19:59.579Z",
+  "artifactPath": "upgrades/side-effects/group-held-kept-and-moved.md",
+  "artifactSha256": "3cd7b237581d51436e379ee802878cad784ae2b06d28acfae49357733e3638f8",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ForwardedTopicContext.ts",
+    "src/core/MessagingToneGate.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/messaging/stuckMessageRecovery.ts",
+    "src/scaffold/templates.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/outboundGateBudget.ts",
+    "src/server/routes.ts",
+    "tests/e2e/session-pool-delivermessage-e2e.test.ts",
+    "tests/integration/pr-description-diff-card-routes.test.ts",
+    "tests/integration/sibling-machine-reach-routes.test.ts",
+    "tests/integration/trust-account-path-routes.test.ts",
+    "tests/unit/ForwardedTopicContext.test.ts",
+    "tests/unit/agent-work-cards-trust.test.ts",
+    "tests/unit/outbound-gate-budget.test.ts",
+    "tests/unit/outbound-review-guidance.test.ts",
+    "tests/unit/stuck-message-recovery.test.ts",
+    "tests/unit/trust-journey-account-path-service.test.ts",
+    "tests/unit/trust-journey-approve-tap.test.ts",
+    "tests/unit/trust-journey-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of three gaps; no timer or route is added, and the one new limit takes a withdrawal away from conversations that did not ask.",
+  "eli16Path": "upgrades/side-effects/held-kept-and-moved.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-held-kept-and-moved.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b0ba97ec32cfcddb697d028037e2b96379f13b8a9644ab2596c09f2cd6558368",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:20:01.141Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/stuck-message-recovery.test.ts",
+      "howCaught": "a message that stayed unanswered while its conversation changed machine, and is still held back because the earlier machine cannot be asked, makes a test fail"
+    }
+  }
+}

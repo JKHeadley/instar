@@ -326,7 +326,7 @@ import { DEFAULT_DRAIN_CLAIM_GRACE_MS } from '../core/SessionDrainRunner.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import type { MachineCapacity } from '../core/types.js';
 import { getAutonomousRunProbe } from '../core/appConversationMove.js';
-import { formatForwardedTopicContext, crossMachineReplyEvidence, INCOMPLETE_TOPIC_HISTORY_WARNING } from '../core/ForwardedTopicContext.js';
+import { formatForwardedTopicContext, crossMachineReplyEvidence, ownerChangedSince, INCOMPLETE_TOPIC_HISTORY_WARNING } from '../core/ForwardedTopicContext.js';
 import { CoherenceJournalReader } from '../core/CoherenceJournalReader.js';
 import { createTopicHistoryPullHandler, createTopicHistoryPoolHandler, pullMovedTopicHistory, TOPIC_HISTORY_PULL_MAX_MESSAGES, TOPIC_HISTORY_PULL_TIMEOUT_MS } from '../core/topicHistoryPull.js';
 import { createSessionTranscriptPullHandler, findSessionTranscriptFile, sessionConversations } from '../core/sessionTranscriptPull.js';
@@ -32223,6 +32223,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 session, topicId, sessionText, tg.getTopicName?.(topicId) ?? undefined, fwdSenderName, fwdSenderUid,
                 undefined, {
                   ...(label ? { signedByAgent: label } : {}),
+                  reDelivered: cmd.messageId.startsWith('replay-'),
                   receiptMessageId: /^(?:tg-)?[1-9]\d*$/.test(cmd.messageId)
                     ? Number(cmd.messageId.replace(/^tg-/, '')) : undefined,
                 },
@@ -40667,6 +40668,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         try {
           if (!coordinator.holdsLease()) return;
           const remoteEvidence = new Map<string, 'answered' | 'unanswered' | 'unknown'>();
+          const ownerChanged = new Set<string>();
           if (sessionOwnershipRegistry || _sessionPoolStage() !== 'dark') {
             const placementReader = new CoherenceJournalReader({ stateDir: config.stateDir });
             const entries = ledgerForRecovery.reclaimStuck(seamlessness.maxProcessingMs);
@@ -40689,15 +40691,18 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
               } catch { /* missing peer evidence remains unknown */ }
               let priorOwners: string[] = [];
+              let placed: Parameters<typeof ownerChangedSince>[0] = [];
               try {
                 const placements = placementReader.query({ topic: Number(topic), kind: 'topic-placement', limit: 100 });
                 if (placements.truncated || placements.entries.length === 0) failed = true;
+                else placed = placements.entries;
                 priorOwners = placements.entries.map(e => (e.data as { owner?: unknown }).owner)
                   .filter((owner): owner is string => typeof owner === 'string' && owner !== _meshSelfId);
               } catch { failed = true; }
               for (const entry of entries.filter(e => e.topic === topic)) {
+                if (ownerChangedSince(placed, entry.processingStartedAt ?? entry.receivedAt)) ownerChanged.add(entry.dedupeKey);
                 remoteEvidence.set(entry.dedupeKey,
-                  crossMachineReplyEvidence(history, entry.receivedAt, priorOwners, queriedIds, failedIds, !failed));
+                  crossMachineReplyEvidence(history, entry.receivedAt, priorOwners, queriedIds, failedIds, !failed, ownerChanged.has(entry.dedupeKey)));
               }
             }));
           }
@@ -40709,6 +40714,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             reinject: reinjectStuck,
             remoteReplyEvidence: sessionOwnershipRegistry || _sessionPoolStage() !== 'dark'
               ? entry => remoteEvidence.get(entry.dedupeKey) ?? 'unknown' : undefined,
+            ownerChangedSince: entry => ownerChanged.has(entry.dedupeKey),
             // Part D, third site (ownership-follows-live-work): per-topic owner check
             // ON TOP of the existing machine-level holdsLease() gate. SKIP a topic
             // owned by a REACHABLE peer (leave its stuck messages in the ledger for

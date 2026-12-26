@@ -68,3 +68,37 @@ it('permits a genuinely unanswered local topic after a complete self-only placem
   expect(crossMachineReplyEvidence(messages, '2026-11-04T18:00:01Z', [], [], [], true)).toBe('unanswered');
   expect(crossMachineReplyEvidence(messages, '2026-11-04T18:00:01Z', [], [], [], false)).toBe('unknown');
 });
+
+describe('a message whose conversation went to another machine', () => {
+  const since = '2026-12-25T10:00:00Z';
+  const row = (minute: number, owner: string, status?: string) => ({ ts: `2026-12-25T10:${String(minute).padStart(2, '0')}:00Z`, data: { owner, ...(status ? { status } : {}) } });
+
+  it('sees a change of owner after the message, also there and back, in any order of the rows', async () => {
+    const { ownerChangedSince } = await import('../../src/core/ForwardedTopicContext.js');
+    const start = { ts: '2026-12-25T09:00:00Z', data: { owner: 'a' } };
+    expect(ownerChangedSince([row(5, 'b'), start], since)).toBe(true);
+    expect(ownerChangedSince([start, row(5, 'b')], since)).toBe(true);
+    expect(ownerChangedSince([row(9, 'a'), row(5, 'b'), start], since)).toBe(true);
+  });
+
+  it('sees none when the owner is the same, the move came before the message, or it is only announced', async () => {
+    const { ownerChangedSince } = await import('../../src/core/ForwardedTopicContext.js');
+    const start = { ts: '2026-12-25T09:00:00Z', data: { owner: 'a' } };
+    expect(ownerChangedSince([], since)).toBe(false);
+    expect(ownerChangedSince([row(1, 'a')], since)).toBe(false); // the message itself opened the conversation
+    expect(ownerChangedSince([row(5, 'a'), start], since)).toBe(false);
+    expect(ownerChangedSince([start, { ts: '2026-12-25T09:30:00Z', data: { owner: 'b' } }], since)).toBe(false);
+    expect(ownerChangedSince([row(5, 'b', 'transferring'), start], since)).toBe(false);
+  });
+
+  it('a dead earlier owner no longer holds it, but a seen answer and an incomplete read still do', async () => {
+    const { crossMachineReplyEvidence } = await import('../../src/core/ForwardedTopicContext.js');
+    const asked = [{ messageId: 1, fromUser: true, timestamp: since }];
+    const answered = [...asked, { messageId: 2, fromUser: false, timestamp: '2026-12-25T10:01:00Z' }];
+    const received = '2026-12-25T10:00:01Z';
+    expect(crossMachineReplyEvidence(asked, received, ['dead'], [], ['dead'], true)).toBe('unknown');
+    expect(crossMachineReplyEvidence(asked, received, ['dead'], [], ['dead'], true, true)).toBe('unanswered');
+    expect(crossMachineReplyEvidence(answered, received, ['dead'], [], ['dead'], true, true)).toBe('answered');
+    expect(crossMachineReplyEvidence(asked, received, ['dead'], [], ['dead'], false, true)).toBe('unknown');
+  });
+});

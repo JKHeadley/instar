@@ -65,6 +65,9 @@ export function fingerprintAutomatedTemplate(text: string): string {
  */
 export const TONE_CANDIDATE_BODY_MAX_CHARS = 4000;
 
+// Only the caller knows whether this attempt has a durable retry.
+export const INCOMPLETE_REVIEW_SUGGESTION = 'The review could not finish. This attempt did not send the message.';
+
 /**
  * Per-message bound for the RECENT CONVERSATION context (last 6 messages).
  * Derived: the 500 characters of content each message always kept, plus room
@@ -1795,7 +1798,7 @@ export class MessagingToneGate {
       pass: false,
       rule: 'GATE_UNAVAILABLE',
       issue: `Outbound tone review could not produce a usable verdict (${reason}).`,
-      suggestion: 'Held (fail-closed); the message is queued for retry, not dropped.',
+      suggestion: INCOMPLETE_REVIEW_SUGGESTION,
       latencyMs: Date.now() - start,
       failedClosed: true,
     };

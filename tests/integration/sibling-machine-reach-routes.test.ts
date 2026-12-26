@@ -155,6 +155,22 @@ describe('sibling-machine-reach — through the real outbound route', () => {
     expect(r.body.rule === 'B17_FALSE_BLOCKER' && r.body.error === 'tone-gate-blocked' && !r.body.failedClosed && !r.body.degradedToDeterministic).toBe(false);
   });
 
+  it('does not promise a retry when the local confirmation itself throws', async () => {
+    const peer = await stubPeer();
+    const { gate } = gateWith(() => ({ pass: true }));
+    const review = vi.spyOn(gate, 'review')
+      .mockResolvedValueOnce({ pass: false, rule: 'B17_FALSE_BLOCKER', issue: 'held', suggestion: 'check', latencyMs: 1 })
+      .mockRejectedValueOnce(new Error('confirmation unavailable'));
+    const a = await app({ gate, peerUrl: peer.url, config: { toneGate: { failClosedOnExhaustion: true } } });
+    await a.cache!.refresh();
+    const r = await a.send(ASK_1120);
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ error: 'tone-gate-blocked', failedClosed: true,
+      suggestion: 'The review could not finish. This attempt did not send the message.' });
+    expect(a.sent).toEqual([]);
+  });
+
   it('a local B17 still blocks with other machines present', async () => {
     const peer = await stubPeer();
     const { gate } = gateWith(() => ({ pass: false, rule: 'B17_FALSE_BLOCKER', issue: 'held access', suggestion: 'use your vault' }));

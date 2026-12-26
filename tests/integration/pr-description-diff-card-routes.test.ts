@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { authMiddleware } from '../../src/server/middleware.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
@@ -94,12 +95,12 @@ beforeEach(async () => {
   });
   const ctx = {
     config: { projectName: 'tj', projectDir: tmp, stateDir, port: 0, authToken: AUTH, sessions: {} as never, scheduler: {} as never },
-    sessionManager: { listRunningSessions: () => running },
+    sessionManager: { listRunningSessions: () => running, liveSessionHasId: async (tmux: string, id: string) => running.some((s) => s.tmuxSession === tmux && s.id === id) },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], get: (k: string) => (k === 'chief-of-staff-topic' ? cosTopic : undefined) },
-    telegram: { isPolling: false, onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true, sendToTopic: async () => ({}), getOwnerUserId: () => OWNER, getChatId: () => '-100', getLifelineTopicId: () => 3 },
+    telegram: { isPolling: false, onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true, sendToTopic: async () => ({}), getOwnerUserId: () => OWNER, getChatId: () => '-100', getLifelineTopicId: () => 3, getTopicForSession: (name: string) => name === 'test-caller' ? 1 : null, getSessionForTopic: (topic: number) => topic === 1 ? 'test-caller' : null },
     adaptiveTrust: trust, operationGate: gate, trustAccountPath: runtime, startTime: new Date(), resolveRouterUrl: () => routerUrl,
   } as unknown as RouteContext;
-  app = express(); app.use(express.json({ limit: '1mb' })); app.use('/', createRoutes(ctx));
+  app = express(); app.use(express.json({ limit: '1mb' })); app.use(authMiddleware(AUTH)); app.use('/', createRoutes(ctx));
   // SEC-229: a tool call opens a request only once the owner has accepted this chat, so every test starts from there.
   expect((await accept()).body.trustAccountPath).toBe('acceptance-recorded');
   sent = [];
@@ -145,6 +146,10 @@ describe('the description diff card over HTTP', () => {
   it('a long edit gets a complete card; the approved call runs once; the dispatch carries the readback hashes', async () => {
     expect(OLD.length).toBeGreaterThan(5000);
     expect((await evaluate(call())).body.action).toBe('ask');
+    expect(runtime.store.requestConversation(runtime.store.openRequests()[0]!.requestId)?.originConversation).toBe('telegram:topic:1');
+    const requestRecord = records().find((r) => r.recordType === 'request');
+    expect(requestRecord).not.toHaveProperty('originConversation');
+    expect(records().find((r) => r.recordType === 'request-conversation')).toMatchObject({ requestId: requestRecord.requestId, originConversation: 'telegram:topic:1' });
     const text = await approveLatest();
     expect(text).toContain('Change the description of pull request #12, "Fix the thing", in JKHeadley/instar');
     for (let i = 26; i <= 35; i++) expect(text).toContain(`+ Line ${i} of the description, written out at some length to reach a realistic size here. Revised.`);
@@ -543,12 +548,14 @@ describe('the description diff card over HTTP', () => {
         const second = await evaluate(call(OTHER));
         expect(second.body.reason).toContain(OWNER_QUEUE_WAITING);
         expect(waits()).toEqual([expect.objectContaining({ state: 'waiting', reason: 'queue-full' })]);
+        const queued = waits()[0]!;
+        expect(runtime.store.requestConversation(queued.waitId)?.originConversation).toBe('telegram:topic:1');
         const t0 = Date.now();
         // Still full: a reschedule, not a counted failure.
         expect((await runtime.drainWaiting(t0 + 1_000)).asks).toEqual([]);
         expect(waits().filter((w) => w.state === 'retry')).toEqual([expect.objectContaining({ attempt: 0, outcome: 'queue-full' })]);
         // The first card is answered (withdrawn here): room frees, and the kept request is sent at its next check.
-        for (const req of runtime.store.openRequests()) expect((await runtime.service.withdraw(req.requestId)).ok).toBe(true);
+        for (const req of runtime.store.openRequests()) expect((await runtime.service.withdraw(req.requestId, 'telegram:topic:1')).ok).toBe(true);
         const pass = await runtime.drainWaiting(t0 + 31 * 60_000);
         expect(pass.asks.map((a) => a.status)).toEqual(['sent']);
       } finally { bindPrDescriptionTuning(null); }
@@ -1046,13 +1053,14 @@ describe('server-carried split parts (I)', () => {
   // Part 2 changes five more lines on top of part 1, so its own card fits (MAX_DIFF_CARD_ENTRIES); the earlier fixture
   // changed fifteen lines in two places and was correctly answered too-large-change.
   const part2 = tenChanged(lines).map((l, i) => (i >= 40 && i < 45 ? `${l} Second part.` : l)).join('\n');
-  const split = (parts: string[], extra: Record<string, unknown> = {}) => request(app).post('/github/pr-description/split').set('Authorization', `Bearer ${AUTH}`)
+  const split = (parts: string[], extra: Record<string, unknown> = {}) => request(app).post('/github/pr-description/split').set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Session-Id', 'sess-test-caller').set('X-Session-Name', 'test-caller')
     .send({ toolName: TOOL, repository: 'JKHeadley/instar', prNumber: 12, parts, ...extra });
   async function firstPartDispatched(): Promise<string> {
     const r = await split([part1, part2]);
     expect(r.status).toBe(200);
     expect(r.body.splitId).toMatch(/^split-/);
     expect(runtime.store.split(r.body.splitId)?.parts).toEqual([part1, part2]);
+    expect(runtime.store.requestConversation(r.body.splitId)?.originConversation).toBe('telegram:topic:1');
     await approveLatest('Part 1 of 2');
     expect((await evaluate(call(part1))).body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed-once' } });
     return records().find((x) => x.recordType === 'pr-description-resolution').approvalId as string;
@@ -1123,5 +1131,61 @@ describe('server-carried split parts (I)', () => {
     expect(over.status).toBe(413);
     expect(over.body.error).toBe('split-too-large');
     expect(over.body.detail).toContain(String(REPLICATED_RECORD_MAX_ENTRY_BYTES));
+  });
+});
+
+describe('conversation companion compatibility', () => {
+  // The split is saved and the server stops before its first card: the next caller's repeat raises that card.
+  async function savedSplitThenRepeatedByB(first: string | undefined): Promise<string> {
+    const parts = [NEW, `${NEW}\nOne more line.`];
+    const stopped = vi.spyOn(runtime.service, 'proposeForAdmission').mockRejectedValueOnce(new Error('stopped before the first card'));
+    await expect(runtime.proposeSplit(TOOL, 'JKHeadley/instar', 12, parts, 'sid:A', first)).rejects.toThrow('stopped before the first card');
+    stopped.mockRestore();
+    expect(records().find((r) => r.recordType === 'pr-description-split')).not.toHaveProperty('originConversation');
+    expect(runtime.store.openRequests()).toEqual([]);
+    const again = await runtime.proposeSplit(TOOL, 'JKHeadley/instar', 12, parts, 'sid:B', 'telegram:topic:B');
+    expect(again.ok).toBe(true);
+    const open = runtime.store.openRequests();
+    expect(open).toHaveLength(1);
+    return open[0]!.requestId;
+  }
+
+  it('the first card of a saved split belongs to the conversation that saved it, not to the one that repeats it', async () => {
+    const id = await savedSplitThenRepeatedByB('telegram:topic:A');
+    expect(runtime.store.requestConversation(id)?.originConversation).toBe('telegram:topic:A');
+    expect(await runtime.service.withdraw(id, 'telegram:topic:B')).toEqual({ ok: false, reason: 'wrong-conversation' });
+    expect((await runtime.service.withdraw(id, 'telegram:topic:A')).ok).toBe(true);
+  });
+
+  it('the first card of an old split without a conversation belongs to nobody, and stays open for the owner', async () => {
+    const id = await savedSplitThenRepeatedByB(undefined);
+    expect(runtime.store.requestConversation(id)).toBeNull();
+    expect(await runtime.service.withdraw(id, 'telegram:topic:B')).toEqual({ ok: false, reason: 'wrong-conversation' });
+    await approveLatest('Part 1 of 2');
+    expect(runtime.store.request(id)?.status).not.toBe('open');
+  });
+
+  it('a split whose conversation could not be saved leaves its first card without an owner too', async () => {
+    const write = runtime.store.write.bind(runtime.store);
+    vi.spyOn(runtime.store, 'write').mockImplementation(async (recordType, fields, key) => (recordType === 'request-conversation' && String(fields.requestId).startsWith('split-')
+      ? { ok: false, recordKey: key ?? '' } : write(recordType, fields, key)));
+    const saved = await runtime.proposeSplit(TOOL, 'JKHeadley/instar', 12, [NEW, `${NEW}\nOne more line.`], 'sid:A', 'telegram:topic:A');
+    expect(saved).toMatchObject({ ok: true, first: { status: 'sent' } });
+    const id = runtime.store.openRequests()[0]!.requestId;
+    expect(runtime.store.requestConversation(id)).toBeNull();
+    expect(await runtime.service.withdraw(id, 'telegram:topic:A')).toEqual({ ok: false, reason: 'wrong-conversation' });
+  });
+
+  it('resolves the conversation once when an admission stores a request', async () => {
+    let calls = 0;
+    const r = await runtime.admit(TOOL, call(), { resolveConversation: async () => { calls++; return 'telegram:topic:1'; } });
+    expect(r.ask?.status).toBe('sent');
+    expect(calls).toBe(1);
+  });
+
+  it('does not resolve a conversation when an admission asks for nothing', async () => {
+    let calls = 0;
+    await runtime.admit('tool-that-is-not-governed', {}, { resolveConversation: async () => { calls++; return 'telegram:topic:1'; } });
+    expect(calls).toBe(0);
   });
 });
