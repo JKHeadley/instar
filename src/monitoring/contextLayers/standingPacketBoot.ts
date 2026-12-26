@@ -69,6 +69,7 @@ export function wireStandingPacket(o: {
     store: o.layers.store,
     rows: packetRowSource(o.topicMemory),
     intent: o.intent,
+    refreshCorpus: (topicId) => o.layers.refreshUserCorpus(topicId),
     debounceMs: o.debounceMs,
     sessionsForTopic: (topicId) => o.sessions()
       .filter((s) => s.telegramTopicId === topicId && (s.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && /^[A-Za-z0-9_-]{1,128}$/.test(s.id))

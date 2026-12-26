@@ -101,6 +101,7 @@ export const SECTION = {
   h2: '--- CURRENT PHASE (H2, derived) ---',
   h3: '--- LONG-TERM VIEW (H3, derived) ---',
   chunks: '--- OLDER DETAIL ON DEMAND (chunks and ranges) ---',
+  proposals: '--- ENTRIES WITHOUT THE OPERATOR\'S WORDS: agent proposals, and entries whose message is not confirmed as the operator\'s ---',
   omitted: '--- WHAT THIS PACKET LEAVES OUT ---',
 } as const;
 export type SectionKey = keyof typeof SECTION;
@@ -207,7 +208,7 @@ export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; m
 export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): BuiltParts {
   const topicId = Number(topicKey);
   const parts: Part[] = [];
-  const notes: Record<SectionKey, string[]> = { anchor: [], ledger: [], recent: [], h1: [], h2: [], h3: [], chunks: [], omitted: [] };
+  const notes: Record<SectionKey, string[]> = { anchor: [], ledger: [], recent: [], h1: [], h2: [], h3: [], chunks: [], proposals: [], omitted: [] };
   const missingRows: number[] = [];
   const quoted = new Set<number>();
   const getRow = (id: number) => { try { return Number.isSafeInteger(topicId) ? rows.getRow(topicId, id) : null; } catch { return null; /* @silent-fallback-ok — a row that cannot be read is recorded as missing and fails verification */ } };
@@ -253,12 +254,15 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
         if (!row) { missingRows.push(ref.messageId); notes.ledger.push(`missing: ledger entry ${e.key}'s bound message #${ref.messageId} is not in TopicMemory.`); continue; }
         parts.push(quotePart(`ledger-${e.key}`, 'ledger', 'ledger', ref, row, `${label} · bound to #${ref.messageId} · ${tsOf(row.timestamp)}]`, `ledger entry ${e.key} (message #${ref.messageId}, ${ref.length} characters)`));
         quoted.add(ref.messageId);
+        ledgerIds.push(`ledger-${e.key}`);
       } else {
+        // Never beside the operator's decisions: its own labelled section, which only the full packet carries.
         const ev = e.evidenceMessageIds.length ? ` · evidence #${e.evidenceMessageIds.slice(0, 5).join(', #')}` : '';
-        parts.push({ id: `ledger-${e.key}`, section: 'ledger', kind: 'derived', text: `${label}${ev} · no operator row bound: not settled authority]`, spans: [], omitLabel: `ledger entry ${e.key}` });
+        const from = rec?.data.originKind === 'extract-agent' ? 'proposed by the agent' : 'from a message not confirmed as the operator\'s';
+        parts.push({ id: `ledger-${e.key}`, section: 'proposals', kind: 'derived', text: `- ${from}: ${label.slice(3)}${ev} · no operator row bound: not settled authority`, spans: [], omitLabel: `entry ${e.key} without the operator's words` });
       }
-      ledgerIds.push(`ledger-${e.key}`);
     }
+    if (live.length > 0 && ledgerIds.length === 0) notes.ledger.push('absent: no live entry rests on the operator\'s own words.');
   }
 
   // 3. The operator's last N typed messages (U, protected class).
@@ -353,7 +357,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   return { parts, notes, missingRows, protectedPriority };
 }
 
-const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'omitted'];
+const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'proposals', 'omitted'];
 
 /** Render the parts that are `included` into one text; omitted parts are listed in the disclosure. */
 function renderPackets(topicKey: string, topicName: string | null, builtAt: number, parts: Part[], notes: Record<SectionKey, string[]>, included: Set<string>, sections: readonly SectionKey[], disclosure: { readLine: string | null; extra: string[]; intro?: boolean }): { text: string; spans: ProtectedSpan[]; omitted: string[]; sectionInfo: SectionInfo[] } {
@@ -368,6 +372,12 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
   const sectionInfo: SectionInfo[] = [];
   for (const key of SECTION_ORDER) {
     if (!sections.includes(key)) continue;
+    if (key === 'proposals') {
+      const all = parts.filter((p) => p.section === key);
+      const out = all.filter((p) => !included.has(p.id));
+      if (out.length) { omitted.push(...out.map((p) => p.omitLabel)); leftBySection.push(`entries without the operator's words ${out.length}`); }
+      if (out.length === all.length) continue; // nothing to show: no heading, no list of ids
+    }
     const startLen = len;
     push('');
     push(SECTION[key]);
@@ -375,7 +385,7 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
       const lines = [...disclosure.extra];
       if (omitted.length === 0) lines.push('Nothing: this is the whole packet.');
       else {
-        lines.push(`Left out here for size (${omitted.length}), by section: ${leftBySection.join(', ')}. Each section above says which.`);
+        lines.push(`Left out here for size (${omitted.length}), by section: ${leftBySection.join(', ')}. Each section shown above says which.`);
         if (disclosure.readLine) lines.push(disclosure.readLine);
       }
       for (const l of lines) push(l);
@@ -698,6 +708,8 @@ export interface StandingPacketStagerDeps {
   rows: PacketRowSource;
   /** The topic's TopicIntent file (live-set phase and re-reference floor); null when unavailable. */
   intent?: (topicId: number) => TopicIntentFile | null;
+  /** Bring the topic's owner marks (U) up to date; never touches the ledger, so it can never ask the operator anything. */
+  refreshCorpus?: (topicId: number) => void;
   /** This machine's live Claude Code sessions bound to the topic (Instar session ids), for the keep-instructions. */
   sessionsForTopic?: (topicId: number) => string[];
   /** Every live session id on this machine: keep-instructions this feature wrote for an ended session are swept. */
@@ -762,6 +774,8 @@ export class StandingPacketStager {
     try { intent = this.d.intent?.(topicId) ?? null; } catch { intent = null; /* @silent-fallback-ok — the live set falls back to no phase and no re-references (the route's behaviour) */ }
     const fullPacketPath = fullPacketPathFor(this.d.stateDir, topicKey);
     this.sweepEndedKeep();
+    // A quiet topic keeps old owner marks until its next turn: bring them up to date before its words are chosen.
+    try { this.d.refreshCorpus?.(topicId); } catch { /* @silent-fallback-ok — the packet is built from the marks as they stand, as before */ }
     let packet: StandingPacket;
     let built: BuiltParts;
     try {
