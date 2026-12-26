@@ -11975,6 +11975,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * A message already typed on the machine this conversation moved from can
+   * only be answered there: this machine starts a new Codex conversation. Left
+   * open it would hold every later message until its observation deadline. It
+   * ends as unknown, is never typed again, and its answer stays on the record
+   * of the machine that gave it; consumed_at tells whether Codex had it. Called
+   * only once the first message of the new conversation may go ahead.
+   */
+  private closeMovedRowsBegunElsewhere(conversationId: string): void {
+    const store = this.inboundDeliveries;
+    if (!store) return;
+    for (const row of store.observableDeliveries(100)) {
+      if (row.conversationId !== conversationId || row.transferState !== 'imported' || row.rolloutPath !== null) continue;
+      if (store.markObservationUnknown(conversationId, row.deliveryId)) {
+        console.warn(`[SessionManager] Moved message ${row.deliveryId} of conversation ${conversationId} was typed on the machine it came from (${row.transcriptState}); it is closed here so later messages can go on`);
+      }
+    }
+  }
+
+  /**
    * Close a prepared row created before the running session under its name
    * started (CMT-2795). Uses the store's own terminal transition
    * (prepared -> dispatch-failed, the same one a gone pane gets), so the row is
@@ -13162,6 +13181,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             outcome = 'deferred';
             return true;
           }
+          if (preRolloutBootstrap) this.closeMovedRowsBegunElsewhere(conversationId);
           if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
             || this.hasEarlierDrainablePrepared(delivery))) {
             if (immediateOnly) {

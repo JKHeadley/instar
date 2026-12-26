@@ -259,7 +259,10 @@ Triggered when the user selects an existing agent from the GitHub scan results. 
    If validation fails, tell the user what's missing and offer to start fresh instead.
 
 3. **Read the agent's identity** from `.instar/AGENT.md` and greet the user:
-   > Welcome back! [Agent name] is restored with all its memories and identity intact.
+   > Welcome back! [Agent name]'s identity and memory notes are here, from the GitHub copy.
+   >
+   > That copy usually leaves out open promises, settings, sign-ins and past conversations.
+   > Look for them on the old machine or in a separate backup. Keep both until nothing is missing.
 
 4. **Re-detect prerequisites** — tmux and Claude CLI paths may differ on the new machine:
    ```bash
@@ -323,11 +326,14 @@ Triggered when the user selects an existing agent from the GitHub scan results. 
 
 11. **Start the server and greet**:
     Start the server, then send a greeting to the Lifeline topic:
-    > I'm back! Restored from backup on a new machine. All my memories and identity are intact.
+    > I'm back on a new machine, with my identity and memory notes from the GitHub copy.
+    >
+    > That copy usually leaves out open promises, settings, sign-ins and past conversations.
+    > If something is missing, look on the old machine or in a separate backup. Keep both for now.
     >
     > What should we work on?
 
-**Key principle:** The user should feel like their agent "moved" to the new machine. Same name, same memories, same personality. Only machine-specific config (paths, ports) changes.
+**Key principle:** Say only what step 2 checked: the identity and the memory notes are there. Never promise a complete move. The GitHub copy normally leaves out `.instar/state/` (open promises), `config.json`, `secrets/` and the databases (past conversations). If one of these was brought over another way and you checked it, say so. For anything missing, point to the old machine or a separate backup.
 
 ---
 

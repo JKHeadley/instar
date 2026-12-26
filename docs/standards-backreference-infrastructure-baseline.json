@@ -151,7 +151,6 @@
     "src/localVerify/smallPeerWatchdog.ts",
     "src/localVerify/verifierVersion.ts",
     "src/messaging/AttentionTopicGuard.ts",
-    "src/messaging/FencedOutbox.ts",
     "src/messaging/NotificationSelectivityGate.ts",
     "src/messaging/SessionSummarySentinel.ts",
     "src/messaging/imessage/OutboundRateLimiter.ts",

@@ -131,15 +131,11 @@ the standby, so a failover doesn't lose the last few minutes.
 
 ### Exactly-once message delivery — "never a dropped or doubled reply"
 
-Ingress and egress both go through fencing-token-gated paths, so a redelivered
-inbound message can't be answered twice and a mid-handoff outbound can't be
-sent by both machines.
+Every inbound message is recorded before it is handled, and a reply is recorded
+once it is sent, so a redelivered message is recognized and not answered twice.
 
 - **`MessageProcessingLedger`** -- per-inbound-message dedup ledger. The
   no-loss / no-duplicate-reply guarantee on the receiving side.
-- **`FencedOutbox`** -- fencing-token-gated outbound reply path, in which only
-  the current lease holder's writes commit. **Written, not connected yet:**
-  replies do not go through it today.
 - **`ReplyMarkerTransport`** -- propagates the `reply_committed` marker from
   the holder to standby peers so post-failover the new holder won't re-send
   a reply the old holder already committed.

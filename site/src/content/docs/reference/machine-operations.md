@@ -22,10 +22,6 @@ The coverage inventory calls PascalCase source files “classes.” Some entries
 
 [PeerPresencePuller](https://github.com/JKHeadley/instar/blob/main/src/core/PeerPresencePuller.ts) obtains peer capacity through the signed mesh `session-status` read, so a paired machine can be visible without permission to push the shared Git repository. A failed pull records no fresh capacity; existing evidence ages rather than becoming a fabricated offline or healthy reading. Optional journal and other state-advertisement handling depends on the corresponding injected replication dependencies.
 
-### MachineLoadBroker
-
-[MachineLoadBroker](https://github.com/JKHeadley/instar/blob/main/src/core/MachineLoadBroker.ts) is a pure accounting module, not a background sampler. It compares agents' claimed footprints with independently supplied operating-system measurements and computes load and isolation findings. An under-reported footprint can produce a suspect-overloaded result and reduced placement weight. The caller must supply measurements and consume the result; this module does not itself move sessions or inspect the operating system.
-
 ### MachineLoadAssessor
 
 [MachineLoadAssessor](https://github.com/JKHeadley/instar/blob/main/src/core/MachineLoadAssessor.ts) labels disagreements between a machine's own load report and the outside view, then checks the later outcome for calibration. It uses bounded, structured evidence and attributed model calls under its live configuration, cooldown, and daily budget controls. Its result is advisory logging: it does not admit work, change placement, or restart a machine. Its model assessment is not a replacement for current operating-system evidence.

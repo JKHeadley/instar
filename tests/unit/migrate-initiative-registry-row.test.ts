@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { generateClaudeMd } from '../../src/scaffold/templates.js';
+import { renderLayoutClaudeMd } from '../../src/scaffold/claudeMdLayout.js';
 
 let tmp: string;
 let projectDir: string;
@@ -58,5 +60,19 @@ describe('migrateClaudeMd — initiative Registry-First row', () => {
     migrator().migrateClaudeMd(emptyResult());
     const out = fs.readFileSync(path.join(projectDir, 'CLAUDE.md'), 'utf8');
     expect(out.match(/What are we working on\?/g)?.length).toBe(1);
+  });
+
+  it('an installed guide with the older row gets the row with the topic names on the next update', () => {
+    const now = renderLayoutClaudeMd(generateClaudeMd('test', 'test', 4242, true), '');
+    const older = '| What are we working on? / status of a project or initiative? | Read `GET /initiatives` and `GET /projects`. Never answer from memory (→ Lookup details) |';
+    const file = path.join(projectDir, 'CLAUDE.md');
+    fs.writeFileSync(file, now.replace(/^\| What are we working on\?.*$/m, () => older));
+    expect(fs.readFileSync(file, 'utf8')).toContain(older);
+    const r = emptyResult();
+    migrator().migrateClaudeMd(r);
+    expect(r.errors).toEqual([]);
+    const rows = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('| What are we working on?'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('/telegram/topics?scope=pool');
   });
 });

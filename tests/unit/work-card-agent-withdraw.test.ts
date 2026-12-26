@@ -231,9 +231,28 @@ describe('writer: withdraw, its refusals, and the person-tap-wins ordering', () 
     const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
     expect(t.svc.agentWithdraw(AGENT, o.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-agent-opened' });
   });
-  it('is refused 409 not-withdrawable for the agent\'s own inward card that is not in the never-started state, or a phone-only card', () => {
-    const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
-    expect(t.svc.agentWithdraw(AGENT, inward.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
+  it('takes back the agent\'s own inward card that waits for an approval and never started, and one call puts it back', () => {
+    const c = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!c.ok) throw new Error('create');
+    expect(t.svc.view(c.cardId)!.status).toBe('needs-approval');
+    expect(t.svc.agentWithdraw(AGENT, c.cardId, { reason: 'No longer needed' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: true });
+    expect(t.svc.view(c.cardId)!).toMatchObject({ status: 'archived', card: { created: true, done: false, agentWithdrawal: { reason: 'No longer needed' } } });
+    expect(t.svc.agentRestore(AGENT, c.cardId, {}, { peers: READY }).ok).toBe(true);
+    expect(t.svc.view(c.cardId)!.status).toBe('needs-approval');
+  });
+  it('is refused 409 for such a card once it was handed over, has evidence or was touched by a person, and for a phone-only card', () => {
+    const inward = (title: string) => { const c = t.svc.createCard(AGENT, { ...ask, title, outward: false }); if (!c.ok) throw new Error('create'); return c.cardId; };
+    const back = (cardId: string) => t.svc.agentWithdraw(AGENT, cardId, { reason: 'done' }, { phoneOnly: false, peers: READY });
+    const handed = inward('Handed over');
+    expect(t.svc.writeSystem('dispatching', handed, { for: t.svc.recordsOf(handed)[0].id, attempt: 1 }).ok).toBe(true);
+    const worked = inward('Worked on');
+    expect(t.svc.addEvidence(AGENT, worked, { itemId: 'd1', text: 'Half of it is there' }).ok).toBe(true);
+    for (const cardId of [handed, worked]) {
+      expect(t.svc.view(cardId)!.status).toBe('needs-approval');
+      expect(back(cardId)).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
+    }
+    const touched = inward('Touched');
+    expect(t.svc.tap(OWNER, touched, { action: 'hold' }).ok).toBe(true);
+    expect(back(touched)).toMatchObject({ ok: false, status: 409, error: 'person-acted' });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: true, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
   });
   it('takes back an inward card the owner carries (a question the agent put on the list); an owner act after it still wins', () => {
