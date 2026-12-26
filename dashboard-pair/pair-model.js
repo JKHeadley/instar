@@ -82,7 +82,7 @@ export function pairedDeviceRows(devices, { browserOff = false, personText = () 
   for (const d of Array.isArray(devices) ? devices : []) {
     if (!d || (d.status !== 'active' && d.status !== 'pending')) continue;
     const isBrowser = d.client === 'browser';
-    const what = d.deviceKind === 'computer' || isBrowser ? 'computer' : d.deviceKind === 'phone' ? 'phone' : 'device';
+    const what = isBrowser ? 'browser' : d.deviceKind === 'computer' ? 'computer' : d.deviceKind === 'phone' ? 'phone' : 'device';
     const name = `${d.deviceName || `Unnamed ${what}`}${personText(d)}`;
     let detail;
     if (d.status === 'pending') detail = 'Waiting to confirm';

@@ -198,8 +198,10 @@ export function registryPeople(stateDir: string, configUsers: PersonProfile[] | 
   return { getUser: (id) => byId.get(id) ?? null };
 }
 
+type PoolPeer = ReturnType<NonNullable<RouteContext['resolvePeerUrls']>>[number];
 type PoolCtx = Pick<RouteContext, 'config' | 'resolvePeerUrls' | 'recordRopeResult'> & Partial<Pick<RouteContext, 'mobileInbound' | 'telegram' | 'localAttention' | 'appConversations' | 'verifyDashboardOperatorSession'>>;
 const PEER_TIMEOUT_MS = 5000;
+const DEVICE_STATUSES: ReadonlySet<unknown> = new Set<DeviceStatus>(['pending', 'active', 'declined', 'expired', 'revoked']);
 const MAX_PEER_BYTES = 128 * 1024;
 
 /** Re-validate a peer's device row: fixed fields only, text re-cleaned, untrusted data. */
@@ -209,6 +211,7 @@ function sanitizePeerDevice(raw: unknown, machineId: string): Record<string, unk
   if (typeof d.id !== 'string' || typeof d.pairedAt !== 'string' || Number.isNaN(Date.parse(d.pairedAt))) return null;
   return {
     id: d.id.slice(0, 64), deviceName: cleanText(d.deviceName), pairedAt: new Date(Date.parse(d.pairedAt)).toISOString(), label: cleanText(d.label), machine: machineId,
+    ...(DEVICE_STATUSES.has(d.status) ? { status: d.status } : {}),
     // People and roles: a peer's person fields, re-validated (an unknown role reads as unassigned).
     role: d.role === 'msp' || d.role === 'team' ? d.role : 'owner', personName: cleanText(d.personName),
     ...(d.unassigned === true || (d.role !== undefined && d.role !== 'owner' && d.role !== 'msp' && d.role !== 'team') ? { unassigned: true } : {}),
@@ -219,26 +222,35 @@ async function fetchPoolDevices(ctx: PoolCtx): Promise<{ rows: Array<Record<stri
   const rows: Array<Record<string, unknown>> = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
-  const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
-    if (!peerReadAllowed(p, '/mobile/devices', allow)) { failed.push({ machineId: p.machineId, reason: 'omitted-cap' }); return; }
-    try {
-      const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/mobile/devices', {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
-      });
-      if (!r.ok) { failed.push({ machineId: p.machineId, reason: r.status === 503 ? 'off' : `http-${r.status}` }); return; }
-      const text = await r.text();
-      if (Buffer.byteLength(text) > MAX_PEER_BYTES) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
-      const body = JSON.parse(text) as { devices?: unknown };
-      for (const raw of Array.isArray(body.devices) ? body.devices.slice(0, 200) : []) {
-        const row = sanitizePeerDevice(raw, p.machineId);
-        if (row) rows.push(row);
-      }
-    } catch (err) { // @silent-fallback-ok — the failure is a visible pool.failed row naming the machine
-      failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
-    }
+    const read = await readPeerDevices(ctx, p);
+    if ('reason' in read) failed.push({ machineId: p.machineId, reason: read.reason });
+    else rows.push(...read.rows);
   }));
   return { rows, failed };
+}
+
+/** One other machine's device rows, or why they could not be read. */
+async function readPeerDevices(ctx: PoolCtx, p: PoolPeer): Promise<{ rows: Array<Record<string, unknown>> } | { reason: string }> {
+  const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+  if (!peerReadAllowed(p, '/mobile/devices', allow)) return { reason: 'omitted-cap' };
+  try {
+    const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/mobile/devices', {
+      headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+    });
+    if (!r.ok) return { reason: r.status === 503 ? 'off' : `http-${r.status}` };
+    const text = await r.text();
+    if (Buffer.byteLength(text) > MAX_PEER_BYTES) return { reason: 'too-large' };
+    const body = JSON.parse(text) as { devices?: unknown };
+    const rows: Array<Record<string, unknown>> = [];
+    for (const raw of Array.isArray(body.devices) ? body.devices.slice(0, 200) : []) {
+      const row = sanitizePeerDevice(raw, p.machineId);
+      if (row) rows.push(row);
+    }
+    return { rows };
+  } catch (err) { // @silent-fallback-ok — the caller names the machine as failed or the removal as unconfirmed
+    return { reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' };
+  }
 }
 
 /**
@@ -1114,12 +1126,14 @@ export class MobilePairingService {
     for (const [n, id] of this.declineNonces) if (id === deviceId) this.declineNonces.delete(n);
   }
 
+  /** Devices whose removal this machine is passing on right now (see forwardRevoke). */
+  readonly revokesUnderway = new Set<string>();
   private forwardedRevokes = new Set<string>();
   /** The best-effort extra after a replaced browser's ledger revocation row: once per device id. */
   forwardRevokeOnce(deviceId: string): void {
     if (this.forwardedRevokes.has(deviceId) || !this.pushPoolCtx) return;
     this.forwardedRevokes.add(deviceId);
-    void forwardRevoke(this.pushPoolCtx, deviceId).catch(() => { /* @silent-fallback-ok — the ledger revocation row is what retires the key; this only makes it sooner */ });
+    void forwardRevoke(this.pushPoolCtx, deviceId, this.revokesUnderway).catch(() => { /* @silent-fallback-ok — the ledger revocation row is what retires the key; this only makes it sooner */ });
   }
 
   /**
@@ -2104,7 +2118,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (requestedBy !== id && mayApprove(svc, id)) {
       if (isLastApprover(svc, id)) { res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first: removing it would leave nothing able to approve.' }); return; }
       const ask = await askOwnerToRevokeApprover(svc, id);
-      if (ask.kind === 'sent') { res.status(202).json({ pending: 'pending-owner-confirm', detail: 'This device approves changes, so the owner confirms removing it in their private chat. It keeps working until then.' }); return; }
+      if (ask.kind === 'sent') { res.status(202).json(OWNER_CONFIRMS_REMOVAL); return; }
       if (ask.kind === 'no-private-chat') { res.status(409).json({ error: 'approver-signature-required', detail: 'This device approves changes. Remove it from another device that can approve.' }); return; }
       res.status(503).json({ error: 'owner-notice-unavailable', detail: 'The confirmation could not be sent to the owner\'s private chat. Try again.' });
       return;
@@ -2134,9 +2148,11 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     }
     if (held) dropApproverClaimFor(id); // piece 3a: a revoked device's claim is dropped
     if (held) { svc.confirm.drop(id); featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked here', context: { deviceId: id, by: p.kind, heldHere: true, ...(requestedBy && requestedBy !== id ? { requestedBy } : {}) } }); res.json({ revoked: true, machine: deps.selfMachineId ?? null }); return; }
-    if (p.kind === 'device' || !poolCtx) { res.status(404).json({ error: 'unknown-device' }); return; }
-    const r = await forwardRevoke(poolCtx, id);
+    // A request another machine passed on is answered for this machine only.
+    if (p.kind === 'device' || !poolCtx || (req.body as { thisMachineOnly?: unknown } | undefined)?.thisMachineOnly === true) { res.status(404).json({ error: 'unknown-device' }); return; }
+    const r = await forwardRevoke(poolCtx, id, svc.revokesUnderway);
     if (r.confirmedBy) { featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked by a peer', context: { deviceId: id, by: p.kind, heldHere: false } }); res.json({ revoked: true, machine: r.confirmedBy }); return; }
+    if (r.ownerAsked) { res.status(202).json(OWNER_CONFIRMS_REMOVAL); return; }
     featureEvidence.record('mobilePairing', { kind: 'error', reason: 'revoke unconfirmed: no machine holding this phone answered', context: { deviceId: id, by: p.kind } });
     res.status(202).json({ pending: true, detail: 'No machine holding this phone confirmed yet. Until one does, the phone may still have access. Revoke it on the machine that serves its address for an immediate effect.' });
   });
@@ -2649,21 +2665,44 @@ function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobileP
   };
 }
 
-async function forwardRevoke(ctx: PoolCtx, id: string): Promise<{ confirmedBy: string | null }> {
+const OWNER_CONFIRMS_REMOVAL = {
+  pending: 'pending-owner-confirm',
+  detail: 'This device approves changes, so the owner confirms removing it in their private chat. It keeps working until then.',
+} as const;
+
+/**
+ * Pass a removal on to the agent's other machines. It counts only when the machine that was asked says
+ * it removed the device itself AND its own device list then shows that device as revoked. Each machine
+ * answers for itself only; `underway` keeps a second pass for the same device from starting here while
+ * one runs (a machine on an older version still passes requests on).
+ */
+async function forwardRevoke(ctx: PoolCtx, id: string, underway: Set<string>): Promise<{ confirmedBy: string | null; ownerAsked: boolean }> {
+  if (underway.has(id)) return { confirmedBy: null, ownerAsked: false };
+  underway.add(id);
+  try { return await askPeersToRevoke(ctx, id); } finally { underway.delete(id); }
+}
+
+async function askPeersToRevoke(ctx: PoolCtx, id: string): Promise<{ confirmedBy: string | null; ownerAsked: boolean }> {
   const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   let confirmedBy: string | null = null;
+  let ownerAsked = false;
   await Promise.all(peers.map(async (p) => {
     if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) return;
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/mobile/devices/${encodeURIComponent(id)}/revoke`, {
-        method: 'POST', headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' }, body: '{}',
+        method: 'POST', headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ thisMachineOnly: true }),
         signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
       });
-      if (r.ok) confirmedBy = p.machineId;
-    } catch { /* @silent-fallback-ok — an unreachable peer is reported by the 202 pending answer */ }
+      if (!r.ok) return;
+      const answer = await r.json() as { revoked?: unknown; machine?: unknown; pending?: unknown } | null;
+      if (r.status === 202 && answer?.pending === OWNER_CONFIRMS_REMOVAL.pending) { ownerAsked = true; return; }
+      if (r.status !== 200 || answer?.revoked !== true || !p.machineId || answer.machine !== p.machineId) return;
+      const list = await readPeerDevices(ctx, p);
+      if ('rows' in list && list.rows.some((d) => d.id === id && d.status === 'revoked')) confirmedBy = p.machineId;
+    } catch { /* @silent-fallback-ok — a peer that did not answer is reported by the 202 pending answer */ }
   }));
-  return { confirmedBy };
+  return { confirmedBy, ownerAsked };
 }
 
 // ── Device authentication (wired into authMiddleware) ───────────────────────────────

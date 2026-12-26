@@ -424,6 +424,35 @@ describe('copies and alarms', () => {
     expect(n[0].title).toMatch(/Cannot tell/);
   });
 
+  it('a machine that never answers: unknown while a file has no proven copy, 0 and the notice closed once another machine lists it', async () => {
+    const clock = { t: Date.now() };
+    const a = machine('A', clock);
+    const b = machine('B', clock);
+    const silent = machine('C', clock);
+    vi.spyOn(silent.rep, 'serve').mockResolvedValue({ ok: false, reason: 'not-running' });
+    const bytes = png();
+    const ev = await holdOn(a, bytes, 'm1', clock);
+    link(a, [b, silent]);
+    await a.rep.inventoryRound();
+    expect(a.media.health().singleCopyBlobs).toBeNull(); // C could hold it
+    clock.t += UNMEASURABLE_ALARM_MS + 1;
+    await a.rep.inventoryRound();
+    expect(a.notices.map((n) => n.title)).toEqual(['Cannot tell whether app files have a second copy']);
+    expect(a.cleared).not.toContain('app-media:single-copy:A');
+    // B copies the file; C still says nothing.
+    b.store.ingestReplicated(ev);
+    link(b, [a]);
+    await tickUntil(b, () => !!b.media.locateBlob(sha(bytes)), clock);
+    clock.t += 10 * 60_000;
+    await a.rep.inventoryRound();
+    expect(a.media.health().singleCopyBlobs).toBe(0);
+    expect(a.cleared).toContain('app-media:single-copy:A');
+    // B's list grows old too: nobody proves the copy any more.
+    clock.t += 3 * 60 * 60_000;
+    expect(a.media.health().singleCopyBlobs).toBeNull();
+    expect(a.notices[0].body).toContain('1 file(s) are on no other machine\'s recent list, and there is no recent list of files from C');
+  });
+
   it('one machine (no peers): counts every held blob and raises nothing', async () => {
     const clock = { t: Date.now() };
     const a = machine('A', clock);

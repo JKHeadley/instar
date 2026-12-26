@@ -112,6 +112,7 @@ describe('Phones card', () => {
       [() => json(200, { revoked: true }), 'Removed.', 'Not removed yet'],
     ] as Array<[() => Response, string, string]>) {
       const t = mount({
+        'GET /mobile/devices?scope=pool': () => json(200, { devices: [{ id: 'dev-0', status: 'revoked', machine: null }] }),
         'GET /mobile/pairing-approvals': () => json(200, { approval: 'dashboard', approvals: [] }),
         'GET /mobile/devices': () => json(200, { devices: [{ id: 'dev-0', deviceName: 'Old phone', deviceKind: 'phone', status: 'active', approvedAt: '2026-10-01T00:00:00Z' }] }),
         'POST /mobile/devices/dev-0/revoke': answer,
@@ -126,6 +127,78 @@ describe('Phones card', () => {
       expect(notice).toBe(expected);
       expect(notice).not.toContain(notExpected);
     }
+  });
+
+  /** One paired phone, a tap on Remove (the question is answered with yes), and what the page shows then. */
+  async function removeOne(answer: () => Response, pool: () => Response, approvals: () => Response = () => json(200, { approval: 'dashboard', approvals: [] })) {
+    const questions: string[] = [];
+    const t = mount({
+      'GET /mobile/pairing-approvals': approvals,
+      'GET /mobile/devices': () => json(200, { devices: [{ id: 'dev-0', deviceName: 'Old phone', deviceKind: 'phone', status: 'active', approvedAt: '2026-10-01T00:00:00Z', machine: 'm_here' }] }),
+      'GET /mobile/devices?scope=pool': pool,
+      'POST /mobile/devices/dev-0/revoke': answer,
+    });
+    (t.root.ownerDocument.defaultView as unknown as { confirm: (q: string) => boolean }).confirm = (q) => { questions.push(q); return true; };
+    await t.panel.refresh();
+    (t.root.querySelector('[data-glance-tile="paired"]') as HTMLButtonElement).click();
+    const button = (text: string) => [...t.root.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
+    const tap = async (text: string) => { button(text)!.click(); await new Promise((r) => setTimeout(r, 10)); };
+    await tap('Remove');
+    return { ...t, questions, button, tap, notice: t.root.querySelector('[role="status"]')!.textContent ?? '' };
+  }
+  const confirmed = () => json(200, { revoked: true, machine: 'm_there' });
+  const poolRow = (over: Record<string, unknown> = {}) => ({ id: 'dev-0', status: 'revoked', machine: 'm_there', ...over });
+
+  it('a removal on another machine counts when the list over all machines shows it there, even if a third machine fails', async () => {
+    const r = await removeOne(confirmed, () => json(200, { devices: [poolRow({ status: 'active', machine: 'm_here' }), poolRow()], pool: { failed: [{ machineId: 'm_third', reason: 'unreachable' }] } }));
+    expect(r.notice).toBe('Removed.');
+    expect(r.questions).toEqual(['Remove this phone? It stops reaching this agent once the removal is confirmed.']);
+  });
+
+  it('a confirmed removal that the fresh list does not show is not called removed', async () => {
+    for (const pool of [
+      () => json(200, { devices: [poolRow({ status: 'active' })] }),
+      () => json(200, { devices: [poolRow({ status: undefined })] }),
+      () => json(200, { devices: [poolRow({ machine: 'm_here' })] }),
+      () => json(200, { devices: [poolRow({ id: 'dev-9' })] }),
+      () => json(200, { devices: [], pool: { failed: [{ machineId: 'm_there', reason: 'unreachable' }] } }),
+      () => json(200, {}),
+      () => json(500, {}),
+    ]) {
+      const r = await removeOne(confirmed, pool);
+      expect(r.notice).toBe('The agent confirmed the removal, but its list does not show it yet. Check the list again before you rely on it.');
+      expect(r.button('Remove')!.disabled).toBe(false);
+    }
+  });
+
+  it('when the owner was asked, the row offers Check again and no second question', async () => {
+    const r = await removeOne(() => json(202, { pending: 'pending-owner-confirm', detail: 'The owner confirms this in the private chat.' }), () => json(200, { devices: [] }));
+    expect(r.notice).toBe('The owner confirms this in the private chat.');
+    expect(r.root.querySelector('.phone-row-detail')!.textContent).toBe('Phone · Not removed yet. The owner was asked.');
+    expect(r.button('Remove')).toBeUndefined();
+    await r.tap('Check again');
+    expect(r.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    // The phone is still in the list: the owner kept it or the question ran out, so Remove is back.
+    expect(r.button('Check again')).toBeUndefined();
+    expect(r.button('Remove')!.disabled).toBe(false);
+  });
+
+  it('signing out forgets that the owner was asked', async () => {
+    let signedOut = false;
+    const r = await removeOne(() => json(202, { pending: 'pending-owner-confirm', detail: 'The owner confirms this in the private chat.' }), () => json(200, { devices: [] }),
+      () => (signedOut ? json(403, {}) : json(200, { approval: 'dashboard', approvals: [] })));
+    expect(r.button('Check again')).toBeDefined();
+    signedOut = true;
+    await r.panel.refresh();
+    expect(r.button('Check again')).toBeUndefined();
+    expect(r.button('Remove')!.disabled).toBe(false);
+  });
+
+  it('when no machine confirmed, Remove can be tapped again', async () => {
+    const r = await removeOne(() => json(202, { pending: true, detail: 'No machine confirmed it.' }), () => json(200, { devices: [] }));
+    expect(r.notice).toBe('No machine confirmed it.');
+    expect(r.button('Remove')!.disabled).toBe(false);
+    expect(r.calls.map((c) => c.url)).not.toContain('/mobile/devices?scope=pool');
   });
 
   it('pairing off: says so', async () => {

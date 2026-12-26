@@ -44,7 +44,7 @@ export function pairedDeviceRows(devices, { browserOff = false, personText = () 
   for (const d of Array.isArray(devices) ? devices : []) {
     if (!d || (d.status !== 'active' && d.status !== 'pending')) continue;
     const isBrowser = d.client === 'browser';
-    const what = d.deviceKind === 'computer' || isBrowser ? 'computer' : d.deviceKind === 'phone' ? 'phone' : 'device';
+    const what = isBrowser ? 'browser' : d.deviceKind === 'computer' ? 'computer' : d.deviceKind === 'phone' ? 'phone' : 'device';
     const name = `${d.deviceName || `Unnamed ${what}`}${personText(d)}`;
     let detail;
     if (d.status === 'pending') detail = 'Waiting to confirm';
@@ -89,7 +89,7 @@ export function mountPhonesPanel(root, { request, unlock, now = () => Date.now()
   make('h2', 'Devices');
   const link = make('a', 'Link this computer');
   link.href = '/dashboard/pair';
-  make('p', 'Pair the Instar iPhone app with this agent, and see the phones already paired.').className = 'tab-purpose';
+  make('p', 'Pair your iPhone or manage the devices linked to this agent.').className = 'tab-purpose';
   const notice = make('p'); notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
   const unlockButton = make('button', 'Unlock with PIN to see pairing codes'); unlockButton.hidden = true; unlockButton.onclick = unlock;
   const glance = make('section'); glance.className = 'glance-root';
@@ -98,6 +98,8 @@ export function mountPhonesPanel(root, { request, unlock, now = () => Date.now()
   // Detail sections live behind the glance tiles; they are refreshed in place.
   approvals.remove(); devices.remove();
   let timer = null, stopped = false, busy = false;
+  // Devices the owner was asked about: no second tap here, because each one asks the owner again.
+  const askedOwner = new Set();
   const counts = { waiting: null, paired: null, locked: false };
   const renderSummary = () => renderGlance(doc, glance, phonesGlanceSpec(counts, {
     waiting: ({ drilldown }) => drilldown.append(approvals),
@@ -143,34 +145,53 @@ export function mountPhonesPanel(root, { request, unlock, now = () => Date.now()
 
   const renderDevices = (list, opts = {}) => {
     devices.replaceChildren();
-    make('h3', 'Paired devices', devices);
     const rows = pairedDeviceRows(list, { ...opts, personText });
     counts.paired = list.filter((d) => d && d.status === 'active').length;
     if (!rows.length) make('p', 'No devices are paired with this agent.', devices);
-    for (const r of rows) deviceRow(r);
+    for (const [kind, title] of [['phone', 'Phones'], ['browser', 'Browsers'], ['computer', 'Computers'], ['device', 'Other devices']]) {
+      const group = rows.filter((r) => r.what === kind);
+      if (!group.length) continue;
+      make('h3', title, devices);
+      for (const r of group) deviceRow(r);
+    }
   };
+
+  /** What a removal really did. "Removed." needs the agent's confirmation and a fresh list, over all machines, that agrees. */
+  async function removalWords(res, r) {
+    let d = {}; try { d = (await res.json()) || {}; } catch { d = {}; }
+    if (!res.ok) return `Could not remove that ${r.what}. Try again.`;
+    if (d.revoked !== true) {
+      if (d.pending === 'pending-owner-confirm') askedOwner.add(r.id);
+      return typeof d.detail === 'string' && d.detail ? d.detail : `Not removed yet. That ${r.what} keeps working until the removal is confirmed.`;
+    }
+    let list = null;
+    try { const read = await request('/mobile/devices?scope=pool'); if (read.ok) list = (await read.json()).devices; } catch { list = null; }
+    // The same device on the machine that confirmed it; a machine that did not answer changes nothing here.
+    const gone = Array.isArray(list) && list.some((x) => x && x.id === r.id && (x.machine ?? null) === (d.machine ?? null) && x.status === 'revoked');
+    return gone ? 'Removed.' : 'The agent confirmed the removal, but its list does not show it yet. Check the list again before you rely on it.';
+  }
 
   /** One device: its name, one short detail line, and a Remove button that never wraps. */
   const deviceRow = (r) => {
     const row = make('div', undefined, devices); row.className = 'phone-row';
     const words = make('div', undefined, row); words.className = 'phone-row-words';
     make('span', r.name, words).className = 'phone-row-name';
-    make('span', `${r.what[0].toUpperCase()}${r.what.slice(1)} · ${r.detail}`, words).className = 'phone-row-detail';
-    if (!r.removable) return;
+    const asked = askedOwner.has(r.id);
+    make('span', `${r.what[0].toUpperCase()}${r.what.slice(1)} · ${asked ? 'Not removed yet. The owner was asked.' : r.detail}`, words).className = 'phone-row-detail';
+    // The owner may have said no, or the question ran out: reading again brings Remove back unless the phone is gone.
+    if (asked) make('button', 'Check again', row).onclick = () => { askedOwner.delete(r.id); void refresh(); };
+    if (!r.removable || asked) return;
     const revoke = make('button', 'Remove', row);
     revoke.setAttribute('aria-label', `Remove ${r.name}`);
     revoke.onclick = async () => {
-      if (!doc.defaultView?.confirm?.(`Remove this ${r.what}? It will stop reaching this agent at once.`)) return;
+      if (!doc.defaultView?.confirm?.(`Remove this ${r.what}? It stops reaching this agent once the removal is confirmed.`)) return;
       revoke.disabled = true;
       try {
         const res = await request(`/mobile/devices/${encodeURIComponent(r.id)}/revoke`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        // A 202 means the removal is waiting for a confirmation: the device still works, so never say "Removed." (D-017).
-        if (res.status === 202) {
-          let body = {}; try { body = await res.json(); } catch { body = {}; }
-          notice.textContent = typeof body.detail === 'string' && body.detail ? body.detail : `Not removed yet. That ${r.what} keeps working until the removal is confirmed.`;
-        } else notice.textContent = res.ok ? 'Removed.' : `Could not remove that ${r.what}. Try again.`;
+        notice.textContent = await removalWords(res, r);
       } catch { notice.textContent = 'Could not reach the agent.'; }
       await refresh();
+      revoke.disabled = askedOwner.has(r.id);
     };
   };
 
@@ -181,7 +202,7 @@ export function mountPhonesPanel(root, { request, unlock, now = () => Date.now()
       const a = await request('/mobile/pairing-approvals');
       if (a.status === 403) {
         unlockButton.hidden = false;
-        counts.waiting = null; counts.locked = true;
+        counts.waiting = null; counts.locked = true; askedOwner.clear();
         approvals.replaceChildren(); make('h3', 'Waiting to pair', approvals);
         make('p', 'Unlock with your PIN to see a waiting phone\'s code.', approvals);
       } else if (a.status === 503) {

@@ -385,11 +385,15 @@ export function mountPairPage(doc, {
   function renderPaired(devices, opts = {}) {
     ensureLayout();
     pairedBox.replaceChildren();
-    make('h2', { text: 'Paired devices' }, pairedBox);
     if (devices === null) { make('p', { text: 'Could not read paired devices.' }, pairedBox); return; }
     const rows = pairedDeviceRows(devices, opts);
     if (!rows.length) make('p', { text: 'No devices are paired with this agent.' }, pairedBox);
-    for (const r of rows) deviceRow(r);
+    for (const [kind, title] of [['phone', 'Phones'], ['browser', 'Browsers'], ['computer', 'Computers'], ['device', 'Other devices']]) {
+      const group = rows.filter((r) => r.what === kind);
+      if (!group.length) continue;
+      make('h2', { text: title }, pairedBox);
+      for (const r of group) deviceRow(r);
+    }
   }
 
   /** One device: its name, one short detail line, and a Remove button that never wraps. */
