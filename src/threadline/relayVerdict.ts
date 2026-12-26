@@ -29,6 +29,8 @@ export interface RelayVerdict {
   reason?: string;
   /** `true` = a later resend may succeed; `false` = it will not; `null` = unknown (`unmapped`). */
   retryLater?: boolean | null;
+  /** Refused for rate: seconds until the relay takes messages again, when it said so. */
+  retryAfterSec?: number;
   /** Seconds the relay will hold a `queued` message (clamped by the consumer). */
   ttlSec?: number;
   /** For `expired`: the recipient the relay discarded the copy for. */
@@ -94,6 +96,17 @@ export function clampRelayTtlSec(ttl: unknown): number {
   const n = typeof ttl === 'number' ? ttl : Number.NaN;
   if (!Number.isFinite(n) || n < 0) return RELAY_TTL_CLAMP_SEC;
   return Math.min(n, RELAY_TTL_CLAMP_SEC);
+}
+
+/** The relay's wait after a rate limit: whole seconds up to a day. Anything else counts as not said (an older relay says nothing). */
+export function relayRetryAfterSec(raw: unknown): number | undefined {
+  return typeof raw === 'number' && raw > 0 && raw <= RELAY_TTL_CLAMP_SEC ? Math.ceil(raw) : undefined;
+}
+
+/** The sentence for the sender; empty when the time is not known. */
+export function relayRetryHint(sec: number | undefined): string {
+  if (sec === undefined) return '';
+  return ` The relay takes messages again in about ${sec < 120 ? `${sec} seconds` : `${Math.ceil(sec / 60)} minutes`}.`;
 }
 
 /** Whole hours the relay will hold a queued message, from the CLAMPED ttl. */

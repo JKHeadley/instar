@@ -24,7 +24,7 @@ import { buildPairVerifyReceipt, PAIR_VERIFY_OP } from '../PairVerifyReceipt.js'
 import type { PeerPresenceRead } from '../peerDark.js';
 import { DEFAULT_RELAY_URL } from '../constants.js';
 import {
-  clampRelayReason, mapRelayReason, RELAY_BANNED_CODE,
+  clampRelayReason, mapRelayReason, relayRetryAfterSec, RELAY_BANNED_CODE,
   type RelayVerdict, type RelayVerdictStatus,
 } from '../relayVerdict.js';
 
@@ -455,7 +455,7 @@ export class ThreadlineClient extends EventEmitter {
     // Honest delivery (spec §1): the relay's per-message verdicts. ONE
     // subscription per inner client; consumers subscribe to THIS object's
     // 'relay-verdict' once and survive reconnects.
-    this.relayClient.on('ack', (frame: { messageId?: string; status?: string; reason?: string; ttl?: number }) => {
+    this.relayClient.on('ack', (frame: { messageId?: string; status?: string; reason?: string; ttl?: number; retryAfterSec?: number }) => {
       this.handleRelayAckFrame(frame);
     });
     this.relayClient.on('delivery-expired', (frame: { messageId?: string; recipientId?: string }) => {
@@ -1437,7 +1437,7 @@ export class ThreadlineClient extends EventEmitter {
     }
   }
 
-  private handleRelayAckFrame(frame: { messageId?: string; status?: string; reason?: string; ttl?: number }): void {
+  private handleRelayAckFrame(frame: { messageId?: string; status?: string; reason?: string; ttl?: number; retryAfterSec?: number }): void {
     if (!frame || typeof frame.messageId !== 'string') return;
     const status = frame.status;
     if (status !== 'delivered' && status !== 'queued' && status !== 'rejected') return;
@@ -1455,6 +1455,7 @@ export class ThreadlineClient extends EventEmitter {
       verdict.reasonCode = mapped.code;
       verdict.retryLater = mapped.retryLater;
       verdict.reason = clampRelayReason(frame.reason);
+      if (mapped.code === 'rate-limited') verdict.retryAfterSec = relayRetryAfterSec(frame.retryAfterSec);
       if (mapped.unmapped) {
         this.relayVerdictCounters.unmappedReason += 1;
         this.emit('relay-unmapped-reason', { reason: verdict.reason ?? '' });

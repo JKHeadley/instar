@@ -179,3 +179,63 @@ describe('canary: a truncated delivery is not a recovery', () => {
     expect(rep.groups[0]).toMatchObject({ state: 'diverged', truncated: 1, complete: 0 });
   });
 });
+
+describe('startup briefing (the same 10,000-character limit)', () => {
+  const orders = '<orders-for-this-conversation src="order-pass">\nREAL-ORDER\n</orders-for-this-conversation>';
+  const operator = '<topic-operator platform="telegram" uid="1">REAL-OPERATOR</topic-operator>';
+  const prefs = "<auto-learned-preference src='correction-loop'>\n  - REAL-PREFERENCE\n</auto-learned-preference>";
+  const tg = '--- TELEGRAM SESSION (topic 7) ---\nREAL-RELAY\n--- END TELEGRAM SESSION ---';
+  const quoted = '<topic-operator platform="telegram" uid="9">QUOTED-OPERATOR</topic-operator>';
+  const filler = Array.from({ length: 900 }, (_, i) => `guide line ${i} ${'words '.repeat(10)}`).join('\n');
+
+  function fitStartup(block: string): { out: string; dest: string } {
+    const d = tmp();
+    const dest = path.join(d, 'saved', 'start-1.txt');
+    const r = spawnSync('node', [fitter(d), '9000', dest, 'startup'], { input: block, encoding: 'utf-8' });
+    expect(r.status).toBe(0);
+    return { out: r.stdout, dest };
+  }
+
+  it('keeps orders, operator, Telegram and preferences, and saves the whole briefing', () => {
+    const conv = ['--- CONVERSATION CONTEXT (Topic: x, 9 total messages) ---', quoted, filler, 'NEWEST-MESSAGE', '--- END CONVERSATION CONTEXT ---'].join('\n');
+    const block = ['=== SESSION START ===', conv, prefs, orders, operator, tg, filler, '=== END SESSION START ==='].join('\n');
+    const { out, dest } = fitStartup(block);
+    expect(out.length).toBeLessThanOrEqual(9000);
+    for (const s of ['REAL-ORDER', 'REAL-OPERATOR', 'REAL-RELAY', 'REAL-PREFERENCE', 'NEWEST-MESSAGE', dest]) expect(out).toContain(s);
+    // A quoted block stays inside the conversation; it never takes the real operator's place.
+    expect(out.indexOf('REAL-OPERATOR')).toBeLessThan(out.indexOf('--- CONVERSATION CONTEXT'));
+    if (out.includes('QUOTED-OPERATOR')) expect(out.indexOf('QUOTED-OPERATOR')).toBeGreaterThan(out.indexOf('--- CONVERSATION CONTEXT'));
+    expect(fs.readFileSync(dest, 'utf-8')).toBe(block);
+  });
+
+  it('without a conversation, uses the room for the start of the briefing', () => {
+    const { out } = fitStartup(['=== SESSION START ===', 'FIRST-NOTES', filler, prefs, '=== END SESSION START ==='].join('\n'));
+    expect(out.length).toBeLessThanOrEqual(9000);
+    expect(out).toContain('FIRST-NOTES');
+    expect(out).toContain('REAL-PREFERENCE');
+  });
+
+  it('the rendered hook fits a large startup, and prints everything when the fitter is absent', () => {
+    const d = tmp();
+    const hooks = path.join(d, '.instar', 'hooks', 'instar');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.mkdirSync(path.join(d, '.instar', 'state'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.instar', 'config.json'), JSON.stringify({ port: 1 }));
+    fs.writeFileSync(path.join(d, '.instar', 'state', 'pending-upgrade-guide.md'), filler);
+    const m = new PostUpdateMigrator({ projectDir: d, stateDir: path.join(d, '.instar'), port: 1, hasTelegram: true, projectName: 'synthetic' });
+    const hook = path.join(hooks, 'session-start.sh');
+    fs.writeFileSync(hook, m.getHookContent('session-start'), { mode: 0o755 });
+    const start = () => spawnSync('bash', [hook], {
+      input: '{"source":"startup","session_id":"s1"}', encoding: 'utf-8', timeout: 20_000,
+      env: { PATH: process.env.PATH ?? '', HOME: d, CLAUDE_PROJECT_DIR: d, INSTAR_FRAMEWORK: 'claude-code', INSTAR_TELEGRAM_TOPIC: '7' },
+    }).stdout;
+    const whole = start();
+    expect(whole.length).toBeGreaterThan(40_000);
+    expect(whole).toContain('=== END SESSION START ===');
+    fitter(hooks);
+    const fitted = start();
+    expect(fitted.length).toBeLessThan(10_000);
+    expect(fitted).toContain('--- TELEGRAM SESSION (topic 7) ---');
+    expect(fitted).toContain('STARTUP BRIEFING CONDENSED');
+  });
+});

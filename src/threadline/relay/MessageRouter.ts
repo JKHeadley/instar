@@ -29,6 +29,8 @@ export interface RouteResult {
   status: 'delivered' | 'queued' | 'rejected';
   reason?: string;
   errorCode?: string;
+  /** How long a rate limit still holds, when refused for rate. */
+  resetInMs?: number;
 }
 
 /** Set of recently seen message IDs for replay detection */
@@ -89,6 +91,7 @@ export class MessageRouter {
         status: 'rejected',
         reason: `Rate limited (${rateCheck.limitType})`,
         errorCode: RELAY_ERROR_CODES.RATE_LIMITED,
+        resetInMs: rateCheck.resetInMs,
       };
     }
 
