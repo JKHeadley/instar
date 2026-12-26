@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-a-guide-shows-a-complete-lesson",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T01:11:55.302Z",
+  "artifactPath": "upgrades/side-effects/group-a-guide-shows-a-complete-lesson.md",
+  "artifactSha256": "77e5e1ba08ca2e957eae1c6b669b38e30ae5225778bce1c56cdf409d81b89d4f",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/ChiefOfStaffProjectProgress.ts",
+    "src/core/GitStateManager.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/messaging/slack/SlackAdapter.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/recommended/githubBackup.ts",
+    "tests/unit/approval-where-required-skill-text.test.ts",
+    "tests/unit/chief-of-staff-archived-project.test.ts",
+    "tests/unit/git-state-own-rules.test.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts",
+    "tests/unit/slack-permission-enforce.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of five gaps; no timer or route is added. One of them stops a Git backup before it would send a file that must stay on the machine; the files and earlier copies are not touched.",
+  "eli16Path": "upgrades/side-effects/a-guide-shows-a-complete-lesson.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-guide-shows-a-complete-lesson.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1edff0bad713f5552260f430b2ece6594f039075fa387f02173b46cdf6510bb9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T01:11:56.092Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; a stopped backup is not repeated by this change."
+  }
+}

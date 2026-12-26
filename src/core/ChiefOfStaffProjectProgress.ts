@@ -255,7 +255,10 @@ export function buildProjectCoverage(
   const rows: ProjectCoverageRow[] = [];
   for (const key of new Set([...trackedByKey.keys(), ...registeredByKey.keys()])) {
     const track = trackedByKey.get(key);
-    const entries = registeredByKey.get(key) ?? [];
+    const registered = registeredByKey.get(key) ?? [];
+    // An archived project is history: it no longer competes, and is listed only where nothing else is left.
+    const current = registered.filter((entry) => entry.status !== 'archived');
+    const entries = current.length > 0 ? current : registered;
     if (!track && !entries.some((entry) => entry.status === 'active')) continue;
     const progress = track ? {
       lastProgressAt: track.lastProgressAt, lastProgressKind: track.lastProgressKind,
@@ -266,7 +269,7 @@ export function buildProjectCoverage(
       conversationKey: key,
       title: track?.title ?? entries[0]!.title,
       projectIds: entries.map(({ id }) => id).sort(),
-      disposition: entries.length > 1 ? 'ambiguous-membership' :
+      disposition: current.length > 1 ? 'ambiguous-membership' :
         key === rootConversationKey ? 'chief-of-staff-root' :
           track ? 'tracked' : 'awaiting-binding',
       progress,

@@ -119,9 +119,10 @@ export function realGitHubBackupSurface(stateDir: string, gitConfig: Record<stri
         if (!m.isInitialized()) m.init();
         // A remote the person already set (their own GitHub remote, SSH, another host) is left exactly as it is:
         // only a repository with no origin gets this one. The push always names the URL, never `origin`.
+        // Commit whatever the ignore list allows. Nothing to commit is no error, so an error here means: do not push.
+        m.commit('[instar] backup: recommended-services copy');
+        m.checkOutgoingHistory('HEAD');
         if (readRemote() === null) m.setRemote(cloneUrl);
-        // Commit whatever the ignore list allows; an empty tree is fine (the init commit stands).
-        try { m.commit('[instar] backup: recommended-services copy'); } catch { /* @silent-fallback-ok: nothing to commit is not a failure */ }
         gitWrite(token, ['push', cloneUrl, 'HEAD:main']);
         const head = SafeGitExecutor.run(['rev-parse', 'HEAD'], { cwd: stateDir, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], operation: 'src/recommended/githubBackup.ts:head' }).trim();
         return head ? { head } : null;

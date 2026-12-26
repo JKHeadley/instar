@@ -4558,9 +4558,16 @@ export class PostUpdateMigrator {
         next: '# Use the scheduler-provided SEVERITY hint if present. Always inspect actual conflicts.',
       }],
     };
-    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync]) {
-      const label = entry.skill === 'git-sync' ? 'sync' : 'approval';
-      const change = entry.skill === 'git-sync' ? 'installed wording' : 'approval only where required';
+    const memory = {
+      skill: 'memory-hygiene',
+      changes: [{
+        prior: `-d '{"category":"memory","insight":"...","confidence":"high"}'`,
+        next: `-d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'`,
+      }],
+    };
+    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory]) {
+      const label = entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
+      const change = label === 'approval' ? 'approval only where required' : 'installed wording';
       const canonical = path.join(root, '.instar', 'skills', entry.skill, 'SKILL.md');
       const renderings = [
         path.join(root, '.claude', 'skills', entry.skill, 'SKILL.md'),
@@ -4588,7 +4595,7 @@ export class PostUpdateMigrator {
           // Re-stamp whenever the stamp named the old canonical body: an in-sync rendering stays in
           // sync, and a user-edited one still reads as user-edit-conflict (body != stamp), which the
           // parity rule refuses to overwrite. A stale stamp would instead invite a re-render.
-          const resumed = entry.skill === 'git-sync' && r.changed > 0
+          const resumed = label !== 'approval' && r.changed > 0
             && stamp === skillBodyHash(raw) && newHash === skillBodyHash(next);
           if (stamp && newHash && stamp !== newHash && (stamp === oldHash || resumed)) {
             next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newHash}`);

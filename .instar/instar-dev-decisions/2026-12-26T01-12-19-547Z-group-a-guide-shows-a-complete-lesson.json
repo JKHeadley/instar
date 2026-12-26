@@ -1,0 +1,137 @@
+{
+  "ts": "2026-12-26T01:12:19.547Z",
+  "slug": "group-a-guide-shows-a-complete-lesson",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 104,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/ChiefOfStaffProjectProgress.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/recommended/githubBackup.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1edff0bad713f5552260f430b2ece6594f039075fa387f02173b46cdf6510bb9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; a stopped backup is not repeated by this change."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of five gaps; no timer or route is added. One of them stops a Git backup before it would send a file that must stay on the machine; the files and earlier copies are not touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T01-11-55-302Z-group-a-guide-shows-a-complete-lesson-70585698.json",
+      "hash": "d68944008f4aa5f01a6a8f5f8f4eed4edd7a0cee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-guide-shows-a-complete-lesson.md",
+      "hash": "b870a780f9f30dd1508dd4499ac6a528c1bc44bc",
+      "stagedHash": "b870a780f9f30dd1508dd4499ac6a528c1bc44bc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 70
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2f1f063a05b75a0a4f40cf62d1754d9585bbc4b3",
+        "stagedBlob": "493e329d0c293ddc3c62b53761f4d6809190fea7"
+      },
+      {
+        "path": "src/core/ChiefOfStaffProjectProgress.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "b79f21746a0290f080c920c7d6d065ba652ac083",
+        "stagedBlob": "e0ddad5cec05129b882bef3ae4078b6ab1a9840a"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 45,
+        "deleted": 8,
+        "baseBlob": "d31cc699878c78fe57537be3c2fc595e72bd34e5",
+        "stagedBlob": "cfd2b4237e2e85a08df59a04ba741571874a20d9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "dcc1035acaf7b1fd423b5f44f4d4818b5de9bfde",
+        "stagedBlob": "53a5962caf0b55102c8ca86ea972f9fc84da363e"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 10,
+        "deleted": 9,
+        "baseBlob": "f3e9129f56290253886559c990e61879a13dfe67",
+        "stagedBlob": "70c0908932df0af5f733abc58b741d949b82c6ed"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "a618a7633db9b529a9e5280f4cb838a8d43f69c3",
+        "stagedBlob": "a21ce8a237a6278be6d563e4f9610d0c67730e4e"
+      },
+      {
+        "path": "src/recommended/githubBackup.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "08ac1e28c9b4e543cd5fad7f313c8432bba07f01",
+        "stagedBlob": "849ec5ccc2f39525d3f8c6452c9088323459cfd7"
+      }
+    ]
+  }
+}

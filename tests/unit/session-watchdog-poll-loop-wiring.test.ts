@@ -152,6 +152,19 @@ describe('SessionWatchdog poll-loop wiring', () => {
       'node /opt/calendar-mcp.js', 'node /opt/notes_mcp.mjs', 'npx -y @modelcontextprotocol/server-filesystem',
       'custom-lsp', 'typescript-language-server --stdio', '/opt/example-langserver'];
     expect(await interrupted(helpers.map((command, i) => child(command, 5100 + i)))).toEqual([]);
+    const desktop = 'npm exec @wonderwhy-er/desktop-commander@latest';
+    const chain = [child(desktop),
+      child('sh -c desktop-commander', 5002, 5001),
+      child('node /opt/.bin/desktop-commander', 5003, 5002)];
+    expect(await interrupted(chain)).toEqual([]);
+    expect(await interrupted([...chain, child('make all', 5004, 5003)])).toEqual([5004]);
+    expect(await interrupted([chain[0], child('node /opt/.bin/desktop-commander-other', 5002, 5001)])).toEqual([5002]);
+    expect(await interrupted([child(desktop)], 'codex-cli')).toEqual([5001]);
+    expect(await interrupted([child(desktop, 5002, 5001)])).toEqual([5002]);
+    expect(await interrupted([child(desktop), child('make all', 5002, 5001)])).toEqual([5002]);
+    for (const command of ['sh -c ' + desktop, desktop + '-other', desktop + ' run']) {
+      expect(await interrupted([child(command)]), command).toEqual([5001]);
+    }
     const pdf = [child('npm exec @modelcontextprotocol/server-pdf --stdio'),
       child('sh -c mcp-server-pdf --stdio', 5002, 5001),
       child('node /opt/.bin/mcp-server-pdf --stdio', 5003, 5002)];

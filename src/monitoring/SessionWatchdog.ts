@@ -735,13 +735,14 @@ function isMcpLauncher(command: string): boolean {
   if (executable === 'npm' && args[0] === 'exec') args.shift();
   else if (executable !== 'npx') return false;
   const pkg = args.find(arg => !['-y', '--yes', '--'].includes(arg));
+  if (pkg === '@wonderwhy-er/desktop-commander@latest') return executable === 'npm' && args.length === 1;
   return !!pkg && /^@modelcontextprotocol\/server-[\w.-]+(?:@[\w.-]+)?$/.test(pkg);
 }
 
 // npm can start a shell and then Node. Follow only the named server entry
 // points back to a launcher directly owned by Claude, never its whole subtree.
 function isMcpServerChild(child: ChildProcessInfo, rows: readonly ChildProcessInfo[], rootPid: number): boolean {
-  const server = /^(?:(?:\S*\/)?(?:sh\s+-c|node)\s+)?(?:\S*\/)?mcp-server-[\w.-]+(?:\s|$)/;
+  const server = /^(?:(?:\S*\/)?(?:sh\s+-c|node)\s+)?(?:\S*\/)?(?:mcp-server-[\w.-]+|desktop-commander)(?:\s|$)/;
   let current = child;
   for (let depth = 0; depth < 2 && server.test(current.command); depth++) {
     const parent = rows.find(row => row.pid === current.parentPid);

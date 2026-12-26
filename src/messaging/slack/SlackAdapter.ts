@@ -1817,18 +1817,19 @@ export class SlackAdapter implements MessagingAdapter {
       return;
     }
 
-    // AuthGate — fail-closed
-    if (!this.isAuthorized(userId)) {
-      // Send ephemeral "not authorized" message instead of silently dropping
-      this.postEphemeral(channelId, userId,
-        `You're not authorized to interact with this agent. Contact the workspace admin to get access.`
-      ).catch(() => {});
-      return;
-    }
-
-    // In mention-only mode, skip messages that don't @mention the bot (except DMs and commands)
     const isDM = channelId.startsWith('D');
     const isConversationsRequest = /^[/!]conversations(?:\s|$)/i.test(text.trim());
+
+    // AuthGate — fail-closed. The notice goes only to somebody who addressed the agent;
+    // ordinary talk in a channel is dropped without a word. The decision is the same.
+    if (!this.isAuthorized(userId)) {
+      if (isDM || this._isBotMentioned(text) || isConversationsRequest) {
+        this.postEphemeral(channelId, userId,
+          `You're not authorized to interact with this agent. Contact the workspace admin to get access.`
+        ).catch(() => {});
+      }
+      return;
+    }
 
     // Slack org permission gate (Slice 0 observe-only → Phase 1 enforce).
     // Observe-only (default): log the verdict for FP-rate measurement; never block.

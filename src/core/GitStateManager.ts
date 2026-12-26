@@ -1,5 +1,5 @@
 import { ORIGIN_LOCAL_GITIGNORE } from '../messaging/telegram-origin/OriginLocalPaths.js';
-import { PRIVATE_IMPORT_DIRECTORIES } from './keyMaterialPaths.js';
+import { KEY_MATERIAL_GITIGNORE_STATE, KEY_MATERIAL_PATHS, PRIVATE_IMPORT_DIRECTORIES } from './keyMaterialPaths.js';
 /**
  * Git State Manager — optional git tracking of agent state files.
  *
@@ -19,7 +19,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitStateConfig, GitLogEntry, GitStatus } from './types.js';
 import { mergeDefaults } from './mergeDefaults.js';
-import { IMPORTED_HISTORY_STATE_PATH } from './importedHistoryPaths.js';
 
 const ALLOWED_REMOTE_SCHEMES = [
   /^https:\/\//,
@@ -64,8 +63,9 @@ logs/
 
 # Secrets -- NEVER tracked
 config.json
+config.json*
 secrets/
-${IMPORTED_HISTORY_STATE_PATH}
+${KEY_MATERIAL_GITIGNORE_STATE.join('\n')}
 
 # Derived data -- reconstructable
 memory.db
@@ -81,6 +81,11 @@ ${REMEDIATION_GITIGNORE_BLOCK}
 # hooks/ (generated but version-trackable)
 # evolution/ (proposals, learnings, gaps)
 `;
+
+/** The rules above without comments: what an ignore file that is already there gets where it lacks them. */
+const OWN_IGNORE_RULES = [...new Set(DEFAULT_GITIGNORE.split('\n').filter(line => line && !line.startsWith('#')))];
+/** Files that stay on this machine, as path prefixes from the root of the copy. */
+const LOCAL_ONLY_PATHS = ['config.json', 'secrets/', ...KEY_MATERIAL_PATHS];
 
 /**
  * F-7 / A35 — exported for the F-7 atomic step that patches the user's
@@ -103,6 +108,13 @@ const DEFAULT_CONFIG: GitStateConfig = {
   autoPush: false,
   commitDebounceSeconds: 60,
 };
+
+function localOnly(namesNul: string): string[] {
+  return [...new Set(namesNul.split('\0'))].filter(name => LOCAL_ONLY_PATHS.some(prefix => name.startsWith(prefix)));
+}
+function named(files: string[]): string {
+  return files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
+}
 
 export class GitStateManager {
   private readonly stateDir: string;
@@ -149,21 +161,42 @@ export class GitStateManager {
     const ignoreStat = fs.lstatSync(gitignorePath, { throwIfNoEntry: false });
     const sharedIgnore = ignoreStat && (!ignoreStat.isFile() || ignoreStat.nlink !== 1);
     if (!ignoreStat) fs.writeFileSync(gitignorePath, DEFAULT_GITIGNORE, { flag: 'wx' });
-    else if (!sharedIgnore) this.addPrivateIgnoreRules(gitignorePath);
+    else if (!sharedIgnore) this.addOwnIgnoreRules(gitignorePath);
 
     this.git('init', '-b', this.config.branch);
     // Preserve the owner's symlink or shared file. These rules belong only to the new local repository.
-    if (sharedIgnore) this.addPrivateIgnoreRules(path.join(this.stateDir, '.git', 'info', 'exclude'));
+    if (sharedIgnore) this.addOwnIgnoreRules(path.join(this.stateDir, '.git', 'info', 'exclude'));
 
     // Initial commit
     this.git('add', '-A');
+    this.refuseLocalOnlyFiles();
     this.git('commit', '-m', '[instar] init: initialized git state tracking');
   }
 
-  private addPrivateIgnoreRules(file: string): void {
+  /** A rule of the owner or a forced add can still stage one of these files. Then nothing is committed. */
+  private refuseLocalOnlyFiles(): void {
+    // New, changed, or of another type. Taking one out is always possible.
+    const staged = localOnly(this.git('diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z'));
+    if (staged.length === 0) return;
+    this.git('reset', '-q', '--', ...staged.map(file => `:(literal)${file}`)); // off the stage; the files themselves stay
+    throw new Error(`Nothing was committed: ${named(staged)} must stay on this machine. Check the rules in .gitignore, then commit again.`);
+  }
+
+  /**
+   * Before every push: no such file may be anywhere in the history that would be sent, not even a
+   * deleted one. Changes nothing; throws with the reason.
+   */
+  checkOutgoingHistory(ref: string): void {
+    const past = localOnly(this.git('log', ref, '--full-history', '-m', '--format=', '--name-only', '--no-renames', '-z', '--', 'config.json*', 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE));
+    if (past.length) {
+      throw new Error(`Nothing was sent: the history of this copy holds ${named(past)}, which must stay on this machine. The copy was not changed.`);
+    }
+  }
+
+  private addOwnIgnoreRules(file: string): void {
     const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const rules = new Set(existing.split(/\r?\n/));
-    const missing = PRIVATE_IMPORT_DIRECTORIES.filter(rule => !rules.has(rule));
+    const missing = OWN_IGNORE_RULES.filter(rule => !rules.has(rule));
     if (missing.length) fs.appendFileSync(file, '\n' + missing.join('\n') + '\n');
   }
 
@@ -197,6 +230,8 @@ export class GitStateManager {
       this.git('add', '-A');
     }
 
+    this.refuseLocalOnlyFiles();
+
     // Check if there's anything to commit
     const status = this.git('status', '--porcelain');
     if (!status.trim()) {
@@ -228,7 +263,8 @@ export class GitStateManager {
           this.push();
         }
       } catch {
-        // @silent-fallback-ok — auto-commit non-fatal
+        // @silent-fallback-ok — auto-commit non-fatal. A fixed text: Git's own words may name private files.
+        console.warn('[GitStateManager] Automatic Git backup stopped. Check backup status before retrying.');
       }
       this.debounceTimer = null;
     }, debounceMs);
@@ -264,6 +300,7 @@ export class GitStateManager {
       );
     }
 
+    this.checkOutgoingHistory(`refs/heads/${this.config.branch}`);
     const isFirstPush = this.config.lastPushedRemote !== remote;
 
     // Ensure remote is configured in git

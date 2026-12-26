@@ -2665,7 +2665,7 @@ Are entries grouped by topic? Is the structure navigable? Reorganize if needed.
 curl -s -X POST http://localhost:\${INSTAR_PORT:-${port}}/evolution/learnings \\
   -H "Authorization: Bearer $AUTH" \\
   -H 'Content-Type: application/json' \\
-  -d '{"category":"memory","insight":"...","confidence":"high"}'
+  -d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'
 \\\`\\\`\\\`
 
 ## Handoff
