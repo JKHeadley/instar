@@ -455,3 +455,92 @@ describe('IntentReview routing and summary', () => {
     expect(rec.summaryDocId).toBe('doc-1');
   });
 });
+
+describe('IntentReview — a new request gets its owner and its project without waiting for the daily pass', () => {
+  const MINUTES = 60_000;
+  const project = (key: string, conversationKey: string): ProjectView => ({ key, title: key, conversationKey, session: null, priority: null, active: true });
+  /** A new request, with the project its words name, if any. */
+  async function ask(id: number, text: string, projectTag: string | null = null): Promise<string> {
+    const rc = intake.receipt(row(id, text))!;
+    await intake.queue.drain();
+    const judgedReceipt = store.fold(false).receipts.find((x) => x.sourceKey === rc.sourceKey)!;
+    if (projectTag) store.put({ ...judgedReceipt, asks: judgedReceipt.asks.map((a) => ({ ...a, projectTag })) });
+    return judgedReceipt.asks[0].requestId!;
+  }
+  const get = (id: string) => store.fold(false).requests.get(id)!;
+
+  it('the next tick after the daily pass checks a new request and names its owner session, once', async () => {
+    await review.run('full'); await review.run('light'); // neither pass is due again for hours
+    const id = await ask(3, 'Show the battery level on the tile');
+    expect(get(id).ownerSession).toBeNull();
+    now += 10 * MINUTES;
+    expect(await review.tick()).toBe('light');
+    expect(get(id).ownerSession).toBe('echo-devices');
+    expect(get(id).checkedAt).not.toBeNull();
+    now += 10 * MINUTES;
+    expect(await review.tick()).toBe('none');
+    expect(judged).toHaveLength(1);
+  });
+
+  it('an old request is not hurried: the tick leaves it to the daily pass', async () => {
+    const log = path.join(dir, 'old.jsonl');
+    fs.writeFileSync(log, `${JSON.stringify({ messageId: 1, topicId: 42, text: 'Rename the Phones page to Devices', fromUser: true, timestamp: new Date(now - 60 * MINUTES).toISOString(), telegramUserId: 111, forwarded: false })}\n`);
+    const boot = () => new IntentCatchUp({ store, intake, machineId: 'm1', now: () => now, telegramLogPath: () => log, slackLogPath: () => null }).step();
+    ownerKey = null; boot(); ownerKey = 'owner-p'; boot();
+    await intake.queue.drain();
+    mayJudgeOld = () => false;
+    await review.run('full'); await review.run('light');
+    const [old] = [...store.fold(false).requests.values()];
+    expect(old.checkedAt).toBeNull();
+    now += 10 * MINUTES;
+    expect(await review.tick()).toBe('none');
+    expect(judged).toHaveLength(0);
+  });
+
+  it('after a failed pass the next tick does not try again at once; the usual interval does', async () => {
+    await review.run('full');
+    const broken = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s, commitments: () => { throw new Error('store unreadable'); } });
+    const id = await ask(3, 'Show the battery level on the tile');
+    now += 10 * MINUTES;
+    await broken.run('light');
+    expect(broken.stats.failures).toBe(1);
+    now += 10 * MINUTES;
+    expect(await broken.tick()).toBe('none');
+    now += 4 * 60 * MINUTES;
+    expect(await broken.tick()).toBe('light');
+    expect(get(id).checkedAt).toBeNull();
+  });
+
+  it('links the project of the conversation it was written in', async () => {
+    projectList = [project('proj-other', 'telegram:7'), project('proj-devices', 'telegram:42')];
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(get(id).link.project).toBe('proj-devices');
+  });
+
+  it('a project named in the request wins over the conversation it was written in', async () => {
+    projectList = [project('proj-devices', 'telegram:42'), project('proj-other', 'telegram:7')];
+    const id = await ask(3, 'Show the battery level on the tile', 'proj-other');
+    await review.run('full');
+    expect(get(id).link.project).toBe('proj-other');
+  });
+
+  it('a request in a conversation without a project stays without one', async () => {
+    projectList = [project('proj-other', 'telegram:7')];
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(get(id).checkedAt).not.toBeNull();
+    expect(get(id).link.project).toBeNull();
+  });
+
+  it('a request checked before its project was known gets the link later, without a second judgment', async () => {
+    const id = await ask(3, 'Show the battery level on the tile');
+    await review.run('full');
+    expect(get(id).link.project).toBeNull();
+    projectList = [project('proj-devices', 'telegram:42')];
+    now += 60 * MINUTES;
+    await review.run('full');
+    expect(get(id).link.project).toBe('proj-devices');
+    expect(judged).toHaveLength(1);
+  });
+});

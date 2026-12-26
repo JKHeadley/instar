@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
-import { LayerStore, rowRefMatches } from '../../src/monitoring/contextLayers/LayerStore.js';
+import { LayerStore, rowRefMatches, rowRefFor } from '../../src/monitoring/contextLayers/LayerStore.js';
 import {
   UserCorpus, classifyRow, validateReferentStub, stubContainsQuote, measureUserCorpus, userCorpusView, lastingMarks, lastingWordsOf, stubFor,
   senderKeyOf, MAX_STUB_CHARS, PASTED_ARTIFACT_CHARS, REFRESH_ROWS,
@@ -460,8 +460,25 @@ describe('U — the protected user corpus', () => {
       s.row(10, 'Shall I restart it?', { fromUser: false, telegramUserId: undefined });
       s.row(11, text);
       await captureTurn({ extractor, store, userCorpus: s.uc }, { messageId: 11, topicId: T, text, fromUser: true });
-      expect(lastingWordsOf(s.store, String(T), 11, text)).toEqual(['Never restart the lamp by hand', 'unless it is dark.']);
+      expect(lastingWordsOf(s.store, String(T), 11, text)).toBe('…Never restart the lamp by hand … unless it is dark.…');
       expect(lastingWordsOf(s.store, String(T), 11, text + ' Edited.')).toBeNull();
+      // What stands before and after decides the mark: a sign, a question mark or a point before a word or number counts; spaces and the full stop at the end do not.
+      for (const [i, [before, after, shown]] of ([['', '.', 'keep 5 lamps'], ['  ', ' .\n', 'keep 5 lamps'], ['', '?', 'keep 5 lamps…'], ['-', '', '…keep 5 lamps'], ['.', '', '…keep 5 lamps'], ['"', '"', '…keep 5 lamps…']] as const).entries()) {
+        const t = `${before}keep 5 lamps${after}`;
+        s.store.writeDerived(String(T), 'u-lasting', `m-${40 + i}`, { lasting: true, quoteSha256: rowRefFor(40 + i, t).sha256, words: [[before.length, 12]] }, { author: { sessionId: null, machine: 'm_unit', model: null, kind: 'derived' }, asOf: { at: Date.now(), lastMessageId: 40 + i } });
+        expect(lastingWordsOf(s.store, String(T), 40 + i, t)).toBe(shown);
+      }
+      // Between two passages the same question: neighbours stand as in the text, also when they were named the other way round.
+      const two = 'Never restart it by hand. Always ask first. Thanks. Then wait.';
+      for (const [i, [words, shown]] of ([
+        [[[0, 24], [26, 16]], 'Never restart it by hand. Always ask first…'],
+        [[[26, 16], [0, 24]], 'Never restart it by hand. Always ask first…'],
+        [[[52, 9], [0, 24]], 'Never restart it by hand … Then wait'],
+        [[[0, 24], [6, 10]], 'Never restart it by hand…'],
+      ] as [number[][], string][]).entries()) {
+        s.store.writeDerived(String(T), 'u-lasting', `m-${50 + i}`, { lasting: true, quoteSha256: rowRefFor(50 + i, two).sha256, words }, { author: { sessionId: null, machine: 'm_unit', model: null, kind: 'derived' }, asOf: { at: Date.now(), lastMessageId: 50 + i } });
+        expect(lastingWordsOf(s.store, String(T), 50 + i, two)).toBe(shown);
+      }
       // Not his words, too many, too long, or no lasting message: the mark stays, no words are kept.
       const long = 'a'.repeat(301);
       s.row(12, `${text} ${long}`);

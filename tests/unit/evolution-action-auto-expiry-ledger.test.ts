@@ -2,7 +2,7 @@
  * CMT-1118 — evolution action auto-expiry: the tightened eligibility rule and
  * the durable review ledger the dry-run flip rule needs.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,6 +70,30 @@ describe('evolution action auto-expiry (CMT-1118)', () => {
     const live = setup([{ ...base, id: 'ACT-009', title: 'go' }], false);
     expect(live.evo.runActionAutoExpirySweep()).toMatchObject({ expired: 1 });
     expect(ledger(live.dir)[0]).toMatchObject({ dryRun: false, expired: 1, items: [{ id: 'ACT-009', applied: true }] });
+  });
+
+  it('waits five minutes after construction, then archives a long list in batches of 25, one a minute', () => {
+    const { dir } = setup(Array.from({ length: 60 }, (_, i) => ({ ...base, id: `ACT-${i}`, title: `undated ${i}` })));
+    vi.useFakeTimers();
+    try {
+      const evo = new EvolutionManager({ stateDir: dir, autoExpiry: { enabled: true, maxAgeDays: 21, dryRun: false } });
+      const left = () => evo.listActions().length;
+      vi.advanceTimersByTime(5 * 60_000 - 1);
+      expect(left()).toBe(60);
+      vi.advanceTimersByTime(1);
+      expect(left()).toBe(35);
+      vi.advanceTimersByTime(60_000);
+      expect(left()).toBe(10);
+      expect(vi.getTimerCount()).toBe(2); // the regular interval and one planned run
+      vi.advanceTimersByTime(60_000);
+      expect(left()).toBe(0);
+      vi.advanceTimersByTime(10 * 60_000);
+      const rows = ledger(dir);
+      expect(rows.map((r) => [r.eligible, r.expired, r.items.length])).toEqual([[60, 25, 25], [35, 25, 25], [10, 10, 10]]);
+      expect(new Set(rows.flatMap((r) => r.items.map((x: any) => x.id))).size).toBe(60);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('CMT-1132 archive and hold', () => {

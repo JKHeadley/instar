@@ -219,12 +219,23 @@ export function lastingWordSpans(text: string, words: readonly string[] | null |
   return spans.some(([start]) => start < 0) ? null : spans;
 }
 
-/** The operator's chosen words of a lasting message, cut from the message itself; null when none are kept for this exact text. */
-export function lastingWordsOf(store: LayerStore, topicKey: string, messageId: number, text: string): string[] | null {
+/** The operator's chosen words of a lasting message, cut from the message itself, with "…" wherever some of it is left out; null when none are kept for this exact text. */
+export function lastingWordsOf(store: LayerStore, topicKey: string, messageId: number, text: string): string | null {
   const m = store.read(topicKey, 'u-lasting', entryKeyFor(messageId))?.data;
   if (!Array.isArray(m?.words) || m.quoteSha256 !== rowRefFor(messageId, text).sha256) return null;
-  const out = (m.words as number[][]).map((s) => (Array.isArray(s) ? text.slice(s[0], s[0] + s[1]).replace(/\s+/g, ' ').trim() : ''));
-  return out.length > 0 && out.every(Boolean) ? out : null;
+  const spans = m.words as number[][];
+  if (spans.length === 0 || !spans.every((w) => Array.isArray(w) && text.slice(w[0], w[0] + w[1]).trim())) return null;
+  // Everything counts but spaces and the full stop that ends a sentence: a lost sign, question mark or decimal point changes what he said.
+  const cut = (from: number, to: number) => /[^\s.]/.test(text.slice(from, to)) || (to > from && /\.\S/.test(text.slice(from, to + 1)));
+  let shown = '';
+  let end = 0;
+  for (const [start, length] of [...spans].sort((x, y) => x[0] - y[0])) {
+    if (start + length <= end) continue;
+    if (start > end) shown += cut(end, start) ? (shown ? ' … ' : '…') : shown && text.slice(end, start);
+    shown += text.slice(Math.max(start, end), start + length);
+    end = start + length;
+  }
+  return `${shown}${cut(end, text.length) ? '…' : ''}`.replace(/\s+/g, ' ').trim();
 }
 
 export interface UserCorpusMeasure {
@@ -522,6 +533,12 @@ export class UserCorpus {
     if (!res.written) { this.counters.stubWriteFailed++; return { written: false, reason: 'write-failed' }; }
     this.counters.stubsWritten++;
     return { written: true };
+  }
+
+  /** Is this restored message the operator's own? The question a live row is asked, on the stored row itself: known sender, not forwarded. */
+  restoredIsOperators(topicId: number, messageId: number): boolean {
+    const m = this.o.rows.getUserCorpusRows(topicId, { messageId, limit: 10 }).rows.at(-1)?.message;
+    return m?.origin === 'imported' && classifyRow({ ...m, origin: undefined }, this.o.isOperator).label === 'operator';
   }
 
   /** Store the recorder's lasting mark beside the operator's message it was given for. Never throws. */

@@ -211,6 +211,16 @@ function authorLine(r: StoredRecord): string {
   return `author: ${a.kind}, machine ${a.machine}${a.sessionId ? `, session ${a.sessionId}` : ''}${a.model ? `, model ${a.model}` : ''}`;
 }
 
+/** Messages whose every ledger entry was replaced or withdrawn. One may hold two decisions: it is over only when no entry on it still stands. */
+function overtaken(entries: readonly StoredRecord[]): Set<number | undefined> {
+  const isOver = (r: StoredRecord) => r.status === 'superseded' || r.status === 'withdrawn';
+  // The ledger binds no row to a restored message; its entry still names the message it came from.
+  const on = (r: StoredRecord) => r.rows?.[0]?.messageId ?? (r.data.originKind === 'extract-user' ? Number(r.data.originMessageId) : undefined);
+  const over = new Set(entries.filter(isOver).map(on));
+  for (const r of entries) if (!isOver(r)) over.delete(on(r));
+  return over;
+}
+
 /** A verbatim protected row: a header line, the row's exact text, an end line. Spans are relative to the returned text. */
 function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'], ref: RowRef, row: { text: string; timestamp: string | null }, header: string, omitLabel: string, extraAfterHeader: string[] = []): Part {
   const head = [header, ...extraAfterHeader].join('\n') + '\n';
@@ -286,10 +296,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
     .filter((u) => u.data.label === 'operator' && u.data.authority === 'operator' && u.rows?.[0])
     .sort((a, b) => (Number(a.data.rowId) || 0) - (Number(b.data.rowId) || 0));
   const lasting = lastingMarks(store, topicKey, allOps);
-  // A message may hold two decisions: it is over only when no entry on it still stands.
-  const isOver = (r: StoredRecord) => r.status === 'superseded' || r.status === 'withdrawn';
-  const over = new Set([...recs.values()].filter(isOver).map((r) => r.rows?.[0]?.messageId));
-  for (const r of recs.values()) if (!isOver(r)) over.delete(r.rows?.[0]?.messageId);
+  const over = overtaken([...recs.values()]);
   const ops = allOps.filter((u, i) => i >= allOps.length - RECENT_OPERATOR_TURNS || (lasting.get(u.rows![0].messageId) === true && !over.has(u.rows![0].messageId)));
   const recentIds: string[] = [];
   if (ops.length === 0) notes.recent.push('absent: no operator message has been listed for this topic yet.');
@@ -788,21 +795,29 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
  * when the message was recorded, or the whole message when it is short. The rest is counted, never shortened by rule.
  * Empty when there is nothing to add.
  */
-export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], maxChars: number = LASTING_TEXT_MAX_CHARS): string {
+export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, maxChars: number = LASTING_TEXT_MAX_CHARS): string {
   const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
-  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts) ===';
-  const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} before you decide something he may have settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
-  const room = maxChars - head.length - tail(lastingMessages.length).length - 2;
+  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts; … = left out, see the number) ===';
+  const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} or the history before you decide what he settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
+  // A restored message has no authority and stays out of the packet. One of the operator's own, marked lasting, stands here, named as restored.
+  const us = store.list(p.topicKey, 'u');
+  const restored = lastingMarks(store, p.topicKey, us.filter((u) => u.data.label === 'recovered'));
+  const over = overtaken(store.list(p.topicKey, 'ledger-entry'));
+  const order = new Map(us.map((u) => [u.rows?.[0]?.messageId, [Number(u.data.at) || 0, Number(u.data.rowId) || 0]]));
+  const of = (m: number, i: 0 | 1) => order.get(m)?.[i] ?? 0;
+  const wanted = [...new Set([...lastingMessages, ...[...restored].filter(([m, yes]) => yes && !over.has(m) && restoredIsOperators(Number(p.topicKey), m)).map(([m]) => m)])]
+    .sort((a, b) => of(b, 0) - of(a, 0) || of(b, 1) - of(a, 1));
+  const room = maxChars - head.length - tail(wanted.length).length - 2;
   const lines: string[] = [];
   let used = 0, left = 0;
-  for (const m of lastingMessages) {
+  for (const m of wanted) {
     if (shown.has(m)) continue;
     const row = rows.getRow(Number(p.topicKey), m);
     const u = store.read(p.topicKey, 'u', entryKeyFor(m));
     // Only the text that was marked, and no pasted artifact: its words may be somebody else's.
     const his = row && u?.rows?.[0] && u.data.pastedArtifact !== true && rowRefMatches(u.rows[0], row.text) ? row.text : '';
-    const said = lastingWordsOf(store, p.topicKey, m, his)?.join(' // ') ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
-    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}: ${said}`;
+    const said = lastingWordsOf(store, p.topicKey, m, his) ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
+    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}: ${said}`;
     if (!said || used + line.length + 1 > room) { left++; continue; }
     lines.push(line); used += line.length + 1;
   }
@@ -848,6 +863,8 @@ export interface StandingPacketStagerDeps {
   intent?: (topicId: number) => TopicIntentFile | null;
   /** Bring the topic's owner marks (U) up to date; never touches the ledger, so it can never ask the operator anything. */
   refreshCorpus?: (topicId: number) => void;
+  /** Is this restored message the operator's own (sender and not forwarded)? Absent: none is shown. */
+  restoredIsOperators?: (topicId: number, messageId: number) => boolean;
   /** This machine's live Claude Code sessions bound to the topic (Instar session ids), for the keep-instructions. */
   sessionsForTopic?: (topicId: number) => string[];
   /** Every live session id on this machine: keep-instructions this feature wrote for an ended session are swept. */
@@ -939,7 +956,7 @@ export class StandingPacketStager {
     }
     let pointer: StandingPacketPointer;
     try {
-      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingText(this.d.store, this.d.rows, packet, built.lastingMessages));
+      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingText(this.d.store, this.d.rows, packet, built.lastingMessages, this.d.restoredIsOperators));
     } catch (e) {
       this.st.stageErrors++;
       this.unstage(topicKey);

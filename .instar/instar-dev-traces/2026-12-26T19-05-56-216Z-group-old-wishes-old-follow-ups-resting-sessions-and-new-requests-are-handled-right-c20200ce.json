@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T19:05:56.216Z",
+  "artifactPath": "upgrades/side-effects/group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right.md",
+  "artifactSha256": "1245ad15e93d0e3f5fe24425cd322b9ddaa40d171b6504bd843fc2519508b864",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/EvolutionManager.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/monitoring/ActiveWorkSilenceSentinel.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/standingPacketBoot.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "src/monitoring/sentinelWiring.ts",
+    "tests/integration/context-layer-standing-packet.test.ts",
+    "tests/integration/quiet-codex-session-watch.test.ts",
+    "tests/unit/context-layer-user-corpus.test.ts",
+    "tests/unit/evolution-action-auto-expiry-ledger.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/monitoring/ActiveWorkSilenceSentinel-resting.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no authority or route is added; one existing clean-up starts later and plans at most one next run.",
+  "eli16Path": "upgrades/side-effects/old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9a3d3b4d42b588bb7814200ce798ae528f2479bb9c78bab98119738a56c37d5c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T19:05:57.019Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One existing clean-up plans at most one next run at a time, each run archives at most 25 entries, and it ends when none is left; a new request starts at most one early pass of the existing review; no other loop, timer or retry is added."
+  }
+}

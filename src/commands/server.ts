@@ -18187,6 +18187,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // parallel copy, per its own docblock.
             isCleanIdlePrompt: (frame: string) =>
               IDLE_PROMPT_PATTERNS.some((pat) => frame.includes(pat)),
+            captureCodexFrame: (name) => sessionManager.captureCodexComposerFrameAsync(name),
             deliverToTopic: async (topicId, text) => {
               try {
                 const resp = await sendAutomationReply('silence-sentinel', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor());

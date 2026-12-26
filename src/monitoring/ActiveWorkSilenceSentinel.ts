@@ -33,6 +33,7 @@ export type SilenceStatus =
   | 'recovering'
   | 'recovery-failed'
   | 'suppressed-active'
+  | 'resting'
   | 'escalated';
 
 /** Observability funnel events (HONEST-PROGRESS-MESSAGING E). */
@@ -40,6 +41,7 @@ export type SilenceFunnelEvent =
   | 'detected'
   | 'suppressed_active_indicator'
   | 'suppressed_subagent_live'
+  | 'suppressed_resting'
   | 'suppressed_corroborate_error'
   | 'escalated_indeterminate'
   | 'escalated_frozen_indicator'
@@ -102,6 +104,9 @@ export interface ActiveWorkSilenceSentinelDeps {
    *  frame is. When absent, the indeterminate check degrades to "no active-work
    *  indicator" alone. */
   isCleanIdlePrompt?: (frame: string, sessionName: string) => boolean;
+  /** Has the session ended its turn, with an empty input line and nothing running?
+   *  Answered for Codex only; every other session gets false and is treated as before. */
+  isRestingSession?: (sessionName: string) => boolean | Promise<boolean>;
   /** Does the session have a live sub-agent (SubagentTracker, no stoppedAt)?
    *  A2(c): a session whose sub-agent is mid-work is not wedged — suppress. */
   hasActiveSubagents?: (sessionName: string) => boolean;
@@ -211,6 +216,8 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
     for (const s of sessions) {
       if (s.observationUnavailable) {
         pastThreshold.add(s.sessionName);
+        // What was seen before is no longer certain: look again on the next readable screen.
+        if (this.states.get(s.sessionName)?.status === 'resting') this.clear(s.sessionName);
         continue;
       }
       if (s.paused || s.recoveryInFlight) continue;
@@ -226,14 +233,21 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
         // every tick — so A5's frozen-indicator timeout can eventually fire and
         // a turn that finishes mid-suppression gets re-judged as a real wedge.
         if (existing.status === 'suppressed-active') void this.escalate(s.sessionName);
-        continue; // any other status: already handling
+        // It printed something since it was found at rest, unseen by a tick in between (the
+        // machine slept): this is a new silence.
+        const newSilence = existing.status === 'resting' && s.lastOutputAt > existing.lastOutputAtAtDetection;
+        if (!newSilence) continue; // any other status: already handling
+        this.clear(s.sessionName);
       }
       this.report(s.sessionName, s.lastOutputAt);
     }
     // A suppressed-active session that is no longer past the silence threshold
     // (its frame changed → genuine progress, or it ended) is cleared so the map
     // can't leak and the session is monitored fresh.
+    // The same holds for a session remembered as resting: once its screen changes
+    // it is watched anew, so a later freeze is reported.
     for (const [name, st] of this.states) {
+      if (st.status === 'resting' && !pastThreshold.has(name)) this.clear(name);
       if (st.status === 'suppressed-active' && !pastThreshold.has(name)) {
         this.clear(name);
         this.emit('recovered', name);
@@ -261,7 +275,7 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
 
   isRecoveryActive(sessionName: string): boolean {
     const s = this.states.get(sessionName);
-    return !!s && s.status !== 'recovered' && s.status !== 'escalated';
+    return !!s && s.status !== 'recovered' && s.status !== 'escalated' && s.status !== 'resting';
   }
 
   listActive(): SilenceState[] {
@@ -278,6 +292,12 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
   private async runNudge(sessionName: string): Promise<void> {
     const state = this.states.get(sessionName);
     if (!state) return;
+    // A session that ended its turn and waits at an empty prompt needs no nudge.
+    if (this.deps.isRestingSession) {
+      const resting = await this.isResting(sessionName);
+      if (this.states.get(sessionName) !== state) return;
+      if (resting) return this.markResting(state);
+    }
     state.status = 'nudged';
     state.nudgedAt = (this.deps.now ?? Date.now)();
 
@@ -440,11 +460,34 @@ export class ActiveWorkSilenceSentinel extends EventEmitter {
       this.emit('recovered', sessionName);
       return;
     }
+    // The turn may have ended between the key press and this look.
+    if (this.deps.isRestingSession) {
+      const resting = await this.isResting(sessionName);
+      if (this.states.get(sessionName) !== state) return;
+      if (resting) return this.markResting(state);
+    }
 
     // Corroborated wedge: no active-work indicator, no live sub-agent, and the
     // frame is in an indeterminate non-prompt state. This is a genuine freeze.
     this.deps.recordEvent?.('escalated_indeterminate', sessionName);
     this.proceedEscalation(sessionName, this.honestStallMessage(sessionName));
+  }
+
+  /** Anything unclear, or a helper at work, answers no, and the path goes on as before. */
+  private async isResting(sessionName: string): Promise<boolean> {
+    try {
+      return !this.deps.hasActiveSubagents?.(sessionName) && (await this.deps.isRestingSession?.(sessionName)) === true;
+    } catch {
+      // @silent-fallback-ok: an unreadable screen is not a resting one; nudge and escalation follow as before
+      return false;
+    }
+  }
+
+  /** Remember a resting session until its screen changes, so it is not found and nudged again every tick. */
+  private markResting(state: SilenceState): void {
+    state.status = 'resting';
+    this.deps.recordEvent?.('suppressed_resting', state.sessionName);
+    this.emit('recovered', state.sessionName);
   }
 
   /** Mark a session as suppressed-active and (re)stamp the frozen-frame timer.

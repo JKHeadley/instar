@@ -70,6 +70,7 @@ export function wireStandingPacket(o: {
     rows: packetRowSource(o.topicMemory),
     intent: o.intent,
     refreshCorpus: (topicId) => o.layers.refreshUserCorpus(topicId),
+    restoredIsOperators: (topicId, messageId) => o.layers.userCorpus()?.restoredIsOperators(topicId, messageId) ?? false,
     debounceMs: o.debounceMs,
     sessionsForTopic: (topicId) => o.sessions()
       .filter((s) => s.telegramTopicId === topicId && (s.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && /^[A-Za-z0-9_-]{1,128}$/.test(s.id))

@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-26T19:06:20.726Z",
+  "slug": "group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right",
+  "headCommit": "bdffebc163a946184b3fa4c9292a65ff8c625b6e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 210,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/EvolutionManager.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/ActiveWorkSilenceSentinel.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/contextLayers/standingPacketBoot.ts",
+      "src/monitoring/contextLayers/userCorpus.ts",
+      "src/monitoring/sentinelWiring.ts"
+    ],
+    "addedLines": 181,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9a3d3b4d42b588bb7814200ce798ae528f2479bb9c78bab98119738a56c37d5c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One existing clean-up plans at most one next run at a time, each run archives at most 25 entries, and it ends when none is left; a new request starts at most one early pass of the existing review; no other loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no authority or route is added; one existing clean-up starts later and plans at most one next run.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T19-05-56-216Z-group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right-c20200ce.json",
+      "hash": "90eadba1b7fa64ac53932e234a14257f96e6d31f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-wishes-old-follow-ups-resting-sessions-and-new-requests-are-handled-right.md",
+      "hash": "d282e53ee8cc02c047cbc933d7958e2a58274b3d",
+      "stagedHash": "d282e53ee8cc02c047cbc933d7958e2a58274b3d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 94
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 187
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1d00119ed624b8933c38242b88b88ebc25d2df81",
+        "stagedBlob": "4ef0a5da27709325eea2c9b2761c2cffad7fa651"
+      },
+      {
+        "path": "src/core/EvolutionManager.ts",
+        "added": 28,
+        "deleted": 5,
+        "baseBlob": "602ed1e6bd3c7b07249bfb63b870d9a3270bee3b",
+        "stagedBlob": "f649e71d5deebad9fdd90466f8711edcba93f3fa"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 23,
+        "deleted": 6,
+        "baseBlob": "7eea240d9197b3c3c5524636ffe28754ffbc07ca",
+        "stagedBlob": "5c0e8f28070de5226951b5c3b1ef9978c2a5f75c"
+      },
+      {
+        "path": "src/monitoring/ActiveWorkSilenceSentinel.ts",
+        "added": 45,
+        "deleted": 2,
+        "baseBlob": "11437c92474261ed23b5de8496ba8c5ecacec676",
+        "stagedBlob": "65d3cd3c5fd7be94ad3c0f53f27349fcd09b86ad"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 29,
+        "deleted": 12,
+        "baseBlob": "1383a1e2964cad9d240433e3842c42e67ca866be",
+        "stagedBlob": "7816d3edcffb845757f632196a2f5fa961e6123d"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacketBoot.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4a0a6d4cd85ec7fa4642c26127ba03a7229b108d",
+        "stagedBlob": "eaf61cf1a5f14617138c77326257c70e456c45a2"
+      },
+      {
+        "path": "src/monitoring/contextLayers/userCorpus.ts",
+        "added": 21,
+        "deleted": 4,
+        "baseBlob": "7c63ef6e9cf468960cdc39a6a59b6dedec8924b8",
+        "stagedBlob": "0edda0443606f723dceb9113bc2af653fd836d96"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "e0e3c6af5aa4927c5f50878f9a16e32fcd7b76d7",
+        "stagedBlob": "ef831d7d821f1803f20d0fd747407b143dd0866f"
+      }
+    ]
+  }
+}
