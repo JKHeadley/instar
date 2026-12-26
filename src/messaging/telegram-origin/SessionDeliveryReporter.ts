@@ -28,10 +28,15 @@ export async function reportSessionDelivery(entry: DeliveryEvent, topicId: numbe
   // A legacy or unknown callback cannot grant conversational notice rights.
   const liveNotice = entry.source === 'live';
   const copy = sessionDeliveryNotice(entry.state ?? 'held', entry.uncertain);
+  const stateText = `delivery state ${entry.state ?? 'held'}.`;
+  // The scan reads every unresolved reply again for as long as its record is kept. The same finding is not news: recording
+  // it again would rewrite the whole attention list, start the item's ageing anew and reopen one that was closed.
+  const known = liveNotice ? undefined : telegram.getAttentionItem(attentionId);
+  if (known?.summary === copy.summary && known.description?.endsWith(stateText)) return;
   await failedWhile('saving the attention item', () => telegram.upsertAttentionItem({ id: attentionId,
     category: 'telegram-origin', priority: 'HIGH', title: 'A reply needs delivery attention',
     sourceContext: 'telegram-origin-session-hold', summary: copy.summary,
-    description: `Original reply to ${topicRef(topicId)}; delivery state ${entry.state ?? 'held'}.`,
+    description: `Original reply to ${topicRef(topicId)}; ${stateText}`,
     contextTopicIds: topicId === null ? undefined : [topicId],
   }, liveNotice ? undefined : { recordOnly: true }));
   // A historical exception is evidence for the dashboard, not a fresh

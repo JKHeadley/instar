@@ -107,6 +107,32 @@ describe('historical delivery reconciliation stays off Telegram', () => {
     await reportSessionDelivery({ ...held(1), state: 'accepted' }, 2, h);
     expect(item.status).toBe('OPEN'); expect(h.sendNotice).not.toHaveBeenCalled();
   });
+  it('records a finding of the scan once, and again only when it changes', async () => {
+    const h = fixture();
+    const id = 'telegram-origin-held-reply:original-1';
+    const upsert = vi.spyOn(h.telegram, 'upsertAttentionItem');
+    const unknown = { ...held(1), state: 'expired', uncertain: true };
+    for (let n = 0; n < 3; n++) await reportSessionDelivery(unknown, 2, h);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(h.telegram.getAttentionItem(id)).toMatchObject({ status: 'OPEN', occurrences: 1 });
+    // The same words with another state, and other words with the same state, are both news.
+    await reportSessionDelivery({ ...unknown, state: 'known-failed' }, 2, h);
+    await reportSessionDelivery({ ...unknown, state: 'known-failed', uncertain: false }, 2, h);
+    expect(upsert).toHaveBeenCalledTimes(3);
+    expect(h.telegram.getAttentionItem(id)).toMatchObject({ status: 'OPEN',
+      summary: expect.stringContaining('did not reach'), description: expect.stringContaining('delivery state known-failed.') });
+    expect(h.send).not.toHaveBeenCalled(); expect(h.sendNotice).not.toHaveBeenCalled();
+  });
+  it('leaves an item closed that was closed by hand, until the finding changes', async () => {
+    const h = fixture();
+    await reportSessionDelivery(held(1), 2, h);
+    const item = h.telegram.getAttentionItem('telegram-origin-held-reply:original-1')!;
+    item.status = 'DONE';
+    await reportSessionDelivery(held(1), 2, h);
+    expect(item.status).toBe('DONE');
+    await reportSessionDelivery({ ...held(1), state: 'expired' }, 2, h);
+    expect(item.status).toBe('OPEN');
+  });
   it('retains the existing live failure path and stable notice identity', async () => {
     const h = fixture(); h.send.mockResolvedValue({ messageId: 1, topicId: 7848 });
     await reportSessionDelivery({ ...held(1), source: 'live' }, 2, h);
