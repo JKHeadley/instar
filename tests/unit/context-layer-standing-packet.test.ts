@@ -171,7 +171,7 @@ describe('assembleStandingPacket', () => {
     expect(delivered.has(4)).toBe(false);   // the oldest turn is the first protected row to go
     expect(p.delivered).toMatch(/Left out here for size \(\d+\), by section: [^\n]*h3 1/);
     expect(p.delivered).toContain('READ THE FULL PACKET NOW');
-    expect(p.delivered).toMatch(/\(left out for size here: \d+ of \d+: [^\n]*u-4[^\n]*; see the full packet\)/);   // in place, never silent
+    expect(p.delivered).toMatch(/\(left out for size here: \d+ of \d+; see the full packet\)/);   // counted in place, never silent
     expect(p.full).toContain(t.rows.get(4)!.text);
     expect(verifyStandingPacket(p, t.src).ok).toBe(true);
   });
@@ -262,6 +262,62 @@ describe('the agent\'s last reply and unsafe characters', () => {
     expect(p.full).toContain('[#45 · one line below]');
     expect(p.full).toContain('1 older entries of this list are not quoted here for size');
     expect(p.full).toContain(`GET /telegram/topics/${T}/messages?before=`);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('the short text puts what was said to last before single orders, whatever its age, and only the words themselves', () => {
+    const t = topic();
+    opRow(t, 1, 'Build the context budget.');
+    anchor(t, [1]);
+    const mark = (id: number, lasting: boolean, text = t.rows.get(id)!.text) => expect(t.store.writeDerived(T, 'u-lasting', `m-${id}`, { lasting, quoteSha256: rowRefFor(id, text).sha256 }, meta()).written).toBe(true);
+    for (let i = 2; i <= 60; i++) opRow(t, i, `Message ${i}: ${'some words of the operator; '.repeat(12)}`.trim());
+    for (let i = 30; i <= 57; i++) { decision(t, `dc-${i}-0123456789abcdef`, i); mark(i, false); }
+    mark(2, true); mark(3, true); mark(4, true); mark(5, true, 'an older text of that message');
+    decision(t, 'dc-taken-back', 4, 'withdrawn');
+    // One message, two decisions: one was replaced, the other still stands.
+    mark(6, true);
+    decision(t, 'dc-six-old', 6, 'superseded');
+    decision(t, 'dc-six-new', 6);
+    const p = build(t);
+    const ids = new Set(p.deliveredSpans.map((s) => s.messageId));
+    // The framing, the newest three and the lasting ones, old as they are; single orders only get what is left.
+    expect([1, 58, 59, 60, 2, 3, 6].every((i) => ids.has(i))).toBe(true);
+    expect(ids.has(4)).toBe(false);
+    expect(ids.has(5)).toBe(false);
+    expect(p.delivered).not.toContain('quoted above');
+    expect(p.delivered).not.toContain('0123456789abcdef');
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  /** Every live decision rests on the framing, so its line in the list only points there. */
+  function decisionsOnTheFraming(h3Chars: number): Topic {
+    const t = topic();
+    opRow(t, 1, 'Build the context budget. Never cut my words.');
+    opRow(t, 2, 'Go on.');
+    anchor(t, [1]);
+    for (let i = 1; i <= 6; i++) decision(t, `dc-framing-${i}`, 1);
+    layers(t, { h3Chars });
+    return t;
+  }
+
+  it('decisions the short text does not list are counted, also when all of them rest on the framing', () => {
+    const t = decisionsOnTheFraming(9_000);
+    const p = build(t);
+    expect(p.delivered).toContain(`${SECTION.ledger}\n(left out for size here: 6 of 6; see the full packet)`);
+    expect(p.omitted.filter((x) => x.startsWith('ledger entry '))).toHaveLength(6);
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('a short text that lacks only such lines does not call itself the whole packet', () => {
+    const t = decisionsOnTheFraming(200);
+    const whole = build(t, 100_000);
+    expect(whole.reduced).toBe(false);
+    const p = build(t, whole.full.length - 1);
+    expect(p.omitted).toHaveLength(6);
+    expect(p.omitted.every((x) => x.startsWith('ledger entry '))).toBe(true);
+    expect(p.reduced).toBe(true);
+    expect(p.delivered).not.toContain('this is the whole packet');
+    expect(p.delivered).toContain('READ THE FULL PACKET NOW');
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 

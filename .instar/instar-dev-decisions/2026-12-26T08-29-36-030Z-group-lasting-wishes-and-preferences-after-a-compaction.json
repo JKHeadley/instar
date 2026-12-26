@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-26T08:29:36.030Z",
+  "slug": "group-lasting-wishes-and-preferences-after-a-compaction",
+  "headCommit": "355b11fac2018a06cb154718d1eb496b55dd9cde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 162,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/TopicIntentCapture.ts",
+      "src/core/TopicIntentExtractor.ts",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/contextLayers/userCorpus.ts"
+    ],
+    "addedLines": 118,
+    "deletedLines": 44
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7900f03588705732be98e947bed97cf6bab65fe799d336a7e974711b8b2b3ead",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T08-29-15-868Z-group-lasting-wishes-and-preferences-after-a-compaction-7afd3b28.json",
+      "hash": "5202d355df17f04a1119a74247d95388cfb80032",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lasting-wishes-and-preferences-after-a-compaction.md",
+      "hash": "8870f566d71f4319c765d846423c25cd386de1de",
+      "stagedHash": "8870f566d71f4319c765d846423c25cd386de1de"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 166
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 40,
+        "deleted": 23,
+        "baseBlob": "12c9af19cdcf6473c20285be2203ee83d0fe7aec",
+        "stagedBlob": "e26cb3303c77e9471777d9df42f0ba4913a62c91"
+      },
+      {
+        "path": "src/core/TopicIntentCapture.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "361727fdf3cf3b715c66efc55a0e29eedbc774a3",
+        "stagedBlob": "ae61ad5d1ebcf35853fa7f67b6cb1e27a670f441"
+      },
+      {
+        "path": "src/core/TopicIntentExtractor.ts",
+        "added": 17,
+        "deleted": 5,
+        "baseBlob": "ba68e71d915d6077dddfdc01de958799bd286900",
+        "stagedBlob": "1c03cd0a9ff5d64d88d1469e365fb83ab0243b2f"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "a631ffa97b0c897785e8dca89f8763300a35459c",
+        "stagedBlob": "7d2744ab8f32d870570407f35f5239e684c86bf2"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 35,
+        "deleted": 14,
+        "baseBlob": "462c1b9102864faf78a8ac768106ec9283ea33c1",
+        "stagedBlob": "9d1e902ec873774da64e6321f8a786028a6fe844"
+      },
+      {
+        "path": "src/monitoring/contextLayers/userCorpus.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "03201643e5ec49054bb33e4e52e59818bb924ab5",
+        "stagedBlob": "c518aed5ae46ed42ff251bd1dd24fdc5977b9e68"
+      }
+    ]
+  }
+}

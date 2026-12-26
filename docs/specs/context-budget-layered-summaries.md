@@ -573,7 +573,11 @@ user within the last N operator turns (the same N as section 8), never
 archives, and neither does an entry bound to a message of the operator, unless
 a newer word of the operator replaced or withdrew it; age is the last rung. The
 full packet stays near 40,000 characters all the same: rows that do not fit whole
-are one line each (message number and first words), and beyond that counted. G replicates **per entry** (14), so this floor
+are one line each (message number and first words), and beyond that counted.
+The recorder's same call also marks whether a message of the operator still holds
+once it is answered (`u-lasting`, local). In the short text the framing and the
+newest three messages come first, then lasting ones whatever their age, then
+unmarked ones, and single orders and questions last. The mark only orders. G replicates **per entry** (14), so this floor
 is never cut by a record cap. Archived entries stay retrievable with their
 quotes.
 

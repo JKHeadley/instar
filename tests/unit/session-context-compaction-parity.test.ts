@@ -27,7 +27,6 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
  */
 const LEGACY_BOOT_ONLY_ALLOWLIST = [
   '/intent/org/session-context',
-  '/preferences/session-context',
 ];
 
 function hooks(): { bootHook: string; compactHook: string } {

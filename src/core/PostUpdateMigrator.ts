@@ -22672,6 +22672,30 @@ exit 0
 `;
   }
 
+  /** The learned preferences, fetched and printed the same way by the start and the compaction script. */
+  private learnedPreferencesFetch(tokenVar: 'TOKEN' | 'AUTH_TOKEN'): string {
+    return `if [ -n "\$PORT" ] && [ -n "\$${tokenVar}" ]; then
+  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" -- -sf --max-time 4 --connect-timeout 1 \\
+    "http://localhost:\${PORT}/preferences/session-context" 2>/dev/null)
+  if [ -n "\$PREFS_RESPONSE" ]; then
+    PREFS_BLOCK=\$(echo "\$PREFS_RESPONSE" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    if d.get('present') and d.get('block'):
+        print(d['block'])
+except Exception:
+    pass
+" 2>/dev/null)
+    if [ -n "\$PREFS_BLOCK" ]; then
+      echo ""
+      echo "\$PREFS_BLOCK"
+      echo ""
+    fi
+  fi
+fi`;
+  }
+
   private getSessionStartHook(): string {
     return `#!/bin/bash
 # Session start hook — injects identity context on session lifecycle events.
@@ -23059,26 +23083,7 @@ fi
 # <auto-learned-preference src='correction-loop'> envelope so they cannot be
 # mistaken for commands. Fail-open: route 503 (feature off) / unreachable /
 # empty block → silent skip, session continues normally.
-if [ -n "\$PORT" ] && [ -n "\$TOKEN" ]; then
-  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$TOKEN" -- -sf --max-time 4 \\
-    "http://localhost:\${PORT}/preferences/session-context" 2>/dev/null)
-  if [ -n "\$PREFS_RESPONSE" ]; then
-    PREFS_BLOCK=\$(echo "\$PREFS_RESPONSE" | python3 -c "
-import sys, json
-try:
-    d = json.load(sys.stdin)
-    if d.get('present') and d.get('block'):
-        print(d['block'])
-except Exception:
-    pass
-" 2>/dev/null)
-    if [ -n "\$PREFS_BLOCK" ]; then
-      echo ""
-      echo "\$PREFS_BLOCK"
-      echo ""
-    fi
-  fi
-fi
+${this.learnedPreferencesFetch('TOKEN')}
 
 # ORDERS injection — Orders come back (docs/specs/orders-come-back.md). Fetches
 # what this conversation owes and what its own orders say now, so a session that
@@ -25183,8 +25188,16 @@ for (const sec of SECTIONS) {
   if (j < 0) j = lines.length - 1;
   found[sec.key] = lines.slice(i, j + 1).join('\n');
 }
+// The learned preferences: the LAST such block after the conversation or the packet, so a quoted message cannot pose as them.
+{
+  const from = Math.max(pk ? pk.j : -1, lines.findIndex((l, k) => !inPk(k) && SECTIONS[0].end.test(l)));
+  const i = lines.reduce((last, l, k) => (k > from && /^<auto-learned-preference/.test(l) ? k : last), -1);
+  const j = i < 0 ? -1 : lines.findIndex((l, k) => k > i && /^<\/auto-learned-preference>/.test(l));
+  if (j > i) found.pref = lines.slice(i, j + 1).join('\n');
+}
 const note = (n) => '\n[... ' + n + ' characters not shown here; they are in the saved file named below ...]';
 const head = (t, n) => (t.length <= n ? t : t.slice(0, Math.max(0, n - 90)) + note(t.length - Math.max(0, n - 90)));
+const pref = !found.pref || found.pref.length <= 1200 ? found.pref || '' : head(found.pref, 1100) + '\n</auto-learned-preference>';
 const headTail = (t, h, n) => {
   if (t.length <= n) return t;
   const keepTail = Math.max(0, n - h - 100);
@@ -25237,10 +25250,10 @@ const pointer = [
 if (pk) {
   // The packet replaces the conversation context; identity and memory heads share what is left.
   const tg = found.tg ? head(found.tg, 700) : '';
-  const rem = limit - MARKER.length - pk.text.length - tg.length - pointer.length - 16;
+  const rem = limit - MARKER.length - pk.text.length - tg.length - pref.length - pointer.length - 18;
   const identN = Math.min(1200, Math.max(0, Math.floor(rem * 0.7)));
   const memN = Math.min(600, Math.max(0, rem - identN));
-  const tail = [tg, found.ident && identN >= 150 ? head(found.ident, identN) : '', found.mem && memN >= 150 ? head(found.mem, memN) : ''].filter(Boolean);
+  const tail = [tg, pref, found.ident && identN >= 150 ? head(found.ident, identN) : '', found.mem && memN >= 150 ? head(found.mem, memN) : ''].filter(Boolean);
   let o = [MARKER, pk.text, ...tail].join('\n') + '\n' + pointer + '\n';
   // Never cut the packet: shed the heads instead.
   while (o.length > limit && tail.length) { tail.pop(); o = [MARKER, pk.text, ...tail].join('\n') + '\n' + pointer + '\n'; }
@@ -25248,7 +25261,7 @@ if (pk) {
   process.exit(0);
 }
 const parts = [MARKER];
-const fixed = [found.tg ? head(found.tg, 700) : '', found.ident ? head(found.ident, 1200) : '', found.mem ? head(found.mem, 600) : ''].filter(Boolean);
+const fixed = [found.tg ? head(found.tg, 700) : '', pref, found.ident ? head(found.ident, 1200) : '', found.mem ? head(found.mem, 600) : ''].filter(Boolean);
 const used = MARKER.length + fixed.reduce((a, t) => a + t.length + 1, 0) + pointer.length + 8;
 const convBudget = Math.max(600, limit - used);
 if (found.conv) parts.push(headTail(found.conv, 600, convBudget));
@@ -25592,6 +25605,10 @@ except Exception:
     fi
   fi
 fi
+
+# AUTO-LEARNED PREFERENCES twin (Compaction Parity): what the operator's corrections
+# taught is loaded again after a compaction. Fail-open like the start script.
+${this.learnedPreferencesFetch('AUTH_TOKEN')}
 
 # SESSION BOOT SELF-KNOWLEDGE re-injection (spec: session-boot-self-knowledge.md).
 # A days-long session compacts; the boot block injected at session start only

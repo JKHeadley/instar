@@ -58,7 +58,7 @@ import { contextLayersRoot } from '../clearSeedPointer.js';
 import { keepInstructionsDir, readKeepInstructionsPointer, removeKeepInstructions, writeKeepInstructions, KEEP_INSTRUCTIONS_MAX_CHARS } from '../keepInstructions.js';
 import { rowRefMatches, type LayerStore, type RowRef, type StoredRecord } from './LayerStore.js';
 import { ANCHOR_KEY, RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
-import { stubFor } from './userCorpus.js';
+import { lastingMarks, stubFor } from './userCorpus.js';
 import { layerFreshness } from './layerProjection.js';
 import { H3_KEY, renderH3 } from './h3Builder.js';
 
@@ -102,7 +102,7 @@ export const PACKET_END = '=== END STANDING PACKET ===';
 export const SECTION = {
   anchor: '--- ANCHOR: what this topic is for (the operator\'s framing words, verbatim) ---',
   ledger: '--- DECISIONS AND EVOLUTIONS (live ledger, newest first) ---',
-  recent: '--- THE OPERATOR\'S RECENT MESSAGES (verbatim, oldest first) ---',
+  recent: '--- THE OPERATOR\'S RECENT AND LASTING MESSAGES (verbatim, oldest first) ---',
   h1: '--- CURRENT WORK (H1, derived) ---',
   h2: '--- CURRENT PHASE (H2, derived) ---',
   h3: '--- LONG-TERM VIEW (H3, derived) ---',
@@ -254,7 +254,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
     for (const e of live) {
       const rec = recs.get(e.key);
       const ref = rec?.rows?.[0];
-      const label = `[G ${e.type} ${e.key} · ${e.status}${e.cause ? ` · ${e.cause}` : ''}${e.supersedes ? ` · supersedes ${e.supersedes}` : ''}`;
+      const label = `[G ${e.type} ${e.key.slice(0, 15)} · ${e.status}${e.cause ? ` · ${e.cause}` : ''}${e.supersedes ? ` · supersedes ${e.supersedes.slice(0, 15)}` : ''}`;
       if (ref) {
         if (quoted.has(ref.messageId)) {
           parts.push({ id: `ledger-${e.key}`, section: 'ledger', kind: 'derived', text: `${label} · bound to #${ref.messageId}, quoted above]`, spans: [], omitLabel: `ledger entry ${e.key}`, quotes: ref.messageId });
@@ -277,10 +277,16 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   }
 
   // 3. The operator's last N typed messages (U, protected class).
-  const ops = store.list(topicKey, 'u')
+  // and every older one marked lasting, unless the ledger says a newer word replaced or withdrew it.
+  const allOps = store.list(topicKey, 'u')
     .filter((u) => u.data.label === 'operator' && u.data.authority === 'operator' && u.rows?.[0])
-    .sort((a, b) => (Number(a.data.rowId) || 0) - (Number(b.data.rowId) || 0))
-    .slice(-RECENT_OPERATOR_TURNS);
+    .sort((a, b) => (Number(a.data.rowId) || 0) - (Number(b.data.rowId) || 0));
+  const lasting = lastingMarks(store, topicKey, allOps);
+  // A message may hold two decisions: it is over only when no entry on it still stands.
+  const isOver = (r: StoredRecord) => r.status === 'superseded' || r.status === 'withdrawn';
+  const over = new Set([...recs.values()].filter(isOver).map((r) => r.rows?.[0]?.messageId));
+  for (const r of recs.values()) if (!isOver(r)) over.delete(r.rows?.[0]?.messageId);
+  const ops = allOps.filter((u, i) => i >= allOps.length - RECENT_OPERATOR_TURNS || (lasting.get(u.rows![0].messageId) === true && !over.has(u.rows![0].messageId)));
   const recentIds: string[] = [];
   if (ops.length === 0) notes.recent.push('absent: no operator message has been listed for this topic yet.');
   else {
@@ -362,9 +368,22 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   }
 
   // Priority for shedding protected rows from the delivered variant: Anchor,
-  // the newest few operator turns, the live ledger, then older turns newest first.
+  // the newest few operator turns, what the operator said to last (newest first),
+  // the live ledger, then older turns newest first; single orders and questions last.
   const newestTurns = [...recentIds].reverse();
-  const protectedPriority = [...anchorIds, ...newestTurns.slice(0, NEWEST_TURNS_FIRST), ...ledgerIds, ...newestTurns.slice(NEWEST_TURNS_FIRST)];
+  const messageOf = new Map(parts.map((p) => [p.id, p.spans[0]?.messageId ?? p.quotes]));
+  const age = new Map(newestTurns.map((id, i) => [messageOf.get(id), i]));
+  const ageOf = (id: string) => age.get(messageOf.get(id)) ?? Number.MAX_SAFE_INTEGER;
+  const groupOf = (id: string): number => {
+    if (ageOf(id) < NEWEST_TURNS_FIRST) return 0;
+    const m = messageOf.get(id);
+    const mark = m === undefined || over.has(m) ? undefined : lasting.get(m);
+    return mark === true ? 1 : mark === undefined ? 2 : 3;
+  };
+  const rest = [...ledgerIds, ...newestTurns];
+  const group = (g: number) => rest.filter((id) => groupOf(id) === g);
+  const byAge = (a: string, b: string) => ageOf(a) - ageOf(b);
+  const protectedPriority = [...anchorIds, ...group(0).sort(byAge), ...group(1).sort(byAge), ...group(2), ...group(3)];
   return { parts, notes, missingRows, protectedPriority };
 }
 
@@ -414,9 +433,7 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
     }
     // One line per section for whatever it left out (never one per row: a
     // mature topic's placeholders must not crowd out the words themselves).
-    // Newest first in the recent section, so the newest omitted turn is always named.
-    const named = key === 'recent' ? [...left].reverse() : left;
-    if (left.length) push(`(left out for size here: ${left.length} of ${mine.length}: ${named.slice(0, 8).map((x) => x.slice(0, 40)).join(', ')}${left.length > 8 ? `, and ${left.length - 8} more` : ''}; see the full packet)`);
+    if (left.length) push(`(left out for size here: ${left.length} of ${mine.length}; see the full packet)`);
     if (left.length) leftBySection.push(`${key} ${left.length}`);
     for (const n of notes[key]) push(n);
     sectionInfo.push({ key, present: wrote > 0, chars: len - startLen, note: notes[key][0] ?? null });
@@ -488,7 +505,11 @@ export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource,
   const shown = shortenForFull(topicKey, parts, notes, protectedPriority, (ps) => renderFull(ps, notes, []).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
   const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? [] : ['Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
   const readLine = `READ THE FULL PACKET NOW with the Read tool before continuing: ${o.fullPacketPath}`;
-  const render = (inc: Set<string>) => renderPackets(topicKey, topicName, builtAt, parts, notes, inc, SECTION_ORDER, { readLine, extra: [] });
+  // A line that only points at a quote elsewhere says nothing in the short text, and is wrong when that quote is left out.
+  // Such a line of the ledger also carries a kind and a status, so it is counted among what was left out.
+  const words = parts.filter((p) => p.quotes === undefined || p.section === 'ledger');
+  const showable = new Set(words.filter((p) => p.quotes === undefined).map((p) => p.id));
+  const render = (inc: Set<string>) => renderPackets(topicKey, topicName, builtAt, words, notes, inc, SECTION_ORDER, { readLine, extra: [] });
   let delivered = full;
   let inc = all;
   if (full.text.length > budget) {
@@ -500,7 +521,7 @@ export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource,
     // and an operator row only when even the derived layers are gone.
     const base = new Set<string>();
     for (const id of [...protectedPriority, 'h1', 'h2', 'chunks', 'h3']) {
-      if (!all.has(id)) continue;
+      if (!showable.has(id)) continue;
       const trial = new Set(base); trial.add(id);
       if (render(trial).text.length <= budget) base.add(id);
     }
@@ -758,7 +779,7 @@ export function stageStandingPacket(stateDir: string, p: StandingPacket, now: nu
 // ── The stager: re-render and verify on every layer commit ─────────────────
 
 /** Layer types whose commit re-renders the packet. */
-export const PACKET_INPUT_TYPES: ReadonlySet<string> = new Set(['anchor', 'ledger-entry', 'u', 'u-stub', 'h1', 'h2', 'h3', 'chunk', 'c2']);
+export const PACKET_INPUT_TYPES: ReadonlySet<string> = new Set(['anchor', 'ledger-entry', 'u', 'u-stub', 'u-lasting', 'h1', 'h2', 'h3', 'chunk', 'c2']);
 export const STANDING_PACKET_DEBOUNCE_MS = 5_000;
 
 export interface StandingPacketStagerDeps {
