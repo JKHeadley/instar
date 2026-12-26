@@ -106,7 +106,7 @@ export async function renderWork(main, ctx) {
     // off My board is still shown rather than lost.
     const rest = notMine(waiting.cards);
     if (rest.length) lead.push(laneSection(LANES[0], rest, refresh, { lead: true }));
-  } else {
+  } else if (waiting.cards.length || waiting.more) {
     lead = laneSection(LANES[0], waiting.cards, refresh, { lead: true, count: waiting.cards.length + waiting.more });
     if (waiting.cards.length) markNeed(lead, 'workBoard');
     if (waiting.more) lead.append(el('p', { class: 'need-sub', text: `${waiting.more} more waiting` }));
@@ -114,7 +114,7 @@ export async function renderWork(main, ctx) {
 
   // Each waiting card opens on a click and carries its own buttons.
   // warning-path: row
-  const head = pageHead({ eyebrow: EYEBROW, headline: agentView ? 'The agent’s internal cards' : headline(board), sub: agentView ? 'Work the agent manages, with its current status.' : 'Cards the agent and you agreed on. A card moves only when one of you acts.', tone: board.waitingOnYou ? 'attn' : 'ok', noAsk: true });
+  const head = pageHead({ eyebrow: EYEBROW, headline: agentView ? 'The agent’s internal cards' : headline(board), sub: agentView ? 'Work the agent manages, with its current status.' : null, tone: board.waitingOnYou ? 'attn' : 'ok', noAsk: true });
   const notes = [behindLine(board.behind), pickupLine(board.pickups)].filter(Boolean).map((t) => note(t));
 
   const done = board.lanes.done;
@@ -127,13 +127,14 @@ export async function renderWork(main, ctx) {
 
   setKids(main, el('div', { class: 'work-page' },
     head,
-    el('p', { class: 'confirm-row' }, el('a', { class: 'btn-quiet btn-inline', href: agentView ? '#/work/board' : '#/work/board?view=agent', text: agentView ? 'Back to your work' : 'View the agent’s internal cards' })),
+    agentView ? viewLink('#/work/board', 'Back to your work') : null,
     agentView ? note('Internal work stays here. It does not add to your requests or conversations.') : null,
     lead,
     notes,
-    discovery,
-    // Projects come right after what is waiting on you (a page leads with the need), before the other lanes.
+    // Projects come right after what is waiting on you (a page leads with the need), before the search and the other lanes.
     projects,
+    agentView ? null : viewLink('#/work/board?view=agent', 'View the agent’s internal cards'),
+    discovery,
     laneSection(LANES[1], notMine(board.lanes['with-agent'].cards), refresh),
     laneSection(LANES[2], notMine(board.lanes['waiting-on-others'].cards), refresh),
     doneSec,
@@ -170,6 +171,8 @@ export async function renderWork(main, ctx) {
   // Without this the plain board opens and nobody learns that the card they were sent was not opened.
   if (damagedCardLink(query)) main.prepend(el('div', { role: 'alert' }, note('This card link is incomplete or damaged, so no card was opened. Look for the card on the board, or ask whoever sent the link for a new one.')));
 }
+
+const viewLink = (href, text) => el('p', { class: 'confirm-row' }, el('a', { class: 'btn-quiet btn-inline', href, text }));
 
 function cardConflict(named, board) {
   const all = LANES.flatMap((l) => board.lanes[l.id].cards);

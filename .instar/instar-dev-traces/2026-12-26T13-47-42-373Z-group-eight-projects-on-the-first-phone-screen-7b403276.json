@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-eight-projects-on-the-first-phone-screen",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:47:42.373Z",
+  "artifactPath": "upgrades/side-effects/group-eight-projects-on-the-first-phone-screen.md",
+  "artifactSha256": "405980fed4ac088e19819047bad9bd76e9ac6844742d07518be8636798830dd1",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "dashboard/console/work.js",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/console-work-my-board.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "How one page looks: no route, no authority and no stored data; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/eight-projects-on-the-first-phone-screen.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-eight-projects-on-the-first-phone-screen.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4e4c4cc848d2cdb66f02087b18cd00490be7f8e5197aa7ab81e2e87e1073a51d",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-26T13:47:43.148Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

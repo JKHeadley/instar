@@ -115,6 +115,8 @@ export function projectsView(data, now = Date.now()) {
       ...rowNews(p, state, now),
       cards: (p.cards || []).map(cardView), moreCards: Number(p.moreCards) || 0,
       cardsLine: (p.cards || []).length ? `${(p.cards || []).length + (Number(p.moreCards) || 0)} card${(p.cards || []).length + (Number(p.moreCards) || 0) === 1 ? '' : 's'}` : null,
+      // A project that is only on record was never due a check: no actions, no check so far, no reason why one failed.
+      tracked: !!(p.actions || p.lastCheckAt || p.why),
       chatHref: conversationHref(p.conversationKey || p.key),
       apps: appsView(p, now),
     };

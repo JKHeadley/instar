@@ -144,9 +144,11 @@ describe('the section', () => {
     expect(s.textContent.split('It needs you to check 1 item.').length - 1).toBe(1);
     expect(body).toContain('Latest report: Every automatic check passes; the items only you can judge are waiting for you.');
   });
-  it('a stopped project: the reason folded, the report once opened; a paused one shows the refusal in place of the button', async () => {
+  it('a stopped project: its sign folded, the reason and the report once opened; a paused one shows the refusal in place of the button', async () => {
     const s = await section(row({ parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3, lastReport: { at: new Date(T0).toISOString(), note: 'The build fails at signing.', verdict: 'stalled' } }));
-    expect(s.querySelector('.project-report').textContent).toMatch(/^I restarted it 3 times/);
+    expect(s.querySelector('.project-summary').textContent).not.toContain('I restarted it');
+    expect(s.querySelector('.project-mark').textContent).toBe('■');
+    expect(s.querySelector('.project-body').textContent.split('I restarted it 3 times without progress').length - 1).toBe(1);
     expect(s.querySelector('.project-body').textContent).toContain('Latest report: The build fails at signing.');
     const p = await section(row({ pausedBy: { who: 'owner', at: new Date(T0).toISOString(), quote: 'Hold it.', messageRef: '[source: x]' } }));
     expect(p.querySelector('.project-check-now')).toBeNull();
@@ -161,6 +163,44 @@ describe('the section', () => {
     expect(s.querySelector('.project-summary').textContent).not.toContain('Both reads');
     expect(s.querySelector('.project-latest').textContent).toBe(`Latest report: ${report}`);
     expect(s.textContent.split('Both reads').length - 1).toBe(1);
+  });
+  it('folded, a row is its sign, its name and its state in words; the counts and the purpose stand in the opened row', async () => {
+    const s = await section(onlyReport());
+    const summary = s.querySelector('.project-summary');
+    expect([...summary.querySelectorAll('.project-text > *')].map((n) => n.textContent)).toEqual(['Rows', summary.querySelector('.project-state').textContent]);
+    expect(summary.querySelector('.project-state').textContent).not.toBe('');
+    expect(summary.querySelector('.project-state').hasAttribute('aria-hidden')).toBe(false);
+    expect(summary.querySelector('.project-mark').getAttribute('aria-hidden')).toBe('true');
+    expect(summary.textContent).not.toMatch(/of 2 done|Project rows that say something/);
+    expect(s.querySelector('.project-body .project-facts').textContent).toMatch(/ · 1 of 2 done$/);
+    expect(s.querySelector('.project-goal').textContent).toBe('Project rows that say something.');
+  });
+  it('what needs you comes first, then stopped, then stalled, then the rest; two projects with one name stay two', async () => {
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const at = (n: number, title: string, over: Partial<CosProjectRow> = {}) => row({ conversationKey: `telegram:${n}`, title, lastVerdict: 'moving', ...over });
+    const s = projectsSection(composeProjects([at(1, 'Kites'), at(2, 'Kites'), at(3, 'Boats', { lastVerdict: 'stalled' }), at(4, 'Bread', { parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3 }), at(5, 'Shelf', { lastVerdict: 'waiting-on-user' })], null, ctxNow));
+    const rows = [...s.querySelectorAll('.project-row')].map((d: any) => [d.getAttribute('data-project'), d.querySelector('.project-mark').textContent]);
+    expect(rows.slice(0, 3)).toEqual([['telegram:5', '!'], ['telegram:4', '■'], ['telegram:3', '×']]);
+    expect(rows.slice(3).map((r) => r[0]).sort()).toEqual(['telegram:1', 'telegram:2']);
+    expect(new Set(rows.map((r) => r[1])).size).toBe(4);
+  });
+  it('every state has its own sign: a project that only says it is done never carries the sign of a finished one', async () => {
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const states = ['waiting-on-you', 'stopped-retrying', 'stalled', 'drifting', 'claims-done', 'moving', 'quiet', 'unknown', 'paused', 'done'];
+    const s = projectsSection({ couldNotCheck: [], projects: states.map((state, i) => ({ key: `telegram:${i + 1}`, title: `Kite ${i + 1}`, state, stateWords: state })) });
+    const signs = Object.fromEntries([...s.querySelectorAll('.project-row')].map((d: any) => [d.querySelector('.project-state').textContent, d.querySelector('.project-mark').textContent]));
+    expect(Object.keys(signs).sort()).toEqual([...states].sort());
+    expect(new Set(Object.values(signs)).size).toBe(states.length);
+    expect([signs.done, signs['claims-done']]).toEqual(['✓', '◐']);
+  });
+  it('a question mark means a check that gave no answer; a project that is only on record carries a calm dot', async () => {
+    const s = await section(onlyReport());
+    expect(s.querySelector('.project-mark').textContent).toBe('?');
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const recorded = projectsSection(composeProjects([], null, ctxNow, { topics: [{ conversationKey: 'telegram:101', title: 'Harbour Lights' }], couldNotCheck: [] }));
+    const older = projectsSection({ couldNotCheck: [], projects: [{ key: CK, title: 'Rows', state: 'unknown', stateWords: 'Not known', lastCheckAt: new Date(T0).toISOString() }] });
+    expect(older.querySelector('.project-mark').textContent).toBe('?'); // an older server sends no actions, but it did check
+    expect([recorded.querySelector('.project-mark').textContent, recorded.querySelector('.project-state').textContent]).toEqual(['•', 'Recorded as active, no progress check']);
   });
   it('every row carries one sign that it opens, which turns with the row and is not read aloud', async () => {
     const s = await section(onlyReport());
