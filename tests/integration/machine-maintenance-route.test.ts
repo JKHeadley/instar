@@ -246,7 +246,7 @@ describe('GET /machine-maintenance (integration)', () => {
       ledgerDir: path.join(dir, '.instar', 'state', 'browser-instances'), logPath: path.join(dir, 'logs', 'browser-care.jsonl'),
       settings: () => normalizeBrowserCare({}), listChrome: async () => [{ pid: 9, startTime: 's', userDataDir: profile }],
       tmuxSessions: async () => [], inputIdleMs: async () => 3_600_000, signInRepairOpen: () => false,
-      downloadActive: async () => false, checkTabs: async () => ['no'],
+      downloadActive: async () => false, checkTabs: async () => ['no'], askToQuit: () => true,
     });
     await sweep.sweep();
     setActiveBrowserCare(sweep);

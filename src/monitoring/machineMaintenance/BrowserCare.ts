@@ -1,16 +1,17 @@
 /**
- * Browser and window care, watch-only (docs/specs/machine-self-maintenance.md, Part B).
+ * Browser and window care (docs/specs/machine-self-maintenance.md, Part B).
  *
  * The ledger of the normal-Chrome browsers this agent opened, and a 15-minute sweep
- * that decides, by the spec's rules, which of them it WOULD close. This build closes
- * nothing: it has no way to signal a process, and
- * `tests/unit/machine-maintenance-watch-only.test.ts` holds that. Every verdict is
- * written to `logs/browser-care.jsonl` so seven days of would-close rows can show the
- * rule never picks a browser that is still in use before any later build may act.
+ * that decides, by the spec's rules, which of them are finished. On a development agent it
+ * asks those to quit, once and never by force; `machineMaintenance.browserCare.dryRun: true`
+ * puts it back to only noting. On every other agent it only notes (fleetScope.ts). This file cannot signal a process itself: the one ask is handed in
+ * by server.ts, and `tests/unit/machine-maintenance-watch-only.test.ts` holds that. Every
+ * verdict is written to `logs/browser-care.jsonl`.
  *
  * Who may be closed: only a Chrome main process whose `--user-data-dir` is inside this
  * agent's own `.instar/state/playwright-profiles/`. The operator's own Chrome has no
- * such flag and can never match. An owned process with no ledger entry is adopted.
+ * such flag and can never match. An owned process with no ledger entry is adopted: it is
+ * judged and noted, never asked to quit, because nobody recorded opening it.
  *
  * A close needs one of: a completion signal (`completedAt`), an expired declared
  * lifetime (`ttlDeclared`), an adopted instance's expired lease, or a confirmed absent
@@ -38,7 +39,7 @@ const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
 export interface BrowserCareSettings {
   enabled: boolean;
-  /** Always true in this build: there is no close path. Reported so a reader sees it. */
+  /** True: only note what would be closed. False: ask finished browsers to quit. */
   dryRun: boolean;
   maxPerAgent: number;
   maxPerHost: number;
@@ -55,11 +56,12 @@ export const DEFAULT_BROWSER_CARE: BrowserCareSettings = {
 const posInt = (v: unknown, d: number, min = 1, max = 10_000): number =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.floor(v) : d;
 
-export function normalizeBrowserCare(raw: unknown): BrowserCareSettings {
+/** `mayClose` is the caller's word that this agent may ask browsers to quit at all; without it the sweep only notes. */
+export function normalizeBrowserCare(raw: unknown, mayClose = false): BrowserCareSettings {
   const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   return {
     enabled: r.enabled !== false,
-    dryRun: true,
+    dryRun: !mayClose || r.dryRun === true,
     maxPerAgent: posInt(r.maxPerAgent, DEFAULT_BROWSER_CARE.maxPerAgent, 1, 100),
     maxPerHost: posInt(r.maxPerHost, DEFAULT_BROWSER_CARE.maxPerHost, 1, 200),
     idleMinutes: posInt(r.idleMinutes, DEFAULT_BROWSER_CARE.idleMinutes, 5, 7 * 24 * 60),
@@ -128,10 +130,11 @@ export type BrowserCloseGround = 'completed' | 'declared-lifetime-expired' | 'ad
 export type BrowserKeepReason =
   | 'allowlisted' | 'in-use' | 'lease-expired-owner-alive' | 'owner-unreadable' | 'declared-lifetime-running'
   | 'operator-active' | 'operator-unreadable' | 'sign-in-repair-open' | 'sign-in-repair-unreadable'
-  | 'download-active' | 'download-unreadable' | 'unsaved-input' | 'unreadable-tabs' | 'check-budget';
+  | 'download-active' | 'download-unreadable' | 'unsaved-input' | 'unreadable-tabs' | 'check-budget'
+  | 'asked-did-not-quit';
 
 export interface BrowserVerdict {
-  verdict: 'would-close' | 'keep';
+  verdict: 'would-close' | 'asked-to-quit' | 'keep';
   ground: BrowserCloseGround | null;
   reason: BrowserKeepReason | null;
 }
@@ -140,7 +143,8 @@ export interface BrowserVerdict {
 export function closeGround(entry: BrowserInstanceEntry, nowMs: number, idleMinutes: number, ownerAlive: boolean | null): BrowserVerdict {
   const keep = (reason: BrowserKeepReason): BrowserVerdict => ({ verdict: 'keep', ground: null, reason });
   const ground = (g: BrowserCloseGround): BrowserVerdict => ({ verdict: 'would-close', ground: g, reason: null });
-  if (entry.completedAt) return ground('completed');
+  // Used again after it was called finished: the next task's browser, so the signal is spent.
+  if (entry.completedAt && Date.parse(entry.lastUsedAt) <= Date.parse(entry.completedAt)) return ground('completed');
   const leaseOver = Date.parse(entry.leaseUntil) < nowMs;
   const idle = nowMs - Date.parse(entry.lastUsedAt) > idleMinutes * MIN;
   if (entry.ttlDeclared) return leaseOver ? ground('declared-lifetime-expired') : keep('declared-lifetime-running');
@@ -174,6 +178,8 @@ export interface BrowserCareDeps {
   downloadActive: (userDataDir: string) => Promise<boolean | null>;
   /** Read-only per-tab unsaved-input check for one instance. Every tab, or `unreadable`. */
   checkTabs: (userDataDir: string) => Promise<TabCheck[] | 'unreadable'>;
+  /** Asks one browser main process to quit, never forces it. False when it could not be asked. */
+  askToQuit: (pid: number) => boolean;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -194,8 +200,8 @@ export interface InstanceReport {
 
 export interface BrowserCareStatus {
   enabled: boolean;
-  dryRun: true;
-  canClose: false;
+  dryRun: boolean;
+  canClose: boolean;
   lastSweepAt: string | null;
   lastError: string | null;
   breakerUntil: string | null;
@@ -226,6 +232,8 @@ export class BrowserCareSweep {
   private reports: InstanceReport[] = [];
   /** Last verdict per instance, so the audit records changes, not every pass. */
   private readonly lastKey = new Map<string, string>();
+  /** Browsers already asked to quit, by pid and start time: each is asked once. */
+  private readonly asked = new Set<string>();
 
   constructor(deps: BrowserCareDeps) {
     this.deps = deps;
@@ -279,7 +287,7 @@ export class BrowserCareSweep {
       fs.mkdirSync(path.dirname(this.deps.logPath), { recursive: true });
       try { if (fs.statSync(this.deps.logPath).size > MAX_LOG_BYTES) fs.renameSync(this.deps.logPath, `${this.deps.logPath}.1`); }
       catch { /* @silent-fallback-ok — no log yet. */ }
-      fs.appendFileSync(this.deps.logPath, `${JSON.stringify({ ts: new Date(this.now()).toISOString(), agent: this.deps.agentName, dryRun: true, ...row })}\n`);
+      fs.appendFileSync(this.deps.logPath, `${JSON.stringify({ ts: new Date(this.now()).toISOString(), agent: this.deps.agentName, dryRun: this.deps.settings().dryRun, ...row })}\n`);
     } catch (err) {
       this.deps.log?.(`browser-care audit write failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -357,7 +365,9 @@ export class BrowserCareSweep {
       let v = settings.keepProfiles.includes(path.basename(e.userDataDir))
         ? { verdict: 'keep' as const, ground: null, reason: 'allowlisted' as const }
         : closeGround(e, now, settings.idleMinutes, ownerAlive);
+      if (v.verdict === 'would-close' && this.asked.has(`${e.pid}:${e.processStartTime}`)) v = { verdict: 'keep', ground: v.ground, reason: 'asked-did-not-quit' };
       if (v.verdict === 'would-close') v = await this.keepChecks(e, v, idleMs, repair, checks++ < MAX_CHECKS_PER_PASS);
+      if (v.verdict === 'would-close' && !settings.dryRun && e.purpose !== 'adopted' && await this.quit(e)) v = { ...v, verdict: 'asked-to-quit' };
       reports.push({
         profile: this.profile(e.userDataDir), pid: e.pid, purpose: e.purpose, sessionName: e.sessionName,
         openedAt: e.openedAt, lastUsedAt: e.lastUsedAt, leaseUntil: e.leaseUntil, ttlDeclared: e.ttlDeclared,
@@ -366,12 +376,22 @@ export class BrowserCareSweep {
       const key = `${v.verdict}:${v.ground}:${v.reason}`;
       if (this.lastKey.get(e.userDataDir) !== key) {
         this.lastKey.set(e.userDataDir, key);
-        this.audit({ event: v.verdict === 'would-close' ? 'would-close' : 'keep', profile: this.profile(e.userDataDir), purpose: e.purpose, ground: v.ground, reason: v.reason });
+        this.audit({ event: v.verdict, profile: this.profile(e.userDataDir), purpose: e.purpose, ground: v.ground, reason: v.reason });
       }
     }
     this.reports = reports;
     this.lastSweepAt = now;
     if (reports.length > settings.maxPerAgent) this.audit({ event: 'over-agent-cap', owned: reports.length, cap: settings.maxPerAgent });
+  }
+
+  /** The checks take seconds, so the process and the ledger are read once more right before the ask. */
+  private async quit(e: BrowserInstanceEntry): Promise<boolean> {
+    const p = (await this.deps.listChrome())?.find((c) => c.userDataDir === e.userDataDir);
+    const now = this.readLedger().find((c) => c.userDataDir === e.userDataDir);
+    if (!p || p.pid !== e.pid || p.startTime !== e.processStartTime || now?.lastUsedAt !== e.lastUsedAt) return false;
+    if (!this.deps.askToQuit(p.pid)) return false;
+    this.asked.add(`${e.pid}:${e.processStartTime}`);
+    return true;
   }
 
   private async keepChecks(e: BrowserInstanceEntry, v: BrowserVerdict, idleMs: number | null, repair: boolean | null, budget: boolean): Promise<BrowserVerdict> {
@@ -394,8 +414,8 @@ export class BrowserCareSweep {
     const s = this.deps.settings();
     return {
       enabled: s.enabled,
-      dryRun: true,
-      canClose: false,
+      dryRun: s.dryRun,
+      canClose: !s.dryRun,
       lastSweepAt: this.lastSweepAt === null ? null : new Date(this.lastSweepAt).toISOString(),
       lastError: this.lastError,
       breakerUntil: this.breakerUntil > this.now() ? new Date(this.breakerUntil).toISOString() : null,

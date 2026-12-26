@@ -196,13 +196,13 @@
     },
     {
       "path": "src/templates/scripts/browser/chrome-ledger.sh",
-      "sha256": "a2f6cbbcbbfca746b279718013e277cda8bd8a63eefced1c1b1b03b297a3c84b",
+      "sha256": "cd18ab14783fde22f3e5aaa95d2863bf9173876f71e0ceafda840cc2f5c64e55",
       "reason": "machine-self-maintenance Part B: writes this agent's browser-instance ledger for the helpers that call it; refuses only a directory outside the profiles folder and gates no message, session or agent action"
     },
     {
       "path": "src/templates/scripts/browser/chrome-close.sh",
-      "sha256": "59da66ae11a5f679a244d910a79de1577534b54615f51520774a5b8325eaec8b",
-      "reason": "machine-self-maintenance Part B: dry-run in this release; records the completion signal and reports what a close would do. It closes nothing and gates no message, session or agent action"
+      "sha256": "a48c290e07f98b22025c465f04665e8b36c45d0a3ea00334d787df46c6ccaf16",
+      "reason": "machine-self-maintenance Part B: records the completion signal and reports what a close would do. It closes nothing and gates no message, session or agent action"
     },
     {
       "path": "src/templates/scripts/browser/chrome-renew.sh",
@@ -211,8 +211,8 @@
     },
     {
       "path": "src/templates/scripts/browser/chrome-unsaved.sh",
-      "sha256": "972b35531c891c778af57e5fd9172a055588c662d34693315ea196cb43da70cc",
-      "reason": "machine-self-maintenance Part B: a read-only per-tab unsaved-input check; prints yes/no/unreadable per tab and gates nothing itself (the watch-only sweep and chrome-close.sh only record its answer)"
+      "sha256": "ea60fa59e0fe3d4bf23b6c8b043d7e5fc1ea60f64809561105ea22aafcbd87e5",
+      "reason": "machine-self-maintenance Part B: a read-only per-tab unsaved-input check; prints yes/no/unreadable per tab and gates nothing itself (the sweep reads its answer before it asks a finished browser to quit; an unreadable tab keeps the browser open)"
     },
     {
       "path": "src/templates/scripts/threadline-reply.sh",

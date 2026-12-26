@@ -3,7 +3,7 @@
  *
  * On every agent, the parts that only read and record: the nightly paper drain and its
  * evidence rows (logs/machine-drain.jsonl), the status and lock-state routes, post-restart
- * proof and the dry-run browser sweep. None of them sends a message, calls a model, signals a
+ * proof and the browser sweep, which there only notes. None of them sends a message, calls a model, signals a
  * process or restarts anything. A missing `machineMaintenance.enabled` is on; only an explicit
  * `false` turns the whole feature off (re-read on every tick and before any dispatch).
  *
@@ -14,6 +14,7 @@
  *   - the wedge sampler: its judge (one model call per wedge condition), its owner notice
  *     (`wedgeRestart.dryRunNotice`), its gentle rung (SIGCONT when `gentleResume` is `on`)
  *     and its canary clean-up (SIGKILL of its own leftover canary);
+ *   - asking a finished browser of the agent's own ledger to quit;
  *   - the enrolment offer, Restart now, the restart actuator and their tap handler.
  * Widening this is the Phase 5 change named in that spec.
  */
@@ -25,11 +26,11 @@ export function isMachineMaintenanceEnabled(raw: unknown): boolean {
 
 /** Which parts server.ts builds on this agent. */
 export interface MachineCarePlan {
-  /** Paper drain, evidence rows, status and lock reading, post-restart proof, browser sweep (dry-run). */
+  /** Paper drain, evidence rows, status and lock reading, post-restart proof, browser sweep (it only notes without `ownerParts`). */
   watch: boolean;
   /** Wedge sampler: model calls, an optional owner notice, SIGCONT / SIGKILL of its own canary. */
   wedge: boolean;
-  /** Enrolment offer, Restart now, the restart actuator and the machine-care tap handler. */
+  /** Enrolment offer, Restart now, the restart actuator and the machine-care tap handler; the browser sweep may ask to quit. */
   ownerParts: boolean;
 }
 

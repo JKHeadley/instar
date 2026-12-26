@@ -58,19 +58,21 @@ function spec(cls,from,form,data){var r=$.NSAppleEventDescriptor.recordDescripto
  r.setDescriptorForKeyword($.NSAppleEventDescriptor.descriptorWithEnumCode(fc(form)),fc('form'));
  r.setDescriptorForKeyword(data,fc('seld'));return r;}
 var out=[], stop=false;
-// errAENoSuchObject (-1728) ends a window's tabs, or the windows; any other failure is unreadable and stops the read.
+// No such tab or window (-1719, -1728) ends a window's tabs, or the windows. Chrome says it in the reply
+// ('errn'), with no error from the call. Any other failure is unreadable and stops the read.
 for(var i=1;i<=50&&!stop;i++){
  var w=spec('cwin',$.NSAppleEventDescriptor.nullDescriptor,'indx',$.NSAppleEventDescriptor.descriptorWithInt32(i));
  for(var j=1;j<=200;j++){
-  var t=spec('ctab',w,'indx',$.NSAppleEventDescriptor.descriptorWithInt32(j));
+  var t=spec('CrTb',w,'indx',$.NSAppleEventDescriptor.descriptorWithInt32(j));
   var ev=$.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(fc('CrSu'),fc('ExJa'),target,-1,0);
   ev.setParamDescriptorForKeyword(t,fc('----'));
   ev.setParamDescriptorForKeyword($.NSAppleEventDescriptor.descriptorWithString(js),fc('JvSc'));
   var err=Ref();
   var res=ev.sendEventWithOptionsTimeoutError(0x3,5,err);
-  if(res.isNil()){
-   var code=(err[0]&&!err[0].isNil())?err[0].code:0;
-   if(code==-1728){ if(j==1) stop=true; break; }
+  var en=res.isNil()?null:res.paramDescriptorForKeyword(fc('errn'));
+  if(res.isNil()||!en.isNil()){
+   var code=res.isNil()?((err[0]&&!err[0].isNil())?err[0].code:0):en.int32Value;
+   if(code==-1719||code==-1728){ if(j==1) stop=true; break; }
    out.push('tab '+i+'.'+j+' unreadable'); stop=true; break;
   }
   var d=res.paramDescriptorForKeyword(fc('----'));

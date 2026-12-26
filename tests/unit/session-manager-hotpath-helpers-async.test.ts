@@ -286,15 +286,72 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     expect(probes(manager).hasActiveProcesses('s')).toBe(false); // a real read, not a remembered failure
   });
 
-  it('descendantCpuSeconds reads its own column list, never the 3-column table', () => {
-    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
-    probes(manager).hasActiveProcesses('s');
-    probes(manager).descendantCpuSeconds('s');
-    probes(manager).descendantCpuSeconds('s');
-    expect(psCalls().map((c) => c.args)).toEqual([
-      ['-eo', 'pid,ppid,command'],
-      ['-eo', 'pid,ppid,time,command'],
-    ]);
+  // The rows as `ps -eo pid,ppid,time,command` prints them on macOS and Linux.
+  const TIMED_TREE = [
+    '  PID  PPID      TIME COMMAND',
+    '    1     0  12:00.50 /sbin/launchd',
+    ' 1000     1   0:00.10 -bash',
+    ' 2000  1000   1:02.50 vim 10:30 notes.txt',
+    ' 2100  1000  00:00:07 node build.js',
+    ' 2200  2100 1-00:00:01 worker',
+    '',
+  ].join('\n');
+  const WITHOUT_TIME = [
+    '  PID  PPID      TIME COMMAND',
+    '    1     0 /sbin/launchd',
+    ' 1000     1 -bash',
+    ' 2000  1000 vim 10:30 notes.txt',
+    ' 2100  1000 node build.js',
+    ' 2200  2100 worker',
+    '',
+  ].join('\n');
+
+  it('the processor time and the other sync probes come from ONE ps, whichever asks first', () => {
+    for (const order of [['cpu', 'active'], ['active', 'cpu']]) {
+      syncCalls.length = 0;
+      probes(manager).psTableSyncCache.clear();
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: TIMED_TREE }) };
+      for (const what of order) {
+        if (what === 'active') expect(probes(manager).hasActiveProcesses('s')).toBe(true);
+        else expect(probes(manager).descendantCpuSeconds('s')).toBeGreaterThan(62.5 + 7);
+      }
+      expect(psCalls().map((c) => c.args)).toEqual([['-eo', 'pid,ppid,time,command']]);
+    }
+  });
+
+  it('a probe that asks for no time sees the rows without it, a clock time inside a command untouched', async () => {
+    const table = manager as unknown as { psTableSync(columns: string): string; getPsSnapshotShared(): Promise<string | null> };
+    syncHandlers = { ps: () => ({ ok: TIMED_TREE }) };
+    asyncHandlers = { ps: () => ({ ok: TIMED_TREE }) };
+    expect(table.psTableSync('pid,ppid,command')).toBe(WITHOUT_TIME);
+    expect(table.psTableSync('pid,ppid,time,command')).toBe(TIMED_TREE);
+    expect(await table.getPsSnapshotShared()).toBe(WITHOUT_TIME);
+  });
+
+  it('the real process list of this machine loses its time column in every row, and nothing else', async () => {
+    const real = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+    const ps = (args: string[]) => real.execFileSync('ps', args, { encoding: 'utf-8', maxBuffer: 32 * 1024 * 1024 });
+    const timed = ps(['-eo', 'pid,ppid,time,command']);
+    syncHandlers = { ps: () => ({ ok: timed }) };
+    const rows = (manager as unknown as { psTableSync(columns: string): string }).psTableSync('pid,ppid,command').split('\n').slice(1, -1);
+    const before = timed.split('\n').slice(1, -1);
+    expect(rows).toHaveLength(before.length);
+    const wrong = rows.filter((row, i) => {
+      const [pid, ppid, time, ...rest] = before[i].trim().split(/\s+/);
+      return !time.includes(':') || row.trim().split(/\s+/).join(' ') !== [pid, ppid, ...rest].join(' ');
+    });
+    expect(wrong.length).toBe(0); // a number, so that no command line of this machine is printed
+    // The row of this very process is the one `ps` prints when it is asked without the time.
+    const own = ps(['-o', 'pid,ppid,command', '-p', String(process.pid)]).split('\n')[1].trim().split(/\s+/).slice(0, 3);
+    expect(rows.map((row) => row.trim().split(/\s+/).slice(0, 3)).find((row) => row[0] === String(process.pid))).toEqual(own);
+  });
+
+  it('the shared async read also answers the processor time, without a blocking ps', async () => {
+    asyncHandlers = { ps: () => ({ ok: TIMED_TREE }) };
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ reject: new Error('must not be asked') }) };
+    await (manager as unknown as { getPsSnapshotShared(): Promise<string | null> }).getPsSnapshotShared();
+    expect(probes(manager).descendantCpuSeconds('s')).toBeGreaterThan(62.5 + 7);
+    expect(psCalls()).toHaveLength(0);
   });
 
   it('getRunningSessionPanePids reads every session from ONE tmux list-panes', () => {

@@ -4005,9 +4005,11 @@ export interface InstarConfig {
     maxEpisodeDelayMinutes?: number;
     /** tmux sessions that are not agent work: exact name, or a prefix ending in `*`. Default empty. */
     nonAgentTmuxSessions?: string[];
-    /** Browser care (Part B). Watch-only in this build: the sweep records what it would close and closes nothing. */
+    /** Browser care (Part B): on a development agent the sweep asks finished browsers it opened to quit; elsewhere it only notes them. */
     browserCare?: {
       enabled?: boolean;
+      /** True: only note what would be closed. Default false. */
+      dryRun?: boolean;
       maxPerAgent?: number;
       maxPerHost?: number;
       idleMinutes?: number;

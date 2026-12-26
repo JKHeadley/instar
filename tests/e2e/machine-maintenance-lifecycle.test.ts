@@ -205,6 +205,7 @@ describe('machine maintenance lifecycle', () => {
       agentName: 'e2e', agentHome: dir, operatorChromeDir: path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
       ledgerDir: path.join(dir, 'state', 'browser-instances'), logPath: path.join(dir, 'logs', 'browser-care.jsonl'),
       settings: () => normalizeBrowserCare(undefined),
+      askToQuit: () => { throw new Error('nothing may be asked to quit here'); },
       listChrome: async () => { const out = await read('chromeProcesses'); return out === null ? null : parseChromeProcesses(out); },
       tmuxSessions: async () => { const out = await read('tmuxSessions'); return out === null ? [] : out.split('\n').filter(Boolean); },
       inputIdleMs: async () => { const out = await read('inputIdle'); return out === null ? null : parseHidIdleMs(out); },

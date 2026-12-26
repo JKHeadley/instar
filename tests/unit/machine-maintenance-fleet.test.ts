@@ -20,6 +20,7 @@ import {
   PostUpdateMigrator,
   MACHINE_MAINTENANCE_CLAUDEMD_SECTION,
   MACHINE_WEDGE_CLAUDEMD_SECTION,
+  MACHINE_BROWSER_CARE_CLAUDEMD_SECTION,
   MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES,
 } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -146,7 +147,7 @@ describe('machine maintenance on the fleet: production wiring uses these functio
 
   it('controls are gated centrally and the browser sweep follows the master switch', () => {
     expect(block).toContain('controlsWritable: mmScope.machineCareControlsWritable({ enabled: mmEnabled, developmentAgent: config.developmentAgent }),');
-    expect(block).toContain("settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined)), mmEnabled),");
+    expect(block).toContain("settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.ownerParts), mmEnabled),");
   });
 
   it('the enrolment offer, Restart now, the actuator and the tap handler are built only when the registered plan says ownerParts', () => {
@@ -211,7 +212,7 @@ describe('machine maintenance on the fleet: existing agents are told (Migration 
   });
 
   it('the current sections carry only the new wording', () => {
-    const current = MACHINE_MAINTENANCE_CLAUDEMD_SECTION(4042) + MACHINE_WEDGE_CLAUDEMD_SECTION(4042);
+    const current = MACHINE_MAINTENANCE_CLAUDEMD_SECTION(4042) + MACHINE_WEDGE_CLAUDEMD_SECTION(4042) + MACHINE_BROWSER_CARE_CLAUDEMD_SECTION(4042);
     // The wedge sampler stays on the development agent, and its section still says so.
     expect(current).toContain('- On a development agent, the host maintainer (one agent per login)');
     for (const [stale, now] of MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES) {
@@ -221,7 +222,7 @@ describe('machine maintenance on the fleet: existing agents are told (Migration 
   });
 
   it('an installed development-only section is rewritten once, then left alone', () => {
-    let installed = MACHINE_MAINTENANCE_CLAUDEMD_SECTION(4042) + MACHINE_WEDGE_CLAUDEMD_SECTION(4042);
+    let installed = MACHINE_MAINTENANCE_CLAUDEMD_SECTION(4042) + MACHINE_WEDGE_CLAUDEMD_SECTION(4042) + MACHINE_BROWSER_CARE_CLAUDEMD_SECTION(4042);
     for (const [stale, now] of MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES) installed = installed.replace(now, stale);
     fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), '# CLAUDE.md\n' + installed);
     expect(migrate(projectDir).upgraded).toContain('CLAUDE.md: machine self-maintenance now reads on for every agent');

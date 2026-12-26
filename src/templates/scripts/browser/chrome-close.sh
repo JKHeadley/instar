@@ -1,10 +1,9 @@
 #!/bin/bash
 # chrome-close.sh — say you are done with one profile's normal Chrome (machine self-maintenance, Part B).
 # Usage: chrome-close.sh <profile-id|/absolute/user-data-dir> [--when-free]
-# DRY-RUN in this release: it closes nothing. It records that the task is finished (the ledger's
-# completion signal, which is what lets the cleanup sweep close the browser once closing is turned
-# on), runs the same read-only unsaved-input and download checks a real close would, and prints and
-# logs what a close would do. --when-free records the completion signal only, for a browser you
+# It closes nothing itself. It records that the task is finished (the ledger's completion signal,
+# which the server's 15-minute sweep reads: on a development agent it then asks the browser to quit), runs the same read-only
+# unsaved-input and download checks the sweep runs first, and prints and logs what they say. --when-free records the completion signal only, for a browser you
 # cannot close yourself. If it reports unsaved input, submit or clear the form first.
 # macOS only (Apple Events). Installed by instar into .instar/scripts/browser/.
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -49,7 +48,7 @@ print(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": os.enviro
   "reason": os.environ["REASON"] or None}))' >> "$LOG"; } 2>/dev/null || echo "warning: could not write $LOG" >&2; }
 if [ "$WHENFREE" = 1 ]; then
   log completion-recorded ""
-  echo "recorded: finished with $1 (the cleanup sweep may close it once closing is turned on)"
+  echo "recorded: finished with $1 (the cleanup sweep does the rest)"
   exit 0
 fi
 PID=$(ps -axo pid=,args= | K="--user-data-dir=$P" awk '/Google Chrome\.app\/Contents\/MacOS\/Google Chrome / && index($0" ", ENVIRON["K"]" ") && !/--type=/ && !/--remote-debugging-|--enable-automation|--test-type/ { print $1; exit }')
@@ -79,19 +78,19 @@ for n in names:
             print("unreadable"); raise SystemExit
 print("no")')"
 case "$DL" in
-  yes) log would-keep download-active; echo "DRY-RUN: would KEEP: a download is still growing (nothing closed)"; exit 0 ;;
+  yes) log would-keep download-active; echo "would KEEP: a download is still growing (nothing closed)"; exit 0 ;;
   no) ;;
-  *) log would-keep download-unreadable; echo "DRY-RUN: would KEEP: the download folder is unreadable (nothing closed)"; exit 0 ;;
+  *) log would-keep download-unreadable; echo "would KEEP: the download folder is unreadable (nothing closed)"; exit 0 ;;
 esac
 TABS="$("$D/chrome-unsaved.sh" "$P")"
 printf '%s\n' "$TABS" | grep -q '^tab ' || TABS="none"
-case "$TABS" in *done) ;; *) log would-keep unreadable-tabs; echo "DRY-RUN: would KEEP: the tabs could not be read (nothing closed)"; exit 0 ;; esac
+case "$TABS" in *done) ;; *) log would-keep unreadable-tabs; echo "would KEEP: the tabs could not be read (nothing closed)"; exit 0 ;; esac
 if printf '%s\n' "$TABS" | grep -q ' yes$'; then
-  log would-keep unsaved-input; echo "DRY-RUN: would KEEP: a tab holds unsaved input; submit or clear it first (nothing closed)"; exit 0
+  log would-keep unsaved-input; echo "would KEEP: a tab holds unsaved input; submit or clear it first (nothing closed)"; exit 0
 fi
 if printf '%s\n' "$TABS" | grep -q ' unreadable$'; then
-  log would-keep unreadable-tabs; echo "DRY-RUN: would KEEP: a tab could not be read (nothing closed)"; exit 0
+  log would-keep unreadable-tabs; echo "would KEEP: a tab could not be read (nothing closed)"; exit 0
 fi
 log would-close ""
-echo "DRY-RUN: would close $1 (pid $PID); nothing closed in this release. Completion recorded."
+echo "would close $1 (pid $PID): completion recorded; the cleanup sweep does the rest."
 exit 0

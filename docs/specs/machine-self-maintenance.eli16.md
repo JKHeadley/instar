@@ -95,7 +95,7 @@ the system, and a machine earns unattended restarts only by passing it.
 
 Justin replied "go" on 2026-11-01 at 14:55 PST, accepting the two rules and the core-first order. Review did not converge: nine rounds ran against a cap of six, and the last round's three fixes have not been read by a reviewer.
 
-The first build only watches. Each night it practises a restart on paper and writes down what it would have done and how long work took to reach a stopping point. It has no way to restart a machine or stop any work, and a test of the source fails the build if that changes. Everything that acts comes later: the real restart, the owner's tap, browser cleanup, wedge restart and the app controls.
+The first build only watches. Each night it practises a restart on paper and writes down what it would have done and how long work took to reach a stopping point. It has no way to restart a machine or stop any work, and a test of the source fails the build if that changes. Everything that acts comes later: the real restart, the owner's tap, wedge restart and the app controls. Browser cleanup came first, on 25 December 2026, and only on a development agent: there a finished browser is asked to quit. Everywhere else it is only written down.
 
 ## Two corrections to the nightly evidence
 

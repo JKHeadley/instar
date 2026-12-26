@@ -56,6 +56,55 @@ describe('install', () => {
   });
 });
 
+describe('chrome-unsaved.sh tab walk, run against a stand-in for Chrome', () => {
+  const src = fs.readFileSync(path.join(TEMPLATE_DIR, 'chrome-unsaved.sh'), 'utf-8');
+  const walk = src.slice(src.indexOf("ObjC.import('Foundation');"), src.lastIndexOf('\nOSA'));
+  const code = (s: string) => [...s].reduce((n, c) => (n << 8) | c.charCodeAt(0), 0);
+
+  /** Chrome's own answers, as measured: a missing tab or window is an `errn` inside the reply. */
+  function read(windows: string[][], missing = -1719, sends = { n: 0 }): string {
+    const NIL = { isNil: () => true };
+    const make = (value: unknown) => {
+      const m = new Map<number, unknown>();
+      const put = (v: unknown, k: number) => { m.set(k, v); };
+      return { value, stringValue: value, int32Value: value, isNil: () => false, setDescriptorForKeyword: put, setParamDescriptorForKeyword: put,
+        get: (k: string) => m.get(code(k)) as { value: unknown; get: (k: string) => never } | undefined, paramDescriptorForKeyword: (k: number) => m.get(k) ?? NIL };
+    };
+    const reply = (key: string, value: unknown) => { const d = make(null); d.setDescriptorForKeyword(make(value), code(key)); return d; };
+    const D = {
+      descriptorWithProcessIdentifier: make, nullDescriptor: make(null), descriptorWithTypeCode: make, descriptorWithEnumCode: make,
+      descriptorWithInt32: make, descriptorWithString: make,
+      get recordDescriptor() { return { coerceToDescriptorType: () => make(null) }; },
+      appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID: () => {
+        const ev = make(null);
+        return Object.assign(ev, { sendEventWithOptionsTimeoutError: () => {
+          sends.n++;
+          const tab = ev.get('----')!; const from = tab.get('from') as unknown as ReturnType<typeof make>;
+          if ((tab.get('want') as { value: unknown }).value !== code('CrTb')) return reply('errn', -1728);
+          const w = windows[(from.get('seld')!.value as number) - 1];
+          const answer = w?.[((tab.get('seld') as { value: number }).value) - 1];
+          return answer === undefined ? reply('errn', missing) : reply('----', `N${answer}`);
+        } });
+      },
+    };
+    const env: Record<string, string> = { PID: '1', JS: 'x', NONCE: 'N' };
+    const $ = { NSProcessInfo: { processInfo: { environment: { objectForKey: (k: string) => env[k] } } }, NSAppleEventDescriptor: D };
+    return new Function('ObjC', '$', 'Ref', `${walk.slice(0, walk.lastIndexOf("out.join("))}\nreturn out.join('\\n');`)({ import: () => {}, unwrap: (v: unknown) => v }, $, () => []) as string;
+  }
+
+  it.each([-1719, -1728])('reads every tab of every window and stops where Chrome says there is no more (%s)', (missing) => {
+    const sends = { n: 0 };
+    expect(read([['no', 'yes'], ['no']], missing, sends)).toBe('tab 1.1 no\ntab 1.2 yes\ntab 2.1 no\ndone');
+    expect(sends.n).toBe(6); // three tabs, the end of each window, the end of the windows
+  });
+
+  it('any other failure is unreadable and stops the read', () => {
+    const sends = { n: 0 };
+    expect(read([['no']], -1743, sends)).toBe('tab 1.1 no\ntab 1.2 unreadable\ndone');
+    expect(sends.n).toBe(2);
+  });
+});
+
 describe('chrome-unsaved.sh page check, run in a real DOM', () => {
   const check = /CHECK="([^"]*)"/.exec(fs.readFileSync(path.join(TEMPLATE_DIR, 'chrome-unsaved.sh'), 'utf-8'))![1].replace('$NONCE', 'N');
   const verdict = (html: string, act?: (d: Document) => void) => {
@@ -173,7 +222,7 @@ describe.skipIf(!HAS_PY)('the ledger', () => {
     expect(r.stdout).toContain('would KEEP: a tab holds unsaved input');
     stub('osascript', 'echo "tab 1.1 no"; echo done');
     r = run('chrome-close.sh', ['acct-f']);
-    expect(r.stdout).toContain('DRY-RUN: would close acct-f (pid 4242)');
+    expect(r.stdout).toContain('would close acct-f (pid 4242): completion recorded');
     stub('osascript', 'echo done');
     expect(run('chrome-close.sh', ['acct-f']).stdout).toContain('could not be read');
     expect(r.stderr).not.toContain('KILLED');

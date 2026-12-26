@@ -1,0 +1,188 @@
+{
+  "ts": "2026-12-26T05:42:57.068Z",
+  "slug": "group-finished-windows-close",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 13,
+  "loc": 177,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/types.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/machineMaintenance/BrowserCare.ts",
+      "src/monitoring/machineMaintenance/fleetScope.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/templates/scripts/browser/chrome-close.sh",
+      "src/templates/scripts/browser/chrome-ledger.sh",
+      "src/templates/scripts/browser/chrome-unsaved.sh"
+    ],
+    "addedLines": 112,
+    "deletedLines": 65
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fb016693dc355b7749300c592f2cd3d0fdd66f84502b1a0a0539a2080e4adaec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/machine-maintenance-browser-care.test.ts",
+      "howCaught": "a browser that is asked twice, was not recorded, or is in use again and is still asked makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no timer or route is added; the one new act, asking a finished browser of our own list to quit, runs only on a development agent, once, never by force.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T05-42-35-316Z-group-finished-windows-close-0e939c4d.json",
+      "hash": "327d9fc77d73518f695e5a80e9cfcfaee83fb73a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-windows-close.md",
+      "hash": "82e1d7e21b1e48525fcf0a4e43e32eda3bbbaf5c",
+      "stagedHash": "82e1d7e21b1e48525fcf0a4e43e32eda3bbbaf5c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 64
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 99
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "9013ae2e08aaee27bb497c010734e713dd7397d2",
+        "stagedBlob": "a54ce4c2dace1467958a7799f6a3034395be17e8"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "770a45d08400521b6490a356b4a6cdbb5adc02cd",
+        "stagedBlob": "fd217bbb14b081fde47770b5a167a732d6f99e47"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "cb3f617f678f36945e65f2e14febdf3692525421",
+        "stagedBlob": "16cacc797b029ea9ebed92f45ade18e30bdf1e4c"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 24,
+        "deleted": 8,
+        "baseBlob": "76d70081ea41628342f40418857a1736bff829ad",
+        "stagedBlob": "b5d8b5d586a494ebd8f60b83f2cabb79065b3d2f"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "116672848b569ad3e0b22f64dc25e6dbd2c8f9ef",
+        "stagedBlob": "76d6ddb5e3062667ffc22a86f9906cc2ad65b828"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fb8c9fdc31ad6d0e76a4d8f66851ea6fdace383b",
+        "stagedBlob": "721504f5c6134be6e9ae910f2c405d422412654e"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/BrowserCare.ts",
+        "added": 39,
+        "deleted": 19,
+        "baseBlob": "f8cc280a6e61ef78690c5d5477a3361a876ae1a3",
+        "stagedBlob": "3512f382149d77f425084ba86d3cbce523046e12"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/fleetScope.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "0d7c5a3433dab3dceebe30ada1cf3bbf505a50f1",
+        "stagedBlob": "0416c4f4e9eea1da2783bfd438b9311384d8e61f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "45ab0591dccc9988f2427d369bea31d3e41135d6",
+        "stagedBlob": "cd2c0e4a164b0da2a6f7df525163c50ce62dc0b7"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "279e8f04b653f17066683aa5d42153777173a4b6",
+        "stagedBlob": "ea19377edff9c55ffa0b0f05e251dc356cd3a7c2"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-close.sh",
+        "added": 10,
+        "deleted": 11,
+        "baseBlob": "155892e505643a6b58d736181ed643b02e7f6896",
+        "stagedBlob": "9120a64f73acca47a33e2a0c398ec90601ebc6ca"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-ledger.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "744781d004b0397ac8156589f6c70afc5ce54200",
+        "stagedBlob": "9ae2a065eaa290315b021f485b7e448b2c87bfe1"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-unsaved.sh",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "4dff9d248e5fcba8374a2dc2305399db47163db7",
+        "stagedBlob": "2bf92b6660fcc432b569c373aeee889eea1f124c"
+      }
+    ]
+  }
+}

@@ -41,4 +41,11 @@ describe('initiative discoverability', () => {
     expect(full).toContain('not every topic');
     expect(full).toContain('t.me/c/');
   });
+
+  it('a project list is taken from all three places that hold projects, in the short row and in the full one', () => {
+    const rows = generateClaudeMd('test-project', 'test-agent', 4040, true).split('\n').filter((l) => l.startsWith('| What are we working on?'));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) for (const place of ['/projects`', '/work/projects`', '/initiatives`']) expect(row).toContain(place);
+    expect(rows.find((r) => r.includes('t.me/c/'))).toContain('a quiet topic is never called paused');
+  });
 });

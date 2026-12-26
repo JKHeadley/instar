@@ -5,7 +5,7 @@
 # directory they have already resolved inside this agent's profiles folder; it checks that again.
 # One small JSON file per instance in .instar/state/browser-instances/, named by the first 16 hex
 # of SHA-256 of the directory (the server's sweep uses the same name). It records who opened the
-# browser and when it was last used; the sweep reads it to decide what it WOULD close. It closes
+# browser and when it was last used; the sweep reads it to decide what is finished. It closes
 # nothing itself. A failure here never stops the caller: it warns on stderr and exits 0.
 # Installed by instar into .instar/scripts/browser/ — overwritten on every update.
 AGENT_HOME="$(cd "$(dirname "$0")/../../.." && pwd -P)"

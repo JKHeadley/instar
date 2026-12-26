@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "slug": "group-finished-windows-close",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:42:35.316Z",
+  "artifactPath": "upgrades/side-effects/group-finished-windows-close.md",
+  "artifactSha256": "b9fa9d8a30b0d3335a77782b506196eef77bbd56a40a67f44e4ed15b16853d18",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/machineMaintenance/BrowserCare.ts",
+    "src/monitoring/machineMaintenance/fleetScope.ts",
+    "src/scaffold/templates.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/templates/scripts/browser/chrome-close.sh",
+    "src/templates/scripts/browser/chrome-ledger.sh",
+    "src/templates/scripts/browser/chrome-unsaved.sh",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/integration/machine-maintenance-route.test.ts",
+    "tests/unit/browser-care-scripts.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/initiative-discoverability.test.ts",
+    "tests/unit/machine-maintenance-browser-care.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts",
+    "tests/unit/machine-maintenance-watch-only.test.ts",
+    "tests/unit/ps-table-max-buffer.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no timer or route is added; the one new act, asking a finished browser of our own list to quit, runs only on a development agent, once, never by force.",
+  "eli16Path": "upgrades/side-effects/finished-windows-close.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-windows-close.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fb016693dc355b7749300c592f2cd3d0fdd66f84502b1a0a0539a2080e4adaec",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T05:42:36.448Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/machine-maintenance-browser-care.test.ts",
+      "howCaught": "a browser that is asked twice, was not recorded, or is in use again and is still asked makes a test fail"
+    }
+  }
+}
