@@ -1,0 +1,180 @@
+{
+  "ts": "2026-12-26T04:20:27.710Z",
+  "slug": "group-held-kept-and-moved",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 241,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ForwardedTopicContext.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/messaging/stuckMessageRecovery.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/outboundGateBudget.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 171,
+    "deletedLines": 70
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b0ba97ec32cfcddb697d028037e2b96379f13b8a9644ab2596c09f2cd6558368",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/stuck-message-recovery.test.ts",
+      "howCaught": "a message that stayed unanswered while its conversation changed machine, and is still held back because the earlier machine cannot be asked, makes a test fail"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of three gaps; no timer or route is added, and the one new limit takes a withdrawal away from conversations that did not ask.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-19-59-579Z-group-held-kept-and-moved-5ee2842d.json",
+      "hash": "39bba728644303fea9819e77af67909a82528c80",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-held-kept-and-moved.md",
+      "hash": "8390cdc720d862faa2cc04ee6f47443745863378",
+      "stagedHash": "8390cdc720d862faa2cc04ee6f47443745863378"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 168
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "44de22040ee2e5b2f6468d29aaf930e1a872cbe5"
+      },
+      {
+        "path": "src/core/ForwardedTopicContext.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "e1aa5092752c27f5f49fc941d845eac8f625047b",
+        "stagedBlob": "83316009b502d9b30407f02ce8ba5c31c884d03b"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "104f428351cabb780e5b8102a0d4cd388e6b96cb",
+        "stagedBlob": "f021be8c7fbc0a3d4a3f21ccac471313a8bebcbe"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "dcc1035acaf7b1fd423b5f44f4d4818b5de9bfde",
+        "stagedBlob": "f34c9d644da0cd2a70b6cb637739a499fdd7ac32"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 11,
+        "deleted": 8,
+        "baseBlob": "74d39cd8a41c502abc616f6778575823ccdab159",
+        "stagedBlob": "2cc64fad58448904941db2648564b53832ad6e80"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 46,
+        "deleted": 32,
+        "baseBlob": "fc5d1b48e0040e0a0d8a0d6d66a6f60b36546213",
+        "stagedBlob": "1090263804c6a722350f3af75d49b0decf39ba0f"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "700f3abf9add770627867335229dcae65b243942",
+        "stagedBlob": "c613d7136aff4a999527cbff1fac5b5c9b1715bf"
+      },
+      {
+        "path": "src/messaging/stuckMessageRecovery.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "41dc13bb09ed9bbb623226d337f391631e6d0f93",
+        "stagedBlob": "89a76260ecd85a20ae35fe304cfa65ed68979241"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ab2a09b664ce56f103d8fe4aa2b38ca515fdd4bd",
+        "stagedBlob": "50bcccba5486eb2f8b02eabefc78c4cbbe3e01bc"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "279e8f04b653f17066683aa5d42153777173a4b6",
+        "stagedBlob": "d6ecd7ef97ea7776344f783057cad32a8c7080e4"
+      },
+      {
+        "path": "src/server/outboundGateBudget.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "32adc7b11a546d512722d5ebe761fa71e7115470",
+        "stagedBlob": "6b67ce10ab642bc47e02e678b746115f4a50f7dc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 30,
+        "deleted": 16,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "3f0b697abf264a5006b6c3630017c478a23cecc7"
+      }
+    ]
+  }
+}

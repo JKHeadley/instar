@@ -57,6 +57,11 @@ export interface StuckRecoveryDeps {
    * Uses the SAME shared reachability helper as the checkAndRecover Part-D gate.
    */
   ownerElsewhereReachable?: (topic: string) => boolean;
+  /**
+   * True when the conversation went to another machine since this entry was last given in. Its new owner
+   * never saw the message, so the skip above does not apply: it is given in again and routed there, once per change.
+   */
+  ownerChangedSince?: (entry: import('./MessageProcessingLedger.js').LedgerEntry) => boolean;
   now?: () => number;
   logger?: (msg: string) => void;
 }
@@ -152,7 +157,7 @@ export function recoverStuckMessages(deps: StuckRecoveryDeps): StuckRecoveryResu
     // 'processing' (no beginProcessing, no commit, no markAbandoned). Skipped per
     // TOPIC (the unit of ownership), never per-message. A throwing helper resolves
     // to the SAFE side (not-owned-elsewhere → proceed as today) inside the wiring.
-    if (deps.ownerElsewhereReachable?.(entry.topic)) {
+    if (!deps.ownerChangedSince?.(entry) && deps.ownerElsewhereReachable?.(entry.topic)) {
       deps.logger?.(`stuck-recovery: ${entry.dedupeKey} skipped — topic ${entry.topic} owned by a reachable peer (owner drains it)`);
       skipped++;
       continue;

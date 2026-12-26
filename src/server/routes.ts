@@ -475,7 +475,7 @@ import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type Crea
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
-import { RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
+import { INCOMPLETE_REVIEW_SUGGESTION, RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
 import type { WriteOperation, WriteToken } from '../core/StateWriteAuthority.js';
 import { writeLifelineRestartSignal } from '../core/version-skew.js';
 import { LifelineIngressGuard } from './LifelineIngressGuard.js';
@@ -3521,16 +3521,21 @@ export function createRoutes(ctx: RouteContext): Router {
     catch { return []; } // @silent-fallback-ok: an unreadable session list binds no caller, so nothing is pushed (the safe side)
   };
   /** The conversation the caller works in: a scoped token's binding, or a full-key session matched to a running one. */
-  const callerSession = (req: ExpressRequest, res: ExpressResponse) => resolveCallerSession({
-    scoped: (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession,
-    fullKey: (res.locals as { fullAgentKey?: boolean } | undefined)?.fullAgentKey === true,
-    sessionId: req.get('X-Instar-Session-Id'),
-    sessionName: req.get('X-Session-Name'),
-    running: () => ctx.sessionManager.listRunningSessions(),
-    liveSessionHasId: (tmux, id) => ctx.sessionManager.liveSessionHasId(tmux, id),
-    topicForSession: (t) => ctx.telegram?.getTopicForSession?.(t) ?? null,
-    sessionForTopic: (t) => ctx.telegram?.getSessionForTopic?.(t) ?? null,
-  });
+  const callerSession = (req: ExpressRequest, res: ExpressResponse, supplied?: { sessionId?: unknown; sessionName?: unknown }) => {
+    const scoped = (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession;
+    const sessionId = supplied?.sessionId ?? req.get('X-Instar-Session-Id');
+    if (!scoped && typeof sessionId !== 'string') return Promise.resolve(undefined);
+    return resolveCallerSession({
+      scoped,
+      fullKey: (res.locals as { fullAgentKey?: boolean } | undefined)?.fullAgentKey === true,
+      sessionId,
+      sessionName: supplied?.sessionName ?? req.get('X-Session-Name'),
+      running: () => ctx.sessionManager.listRunningSessions(),
+      liveSessionHasId: (tmux, id) => ctx.sessionManager.liveSessionHasId(tmux, id),
+      topicForSession: (t) => ctx.telegram?.getTopicForSession?.(t) ?? null,
+      sessionForTopic: (t) => ctx.telegram?.getSessionForTopic?.(t) ?? null,
+    });
+  };
   // A PR link sent to the operator is a review request on GitHub too (Echo Bugs 10000002537).
   // Mounted FIRST so the origin send-policy binds the final text (an unconfirmed request appends a note).
   {
@@ -6415,7 +6420,7 @@ export function createRoutes(ctx: RouteContext): Router {
             result = confirm ?? (budgetDegrade
               ? budgetDegrade(Date.now() - reviewStartedAt)
               : budgetFailClosed
-                ? ({ pass: false, rule: '', issue: 'Outbound tone review could not confirm its verdict.', suggestion: 'Held (fail-closed); the message is queued for retry, not dropped.', latencyMs: Date.now() - reviewStartedAt, failedClosed: true } as typeof result)
+                ? ({ pass: false, rule: '', issue: 'Outbound tone review could not confirm its verdict.', suggestion: INCOMPLETE_REVIEW_SUGGESTION, latencyMs: Date.now() - reviewStartedAt, failedClosed: true } as typeof result)
                 : ({ pass: true, rule: '', issue: '', suggestion: '', latencyMs: Date.now() - reviewStartedAt, failedOpen: true, budgetExceeded: true } as typeof result));
             try { featureEvidence.record('toneGate.siblingReach', { kind: 'fired', reason: 'b17-unconfirmed', context: { channel } }); } catch { /* @silent-fallback-ok — evidence only */ }
           }
@@ -41448,8 +41453,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Read the session list only when the hook sent a session id to bind: a call with none binds no caller, and
         // calls that are not Threadline sends otherwise never read it (Bug A).
         const boundCaller = typeof req.body.sessionId === 'string' ? bindCaller(req.body.sessionId, sessionName, runningSessionRefs()) : undefined;
+        // The hook carries these values in the JSON body. A forwarded call is not running here,
+        // so resolveCallerSession returns no place and we deliberately persist no body label.
+        const resolveConversation = typeof req.body.sessionId === 'string'
+          ? async () => (await callerSession(req, res, { sessionId: req.body.sessionId, sessionName: req.body.sessionName }))?.placeKey ?? undefined
+          : undefined;
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, {
           raisedBy: boundCaller,
+          ...(resolveConversation ? { resolveConversation } : {}),
           deadlineMs: forwardedAdmission ? PR_ADMISSION_DEADLINE_FORWARDED_MS : PR_ADMISSION_DEADLINE_LOCAL_MS,
           startedAt: evaluateStartedAt,
           ...(boundCaller ? { caller: boundCaller } : {}),
@@ -41616,7 +41627,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Round 11: the re-invocation is bound to the server-issued session id (X-Instar-Session-Id), checked against the
     // running sessions; the X-Session-Name header alone binds nothing, and round 14 requires it alongside the id.
     const splitCaller = bindCaller(req.get('X-Instar-Session-Id'), req.get('X-Session-Name'), runningSessionRefs());
-    const r = await tjr.proposeSplit(b.toolName, b.repository, b.prNumber, b.parts as string[], splitCaller);
+    const splitConversation = (await callerSession(req, res))?.placeKey ?? undefined;
+    const r = await tjr.proposeSplit(b.toolName, b.repository, b.prNumber, b.parts as string[], splitCaller, splitConversation);
     if (!r.ok) return res.status(r.status).json({ error: r.error, detail: r.detail });
     // Kept: the description could not be read just now; the server holds the split durably and starts it itself.
     if ('kept' in r) return res.status(202).json({ kept: true, waitId: r.waitId, detail: r.detail });
@@ -42090,7 +42102,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
     const change = parseTrustChange((req.body ?? {}).change);
     if (!change) return res.status(400).json({ error: 'invalid-change', message: 'change must be one of: {kind:"trust-grant",service,operation,level} | {kind:"autonomy-profile",from,to} | {kind:"config-patch",patch} | {kind:"slack-role",slackUserId,displayName,role,mode} | {kind:"board-policy",policy} | {kind:"trust-recovery",incidentId}' });
-    const r = await ctx.trustAccountPath.propose(change);
+    const caller = await callerSession(req, res);
+    const r = await ctx.trustAccountPath.propose(change, caller?.placeKey ? { originConversation: caller.placeKey } : {});
     const status = r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202
       : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' || r.status === 'other-machine' ? 409
       : r.status === 'too-many-open' ? 429 : 503;
@@ -42108,10 +42121,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
     const id = String(req.params.id);
     if (!/^tr-[0-9a-f]{12}-[A-Za-z0-9-]{1,32}$/.test(id)) return res.status(400).json({ error: 'bad-request-id' });
-    const r = await ctx.trustAccountPath.service.withdraw(id);
+    const caller = await callerSession(req, res);
+    const r = await ctx.trustAccountPath.service.withdraw(id, caller?.placeKey ?? undefined);
     if (!r.ok) {
       const status = r.reason === 'not-found' ? 404 : r.reason === 'not-recorded' ? 503 : 409;
-      return res.status(status).json({ error: r.reason, ...(r.reason === 'board-policy-not-withdrawable' ? { message: 'The request to start internal cards without asking is the owner\'s path; the agent cannot withdraw it.' } : {}) });
+      return res.status(status).json({ error: r.reason, ...(r.reason === 'board-policy-not-withdrawable' ? { message: 'The request to start internal cards without asking is the owner\'s path; the agent cannot withdraw it.' } : {}), ...(r.reason === 'wrong-conversation' ? { message: 'Only the conversation that raised this request can withdraw it. The request is still waiting for the owner.' } : {}) });
     }
     res.json({ requestId: id, status: 'withdrawn', cardTold: r.cardTold, message: 'Withdrawn. A reply with its code approves nothing now, and the same change cannot be asked again until the card would have expired.' });
   });

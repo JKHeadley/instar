@@ -14,6 +14,7 @@ import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCo
 import { tapMayApprove, trustGrantProofSubject } from '../../data/effect-kinds.js';
 import { issueOperatorProofFromConsumedReceipt, proposalHashOf, type OperatorProof } from '../TrustRaiseGuard.js';
 import { openRequestCap, PR_DESCRIPTION_TUNING_DEFAULTS } from './prDescriptionTuning.js';
+import { recordConversation } from './TrustJourneyStore.js';
 import type { DeviceAcceptanceRecord, TrustChange, TrustJourneyStore } from './TrustJourneyStore.js';
 
 /**
@@ -249,12 +250,12 @@ export class AccountPathService {
     }
   }
 
-  async propose(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
+  async propose(change: TrustChange, principal = 'owner', opts: { raisedBy?: string; originConversation?: string } = {}): Promise<ProposeResult> {
     return this.proposeRecorded(change, principal, opts, false);
   }
 
-  private async proposeRecorded(change: TrustChange, principal: string, opts: { raisedBy?: string }, forAdmission: boolean): Promise<ProposeResult> {
-    const result = await this.proposeLocal(change, principal, forAdmission, opts.raisedBy);
+  private async proposeRecorded(change: TrustChange, principal: string, opts: { raisedBy?: string; originConversation?: string }, forAdmission: boolean): Promise<ProposeResult> {
+    const result = await this.proposeLocal(change, principal, forAdmission, opts.raisedBy, opts.originConversation);
     if (opts.raisedBy && 'requestId' in result && result.requestId) await this.recordOrigin(result.requestId, opts.raisedBy);
     return result;
   }
@@ -264,7 +265,7 @@ export class AccountPathService {
    * approval surfaces, so the asking session hears "waiting" only for a request the owner can act on now. Other
    * callers (the app setup flow, /trust/requests) keep `propose`'s answers.
    */
-  async proposeForAdmission(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
+  async proposeForAdmission(change: TrustChange, principal = 'owner', opts: { raisedBy?: string; originConversation?: string } = {}): Promise<ProposeResult> {
     // Bug B (Chief 546e7628): the setup-state refusal is decided inside the serialized proposal, on the same
     // delivery read that chooses where a request would be stored (Identity hold b276a66c), never by a separate
     // earlier read that a state change could slip past.
@@ -308,18 +309,18 @@ export class AccountPathService {
     return { status: result.status === 'undelivered' ? 'undelivered' : 'delivery-unconfirmed', requestId: req.requestId, message: ('message' in result && result.message) || 'The request is saved, but delivery of an actionable approval request to the current owner could not be confirmed. Nothing was approved.' };
   }
 
-  private async proposeLocal(change: TrustChange, principal = 'owner', forAdmission = false, raisedBy?: string): Promise<ProposeResult> {
+  private async proposeLocal(change: TrustChange, principal = 'owner', forAdmission = false, raisedBy?: string, originConversation?: string): Promise<ProposeResult> {
     // Reserve fresh-request admission through the durable write, never across an external chat call.
     const before = this.proposalTail;
     let release!: () => void;
     this.proposalTail = new Promise<void>((done) => { release = done; });
     await before;
     let prepared: ProposeResult | (() => Promise<ProposeResult>);
-    try { prepared = await this.prepareProposal(change, principal, forAdmission, raisedBy); } finally { release(); }
+    try { prepared = await this.prepareProposal(change, principal, forAdmission, raisedBy, originConversation); } finally { release(); }
     return typeof prepared === 'function' ? prepared() : prepared;
   }
 
-  private async prepareProposal(change: TrustChange, principal: string, forAdmission = false, raisedBy?: string): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
+  private async prepareProposal(change: TrustChange, principal: string, forAdmission = false, raisedBy?: string, originConversation?: string): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     if (this.d.raisesOf(change).length === 0) return { status: 'not-a-raise' };
     const delivery = await this.approvalDelivery(principal);
@@ -397,6 +398,7 @@ export class AccountPathService {
     const creatorReserved = !app && this.d.store.acceptance(principal, adapter!)?.accountId === ownerId;
     if (app || creatorReserved) this.deliveryReservations.set(requestId, principal);
     let w: { ok: boolean };
+    if (originConversation) await recordConversation(this.d.store, requestId, originConversation, this.d.log);
     try { w = await this.d.store.write('request', base, `tj:request:${requestId}`); }
     catch (err) {
       // @silent-fallback-ok: a failed durable append refuses publication; no send or approval follows.
@@ -794,12 +796,13 @@ export class AccountPathService {
    * same `proposalHash` cannot be re-raised for `cardTtlDays`. A `board-policy` request (the owner's path to the lighter
    * policy) cannot be withdrawn by the agent. Withdrawing never approves anything.
    */
-  async withdraw(requestId: string): Promise<{ ok: true; status: 'withdrawn'; cardTold: boolean } | { ok: false; reason: 'not-found' | 'not-open' | 'board-policy-not-withdrawable' | 'not-recorded' }> {
+  async withdraw(requestId: string, originConversation?: string): Promise<{ ok: true; status: 'withdrawn'; cardTold: boolean } | { ok: false; reason: 'not-found' | 'not-open' | 'board-policy-not-withdrawable' | 'wrong-conversation' | 'not-recorded' }> {
     const req = this.d.store.request(requestId);
     if (!req) return { ok: false, reason: 'not-found' };
     if (req.status !== 'open') return { ok: false, reason: 'not-open' };
     const k = (req.change as { kind?: string } | undefined)?.kind;
     if (k === 'board-policy' || k === 'board-policy-bound') return { ok: false, reason: 'board-policy-not-withdrawable' };
+    if (!originConversation || this.d.store.requestConversation(requestId)?.originConversation !== originConversation) return { ok: false, reason: 'wrong-conversation' };
     const w = await this.d.store.write('request-status', { requestId, status: 'withdrawn' });
     if (!w.ok) return { ok: false, reason: 'not-recorded' };
     this.d.log?.('trust-request-withdrawn', { requestId, proposalHash: req.proposalHash });

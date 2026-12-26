@@ -1,4 +1,4 @@
-import type { ToneReviewResult } from '../core/MessagingToneGate.js';
+import { INCOMPLETE_REVIEW_SUGGESTION, type ToneReviewResult } from '../core/MessagingToneGate.js';
 
 /**
  * Race a tone/relevance-gate review against the outbound route's budget.
@@ -83,7 +83,7 @@ export async function reviewWithinBudget(
         pass: false,
         rule: 'GATE_TIMEOUT',
         issue: 'Outbound tone review did not produce a verdict within the budget.',
-        suggestion: 'Held (fail-closed) on timeout; the message is queued for retry, not dropped.',
+        suggestion: INCOMPLETE_REVIEW_SUGGESTION,
         latencyMs: now() - start,
         failedClosed: true,
         budgetExceeded: true,

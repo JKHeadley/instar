@@ -86,7 +86,19 @@ export function crossMachineReplyEvidence(
   queriedOwners: string[],
   failedOwners: string[],
   completeResponse: boolean,
+  ownerChanged = false,
 ): 'answered' | 'unanswered' | 'unknown' {
-  const complete = completeResponse && priorOwners.every(owner => queriedOwners.includes(owner) && !failedOwners.includes(owner));
+  // After a change of owner nobody else gives the message in again, so an earlier owner that cannot be asked does not hold it.
+  const complete = completeResponse && (ownerChanged
+    || priorOwners.every(owner => queriedOwners.includes(owner) && !failedOwners.includes(owner)));
   return replyEvidenceForInbound(messages, receivedAt, !complete);
+}
+
+/** Did the conversation go to another machine after `since`? Placement rows in any order; an announced move is not one yet. */
+export function ownerChangedSince(placements: Array<{ ts: string; data: { owner?: unknown; status?: unknown } }>, since: string): boolean {
+  const rows = placements.filter(p => typeof p.data.owner === 'string' && p.data.status !== 'transferring')
+    .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const later = rows.filter(p => Date.parse(p.ts) > Date.parse(since));
+  const before = rows.length > later.length ? rows[rows.length - later.length - 1] : later[0];
+  return later.some(p => p.data.owner !== before!.data.owner);
 }

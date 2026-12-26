@@ -184,3 +184,12 @@ describe('the card text', () => {
     expect(summarizeChange({ kind: 'trust-grant', service: 'calendar', operation: 'write', level: 'log' })[0]).toContain('"calendar"');
   });
 });
+
+describe('request conversation companion records', () => {
+  it('keeps the request open when the companion record is unreadable to an older reader', () => {
+    const companion = { recordKey: 'conversation:r1', recordType: 'request-conversation', at, requestId: 'r1', originConversation: 'telegram:topic:1', minReader: 9 };
+    const s = new TrustJourneyStore(fixed([req, companion]));
+    expect(s.request('r1')?.status).toBe('open');
+    expect(s.openRequests()).toHaveLength(1);
+  });
+});

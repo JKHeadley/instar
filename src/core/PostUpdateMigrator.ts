@@ -161,6 +161,7 @@ import {
   SOMEONE_ELSES_WORK_TRAP_MARKER,
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
+  OUTBOUND_REVIEW_GUIDANCE,
 } from '../scaffold/templates.js';
 import { generateClaudeMd, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
@@ -2310,6 +2311,12 @@ export interface MigrationResult {
   skipped: string[];
   /** Any errors that occurred (non-fatal) */
   errors: string[];
+}
+
+function refreshOutboundReviewGuidance(text: string): string {
+  const shipped = "The gate FAILS CLOSED (holds the message, queued for retry — never silently delivers) if it can't produce a verdict";
+  return text.replace(/^### Outbound Message Gate\r?\n\r?\n[^\r\n]+/m,
+    paragraph => paragraph.replace(shipped, OUTBOUND_REVIEW_GUIDANCE));
 }
 
 export interface MigratorConfig {
@@ -11519,6 +11526,13 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Telegram network deadline awareness');
     }
 
+    const refreshedReview = refreshOutboundReviewGuidance(content);
+    if (refreshedReview !== content) {
+      content = refreshedReview;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: corrected the retry guidance for incomplete reviews');
+    }
+
     const refreshedInboxToken = refreshFeedbackInboxTokenAwareness(content);
     if (refreshedInboxToken !== content) {
       content = refreshedInboxToken;
@@ -13178,7 +13192,7 @@ setTimeout(() => process.exit(0), 2000);
     // Framework-agnostic (server-side); the marker is mirrored to the shadows.
     // Content-sniffed; idempotent.
     if (!content.includes('### Outbound Message Gate')) {
-      content += `\n### Outbound Message Gate\n\nYour messages to the user pass an always-on LLM gate (the tone gate) before they send. It reviews high-stakes leaks (CLI commands, file paths, config keys, endpoints) AND the self-stop anti-patterns (B15–B19: quitting on yourself for a context/fatigue reason, calling a doable thing impossible, parking your own work on the user). The two families are treated DIFFERENTLY — the leak/representation rules are overridable nudges (see below); the self-stop family stays a hard block, because there the check exists to constrain YOU and your reason for overriding would come from the very reasoning it distrusts. It judges the behavioral rules **by MEANING, not by literal phrases — a paraphrase of the anti-pattern is caught exactly the same as the canonical wording**, so do not assume rewording evades it. The gate FAILS CLOSED (holds the message, queued for retry — never silently delivers) if it can't produce a verdict (provider down, unparseable output, or a slow-review timeout); the operator kill-switch is \`toneGate.failClosedOnExhaustion\`. Constitution: "Intelligent Prompts — An LLM Gate Must Not String-Match".\n`;
+      content += `\n### Outbound Message Gate\n\nYour messages to the user pass an always-on LLM gate (the tone gate) before they send. It reviews high-stakes leaks (CLI commands, file paths, config keys, endpoints) AND the self-stop anti-patterns (B15–B19: quitting on yourself for a context/fatigue reason, calling a doable thing impossible, parking your own work on the user). The two families are treated DIFFERENTLY — the leak/representation rules are overridable nudges (see below); the self-stop family stays a hard block, because there the check exists to constrain YOU and your reason for overriding would come from the very reasoning it distrusts. It judges the behavioral rules **by MEANING, not by literal phrases — a paraphrase of the anti-pattern is caught exactly the same as the canonical wording**, so do not assume rewording evades it. ${OUTBOUND_REVIEW_GUIDANCE} (provider down, unparseable output, or a slow-review timeout); the operator kill-switch is \`toneGate.failClosedOnExhaustion\`. Constitution: "Intelligent Prompts — An LLM Gate Must Not String-Match".\n`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added Outbound Message Gate section');
     }
@@ -19437,6 +19451,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       const verifiedNameLine = claudeMd.split('\n').find(line => line.startsWith('- Find verified topic names across my machines:'));
       if (verifiedNameLine && !appended.includes('Find verified topic names across my machines:')) {
         appended = appended.trimEnd() + '\n\n' + verifiedNameLine + '\n';
+        mirrored++;
+      }
+
+      const refreshedReview = refreshOutboundReviewGuidance(appended);
+      if (refreshedReview !== appended) {
+        appended = refreshedReview;
         mirrored++;
       }
 

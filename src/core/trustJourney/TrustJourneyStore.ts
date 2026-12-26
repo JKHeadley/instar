@@ -45,6 +45,7 @@ export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acce
   // supplied, never proof and never a permission input. A separate record type, not a request field,
   // because a reader treats a record with an unknown field as absent; an older reader ignores this type.
   'request-origin',
+  'request-conversation',
   // Pull request description edits (docs/specs/pr-description-route.md sections 3, 4 and 6). Each is
   // its own type rather than an existing type with extra fields: an older reader rejects an unknown type
   // through its schema, so it asks again instead of admitting a baseline-bound approval as an ordinary one.
@@ -577,7 +578,7 @@ const KNOWN = new Set([
   // request
   'requestId', 'code', 'proposalHash', 'principal', 'adapter', 'approverPlatformId', 'cardMessageId', 'cardChatId', 'cardTopicId',
   'expiresAt', 'status', 'change', 'summary',
-  // request-origin
+  // request-origin and request-conversation
   'raisedBy',
   // receipt
   'receiptId', 'senderId', 'chatId', 'chatType', 'messageId', 'replyToMessageId', 'text', 'senderIsBot', 'forwarded',
@@ -640,9 +641,11 @@ export function foldableCanaryPull(c: Partial<PrDescriptionCanaryPullRecord>): c
     && foldableCanary({ runId: c.runId, repository: c.repository, prNumber: c.prNumber, result: c.result, steps: c.steps, failedStep: c.failedStep, at: c.runAt });
 }
 
+const SCHEMA_KNOWN = new Set([...KNOWN, 'originConversation']);
+
 /** Envelope-store schema: shape checks only; the index applies the reader rule. */
 export const trustGrantRecordStoreSchema: StoreFieldSchema = {
-  knownFields: [...KNOWN].filter((k) => !['recordKey', 'hlc', 'op', 'origin', 'observed'].includes(k)),
+  knownFields: [...SCHEMA_KNOWN].filter((k) => !['recordKey', 'hlc', 'op', 'origin', 'observed'].includes(k)),
   validate(raw) {
     if (raw.op === 'delete') return null; // immutable
     const t = raw.recordType;
@@ -657,6 +660,18 @@ export const trustGrantRecordStoreSchema: StoreFieldSchema = {
 export const TRUST_GRANT_KIND_REGISTRATION = { kind: TRUST_GRANT_RECORD_KIND, store: TRUST_JOURNEY_STORE_KEY, schema: trustGrantRecordStoreSchema } as const;
 
 export type TrustRecord = Record<string, unknown> & { recordType: TrustRecordType; at: string };
+
+/** Write conversation ownership as its own forward-compatible companion record. */
+export async function recordConversation(store: TrustJourneyStore, requestId: string, originConversation: string | undefined, log?: (event: string, detail: Record<string, unknown>) => void): Promise<void> {
+  if (!originConversation || store.requestConversation(requestId)) return;
+  try {
+    const w = await store.write('request-conversation', { requestId, originConversation }, `tj:request-conversation:${requestId}`);
+    if (!w.ok) log?.('trust-request-conversation-not-recorded', { requestId });
+  } catch (err) {
+    // @silent-fallback-ok — the request remains live but cannot be withdrawn by conversation.
+    log?.('trust-request-conversation-not-recorded', { requestId, error: err instanceof Error ? err.message : String(err) });
+  }
+}
 
 /** Where records are written. `append` resolves to true only when the record is durable. */
 export interface TrustRecordSink {
@@ -700,6 +715,7 @@ export class TrustJourneyStore {
   // matching one merely because replication presented it later.
   private requestCarriers = new Map<string, RequestCarrierRecord[]>();
   private requestOrigins = new Map<string, { raisedBy: string; at: string }>();
+  private requestConversations = new Map<string, { originConversation: string; at: string }>();
   private receiptsByKey = new Map<string, Receipt>();
   private consumedReceiptKeys = new Set<string>();
   /** Used state from consumption records, independent of load order (a consumption may fold first). */
@@ -792,7 +808,7 @@ export class TrustJourneyStore {
   private readable(r: TrustRecord): boolean {
     const mr = typeof r.minReader === 'number' ? r.minReader : 1;
     if (mr > this.readerVersion) return false;
-    for (const k of Object.keys(r)) if (!KNOWN.has(k)) return false;
+    for (const k of Object.keys(r)) if (!KNOWN.has(k) && !(r.recordType === 'request-conversation' && k === 'originConversation')) return false;
     return true;
   }
 
@@ -841,6 +857,11 @@ export class TrustJourneyStore {
       case 'request-origin': {
         if (!str(r.requestId) || !str(r.raisedBy, 200) || this.requestOrigins.has(r.requestId)) break;
         this.requestOrigins.set(r.requestId, { raisedBy: r.raisedBy, at: r.at });
+        break;
+      }
+      case 'request-conversation': {
+        if (!str(r.requestId, 200) || !str(r.originConversation, 200) || this.requestConversations.has(r.requestId)) break;
+        this.requestConversations.set(r.requestId, { originConversation: r.originConversation, at: r.at });
         break;
       }
       case 'request-carrier': {
@@ -1107,6 +1128,7 @@ export class TrustJourneyStore {
   request(id: string) { const r = this.requests.get(id); return r ? this.withStatus(this.withCarrier(r)) : null; }
   /** The session that raised a request, as that session named itself; a label, never proof. */
   requestOrigin(id: string) { return this.requestOrigins.get(id) ?? null; }
+  requestConversation(id: string) { return this.requestConversations.get(id) ?? null; }
   openRequests() { return this.allRequests().filter((r) => r.status === 'open'); }
   allRequests() { return [...this.requests.values()].map((r) => this.withStatus(this.withCarrier(r))); }
   requestByCode(code: string) { return this.openRequests().find((r) => r.code === code) ?? null; }

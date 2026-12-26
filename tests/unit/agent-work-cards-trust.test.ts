@@ -60,17 +60,18 @@ describe('the undelivered cap and the bounded flush', () => {
 describe('withdraw', () => {
   it('withdraws an unanswered agent-raised request, tells its card, refuses the code, and refuses the same change until it would have expired; unknown, consumed and board-policy requests are refused', async () => {
     await svc.onReceipt(receipt(acceptanceStatement({ adapter: 'telegram', accountId: OWNER, installationId: 'inst-1' })));
-    const r = await svc.propose(grant('autonomous')); expect(r.status).toBe('sent');
+    const origin = 'telegram:topic:one';
+    const r = await svc.propose(grant('autonomous'), 'owner', { originConversation: origin }); expect(r.status).toBe('sent');
     const id = (r as { requestId: string; code: string }).requestId; const code = (r as { code: string }).code;
     const card = chat.sent.at(-1)!;
-    const w = await svc.withdraw(id);
+    const w = await svc.withdraw(id, origin);
     expect(w).toMatchObject({ ok: true, status: 'withdrawn', cardTold: true });
     expect(chat.replies.at(-1)).toMatchObject({ messageId: card.messageId });
     expect(store.request(id)!.status).toBe('withdrawn');
     // the code approves nothing now
     const reply = await svc.onReceipt(receipt(`approve ${code}`, { replyToMessageId: card.messageId }));
     expect(reply).not.toBe('approved');
-    expect(await svc.withdraw(id)).toMatchObject({ ok: false, reason: 'not-open' });
+    expect(await svc.withdraw(id, origin)).toMatchObject({ ok: false, reason: 'not-open' });
     expect(await svc.withdraw('tr-000000000000-NOPE')).toMatchObject({ ok: false, reason: 'not-found' });
     const again = await svc.propose(grant('autonomous'));
     expect(again.status).toBe('withdrawn-recently');

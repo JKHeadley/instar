@@ -1861,9 +1861,9 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
             'GET /trust — full trust profile',
             'GET /trust/summary — compact trust summary',
             'POST /trust/grant — set a trust level (a stricter level applies; a wider one is refused with 403 naming the approval it needs)',
-            'POST /trust/requests { change } — open the person\'s approval request for a raise (card to their direct chat; they reply approve <code>; with no chat, sent to the Instar app devices that accepted approvals)',
+            'POST /trust/requests { change } — open the person\'s approval request for a raise (card to their direct chat; they reply approve <code>; with no chat, sent to the Instar app devices that accepted approvals). Send X-Instar-Session-Id and X-Session-Name so the request is bound to this conversation',
             'GET /trust/requests — open and past approval requests',
-            'DELETE /trust/requests/:id — withdraw a request the agent raised that no person has answered (never a board-policy request; the same change cannot be re-asked until the card would have expired)',
+            'DELETE /trust/requests/:id — withdraw a request the agent raised that no person has answered (never a board-policy request; the same change cannot be re-asked until the card would have expired). Send the same X-Instar-Session-Id and X-Session-Name from the raising conversation',
             'GET /trust/elevations — pending elevation suggestions',
             'GET /trust/changelog — recent trust changes',
           ]
