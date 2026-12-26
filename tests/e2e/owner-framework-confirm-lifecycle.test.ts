@@ -138,7 +138,7 @@ describe('Owner framework confirmation is alive through production composition',
     let context = ''; let words = '';
     h.telegram.onTopicMessage = async message => {
       words = message.content;
-      context = profileProposalConversationContext({ requests: h.slots.proposals, source: String(SOURCE),
+      context = profileProposalConversationContext({ requests: h.slots.proposals, source: String(SOURCE), text: message.content,
         replyTo: message.metadata?.replyToMessageId, messageId: Number(message.id.slice(3)), forwarded: message.metadata?.forwarded === true,
         authenticatedOwner: () => h.operators.getOperator(SOURCE)?.uid === message.userId,
         eligible: dest => crossTopicEligible({ ownerUid: String(OWNER), confirmerUid: message.userId,
@@ -165,9 +165,36 @@ describe('Owner framework confirmation is alive through production composition',
     expect(context).toBe(''); expect(h.store.resolve(TARGET)?.framework).toBe('claude-code');
   });
 
+  it('explains a plain yes in the topic, writes nothing, and the reply to the reminder then confirms', async () => {
+    const h = harness(); const asked = await h.propose(SOURCE); expect(asked.status).toBe(200);
+    let context = '';
+    h.telegram.onTopicMessage = async message => {
+      context = profileProposalConversationContext({ requests: h.slots.proposals, source: String(SOURCE), text: message.content,
+        replyTo: message.metadata?.replyToMessageId, messageId: Number(message.id.slice(3)), forwarded: message.metadata?.forwarded === true,
+        authenticatedOwner: () => h.operators.getOperator(SOURCE)?.uid === message.userId, eligible: () => true, placement: () => 'standalone',
+        currentEcho: p => { const fresh = h.surface.renderProposalEcho(p.target, p.patch, h.telegram.getTopicName(Number(p.target))!); return fresh.ok ? fresh.echo : null; },
+      });
+    };
+    const polling = h.telegram as unknown as { processUpdate(update: unknown): Promise<void> };
+    // What Telegram sends for an ordinary message in a topic: a reply mark to the topic's opening message.
+    const message = { message_id: 990, message_thread_id: SOURCE, date: Math.floor(Date.now() / 1000), from: { id: OWNER, first_name: 'Fixture' },
+      chat: { id: -1001, type: 'supergroup' }, text: 'Yes', reply_to_message: { message_id: SOURCE, forum_topic_created: { name: 'Fixture' } } };
+    await polling.processUpdate({ update_id: 1, message });
+    expect(context).toContain(asked.body.requestId); expect(context).toContain('using Reply on the reminder');
+    expect(h.store.resolve(TARGET)).toBeNull(); expect(h.slots.proposals.list(String(SOURCE))).toHaveLength(1);
+    const operation = JSON.parse(context.split('\n')[1]).reminder;
+    const reminder = await request(h.app).post(operation.path).set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1').send(operation.body);
+    expect(reminder.status).toBe(200); expect(h.store.resolve(TARGET)).toBeNull();
+    const receipt = h.slots.proposals.get(String(SOURCE), asked.body.requestId)!.receipts.at(-1)!.messageId;
+    expect((await h.confirm(OWNER, asked.body.requestId, 'yes', 1002, receipt)).written).toBe(true);
+    expect(h.store.resolve(TARGET)?.framework).toBe('codex-cli');
+    await polling.processUpdate({ update_id: 2, message: { ...message, message_id: 992, text: 'What is next?' } });
+    expect(context).toBe('');
+  });
+
   it('executes the supplied same-topic reminder operation without an invalid cross-topic field', async () => {
     const h = harness(); h.bind(TARGET, OWNER); const proposed = await h.propose(); expect(proposed.status).toBe(200);
-    const context = profileProposalConversationContext({ requests: h.slots.proposals, source: String(TARGET),
+    const context = profileProposalConversationContext({ requests: h.slots.proposals, source: String(TARGET), text: '1) yes',
       replyTo: 901, messageId: 990, forwarded: false,
       authenticatedOwner: () => h.operators.getOperator(TARGET)?.uid === String(OWNER),
       eligible: () => !new TeamConfinement(h.stateDir).isConfined(`telegram:${TARGET}`), placement: () => 'standalone',

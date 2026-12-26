@@ -17,7 +17,7 @@ import {
   LANES, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
-  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, rankActions, chatLines, messagesPathOf,
+  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, yesNoProjectQuestion, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
@@ -247,7 +247,7 @@ function actionsNode(card, actions, status, refresh, { primaryFilled = false, qu
     // The one main button of a tile or card is filled; the rest are outlined; Put on hold and Remove are plain text.
     const look = quiet ? `wc-text-btn${a.tone === 'danger' ? ' wc-text-danger' : ''}` : (primaryFilled || a.tone === 'primary') ? 'btn-primary btn-inline' : a.tone === 'danger' ? 'btn-danger btn-inline' : 'btn-quiet btn-inline';
     const b = el('button', { class: look, type: 'button', text: a.label });
-    b.addEventListener('click', () => (CLOSE_WORDS[a.action] ? closeStep(card, a.action, status, refresh) : confirmTap(card, a.action, {}, status, refresh)));
+    b.addEventListener('click', () => (a.action === 'close-done' && yesNoProjectQuestion(card) ? confirmTap(card, a.action, { note: 'Yes' }, status, refresh) : CLOSE_WORDS[a.action] ? closeStep(card, a.action, status, refresh) : confirmTap(card, a.action, {}, status, refresh)));
     kids.push(b);
   }
   return el('div', { class: `confirm-row work-actions${quiet ? ' wc-quiet-actions' : ''}` }, kids);
@@ -328,6 +328,7 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
 
 function tapWordsTitle(action, card) {
   if (card && card.phoneOnly && action === 'withdraw-approval') return 'Stop this app';
+  if (action === 'close-done' && yesNoProjectQuestion(card)) return 'Answer yes';
   if (CLOSE_TITLES[action]) return CLOSE_TITLES[action];
   if (action === 'unarchive' && card && card.closeout) return 'Reopen';
   return { approve: 'Approve', answer: 'Answer', 'confirm-done': 'Confirm done', reopen: 'Reopen', unhold: 'Release hold', retry: 'Try again', 'withdraw-approval': 'Withdraw approval', archive: 'Archive', unarchive: 'Restore', hold: 'Put on hold', redact: 'Remove for good' }[action] || 'Confirm';

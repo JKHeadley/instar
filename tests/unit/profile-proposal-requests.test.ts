@@ -142,7 +142,7 @@ describe('server-owned question context for nonexact conversational replies', ()
     const send = requests.begin('10', '20', { framework: 'codex-cli' }, 'Move Private Work to Codex?', 'epoch-1');
     if (!send.ok) throw new Error('fixture send refused');
     requests.complete('10', send.request.id, send.attemptId, 80);
-    return { requests, source: '10', replyTo: 80, messageId: 81, forwarded: false,
+    return { requests, source: '10', text: '1) yes', replyTo: 80 as unknown, messageId: 81, forwarded: false,
       authenticatedOwner: () => true, eligible: () => true, placement: () => 'epoch-1', currentEcho: () => 'Move Private Work to Codex?' };
   }
   it('gives the agent the actual registered question without consuming it or granting consent', () => {
@@ -160,6 +160,48 @@ describe('server-owned question context for nonexact conversational replies', ()
     for (const changed of [{ authenticatedOwner: () => false }, { eligible: () => false }, { placement: () => 'epoch-2' },
       { currentEcho: () => 'Changed consequences' }, { eligible: () => { throw new Error('audience unreadable'); } }])
       expect(profileProposalConversationContext({ ...input, ...changed })).toBe('');
+  });
+
+  describe('a plain yes that replies to no question', () => {
+    // 10 is the topic itself: Telegram sends its number as the reply mark of an ordinary message in a topic.
+    it.each([[undefined, 'yes'], [null, 'Yes'], [10, 'yes'], [10, ' YES ']])('with reply mark %j and text %j the agent hears how the person can confirm', (replyTo, text) => {
+      const input = { ...prepared(), replyTo, text }; const context = profileProposalConversationContext(input);
+      expect(context).toContain('Move Private Work to Codex?'); expect(context).toContain('using Reply on the reminder');
+      expect(context).toContain('It has not authorized a change'); expect(context).toContain('leave this question alone');
+      expect(context).not.toContain('The person replied to this existing question');
+      expect(input.requests.list('10')).toHaveLength(1); expect(input.requests.list('10')[0].consumed).toBe(false);
+    });
+    it('a real reply to the question keeps its own words', () => {
+      const context = profileProposalConversationContext(prepared());
+      expect(context).toContain('The person replied to this existing question'); expect(context).not.toContain('using Reply on the reminder');
+    });
+    it.each(['yes please', 'yep', 'yes to all', 'no', 'What is the weather?', ''])('says nothing about the question for %j', text => {
+      expect(profileProposalConversationContext({ ...prepared(), replyTo: 10, text })).toBe('');
+    });
+    it('says nothing when two questions are open, also if one is still being sent', () => {
+      const input = { ...prepared(), replyTo: 10, text: 'yes' };
+      const second = input.requests.begin('10', '30', { framework: 'codex-cli' }, 'Move Second Work to Codex?', 'epoch-1');
+      if (!second.ok) throw new Error('fixture send refused');
+      expect(profileProposalConversationContext(input)).toBe('');
+      input.requests.complete('10', second.request.id, second.attemptId, 81);
+      expect(profileProposalConversationContext({ ...input, messageId: 82 })).toBe('');
+    });
+    it('says nothing for a yes written before the question, a reply to another message, or an unsafe reader', () => {
+      const input = { ...prepared(), replyTo: 10 as unknown, text: 'yes' };
+      for (const changed of [{ messageId: 79 }, { messageId: null }, { replyTo: 79 }, { replyTo: '10' }, { source: '11', replyTo: 11 }, { forwarded: true },
+        { authenticatedOwner: () => false }, { eligible: () => false }, { placement: () => 'epoch-2' }, { currentEcho: () => 'Changed consequences' }])
+        expect(profileProposalConversationContext({ ...input, ...changed })).toBe('');
+    });
+    it('says nothing once the question was answered or has expired', async () => {
+      const answered = { ...prepared(), replyTo: 10 as unknown, text: 'yes' };
+      await answered.requests.reply('10', reply(82, 80), async () => saved);
+      expect(profileProposalConversationContext({ ...answered, messageId: 83 })).toBe('');
+      let t = 1_000_000; const requests = new ProfileProposalRequests({ now: () => t });
+      const send = requests.begin('10', '20', { framework: 'codex-cli' }, 'Move Private Work to Codex?', 'epoch-1');
+      if (!send.ok) throw new Error('fixture send refused');
+      requests.complete('10', send.request.id, send.attemptId, 80); t += 1_800_001;
+      expect(profileProposalConversationContext({ ...answered, requests })).toBe('');
+    });
   });
 });
 

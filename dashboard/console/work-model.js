@@ -241,6 +241,14 @@ export function neutralProjectAnswer(card) {
     || card.recommendation === "Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project's conversation.";
 }
 
+/** A project card that asks one yes-or-no question: its Done button is the owner's "Yes", with no note to write. */
+export function yesNoProjectQuestion(card) {
+  if (!neutralProjectAnswer(card)) return false;
+  const checks = cardBrief(card).checks; // one Yes must never answer an item the owner was not asked about
+  return checks.every((c) => c.status) && checks.filter((c) => c.status === 'needs-you').length === 1
+    && /^(?:Is this true\?|Do you) /.test(String(card.question.text));
+}
+
 /** Whose turn it is, for the card's colour: you (light red), agent or others (light blue), nobody. */
 export function turnOf(card) { return card && ['you', 'agent', 'others', 'nobody'].includes(card.turn) ? card.turn : null; }
 
@@ -279,6 +287,7 @@ export function cardActions(card, { inSheet = false } = {}) {
   if (!closed) {
     // A card still waiting for approval has nothing done yet: it can only be dismissed as Not important.
     if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add('close-not-important'); } else add('archive');
+    if (yesNoProjectQuestion(card)) for (const x of out) if (x.action === 'close-done') x.label = 'Yes';
   }
   if (inSheet) {
     if (card.status !== 'held' && !closed && card.status !== 'done') add('hold');
@@ -421,7 +430,9 @@ export function tapCovers(card, action, extra = {}) {
       ? { label: 'Stopping this app', text: 'The app stops running. Turning it back on comes in a later update. This always goes through.' }
       : { label: 'Withdrawing approval', text: 'The agent stops and waits for your approval again. This always goes through.' }); break;
     case 'archive': lines.push({ label: 'Archiving', text: 'The card leaves the board. You can restore it later.' }); break;
-    case 'close-done': lines.push({ label: 'Your note', text: String(extra.note || '').trim() }, { label: 'Closing as done', text: 'The card moves to Done with your note. You can reopen it later.' }); break;
+    case 'close-done':
+      if (yesNoProjectQuestion(card)) { lines.push({ label: 'Question', text: String(card.question.text) }, { label: 'Your answer', text: 'Yes' }, { label: 'What happens', text: 'The question leaves your list. You can reopen it later.' }); break; }
+      lines.push({ label: 'Your note', text: String(extra.note || '').trim() }, { label: 'Closing as done', text: 'The card moves to Done with your note. You can reopen it later.' }); break;
     case 'close-not-important': lines.push({ label: 'Your reason', text: String(extra.note || '').trim() }, { label: 'Closing as not important', text: 'The card is archived. The agent reads your reason before it raises a new card. You can reopen it later.' }); break;
     case 'redact': lines.push({ label: 'Removing for good', text: 'The card’s text is hidden from every read and its conversation is deleted. This cannot be undone.' }); break;
     default: break;
@@ -432,7 +443,7 @@ export function tapCovers(card, action, extra = {}) {
 export const CLOSE_TITLES = { 'close-done': 'Close as done', 'close-not-important': 'Close as not important' };
 /** The one line the PIN prompt says. */
 export function pinExplain(card, action) {
-  return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;
+  return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : action === 'close-done' && yesNoProjectQuestion(card) ? 'Answer yes' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;
 }
 
 // ── refusals, in words ────────────────────────────────────────────────────

@@ -34597,6 +34597,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ));
       return;
     }
+    if (ctx.config.tunnel?.enabled === false && !ctx.tunnel?.url) {
+      // Switched off in the settings: there is no remote link to pin, on purpose, so this is a clean
+      // skip too. A tunnel that is switched on (the default) but absent or without a URL stays a failure.
+      res.json({ action: 'skipped', reason: 'tunnel-switched-off',
+        detail: 'The tunnel is switched off in the settings, so there is no remote dashboard link to update.' });
+      return;
+    }
     if (!ctx.tunnel) {
       res.status(503).json(dashboardRefreshFailure(
         'precondition',

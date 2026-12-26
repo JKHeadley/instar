@@ -3398,7 +3398,7 @@ export function wireTelegramRouting(
       const surface = _topicProfileWriteSurface;
       if (!requests || !surface || msg.metadata?.teamPhone === true) return original;
       const source = String(topicId);
-      const context = profileProposalConversationContext({ requests, source,
+      const context = profileProposalConversationContext({ requests, source, text: msg.content,
         replyTo: msg.metadata?.replyToMessageId, messageId: platformMessageIdFrom(msg.id),
         forwarded: msg.metadata?.forwarded === true,
         authenticatedOwner: () => {
