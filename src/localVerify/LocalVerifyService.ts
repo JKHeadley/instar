@@ -8627,7 +8627,7 @@ export class LocalVerifyService {
             && !b.releaseDelta) return log('release-unproved');
         const apart = await this.onePeerRead(m, 'landing-files', () => this.landingsLeaveRunAlone(entry, main), until, 15_000);
         if (!current()) return;
-        if (apart) return keepLive('landing-apart');
+        if (typeof apart === 'number') return keepLive(apart ? 'landing-apart' : 'release-only');
         const fresh = await read('base', () => this.seams.baseHead!('main'));
         if (!current() || fresh !== main || blocked()) return log('changed-during-proof');
       }
@@ -11039,8 +11039,8 @@ export class LocalVerifyService {
     return reason === null;
   }
 
-  /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases. Null: a commit or a file list could not be read. */
-  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<boolean | null> {
+  /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases: the number of landings, 0 for releases alone. False: something else moved main. Null: a commit or a file list could not be read. */
+  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<number | false | null> {
     if (!this.seams.changedPaths) return false;
     const paths = async (from: string, to: string) => await this.seams.changedPaths!(from, to).catch(() => null); // @silent-fallback-ok: an unreadable change is answered as unreadable
     const own = await paths(run.baseSha, run.headSha);
@@ -11060,7 +11060,7 @@ export class LocalVerifyService {
         if (!landingLeavesRunAlone(own, theirs)) return false;
         landings++;
       }
-      if (parent === run.baseSha) return landings > 0;
+      if (parent === run.baseSha) return landings;
       at = parent;
     }
     return false;
@@ -11078,8 +11078,9 @@ export class LocalVerifyService {
     if (!this.completePass(record)) return answer(false, 'not-a-complete-pass');
     const apart = await this.landingsLeaveRunAlone(record, main);
     if (!apart) {
+      // Releases alone are no landing to survive: the release proof decides that hand-off.
       answer(false, apart === null ? 'unreadable' : 'not-apart');
-      return apart;
+      return apart === null ? null : false;
     }
     const saved = this.trust().openSurvivors;
     const survivors = readOpenSurvivors(this.trust());
@@ -13285,7 +13286,7 @@ export class LocalVerifyService {
       if (verdict !== 'differs') { keep(verdict === 'equal' ? 'base-tree-equal' : 'base-tree-unreadable'); return; }
       const apart = await this.landingsLeaveRunAlone(f.entry, newMain);
       if (!still()) return;
-      if (apart) { keep('landing-apart'); return; }
+      if (typeof apart === 'number') { keep(apart ? 'landing-apart' : 'release-only'); return; }
       if (this.operatorHeld(f.entry.pr)) { keep('operator-held'); return; }
       // A result already on disk is a finished run: the merge hand-off's own base check decides it.
       if (this.readResult(f.resultPath)) { keep('result-on-disk'); return; }

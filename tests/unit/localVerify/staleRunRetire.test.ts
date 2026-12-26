@@ -422,6 +422,30 @@ describe('a release-only verdict survives a later failed read (#4751, 18 Dec)', 
   });
 });
 
+/** main is the tested base B, then C, then D. A release here is certified unless `over` says otherwise. */
+const aRelease = (over: Record<string, unknown> = {}) => ({ subject: 'chore: release v1.2.3 [skip ci]', files: [{ filename: 'package-lock.json' }], releaseDelta: '4'.repeat(64), ...over });
+const aLanding = { subject: 'fix: a landing (#2)', files: null };
+const TWO_COMMITS = [
+  ['two certified releases', aRelease(), aRelease(), 'src/b.ts', 'release-only'],
+  ['a landing in other files, then a release', aLanding, aRelease(), 'src/b.ts', 'landing-apart'],
+  ['a landing that shares a file, then a release', aLanding, aRelease(), 'src/a.ts', null],
+  ['a release, then one without its certificate', aRelease(), aRelease({ releaseDelta: undefined }), 'src/b.ts', null],
+  ['a release without its certificate, then a certified one', aRelease({ releaseDelta: undefined }), aRelease(), 'src/b.ts', null],
+  ['a release, then one that touches another path', aRelease(), aRelease({ files: [{ filename: 'package-lock.json' }, { filename: 'src/b.ts' }] }), 'src/b.ts', null],
+  ['a release, then a commit that shares a file', aRelease(), aLanding, 'src/a.ts', null],
+] as const;
+
+describe('main moves by two commits during a local run', () => {
+  it.each(TWO_COMMITS)('%s', async (_name, first, second, landed, kept) => {
+    const s = await running();
+    s.seams.commitInfo = async (c) => ({ tree: s.trees[c], ...(c === D ? { ...second, parents: [C] } : c === C ? { ...first, parents: [B] } : { subject: 'parent', parents: [] }) }) as never;
+    s.seams.changedPaths = async (_from, to) => [to === sha('a') ? 'src/a.ts' : landed];
+    await s.moveMain(D);
+    expect(sigterms(s)).toHaveLength(kept ? 0 : 1);
+    expect(s.audits().filter((a) => a.event === 'stale-base-kept').map((a) => a.reason)).toEqual(kept ? [kept] : []);
+  });
+});
+
 describe('release during a local run', () => {
   it.each([true, false])('only an identical release on the live preview can use the result (same=%s)', async (same) => {
     const s = await running();

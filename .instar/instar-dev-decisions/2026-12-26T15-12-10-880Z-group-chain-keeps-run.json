@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-26T15:12:10.880Z",
+  "slug": "group-chain-keeps-run",
+  "headCommit": "1618d9c1ec8861970c379c3f9de2be138cf9fef6",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ddc443f9139fde80eb3472bbe2503389f5c0c27eb5666c90054985a1b2631b11",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer, message or retry. The walk existed and keeps its limit of twelve steps."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One answer in an existing walk; the check at the landing is unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T15-11-48-699Z-group-chain-keeps-run-58171c5b.json",
+      "hash": "ebd6208559ad132ee00ab961b87d3d882e738121",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chain-keeps-run.md",
+      "hash": "f385082f9f2ace61ccb3fb778b3cf78be00df776",
+      "stagedHash": "f385082f9f2ace61ccb3fb778b3cf78be00df776"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 147
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1142
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 7,
+        "deleted": 6,
+        "baseBlob": "42599a7a96cf1e8504622a49e2ccbc243cc5d7a0",
+        "stagedBlob": "0c8dd512920386cd216b1b1481aa12c1ec51b3f4"
+      }
+    ]
+  }
+}

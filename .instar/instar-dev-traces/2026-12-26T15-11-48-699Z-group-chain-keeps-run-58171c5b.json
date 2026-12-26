@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-chain-keeps-run",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T15:11:48.699Z",
+  "artifactPath": "upgrades/side-effects/group-chain-keeps-run.md",
+  "artifactSha256": "150604faffed58d3e02d41209472169ba546c8c50a30a1fa066fc93835627933",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/staleRunRetire.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One answer in an existing walk; the check at the landing is unchanged.",
+  "eli16Path": "upgrades/side-effects/chain-keeps-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chain-keeps-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ddc443f9139fde80eb3472bbe2503389f5c0c27eb5666c90054985a1b2631b11",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T15:11:48.981Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer, message or retry. The walk existed and keeps its limit of twelve steps."
+  }
+}
