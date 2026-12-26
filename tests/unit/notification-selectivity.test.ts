@@ -85,7 +85,7 @@ describe('Quiet by Default delivery', () => {
     const files = [{ data: new Uint8Array([1, 2, 3]), filename: 'image.png', mediaType: 'image/png', kind: 'photo' as const }];
     const quiet = await adapter.sendMediaToTopic(42, files, 'Routine screenshot');
     expect(quiet).toMatchObject({ recorded: true, delivered: false });
-    expect(quiet).not.toHaveProperty('messageIds'); expect(wire).not.toHaveBeenCalled();
+    expect(quiet).not.toHaveProperty('messageIds'); expect(wire).not.toHaveBeenCalled(); expect(adapter.getTopicHistory(42)).toEqual([]);
     expect(await withNotificationEnvelope({ origin: 'automated', category: 'uncategorized', sourceContext: 'forged', inboundMirror: true },
       () => adapter.sendMediaToTopic(42, files, 'A flag is not authority'))).toMatchObject({ recorded: true });
     expect(wire).not.toHaveBeenCalled();

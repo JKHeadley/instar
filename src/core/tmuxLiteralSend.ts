@@ -162,9 +162,24 @@ export function currentLiteralSendSource(): LiteralSendSourceTag | null { return
 /** Register an observer of whole literal sends; returns an unregister. */
 export function observeLiteralSends(fn: (e: LiteralSendEvent) => void): () => void { sendObservers.add(fn); return () => { sendObservers.delete(fn); }; }
 
+/** How long a typed text may still stand unsent in the input box: the stuck-input watch presses Enter for it within this time. */
+const TYPED_RECENTLY_MS = 60_000;
+const typedAt = new Map<string, number>();
+
+/** True while a text was typed into this session within the last minute, so it may not be submitted yet. */
+export function typedRecently(target: string): boolean { return Date.now() - (typedAt.get(target) ?? -Infinity) < TYPED_RECENTLY_MS; }
+
+/** Note that a text is being typed into this session. */
+export function noteTyped(target: string): void {
+  for (const [t, at] of typedAt) if (Date.now() - at >= TYPED_RECENTLY_MS) typedAt.delete(t);
+  typedAt.set(target, Date.now());
+}
+
 /** Report one whole literal send (called by the funnel's callers once per send, before its chunks go out). */
 export function noteLiteralSend(target: string, text: string): void {
-  if (sendObservers.size === 0 || !text) return;
+  if (!text) return;
+  noteTyped(target);
+  if (sendObservers.size === 0) return;
   const tag = sendSourceStore.getStore() ?? { source: 'unreserved' as const };
   const e: LiteralSendEvent = { target, text, tag, at: Date.now() };
   for (const o of sendObservers) { try { o(e); } catch { /* @silent-fallback-ok: an observer is a signal only and must never affect a send */ } }

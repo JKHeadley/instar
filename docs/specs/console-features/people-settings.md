@@ -168,8 +168,8 @@ with the operator session (`X-Instar-Operator-Session`), **Unlock with PIN** on 
 - Settings are a drill-down tile, so the most common change takes three taps.
 
 **The new design.**
-- *Arrival:* headline from `/health` `telegramOrigin.heldForward` plus status. The quick summary separates `sessionReplies`, `automaticMessages`, and `otherMessages`; it never calls all held sends “replies.” For example: “1 reply and 23 automatic messages are held on this machine.” If the breakdown is unavailable, say “24 messages are held.” A held send is a delivery problem Echo owns, not a feature or an operator task. Expired messages appear only when present; incomplete recording is explained in the detail section. Whether the footer is shown is the first line of Settings, not a fact.
-- *Layout:* (1) **Where delivery is delayed** when any — named conversations stay distinct; anonymous sends with the same cause become one row with the affected count and oldest delay. The sheet says what happened and that Echo owns restoring delivery, without raw operation IDs. The rows come from `held[]` in `/telegram/origins/status` (`src/messaging/telegram-origin/TelegramOriginRuntime.ts:266`). (2) **Settings** — the **Footer on messages** row → settings sheet. (3) **Recording details**, collapsed, only when some part of recording is not ready. (4) **The message log** (who wrote each message) stays in the legacy tab for now, as a link at the foot of the page; see *Recent messages, later* below.
+- *Arrival:* The title stays **Messages to you**. Show the unlock prompt if needed, then a neutral **Open the message log** link. Delivery details follow the link and use `/health` `telegramOrigin.heldForward` plus status. The quick summary separates `sessionReplies`, `automaticMessages`, and `otherMessages`; it never calls all held sends “replies.” For example: “1 reply and 23 automatic messages are held on this machine.” If the breakdown is unavailable, say “24 messages are held.” A held send is a delivery problem Echo owns, not a feature or an operator task. Expired messages appear only when present; incomplete recording is explained in the detail section. Whether the footer is shown is the first line of Settings, not a fact.
+- *Layout:* (1) **Open the message log** links to the legacy tab showing who wrote each message. (2) **Where delivery is delayed** when any — named conversations stay distinct; anonymous sends with the same cause become one row with the affected count and oldest delay. The sheet says what happened and that Echo owns restoring delivery, without raw operation IDs. The rows come from `held[]` in `/telegram/origins/status` (`src/messaging/telegram-origin/TelegramOriginRuntime.ts:266`). (3) **Settings** — the **Footer on messages** row → settings sheet. (4) **Recording details**, collapsed, only when some part of recording is not ready.
 - *Primary action:* reading. The settings sheet: "Show who wrote each message" master switch, then machine / app / model switches, a "For one conversation" picker with "Same as everywhere" — one Save, conflict shown as "Changed elsewhere — reload to see it".
 - *Secondary:* a "Recording details" disclosure holds the parts of recording that are not ready, verbatim for support.
 - *Recent messages, later:* a native list (conversation, time, "Mac Studio · Claude Code · Opus 5.5", delivered/held/failed dot, tap for the full record in plain labels, Load more) is built only when the server can return the newest messages first. `GET /telegram/origins` takes a `limit`, a `cursor` and exact-match filters and nothing else (`src/server/telegramOriginRoutes.ts:141`–`:149`), so a native page could not promise "recent". Asked for as feedback fb-bd38d155-5ea; until it lands, the legacy tab keeps the log.
@@ -178,6 +178,8 @@ with the operator session (`X-Instar-Operator-Session`), **Unlock with PIN** on 
 - *Rough sketch:*
 ```
 ┌ Messages to you ────────────────┐
+│ Open the message log          ↗ │
+├ Delivery ───────────────────────┤
 │ 1 reply, 2 automatic messages   │
 │ are held on this machine.       │
 │ Oldest since 09:40.             │
@@ -189,8 +191,6 @@ with the operator session (`X-Instar-Operator-Session`), **Unlock with PIN** on 
 ├ Settings ───────────────────────┤
 │ Footer on messages: shown     › │
 │ ▸ Recording details             │
-│ The full message log is in the  │
-│ legacy Message origins tab ↗    │
 └─────────────────────────────────┘
 ```
 

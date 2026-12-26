@@ -1,5 +1,5 @@
 // Messages to you — pure view-model (docs/specs/console-features/people-settings.md).
-// Leads with held messages, separating replies from automatic output when known;
+// Summarizes delivery delays, separating replies from automatic output when known;
 // never shows a held count of zero
 // when the status could not be read.
 

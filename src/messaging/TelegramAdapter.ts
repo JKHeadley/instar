@@ -2135,8 +2135,8 @@ export class TelegramAdapter implements MessagingAdapter {
    * file the operator sent from the Instar app). One file goes up as sendPhoto / sendVideo /
    * sendVoice / sendDocument by its kind; several go up as one sendMediaGroup, captioned on the
    * first item. The request is multipart through the same egress door as every send, so with the
-   * origin outbox active the bytes are captured, sealed and recorded before dispatch. An operator
-   * mirror: no history row, no stall or promise tracking. Throws on any failure (the caller
+   * origin outbox active the bytes are captured, sealed and recorded before dispatch. A confirmed
+   * send leaves one history row, the verified operator mirror none; no stall or promise tracking. Throws on any failure (the caller
    * reports `mirror: "failed"`); never relayed through another machine, because the bytes would
    * not travel with the relay.
    */
@@ -2163,6 +2163,7 @@ export class TelegramAdapter implements MessagingAdapter {
       for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) form.append(k, String(v));
       const blob = (f: { data: Uint8Array; mediaType: string }) => new Blob([new Uint8Array(f.data)], { type: multipartMediaType(f.mediaType) });
       let method: string;
+      const sentKinds = files.map((f) => f.kind).join(', ');
       // Kinds Telegram refuses (HEIC photos, non-MP4 video) go up as documents.
       files = files.map((f) => ({ ...f, kind: telegramKindFor(f.kind, f.mediaType) }));
       if (files.length === 1) {
@@ -2189,6 +2190,12 @@ export class TelegramAdapter implements MessagingAdapter {
       const messageIds = results.map((r) => Number((r as { message_id?: unknown })?.message_id)).filter((n) => Number.isSafeInteger(n));
       // identity-security-creation-provenance v5: a captioned file into a topic also disarms a waiting cross-topic proposal.
       if (this.onTopicMessageSent && messageIds.length) { try { this.onTopicMessageSent(topicId, Math.max(...messageIds)); } catch { /* @silent-fallback-ok: an observer fault never blocks a send */ } }
+      // The mirrored copy of a person's own message is in the history already; any other sent file gets its one row.
+      const envelope = notificationContext.getStore();
+      if (messageIds.length && !(envelope?.inboundMirror && isVerifiedReplyEnvelope(envelope))) this.appendToLog({
+        messageId: messageIds[0]!, topicId, text: `[${sentKinds}]${caption ? ` ${caption}` : ''}`, fromUser: false, forwarded: false,
+        timestamp: new Date().toISOString(), sessionName: this.topicToSession.get(topicId) ?? null, provenance: 'automation',
+      });
       return { messageIds };
     } catch (error) {
       if (error instanceof QuietRecordedError) return error.receipt;

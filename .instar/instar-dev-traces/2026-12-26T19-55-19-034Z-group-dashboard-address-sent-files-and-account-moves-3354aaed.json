@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-dashboard-address-sent-files-and-account-moves",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T19:55:19.034Z",
+  "artifactPath": "upgrades/side-effects/group-dashboard-address-sent-files-and-account-moves.md",
+  "artifactSha256": "886cbd712e8691c7ad5b1af029658dcc50c15c0c3e1e673e2478b30b8981df1a",
+  "coveredFiles": [
+    "dashboard/console/messages-model.js",
+    "dashboard/console/messages.js",
+    "src/core/SessionRefresh.ts",
+    "src/core/tmuxLiteralSend.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/server/dashboardEntry.ts",
+    "tests/e2e/dashboard-console-default-lifecycle.test.ts",
+    "tests/integration/dashboard-console-default-and-pair-page.test.ts",
+    "tests/unit/console-messages.test.ts",
+    "tests/unit/mobile-media-to-platform.test.ts",
+    "tests/unit/notification-selectivity.test.ts",
+    "tests/unit/session-refresh-work-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of three gaps; no authority or timer is added, and one public redirect leads from the bare address to the dashboard.",
+  "eli16Path": "upgrades/side-effects/dashboard-address-sent-files-and-account-moves.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dashboard-address-sent-files-and-account-moves.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "355411f2174ce6bd5df3d3f8179a7401f01844349934cbdd815f6e70c866e92a",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T19:55:20.026Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
