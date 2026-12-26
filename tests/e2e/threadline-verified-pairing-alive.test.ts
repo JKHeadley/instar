@@ -52,6 +52,8 @@ import {
   derivePairingIdV2,
 } from '../../src/threadline/ThreadlineCrypto.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
+import { ThreadLog } from '../../src/threadline/ThreadLog.js';
+import { ListenerSessionManager } from '../../src/threadline/ListenerSessionManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -152,6 +154,8 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
       state: new StateManager(stateDir),
       unifiedTrust: { trustManager } as never,
       operationGate: new ExternalOperationGate({ stateDir }),
+      threadLog: new ThreadLog(stateDir),
+      listenerManager: new ListenerSessionManager(stateDir, AUTH),
       standingPeerSend: buildStandingPeerSend({
         trustManager,
         threadResumeMap: { get: (threadId) => threadId === 'fixture-thread' ? { peerFingerprint: peer.fp } : null },
@@ -256,6 +260,15 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
         expect(r.body.action).toBe('proceed');
       }
     }
+    expect(pinnedSubmissions).toEqual([]);
+  });
+
+  it('says that the answered message could not be verified when a reply to a paired agent is refused', async () => {
+    const res = await request(app).post('/threadline/relay-send').set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
+      .send({ targetAgent: peer.fp, message: 'Thanks, noted.', threadId: 'thread-elsewhere', inReplyTo: 'fixture-question' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('inReplyTo must name an authenticated inbound on this thread. '
+      + 'This machine could not verify the message you are answering in this thread. Nothing was sent. Do not retry.');
     expect(pinnedSubmissions).toEqual([]);
   });
 

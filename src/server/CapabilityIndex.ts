@@ -61,6 +61,12 @@ export interface CapabilityEntry {
 
 export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
+    key: 'designReview',
+    prefixes: ['/design'],
+    description: 'Record the models that reviewed a design and what they concluded.',
+    build: () => ({ configured: true, endpoints: ['POST /design/review/runs'] }),
+  },
+  {
     key: 'channelRegistry',
     prefixes: ['/channels'],
     description: 'Which peer-to-peer channels exist and which are usable right now, with the evidence for each verdict.',

@@ -162,6 +162,22 @@
   },
   "entries": [
     {
+      "category": "design-review-ledger",
+      "description": "The server records which models reviewed each version of a design on this machine.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": ["design-review-runs.jsonl"],
+      "grandfathered": false,
+      "retention": {
+        "class": "C",
+        "access": "streamed",
+        "complianceHold": true,
+        "note": "Later design sessions use the last decisive attempt for each account. No retention cut yet."
+      }
+    },
+    {
       "category": "history-acquisition-local",
       "description": "Owner-scoped export request identities, notification delivery state, writer lease and privately staged export files on the machine that requested the export.",
       "scope": "machine-local",

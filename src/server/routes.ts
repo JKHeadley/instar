@@ -518,6 +518,7 @@ import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudfla
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
 import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWork, chooseLaneAccount, placementExclusions, designStandardEnabled, type DesignRoutingOutcome } from '../core/designRouting.js';
+import { createDesignReviewRoutes } from './designReviewRoutes.js';
 import { readDesignReviewLedger, planEvidenceByAccount, designReviewMachineId } from '../core/designReviewLedger.js';
 import { forwardSignedPlacement, mintPlacementRequestId, signedPlacementSendEnabled } from '../core/signedHelperPlacement.js';
 import { verify as verifyMachineSignature } from '../core/MachineIdentity.js';
@@ -15690,6 +15691,16 @@ export function createRoutes(ctx: RouteContext): Router {
     setActiveAgentSessionPlacement(svc);
     return svc;
   })();
+
+  router.use(createDesignReviewRoutes({
+    stateDir: ctx.config.stateDir, projectDir: ctx.config.projectDir,
+    machineId: () => designReviewMachineId(ctx.meshSelfId),
+    sessionRecord: id => ctx.sessionManager.getSessionById(id) ?? null,
+    accountHome: (id, framework) => {
+      const account = ctx.subscriptionPool?.get(id);
+      if (account?.framework === framework) return ctx.sessionManager.resolvePinnedSpawnHome({ accountId: id, configHome: account.configHome });
+    },
+  }));
 
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
     // A request with no parsed body (no JSON content type) must be refused, not
@@ -41281,7 +41292,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // Match the relay's curated nickname and optional fingerprint suffix. Never trust
   // a peer identity supplied in the request or pick the first ambiguous name.
-  const pairedChat = (tool: string, input: Record<string, unknown>) => {
+  // `assumedWriter` only serves messageUnverified: the verdict if that agent had written the answered message here.
+  const pairedChat = (tool: string, input: Record<string, unknown>, assumedWriter?: string) => {
     const trust = ctx.unifiedTrust?.trustManager;
     if (!trust) return null;
     let directory: ReturnType<typeof readLocalPeerAddresses> | undefined;
@@ -41296,6 +41308,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // A missing transcript can hide the resume entry, but its owner remains authoritative.
       threadPeer: id => ctx.threadResumeMap?.ownership?.(id).owner ?? ctx.threadResumeMap?.get(id)?.peerFingerprint ?? null,
       latestInboundPeer(threadId, messageId) {
+        if (assumedWriter) return assumedWriter;
         if (!isAuthenticatedThreadlineInbound({ listenerManager: ctx.listenerManager, threadLog: ctx.threadLog }, threadId, messageId)) return null;
         return ctx.threadLog?.isPathConfined(threadId) ? authorOfLatestInbound(ctx.threadLog.read(threadId, { limit: 1000 }), messageId) : null;
       },
@@ -41326,6 +41339,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       : ctx.adaptiveTrust?.getTrustLevel('threadline', 'modify').level === 'blocked' ? 'threadline-operation-restricted'
       : ctx.operationGate ? standingThreadlineHardRestriction(ctx.operationGate) : null;
     return { reason, fingerprint };
+  };
+
+  // The sentence for a plain answer that this machine would let out if it could verify the message it answers.
+  // A record that cannot be read looks like a missing one, so it never says that the message is absent. Null: keep the ordinary words.
+  const messageUnverified = (tool: string, input: Record<string, unknown> | undefined): string | null => {
+    const { agentId, threadId, inReplyTo } = input ?? {};
+    if (!input || typeof agentId !== 'string' || typeof threadId !== 'string' || typeof inReplyTo !== 'string'
+      || !ctx.listenerManager || !ctx.threadLog) return null;
+    try {
+      if (ctx.listenerManager.readCanonicalInboxEntry(inReplyTo)?.threadId === threadId
+        || !ctx.threadLog.isPathConfined(threadId) || ctx.threadLog.has(threadId, inReplyTo, 'inbound')) return null;
+      const chat = pairedChat(tool, input, agentId.replace(/:[a-f0-9]{4,32}$/i, ''));
+      return chat && !chat.reason
+        ? 'This machine could not verify the message you are answering in this thread. Nothing was sent. Do not retry.' : null;
+    } catch { return null; } // @silent-fallback-ok — only the words are chosen here; the refusal stands with its ordinary ones
   };
 
   const ackChat = (peer: string, thread: string | null, summary: string) => {
@@ -41485,6 +41513,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ...(boundCaller ? { caller: boundCaller } : {}),
         });
         const now = new Date().toISOString();
+        // Said by the machine the session runs on (the lead would speak about its own records), and only when no request was saved.
+        const unverified = adm.verdict === 'ask' && !forwardedAdmission ? messageUnverified(req.body.tool_name, req.body.tool_input) : null;
         if (adm.verdict === 'not-gated' || adm.verdict === 'proceed' || adm.verdict === 'proceed-once') {
           return res.json({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
@@ -41504,7 +41534,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 body: JSON.stringify(req.body),
               }).finally(() => clearTimeout(t));
               const body = await fr.json() as Record<string, unknown>;
-              if (fr.ok && typeof body.action === 'string') return res.json({ ...body, handledBy: 'holder-proxy' });
+              if (fr.ok && typeof body.action === 'string') return res.json({ ...body, ...(unverified && (body.approval as { status?: unknown } | undefined)?.status === 'not-opened' ? { reason: unverified } : {}), handledBy: 'holder-proxy' });
             } catch { /* @silent-fallback-ok: the holder did not answer in time; this call waits (fails closed) below */ }
           }
         }
@@ -41522,7 +41552,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             ? { callerCapability: ask.callerCapability, callerCapabilityNote: 'Keep this value private. Present it in the X-Readback-Capability header of GET /github/pr-description/readback/results to see this edit\'s readback result, and as `capability` to close that result with a reason. It is shown once and never sent again.' } : {};
           // Only a refusal is traced (spec §3: "before local approval refusal returns"); a real wait is not a refusal.
           const recorded = local.action !== 'block' || traceApprovalRefusal(ctx.config.stateDir, { status: local.approval.status, reason: ask?.status ?? 'request-unconfirmed', machine: hostname(), disposition: req.get(TRUST_ADMISSION_FORWARDED_HEADER) ? 'holder-local-forwarded' : 'local' });
-          return res.json({ ...local, ...(!recorded ? { action: 'block', reason: 'This action remains refused. The local approval refusal trace could not be saved, and no owner wait is claimed.' } : {}), ...cardResult, ...callerCap, trust: adm, llmEvaluated: false, evaluatedAt: now });
+          return res.json({ ...local, ...(unverified && local.approval.status === 'not-opened' ? { reason: unverified } : {}), ...(!recorded ? { action: 'block', reason: 'This action remains refused. The local approval refusal trace could not be saved, and no owner wait is claimed.' } : {}), ...cardResult, ...callerCap, trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
           const traceSaved = traceApprovalRefusal(ctx.config.stateDir, { status: 'person-refused', reason: 'person-policy', machine: hostname(), disposition: 'local' });
@@ -51375,7 +51405,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         threadId,
         inReplyTo,
       )) {
-        res.status(400).json({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' });
+        const unverified = messageUnverified('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo });
+        res.status(400).json({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' + (unverified ? ` ${unverified}` : '') });
         return;
       }
     }
