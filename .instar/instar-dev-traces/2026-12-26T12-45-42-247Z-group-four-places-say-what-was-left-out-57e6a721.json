@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-four-places-say-what-was-left-out",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T12:45:42.247Z",
+  "artifactPath": "upgrades/side-effects/group-four-places-say-what-was-left-out.md",
+  "artifactSha256": "897f8045bae45d8bda1735dabd55220b010b227e8a18eda073ddbe56dacddb3d",
+  "coveredFiles": [
+    "dashboard/console/needs-strip.js",
+    "src/core/SubscriptionReloginOrchestrator.ts",
+    "src/core/SubscriptionReloginStore.ts",
+    "src/core/WriteAdmission.ts",
+    "src/messaging/wakeForMessage.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/console-front-doors.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/report-wake-notice.test.ts",
+    "tests/unit/subscription-relogin-orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One answer gets a sentence, one record a reason, one reading happens a moment later, and one line on the page changes its words; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/four-places-say-what-was-left-out.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-places-say-what-was-left-out.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "348b079c2609fcc2cb386f617ea7b2517a2596d70b9e3ee4fc7675b3d6107ed6",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-26T12:45:43.260Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -223,7 +223,7 @@ export class SubscriptionReloginOrchestrator {
       }
       if (result.outcome === 'operator-only') {
         ep = this.deps.store.transition(ep.id, { expectedVersion: ep.version, to: 'waiting-operator-only',
-          eventClass: 'operator-only-challenge', failureClass: result.failureClass, reason: result.reason, at: this.isoNow() });
+          eventClass: 'operator-only-challenge', failureClass: result.failureClass, reason: result.reason ?? result.failureClass, at: this.isoNow() });
         return { outcome: 'waiting', episode: ep, reason: result.failureClass };
       }
       if (result.outcome === 'transient') return this.retry(ep, result.failureClass, result.reason);
@@ -234,7 +234,7 @@ export class SubscriptionReloginOrchestrator {
         ep = this.deps.store.transition(ep.id, { expectedVersion: ep.version, to,
           eventClass: result.failureClass === 'agent-sign-in-unfinished' ? 'agent-sign-in-unfinished'
             : result.failureClass === 'device-limit' ? 'device-limit-stopped' : 'browser-drive-refused',
-          failureClass: result.failureClass, reason: result.reason, at: this.isoNow() });
+          failureClass: result.failureClass, reason: result.reason ?? result.failureClass, at: this.isoNow() });
         return { outcome: 'terminal', episode: ep };
       }
       ep = this.deps.store.transition(ep.id, { expectedVersion: ep.version, to: 'cli-finishing',

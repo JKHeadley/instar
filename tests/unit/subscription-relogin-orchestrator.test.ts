@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { SubscriptionReloginOrchestrator } from '../../src/core/SubscriptionReloginOrchestrator.js';
+import { SubscriptionReloginOrchestrator, type SubscriptionReloginOrchestratorDeps as Deps } from '../../src/core/SubscriptionReloginOrchestrator.js';
 import { SubscriptionReloginStore, isSlowRetryEligible } from '../../src/core/SubscriptionReloginStore.js';
 
 const dirs: string[] = [];
@@ -28,12 +28,12 @@ function fixture() {
     store,
     authorityReady: vi.fn(() => true),
     sourceIncidentOpen: vi.fn(() => sourceOpen),
-    recoverUncertain: vi.fn(async () => 'credential-ready' as const),
+    recoverUncertain: vi.fn<Deps['recoverUncertain']>(async () => 'credential-ready' as const),
     startOrRecoverLogin: vi.fn(async () => ({ attemptId: 'attempt-1', kind: 'url-code-paste' as const,
       expiresAt: new Date(now + 600_000).toISOString(), reissueCount: 0 })),
-    driveBrowser: vi.fn(async () => ({ outcome: 'approved' as const, pasteCode: 'one-time-code' })),
+    driveBrowser: vi.fn<Deps['driveBrowser']>(async () => ({ outcome: 'approved' as const, pasteCode: 'one-time-code' })),
     finishCli: vi.fn(async () => 'complete' as const),
-    verifyIdentity: vi.fn(async () => 'match' as const),
+    verifyIdentity: vi.fn<Deps['verifyIdentity']>(async () => 'match' as const),
     quarantineIdentityMismatch: vi.fn(async () => undefined),
     verifyAuthenticatedUse: vi.fn(async () => true),
     finalizeSuccess: vi.fn(async () => { sourceOpen = false; active = true; }),
@@ -42,7 +42,7 @@ function fixture() {
     retryBaseMs: 1_000,
     maxAttempts: 3,
   };
-  return { store, approved, ports, advance: (ms: number) => { now += ms; } };
+  return { stateDir, store, approved, ports, advance: (ms: number) => { now += ms; } };
 }
 
 describe('SubscriptionReloginOrchestrator', () => {
@@ -85,7 +85,53 @@ describe('SubscriptionReloginOrchestrator', () => {
     const result = await new SubscriptionReloginOrchestrator(ports).tick(approved.id);
     expect(result).toMatchObject({ outcome: 'waiting', reason: 'captcha' });
     expect(result.episode).toMatchObject({ state: 'waiting-operator-only', failureClass: 'captcha' });
+    expect(store.listEvents(approved.id)).toContainEqual(expect.objectContaining({
+      eventClass: 'operator-only-challenge', reason: 'captcha',
+    }));
     expect(ports.finishCli).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it('keeps the original captcha event after resolution elsewhere and a store restart', async () => {
+    const { stateDir, store, approved, ports } = fixture();
+    ports.driveBrowser.mockResolvedValue({ outcome: 'operator-only', failureClass: 'captcha' });
+    await new SubscriptionReloginOrchestrator(ports).tick(approved.id);
+    store.resolveElsewhere(approved.id);
+    store.close();
+
+    const reopened = new SubscriptionReloginStore({ stateDir });
+    try {
+      expect(reopened.get(approved.id)).toMatchObject({ state: 'cancelled', failureClass: 'resolved-elsewhere' });
+      expect(reopened.listEvents(approved.id)).toContainEqual(expect.objectContaining({
+        eventClass: 'operator-only-challenge', reason: 'captcha',
+      }));
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('keeps exactly the two named reasons about backup codes', async () => {
+    for (const [given, kept] of [
+      ['unattended-backup-code-forbidden', 'unattended-backup-code-forbidden'],
+      ['unattended-backup-code-shared-binding', 'unattended-backup-code-shared-binding'],
+      ['unattended-backup-code-other', 'unclassified'],
+    ]) {
+      const { store, approved, ports } = fixture();
+      ports.driveBrowser.mockResolvedValue({ outcome: 'operator-only', failureClass: 'agent-hard-line', reason: given });
+      const result = await new SubscriptionReloginOrchestrator(ports).tick(approved.id);
+      expect(result.episode.failureClass).toBe('agent-hard-line');
+      expect(store.listEvents(approved.id)).toContainEqual(expect.objectContaining({ eventClass: 'operator-only-challenge', reason: kept }));
+      store.close();
+    }
+  });
+
+  it('keeps free text out of the event even when it starts with a failure class', async () => {
+    const { store, approved, ports } = fixture();
+    ports.driveBrowser.mockResolvedValue({ outcome: 'operator-only', failureClass: 'captcha', reason: 'captcha shown on page' });
+    await new SubscriptionReloginOrchestrator(ports).tick(approved.id);
+    expect(store.listEvents(approved.id)).toContainEqual(expect.objectContaining({
+      eventClass: 'operator-only-challenge', reason: 'unclassified',
+    }));
     store.close();
   });
 
@@ -120,6 +166,9 @@ describe('SubscriptionReloginOrchestrator', () => {
     const orchestrator = new SubscriptionReloginOrchestrator(ports);
     let result = await orchestrator.tick(approved.id);
     expect(result).toMatchObject({ outcome: 'waiting', reason: 'provider-transient' });
+    expect(store.listEvents(approved.id)).toContainEqual(expect.objectContaining({
+      eventClass: 'transient-retry-scheduled', reason: 'provider-transient',
+    }));
     expect(result.episode.nextAttemptAt).toBe('2026-08-28T08:00:01.000Z');
     advance(1_000);
     result = await orchestrator.tick(approved.id);
@@ -135,6 +184,9 @@ describe('SubscriptionReloginOrchestrator', () => {
     ports.driveBrowser.mockResolvedValue({ outcome: 'refused', failureClass: 'wrong-identity' });
     const result = await new SubscriptionReloginOrchestrator(ports).tick(approved.id);
     expect(result.episode).toMatchObject({ state: 'refused', failureClass: 'wrong-identity', attemptCount: 1 });
+    expect(store.listEvents(approved.id)).toContainEqual(expect.objectContaining({
+      eventClass: 'browser-drive-refused', reason: 'wrong-identity',
+    }));
     store.close();
   });
 
@@ -166,7 +218,7 @@ describe('SubscriptionReloginOrchestrator', () => {
     ports.driveBrowser.mockImplementation(async (_episode, _artifact, signal) => {
       await new Promise<void>((resolve) => {
         release = resolve;
-        signal.addEventListener('abort', resolve, { once: true });
+        signal.addEventListener('abort', () => resolve(), { once: true });
       });
       const error = new Error('cancelled'); error.name = 'AbortError'; throw error;
     });
@@ -203,7 +255,7 @@ describe('SubscriptionReloginOrchestrator', () => {
     const { store, approved, ports } = fixture();
     let release!: () => void;
     ports.driveBrowser.mockImplementation(async (_episode, _artifact, signal) => {
-      await new Promise<void>((resolve) => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+      await new Promise<void>((resolve) => { release = resolve; signal.addEventListener('abort', () => resolve(), { once: true }); });
       const error = new Error('aborted'); error.name = 'AbortError'; throw error;
     });
     const controller = new AbortController();
@@ -224,7 +276,7 @@ describe('SubscriptionReloginOrchestrator', () => {
   it('an aborted drive on a still-live episode stays "waiting for cancel" (control for the device-limit branch)', async () => {
     const { store, approved, ports } = fixture();
     ports.driveBrowser.mockImplementation(async (_episode, _artifact, signal) => {
-      await new Promise<void>((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
       const error = new Error('aborted'); error.name = 'AbortError'; throw error;
     });
     const controller = new AbortController();

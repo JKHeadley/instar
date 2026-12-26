@@ -107,13 +107,36 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     closed(502);
     const report = await send('demo-part-502', { report: true });
     expect(report.notice).toContain(NOT_NOW);
+    expect(report.notice).toContain('Reports do not request a conversation start');
+    expect((await store.get(report.messageId))?.delivery.refusalDetail).toContain('omit report:true');
     expect(starts).toHaveLength(0);
     expect((await store.get(report.messageId))?.message.report).toBe(true);
-    await send('demo-part-502', { type: 'delivery-notice' });
+    expect(typed).toHaveLength(0);
+    const notice = await send('demo-part-502', { type: 'delivery-notice', report: true });
+    expect(notice.notice).not.toContain('omit report:true');
     expect(starts).toHaveLength(0);
     const question = await send('demo-part-502');
     expect((await store.get(question.messageId))?.message.report).toBeUndefined();
     expect(starts).toHaveLength(1);
+  });
+
+  it('delivers a report to a valid running holder without no-start advice', async () => {
+    running(503, 'demo-part-503', clock - HOUR);
+    const sent = await send('demo-part-503', { report: true });
+    expect(sent.phase).toBe('delivered');
+    expect(sent.notice ?? '').not.toContain('Reports do not request');
+    expect(typed.map((t) => t.to)).toEqual(['demo-part-503']);
+    expect(starts).toHaveLength(0);
+  });
+
+  it('keeps the too-new-holder refusal alongside the factual report explanation', async () => {
+    running(undefined, 'demo-new-holder', Date.now() + HOUR);
+    const sent = await send('demo-new-holder', { report: true });
+    expect(sent.notice).toContain('after this message was written');
+    expect(sent.notice).toContain('delivery to that replacement is not allowed');
+    expect(sent.notice).toContain('Reports do not request a conversation start');
+    expect(starts).toHaveLength(0);
+    expect(typed).toHaveLength(0);
   });
 
   it.each(['reaped-idle', 'idle-zombie', 'age-limit', 'boot-purge-dead'])('is started after the end %s', async (endedReason) => {
