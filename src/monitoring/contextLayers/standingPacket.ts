@@ -78,6 +78,12 @@ export const STANDING_PACKET_HOOK_MAX_CHARS = 6_500;
 export const KEEP_PACKET_MAX_CHARS = 5_000;
 /** The spawn path uses the full packet up to this size, else the delivered variant (which points at the full file). */
 export const SPAWN_PACKET_MAX_CHARS = 32_000;
+/** The full packet keeps operator rows whole up to this size; every further row is one line (number, time, first words). */
+export const STANDING_PACKET_FULL_TARGET_CHARS = 40_000;
+/** First characters of a row shown on its one line. */
+const POINTER_WORDS_CHARS = 70;
+/** The one-line pointers take at most this; older ones are counted, so the packet cannot grow with the topic's age. */
+const POINTER_LINES_MAX_CHARS = 10_000;
 /** A full packet over this is refused outright (a sanity bound; never truncated). */
 export const STANDING_PACKET_FULL_MAX_CHARS = 1_000_000;
 /** Newest operator turns placed ahead of the ledger when the delivered variant must shed protected rows. */
@@ -174,6 +180,11 @@ export interface Part {
   kind: 'protected' | 'derived' | 'fixed';
   /** How an omission of this part reads in the disclosure. */
   omitLabel: string;
+  /** For a quoted row's one-line form: its time, and a ledger entry's type and status. */
+  at?: string;
+  brief?: string;
+  /** The message a "quoted above" line refers to. */
+  quotes?: number;
 }
 
 const iso = (ms: number | null | undefined): string => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z') : 'time unknown');
@@ -200,7 +211,7 @@ function authorLine(r: StoredRecord): string {
 function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'], ref: RowRef, row: { text: string; timestamp: string | null }, header: string, omitLabel: string, extraAfterHeader: string[] = []): Part {
   const head = [header, ...extraAfterHeader].join('\n') + '\n';
   const text = `${head}${row.text}\n[end #${ref.messageId}]`;
-  return { id, section, kind: 'protected', text, spans: [{ kind, messageId: ref.messageId, ref, start: head.length, length: row.text.length }], omitLabel };
+  return { id, section, kind: 'protected', text, spans: [{ kind, messageId: ref.messageId, ref, start: head.length, length: row.text.length }], omitLabel, at: tsOf(row.timestamp) };
 }
 
 /** Build the packet's parts from the layers. Reads only; never throws on a missing layer (it is disclosed). */
@@ -246,13 +257,13 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
       const label = `[G ${e.type} ${e.key} · ${e.status}${e.cause ? ` · ${e.cause}` : ''}${e.supersedes ? ` · supersedes ${e.supersedes}` : ''}`;
       if (ref) {
         if (quoted.has(ref.messageId)) {
-          parts.push({ id: `ledger-${e.key}`, section: 'ledger', kind: 'derived', text: `${label} · bound to #${ref.messageId}, quoted above]`, spans: [], omitLabel: `ledger entry ${e.key}` });
+          parts.push({ id: `ledger-${e.key}`, section: 'ledger', kind: 'derived', text: `${label} · bound to #${ref.messageId}, quoted above]`, spans: [], omitLabel: `ledger entry ${e.key}`, quotes: ref.messageId });
           ledgerIds.push(`ledger-${e.key}`);
           continue;
         }
         const row = getRow(ref.messageId);
         if (!row) { missingRows.push(ref.messageId); notes.ledger.push(`missing: ledger entry ${e.key}'s bound message #${ref.messageId} is not in TopicMemory.`); continue; }
-        parts.push(quotePart(`ledger-${e.key}`, 'ledger', 'ledger', ref, row, `${label} · bound to #${ref.messageId} · ${tsOf(row.timestamp)}]`, `ledger entry ${e.key} (message #${ref.messageId}, ${ref.length} characters)`));
+        parts.push({ ...quotePart(`ledger-${e.key}`, 'ledger', 'ledger', ref, row, `${label} · bound to #${ref.messageId} · ${tsOf(row.timestamp)}]`, `ledger entry ${e.key} (message #${ref.messageId}, ${ref.length} characters)`), brief: `${e.type} · ${e.status}${e.supersedes ? ' · replaces an earlier one' : ''}` });
         quoted.add(ref.messageId);
         ledgerIds.push(`ledger-${e.key}`);
       } else {
@@ -294,7 +305,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   for (const u of ops) {
     const ref = u.rows![0];
     if (quoted.has(ref.messageId)) {
-      parts.push({ id: `u-${ref.messageId}`, section: 'recent', kind: 'derived', text: `[#${ref.messageId} · quoted above]`, spans: [], omitLabel: `operator message #${ref.messageId}` });
+      parts.push({ id: `u-${ref.messageId}`, section: 'recent', kind: 'derived', text: `[#${ref.messageId} · quoted above]`, spans: [], omitLabel: `operator message #${ref.messageId}`, quotes: ref.messageId });
       recentIds.push(`u-${ref.messageId}`);
       continue;
     }
@@ -383,7 +394,7 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
     push(SECTION[key]);
     if (key === 'omitted') {
       const lines = [...disclosure.extra];
-      if (omitted.length === 0) lines.push('Nothing: this is the whole packet.');
+      if (omitted.length === 0) { if (lines.length === 0) lines.push('Nothing: this is the whole packet.'); }
       else {
         lines.push(`Left out here for size (${omitted.length}), by section: ${leftBySection.join(', ')}. Each section shown above says which.`);
         if (disclosure.readLine) lines.push(disclosure.readLine);
@@ -405,7 +416,7 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
     // mature topic's placeholders must not crowd out the words themselves).
     // Newest first in the recent section, so the newest omitted turn is always named.
     const named = key === 'recent' ? [...left].reverse() : left;
-    if (left.length) push(`(left out for size here: ${left.length} of ${mine.length}: ${named.slice(0, 8).map((x) => x.slice(0, 40)).join(', ')}${left.length > 8 ? `, and ${left.length - 8} more` : ''}; all in the full packet)`);
+    if (left.length) push(`(left out for size here: ${left.length} of ${mine.length}: ${named.slice(0, 8).map((x) => x.slice(0, 40)).join(', ')}${left.length > 8 ? `, and ${left.length - 8} more` : ''}; see the full packet)`);
     if (left.length) leftBySection.push(`${key} ${left.length}`);
     for (const n of notes[key]) push(n);
     sectionInfo.push({ key, present: wrote > 0, chars: len - startLen, note: notes[key][0] ?? null });
@@ -413,6 +424,52 @@ function renderPackets(topicKey: string, topicName: string | null, builtAt: numb
   push(PACKET_END);
   // Sections excluded from this variant entirely (the keep variant) are not omissions.
   return { text: out.join('\n'), spans, omitted, sectionInfo };
+}
+
+/**
+ * Keep the full packet near its target: the Anchor and the operator's newest
+ * messages stay whole whatever the size, further rows in priority order while
+ * they fit, and every other row becomes one line that says where to read it.
+ */
+function shortenForFull(topicKey: string, parts: Part[], notes: BuiltParts['notes'], priority: readonly string[], measure: (parts: Part[]) => number, target: number): { parts: Part[]; notes: BuiltParts['notes'] } {
+  if (measure(parts) <= target) return { parts, notes };
+  const isRow = (p: Part) => p.kind === 'protected' && p.spans.length === 1;
+  const byId = new Map(parts.filter(isRow).map((p) => [p.id, p]));
+  const ranked = [...new Set([...priority, ...byId.keys()])].filter((id) => byId.has(id)).map((id) => byId.get(id)!);
+  const newest = new Set(priority.filter((id) => id.startsWith('u-')).slice(0, NEWEST_TURNS_FIRST).map((id) => Number(id.slice(2))));
+  const always = (p: Part) => p.section === 'anchor' || newest.has(p.spans[0].messageId);
+  const line = (p: Part): string => {
+    const s = p.spans[0];
+    const words = p.text.slice(s.start, s.start + s.length).replace(/\s+/g, ' ').trim();
+    return `- #${s.messageId} · ${p.at ?? 'time unknown'}${p.brief ? ` · ${p.brief}` : ''} · begins: ${words.slice(0, POINTER_WORDS_CHARS)}${words.length > POINTER_WORDS_CHARS ? '…' : ''}`;
+  };
+  // Room for the lines first (measured as if every row were one), then whole rows while they fit.
+  let room = target - measure(parts.filter((p) => !isRow(p) || always(p))) - Math.min(POINTER_LINES_MAX_CHARS, ranked.reduce((n, p) => n + line(p).length + 1, 0)) - 1_500;
+  const whole = new Set<Part>(ranked.filter(always));
+  for (const p of ranked) {
+    const n = p.text.length + 1;
+    if (!whole.has(p) && n <= room) { whole.add(p); room -= n; }
+  }
+  const lines: string[] = [];
+  const where = new Map<number, string>();
+  let used = 0;
+  let counted = 0;
+  for (const p of ranked) {
+    if (whole.has(p)) continue;
+    const l = line(p);
+    if (used + l.length + 1 > POINTER_LINES_MAX_CHARS) { counted++; where.set(p.spans[0].messageId, 'left out for size'); continue; }
+    lines.push(l); used += l.length + 1; where.set(p.spans[0].messageId, 'one line below');
+  }
+  if (where.size === 0) return { parts, notes };
+  const head = `${where.size} more messages of the operator, only their beginning. Read one whole: GET /telegram/topics/${topicKey}/messages?before=<a second after its time>&limit=3 on your agent server (bearer token).`;
+  const text = [head, ...lines, ...(counted ? [`(${counted} more, not listed: GET /topic/${topicKey}/user-corpus?limit=500 lists the numbers of the newest 500 messages)`] : [])].join('\n');
+  // A reference to a row that is no longer quoted says where it went.
+  const kept = parts.filter((p) => !isRow(p) || whole.has(p)).map((p) => (p.kind !== 'derived' || !p.quotes || !where.has(p.quotes) ? p : { ...p, text: p.text.replace('quoted above', where.get(p.quotes)!) }));
+  const moved = ranked.filter((p) => p.section === 'ledger' && !whole.has(p)).length;
+  return {
+    parts: [...kept, { id: 'row-lines', section: 'recent', kind: 'derived', text, spans: [], omitLabel: 'the one-line list of further operator messages' }],
+    notes: moved ? { ...notes, ledger: [...notes.ledger, `${moved} older entries of this list are not quoted here for size: one line each, with their status, at the end of the operator's messages below, or counted there.`] } : notes,
+  };
 }
 
 /**
@@ -427,7 +484,9 @@ export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource,
   let topicName: string | null = null;
   try { topicName = rows.topicName && /^\d+$/.test(topicKey) ? rows.topicName(Number(topicKey)) : null; } catch { topicName = null; /* @silent-fallback-ok — the header omits the name */ }
   const all = new Set(parts.map((p) => p.id));
-  const full = renderPackets(topicKey, topicName, builtAt, parts, notes, all, SECTION_ORDER, { readLine: null, extra: [] });
+  const renderFull = (ps: Part[], ns: BuiltParts['notes'], extra: string[]) => renderPackets(topicKey, topicName, builtAt, ps, ns, new Set(ps.map((p) => p.id)), SECTION_ORDER, { readLine: null, extra });
+  const shown = shortenForFull(topicKey, parts, notes, protectedPriority, (ps) => renderFull(ps, notes, []).text.length, STANDING_PACKET_FULL_TARGET_CHARS);
+  const full = renderFull(shown.parts, shown.notes, shown.parts === parts ? [] : ['Every operator message this packet would quote is here whole, or as one line at the end of the operator\'s messages, or counted there.']);
   const readLine = `READ THE FULL PACKET NOW with the Read tool before continuing: ${o.fullPacketPath}`;
   const render = (inc: Set<string>) => renderPackets(topicKey, topicName, builtAt, parts, notes, inc, SECTION_ORDER, { readLine, extra: [] });
   let delivered = full;
@@ -553,7 +612,7 @@ function checkVariant(name: 'delivered' | 'full', text: string, spans: readonly 
     if (!FRAME_LINE.test(line)) continue;
     const endM = /^\[end #(\d+)\]$/.exec(line);
     if (endM && endAtSpan.get(at) === Number(endM[1])) continue;
-    if (/^\[#\d+ · /.test(line) && (headerAtSpan.has(at) || /^\[#\d+ · quoted above\]$/.test(line))) continue;
+    if (/^\[#\d+ · /.test(line) && (headerAtSpan.has(at) || /^\[#\d+ · (quoted above|one line below|left out for size)\]$/.test(line))) continue;
     if (line.startsWith('[G ') && (headerAtSpan.has(at) || (ledgerFrom >= 0 && at > ledgerFrom && at < ledgerTo && /\]$/.test(line)))) continue;
     problems.push({ problem: 'forged-quote-frame', detail: `${name}: a frame-shaped line the renderer did not emit at offset ${at}` });
   }

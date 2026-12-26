@@ -33,6 +33,9 @@ distances; a decisions list that quotes Justin exactly; short summaries of each
 finished stretch of work; Justin's messages kept whole; and the full searchable
 history underneath. These exist whether or not anything shrinks, and they are
 what a session gets at start and after any compaction.
+His own messages are noted also on a busy day: they do not share the daily
+allowance with the agent's messages. A note of his words leaves the list only
+when he says something newer or takes it back, never because it is old.
 
 **Folding at milestones, written by the session itself.** When a stretch of
 work finishes (a PR merges, a build settles, a phase ends), the session that did

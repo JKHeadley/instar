@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-the-operators-messages-are-recorded-first",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:13:36.360Z",
+  "artifactPath": "upgrades/side-effects/group-the-operators-messages-are-recorded-first.md",
+  "artifactSha256": "36148adefe3c8b1f4adc78837a645973c771b90ed94220885de9ec60e279bdd7",
+  "coveredFiles": [
+    "src/core/TopicIntentCapture.ts",
+    "src/monitoring/contextLayers/anchorLedger.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "tests/unit/context-layer-anchor-ledger.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/context-layer-user-corpus.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two existing brakes and one age rule no longer apply to the operator's own messages, and one text gets a size bound. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/the-operators-messages-are-recorded-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-operators-messages-are-recorded-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "44932eb2cd9f8b43b9f5051015b6c7f910e697342eed98d0df056c1cca92f7b7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:13:36.740Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added; one recorder call per message of the operator, at most 30 a minute."
+  }
+}

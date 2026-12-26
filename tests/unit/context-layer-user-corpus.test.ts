@@ -438,10 +438,35 @@ describe('U — the protected user corpus', () => {
       const extractor = new TopicIntentExtractor(store, awarenessOnly(store));
       s.row(10, 'Should the gate block or warn?', { fromUser: false, telegramUserId: undefined });
       s.row(11, 'Block it, the warnings get ignored.');
-      expect((await captureTurn({ extractor, store, userCorpus: s.uc, shouldShed: () => true }, { messageId: 11, topicId: T, text: 'Block it, the warnings get ignored.', fromUser: true })).status).toBe('skipped-shed');
-      expect(s.uc.counters.noStub['skipped-shed']).toBe(1);
+      const rateState = new Map<number, number[]>();
+      expect((await captureTurn({ extractor, store, userCorpus: s.uc, rateCeiling: { maxPerWindow: 0, windowMs: 60_000 } }, { messageId: 11, topicId: T, text: 'Block it, the warnings get ignored.', fromUser: true }, rateState)).status).toBe('skipped-rate');
+      expect(s.uc.counters.noStub['skipped-rate']).toBe(1);
       // The row is in U all the same: U lists every sender row before any gate.
       expect(s.store.read(String(T), 'u', 'm-11')?.data.label).toBe('operator');
+    });
+
+    it('the operator\'s own message is recorded with the shared budget spent and the quota shedding; everybody else\'s waits', async () => {
+      const s = await setup();
+      const store = new TopicIntentStore(s.sd);
+      const seen: string[] = [];
+      const fn = awarenessOnly(store);
+      const extractor = new TopicIntentExtractor(store, async (i) => { seen.push(i.message.id); return fn(i); });
+      const asked: string[] = [];
+      const layerBudget = { admit: (k: string) => { asked.push(k); return { ok: false as const, reason: 'topic' }; } };
+      const say = (messageId: number, text: string, fromUser: boolean, brake: { shouldShed?: () => boolean; layerBudget?: typeof layerBudget }) =>
+        captureTurn({ extractor, store, userCorpus: s.uc, ...brake }, { messageId, topicId: T, text, fromUser });
+      s.row(10, 'Should the gate block or warn?', { fromUser: false, telegramUserId: undefined });
+      s.row(11, 'Block it, the warnings get ignored.');
+      s.row(12, 'And keep the log for a month.');
+      s.row(13, 'From someone else in the room.', { telegramUserId: 999 });
+      s.row(14, 'I will build the gate now.', { fromUser: false, telegramUserId: undefined });
+      expect((await say(11, 'Block it, the warnings get ignored.', true, { layerBudget })).status).toBe('captured');
+      expect((await say(12, 'And keep the log for a month.', true, { shouldShed: () => true })).status).toBe('captured');
+      expect(asked).toEqual([]);
+      expect((await say(13, 'From someone else in the room.', true, { layerBudget })).status).toBe('deferred-budget');
+      expect((await say(14, 'I will build the gate now.', false, { layerBudget })).status).toBe('deferred-budget');
+      expect((await say(14, 'I will build the gate now.', false, { shouldShed: () => true })).status).toBe('skipped-shed');
+      expect(seen).toEqual(['11', '12']);
     });
   });
 

@@ -638,6 +638,20 @@ describe('A and G — the Anchor and the ledger', () => {
       expect(tight.overBudget).toBe(true);
     });
 
+    it('an entry bound to the operator\'s message never archives by age, only when a newer word replaces or withdraws it', () => {
+      const entries = [
+        e('his-oldest', 'pending', 1, 2_000, { boundMessageId: 1 }), e('his-tentative', 'tentative', 2, 2_000, { boundMessageId: 2 }),
+        e('his-replaced', 'superseded', 3, 100, { boundMessageId: 3 }), e('his-withdrawn', 'withdrawn', 4, 100, { boundMessageId: 4 }),
+        e('agent-new', 'pending', 90, 100), e('agent-newer', 'pending', 91, 100),
+      ];
+      const r = selectLiveSet(entries, { phaseArcId: null, arcOf: () => null, reReferencedRecently: () => false, budgetTokens: 1_000 });
+      expect(r.live).toEqual(['his-oldest', 'his-tentative']);
+      expect(r.archived).toEqual([
+        { key: 'his-replaced', reason: 'status' }, { key: 'his-withdrawn', reason: 'status' },
+        { key: 'agent-newer', reason: 'age' }, { key: 'agent-new', reason: 'age' },
+      ]);
+    });
+
     it('the route view carries statuses and row references, never the words', async () => {
       const s = await setup();
       const words = 'Ship the ledger first, the card second, nothing else.';
