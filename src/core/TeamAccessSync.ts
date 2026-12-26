@@ -125,6 +125,8 @@ export class TeamAccessPuller {
   private readonly noLog = new Set<string>();
   private readonly standing = new Map<string, MachineStanding>();
   private readonly behindPeers = new Set<string>();
+  /** Open document-audience wait intervals, keyed by machine. */
+  private readonly audienceWaits = new Map<string, number>();
   private lastAnsweredAt: number;
   private settled = false;
   private running = false;
@@ -208,6 +210,7 @@ export class TeamAccessPuller {
       // Conversations whose sessions a crash or a failure left running are tried again each time.
       const pending = [...new Set([...result.touched, ...log.pendingEnds()])];
       if (pending.length > 0 || result.outcomes.some((o) => o.added > 0)) await this.deps.afterIngest(pending);
+      this.reconcileAudienceWaits();
       return result;
     } catch (err) {
       this.deps.reportError?.(err);
@@ -273,6 +276,30 @@ export class TeamAccessPuller {
   waitingOn(): string[] {
     const now = this.now();
     return this.liveness().filter((p) => shouldRefuseForStaleness([p], now)).map((p) => p.machineId);
+  }
+
+  /** Record the machine interval behind an unknown document audience, once per interval. */
+  noteAudienceUnknown(): void {
+    this.reconcileAudienceWaits();
+    for (const machineId of this.waitingOn()) {
+      const since = this.firstUnanswered.get(machineId);
+      if (since === undefined || this.audienceWaits.has(machineId)) continue;
+      this.audienceWaits.set(machineId, since);
+      this.logAudienceNotice(`[team-access] document audience waiting for ${machineId} since ${new Date(since).toISOString()}`);
+    }
+  }
+
+  private reconcileAudienceWaits(): void {
+    const peers = new Set(this.deps.peers().filter((p) => !this.gone(p.machineId)).map((p) => p.machineId));
+    for (const [machineId, since] of [...this.audienceWaits]) {
+      if (peers.has(machineId) && this.firstUnanswered.get(machineId) === since) continue;
+      this.audienceWaits.delete(machineId);
+      this.logAudienceNotice(`[team-access] document audience wait ended for ${machineId}`);
+    }
+  }
+
+  private logAudienceNotice(line: string): void {
+    try { console.log(line); } catch { /* @silent-fallback-ok — an observability failure cannot change the audience answer */ }
   }
 
   /** Should this machine refuse its team phones right now? */

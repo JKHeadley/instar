@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-a-reply-shows-what-it-answers",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T04:11:24.132Z",
+  "artifactPath": "upgrades/side-effects/group-a-reply-shows-what-it-answers.md",
+  "artifactSha256": "af8c00f3784a14e47eb94f5b725fb4c71bba470f1f314dfb2019f9193faadce1",
+  "coveredFiles": [
+    "src/core/TeamAccessSync.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/integration/telegram-internal-routes-lifeline-secret.test.ts",
+    "tests/unit/documents-audience-unknown.test.ts",
+    "tests/unit/team-access-sync.test.ts",
+    "tests/unit/topic-names-through-lifeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of these gaps; no timer or route is added. The quote is context for the agent and never an approval.",
+  "eli16Path": "upgrades/side-effects/a-reply-shows-what-it-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-reply-shows-what-it-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c5d81b1b3e517ed80f8742c3c2d6a39dd8273a8e81a3a3f281ed21e734e229f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T04:11:24.759Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; a wait is logged once when it begins and once when it ends."
+  }
+}

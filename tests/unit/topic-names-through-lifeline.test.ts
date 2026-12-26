@@ -64,7 +64,7 @@ describe('the lifeline passes topic names on', () => {
     fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({
       agentName: 'test', port: 4999, authToken: 'tok', stateDir: path.join(dir, '.instar', 'state'),
-      messaging: [{ type: 'telegram', enabled: true, config: { token: 'test-token', chatId: '-100123' } }],
+      messaging: [{ type: 'telegram', enabled: true, config: { token: '123:test-token', chatId: '-100123' } }],
     }));
     const cliDir = path.join(dir, 'home', '.claude', 'local');
     fs.mkdirSync(cliDir, { recursive: true });
@@ -95,6 +95,37 @@ describe('the lifeline passes topic names on', () => {
     await ll.processUpdate({ update_id: 1, message: { message_id: 135187, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 135187, forum_topic_created: { name: 'Max credits' } } });
     expect(forwards()).toEqual([expect.objectContaining({ topicId: 135187, text: '', topicName: 'Max credits', topicRenamed: false, nameOnly: true })]);
   });
+  it("forwards a quote when the person replies to the agent's own message", async () => {
+    const ll = await lifeline();
+    await ll.processUpdate({ update_id: 3, message: {
+      message_id: 10, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1,
+      message_thread_id: 135187, text: 'yes',
+      reply_to_message: { message_id: 7, from: { id: 123, is_bot: true }, text: 'Earlier agent answer' },
+    } });
+    expect(forwards()[0]).toMatchObject({ replyToMessageId: 7, replyToText: 'Earlier agent answer' });
+  });
+
+  it("does not forward a quote from another person's message", async () => {
+    const ll = await lifeline();
+    await ll.processUpdate({ update_id: 4, message: {
+      message_id: 11, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1,
+      message_thread_id: 135187, text: 'yes',
+      reply_to_message: { message_id: 8, from: { id: 2, is_bot: false }, text: 'Someone else' },
+    } });
+    expect(forwards()[0]).toMatchObject({ replyToMessageId: 8 });
+    expect(forwards()[0].replyToText).toBeUndefined();
+  });
+
+  it('does not forward reply metadata when there is no reply', async () => {
+    const ll = await lifeline();
+    await ll.processUpdate({ update_id: 5, message: {
+      message_id: 12, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1,
+      message_thread_id: 135187, text: 'hello',
+    } });
+    expect(forwards()[0].replyToMessageId).toBeUndefined();
+    expect(forwards()[0].replyToText).toBeUndefined();
+  });
+
   it('a rename is forwarded as a rename', async () => {
     const ll = await lifeline();
     await ll.processUpdate({ update_id: 2, message: { message_id: 9, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 135187, forum_topic_edited: { name: 'Claude credits' } } });

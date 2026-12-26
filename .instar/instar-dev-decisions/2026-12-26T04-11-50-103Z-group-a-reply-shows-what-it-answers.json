@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-26T04:11:50.103Z",
+  "slug": "group-a-reply-shows-what-it-answers",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/TeamAccessSync.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 53,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c5d81b1b3e517ed80f8742c3c2d6a39dd8273a8e81a3a3f281ed21e734e229f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added; a wait is logged once when it begins and once when it ends."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of these gaps; no timer or route is added. The quote is context for the agent and never an approval.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T04-11-24-132Z-group-a-reply-shows-what-it-answers-2357cf64.json",
+      "hash": "d0b2eff6d4c59439a76e8dcf11d94a0bbb64f15d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-reply-shows-what-it-answers.md",
+      "hash": "80d35af60c727d1ddc6284df1373937f84526245",
+      "stagedHash": "80d35af60c727d1ddc6284df1373937f84526245"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 58
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/TeamAccessSync.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "a57a90d2fbf0730226a896fd560ecb080503aceb",
+        "stagedBlob": "43505db6009dcc31be3a7ea5edb88645fd3a0257"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "371a5dea187248a3e967dd608fa09655a9773115",
+        "stagedBlob": "cd009d5b06820af60c02eb17c77dd3af52d37be3"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5546c33c3f71a5a623a681484c47b14bcc8763dc",
+        "stagedBlob": "1dbe640bb41e899adacd32dffe4d04405dd71c1a"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "f64c492d179bbb9600cdb026489c8628db1a10a2",
+        "stagedBlob": "2c341501cd6d2ef627830dbf584645841d3d3822"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "f5cf2b0b4632a21c6f94c7209262e4b7a3aa178e"
+      }
+    ]
+  }
+}

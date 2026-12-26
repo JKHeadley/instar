@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AgentServer } from '../../src/server/AgentServer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
@@ -112,6 +113,32 @@ const depsOf = (store: DocumentStore, id: string): Record<string, number> => {
 const code = (fn: () => unknown): string | null => { try { fn(); return null; } catch (e) { return e instanceof DocError ? e.code : String(e); } };
 
 describe('documents with an unknown audience (CMT-2752)', () => {
+  it('the real AgentServer wiring records unknown waits and leaves no-peer answers quiet', () => {
+    const server = Object.create(AgentServer.prototype) as any;
+    let refusing = true;
+    const noteAudienceUnknown = vi.fn();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audience-server-')); tmp.push(dir);
+    server.config = { stateDir: dir };
+    server.mobilePairing = {
+      teamOn: () => true,
+      teamPuller: { refusing: () => refusing, noteAudienceUnknown },
+      teamLog: () => ({ healthState: () => 'ok', gaps: () => [], ownerOf: () => null, isConfined: () => false }),
+      appConversationOwner: () => null,
+    };
+    const deps = server.documentTeamDeps();
+    expect(deps.audience!('telegram:1')).toBe('unknown');
+    expect(noteAudienceUnknown).toHaveBeenCalledTimes(1);
+    noteAudienceUnknown.mockImplementationOnce(() => { throw new Error('log unavailable'); });
+    expect(deps.audience!('telegram:1')).toBe('unknown');
+    noteAudienceUnknown.mockClear();
+    refusing = false;
+    expect(deps.audience!('telegram:1')).toBe('owner-only');
+    expect(noteAudienceUnknown).not.toHaveBeenCalled();
+    server.mobilePairing.appConversationOwner = () => ({ userId: 'owner' });
+    expect(deps.audience!('telegram:1')).toBe('shared');
+    expect(noteAudienceUnknown).not.toHaveBeenCalled();
+  });
+
   it('create: owner-reach callers are refused into an unknown conversation and nothing is left behind', () => {
     const { svc, store } = setup((ref) => (ref === DARK ? 'unknown' : ref === OWN ? 'owner-only' : 'shared'));
     for (const c of [bearer, ownerReachAgent]) {

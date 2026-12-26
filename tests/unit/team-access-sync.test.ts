@@ -1,5 +1,5 @@
 /** Two machines' logs exchanging rows must end up the same (team-roles-and-access, "Step 2b"). */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -477,6 +477,97 @@ describe('the regular exchange', () => {
     evidence.at = clock.now;
     await puller.tick();
     expect(puller.refusing()).toBe(false);
+  });
+
+  it('names one waiting machine once, keeps the interval through a brief evidence lapse, and logs recovery', async () => {
+    const { puller, up, evidence, clock } = rig();
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      up.yes = false;
+      evidence.at = clock.now;
+      await puller.tick();
+      clock.now += 15 * MIN;
+      evidence.at = clock.now;
+      await puller.tick();
+      puller.noteAudienceUnknown();
+      puller.noteAudienceUnknown();
+      clock.now += 6 * MIN;
+      evidence.at = null;
+      puller.noteAudienceUnknown();
+      evidence.at = clock.now;
+      await puller.tick();
+      puller.noteAudienceUnknown();
+      expect(output.mock.calls.filter(([line]) => String(line).includes('audience waiting')).length).toBe(1);
+      up.yes = true;
+      await puller.tick();
+      expect(output.mock.calls.filter(([line]) => String(line).includes('audience wait ended')).length).toBe(1);
+      up.yes = false;
+      evidence.at = clock.now;
+      await puller.tick();
+      clock.now += 15 * MIN;
+      evidence.at = clock.now;
+      await puller.tick();
+      puller.noteAudienceUnknown();
+      expect(output.mock.calls.filter(([line]) => String(line).includes('audience waiting')).length).toBe(2);
+    } finally { output.mockRestore(); }
+  });
+
+  it('logs distinct start times for two waiting machines', async () => {
+    const local = machine('A');
+    const clock = { now: 1_000_000 };
+    const evidence: Record<string, number | null> = { B: clock.now, C: null };
+    const active = new Set(['B', 'C']);
+    const p = new TeamAccessPuller({
+      log: () => local, afterIngest: () => undefined, now: () => clock.now,
+      peers: () => [...active].map((id) => ({ machineId: id, fetchRows: async () => { throw new Error('no'); } })),
+      leaseEvidenceAt: (id) => evidence[id] ?? null,
+    });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await p.tick();
+      clock.now += 5 * MIN;
+      evidence.B = clock.now; evidence.C = clock.now;
+      await p.tick();
+      clock.now += 15 * MIN;
+      evidence.B = clock.now; evidence.C = clock.now;
+      await p.tick();
+      p.noteAudienceUnknown();
+      const lines = output.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('audience waiting'));
+      expect(lines).toHaveLength(2);
+      expect(lines.find((line) => line.includes(' B '))).toContain(new Date(1_000_000).toISOString());
+      expect(lines.find((line) => line.includes(' C '))).toContain(new Date(1_000_000 + 5 * MIN).toISOString());
+    } finally { output.mockRestore(); }
+  });
+
+  it('keeps the audience answer path alive when the log writer fails', async () => {
+    const { puller, up, evidence, clock } = rig();
+    up.yes = false;
+    evidence.at = clock.now;
+    await puller.tick();
+    clock.now += 15 * MIN;
+    evidence.at = clock.now;
+    await puller.tick();
+    const output = vi.spyOn(console, 'log').mockImplementation(() => { throw new Error('log unavailable'); });
+    try { expect(() => puller.noteAudienceUnknown()).not.toThrow(); } finally { output.mockRestore(); }
+  });
+
+  it('restarts the access wait after an hour asleep, without naming a machine', async () => {
+    const { puller, up, evidence, clock } = rig();
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      up.yes = false;
+      evidence.at = clock.now;
+      await puller.tick();
+      clock.now += 60 * MIN;
+      evidence.at = null;
+      await puller.tick();
+      // Awake again and still no answer: the 15 minutes begin anew.
+      evidence.at = clock.now;
+      await puller.tick();
+      expect(puller.refusing()).toBe(false);
+      puller.noteAudienceUnknown();
+      expect(output.mock.calls.some(([line]) => String(line).includes('audience waiting'))).toBe(false);
+    } finally { output.mockRestore(); }
   });
 
   it('a peer that pushes counts as answering, though it cannot be dialled', async () => {

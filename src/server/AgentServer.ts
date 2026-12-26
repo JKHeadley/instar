@@ -11884,7 +11884,15 @@ export class AgentServer {
   private documentTeamDeps(): TeamDeps {
     const teamRef = (ref: string): string => (ref.startsWith('app:') ? ref.slice(4) : ref);
     const svc = () => this.mobilePairing;
-    const audience = (ref: string): Audience => resolveAudience(this.documentAudienceFacts(ref));
+    const audience = (ref: string): Audience => {
+      const facts = this.documentAudienceFacts(ref);
+      const answer = resolveAudience(facts);
+      if (answer === 'unknown') {
+        try { this.mobilePairing?.teamPuller?.noteAudienceUnknown(); }
+        catch { /* @silent-fallback-ok — naming the machine in the log is extra; the audience stays unknown either way */ }
+      }
+      return answer;
+    };
     return {
       rows: () => svc()?.teamLog()?.allRows() ?? null,
       verify: (row) => {

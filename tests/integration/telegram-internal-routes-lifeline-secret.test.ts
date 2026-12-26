@@ -40,7 +40,7 @@ const SERVER_VERSION = '1.3.500';
 const OPERATOR_ID = 777001;
 
 interface Effects {
-  topicMessages: Array<{ fromUserId: unknown; text: string; userId?: unknown; firstName?: unknown; username?: unknown; senderUnverified?: unknown; replyToMessageId?: unknown }>;
+  topicMessages: Array<{ fromUserId: unknown; text: string; userId?: unknown; firstName?: unknown; username?: unknown; senderUnverified?: unknown; replyToMessageId?: unknown; replyToText?: unknown }>;
   inboundLog: Array<{ telegramUserId?: unknown; fromUser?: unknown }>;
   a2aHook: Array<{ senderIsBot?: unknown; senderBotId?: unknown }>;
   inboundLogged: number;
@@ -68,7 +68,7 @@ function makeContext(stateDir: string, effects: Effects, extra: Record<string, u
       onTopicMessage: (m: { content: string; userId?: unknown; metadata?: Record<string, unknown> }) => {
         effects.topicMessages.push({
           fromUserId: m.metadata?.telegramUserId, text: m.content, userId: m.userId,
-          firstName: m.metadata?.firstName, username: m.metadata?.username, senderUnverified: m.metadata?.senderUnverified, replyToMessageId: m.metadata?.replyToMessageId,
+          firstName: m.metadata?.firstName, username: m.metadata?.username, senderUnverified: m.metadata?.senderUnverified, replyToMessageId: m.metadata?.replyToMessageId, replyToText: m.metadata?.replyToText,
         });
       },
       logInboundMessage: (row: { telegramUserId?: unknown; fromUser?: unknown }) => { effects.inboundLogged++; effects.inboundLog.push(row); },
@@ -150,6 +150,35 @@ describe('internal Telegram routes — lifeline ingress secret', () => {
     expect(effects.topicMessages.at(-1)?.replyToMessageId).toBeUndefined();
     expect((await post(true, 9012, '9000')).status).toBe(200);
     expect(effects.topicMessages.at(-1)?.replyToMessageId).toBeUndefined();
+  });
+
+  it('carries an own-message reply quote only from the verified lifeline', async () => {
+    const app = boot();
+    const quote = 'x'.repeat(300);
+    let req = request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .set(LIFELINE_SECRET_HEADER, secret());
+    await req.send({ topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId: 9020,
+      replyToMessageId: 9000, replyToText: quote, lifelineVersion: SERVER_VERSION });
+    expect(effects.topicMessages.at(-1)?.replyToText).toBe(quote);
+
+    // The lifeline shortens a quote and marks the cut; a longer one is left out, never cut unseen.
+    await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .set(LIFELINE_SECRET_HEADER, secret())
+      .send({ topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId: 9019,
+        replyToMessageId: 9000, replyToText: `${quote}x`, lifelineVersion: SERVER_VERSION });
+    expect(effects.topicMessages.at(-1)?.replyToMessageId).toBe(9000);
+    expect(effects.topicMessages.at(-1)?.replyToText).toBeUndefined();
+
+    await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .send({ topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId: 9021,
+        replyToMessageId: 9000, replyToText: 'unverified quote', lifelineVersion: SERVER_VERSION });
+    expect(effects.topicMessages.at(-1)?.replyToText).toBeUndefined();
+
+    await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .set(LIFELINE_SECRET_HEADER, secret())
+      .send({ topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId: 9022,
+        replyToMessageId: 0, replyToText: 'no native reply', lifelineVersion: SERVER_VERSION });
+    expect(effects.topicMessages.at(-1)?.replyToText).toBeUndefined();
   });
 
   describe('observe (fleet default)', () => {
