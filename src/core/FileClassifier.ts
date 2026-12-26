@@ -145,6 +145,9 @@ const DEFAULT_GENERATED_PATTERNS = [
   '.instar/hook-events/',
   '.instar/ledger/',
   '.instar/logs/',
+  // Git may report the whole untracked directory. path.relative drops its trailing slash.
+  '.instar/tmp',
+  '.instar/tmp/',
   '.instar/messages/',
   '.instar/reports/',
   '.instar/server-data/',

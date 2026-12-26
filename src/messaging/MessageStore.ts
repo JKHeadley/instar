@@ -494,20 +494,8 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const dlDir = path.join(this.basePath, 'dead-letter');
-    if (!fs.existsSync(dlDir)) return [];
-
-    const files = fs.readdirSync(dlDir).filter(f => f.endsWith('.json'));
-    let results: MessageEnvelope[] = [];
-
-    for (const file of files) {
-      try {
-        const data = fs.readFileSync(path.join(dlDir, file), 'utf-8');
-        results.push(JSON.parse(data) as MessageEnvelope);
-      } catch {
-        // @silent-fallback-ok — skip corrupted dead-letter files
-      }
-    }
+    // A corrupted file, or one that the clean-up removed meanwhile, is left out.
+    let { envelopes: results } = await this.readEnvelopes('dead-letter');
 
     // Sort by most recent first
     results.sort((a, b) => {
@@ -910,29 +898,36 @@ export class MessageStore implements IMessageStore {
   }
 
   private async readInboxEnvelopes(): Promise<MessageEnvelope[]> {
-    const storeDir = path.join(this.basePath, 'store');
+    const { envelopes, skipped } = await this.readEnvelopes('store');
+    this.noteInboxSkips(skipped);
+    return envelopes;
+  }
+
+  /**
+   * Every message file in one folder, in the folder's order. Read a few at a time and never
+   * synchronously, so the server keeps answering while a large folder is read.
+   */
+  private async readEnvelopes(dirName: string): Promise<{ envelopes: MessageEnvelope[]; skipped: number }> {
+    const dir = path.join(this.basePath, dirName);
     let files: string[];
     try {
-      files = await fs.promises.readdir(storeDir);
+      files = await fs.promises.readdir(dir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        this.lastInboxSkipCount = 0;
-        return [];
-      }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { envelopes: [], skipped: 0 };
       throw error;
     }
 
     const names = files.filter(file => file.endsWith('.json'));
     const envelopes: MessageEnvelope[] = [];
-    let skippedEnvelopes = 0;
+    let skipped = 0;
     for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
       const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
       const results = await Promise.all(batch.map(async file => {
         try {
-          const data = await fs.promises.readFile(path.join(storeDir, file), 'utf8');
+          const data = await fs.promises.readFile(path.join(dir, file), 'utf8');
           return JSON.parse(data) as MessageEnvelope;
-        } catch { // @silent-fallback-ok: counted here and reported as one count-only warning below
-          skippedEnvelopes++;
+        } catch { // @silent-fallback-ok: counted here; the inbox reports the count in one warning
+          skipped++;
           return null;
         }
       }));
@@ -940,8 +935,7 @@ export class MessageStore implements IMessageStore {
         if (envelope) envelopes.push(envelope);
       }
     }
-    this.noteInboxSkips(skippedEnvelopes);
-    return envelopes;
+    return { envelopes, skipped };
   }
 
   private appendToIndex(envelope: MessageEnvelope): void {

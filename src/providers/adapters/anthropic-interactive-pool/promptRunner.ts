@@ -10,6 +10,17 @@
  *      (b) idle marker visible
  *   4. Diff after-state against before-snapshot to extract response
  *   5. Strip status bar chrome (timing lines, idle markers)
+ *
+ * RULE 3.1 RATIONALE (typing the prompt; reading the pane for "done" and for the answer)
+ *   Criticality: silent-corruption-if-wrong. A false "done" returns a cut-off answer as a good one.
+ *   Frequency:   per prompt; the pane is read every second until the answer is there or the time is up.
+ *   Stability:   unstable. The prompt line and the answer marks belong to a private terminal screen.
+ *   Fallback:    a missed "done" ends in a TimeoutError. A false "done" has no second look. A send
+ *                that fails is thrown at once, so the write path itself needs no detector.
+ *   Verdict:     deterministic + canary. canary/emptyPromptCanary.ts checks the empty prompt line at
+ *                the start of a session and on a schedule, and derives it anew when it has changed.
+ *                The marks that extractResponse reads have no canary yet; the state-detector
+ *                registry lists them as missing.
  */
 
 import { execFile } from 'node:child_process';
@@ -183,7 +194,7 @@ export async function runPrompt(
   }
 
   throw new TimeoutError(
-    `Prompt did not complete within ${config.maxPromptWaitSeconds}s`,
+    `Prompt did not complete within ${maxWaitMs / 1000}s`,
     ANTHROPIC_INTERACTIVE_POOL_ID,
     Date.now() - startTs,
     { budgetMs: maxWaitMs },

@@ -10,10 +10,21 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { statusBarHasIdleMarker } from '../../../../../src/providers/adapters/anthropic-interactive-pool/promptRunner.js';
+import { runPrompt, statusBarHasIdleMarker } from '../../../../../src/providers/adapters/anthropic-interactive-pool/promptRunner.js';
+import { TimeoutError } from '../../../../../src/providers/errors.js';
 import { resetSignatureForTests } from '../../../../../src/providers/adapters/anthropic-interactive-pool/canary/emptyPromptSignature.js';
 
 const MARKERS = ['? for shortcuts', 'bypass permissions on', 'shift+tab to cycle'];
+
+describe('runPrompt (a prompt that never completes)', () => {
+  it('names the wait it really applied, not the general setting', async () => {
+    const pool = { capturePane: async () => '' } as never;
+    const config = { tmuxPath: '/usr/bin/true', stabilitySeconds: 0, maxPromptWaitSeconds: 30, idleMarkers: MARKERS } as never;
+    const error = await runPrompt(pool, { tmuxName: 'timeout-case' } as never, 'prompt', config, { maxWaitSeconds: 0.1 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TimeoutError);
+    expect(error).toMatchObject({ message: 'Prompt did not complete within 0.1s', budgetMs: 100 });
+  });
+});
 
 describe('statusBarHasIdleMarker (empty-prompt detection)', () => {
   // Sibling tests (notably emptyPromptSignaturePersistence) mutate module-level

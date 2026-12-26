@@ -614,6 +614,45 @@ describe('MessageStore', () => {
       expect(results.length).toBe(1);
       expect(results[0].message.id).toBe(valid.message.id);
     });
+
+    /** Dead-lettered files as the store writes them; the later the number, the more recent. */
+    const fillDeadLetters = (count: number) => Array.from({ length: count }, (_, i) => {
+      const env = makeEnvelope();
+      env.delivery.phase = 'dead-lettered';
+      env.delivery.transitions.push({ from: 'expired', to: 'dead-lettered', at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() });
+      fs.writeFileSync(path.join(tmpDir, 'dead-letter', `${env.message.id}.json`), JSON.stringify(env));
+      return env.message.id;
+    });
+
+    it('lets the server answer in between while a large folder is read, with the same order and page', async () => {
+      const ids = fillDeadLetters(2000).reverse();
+      let turns = 0;
+      let reading = true;
+      const turn = () => { turns++; if (reading) setImmediate(turn); };
+      setImmediate(turn);
+      const results = await store.queryDeadLetters();
+      reading = false;
+      expect(turns).toBeGreaterThan(20);
+      expect(results.map(e => e.message.id)).toEqual(ids);
+      const page = await store.queryDeadLetters({ limit: 3, offset: 1998 });
+      expect(page.map(e => e.message.id)).toEqual(ids.slice(1998));
+    });
+
+    it('leaves out a file that disappears between the listing and its reading', async () => {
+      const [first, second, third] = fillDeadLetters(3);
+      const readdir = fs.promises.readdir.bind(fs.promises) as (dir: string) => Promise<string[]>;
+      const listing = vi.spyOn(fs.promises, 'readdir').mockImplementationOnce((async (dir: string) => {
+        const names = await readdir(dir);
+        SafeFsExecutor.safeUnlinkSync(path.join(tmpDir, 'dead-letter', `${second}.json`), { operation: 'tests/unit/message-store.test.ts:disappearing-file' });
+        return names;
+      }) as never);
+      try {
+        expect((await store.queryDeadLetters()).map(e => e.message.id)).toEqual([third, first]);
+        expect(listing).toHaveBeenCalledOnce();
+      } finally {
+        listing.mockRestore();
+      }
+    });
   });
 
   // ── Thread Management ──────────────────────────────────────────
