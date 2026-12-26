@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-landing-where-it-is-written",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T16:44:19.068Z",
+  "artifactPath": "upgrades/side-effects/group-landing-where-it-is-written.md",
+  "artifactSha256": "40f1aaface60aacdf929ca544b1ec98165c246ef6d774b925cb92b9603886ddd",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question in front of one text check in one generated hook decides whether a merge is written; from there the old check runs unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/landing-where-it-is-written.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-landing-where-it-is-written.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b86570d43958a088dfaace160966aa149be83f569e374ecba96f64e75c47a16",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T16:44:19.315Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added"
+  }
+}

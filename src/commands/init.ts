@@ -4712,7 +4712,8 @@ done
 # 'gh run watch' returns 0 on workflow COMPLETION regardless of conclusion;
 # branch-protection checks can still be RED. Refuse 'gh pr merge' if any
 # check is non-pass. '--auto' is the documented safe path; let it through.
-case "$INPUT" in *[Gg][Hh]*) DCG_MERGE_SCAN=1 ;; esac
+# github does not hold the letters gh side by side, so a merge by the web interface is named here on its own.
+case "$INPUT" in *[Gg][Hh]*|*[Gg][Ii][Tt][Hh][Uu][Bb]*[Mm][Ee][Rr][Gg][Ee]*|*[Mm][Ee][Rr][Gg][Ee]*[Gg][Ii][Tt][Hh][Uu][Bb]*|*[Oo]ctokit*[Mm]erge*) DCG_MERGE_SCAN=1 ;; esac
 if [ -n "\${DCG_MERGE_SCAN:-}" ]; then
   # Fail closed (gap-fix 2026-12-07): any command that mentions both gh and merge is parsed. Within the supported command
   # form (a plain 'gh pr merge' in the command text), a merge goes ahead only when its program, arguments, PR, repository,
@@ -4966,32 +4967,215 @@ def excise_heredocs(text):
         data = (not captured and p['sep'] != '|' and not re.search('[<>\`]|[$]' + chr(92) + LP, segment)
                 and (p['quoted'] or not re.search('[$]' + chr(92) + LP + '|\`', body_text))
                 and words is not None and bool(words) and words[0].lower() != 'tee' and hd_reader_ok(words, False))
-        result.append((data, p['body']))
+        result.append((data, p['body'], segment))
     return main, result
 
-# 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed: the tokenizer splits a
-# substitution off, so no merge was seen, and the early exit below cannot see a merge word built at run time. So a
-# command whose whole raw text (heredoc bodies included) has the word gh anywhere and a $( ), <( ), >( ) or backquote
-# anywhere is refused here, before heredoc handling and before any early exit; a single-quoted $( ) counts too.
-# 22 Dec 2026: one exception goes on to the checks below. The text has no merge, xargs, parallel or eval, and every gh
-# in it is followed by a literal read up to the end of that command. Anything else is refused: an action or argument
-# filled in at run time could turn out to be a merge.
-# 24 Dec 2026: the literal reads are pr list, pr view, pr checks, run list, run view, and api with an address that starts
-# with repos/ and no option but jq, paginate and slurp, so it can only be a GET. Arguments may be quoted. In an
-# api call a plain variable may stand inside double quotes only, where it stays one word. It could name an option, but
-# none of these reads has one that writes. A name is matched whole, or a long read would take minutes to refuse.
-# Output may go to /dev/null.
-GH_END = r'(?=[ \\t]*(?:[;|&\\x29\\n]|\\Z))'
-GH_SQ = r'\\x27[^\\x27$\\x60\\n]*\\x27'
-GH_DQ = r'(?:[^\\x22$\\x60\\\\\\n]|[$][A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|[$][{][A-Za-z_][A-Za-z0-9_]*[}])*\\x22'
-GH_OUT = r'>(?:&1|[ \\t]*/dev/null)(?=[ \\t;|&\\x29\\n]|\\Z)'
-GH_WORD = r'(?:[A-Za-z0-9_.,:/=-]+|' + GH_SQ + r'|\\x22' + GH_DQ + ')'
-GH_VAR = r'(?:[$][A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|[$][{][A-Za-z_][A-Za-z0-9_]*[}])'
-GH_READ = re.compile(
-    r'[ \\t]+(?:(?:pr[ \\t]+(?:list|view|checks)|run[ \\t]+(?:list|view))(?=[ \\t;|&\\x29\\n]|\\Z)'
-    + r'(?:[A-Za-z0-9_./,:= \\t-]|' + GH_SQ + r'|\\x22' + GH_DQ + '|' + GH_VAR + '|' + GH_OUT + ')*'
-    + r'|api[ \\t]+(?:/?repos/[A-Za-z0-9_.,:/=-]+|\\x27/?repos/[^\\x27$\\x60\\n]*\\x27|\\x22/?repos/' + GH_DQ + ')'
-    + r'(?:[ \\t]+(?:(?:--jq|-q)[ \\t=]' + GH_WORD + '|--paginate|--slurp|[12]?' + GH_OUT + '))*)' + GH_END)
+# 26 Dec 2026: the question is asked the other way round. The check of a landing starts only where a landing is written, and
+# from there on it is as strict as before. Until now every text with the name gh was refused until it was proven harmless, and in
+# five hours 14 of 15 refusals hit reads, notes and messages. A landing is written where
+#  - the action behind pr is merge, is filled in at run time, or is missing while something else supplies words;
+#  - gh gets its first word at run time, or a word it does not know beside the word merge;
+#  - a shell is handed a text that cannot be read here;
+#  - an api address or mutation lands, or a call that can write takes its address or operation from elsewhere.
+# Writes that could change main or its protection without that word stay with the old check too: every mutation, every write by
+# api outside issues, pull requests, labels and runs, an approval, and every writing gh command not named in WRITES_PASS.
+# The words are read twice: with quotes dropped, as a shell joins them, and with quotes, commas and brackets as gaps, as a list
+# of arguments in a script. The body of a heredoc that only fills a .md or .txt file which nothing in the command runs is text.
+FIRST = GH_TEXT_OK | GH_NO_RUN | {'version', 'agent-task', 'preview'}
+WRITES = set('add approve archive clear create delete delete-asset deploy-key disable edit enable fork import install login logout refresh remove'
+             ' rename run set setup-git switch sync token transfer unarchive upgrade upload'.split())
+WRITES_PASS = {'issue': {'create', 'edit'}, 'label': {'create', 'edit'}, 'search': WRITES, 'status': WRITES, 'browse': WRITES, 'help': WRITES, 'version': WRITES}
+API_PASS = re.compile(r'/?repos/(?:[^/]+/[^/]+|[$\\x7b][^/]+)/(?:(?:issues|pulls|labels)(?:/|\\Z)|actions/runs/[^/]+/(?:rerun|rerun-failed-jobs|cancel)\\Z)')
+LANDS = re.compile(r'/merges?(?![A-Za-z0-9_-])|merge-upstream|mergePullRequest|PullRequestAutoMerge|mergeBranch', re.I)
+FEEDS = re.compile(r'(?<![A-Za-z0-9_-])(?:xargs|parallel|eval)(?![A-Za-z0-9_-])')
+UNREAD = re.compile(r'(?<![A-Za-z0-9_-])(?:eval|(?:sh|bash|zsh|dash|ksh)[ \\t]+-[a-z]*c)[ \\t]+[\\x22\\x27]?[$\\x60\\x7b]')
+SHELLS = r'(?<![A-Za-z0-9_-])(?:sh|bash|zsh|dash|ksh|fish|source|chmod|exec)(?![A-Za-z0-9_-])'
+
+def runs_file(path):
+    # Matches a simple command that runs this file, hands it on, or starts a shell with something that cannot be read here.
+    name = re.escape(path.rsplit('/', 1)[-1])
+    return (SHELLS + r'[^\\n;|&]*(?:' + name + r'|[$*?<])|(?:\\A|\\s)[.][ \\t]+\\S*' + name + r'|\\A\\s*[^\\s>]*' + name + r'|\\x28[^\\x29]*' + name
+        + r'|(?<![A-Za-z0-9_-])(?:cp|mv|ln|install|tee|python3?|node|perl|ruby)[ \\t]+(?:-\\S+[ \\t]+)*\\S*' + name)
+
+def only_read(path, main):
+    # Every other use of a text file must be on this short list: read by a plain reader, or given to a reply script or to git or gh as text.
+    name = re.escape(path.rsplit('/', 1)[-1])
+    if re.search(SHELLS + r'[^\\n;|&]*[$*?<]|[|]&?[ \\t]*(?:\\S*/)?' + SHELLS, main) or re.search(name + r'[^\\n;&|]*[|]', main):
+        return False
+    uses = [p for p in re.split(r'[\\n;|&]', main) if re.search(name, p) and not re.match(r'\\s*cat[ \\t]*>>?[^>]*<<', p)]
+    reader = r'\\s*(?:(?:cat|cmp|cut|diff|grep|head|ls|shasum|tail|wc)[ \\t]|(?:bash[ \\t]+)?[^\\s\\x28\\x60>]*-reply[.]sh[ \\t]|git[ \\t]+commit[ \\t]|gh[ \\t]+(?:pr|issue)[ \\t]+(?:create|comment|edit|review)[ \\t])[^>\\x60\\x28]*\\Z'
+    return all(re.match(reader, p) for p in uses)
+
+def text_bodies_out(text):
+    # Leaves out each body that only fills a text file which is only read.
+    cut = excise_heredocs(text)
+    if cut is None or not cut[1]:
+        return text
+    main, bodies = cut
+    keep = [main]
+    for is_data, body, reader in bodies:
+        m = re.match(r'\\s*cat[ \\t]*>>?[ \\t]*\\x22?([A-Za-z0-9_./$\\x7b\\x7d-]+[.](?:md|txt))\\x22?\\s*\\Z', reader)
+        joined = '\\n'.join(body)
+        if m and not re.search(r'[$]\\x28|\\x60', joined) and not FEEDS.search(main):
+            is_data = is_data or only_read(m.group(1), main)
+        if not is_data:
+            keep.append(joined)
+    return '\\n'.join(keep)
+
+def dynamic(word):
+    return bool(re.search(r'[$\\x60*?\\x7b\\x5b%+]', word))
+
+def action(words):
+    # The first word that is no option, no value of one and no number.
+    k = 0
+    while k < len(words):
+        w = words[k]
+        if w[:1] == '-':
+            k += 2 if '=' not in w and words[k + 1:k + 2] not in ([], ['merge']) and (w in ('-R', '--repo') or not dynamic(words[k + 1])) else 1
+        elif w.isdigit():
+            k += 1
+        else:
+            return w
+    return ''
+
+VALUED = {'-X', '--method', '-f', '-F', '--field', '--raw-field', '--input', '-H', '--header', '-q', '--jq', '-t', '--template',
+          '--hostname', '--cache', '-p', '--preview'}
+
+def api_lands(call):
+    # call: the text behind the word api up to the end of the command, quotes kept.
+    words = re.findall(r'(?:[^\\s\\x22\\x27]|\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27)+', call)
+    if any(w[:1] in ('$', '\\x60') for w in words):
+        return True  # an open variable or substitution can bring options of its own
+    plain = [w.replace(SQ, '').replace(DQ, '') for w in words]
+    graphql = 'graphql' in plain
+    if not graphql and not any(re.match(r'-(?:X|f|F)|--(?:method|field|raw-field|input)', w) for w in plain):
+        return False
+    if re.search(r'mutation|approve', call, re.I):
+        return True
+    if graphql:
+        query = [w.split('query=', 1)[1] for w in plain if 'query=' in w]
+        return not query or any(q[:1] in ('@', '$', '\\x60', '') for q in query)
+    k = 0
+    while k < len(plain) and plain[k][:1] == '-':
+        k += 2 if plain[k] in VALUED else 1
+    address = plain[k].split('?')[0] if k < len(plain) else ''
+    return not API_PASS.match(address) or dynamic(address.rsplit('/', 1)[-1])
+
+CALLER = r'(?:(?<![A-Za-z0-9_-])gh|[$]\\x7b?[A-Za-z_][A-Za-z0-9_]*\\x7d?)[\\x22\\x27]?\\s+(?:-\\S+\\s+(?:[^\\s-]\\S*\\s+)?)*?'
+
+def may_land(text):
+    text = text_bodies_out(text.replace('\\\\\\n', ' '))
+    if re.search(r'(?<![A-Za-z0-9_.$\\x7b-])gh[ \\t]+[$\\x60]', re.sub(r'[\\x22\\x27\\x5c]', '', text), re.I):
+        return 'open'
+    if LANDS.search(text) or UNREAD.search(text):
+        return 'yes'
+    if len(re.findall(r'(?<![A-Za-z0-9_.-])(?:gh|pr|api)(?![A-Za-z0-9_-])', text, re.I)) > 1000:
+        return 'yes'  # too many places to read in the time a check has
+    elsewhere = bool(FEEDS.search(text) or MRW.search(text))
+    listed = re.sub(r'([,\\x5b(])\\s*\\n\\s*', r'\\1 ', text)
+    # In a list of arguments a bare name behind a comma is a variable of the script.
+    listed = re.sub(r'([\\x22\\x27](?:gh|pr)[\\x22\\x27]\\s*(?:\\x5d\\s*[+]|,))\\s*(?=[*A-Za-z_])', r'\\1 $', listed)
+    for joined in (re.sub(r'[\\x22\\x27\\x5c]', '', text), re.sub(r'[\\x22\\x27\\x5c,\\x5b\\x5d]', ' ', listed)):
+        for m in re.finditer(r'(?<![A-Za-z0-9_./-])pr(?![A-Za-z0-9_./=-])', joined):
+            rest = re.split(r'[;|&\\n)]', joined[m.end():m.end() + 400], maxsplit=1)[0]
+            word = action(rest.split())
+            if re.fullmatch(r'\\W*merge\\W*', word, re.I):
+                return 'yes'
+            if not re.search(CALLER + r'\\Z', joined[max(0, m.start() - 200):m.start()], re.I):
+                continue
+            if re.search(r'[$\\x60\\x7b%]', word) or word[:1] == '+':
+                return 'open'
+            if word.lower() == 'review' and re.search(r'\\s(?:-a|--approve)(?![A-Za-z0-9_-])', rest):
+                return 'yes'
+            if re.match(r'\\)[A-Za-z]', joined[m.end() + len(rest):]) or (not word and elsewhere):
+                return 'yes'
+        named = set(re.findall(r'(?:\\A|[\\n;|&(])\\s{0,20}[$]\\x7b?(gh)(?![A-Za-z0-9_])', joined, re.I))
+        for part in re.split(r'[;\\n]', joined):
+            last = list(GHW.finditer(part))[-1:]
+            if last:
+                named.update(re.findall(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=', part[:last[0].start()]))
+        tool = r'(?<![A-Za-z0-9_.$\\x7b-])gh(?![A-Za-z0-9_-]|\\s*=)' + ''.join(r'|[$]\\x7b?' + n + r'(?![A-Za-z0-9_])\\x7d?' for n in sorted(named))
+        for m in re.finditer(tool, joined, re.I):
+            rest = re.split(r'[;|&\\n)]', joined[m.end():m.end() + 400], maxsplit=1)[0]
+            words = rest.split()
+            while words and words[0][:1] == '-':
+                words = words[2 if words[0] in ('-R', '--repo') else 1:]
+            if dynamic(rest[:1]) or (words and words[0][:1] == '$') or (not words and elsewhere):
+                return 'yes'
+            group = words[0].lower() if words else 'pr'
+            if group == 'alias' and action(words[1:]).lower() in ('set', 'import'):
+                return 'yes'
+            if group in ('pr', 'api'):
+                continue
+            if group not in FIRST:
+                if dynamic(words[0]) or any(re.search('merge', w, re.I) for w in words):
+                    return 'yes'
+                continue
+            verb = action(words[1:]).lower()
+            if verb[:1] == '$' or verb in WRITES and verb not in WRITES_PASS.get(group, ()):
+                return 'yes'
+    # The same call as a list of arguments in a script: commas go, a bare name is one unknown word, a starred one is open.
+    called = re.sub(r'([\\x22\\x27]\\s*,\\s*)\\x5b', r'\\1', listed)
+    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*(?=[A-Za-z_][A-Za-z0-9_.]*\\s*[,\\x5d])', ' VAR ', called)
+    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*[*]', ' $', called)
+    called = re.sub(r'(?<![A-Za-z0-9_])f?([\\x22\\x27])([^\\s\\x22\\x27$][^\\s\\x22\\x27]*)\\1\\s*,?', r'\\2 ', called)
+    for shown in (text, called):
+        for m in re.finditer(CALLER + r'[\\x22\\x27]?api(?=[\\s\\x22\\x27])', shown, re.I):
+            call = re.match(r'(?:[^;|&\\n)\\x22\\x27]|\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27)*', shown[m.end():m.end() + 9000]).group()
+            if len(call) > 8000 or api_lands(call):
+                return 'yes'
+    return ''
+
+def by_web(text):
+    # The landing address or mutation used by another program than gh, which the check behind this one cannot judge.
+    text = text_bodies_out(text.replace('\\\\\\n', ' '))
+    library = r'octokit|(?:from|import)\\s+(?:github3?|ghapi|gidgethub|agithub)(?![A-Za-z0-9_-])|pygithub'
+    if re.search(library, text, re.I) and re.search(r'[.]merge\\s*\\x28|merge_pull_request|pulls[.]merge', text):
+        return True
+    return bool(re.search(library + r'|(?<![A-Za-z0-9_-])(?:curl|wget|urllib|requests[.]|fetch\\x28|httpx|http[.]client|axios|https?[.]request)', text, re.I)
+        and (re.search(r'/pulls/[^/\\s]+/merge(?![A-Za-z0-9_-])', text) and re.search(r'(?<![A-Za-z])put(?![A-Za-z])', text, re.I)
+             or re.search(r'mergePullRequest|PullRequestAutoMerge', text)))
+
+def built(text):
+    # A command put together from parts and then run: its words cannot be followed, so both names anywhere in the text are enough.
+    text = text_bodies_out(text.replace('\\\\\\n', ' '))
+    if not (re.search(r'(?<![A-Za-z0-9_.-])gh(?![A-Za-z0-9_-])', text, re.I) and re.search(r'(?<![A-Za-z0-9_-])merge(?![A-Za-z0-9_-])', text, re.I)):
+        return False
+    if re.search(r'(?<![A-Za-z0-9_-])(?:eval|(?:sh|bash|zsh|dash|ksh)[ \\t]+-[a-z]*c)[ \\t][^\\n;|&]{0,2000}[$\\x60]', text):
+        return True
+    names = sorted(set(re.findall(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)[+]?=', text)))[:200]
+    return bool(names) and bool(re.search(r'(?:\\A|[\\n;|&(]|(?<![A-Za-z0-9_-])(?:do|then|else|exec|command))\\s{0,20}\\x22?[$]\\x7b?(?:' + '|'.join(names) + r')(?![A-Za-z0-9_])', text))
+
+def runs_later(text):
+    # A landing kept as text and then run by the same command: from a variable, or from a file that echo or printf fills.
+    held = r'(?<![A-Za-z0-9_./-])pr\\s[^\\x22\\x27\\n]{0,400}merge'
+    names = set(re.findall(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=[\\x22\\x27][^\\x22\\x27\\n]{0,200}?' + held, text))
+    if names and re.search(r'(?:[\\n;|&(]|(?<![A-Za-z0-9_-])(?:do|then|else|eval|exec|command))\\s{0,20}\\x22?[$]\\x7b?(?:' + '|'.join(sorted(names)) + r')(?![A-Za-z0-9_])', text):
+        return True
+    parts = re.split(r'[\\n;|&]', text)
+    files = set(m.group(1) for p in parts for m in re.finditer(r'(?:echo|printf)\\s.{0,400}?' + held + r'[^\\n>]{0,400}>>?[ \\t]{0,20}([A-Za-z0-9_./-]+)', p))
+    if len(files) > 20 or any(re.search(runs_file(f), p) for f in files for p in parts if not re.match(r'\\s*(?:echo|printf)\\s', p)):
+        return True
+    return False
+
+if by_web(sys.argv[1]):
+    refuse('a merge by the web interface without gh cannot be checked here; use the plain form of gh')
+if not re.search('gh', sys.argv[1], re.I):
+    sys.exit(0)  # no gh in it: only the question above is asked
+landing = may_land(sys.argv[1])
+if landing == 'open':
+    refuse('the action behind gh comes from a variable or substitution at run time, so it could be a merge; write the action out')
+if built(sys.argv[1]):
+    refuse('a command that names gh and merge is put together from parts and then run; write it out in one piece')
+if landing and runs_later(sys.argv[1]):
+    refuse('a merge is kept as text and run later in the same command; run the plain form itself')
+if landing and re.search(r'[|]&?[ \\t]*(?:\\S*/)?(?:at|batch|crontab|ssh|tmux)(?![A-Za-z0-9_-])', sys.argv[1]):
+    refuse('a text that holds a merge is piped into a program that runs it later or elsewhere')
+if re.search(r'(?<![A-Za-z0-9_-])(?:xargs|parallel)(?![A-Za-z0-9_-])[^;|&\\n]{0,300}\\sgh(?:\\s+pr)?\\s*(?:[;|&\\n]|\\Z)', sys.argv[1]):
+    refuse('xargs hands gh its action at run time, so it could be a merge; write the action out')
+if not landing:
+    sys.exit(0)
+
 # 24 Dec 2026: the key read that CLAUDE.md gives every session prints one key and never a command. This exact text, and no
 # other substitution, is read as a plain word, so a note naming gh in the same command is not refused for it.
 sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null)', 'KEY')
@@ -5000,43 +5184,10 @@ sys.argv[1] = sys.argv[1].replace('$(node .instar/scripts/secret-get.mjs authTok
 # could spell a command. %n, %t and spaces at an end would vanish in the shell and join two words; so only a quoted
 # format may hold spaces, inside it, and no letter, digit or underscore may touch the clock.
 sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_])[$]\\(date(?: -u)? (?:[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9:.,/_TZ-])*|([\\x27\\x22])[+]%[YymdHMSFTRDzZsjabIu](?:%[YymdHMSFTRDzZsjabIu]|[0-9 :.,/_TZ-])*(?<=[A-Za-z])\\1)\\)(?![A-Za-z0-9_])', 'CLOCK', sys.argv[1])
-# 26 Dec 2026: where every gh is a literal read, the fields and the list filter that only read the merge state are read
-# as plain words. A plain variable may stand behind pr and run reads: it adds arguments, and none of them writes.
-if all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
-    sys.argv[1] = re.sub(r'(?<![A-Za-z0-9_-])(?:merged(?:At|By)?|merge(?:able|Commit|StateStatus)|autoMergeRequest)(?![A-Za-z0-9_-])', 'FIELD', sys.argv[1])
-# 26 Dec 2026: two forms that hold the word gh and can never start it are read as plain words for this one check.
-# (1) A variable named gh in any case. Every place that sets it is a statement of its own that always runs in this shell (no
-# heredoc, function, subshell, pipe, open quote, condition or loop around it) before the first use, and gives it one plain
-# word that is not gh. Every use is an argument of a reading command or of a script with a literal name. (2) The quoted search word of a grep that
-# starts a command, behind flags without a value, with nothing in it that the shell would run or end a command at.
-def plain_words(text):
-    lit = r'[A-Za-z0-9_./:@%+,=-]+'
-    begin = r'(?:\\A|[\\n;|&\\x28])[ \\t]*'
-    for name in set(re.findall(r'(?<![A-Za-z0-9_.-])gh(?==)', text, re.I)):
-        ref = r'[$](?:' + name + r'(?![A-Za-z0-9_])|[{]' + name + r'[}])'
-        sets = list(re.finditer(r'(?:\\A|(?<=[\\n;]))[ \\t]*' + name + r'=([A-Za-z0-9_./:@%+,-]+)(?=[ \\t]*(?:[\\n;]|\\Z))', text))
-        uses = list(re.finditer(ref, text))
-        data = re.compile(begin + r'(?:[A-Za-z_][A-Za-z0-9_]*=' + lit + r'[ \\t]+)*(?:cat|cmp|cut|diff|echo|[ef]?grep|head|ls|printf|tail|wc|'
-            + r'(?:bash|sh|zsh|node|python3)[ \\t]+[A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:[ \\t]+(?:' + lit + r'|\\x22[^\\x22$\\x60\\\\\\n]*\\x22|' + ref + r'))*[ \\t]+\\x22?\\Z')
-        def real(m):
-            before = re.sub(r'\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27', '', text[:m.start()])
-            if any(len(re.findall(r'(?<![A-Za-z0-9_.$/-])(?:' + a + r')(?![A-Za-z0-9_.=/-])', before)) != len(re.findall(r'[\\n;][ \\t]*' + z + r'(?![A-Za-z0-9_.=/-])', before))
-                   for a, z in (('if', 'fi'), ('for|while|until|select', 'done'), ('case', 'esac'), (r'(?<!\\S)[{](?!\\S)', '[}]'))):
-                return False
-            return not (GHW.search(m.group(1)) or re.search(r'[\\x22\\x27]|[|&\\\\][ \\t\\n]*\\Z', before)) and before.count(chr(40)) == before.count(chr(41))
-        if '<<' in text or re.search(r'\\x28[ \\t]*\\x29|(?<![A-Za-z0-9_])function(?![A-Za-z0-9_])', text):
-            continue
-        if len(sets) != len(re.findall(r'(?<![A-Za-z0-9_])' + name + r'[+]?=', text)) or not all(real(m) for m in sets):
-            continue
-        if any(u.start() < sets[-1].end() or not data.search(text[:u.start()]) for u in uses):
-            continue
-        text = re.sub(r'(?<![A-Za-z0-9_.-])' + name + r'=|' + ref, 'WORD', text)
-    word = r'(?:[^\\x22\\x27$\\x60;&|\\x28\\x29<>\\\\\\n]|\\\\[|.])*'
-    return re.sub(r'(' + begin + r'[ef]?grep(?:[ \\t]+-[acEFHhilnoqrRsvwx]+)*[ \\t]+)(?:\\x22' + word + r'\\x22|\\x27' + word + r'\\x27)', r'\\1WORD', text)
-judged = sys.argv[1] if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) else plain_words(sys.argv[1])
-if GHW.search(judged) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
-    if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(judged, m.end()) for m in GHW.finditer(judged)):
-        refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
+# 15 Dec 2026: a substitution beside a landing is refused before heredoc handling and before any early exit: the tokenizer splits
+# it off, so what it adds would go unseen. A single-quoted one counts too.
+if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
+    refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
 src = strip_quoted_heredocs(sys.argv[1])
 if src == sys.argv[1] and '<<' in src:
     excised = excise_heredocs(src)
@@ -5045,7 +5196,7 @@ if src == sys.argv[1] and '<<' in src:
             refuse('a heredoc in a command with gh and merge could not be read')
     else:
         src = excised[0]
-        for is_data, body in excised[1]:
+        for is_data, body, _ in excised[1]:
             if not is_data and GHW.search(sys.argv[1]) and any(re.search('merge', b, re.I) for b in body):
                 refuse('a heredoc body that its command may run mentions merge')
 src = src.replace('\\\\\\n', '')  # bash removes backslash-newline before it runs anything
@@ -5282,6 +5433,8 @@ for ci, words in enumerate(cmds):
         continue
     if cmd_l in INERT:
         continue
+    while cmd_l == 'git' and rest[:1] == ['-C']:
+        rest = rest[2:]  # a folder to work in changes nothing about what git does with its words
     if cmd_l == 'git' and rest[:1] and rest[0] in ('log', 'show', 'grep', 'diff', 'blame', 'shortlog'):
         continue  # these read history; none runs its arguments
     if cmd_l == 'git' and rest[:1] in (['commit'], ['tag']):
