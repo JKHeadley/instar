@@ -86,6 +86,7 @@ export function mountPairPage(doc, {
     for (const e of [...inflight]) e.abort();
     inflight.clear();
     if (deadline !== null) { clearDeadline(deadline); deadline = null; }
+    askedOwner.clear(); // the next unlock may ask again
     body.replaceChildren(); status.textContent = '';
     showPin(message);
   }
@@ -366,7 +367,7 @@ export function mountPairPage(doc, {
     }
   }
 
-  // Devices the owner was asked about: no second tap here, because each one asks the owner again.
+  // Devices the owner was asked about: no second tap until "Check again" or a new unlock, because each one asks the owner again.
   const askedOwner = new Set();
 
   /** What a removal really did. "Removed." needs the agent's confirmation and a fresh list that agrees. */
@@ -403,7 +404,7 @@ export function mountPairPage(doc, {
     make('span', { cls: 'pair-device-name', text: r.name }, words);
     const asked = askedOwner.has(r.id);
     make('span', { cls: 'pair-device-detail', text: `${r.what[0].toUpperCase()}${r.what.slice(1)} · ${asked ? 'Not removed yet. The owner was asked.' : r.detail}` }, words);
-    if (asked) make('button', { cls: 'pair-remove', text: 'Check again', type: 'button' }, row).addEventListener('click', () => { void refreshPaired(); });
+    if (asked) make('button', { cls: 'pair-remove', text: 'Check again', type: 'button' }, row).addEventListener('click', () => { askedOwner.delete(r.id); void refreshPaired(); });
     if (!r.removable || asked) return;
     const remove = make('button', { cls: 'pair-remove', text: 'Remove', type: 'button', attrs: { 'aria-label': `Remove ${r.name}` } }, row);
     remove.addEventListener('click', () => {

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-one-question-and-a-fresh-list",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:26:56.471Z",
+  "artifactPath": "upgrades/side-effects/group-one-question-and-a-fresh-list.md",
+  "artifactSha256": "82df94b48adc6f0e2d453f34d914faa190303e4a99484c9bd55a14164b42844e",
+  "coveredFiles": [
+    "dashboard-pair/pair.js",
+    "src/core/AutoUpdater.ts",
+    "tests/unit/dashboard-pair-page.test.ts",
+    "tests/unit/graceful-updates-phase2.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/one-question-and-a-fresh-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-question-and-a-fresh-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97484d263a39b6e452485574559a7cdfa8d71773714da8f65919be3994fe9d41",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T22:26:56.975Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

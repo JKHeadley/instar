@@ -644,7 +644,7 @@ describe('Phase 2C: Notify-only mode (autoApply: false)', () => {
     expect(calls.length).toBeGreaterThan(0);
     const msg = calls[0][1] as string;
     expect(msg).toContain('Auto-updates are off');
-    expect(msg).toContain('apply the update');
+    expect(msg).toBe("I'm running v0.9.8. Auto-updates are off. Would you like me to install v0.9.9 now? This would leave auto-updates off.");
   });
 
   it('does not re-notify on subsequent ticks for same version', async () => {

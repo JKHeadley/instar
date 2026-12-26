@@ -437,6 +437,31 @@ describe('the pairing code page', () => {
       expect(posts(h)).toBe(1);
     });
 
+    const ownerAsked = () => json(202, { pending: 'pending-owner-confirm', detail: 'The owner confirms removing it in their private chat.' });
+
+    it('the owner was asked and the phone is still active: "Check again" only reads, and brings Remove back', async () => {
+      const h = await removes(ownerAsked, lists('active'));
+      expect(removeButton(h)).toBeUndefined();
+      [...h.doc.querySelectorAll('button')].find((b) => b.textContent === 'Check again')!.click();
+      await flush();
+      expect(posts(h)).toBe(1);
+      expect(text(h)).not.toContain('The owner was asked.');
+      expect(removeButton(h)!.disabled).toBe(false);
+    });
+
+    it('a new unlock forgets that the owner was asked', async () => {
+      const h = await removes(ownerAsked, lists('active'));
+      expect(removeButton(h)).toBeUndefined();
+      const waiting = h.answers['GET /mobile/pairing-approvals']!;
+      h.answers['GET /mobile/pairing-approvals'] = () => json(403, { error: 'operator-session-required' });
+      h.intervals[0]!(); await flush();
+      expect(text(h)).toContain('Your unlock ran out');
+      h.answers['GET /mobile/pairing-approvals'] = waiting;
+      await unlock(h);
+      expect(text(h)).not.toContain('The owner was asked.');
+      expect(removeButton(h)!.disabled).toBe(false);
+    });
+
     it.each<[string, () => Response]>([
       ['still shows it as active', lists('active')],
       ['does not hold it', () => json(200, { devices: [] })],
