@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-a-finished-run-is-not-held-for-foreign-files",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T02:11:34.868Z",
+  "artifactPath": "upgrades/side-effects/group-a-finished-run-is-not-held-for-foreign-files.md",
+  "artifactSha256": "00d54541aaf8d2a7979abdcc9eb35edfeabc3efe4e60d359005224b09ae84b6b",
+  "coveredFiles": [
+    "src/core/FileWriterRecord.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/ScopeAccretionSweep.ts",
+    "src/data/state-coherence-registry.json",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/hookEventDispatch.ts",
+    "src/server/routes.ts",
+    "tests/integration/scope-accretion-routes.test.ts",
+    "tests/unit/promotion-catch-up.test.ts",
+    "tests/unit/scope-accretion-foreign-files.test.ts",
+    "tests/unit/upgrade-guide-check.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/a-finished-run-is-not-held-for-foreign-files.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-finished-run-is-not-held-for-foreign-files.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "798c2416f778e8da0631c083686ebc99811b7ae7e8ada73ec028149df4bdb364",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T02:11:36.165Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

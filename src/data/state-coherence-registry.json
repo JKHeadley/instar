@@ -3796,6 +3796,23 @@
         "access": "whole-sync",
         "note": "One timestamp per issuer conversation that has orders; rewritten whole on each pass."
       }
+    },
+    {
+      "category": "file-writers",
+      "description": "Which conversation wrote a document or script with the Write or Edit tool, and when (FileWriterRecord). Its one reader is the scope-accretion sweep, which stops charging a run for a file only when this record proves that another conversation made it. Paths, conversation ids and times; never contents. Machine-local by design: it speaks about checkouts on this machine's disk. A lost or damaged record proves nothing, and the hold counts as before.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/file-writers.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "bounded-size",
+        "access": "whole-sync",
+        "note": "At most 1,000 paths, none older than seven days; rewritten whole, at most once in 30 seconds per path and conversation."
+      }
     }
 ]
 }

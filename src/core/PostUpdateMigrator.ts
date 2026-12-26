@@ -23383,7 +23383,14 @@ if [ -f "\$GUIDE_FILE" ]; then
   echo "   - Focus on WHAT you can now do and HOW to use it"
   echo "   - If similar notes exist in MEMORY.md, update rather than duplicate"
   echo "   - This ensures you KNOW about these capabilities in every future session"
-  echo "5. After messaging the user and updating memory, run: instar upgrade-ack"
+  # The same hook can run in a different agent home after a sync.
+  ACK_DIR=$(CDPATH= cd -- "\${INSTAR_AGENT_HOME:-\${CLAUDE_PROJECT_DIR:-.}}/.instar" 2>/dev/null && pwd)
+  ACK_CLI="$ACK_DIR/shadow-install/node_modules/instar/dist/cli.js"
+  if [ -n "$ACK_DIR" ] && [ -x "$ACK_DIR/bin/node" ] && [ -f "$ACK_CLI" ]; then
+    printf '5. After messaging the user and updating memory, run: %q %q upgrade-ack\\n' "$ACK_DIR/bin/node" "$ACK_CLI"
+  else
+    echo "5. After messaging the user and updating memory, run: instar upgrade-ack"
+  fi
   echo ""
   echo "--- UPGRADE GUIDE CONTENT ---"
   echo ""

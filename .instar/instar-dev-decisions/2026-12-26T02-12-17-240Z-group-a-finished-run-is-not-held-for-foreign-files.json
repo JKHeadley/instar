@@ -1,0 +1,137 @@
+{
+  "ts": "2026-12-26T02:12:17.240Z",
+  "slug": "group-a-finished-run-is-not-held-for-foreign-files",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 255,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/FileWriterRecord.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ScopeAccretionSweep.ts",
+      "src/data/state-coherence-registry.json",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/hookEventDispatch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 245,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "798c2416f778e8da0631c083686ebc99811b7ae7e8ada73ec028149df4bdb364",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T02-11-34-868Z-group-a-finished-run-is-not-held-for-foreign-files-debcc6ba.json",
+      "hash": "4742a164fbaf7798ba71060130a194aac82e4918",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-finished-run-is-not-held-for-foreign-files.md",
+      "hash": "d541485ca785018ed41c0a4217a427b46fcafb9a",
+      "stagedHash": "d541485ca785018ed41c0a4217a427b46fcafb9a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 100
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/FileWriterRecord.ts",
+        "added": 168,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4922a9929ec0513f1fbe93fbf5e1ef114e97daa3"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "dcc1035acaf7b1fd423b5f44f4d4818b5de9bfde",
+        "stagedBlob": "7e6d988c0437e813fae917b8eb3928fe2d43eedb"
+      },
+      {
+        "path": "src/core/ScopeAccretionSweep.ts",
+        "added": 38,
+        "deleted": 4,
+        "baseBlob": "12d8a21a0069eae4d6bb5d6ce16e59d73ce86870",
+        "stagedBlob": "325d493a1023b462a3133cd037de1006ede57df8"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "7b108ecf9dd15b670e64cb770d3ffc194893a8b7",
+        "stagedBlob": "fb8c9fdc31ad6d0e76a4d8f66851ea6fdace383b"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "f433a538c4e924897fc8c1093bb18bb65ad55529",
+        "stagedBlob": "1ee18224e6e2bebeb746b116e886076a73fec7d9"
+      },
+      {
+        "path": "src/server/hookEventDispatch.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e5ea7966d91b3ba773f1ef0f8aad3a5cd9865b36",
+        "stagedBlob": "46b5122485377163a99e8ae87211b68f80c08461"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "c97476d6d6249faddfea15ae75dbb8ba99071833"
+      }
+    ]
+  }
+}

@@ -804,6 +804,7 @@ import {
   type SweepResult,
   type AccretedArtifact,
 } from '../core/ScopeAccretionSweep.js';
+import { FileWriterRecord } from '../core/FileWriterRecord.js';
 import { resolveCorroboration } from '../core/ScopeAccretionCorroboration.js';
 import { ScopeAccretionRatifier } from '../core/ScopeAccretionRatifier.js';
 import {
@@ -5338,6 +5339,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // routes) can reference it lexically; the gate/route logic lives with the
   // other /autonomous routes below.
   const autonomousRunStore = new AutonomousRunStore(ctx.config.stateDir);
+  const fileWriters = new FileWriterRecord(ctx.config.stateDir);
   const goalRealignmentLedger = new PriorityLedger({ stateDir: ctx.config.stateDir });
 
   // Periodic Goal Re-Alignment Phase 1 pull surface. The route is the only
@@ -8835,8 +8837,12 @@ export function createRoutes(ctx: RouteContext): Router {
     recordToolCall: () => reflectionMetrics.recordToolCall(),
     observeToolAction: (i) => getJevCirclesShadow()?.observe(i),
     recordCommit: () => homeostasisMonitor.recordCommit(),
-    recordAdvisoryArtifact: ({ filePath, toolName, sessionId }) => {
+    recordAdvisoryArtifact: ({ filePath, toolName, sessionId, instarSid, cwd }) => {
       const mapped = autonomousRunStore.resolveSession(sessionId);
+      // Two answers that differ are no answer: the hold then counts the file.
+      const topic = instarSid ? ctx.sessionManager?.getSessionById?.(instarSid)?.telegramTopicId : undefined;
+      const known = new Set([mapped?.topicId, topic === undefined ? undefined : String(topic)].filter((t) => t !== undefined));
+      fileWriters.record(filePath, cwd, known.size === 1 ? [...known][0]! : null);
       if (mapped) {
         autonomousRunStore.appendAdvisoryArtifact(mapped.topicId, mapped.runId, { filePath, toolName, sessionId });
       }
@@ -10177,6 +10183,7 @@ export function createRoutes(ctx: RouteContext): Router {
     const sweep = await runAccretionSweep(rec, {
       readGit: scopeAccretionReadGitAsync,
       worktreesDir: path.join(ctx.config.projectDir, '.worktrees'),
+      foreign: fileWriters.forRun(rec.topicId, rec.startedAt),
     });
     const declared = parseDeclaredDeliverables(rec.condition, rec.declaredDeliverables);
     const preliminary = computeUnbuiltSet(sweep, declared, rec.ratifiedArtifacts, rec.corroborated);

@@ -15,6 +15,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { AutonomousRunRecord, SweepBaseRoot } from './AutonomousRunStore.js';
+import type { ForeignFiles } from './FileWriterRecord.js';
 
 export type ArtifactClass = 'deliverable' | 'companion' | 'scratch' | 'out-of-allowlist-doc';
 
@@ -56,6 +57,8 @@ export interface SweepDeps {
   maxPaths?: number;
   /** Agent-home worktree convention dir (`<agentHome>/.worktrees`); optional. */
   worktreesDir?: string;
+  /** What is PROVEN to be another conversation's work is not charged. Absent: everything is. */
+  foreign?: ForeignFiles;
 }
 
 const MAX_PATHS_DEFAULT = 200;
@@ -272,6 +275,8 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
       suspected = true;
       return; // advisory only — never enters the artifact set (§2.4)
     }
+    // Before the clamp: proven foreign paths must not push the run's own off the list.
+    if (deps.foreign?.isForeign(path.join(root, relPath))) return;
     if (seen.size >= maxPaths) {
       truncated = true;
       return;
@@ -289,6 +294,36 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
       return;
     }
     seen.set(key, { path: relPath, root, cls, deleted, committed });
+  };
+
+  /**
+   * `git log --branches` lists the branches of EVERY linked checkout, so a commit made in one of
+   * them also shows up in all others, as a file that is "deleted" there. Such a path is foreign
+   * only if it is proven foreign in the checkout that holds it AND every commit here that brought
+   * it is part of that checkout's history. Any doubt or git failure keeps it.
+   */
+  const foreignCommits = async (r: SweepRoot, committed: string[]): Promise<Set<string>> => {
+    const out = new Set<string>();
+    const byCheckout = new Map<string, string[]>();
+    for (const p of new Set(committed)) {
+      if (!deps.foreign || !classifyArtifactPath(p) || fs.existsSync(path.join(r.root, p))) continue;
+      const [checkout] = deps.foreign.foreignCheckouts(p);
+      if (checkout) byCheckout.set(checkout, [...(byCheckout.get(checkout) ?? []), p]);
+    }
+    for (const [checkout, paths] of byCheckout) {
+      if (budgetLeft() <= 0) break;
+      try {
+        const git = (args: string[], cwd: string) => deps.readGit(args, cwd, Math.min(perRoot, Math.max(budgetLeft(), 1)));
+        const head = (await git(['rev-parse', 'HEAD'], checkout)).trim();
+        if (!/^[0-9a-f]{40,64}$/.test(head)) continue;
+        const others = await git(['log', '--branches', '--not', r.startSha!, head, '--diff-filter=ACR', '--name-only', '--pretty=format:', '--', ...paths], r.root);
+        const elsewhere = new Set(others.split('\n').map((l) => l.trim()));
+        for (const p of paths) if (!elsewhere.has(p)) out.add(p);
+      } catch {
+        /* @silent-fallback-ok — without proof the path stays charged, as before */
+      }
+    }
+    return out;
   };
 
   // ── Per-root arms ──
@@ -328,10 +363,9 @@ export async function runAccretionSweep(record: AutonomousRunRecord, deps: Sweep
           // fetched peer work is never attributed).
           ['log', '--branches', '--not', r.startSha, '--diff-filter=ACR', '--name-only', '--pretty=format:'];
       const out = await deps.readGit(logArgs, r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
-      for (const line of out.split('\n')) {
-        const p = line.trim();
-        if (p) record1(p, r.root, true, false);
-      }
+      const committed = out.split('\n').map((line) => line.trim()).filter(Boolean);
+      const foreign = await foreignCommits(r, committed);
+      for (const p of committed) if (!foreign.has(p)) record1(p, r.root, true, false);
     } catch {
       degraded = true;
     }

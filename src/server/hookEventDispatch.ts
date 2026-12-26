@@ -24,7 +24,7 @@ export interface HookEventDispatchDeps {
   /** Homeostasis commit counter (signal-only). */
   recordCommit?: () => void;
   /** Scope-accretion advisory ledger (Write/Edit attribution). */
-  recordAdvisoryArtifact?: (input: { filePath: string; toolName: string; sessionId: string }) => void;
+  recordAdvisoryArtifact?: (input: { filePath: string; toolName: string; sessionId: string; instarSid: string; cwd?: string }) => void;
   sessionManager?: {
     getSessionById(id: string): { claudeSessionId?: string } | undefined;
     setClaudeSessionId(instarSessionId: string, claudeSessionId: string, reporterParent?: number, codexThread?: boolean): void;
@@ -72,7 +72,7 @@ export function dispatchHookEvent(deps: HookEventDispatchDeps, payload: HookEven
       // Scope-accretion ADVISORY tool-event ledger (R18).
       const filePath = typeof payload.file_path === 'string' ? payload.file_path : '';
       if (filePath && sessionId && (toolName === 'Write' || toolName === 'Edit')) {
-        deps.recordAdvisoryArtifact?.({ filePath, toolName, sessionId });
+        deps.recordAdvisoryArtifact?.({ filePath, toolName, sessionId, instarSid, cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined });
       }
       break;
     }
