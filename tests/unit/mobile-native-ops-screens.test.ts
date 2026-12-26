@@ -21,6 +21,30 @@ describe('summarizeJobs', () => {
     expect(r.find((j) => j.slug === 'late')).toMatchObject({ status: 'late', needsLook: true });
     expect(r.find((j) => j.slug === 'edge')!.status).toBe('ok');
   });
+  describe('a job planned for one moment', () => {
+    const AT = '2026-11-01T16:38:00Z';
+    const once = (state: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => job('one-time', { lastResult: 'success', lastRun: '2026-11-01T16:38:01.000Z', consecutiveFailures: 0, ...state }, { schedule: AT, ...extra });
+    it('says that it is finished after its successful run, with a status the app knows', () => {
+      expect(summarizeJobs({ jobs: [once()] }, NOW).jobs[0]).toMatchObject({ status: 'ok', statusLine: 'Finished, runs only once', needsLook: false, nextRunAt: null });
+    });
+    it('stands behind the healthy jobs that still have a next run', () => {
+      const r = summarizeJobs({ jobs: [once(), job('daily', { nextScheduled: at(3_600_000) }), job('unknown', {})] }, NOW).jobs;
+      expect(r.map((j) => j.slug)).toEqual(['unknown', 'daily', 'one-time']);
+    });
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, string, string]>([
+      ['recurring without a next time', {}, { schedule: '0 * * * *' }, 'next-unknown', 'Next run unknown'],
+      ['still in the future', { lastRun: undefined, lastResult: undefined, nextScheduled: at(3_600_000) }, { schedule: at(3_600_000) }, 'ok', 'Next run in 1 h'],
+      ['started early by hand, no next time', { lastRun: '2026-11-01T16:37:59.000Z' }, {}, 'next-unknown', 'Next run unknown'],
+      ['failed', { lastResult: 'failure', consecutiveFailures: 1 }, {}, 'failing', 'Failed its last run'],
+      ['a repeat is waiting', { pendingRetry: { dueAt: NOW + 60_000, attempt: 1, reason: 'made up' } }, {}, 'next-unknown', 'Next run unknown'],
+      ['never ran', { lastRun: undefined, lastResult: undefined }, {}, 'next-unknown', 'Next run unknown'],
+      ['switched off', {}, { enabled: false }, 'off', 'Switched off'],
+      ['on another machine', {}, { runsOnThisMachine: false }, 'elsewhere', 'Not set to run on these machines'],
+      ['no time zone', {}, { schedule: '2026-11-01T16:38:00' }, 'next-unknown', 'Next run unknown'],
+    ])('stays as it was: %s', (_name, state, extra, status, statusLine) => {
+      expect(summarizeJobs({ jobs: [once(state, extra)] }, NOW).jobs[0]).toMatchObject({ status, statusLine });
+    });
+  });
   it('a job that does not run here is never late', () => {
     const r = summarizeJobs({ jobs: [job('x', { nextScheduled: at(-3_600_000) }, { runsOnThisMachine: false })] }, NOW).jobs;
     expect(r[0].status).toBe('elsewhere');

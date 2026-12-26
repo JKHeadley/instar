@@ -6,6 +6,8 @@
 //                   more than 10 min in the past AND it is not running. A disabled or
 //                   out-of-scope job is never late; no recorded time → "next run unknown".
 //                   The words are "past its recorded next-run time", never "missed".
+//   finished      = planned for one moment (a full timestamp with its time zone), run with
+//                   success at or after it, no next run and no repeat waiting.
 //   running long  = running for more than twice its usual duration (the median of its
 //                   measured runs, else its declared expected duration; no baseline → no claim).
 //   skipped       = a skip-ledger event with its recorded reason, or "no reason recorded".
@@ -26,13 +28,21 @@ export const COMING_UP = 3;
 
 const PRIORITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
 // Worst-first, for the status a grouped row shows and for "failing first" sorting.
-const SEVERITY = { failing: 6, late: 5, 'running-long': 4, 'next-unknown': 3, running: 2, ok: 1, elsewhere: 0, off: 0 };
+const SEVERITY = { failing: 6, late: 5, 'running-long': 4, 'next-unknown': 3, running: 2, ok: 1, finished: 1, elsewhere: 0, off: 0 };
 export const NEEDS_LOOK = new Set(['failing', 'late', 'running-long']);
 
 // ── words ──────────────────────────────────────────────────────────────────
-/** A cron expression in plain words; the raw text stays in Details. */
+/** The one moment a job is planned for, or null. Without a time zone the moment depends on the machine, so it does not count. */
+function onceAt(schedule) {
+  const full = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(schedule);
+  const at = full ? Date.parse(schedule) : NaN;
+  return Number.isFinite(at) ? at : null;
+}
+function onceWords(at) { return `Once on ${new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} at ${clock(at)}`; }
+/** A cron expression or one moment in plain words; the raw text stays in Details. */
 export function scheduleWords(cron) {
   if (!cron || typeof cron !== 'string') return 'no schedule';
+  if (onceAt(cron) !== null) return onceWords(onceAt(cron));
   const parts = cron.trim().split(/\s+/);
   if (parts.length < 5) return cron;
   const [min, hour, dom, mon, dow] = parts;
@@ -136,7 +146,7 @@ export function baselineFor(job, medians = {}) {
 // ── one job on one machine ─────────────────────────────────────────────────
 /**
  * The status of one job on one machine.
- * kind: off | running-long | running | failing | late | elsewhere | next-unknown | ok
+ * kind: off | running-long | running | failing | late | elsewhere | finished | next-unknown | ok
  */
 export function entryStatus(e, now = Date.now(), medians = {}) {
   const s = e.state || {};
@@ -160,10 +170,17 @@ export function entryStatus(e, now = Date.now(), medians = {}) {
   // warning-path: row
   if (failures) return { kind: 'failing', tone: 'bad', words: [failWords, lateWords].filter(Boolean).join(' · '), failures, late };
   if (!e.local) return { kind: 'elsewhere', tone: null, words: machinesWords(e.job), failures };
+  if (finishedOnce(e.job, s)) return { kind: 'finished', tone: null, words: 'finished, runs only once', failures };
   if (!Number.isFinite(next)) return { kind: 'next-unknown', tone: 'unknown', words: 'next run unknown', failures };
   // warning-path: row
   if (late) return { kind: 'late', tone: 'attn', words: lateWords, byMs: now - next, failures, late: true };
   return { kind: 'ok', tone: null, words: next > now ? `next ${until(next, now)}` : 'due now', next, failures };
+}
+
+/** Planned for one moment and done: a success at or after it, nothing recorded to come. */
+function finishedOnce(job, s) {
+  const at = onceAt(job && job.schedule);
+  return at !== null && s.lastResult === 'success' && Date.parse(s.lastRun) >= at && !s.nextScheduled && !s.pendingRetry;
 }
 
 function lastRunWords(s, now) {
@@ -202,6 +219,7 @@ export function jobRow(entries, now = Date.now(), medians = {}) {
   else if (kind === 'off') end = 'off';
   else if (nextAt) end = until(nextAt, now);
   else if (kind === 'next-unknown') end = 'next unknown';
+  else if (kind === 'finished') end = 'finished';
   else end = '';
   return {
     key: `job:${job.slug}`, slug: job.slug, main: job.name || job.slug, sub, end, tone: worst.status.tone, kind, needsLook,
@@ -369,7 +387,7 @@ export function buildSetupIssues(migRes, recRes, dismissed = new Set()) {
 /** The sentence at the top of a job's sheet, for one machine's entry. */
 export function storySentence(entry, status, now = Date.now(), lastRun = null) {
   const s = entry.state || {};
-  const bits = [`Runs ${scheduleWords(entry.job.schedule).replace(/^Every/, 'every').replace(/^Daily/, 'daily').replace(/^Weekdays/, 'weekdays').replace(/^Monthly/, 'monthly').replace(/^Yearly/, 'yearly')}.`];
+  const bits = [`Runs ${scheduleWords(entry.job.schedule).replace(/^Every/, 'every').replace(/^Daily/, 'daily').replace(/^Weekdays/, 'weekdays').replace(/^Monthly/, 'monthly').replace(/^Yearly/, 'yearly').replace(/^Once/, 'once')}.`];
   if (!entry.enabled) bits.push('It is switched off.');
   else if (!entry.local) bits.push(`It ${machinesWords(entry.job)}, not here.`);
   if (status.kind === 'running' || status.kind === 'running-long') bits.push(`It has been running ${status.runningFor !== null && status.runningFor !== undefined ? `for ${spell(status.runningFor)}` : 'since an unrecorded time'}${status.kind === 'running-long' ? `, longer than its usual ${spell(status.usual.seconds)}` : ''}.`);
@@ -379,7 +397,8 @@ export function storySentence(entry, status, now = Date.now(), lastRun = null) {
   } else bits.push('It has not run yet.');
   if (entry.enabled && entry.local && status.kind !== 'running' && status.kind !== 'running-long') {
     const next = Date.parse(s.nextScheduled);
-    if (!Number.isFinite(next)) bits.push('Next run unknown.');
+    if (status.kind === 'finished') bits.push('It is finished and does not run again by itself.');
+    else if (!Number.isFinite(next)) bits.push('Next run unknown.');
     else if (status.kind === 'late') bits.push(`Its recorded next-run time was ${ago(next, now)} and it is not running.`);
     else if (next > now) bits.push(`Next ${until(next, now)} (${whenWords(next, now)}).`);
     else bits.push(`Its recorded next-run time was ${ago(next, now)}.`);
@@ -395,7 +414,7 @@ export function storyLines(entry, status, now = Date.now()) {
   if (s.lastError) lines.push({ label: 'Last error', text: String(s.lastError) });
   if (entry.enabled && entry.local) {
     const next = Date.parse(s.nextScheduled);
-    lines.push({ label: 'Next run', text: Number.isFinite(next) ? `${whenWords(next, now)}${next > now ? ` (${until(next, now)})` : ' (recorded; now past)'}` : 'unknown' });
+    lines.push({ label: 'Next run', text: Number.isFinite(next) ? `${whenWords(next, now)}${next > now ? ` (${until(next, now)})` : ' (recorded; now past)'}` : status.kind === 'finished' ? 'none, it runs only once' : 'unknown' });
   }
   lines.push({ label: 'Origin', text: originWords(entry.job) });
   return lines;

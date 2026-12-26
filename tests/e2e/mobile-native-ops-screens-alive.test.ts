@@ -22,6 +22,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { DEVICE_ALLOWLIST } from '../../src/server/mobilePairingRoutes.js';
+import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 
 const HOST = 'echo-ops-e2e.example.dev';
 const servers: AgentServer[] = [];
@@ -32,7 +33,8 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-ops-screens-alive.test.ts' });
 });
 
-async function boot() {
+/** With `jobs`: a real scheduler over a real jobs file and saved state, loaded but not started (no timers). */
+async function boot(jobs?: Array<{ job: Record<string, unknown>; state: Record<string, unknown> }>) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'ops-screens-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -50,7 +52,16 @@ async function boot() {
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel });
+  const state = new StateManager(stateDir);
+  let scheduler: JobScheduler | undefined;
+  if (jobs) {
+    const jobsFile = path.join(stateDir, 'jobs.json');
+    fs.writeFileSync(jobsFile, JSON.stringify(jobs.map((x) => x.job)));
+    for (const x of jobs) state.saveJobState({ slug: x.job.slug, consecutiveFailures: 0, ...x.state } as Parameters<StateManager['saveJobState']>[0]);
+    scheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1 } as ConstructorParameters<typeof JobScheduler>[0], sessionManager, state, stateDir);
+    scheduler.refreshJobs();
+  }
+  const server = new AgentServer({ config, sessionManager, state, scheduler, initiativeTracker: new InitiativeTracker(stateDir), tunnel });
   servers.push(server);
   return { server };
 }
@@ -130,5 +141,16 @@ describe('native ops screens — production wiring', () => {
     }
     // The bearer token reads the same summaries.
     expect((await auth(request(app).get('/mobile/machines'))).status).toBe(200);
+  });
+
+  it('a one-time job that ran as planned is read as finished; a repeating one without a next time stays unknown', async () => {
+    const job = (slug: string, schedule: string) => ({ slug, name: slug, description: 'e2e', schedule, priority: 'low', expectedDurationMinutes: 1, model: 'haiku', enabled: true, execute: { type: 'prompt', value: 'e2e' } });
+    const ran = { lastRun: '2026-01-05T16:30:01.000Z', lastResult: 'success' };
+    const { server } = await boot([{ job: job('one-time', '2026-01-05T16:30:00Z'), state: ran }, { job: job('yearly', '0 0 1 1 *'), state: ran }]);
+    const r = await request(server.getApp()).get('/mobile/jobs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'ops-screens-e2e');
+    expect(r.status).toBe(200);
+    expect(r.body.schedulerRunning).toBe(true);
+    const lines = r.body.jobs.map((j: { slug: string; status: string; statusLine: string; needsLook: boolean }) => [j.slug, j.status, j.statusLine, j.needsLook]);
+    expect(lines).toEqual([['yearly', 'next-unknown', 'Next run unknown', false], ['one-time', 'ok', 'Finished, runs only once', false]]);
   });
 });
