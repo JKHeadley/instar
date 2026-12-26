@@ -82,6 +82,28 @@ function harness() {
 }
 
 describe('Owner framework confirmation is alive through production composition', () => {
+  it('uses the verified request in Planning once for an unbound Project Work and reports there', async () => {
+    const h = harness();
+    const original = { topicId: SOURCE, messageId: 850, timestamp: new Date().toISOString(),
+      text: 'Please switch Project Work to Codex.', telegramUserId: OWNER, fromUser: true,
+      forwarded: false, authorship: 'human' as const, sessionName: null, provenance: 'user' as const };
+    vi.spyOn(h.telegram, 'findTopicMessage').mockReturnValue({ entry: original });
+    vi.spyOn(h.telegram, 'getTopicHistory').mockReturnValue([original]);
+    vi.spyOn(h.telegram, 'listTopicNames').mockReturnValue([[SOURCE, 'Planning'], [TARGET, 'Project Work']]);
+    const submit = () => request(h.app).post('/topic-profile/' + TARGET + '/propose')
+      .set('Authorization', 'Bearer ' + AUTH).set('X-Instar-Request', '1')
+      .send({ framework: 'codex-cli', confirmIn: SOURCE, sourceMessageId: 850 });
+    expect((await submit()).body).toMatchObject({ ok: true, targetTopicId: String(TARGET), applied: true });
+    expect(h.store.resolve(TARGET)).toMatchObject({ framework: 'codex-cli', updatedBy: 'telegram:777' });
+    expect(h.store.resolve(SOURCE)).toBeNull();
+    expect(h.sent[0]).toMatchObject({ message_thread_id: SOURCE, text: expect.stringContaining('Project Work') });
+    expect(h.sent[0].text).toContain('Session respawned');
+    expect(h.slots.proposals.list(String(SOURCE))).toEqual([]);
+    expect((await submit()).status).toBe(409);
+    expect(h.sent).toHaveLength(1);
+    expect(h.respawns).toEqual([String(TARGET)]);
+  });
+
   it('delivers the exact proposal in the asking conversation and writes only the unbound target after the owner confirms', async () => {
     const h = harness();
     const res = await h.propose(SOURCE);

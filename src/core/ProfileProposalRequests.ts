@@ -53,6 +53,11 @@ export class ProfileProposalRequests {
     receiptWaitMs?: number;
   } = {}) { this.now = options.now ?? Date.now; }
   private ttl(): number { return this.options.ttlMs?.() ?? 1_800_000; }
+  /** The original instruction cannot live longer than a question sent at that time. */
+  freshSource(at: number): boolean {
+    const age = this.now() - at;
+    return age >= 0 && age <= this.ttl();
+  }
   private snapshot(r: Stored): ProfileProposal {
     const { attempts: _attempts, ordinal: _ordinal, ...p } = r;
     return copy(p);

@@ -283,6 +283,20 @@ describe('Topic Profile migrations (TOPIC-PROFILE-SPEC §12/§12.5)', () => {
       expect(content).toContain('For another conversation, for a request from anyone else, or when the direct write is refused, use propose; never go around a refusal.');
     };
 
+    it('teaches the source citation once on both fresh and already migrated agents', () => {
+      const { runClaudeMd } = buildMigrator(projectDir);
+      const fresh = generateClaudeMd('test', 'TestAgent', 4042, false);
+      const guidance = 'confirmIn set to the source topic number and sourceMessageId';
+      expect(fresh).toContain(guidance);
+      const file = path.join(projectDir, 'CLAUDE.md');
+      fs.writeFileSync(file, fresh.replace(/For a change to another conversation, call POST .*?already running\./,
+        'Other requests about another conversation use the proposal flow.'));
+      expect(fs.readFileSync(file, 'utf8')).not.toContain(guidance);
+      runClaudeMd(emptyResult());
+      runClaudeMd(emptyResult());
+      expect(countOccurrences(fs.readFileSync(file, 'utf8'), guidance)).toBe(1);
+    });
+
     it('new agents get the rule from the template, and the update has nothing to change there', () => {
       const { runClaudeMd } = buildMigrator(projectDir);
       const claudeMdPath = path.join(projectDir, 'CLAUDE.md');

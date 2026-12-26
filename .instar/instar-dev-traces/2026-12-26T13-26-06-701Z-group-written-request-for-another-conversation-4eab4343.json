@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-written-request-for-another-conversation",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T13:26:06.701Z",
+  "artifactPath": "upgrades/side-effects/group-written-request-for-another-conversation.md",
+  "artifactSha256": "25fd24fc9d4755fa1105621f59f2cfc5137cc9a37f5308b8866e3849490d5ab6",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/ProfileProposalRequests.ts",
+    "src/core/citedProfileRequest.ts",
+    "src/core/ownerModelOrder.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "tests/e2e/owner-framework-confirm-lifecycle.test.ts",
+    "tests/integration/topic-profile-routes.test.ts",
+    "tests/unit/topicProfileMigrations.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One new pure module and one branch in an existing route. The branch can only skip a question when a whole sentence matches; every other case takes the old road. Read by Identity, Operations and No Security Stalls.",
+  "eli16Path": "upgrades/side-effects/written-request-for-another-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-written-request-for-another-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d77799a283a6f9d2d0f7c1ab21ad2ef643cfb4188015f85eebd5d5d441bc42b4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T13:26:07.183Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
