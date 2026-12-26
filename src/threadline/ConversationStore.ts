@@ -134,6 +134,8 @@ export interface Conversation {
   ownerAdopted?: boolean;
   /** This version created the thread with no owner (addressed by a name): never adopted. */
   ownerless?: boolean;
+  /** Thread continuity on the local route: the verified signer that started this thread's session, never a name lookup. `null` = lost for good. */
+  localSignerFingerprint?: string | null;
 
   // ── Bookkeeping ──
   pinned: boolean;

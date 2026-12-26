@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { loadRegistry } from '../core/AgentRegistry.js';
 import type { AgentRegistryEntry } from '../core/types.js';
 import { verify } from './ThreadlineCrypto.js';
+import { readLocalPeerAddresses } from './peerFingerprint.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -216,6 +217,26 @@ export class AgentDiscovery {
     this.saveKnownAgents(discovered);
 
     return discovered;
+  }
+
+  /**
+   * Ask ONE neighbour afresh and save its row, exactly as a discovery would ('unverified', every
+   * other row untouched). Only when exactly one other running agent has this name, before the
+   * question AND after the answer; anything else saves nothing and returns null.
+   */
+  async discoverOne(name: string): Promise<ThreadlineAgentInfo | null> {
+    const theOnlyOne = (): AgentRegistryEntry | null => {
+      const same = loadRegistry().entries.filter(e => e.status === 'running'
+        && e.path !== this.selfPath && e.name.toLowerCase() === name.toLowerCase());
+      return same.length === 1 ? same[0] : null;
+    };
+    const entry = theOnlyOne();
+    const info = entry && await this.pingThreadlineHealth(entry);
+    if (!info) return null;
+    const now = theOnlyOne();
+    if (now?.name !== info.name || now.path !== info.path || now.port !== info.port) return null;
+    this.updateKnownAgent(info);
+    return info;
   }
 
   /**
@@ -522,5 +543,50 @@ export class AgentDiscovery {
    */
   getHeartbeatTrackers(): Map<string, { missedBeats: number; lastSeen: string }> {
     return this.heartbeatTimers;
+  }
+}
+
+// ── A send to a neighbour without a row ──────────────────────────────
+
+/** One question per name at a time: sends that arrive meanwhile wait for the same answer. */
+const asking = new Map<string, Promise<unknown>>();
+
+/**
+ * A send by name to a neighbour that runs on this machine but has no row in known-agents.json: ask
+ * that ONE neighbour once afresh, so the ordinary lookup that follows can find it. Decides nothing
+ * about the send: without a fresh answer nothing is saved and the send is refused as before.
+ * The caller asks only when no relay is connected. Spec: docs/specs/a2a-backup-routes.md
+ */
+export async function askMissingNeighbour(
+  self: { stateDir: string; projectDir: string; projectName: string; port: number },
+  name: string,
+  opts: { fetcher?: HttpFetcher; limitMs?: number } = {},
+): Promise<void> {
+  const wanted = name.toLowerCase();
+  if (wanted === self.projectName.toLowerCase()) return;
+  const rows = readLocalPeerAddresses(self.stateDir);
+  // A list that exists but cannot be read is left alone: saving a row would replace it.
+  if (!rows && fs.existsSync(path.join(self.stateDir, 'threadline', 'known-agents.json'))) return;
+  if (rows?.some(r => r.name.toLowerCase() === wanted)) return;
+
+  const key = `${self.stateDir}\n${wanted}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    let question = asking.get(key);
+    if (!question) {
+      // The fetch limit ends with the headers; this one also covers an answer that never finishes.
+      question = Promise.race([
+        new AgentDiscovery({
+          stateDir: self.stateDir, selfPath: self.projectDir, selfName: self.projectName, selfPort: self.port, fetcher: opts.fetcher,
+        }).discoverOne(name),
+        new Promise(resolve => { timer = setTimeout(resolve, opts.limitMs ?? HEALTH_TIMEOUT_MS); }),
+      ]);
+      asking.set(key, question);
+    }
+    await question;
+  } catch {
+    // @silent-fallback-ok: no row was added, so the send is refused exactly as before.
+  } finally {
+    if (timer) { clearTimeout(timer); asking.delete(key); }
   }
 }

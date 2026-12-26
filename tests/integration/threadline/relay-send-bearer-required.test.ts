@@ -19,6 +19,10 @@ import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../../src/server/routes.js';
 import { authMiddleware } from '../../../src/server/middleware.js';
 import { sendMessageViaHttp } from '../../../src/threadline/mcp-http-client.js';
+import { useOwnRegistry } from '../../setup/own-registry.js';
+
+// It sends by a plain name with no relay: never look into the real registry of this machine.
+useOwnRegistry();
 
 const TOKEN = 'studio-agent-bearer-token';
 const TUNNEL_HEADERS = { 'Cf-Connecting-Ip': '198.51.100.23', 'X-Forwarded-For': '198.51.100.23', 'Cf-Ray': 'abc123-SJC' };

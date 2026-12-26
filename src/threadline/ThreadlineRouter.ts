@@ -759,6 +759,11 @@ export class ThreadlineRouter {
        */
       localTrustLevel?: AgentTrustLevel;
       /**
+       * Local route only: the fingerprint this message's own verified signature proved.
+       * Kept with a thread started by it, and the only thing that binding is compared with.
+       */
+      localSignerFingerprint?: string;
+      /**
        * A relay probe (ping, health). A probe never opens a place, so on a multi-person
        * agent it is refused; that refusal sends no refused-message notice, because nothing
        * meant for a person was lost (refusedPeerNotice).
@@ -767,6 +772,7 @@ export class ThreadlineRouter {
     },
   ): Promise<CompleteThreadlineHandleResult> {
     const notice = opts?.resentNotice ?? null;
+    const localSigner = relayContext ? null : opts?.localSignerFingerprint ?? null;
     const { message } = envelope;
 
     // Only handle messages from other agents (not self-delivery)
@@ -800,7 +806,12 @@ export class ThreadlineRouter {
     // left untouched.
     {
       const presented = this.threadResumeMap.get(message.threadId);
-      if (presented) {
+      // A thread started by a signed local message is stored under its sender's NAME, so the
+      // next one never matched by fingerprint. It keeps the verified signer that started it: a local message
+      // goes on by that signer alone, never by the name, also when the session is long gone
+      // (a fresh start loads what was said before).
+      const boundSigner = relayContext ? null : this.threadResumeMap.localSigner?.(message.threadId);
+      if (presented || boundSigner) {
         const cryptoVerified = relayContext?.trust.kind === 'verified';
         // Local-delivery ingress resolves the sender's NAME → canonical fingerprint
         // and supplies it as `opts.inboundSenderFingerprint`, so the guard compares
@@ -808,8 +819,10 @@ export class ThreadlineRouter {
         // of mismatching name-vs-fingerprint. Relay path (relayContext) still wins.
         const inboundFp = relayContext?.senderFingerprint || opts?.inboundSenderFingerprint || message.from.agent || '';
         const inboundName = relayContext?.senderName || '';
-        const peer = presented.remoteAgent || '';
-        const identityMatches = !!peer && (peer === inboundFp || peer === inboundName);
+        const peer = presented?.remoteAgent || '';
+        const identityMatches = boundSigner
+          ? boundSigner === localSigner
+          : !!peer && (peer === inboundFp || peer === inboundName);
         if (!cryptoVerified && !identityMatches) {
           const freshId = crypto.randomUUID();
           console.warn(
@@ -1054,7 +1067,7 @@ export class ThreadlineRouter {
           const warm = await this.spawnWarmThread(threadId, envelope, relayContext, notice);
           if (warm) return warm;
         }
-        return await this.spawnNewThread(threadId, envelope, relayContext, notice);
+        return await this.spawnNewThread(threadId, envelope, relayContext, notice, null, localSigner);
       }
     } catch (err) {
       console.error(`[ThreadlineRouter] Error handling inbound message for thread ${threadId}:`, err);
@@ -1330,6 +1343,7 @@ export class ThreadlineRouter {
     relayContext?: RelayMessageContext,
     notice: string | null = null,
     place: { placeKey: string; fp: string } | null = null,
+    localSigner: string | null = null,
   ): Promise<CompleteThreadlineHandleResult> {
     const { message } = envelope;
 
@@ -1422,7 +1436,7 @@ export class ThreadlineRouter {
       ...(place ? { peerFingerprint: place.fp, audienceKey: peerPlaceAudienceKey(place.placeKey) } : {}),
     };
 
-    this.threadResumeMap.save(threadId, newEntry);
+    this.threadResumeMap.save(threadId, newEntry, localSigner);
 
     // Integrated-Being: emit thread-opened ledger event (signal-only).
     this.emitLedger({
@@ -1596,7 +1610,7 @@ export class ThreadlineRouter {
       pinned: false,
       messageCount: 1,
     };
-    this.threadResumeMap.save(threadId, newEntry);
+    this.threadResumeMap.save(threadId, newEntry, null);
 
     this.emitLedger({
       kind: 'thread-opened',

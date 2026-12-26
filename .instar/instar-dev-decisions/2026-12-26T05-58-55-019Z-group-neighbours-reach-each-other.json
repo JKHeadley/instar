@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T05:58:55.019Z",
+  "slug": "group-neighbours-reach-each-other",
+  "headCommit": "660ecaef67247734602f7ce1fce4d90e52af75b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 130,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts",
+      "src/threadline/AgentDiscovery.ts",
+      "src/threadline/ConversationStore.ts",
+      "src/threadline/ThreadResumeMap.ts",
+      "src/threadline/ThreadlineRouter.ts"
+    ],
+    "addedLines": 119,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb5962006a008b978605a0445330fa1e52a49e2615fab6628acef18268bd938a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added. One question of at most five seconds before a refusal, and one kept key for a local conversation.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T05-58-34-352Z-group-neighbours-reach-each-other-53f9bb6c.json",
+      "hash": "22712a4830c7f4071ee4591306d2c55a260fd8ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-neighbours-reach-each-other.md",
+      "hash": "d6314d2331161b42365d3bff629becea2165516f",
+      "stagedHash": "d6314d2331161b42365d3bff629becea2165516f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "5259a9c485342b3663c1a5242ade536c53a01a99",
+        "stagedBlob": "36c795bdd7814bab3def7924fc4e2912b31e3255"
+      },
+      {
+        "path": "src/threadline/AgentDiscovery.ts",
+        "added": 66,
+        "deleted": 0,
+        "baseBlob": "4b21f445fcfbb09f96d479b0240817ebb182ec93",
+        "stagedBlob": "f8f3f8563081a4890e978211f3fc555268397b3d"
+      },
+      {
+        "path": "src/threadline/ConversationStore.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "194812c5499cbc421e0517bb5cecbf0a8d5f33fc",
+        "stagedBlob": "9d37275746f6ae2edd1e80f11a4f39ac27348fac"
+      },
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 23,
+        "deleted": 4,
+        "baseBlob": "199b344c9a90360926ffb0c90b3c757dcb18a755",
+        "stagedBlob": "a4c0771d66b36357626d3ac6fbed532e62658787"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 20,
+        "deleted": 6,
+        "baseBlob": "2ad1ff735b0714f7090821acbc33ed20343d1374",
+        "stagedBlob": "deedb0ae2db476ed6145ddabed1a4d75faf384c2"
+      }
+    ]
+  }
+}

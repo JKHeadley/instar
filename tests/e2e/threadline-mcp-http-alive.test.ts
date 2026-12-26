@@ -59,6 +59,10 @@ import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 import { ThreadResumeMap } from '../../src/threadline/ThreadResumeMap.js';
 import { ThreadlineMcpHttpService } from '../../src/threadline/ThreadlineMcpHttpService.js';
 import type { InstarConfig, SessionManagerConfig } from '../../src/core/types.js';
+import { useOwnRegistry } from '../setup/own-registry.js';
+
+// It sends by a plain name with no relay: never look into the real registry of this machine.
+useOwnRegistry();
 
 const AUTH = 'e2e-threadline-mcp-http-token';
 

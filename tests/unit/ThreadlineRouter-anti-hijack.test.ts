@@ -25,9 +25,11 @@ function createMockSpawnManager() {
 }
 function createMockThreadResumeMap() {
   const entries = new Map<string, any>();
+  const signers = new Map<string, string>();
   return {
     get: vi.fn((id: string) => entries.get(id) ?? null),
-    save: vi.fn((id: string, entry: any) => entries.set(id, entry)),
+    save: vi.fn((id: string, entry: any, startedBy?: string | null) => { entries.set(id, entry); if (startedBy) signers.set(id, startedBy); }),
+    localSigner: vi.fn((id: string) => signers.get(id) ?? null),
     remove: vi.fn((id: string) => entries.delete(id)),
     resolve: vi.fn(),
     getByRemoteAgent: vi.fn().mockReturnValue([]),
@@ -106,7 +108,7 @@ describe('ThreadlineRouter — anti-hijack guard', () => {
     expect(reason).toMatch(/^New thread/);
     expect(reason).not.toMatch(/Resume thread/);
     // The victim's entry is untouched (not overwritten under its threadId).
-    expect(threadResumeMap.save).not.toHaveBeenCalledWith(victimThreadId, expect.anything());
+    expect(threadResumeMap.save.mock.calls.map((c) => c[0])).not.toContain(victimThreadId);
   });
 
   it('resumes normally when the unverified sender identity MATCHES the thread participant', async () => {
@@ -233,5 +235,53 @@ describe('ThreadlineRouter — anti-hijack guard', () => {
     expect(result.threadId).not.toBe(threadId);
     const reason = spawnManager.evaluate.mock.calls[0][0].reason as string;
     expect(reason).toMatch(/^New thread/);
+  });
+
+  // A signed local message starts a thread that is stored under the sender's NAME. Its next
+  // message is compared by fingerprint, so only the signer kept with the thread can match it.
+  describe('a thread started by a signed local message', () => {
+    const signer = 'a1'.repeat(16);
+    const other = 'b2'.repeat(16);
+    const local = (fp: string, signed = true) => ({ inboundSenderFingerprint: fp, ...(signed ? { localSignerFingerprint: fp } : {}) });
+    const started = async (threadId: string) => {
+      const first = await router.handleInboundMessage(envelopeFrom('alice', threadId), undefined, local(signer));
+      expect(first.threadId).toBe(threadId);
+    };
+
+    it('goes on with the next message of the same signer', async () => {
+      await started('signed-thread');
+      const next = await router.handleInboundMessage(envelopeFrom('alice', 'signed-thread'), undefined, local(signer));
+      expect(next.threadId).toBe('signed-thread');
+      expect(spawnManager.evaluate.mock.calls[1][0].reason).toMatch(/^Resume thread/);
+    });
+
+    it('is closed to another signer, to the same name without a signature, and to that name over the relay', async () => {
+      await started('signed-thread');
+      const moved = async (...args: Parameters<ThreadlineRouter['handleInboundMessage']>) =>
+        expect((await router.handleInboundMessage(...args)).threadId).not.toBe('signed-thread');
+      await moved(envelopeFrom('bruno', 'signed-thread'), undefined, local(other));
+      await moved(envelopeFrom('alice', 'signed-thread'), undefined, local(signer, false));
+      await moved(envelopeFrom('alice', 'signed-thread'), relayCtx({ senderFingerprint: other, senderName: other.slice(0, 8) }), local(signer));
+    });
+
+    it('a stored name alone still proves nothing to a signer', async () => {
+      threadResumeMap._set('older-thread', ownedEntry('alice'));
+      const result = await router.handleInboundMessage(envelopeFrom('alice', 'older-thread'), undefined, local(signer));
+      expect(result.threadId).not.toBe('older-thread');
+    });
+
+    it('is closed to its own name when no directory entry says who that is', async () => {
+      await started('signed-thread');
+      for (const opts of [undefined, { localSignerFingerprint: other }]) {
+        const next = await router.handleInboundMessage(envelopeFrom('alice', 'signed-thread'), undefined, opts);
+        expect(next.threadId).not.toBe('signed-thread');
+      }
+    });
+
+    it('without a kept signer the comparison is the old one, for a signed message too', async () => {
+      threadResumeMap._set('older-thread', ownedEntry(signer));
+      const result = await router.handleInboundMessage(envelopeFrom('alice', 'older-thread'), undefined, local(signer));
+      expect(result.threadId).toBe('older-thread');
+    });
   });
 });

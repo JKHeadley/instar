@@ -110,7 +110,10 @@ function conversationToEntry(c: Conversation): ThreadResumeEntry {
  * `turnCount`/`lastInboundHash`/`lastOutboundHash` are LEFT INTACT (convergence
  * finding — a legacy save must not wipe turn state).
  */
-export function applyEntryToConversation(entry: ThreadResumeEntry, draft: Conversation): Conversation {
+export function applyEntryToConversation(entry: ThreadResumeEntry, draft: Conversation, startedBy?: string | null): Conversation {
+  // Writing the kept signer's own key in place of its name is no change of peer.
+  const handedOn = !!entry.remoteAgent && entry.remoteAgent !== draft.remoteAgent
+    && entry.remoteAgent !== draft.localSignerFingerprint;
   if (entry.uuid) draft.sessionUuid = entry.uuid;
   if (entry.sessionName) draft.boundSessionName = entry.sessionName;
   if (entry.remoteAgent) {
@@ -145,6 +148,14 @@ export function applyEntryToConversation(entry: ThreadResumeEntry, draft: Conver
     draft.ownerClaimedAt = entry.ownerClaimedAt ?? new Date().toISOString();
   }
   if (entry.audienceKey !== undefined) draft.audienceKey = entry.audienceKey;
+  // One signer at most, ever, and only from a start (`startedBy`): an entry never carries one.
+  // A thread started afresh by anybody else, or handed on to another peer, loses it for good
+  // (`null`), so the first signer is not let into what is no longer theirs.
+  if (draft.localSignerFingerprint === undefined) {
+    if (startedBy) draft.localSignerFingerprint = startedBy;
+  } else if (startedBy === undefined ? handedOn : startedBy !== draft.localSignerFingerprint) {
+    draft.localSignerFingerprint = null;
+  }
   if (entry.createdAt && draft.version === 0) draft.createdAt = entry.createdAt;
   draft.lastActivityAt = entry.lastAccessedAt || new Date().toISOString();
   // turnCount / lastInboundHash / lastOutboundHash: intentionally untouched.
@@ -247,9 +258,12 @@ export class ThreadResumeMap {
     return entry;
   }
 
-  /** Save or update a thread resume mapping (MERGES — preserves gate turn state). */
-  save(threadId: string, entry: ThreadResumeEntry): void {
-    this.store.mutateSync(threadId, draft => applyEntryToConversation({ ...entry, savedAt: new Date().toISOString() }, draft));
+  /**
+   * Save or update a thread resume mapping (MERGES — preserves gate turn state).
+   * `startedBy` is given only by the start of a session: its verified local signer, or `null`.
+   */
+  save(threadId: string, entry: ThreadResumeEntry, startedBy?: string | null): void {
+    this.store.mutateSync(threadId, draft => applyEntryToConversation({ ...entry, savedAt: new Date().toISOString() }, draft, startedBy));
   }
 
   /**
@@ -306,6 +320,11 @@ export class ThreadResumeMap {
   ownership(threadId: string): { owner: string | null; claimedAt: string | null } {
     const c = this.store.get(threadId);
     return { owner: c?.peerFingerprint ?? null, claimedAt: c?.ownerClaimedAt ?? null };
+  }
+
+  /** The verified local signer a thread is kept for. Reads the store directly: it counts without a transcript too. */
+  localSigner(threadId: string): string | null {
+    return this.store.get(threadId)?.localSignerFingerprint ?? null;
   }
 
   /** Forget a thread's transcript id and audience, so it can only ever start fresh. */

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-neighbours-reach-each-other",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T05:58:34.352Z",
+  "artifactPath": "upgrades/side-effects/group-neighbours-reach-each-other.md",
+  "artifactSha256": "dbd74f2a0f8e473f47bb6990efe2f4d563be252b2eaa8c89575965459fe5325e",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "src/threadline/AgentDiscovery.ts",
+    "src/threadline/ConversationStore.ts",
+    "src/threadline/ThreadResumeMap.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "tests/e2e/threadline-mcp-http-alive.test.ts",
+    "tests/e2e/threadline/relay-send-missing-neighbour-alive.test.ts",
+    "tests/e2e/threadline/send-honest-error-e2e.test.ts",
+    "tests/integration/threadline/local-signer-keeps-its-thread.test.ts",
+    "tests/integration/threadline/relay-send-bearer-required.test.ts",
+    "tests/integration/threadline/relay-send-honest-error.test.ts",
+    "tests/integration/threadline/relay-send-missing-neighbour.test.ts",
+    "tests/setup/own-registry.ts",
+    "tests/unit/ThreadResumeMap-local-signer.test.ts",
+    "tests/unit/ThreadlineRouter-anti-hijack.test.ts",
+    "tests/unit/a2a-cross-machine-route.test.ts",
+    "tests/unit/threadline/AgentDiscovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added. One question of at most five seconds before a refusal, and one kept key for a local conversation.",
+  "eli16Path": "upgrades/side-effects/neighbours-reach-each-other.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-neighbours-reach-each-other.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb5962006a008b978605a0445330fa1e52a49e2615fab6628acef18268bd938a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T05:58:35.171Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
