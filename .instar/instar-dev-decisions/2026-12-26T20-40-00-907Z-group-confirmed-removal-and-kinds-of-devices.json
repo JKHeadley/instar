@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T20:40:00.907Z",
+  "slug": "group-confirmed-removal-and-kinds-of-devices",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 164,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard-pair/pair-model.js",
+      "dashboard-pair/pair.js",
+      "dashboard/phones.js",
+      "src/core/AppMediaReplicator.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 117,
+    "deletedLines": 47
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85f223e32a4f167c6ba262f4d206b9f215e7ca65dd6b6e99b982f4416e1e092a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T20-39-33-285Z-group-confirmed-removal-and-kinds-of-devices-4a834d31.json",
+      "hash": "46e755993875cb7806a022d38bdcdc2931d6a88c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-confirmed-removal-and-kinds-of-devices.md",
+      "hash": "757c9aaa91e159b51c65b122977ee29567840388",
+      "stagedHash": "757c9aaa91e159b51c65b122977ee29567840388"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 327
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2977
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2083
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard-pair/pair-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9adb898bbda6cf4521e5d842be419f49edda580d",
+        "stagedBlob": "635caa30585f5a8ec5e3c92bfad8b7df1a54f9a8"
+      },
+      {
+        "path": "dashboard-pair/pair.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "51280c70b6427729d81322c9d69d302addee1ca8",
+        "stagedBlob": "21314a82c738af38ba91fea9b678ca57bccdfaac"
+      },
+      {
+        "path": "dashboard/phones.js",
+        "added": 34,
+        "deleted": 13,
+        "baseBlob": "68a9180cfdf6cf10f887fcef37e1ed8b09e122cc",
+        "stagedBlob": "d0300009ae129bd76b8bf6c597c0201331b455d3"
+      },
+      {
+        "path": "src/core/AppMediaReplicator.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "97e10e2021113dea69151d81a05ba02d7bcbd25e",
+        "stagedBlob": "73fa2cba3a86a108e85465d67d02f09e63280ac9"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 65,
+        "deleted": 26,
+        "baseBlob": "60c77530855cbf470388e5c5e7ce66c4b57cc660",
+        "stagedBlob": "ab5c0bdddcb8f57782f21486181b4c10caf0f1a6"
+      }
+    ]
+  }
+}

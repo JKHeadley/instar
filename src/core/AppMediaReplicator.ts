@@ -26,7 +26,8 @@
  *            inventory names a holder. Per peer: 5 consecutive verification failures open its
  *            breaker for 15 minutes; 3 opens in a day keep it open until the next day (one notice).
  *   copies — hourly peer inventories; `singleCopyBlobs` counts held, unpurged blobs no peer
- *            inventory younger than 2 hours lists (null, never 0, when that cannot be measured),
+ *            inventory younger than 2 hours lists (null, never 0, while a silent peer could hold
+ *            such a blob or no peer has a fresh inventory),
  *            with the alarm ladder of §4.12.
  *
  * Nothing here decides by content: hashes, sizes, fixed limits and the existing load verdict.
@@ -672,20 +673,25 @@ export class AppMediaReplicator {
   }
 
   /**
-   * Held, unpurged blobs no peer inventory younger than 2 hours lists. `count: null` (never 0)
-   * when that cannot be measured: no mesh transport, or a peer whose inventory is old or missing.
+   * Held, unpurged blobs no peer inventory younger than 2 hours lists. One fresh inventory that
+   * lists a blob proves its second copy, whichever other peers are silent. `count: null` (never 0)
+   * when that cannot be measured: no mesh transport, no peer with a fresh inventory, or a blob in
+   * no fresh inventory while a peer's is old or missing.
    */
   singleCopy(inventory?: readonly string[]): { count: number | null; hashes: string[]; reason: string | null } {
     if (!this.transport) return { count: null, hashes: [], reason: 'the agent\'s machines are not connected to each other' };
     const peers = this.transport.peers();
     const t = this.now();
     const stale = peers.filter((p) => { const inv = this.peerInventories.get(p.machineId); return !inv || t - inv.at > INVENTORY_FRESH_MS; });
-    if (stale.length > 0) return { count: null, hashes: [], reason: `no recent list of files from ${stale.map((p) => p.nickname || p.machineId).join(', ')}` };
+    const fresh = peers.filter((p) => !stale.includes(p));
+    const unmeasured = { count: null, hashes: [], reason: `no recent list of files from ${stale.map((p) => p.nickname || p.machineId).join(', ')}` };
+    if (stale.length > 0 && fresh.length === 0) return unmeasured;
     // Health already has a disk inventory. Join it to one reference query
     // without walking the media folders again or querying once per blob.
     const refs = inventory && new Set(this.d.store.mediaReferencedHashes().map(row => row.sha256));
     const held = inventory && refs ? inventory.filter(h => refs.has(h)) : this.ownInventory().hashes;
-    const alone = held.filter((h) => !peers.some((p) => this.peerInventories.get(p.machineId)!.set.has(h)));
+    const alone = held.filter((h) => !fresh.some((p) => this.peerInventories.get(p.machineId)!.set.has(h)));
+    if (stale.length > 0 && alone.length > 0) return { ...unmeasured, reason: `${alone.length} file(s) are on no other machine's recent list, and there is ${unmeasured.reason}` };
     return { count: alone.length, hashes: alone, reason: null };
   }
 

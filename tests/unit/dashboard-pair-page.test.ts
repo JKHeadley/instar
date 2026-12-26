@@ -171,6 +171,20 @@ describe('the pairing code page', () => {
     expect(row.querySelector('button.pair-remove')!.getAttribute('aria-label')).toBe('Remove Old phone');
   });
 
+  it('keeps Phones and Browsers separate from native computers on the pairing page', async () => {
+    const h = boot();
+    h.answers['GET /mobile/devices'] = () => json(200, { devices: [
+      { id: 'b', deviceName: 'Safari', client: 'browser', deviceKind: 'computer', status: 'active', linkedForDocuments: true },
+      { id: 'c', deviceName: 'Mac', deviceKind: 'computer', status: 'active' },
+      { id: 'p', deviceName: 'iPhone', deviceKind: 'phone', status: 'pending' },
+      { id: 'r', deviceName: 'Old', status: 'revoked' },
+    ] });
+    await unlock(h);
+    const labels = h.doc.querySelectorAll('.pair-paired h2, .pair-device-name');
+    expect(Array.from(labels, el => el.textContent)).toEqual(['Phones', 'iPhone', 'Browsers', 'Safari', 'Computers', 'Mac']);
+    expect(text(h)).toContain('Browser · Linked for Documents');
+  });
+
   it('stores nothing: no token or session in localStorage or sessionStorage', async () => {
     const h = boot();
     await unlock(h);

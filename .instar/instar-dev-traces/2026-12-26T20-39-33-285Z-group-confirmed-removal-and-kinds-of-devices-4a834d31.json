@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-confirmed-removal-and-kinds-of-devices",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:39:33.285Z",
+  "artifactPath": "upgrades/side-effects/group-confirmed-removal-and-kinds-of-devices.md",
+  "artifactSha256": "0f27565629ea866af182c2b76203f2ff85fc10c9bf3972c8d4bc8b00032dde60",
+  "coveredFiles": [
+    "dashboard-pair/pair-model.js",
+    "dashboard-pair/pair.js",
+    "dashboard/phones.js",
+    "src/core/AppMediaReplicator.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "tests/e2e/mobile-native-phones-messages-alive.test.ts",
+    "tests/integration/mobile-forwarded-removal.test.ts",
+    "tests/unit/app-media-replicator.test.ts",
+    "tests/unit/dashboard-pair-page.test.ts",
+    "tests/unit/dashboard-phones-browser.test.ts",
+    "tests/unit/dashboard-phones.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/confirmed-removal-and-kinds-of-devices.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-confirmed-removal-and-kinds-of-devices.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85f223e32a4f167c6ba262f4d206b9f215e7ca65dd6b6e99b982f4416e1e092a",
+    "excludedPaths": [],
+    "withheldPathCount": 19,
+    "checkedAt": "2026-12-26T20:39:34.629Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

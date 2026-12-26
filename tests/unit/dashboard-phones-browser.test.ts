@@ -24,7 +24,7 @@ describe('pairedDeviceRows', () => {
       expect(rows[1]).toMatchObject({ name: 'iPhone', removable: true, what: 'phone' });
       expect(rows[1].detail).toMatch(/^Paired since /);
       expect(rows[2]).toMatchObject({ detail: 'Waiting to confirm', removable: false, what: 'device' });
-      expect(rows[3]).toMatchObject({ name: 'Unnamed computer', detail: 'Not used yet', what: 'computer' });
+      expect(rows[3]).toMatchObject({ name: 'Unnamed browser', detail: 'Not used yet', what: 'browser' });
       expect(rows[4]).toMatchObject({ detail: 'Paired', what: 'computer' });
     });
 
@@ -57,12 +57,12 @@ describe('legacy Devices panel', () => {
     return { root, calls };
   }
 
-  it('lists phones and computers together and preserves browser removal', async () => {
+  it('keeps Phones and Browsers separate and preserves browser removal', async () => {
     const { root, calls } = await render(200);
-    const order = [...root.querySelectorAll('h3, .phone-row')].map((n) => n.tagName === 'H3' ? n.textContent : n.querySelector('.phone-row-name')!.textContent);
-    expect(order.slice(-3)).toEqual(['Paired devices', 'Browser on Mac (tunnel)', 'iPhone']);
+    const order = [...root.querySelectorAll('section[aria-label="Paired devices"] h3, .phone-row')].map((n) => n.tagName === 'H3' ? n.textContent : n.querySelector('.phone-row-name')!.textContent);
+    expect(order).toEqual(['Phones', 'iPhone', 'Browsers', 'Browser on Mac (tunnel)']);
     expect(root.textContent).toContain('Last used on this machine');
-    expect(root.textContent).toContain('Computer · Last used');
+    expect(root.textContent).toContain('Browser · Last used');
     expect(root.textContent).toContain('Phone · Paired');
     const remove = root.querySelector('button[aria-label="Remove Browser on Mac (tunnel)"]') as HTMLButtonElement;
     expect(remove.textContent).toBe('Remove');

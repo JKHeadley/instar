@@ -11,6 +11,8 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -24,13 +26,15 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 const HOST = 'echo-phones-messages-e2e.example.dev';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
+const peers: http.Server[] = [];
 
 afterAll(async () => {
   for (const s of servers) await s.stop();
+  for (const p of peers) { p.closeAllConnections(); await new Promise((r) => p.close(() => r(null))); }
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-phones-messages-alive.test.ts' });
 });
 
-async function boot() {
+async function boot(resolvePeerUrls?: () => Array<{ machineId: string; url: string; kind: 'lan' }>) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'phones-messages-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -47,7 +51,7 @@ async function boot() {
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel, resolvePeerUrls });
   servers.push(server);
   return { server };
 }
@@ -119,5 +123,43 @@ describe('native phones, messages and insights screens — production wiring', (
     expect(removed.body.revoked).toBe(true);
     expect((await other.send('GET', '/mobile/devices')).status).toBe(401);
     expect((await phone.send('GET', '/mobile/devices')).status).toBe(200);
+  });
+
+  it('a phone held by another machine is removed only once that machine confirmed it', async () => {
+    let state = 'active';
+    let ready = false;
+    const removals: string[] = [];
+    const peer = http.createServer((req, res) => {
+      const answer = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+      if (req.method === 'POST' && req.url === '/mobile/devices/dev-elsewhere/revoke') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; }).on('end', () => {
+          removals.push(raw);
+          if (!ready) { answer(202, { pending: true }); return; }
+          state = 'revoked';
+          answer(200, { revoked: true, machine: 'm_elsewhere' });
+        });
+      } else if (req.method === 'GET' && req.url === '/mobile/devices') answer(200, { devices: [{ id: 'dev-elsewhere', deviceName: 'Spare phone', pairedAt: '2026-12-01T10:00:00.000Z', status: state }] });
+      else answer(404, {});
+    });
+    peers.push(peer);
+    await new Promise((r) => peer.listen(0, '127.0.0.1', () => r(null)));
+    const url = `http://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+    const { server } = await boot(() => [{ machineId: 'm_elsewhere', url, kind: 'lan' }]);
+    const auth = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'phones-messages-e2e');
+    const remove = () => auth(request(server.getApp()).post('/mobile/devices/dev-elsewhere/revoke')).send({});
+    const listed = async () => ((await auth(request(server.getApp()).get('/mobile/devices?scope=pool'))).body.devices as Array<{ id: string }>).find((d) => d.id === 'dev-elsewhere');
+
+    const waiting = await remove();
+    expect(waiting.status).toBe(202);
+    expect(waiting.body.pending).toBe(true);
+    expect(await listed()).toMatchObject({ status: 'active', machine: 'm_elsewhere' });
+
+    ready = true;
+    const done = await remove();
+    expect(done.status).toBe(200);
+    expect(done.body).toEqual({ revoked: true, machine: 'm_elsewhere' });
+    expect(await listed()).toMatchObject({ status: 'revoked', machine: 'm_elsewhere' });
+    expect(removals).toEqual(['{"thisMachineOnly":true}', '{"thisMachineOnly":true}']);
   });
 });
