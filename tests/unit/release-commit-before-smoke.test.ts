@@ -3,7 +3,7 @@
  * smoke test does not hold back the next release.
  *
  * The smoke test waits for npm to show the new version: a median of about ten
- * minutes, up to 45. publish.yml runs one at a time and a run lasts until its
+ * minutes, up to 55. publish.yml runs one at a time and a run lasts until its
  * last job ends, so a smoke test inside it kept the next landing's release
  * waiting for that long (on 2026-12-21: 16 and 17 minutes, and 26 minutes behind
  * a smoke test that failed after 45). It now runs in its own workflow, which
@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { scaled } from '../helpers/loadScale.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
+// @ts-expect-error — .mjs script, no types.
+import { READY_DEADLINE_MS } from '../../scripts/post-publish-smoke.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -131,8 +133,8 @@ describe('the smoke test starts by itself, outside the release queue', () => {
     expect(last.run).toBe(`node ${SCRIPT} "$VERSION"`);
     expect(last.env?.VERSION).toBe('${{ inputs.version }}');
     expect(last.if).toBeUndefined();
-    // 45 minutes for npm to show the version plus 15 for the install (post-publish-smoke.mjs).
-    expect(smoke.jobs.smoke['timeout-minutes']).toBeGreaterThan(60);
+    // The wait for npm to have every file, plus 15 minutes for the last install.
+    expect(smoke.jobs.smoke['timeout-minutes']).toBeGreaterThan(READY_DEADLINE_MS / 60_000 + 15);
   });
 
   it.each([

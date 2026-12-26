@@ -11,15 +11,15 @@
  * of release instead of when an agent's fresh install fails in the wild.
  *
  * What it does (in CI, right after `npm publish`):
- *   1. Wait for npm to propagate the just-published version (bounded retry).
- *   2. `npm install instar@<version>` into a throwaway prefix.
- *   3. Run the installed `dist/cli.js --version`.
- *   4. Assert it reports <version>. Exit 1 (fail the release workflow) otherwise.
+ *   1. `npm install instar@<version>` into a throwaway prefix, tried again until
+ *      npm has the version and all its files (bounded).
+ *   2. Run the installed `dist/cli.js --version`.
+ *   3. Assert it reports <version>. Exit 1 (fail the release workflow) otherwise.
  *
  * Usage:  node scripts/post-publish-smoke.mjs <version>
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -30,53 +30,59 @@ export function versionMatches(cliOutput, expected) {
   return cliOutput.split(/\s+/).map((s) => s.trim()).includes(expected);
 }
 
+/**
+ * npm lists a new version, and then serves each of its files, some time after it accepted the
+ * publish: 12 minutes as a rule, but 54 to 55 minutes for 1.3.2421, 1.3.2473, 1.3.2694 and 1.3.2698.
+ * Keep trying with visible progress, so a slow registry does not call a good release broken.
+ */
+export const READY_DEADLINE_MS = 75 * 60_000;
+
 async function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-async function waitForPropagation(version, deadlineMs) {
-  const startedAt = Date.now();
-  const end = startedAt + deadlineMs;
+/**
+ * npm answers E404 or ETARGET while a version, or one of its files, is still on its way to the
+ * registry. A broken connection or a busy registry says nothing about the release either.
+ */
+export function notThereYet(npmError) {
+  return /npm (?:error|ERR!) code (?:E404|ETARGET|E429|E5\d\d|ECONN[A-Z]+|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_SOCKET_TIMEOUT)\b/.test(npmError);
+}
+
+/**
+ * Try `install` until it works. Only an answer that says nothing about the release is tried again, until the deadline: npm lists a
+ * version before every file of it can be downloaded. Any other error ends the wait at once.
+ */
+export async function installWhenReady(version, deadlineMs, { install, now = Date.now, wait = sleep, log = console.log }) {
+  const startedAt = now();
   let nextNoticeAt = startedAt + 60_000;
-  while (Date.now() < end) {
-    try {
-      const published = execFileSync('npm', ['view', `instar@${version}`, 'version'], {
-        encoding: 'utf-8', timeout: 15_000,
-      }).trim();
-      if (published === version) return true;
-    } catch { /* not propagated yet */ }
-    if (Date.now() >= nextNoticeAt) {
-      console.log(`[smoke] instar@${version} is still propagating on npm (${Math.floor((Date.now() - startedAt) / 60_000)}m elapsed)…`);
-      nextNoticeAt = Date.now() + 60_000;
+  for (;;) {
+    const error = install();
+    if (error === null) return;
+    const waited = Math.floor((now() - startedAt) / 60_000);
+    if (!notThereYet(error)) throw new Error(`npm install failed: ${error}`);
+    if (now() - startedAt >= deadlineMs) throw new Error(`instar@${version} could not be installed from npm within ${waited}m: ${error}`);
+    if (now() >= nextNoticeAt) {
+      log(`[smoke] instar@${version} is not complete on npm yet (${waited}m elapsed)…`);
+      nextNoticeAt = now() + 60_000;
     }
-    await sleep(10_000);
+    await wait(20_000);
   }
-  return false;
 }
 
 async function main() {
   const version = process.argv[2];
   if (!version) { console.error('Usage: post-publish-smoke.mjs <version>'); process.exit(2); }
 
-  // npm's own publish output says the package "may take a few minutes to become
-  // available", and for a tarball this size (~22MB, ~11k files) propagation has been
-  // measured at over 15 minutes for 1.3.1528 and 1.3.1529. Both publish steps
-  // printed success, but the old 15-minute smoke deadline failed before the
-  // registry exposed the package. Keep retrying with visible progress for up to
-  // 45 minutes so a slow registry does not leave a good release uncommitted.
-  const propagationDeadlineMs = 45 * 60_000;
-  console.log(`[smoke] waiting for instar@${version} to propagate on npm…`);
-  if (!await waitForPropagation(version, propagationDeadlineMs)) {
-    console.error(
-      `[smoke] instar@${version} did not appear on npm within ${Math.round(propagationDeadlineMs / 60_000)}m`,
-    );
-    process.exit(1);
-  }
-
   const prefix = mkdtempSync(path.join(tmpdir(), 'instar-smoke-'));
-  // Match UpdateChecker.applyUpdate(): optional dependency postinstall downloads
-  // (notably cloudflared) are unrelated to the package/dist check and can hang.
-  console.log(`[smoke] clean-installing instar@${version} into ${prefix} without dependency scripts`);
-  execFileSync('npm', ['install', '--ignore-scripts', '--prefix', prefix, `instar@${version}`], {
-    encoding: 'utf-8', stdio: 'inherit', timeout: 15 * 60_000,
+  console.log(`[smoke] clean-installing instar@${version} into ${prefix} without dependency scripts, as soon as npm has it…`);
+  await installWhenReady(version, READY_DEADLINE_MS, {
+    install() {
+      // Match UpdateChecker.applyUpdate(): optional dependency postinstall downloads
+      // (notably cloudflared) are unrelated to the package/dist check and can hang.
+      const r = spawnSync('npm', ['install', '--ignore-scripts', '--prefer-online', '--prefix', prefix, `instar@${version}`], {
+        encoding: 'utf-8', stdio: ['ignore', 'inherit', 'pipe'], timeout: 15 * 60_000,
+      });
+      return r.status === 0 ? null : `${r.stderr ?? ''}${r.error?.message ?? ''}` || `exit ${r.status ?? r.signal}`;
+    },
   });
 
   const cli = path.join(prefix, 'node_modules', 'instar', 'dist', 'cli.js');

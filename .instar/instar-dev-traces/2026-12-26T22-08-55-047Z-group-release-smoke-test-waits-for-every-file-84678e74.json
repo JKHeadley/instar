@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-release-smoke-test-waits-for-every-file",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:08:55.047Z",
+  "artifactPath": "upgrades/side-effects/group-release-smoke-test-waits-for-every-file.md",
+  "artifactSha256": "af63631b2aa44651555f96a88a9d4890f31578ad922fd2f6a580abcfa68a76e3",
+  "coveredFiles": [
+    ".github/workflows/publish-smoke.yml",
+    "scripts/post-publish-smoke.mjs",
+    "tests/unit/post-publish-smoke.test.ts",
+    "tests/unit/release-commit-before-smoke.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One release test script and its time limit, with unit cases on a made clock; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/release-smoke-test-waits-for-every-file.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-smoke-test-waits-for-every-file.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0fe4de0c933abbe4ad6e8244173966856a4428820f151a87eb855e5fc1919c6a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:08:55.287Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one smoke test per release, as before; it starts no new try after 75 minutes"
+  }
+}

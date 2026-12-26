@@ -24,8 +24,8 @@ jobs:
   smoke:
     name: Clean install and --version
     runs-on: ubuntu-latest
-    # The script waits up to 45 minutes for npm and up to 15 for the install.
-    timeout-minutes: 65
+    # The script tries for up to 75 minutes until npm has every file; one install may take 15.
+    timeout-minutes: 95
     steps:
       - name: Check the version input
         env:
