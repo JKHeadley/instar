@@ -10597,7 +10597,9 @@ export class AgentServer {
         appStore: appStore as never,
         identity: {
           machineId: selfId,
-          ownerPersonKey: () => pairing?.teamLog()?.state().ownerPersonKey ?? null,
+          // With no team record, the same owner the Work Board uses (routes.ts workBoardOwnerKey): the registry's owner, else
+          // `owner`. Without this every owner message was 'no-requester' on an agent that never set up a team.
+          ownerPersonKey: () => pairing?.teamLog()?.state().ownerPersonKey ?? options.sessionManager.memoryPrivacyStatus?.()?.ownerUserId ?? 'owner',
           deviceRecord: (deviceId) => { const d = pairing?.devices.get(deviceId); return d ? { status: String(d.status), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}), ...(d.userId ? { userId: d.userId } : {}), ...(d.role ? { role: d.role } : {}) } : null; },
           telegramOwnerId: () => pairing?.ownerIdentity().telegramOwnerId ?? telegram?.getOwnerUserId() ?? null,
           teamPersonForTelegramId: (id) => { for (const p of teamPeople().values()) for (const [k, v] of Object.entries(p.links ?? {})) if (/telegram/i.test(k) && String(v) === String(id)) return p.personKey; return null; },

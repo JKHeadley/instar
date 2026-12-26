@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import type { IntentStore } from './IntentStore.js';
-import type { IntentIntake } from './IntentIntake.js';
+import { oldRequests, type IntentIntake } from './IntentIntake.js';
 import { IntentReads, prNumbersIn, SURFACE_IDS, SURFACE_ALLOWLIST, type SurfaceId } from './IntentReads.js';
 import {
   statePrompt, checkState, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
@@ -74,6 +74,8 @@ export interface ReviewSeams {
   /** Is the person's message link available for a request source (owner-only summary)? */
   messageLink: (conversationKey: string, nativeId: string) => string | null;
   degradation: (reason: string) => void;
+  /** May the full pass still ask a model about old requests today? New ones come first (default yes). */
+  mayJudgeOld?: () => boolean;
   log?: (event: string, detail: Record<string, unknown>) => void;
 }
 
@@ -152,7 +154,8 @@ export class IntentReview {
       if ((r.dueAt && Date.parse(r.dueAt) <= now) || (r.expectedAt && Date.parse(r.expectedAt) <= now)) ids.add(r.id);
       if (r.sources.some((s) => Date.parse(s.at) > this.lastLight && (s.kind === 'more-of' || s.kind === 'check-in' || s.kind === 'challenges-done'))) ids.add(r.id);
     }
-    const reqs = [...ids].map((id) => fold.requests.get(fold.aliases.get(id) ?? id)).filter((r): r is IntentRequest => !!r);
+    const isOld = oldRequests(fold); // old ones are checked by the full pass alone, within its share of the day
+    const reqs = [...ids].map((id) => fold.requests.get(fold.aliases.get(id) ?? id)).filter((r): r is IntentRequest => !!r && !isOld(r));
     const link = this.linkCommitments(fold);
     for (const r of reqs) await this.evaluate(r, fold, link, false);
     const routed = await this.route(this.s.store.fold(), false);
@@ -183,7 +186,14 @@ export class IntentReview {
     fold = this.s.store.fold();
     // 4. verify every open request.
     const link = this.linkCommitments(fold);
-    for (const r of fold.requests.values()) if (isOpen(r) || r.state === 'done') await this.evaluate(r, fold, link, true);
+    const isOld = oldRequests(fold);
+    // New ones first; then the ones checked longest ago, so a day's share for old ones reaches all of them in turn.
+    const toCheck = [...fold.requests.values()].filter((r) => isOpen(r) || r.state === 'done')
+      .sort((a, b) => Number(isOld(a)) - Number(isOld(b)) || Date.parse(a.checkedAt ?? '1970-01-01') - Date.parse(b.checkedAt ?? '1970-01-01'));
+    for (const r of toCheck) {
+      if (isOld(r) && this.s.mayJudgeOld && !this.s.mayJudgeOld()) break; // only old ones are left
+      await this.evaluate(r, fold, link, true);
+    }
     fold = this.s.store.fold();
     // 5. rank.
     await this.rank(fold);
@@ -401,14 +411,16 @@ export class IntentReview {
 
   private async mergeRepeats(fold: LedgerFold): Promise<void> {
     const byPerson = new Map<string, IntentRequest[]>();
+    const isOld = oldRequests(fold);
     for (const r of fold.requests.values()) if (isOpen(r) && !r.standingRule) { const l = byPerson.get(r.requester) ?? []; l.push(r); byPerson.set(r.requester, l); }
     for (const list of byPerson.values()) {
       if (list.length < 2) continue;
-      const top = list.slice(0, 60);
+      const top = list.sort((a, b) => Number(isOld(a)) - Number(isOld(b))).slice(0, 60); // old ones never push a new one out
       const summaries = new Map(top.map((r) => [r.id, this.s.intake.summaryOf(r, fold)]));
       const allowed = new Set<string>();
       const items = top.map((r) => {
-        const near = top.filter((o) => o.id !== r.id)
+        // An old request and a current one are never joined: the current one would take over the old dates and promises.
+        const near = top.filter((o) => o.id !== r.id && isOld(o) === isOld(r))
           .map((o) => ({ id: o.id, sim: similarity(summaries.get(r.id)!, summaries.get(o.id)!) })).sort((a, b) => b.sim - a.sim).slice(0, 3).filter((x) => x.sim > 0);
         for (const n of near) allowed.add(`${r.id}|${n.id}`);
         return { id: r.id, summary: summaries.get(r.id)!, nearest: near.map((n) => n.id) };
@@ -424,7 +436,7 @@ export class IntentReview {
     }
   }
 
-  /** Pre-order by the fixed key; the frontier judge re-orders the top with reasons, checked as a permutation. */
+  /** Pre-order by the fixed key, old requests last; the frontier judge re-orders the top with reasons, checked as a permutation. */
   async rank(fold: LedgerFold): Promise<string[]> {
     const open = [...fold.requests.values()].filter((r) => isOpen(r) && !r.standingRule);
     const cos = this.s.chiefOfStaffSession();
@@ -437,7 +449,8 @@ export class IntentReview {
     const prio = (r: IntentRequest) => projects.find((x) => x.conversationKey === r.conversationKey || (r.link.project && x.key === r.link.project))?.priority ?? 0;
     const age = (r: IntentRequest) => this.now() - Date.parse(r.lastOutcomeChangeAt ?? r.createdAt);
     const broken = (r: IntentRequest) => r.promises.filter((p) => !p.claim && p.dueAt && Date.parse(p.dueAt) < this.now()).length + (r.state !== 'done' ? r.promises.filter((p) => p.claim).length : 0);
-    open.sort((a, b) => chatClass(a) - chatClass(b) || b.priorityWeight - a.priorityWeight || (b.repeats + b.checkIns) - (a.repeats + a.checkIns) || broken(b) - broken(a) || age(b) - age(a) || prio(b) - prio(a) || (a.role === b.role ? 0 : a.role === 'owner' ? -1 : 1) || (a.id < b.id ? -1 : 1));
+    const isOld = oldRequests(fold);
+    open.sort((a, b) => Number(isOld(a)) - Number(isOld(b)) || chatClass(a) - chatClass(b) || b.priorityWeight - a.priorityWeight || (b.repeats + b.checkIns) - (a.repeats + a.checkIns) || broken(b) - broken(a) || age(b) - age(a) || prio(b) - prio(a) || (a.role === b.role ? 0 : a.role === 'owner' ? -1 : 1) || (a.id < b.id ? -1 : 1));
     let order = open.map((r) => r.id); let reasons: Record<string, string> = {}; let fallback = true;
     const topN = order.slice(0, 25);
     if (topN.length > 1) {
@@ -462,8 +475,9 @@ export class IntentReview {
     const now = this.now();
     const lastFullAt = fold.passes.find((p) => p.kind === 'full')?.at ?? null;
     const out: StuckItem[] = [];
+    const isOld = oldRequests(fold);
     for (const r of fold.requests.values()) {
-      if (!isOpen(r) || r.standingRule) continue;
+      if (!isOpen(r) || r.standingRule || isOld(r)) continue;
       // Backfilled requests route from the second full pass.
       const backfilled = r.sources.length > 0 && r.sources.every((s) => fold.receipts.find((x) => x.sourceKey === s.sourceKey)?.backfill);
       if (backfilled && fold.passes.filter((p) => p.kind === 'full' && p.ok).length < 1) continue;
@@ -559,7 +573,9 @@ export class IntentReview {
   async focusDrift(fold: LedgerFold): Promise<string | null> {
     const effort = this.s.effort();
     const ranked = [...fold.requests.values()].filter((r) => isOpen(r) && r.rank !== null).sort((a, b) => a.rank! - b.rank!);
-    const top = ranked.slice(0, 5);
+    // An old request never causes a letter; the projects of old ones still count as asked for.
+    const isOld = oldRequests(fold);
+    const top = ranked.filter((r) => !isOld(r)).slice(0, 5);
     const stallingTop = top.filter((r) => r.state === 'stalled' || r.state === 'landed-not-live');
     if (!stallingTop.length) return null;
     const rankedProjects = new Set(ranked.map((r) => r.link.project).filter((x): x is string => !!x));

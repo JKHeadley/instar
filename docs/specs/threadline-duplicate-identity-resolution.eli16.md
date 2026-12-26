@@ -33,6 +33,8 @@ No new systems — three tightenings of existing behavior:
 
 **Nothing gets blocked or dropped.** This is about *picking the right existing address*, not censoring anyone. When the choice is genuinely ambiguous (two live "echo"s), the sender is told to disambiguate rather than have software guess wrong.
 
+**The full address means one agent.** If you write the name together with the beginning of the key, the message goes to exactly that agent or to nobody. Before 25 December 2026 that extra part was ignored when only one agent had the name.
+
 **No impostor shortcut.** Because we only auto-pick when exactly one match is live, someone who registers a fake "echo" and stays online alongside the real one triggers a "which one?" prompt, not a silent mis-route.
 
 **No identity change, no risky cleanup.** Echo's real address is exactly the same before and after. We verified the spare identity file is read by nothing (not the handshake, not encryption) — the May fix had fenced this off as "risky, needs its own spec"; this is that spec, and we show why removal is now safe. Old spare files already on disk are left alone (harmless); we just stop making new ones.

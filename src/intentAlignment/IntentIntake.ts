@@ -15,6 +15,7 @@ import {
   type AskModel, type IntakeCandidate, type JudgedAsk,
 } from './IntentJudges.js';
 import { isOpen } from './IntentLedger.js';
+import { receiptKeyOf } from './IntentRecords.js';
 import type { Provider, ReceiptRecord, ReplyRecord, ReceiptAsk, PromiseEntry, IntentRequest, SealedBlob } from './types.js';
 
 export interface IntakeSeams {
@@ -90,9 +91,29 @@ export class LaneQueue {
   async drain(): Promise<void> { while (!this.idle()) await new Promise((r) => setTimeout(r, 5)); }
 }
 
+/** A receipt stamped 'no-requester' that is still waiting: the one kind a later identity source can rescue. */
+export function isRescuableReceipt(r: ReceiptRecord): boolean {
+  return r.identity === 'unproven' && r.identityReason === 'no-requester' && r.status === 'pending' && !r.requester;
+}
+
+/** A rescued receipt keeps its old reason beside the verified identity. That marks it as old: the review stays silent about it. */
+export function isRescuedReceipt(r: ReceiptRecord): boolean {
+  return r.identity === 'verified' && r.identityReason === 'no-requester';
+}
+
+/**
+ * Is a request old: does every message it came from belong to the rescued ones? They were written while nobody could
+ * be recognised as their sender, so the review records them but never writes to anyone about them. One later message
+ * about the same request makes it a current one.
+ */
+export function oldRequests(fold: ReturnType<IntentStore['fold']>): (r: IntentRequest) => boolean {
+  const rescued = new Set(fold.receipts.filter(isRescuedReceipt).map((r) => r.sourceKey));
+  return (r) => r.sources.length > 0 && r.sources.every((s) => rescued.has(s.sourceKey));
+}
+
 export class IntentIntake {
   readonly queue: LaneQueue;
-  readonly stats = { receipted: 0, skippedMirror: 0, judged: 0, pendingRetry: 0, unknownAfterRejudge: 0, replies: 0, promises: 0, errors: 0, deferredBudget: 0 };
+  readonly stats = { receipted: 0, skippedMirror: 0, judged: 0, pendingRetry: 0, unknownAfterRejudge: 0, replies: 0, promises: 0, errors: 0, deferredBudget: 0, reidentified: 0 };
   constructor(private readonly s: IntakeSeams) {
     this.queue = new LaneQueue(2, (e) => { this.stats.errors++; this.s.log?.('intent-intake-error', { error: (e as Error)?.message }); });
   }
@@ -149,6 +170,28 @@ export class IntentIntake {
     return rec;
   }
 
+  /**
+   * Re-run identity for a receipt stamped 'no-requester' when its row is seen again (the catch-up's one-pass sweep).
+   * Only that reason is retried: the verdict still comes from identifySource on recorded row fields. The receipt keeps
+   * its reason, which marks it as old (isRescuedReceipt). Reads this machine's own record by key, never the whole
+   * ledger. Returns the upgraded receipt, or null when the row still names no one.
+   */
+  reidentify(row: AcceptedRow): ReceiptRecord | null {
+    const sourceKey = this.sourceKey(row);
+    const rc = this.s.store.ownRecord('receipt', receiptKeyOf(sourceKey));
+    if (!rc || !isRescuableReceipt(rc) || this.s.keys.isRevoked(sourceKey)) return null;
+    const v = identifySource(row.identifyRow, this.s.identify);
+    if (!v.person) return null;
+    const up: ReceiptRecord = { ...rc, identity: 'verified', requester: v.person.personKey, role: v.person.isOwner ? 'owner' : 'member', backfill: true };
+    this.s.store.put(up);
+    this.stats.reidentified++;
+    this.enqueueClassify(up, 'backfill');
+    return up;
+  }
+
+  /** This intake's source key for a row (the account-qualified key receipts are stored under). */
+  keyOf(row: Pick<AcceptedRow, 'provider' | 'conversationKey' | 'nativeId'>): string { return this.sourceKey(row); }
+
   private replyReceipt(row: AcceptedRow, sourceKey: string, text: string, fold: ReturnType<IntentStore['fold']>): ReplyRecord | null {
     // Only replies into conversations with open requests or pending receipts are receipted (§4).
     const hasOpen = [...fold.requests.values()].some((r) => isOpen(r) && !r.standingRule && r.places.includes(row.conversationKey));
@@ -179,11 +222,16 @@ export class IntentIntake {
     return key ? unseal<string>(key, blob) : null;
   }
 
-  /** The requester's open and recent requests, closest by meaning first (same conversation, then similarity). */
-  candidatesFor(requester: string, conversationKey: string, text: string, limit = 25): IntakeCandidate[] {
+  /**
+   * The requester's open and recent requests, closest by meaning first (same conversation, then similarity).
+   * `oldAt` is the time of a rescued message. It is compared only with requests that are old themselves and existed
+   * then, so it never changes a current request.
+   */
+  candidatesFor(requester: string, conversationKey: string, text: string, limit = 25, oldAt: string | null = null): IntakeCandidate[] {
     const fold = this.s.store.fold(false);
+    const isOld = oldAt === null ? null : oldRequests(fold);
     const recentFloor = this.now() - 30 * 86_400_000;
-    const mine = [...fold.requests.values()].filter((r) => r.requester === requester && (isOpen(r) || Date.parse(r.checkedAt ?? r.createdAt) >= recentFloor));
+    const mine = [...fold.requests.values()].filter((r) => r.requester === requester && (isOld === null || (isOld(r) && Date.parse(r.createdAt) <= Date.parse(oldAt!))) && (isOpen(r) || Date.parse(r.checkedAt ?? r.createdAt) >= recentFloor));
     const scored = mine.map((r) => ({ r, summary: this.summaryOf(r, fold) })).map((x) => ({ ...x, score: (x.r.places.includes(conversationKey) ? 1 : 0) + similarity(text, x.summary) }));
     scored.sort((a, b) => b.score - a.score || (a.r.createdAt < b.r.createdAt ? 1 : -1));
     return scored.slice(0, limit).map((x) => ({ id: x.r.id, summary: x.summary, state: x.r.state, conversationKey: x.r.conversationKey }));
@@ -222,7 +270,7 @@ export class IntentIntake {
     if (rc.status !== 'pending' && !frontier) return;
     const text = await this.textOf(sourceKey, rc.sealedText);
     if (text === null) return; // words unavailable: re-read later from an untombstoned source
-    const candidates = this.candidatesFor(rc.requester, rc.conversationKey, text);
+    const candidates = this.candidatesFor(rc.requester, rc.conversationKey, text, 25, isRescuedReceipt(rc) ? rc.at : null);
     const ctx = this.contextFor(rc.conversationKey, rc.at, fold);
     const prompt = intakePrompt({ text, context: ctx.lines, omitted: ctx.omitted, candidates, nowIso: new Date(this.now()).toISOString(), timeZone: this.s.timeZone() });
     let reply: string;

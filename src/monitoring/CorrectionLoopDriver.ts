@@ -194,6 +194,11 @@ export class CorrectionLoopDriver {
     let feedbackPostsThisTick = 0;
     for (const verdict of crossed) {
       const rec = verdict.record;
+      const newestRecord = verdict.clusterRecords[verdict.clusterRecords.length - 1] ?? rec;
+      const policyRecord = rec.kind === 'user-preference'
+        ? verdict.clusterRecords.find((member) => matchesPolicyRelaxation(member.learning))
+        : undefined;
+      const preferenceRecord = rec.kind === 'user-preference' ? newestRecord : rec;
 
       // PER-TICK CEILING: stop routing once the ceiling is hit; the rest stay
       // `open` and re-route next run.
@@ -209,7 +214,7 @@ export class CorrectionLoopDriver {
       }
 
       const routedVia = rec.kind === 'user-preference'
-        ? (matchesPolicyRelaxation(rec.learning) ? 'attention' : 'recordPreference')
+        ? (policyRecord ? 'attention' : 'recordPreference')
         : 'feedback';
       const windowDays = rec.kind === 'user-preference'
         ? (this.deps.verifyWindowDaysPreference ?? 7)
@@ -249,21 +254,21 @@ export class CorrectionLoopDriver {
             const ok = await this.deps.attentionRoute({
               id: `correction-policy:${rec.dedupeKey.slice(0, 40)}`,
               title: 'Learned preference needs your approval (policy-relaxation)',
-              summary: rec.scrubbedSummary,
+              summary: policyRecord?.scrubbedSummary ?? preferenceRecord.scrubbedSummary,
               priority: 'medium',
             });
             if (ok) result.toAttention++;
           } else {
             this.deps.recordPreference({
-              learning: rec.learning,
+              learning: preferenceRecord.learning,
               dedupeKey: rec.dedupeKey,
-              confidence: rec.llmConfidence,
+              confidence: preferenceRecord.llmConfidence,
             });
             result.toPreferences++;
             // Parallel /learn proposal is queued as a tracked Action (documentation,
             // not the closing link). Bounded — no proposal minted.
             this.deps.addAction({
-              title: `Durable-memory candidate: ${rec.scrubbedSummary}`,
+              title: `Durable-memory candidate: ${preferenceRecord.scrubbedSummary}`,
               description: `The correction loop recorded this as a preference (${rec.dedupeKey}). Consider converting to a durable feedback_* memory entry. This is documentation only — the preferences write already closed the loop.`,
               priority: 'low',
               source: 'correction-preference-loop',

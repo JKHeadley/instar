@@ -145,11 +145,15 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
   }
 }
 
+const h = (s: string): string => crypto.createHash('sha256').update(s).digest('hex').slice(0, 40);
+
+/** The record key of a source's receipt. */
+export function receiptKeyOf(sourceKey: string): string { return `rc-${h(sourceKey)}`; }
+
 /** The recordKey for a record: one writer per key (the accepting machine or the lease holder). */
 export function recordKeyOf(rec: IntentRecord): string {
-  const h = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 40);
   switch (rec.t) {
-    case 'receipt': return `rc-${h(rec.sourceKey)}`;
+    case 'receipt': return receiptKeyOf(rec.sourceKey);
     case 'reply': return `rp-${h(rec.sourceKey)}`;
     case 'state': return `st-${rec.requestId}`;
     case 'merge': return `mg-${rec.fromId}`;

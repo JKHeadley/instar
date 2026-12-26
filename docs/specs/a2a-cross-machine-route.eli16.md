@@ -45,6 +45,9 @@ sent the message.
 The post office allows one line per agent. If the standby computer opened its own line, it would
 cut off the computer that had it, and the two would keep taking the line from each other.
 
+- If a message is addressed with a name and only the beginning of the key, the standby computer does
+  not pass it on. It asks for the full key, so that no other computer has to guess who is meant.
+
 ## What this does not cover
 
 It does not add a second road to another person's agent for the day the post office itself is

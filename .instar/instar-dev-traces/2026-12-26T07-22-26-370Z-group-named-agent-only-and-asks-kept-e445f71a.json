@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-named-agent-only-and-asks-kept",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T07:22:26.370Z",
+  "artifactPath": "upgrades/side-effects/group-named-agent-only-and-asks-kept.md",
+  "artifactSha256": "b5c1df6d1ae5ba9a63b2cc523f2fcf003bcb07f1b14c6c7609a37b14822c5a9f",
+  "coveredFiles": [
+    "src/intentAlignment/IntentCatchUp.ts",
+    "src/intentAlignment/IntentIntake.ts",
+    "src/intentAlignment/IntentRecords.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/server/AgentServer.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "src/server/routes.ts",
+    "src/threadline/backupRoutes.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "tests/e2e/correction-learning-lifecycle.test.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/e2e/momentum-absent-machine-rollback.test.ts",
+    "tests/e2e/threadline/relay-send-exact-name-alive.test.ts",
+    "tests/integration/momentum-absence-recovery.test.ts",
+    "tests/integration/threadline/relay-send-exact-name.test.ts",
+    "tests/unit/CorrectionLoopDriver.test.ts",
+    "tests/unit/a2a-cross-machine-route.test.ts",
+    "tests/unit/intent-alignment-catchup.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/momentum-absent-machines.test.ts",
+    "tests/unit/threadline/ThreadlineClient-resolve.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/named-agent-only-and-asks-kept.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-named-agent-only-and-asks-kept.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc1efbfe8b77f8d0e37038232212c13158b64475fc8ab90731dc3b292c2d114c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T07:22:27.963Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

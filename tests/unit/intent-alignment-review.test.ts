@@ -12,7 +12,7 @@ import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
 import { IntentReview, type ReviewSeams, type ProjectView } from '../../src/intentAlignment/IntentReview.js';
-import { fromTelegram } from '../../src/intentAlignment/IntentCatchUp.js';
+import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const message = (p: string, label: string): string => new RegExp(`<<<${label}\\n([\\s\\S]*?)\\n>>>${label}`).exec(p)?.[1] ?? '';
@@ -20,6 +20,7 @@ const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f
 
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
+let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
 let summaries: string[]; let confinedRoom: boolean; let projectList: ProjectView[];
 
 beforeEach(() => {
@@ -28,29 +29,36 @@ beforeEach(() => {
   store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
   const keys = new SourceKeyStore(dir);
   compareStatus = 'behind'; sent = []; accept = true; summaries = []; confinedRoom = false; projectList = [];
+  ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
-    if (component.startsWith('intent-intake')) { const t = message(p, 'MESSAGE'); return JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); }
+    if (component.startsWith('intent-intake')) {
+      read.push(p); const t = message(p, 'MESSAGE');
+      // A complaint is about the first request offered, if one is.
+      if (/still not right/.test(t) && firstCandidate(p)) return JSON.stringify({ asks: [{ kind: 'challenges-done', id: firstCandidate(p), quotes: [t], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'complains' }] });
+      return JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); }
     if (component === 'intent-capture') { const t = message(p, 'REPLY'); return JSON.stringify({ items: [{ id: firstCandidate(p), quote: t.split('.')[0], claim: /merged/.test(t), statedTime: null }] }); }
-    if (component === 'intent-state') return stateAnswer(p);
+    if (component === 'intent-state') { judged.push(p); return stateAnswer(p); }
     if (component === 'intent-surface') return '{"surfaces":[]}';
+    // Two requests about the battery are the same one; nothing else is.
+    if (component === 'intent-merge') { const ids = [...p.matchAll(/^(ir-[0-9a-f]+): [^|\n]*battery/gm)].map((m) => m[1]); return JSON.stringify({ pairs: ids.length === 2 ? [ids] : [] }); }
     if (component === 'intent-rank') { const ids = [...p.matchAll(/^(ir-[0-9a-f]+):/gm)].map((m) => m[1]); return JSON.stringify({ order: ids, reasons: {} }); }
     return '{}';
   };
-  const deps = { machineId: 'm1', ownerPersonKey: () => 'owner-p', deviceRecord: () => null, telegramOwnerId: () => 111, teamPersonForTelegramId: () => null, slackOwnerId: () => null, teamPersonForSlackId: () => null };
+  const deps = { machineId: 'm1', ownerPersonKey: () => ownerKey, deviceRecord: () => null, telegramOwnerId: () => 111, teamPersonForTelegramId: () => null, slackOwnerId: () => null, teamPersonForSlackId: () => null };
   intake = new IntentIntake({ store, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => confinedRoom, ask, defer: (fn) => fn(), enabled: () => true });
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
     gh: async (args) => args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: 'MERGED', title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
     latestRelease: async () => '1.3.2215', repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => [],
   }, () => now);
-  const seams: ReviewSeams = {
+  const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
     commitments: () => ({ rows: [], fresh: true }), projects: () => projectList, sessionFor: (ck) => (ck === 'telegram:42' ? 'echo-devices' : null),
     cardCarrier: () => null, cardState: () => null, chiefOfStaffSession: () => 'echo-cos',
     sendHandoff: async (session, _s, body, ep) => { sent.push({ session, body, ep }); return accept; },
     upsertSummary: async (_t, md) => { summaries.push(md); return { id: 'doc-1', url: 'https://example.invalid/docs/doc-1' }; },
-    toChiefOfStaff: async () => {}, effort: () => new Map(), machines: () => ['m1'], messageLink: () => null, degradation: () => {},
+    toChiefOfStaff: async (l) => { cosLines.push(l); }, effort: () => effort, mayJudgeOld: () => mayJudgeOld(), machines: () => ['m1'], messageLink: () => null, degradation: () => {},
   };
   review = new IntentReview(seams);
 });
@@ -112,6 +120,176 @@ describe('IntentReview.evaluate', () => {
     expect(offered).toContain('open'); // the judge was asked
     expect(offered).not.toContain('done');
     expect(store.fold(false).requests.get(id)!.state).toBe('stalled');
+  });
+});
+
+describe('IntentReview — messages rescued later are old and stay silent', () => {
+  const DAY = 24 * 3_600_000;
+  /** A message receipted while nobody could be recognised as the owner, rescued once the owner resolves. */
+  async function rescued(id: number, text: string): Promise<string> {
+    const before = new Set(store.fold(false).requests.keys());
+    const log = path.join(dir, `log-${id}.jsonl`);
+    fs.writeFileSync(log, `${JSON.stringify({ messageId: id, topicId: 42, text, fromUser: true, timestamp: new Date(now - 3_600_000 + id * 1000).toISOString(), telegramUserId: 111, forwarded: false })}\n`);
+    const boot = () => new IntentCatchUp({ store, intake, machineId: 'm1', now: () => now, telegramLogPath: () => log, slackLogPath: () => null }).step();
+    ownerKey = null; boot();
+    ownerKey = 'owner-p'; boot();
+    await intake.queue.drain();
+    const old = [...store.fold(false).requests.keys()].find((k) => !before.has(k));
+    expect(old).toBeDefined();
+    return old!;
+  }
+  /** Many rescued messages from one log: the first step receipts them, the later ones rescue them. */
+  async function rescuedMany(count: number): Promise<void> {
+    const log = path.join(dir, 'many.jsonl');
+    fs.writeFileSync(log, Array.from({ length: count }, (_, i) => `${JSON.stringify({ messageId: 100 + i, topicId: 42, text: `Request number ${i} is about page ${i}`, fromUser: true, timestamp: new Date(now - 7_200_000 + i * 1000).toISOString(), telegramUserId: 111, forwarded: false })}\n`).join(''));
+    const boot = () => new IntentCatchUp({ store, intake, machineId: 'm1', now: () => now, telegramLogPath: () => log, slackLogPath: () => null });
+    ownerKey = null; boot().step();
+    ownerKey = 'owner-p'; const sweep = boot();
+    for (let i = 0; i <= count / 10; i++) sweep.step();
+    await intake.queue.drain();
+    expect(store.fold(false).requests.size).toBe(count);
+  }
+  const letters = () => [...sent.map((s) => s.session), ...cosLines];
+
+  it('three full reviews and a light one send no letter about an old request; a new one is routed as before', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    intake.receipt(row(2, 'PR 4321 merged with the Devices rename. It is in review', false)); // a claim of finished work
+    await intake.queue.drain();
+    effort = new Map([['elsewhere', 5]]); // most of the day went to something nobody asked for
+    stateAnswer = () => '{}'; // no usable answer: a claim of finished work that is not live counts as landed-not-live
+    for (let i = 0; i < 3; i++) { await review.run('full'); now += 5 * DAY; }
+    await review.run('light');
+    const r = store.fold(false).requests.get(old)!;
+    expect(r.promises.some((p) => p.claim)).toBe(true); // it has every reason to be routed
+    expect(r.state).toBe('landed-not-live');
+    expect(letters()).toEqual([]);
+    expect(store.fold(false).episodes).toEqual([]);
+    // A new message is a new request and works as designed.
+    intake.receipt(row(3, 'Show the battery level on the tile'));
+    await intake.queue.drain();
+    for (let i = 0; i < 2; i++) { await review.run('full'); now += 5 * DAY; }
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((s) => !s.body.includes(old))).toBe(true);
+  });
+
+  it('a later message about an old request makes it a current one', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    intake.receipt(row(2, 'PR 4321 merged with the Devices rename. It is in review', false));
+    await intake.queue.drain();
+    effort = new Map([['elsewhere', 5]]);
+    stateAnswer = () => '{}';
+    await review.run('full'); now += DAY;
+    await review.run('full'); now += DAY;
+    expect(store.fold(false).requests.get(old)!.state).toBe('landed-not-live'); // stuck, and still silent
+    expect(letters()).toEqual([]);
+    const rc = intake.receipt(row(4, 'Is the Devices page done?'))!;
+    await intake.queue.drain();
+    store.put({ ...(store.fold(false).receipts.find((x) => x.sourceKey === rc.sourceKey)!), asks: [{ kind: 'check-in', targetId: old, projectTag: null, dueAt: null, priorityWeight: 0 }] });
+    await review.run('full');
+    expect(sent.some((s) => s.body.includes(old))).toBe(true);
+    expect(cosLines).toHaveLength(1);
+  });
+
+  it('new requests are judged first, and old ones wait when their share of the day is used', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    intake.receipt(row(3, 'Show the battery level on the tile'));
+    await intake.queue.drain();
+    const current = [...store.fold(false).requests.keys()].find((k) => k !== old)!;
+    mayJudgeOld = () => false;
+    await review.run('full');
+    expect(judged).toHaveLength(1);
+    expect(judged[0]).toContain('battery level');
+    expect(store.fold(false).requests.get(old)!.checkedAt).toBeNull();
+    mayJudgeOld = () => true; judged = []; now += DAY;
+    stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 1, reason: 'not started' });
+    await review.run('full');
+    expect(store.fold(false).requests.get(old)!.checkedAt).not.toBeNull();
+    expect(store.fold(false).requests.get(current)!.checkedAt).not.toBeNull();
+  });
+
+  it('more old requests than one merge looks at do not push a new pair out: it is still joined', async () => {
+    await rescuedMany(61);
+    intake.receipt(row(3, 'Show the battery level on the tile'));
+    intake.receipt(row(4, 'The battery level belongs on the tile'));
+    await intake.queue.drain();
+    expect(store.fold(false).requests.size).toBe(63);
+    mayJudgeOld = () => false;
+    await review.run('full');
+    expect(store.fold(false).requests.size).toBe(62);
+  });
+
+  it('more old requests than the ranking judge sees do not push a new one out: it is ranked first, by the judge', async () => {
+    await rescuedMany(26);
+    await review.run('full'); now += DAY;
+    intake.receipt(row(3, 'Show the battery level on the tile'));
+    await intake.queue.drain();
+    await review.run('full');
+    const current = [...store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':3')))!;
+    expect(current.rank).toBe(1);
+    expect(current.rankReason ?? '').not.toContain('fallback order');
+  });
+
+  it('an old complaint does not reopen a current request that is done', async () => {
+    const current = await askAndMerge();
+    compareStatus = 'ahead';
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['release-pr4321'], expectedHours: 24, reason: 'live' });
+    await review.run('full'); now += DAY;
+    expect(store.fold(false).requests.get(current)!.state).toBe('done');
+    const log = path.join(dir, 'complaint.jsonl'); // written after the request was made, and rescued only now
+    fs.writeFileSync(log, `${JSON.stringify({ messageId: 9, topicId: 42, text: 'The Devices page is still not right', fromUser: true, timestamp: new Date(now - DAY).toISOString(), telegramUserId: 111, forwarded: false })}\n`);
+    const boot = () => new IntentCatchUp({ store, intake, machineId: 'm1', now: () => now, telegramLogPath: () => log, slackLogPath: () => null }).step();
+    ownerKey = null; boot();
+    ownerKey = 'owner-p'; boot();
+    await intake.queue.drain();
+    expect(store.fold(false).receipts.find((r) => r.nativeId === '9')!.asks.map((a) => a.kind)).toEqual(['new-request']);
+    for (let i = 0; i < 2; i++) { await review.run('full'); now += DAY; }
+    expect(store.fold(false).requests.get(current)!.state).toBe('done');
+    expect(letters()).toEqual([]);
+  });
+
+  it('an old request is not joined with a current one about the same thing, whose dates stay its own', async () => {
+    const old = await rescued(1, 'The battery level belongs on the tile');
+    await review.run('full'); now += 3_600_000;
+    const at = row(3, 'Show the battery level on the tile'); // written after that review
+    intake.receipt(at);
+    await intake.queue.drain();
+    await review.run('full');
+    const requests = [...store.fold(false).requests.values()];
+    expect(requests).toHaveLength(2);
+    expect(requests.find((r) => r.id !== old)!.createdAt).toBe(at.at);
+    expect(letters()).toEqual([]);
+  });
+
+  it('the light review leaves old requests to the full one, even when they are overdue', async () => {
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    await review.run('full'); now += 5 * DAY; judged = [];
+    expect(Date.parse(store.fold(false).requests.get(old)!.expectedAt!)).toBeLessThan(now);
+    await review.run('light');
+    expect(judged).toEqual([]);
+    await review.run('full');
+    expect(judged).toHaveLength(1);
+  });
+
+  it('an old message is not compared with requests made after it, a new one is compared with all', async () => {
+    intake.receipt(row(3, 'Show the battery level on the tile'));
+    await intake.queue.drain();
+    const current = [...store.fold(false).requests.keys()][0];
+    const old = await rescued(1, 'Rename the Phones page to Devices');
+    expect(read[1]).toContain('Rename the Phones page');
+    expect(read[1]).not.toContain(current);
+    intake.receipt(row(4, 'Is the Devices page done?'));
+    await intake.queue.drain();
+    expect(read[2]).toContain(current);
+    expect(read[2]).toContain(old);
+  });
+
+  it('a share of one old request a day reaches each of them in turn', async () => {
+    const ids: string[] = [];
+    for (let i = 1; i <= 3; i++) ids.push(await rescued(i, `Request number ${i} is about page ${i}`));
+    stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 1, reason: 'not started' });
+    mayJudgeOld = () => judged.length < 1;
+    for (let day = 0; day < 3; day++) { judged = []; await review.run('full'); expect(judged).toHaveLength(1); now += DAY; }
+    expect(ids.every((id) => store.fold(false).requests.get(id)!.checkedAt !== null)).toBe(true);
   });
 });
 

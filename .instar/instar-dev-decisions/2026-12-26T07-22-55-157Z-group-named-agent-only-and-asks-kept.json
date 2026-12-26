@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-26T07:22:55.157Z",
+  "slug": "group-named-agent-only-and-asks-kept",
+  "headCommit": "ce0a5481814f270a9459add41ff635d0c3130d8b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 335,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/intentAlignment/IntentCatchUp.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/server/AgentServer.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/routes.ts",
+      "src/threadline/backupRoutes.ts",
+      "src/threadline/client/ThreadlineClient.ts"
+    ],
+    "addedLines": 275,
+    "deletedLines": 60
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc1efbfe8b77f8d0e37038232212c13158b64475fc8ab90731dc3b292c2d114c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 4 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T07-22-26-370Z-group-named-agent-only-and-asks-kept-e445f71a.json",
+      "hash": "04eb9640b1ca6c1523d687e2a42d31a616857a59",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-named-agent-only-and-asks-kept.md",
+      "hash": "8509c21eee178bbe27b0b17a4696482eab4076b6",
+      "stagedHash": "8509c21eee178bbe27b0b17a4696482eab4076b6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 279
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/intentAlignment/IntentCatchUp.ts",
+        "added": 49,
+        "deleted": 1,
+        "baseBlob": "7bb872e1568cd55a2f57ea4b586d1ecfa33a5585",
+        "stagedBlob": "722071e7ff7f5bf5be2081d901c39d0ca82957ed"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 53,
+        "deleted": 5,
+        "baseBlob": "8799fb17d740fd0d6c276cec1fc951bb75d17fb0",
+        "stagedBlob": "ba17cc0c1790d7373d1b7acba9941a0f13a59aeb"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "0ae4d5e8811d8aa59cdd7a76b8dbb32c7ffaf6f6",
+        "stagedBlob": "d548ecbd38e73b7d1cd8c0c04744c129ee2b6f0c"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 25,
+        "deleted": 9,
+        "baseBlob": "16d1c2ca02b7f0bc21965cd791a11aa7edccba87",
+        "stagedBlob": "883592c4f8b07f130503383b03a63ab29e3e87b2"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "0860617cef7e3f8b3d9a3b9551e943a080b57863",
+        "stagedBlob": "aa10e0213602220c9f9027445ef4d8d62078f5a5"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "a332ffdaca96401f790fd576cb31aa90e5bbf50c",
+        "stagedBlob": "5edee313b45b7ae271179f6bd28b94cf5f758b22"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2e454535c6c31f86b6820f1acfde06edbec53e69",
+        "stagedBlob": "25123188017db147785b7f6f8857514a34bd9ced"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 33,
+        "deleted": 1,
+        "baseBlob": "88d2b6c4eeb47457b2398a0db8e7dd4d6ec10489",
+        "stagedBlob": "be65f621a7bf84e97f4120b6d18f4935d3f9b3e1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 44,
+        "deleted": 23,
+        "baseBlob": "6753d07000b9a3005035a8e8c2ae8ebff13d6ffd",
+        "stagedBlob": "58970f89604b2e750239c3debcdd5964138e2a8f"
+      },
+      {
+        "path": "src/threadline/backupRoutes.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "cd31efae422537cad4ccccdec146e3a7cdfd6462",
+        "stagedBlob": "bee71865ae83eeaa8aba20504e595d15c1275fe5"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 16,
+        "deleted": 13,
+        "baseBlob": "f94b5568ddc734ecdbcfc94abe8c8caf87454aa6",
+        "stagedBlob": "70ac308bf0a32a5c6e47a88cecbaa49132f357e5"
+      }
+    ]
+  }
+}

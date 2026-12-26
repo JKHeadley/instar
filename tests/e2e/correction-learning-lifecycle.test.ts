@@ -17,7 +17,7 @@
  *   Phase 4 — Raw-context-never-persisted: the distilled record's raw `learning`
  *             never appears in the served /corrections payload.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -153,6 +153,34 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       expect(store.preferences[0].provenance).toBe('correction-loop');
       // The driver records the distilled `learning` (the lesson), per spec §3.6.
       expect(store.preferences[0].learning).toContain('context length');
+    });
+
+    it('uses the newest learned sentence through the real analyze route', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') });
+      const ledger = new CorrectionLedger({ dbPath, machineId: 'e2e' });
+      try {
+        const learnings = [
+          'Please keep replies structured and clear for every person in every conversation today',
+          'Please keep replies structured and direct for every person in every conversation today',
+          'Please keep replies structured and concise for every person in every conversation today',
+          'Please keep replies structured and simple for every person in every conversation today',
+        ];
+        for (const [i, learning] of learnings.entries()) {
+          vi.setSystemTime(new Date(i < 2 ? '2026-06-01T10:00:00Z' : '2026-06-02T10:00:00Z'));
+          const detectedAt = new Date().toISOString();
+          ledger.record({ kind: 'user-preference', learning, scrubbedSummary: `summary ${learning}`,
+            deterministicWeight: 3, topicId: 1, sessionId: learning, detectedAt,
+            llmConfidence: i === 3 ? 0.94 : 0.2 + i / 10 });
+        }
+      } finally {
+        ledger.close();
+        vi.useRealTimers();
+      }
+
+      const res = await request(server.getApp()).post('/corrections/analyze').set(auth());
+      expect(res.status).toBe(200);
+      const store = JSON.parse(fs.readFileSync(prefsPath, 'utf-8'));
+      expect(store.preferences.at(-1).learning).toContain('simple for every person');
     });
   });
 

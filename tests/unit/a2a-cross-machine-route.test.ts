@@ -686,6 +686,25 @@ describe('/threadline/relay-send on a STANDBY — when a forward is tried and wh
     expect(forwarded[0]).toMatchObject({ targetAgent: 'Dawn', resolvedFp: OTHER_FP });
   });
 
+  it('"name:prefix" is not handed over unless a nickname settles it; the full fingerprint is', async () => {
+    const file = (name: string, content: unknown) => fs.writeFileSync(path.join(h.stateDir, 'threadline', name), JSON.stringify(content));
+    const address = `Dawn:${OTHER_FP.slice(0, 8)}`;
+    const refused = async () => {
+      const r = await post(h, { targetAgent: address, message: 'm' });
+      expect(r.status).toBe(503);
+      expect(r.body.error).toContain('full fingerprint');
+      expect(forwarded).toHaveLength(0);
+    };
+    await refused(); // nobody here has the name
+    file('known-agents.json', { agents: [{ name: 'Dawn', port: 1, fingerprint: OTHER_FP }] });
+    await refused(); // the one it names does not answer here
+
+    await post(h, { targetAgent: OTHER_FP, message: 'm' });
+    file('nicknames.json', { version: 1, nicknames: { [OTHER_FP]: { nickname: 'Dawn', source: 'user', updatedAt: '2026-01-01T00:00:00Z' } } });
+    await post(h, { targetAgent: address, message: 'm' });
+    expect(forwarded.map(c => [c.targetAgent, c.resolvedFp])).toEqual([[OTHER_FP, undefined], [address, OTHER_FP]]);
+  });
+
   it('waitForReply is not honoured across machines: answered at once with reply null', async () => {
     const t = Date.now();
     const r = await post(h, { targetAgent: 'Dawn', message: 'm', waitForReply: true, timeoutSeconds: 30 });

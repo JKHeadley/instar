@@ -133,8 +133,21 @@ same-name pair reachable only via substring match behaves the same:
 - **Multiple matches, NONE online → existing behavior** (ambiguity throw, or fingerprint-prefix
   disambiguation).
 
-A `fingerprintPrefix` (the `name:fingerprint` syntax) always wins over the online preference, exactly
-as today.
+A `fingerprintPrefix` (the `name:fingerprint` syntax) always wins over the online preference. It must
+fit exactly one agent (S1280, 25 December 2026): agents with the exact name are looked at first, and
+longer names count only when nobody has the exact one. No fit is "not found", also when only one
+agent has the name; several fits are ambiguous, whichever of them is online. The same holds after a
+new look at the directory.
+
+`POST /threadline/relay-send` applies the same rule to `known-agents.json` first. When no nickname
+settles `name:fingerprint`, exactly one agent of that name there must fit; rows with the same
+fingerprint and port are one agent. Otherwise the route answers 409, names the known agents and points
+to the full fingerprint, before anything is recorded or sent, and the relay is not asked. The same
+answer is given when the list is there and cannot be read. Only when no agent there has the name does
+the relay client resolve the address. The list is read once for the whole send. A fingerprint found
+this way is kept for the holding notice and the relay, and the agent answering at the listed port must
+show it, as for a paired agent. It is not a nickname, so the peer does not become the owner of the
+thread.
 
 ### C. Cache-freshness so a stale dead-only cache can't win (`ThreadlineClient.ts resolveAgent`)
 

@@ -138,6 +138,37 @@ export function selectFingerprintTarget<T extends KnownAgentEntry>(agents: T[], 
   return { kind: 'one', entry: unique[0] };
 }
 
+export type QualifiedSelection<T> =
+  | { kind: 'no-such-name' }
+  | { kind: 'refused'; error: string }
+  | { kind: 'one'; entry: T; fingerprint: string };
+
+/**
+ * The one known agent that "name:fingerprint-prefix" names. The prefix always counts, also when
+ * only one row has the name. Rows with the same fingerprint AND port are one agent; a row without
+ * a usable fingerprint cannot match. `null` is a list that is there and cannot be read.
+ */
+export function selectQualifiedTarget<T extends KnownAgentEntry>(agents: T[] | null, name: string, prefix: string): QualifiedSelection<T> {
+  const wayOn = 'Nothing was sent. Address the agent you mean by its full fingerprint.';
+  if (!agents) return { kind: 'refused', error: `The list of known agents cannot be read, so "${name}:${prefix}" cannot be checked. ${wayOn}` };
+  const named = agents.filter(a => typeof a?.name === 'string' && a.name.toLowerCase() === name.toLowerCase());
+  if (named.length === 0) return { kind: 'no-such-name' };
+  const matches = new Map<string, { entry: T; fingerprint: string }>();
+  for (const entry of named) {
+    const fingerprint = resolvePeerFingerprint(entry);
+    if (!fingerprint || !isExactFingerprintTarget(fingerprint) || !fingerprint.startsWith(prefix.toLowerCase())) continue;
+    const key = `${fingerprint}|${String(entry.port)}`;
+    if (!matches.has(key)) matches.set(key, { entry, fingerprint });
+  }
+  if (matches.size === 1) return { kind: 'one', ...[...matches.values()][0] };
+  const known = named.map(a => `${a.name} (${resolvePeerFingerprint(a) ?? 'fingerprint unknown'})`).join(', ');
+  return {
+    kind: 'refused',
+    error: `${matches.size === 0 ? 'No known agent' : 'More than one known agent'} named "${name}" matches fingerprint prefix "${prefix}". `
+      + `Known: ${known}. ${wayOn}`,
+  };
+}
+
 export type FingerprintHealthVerdict =
   | { ok: true }
   | { ok: false; reason: 'not-ok' | 'fingerprint-absent' | 'fingerprint-mismatch' | 'relay-not-connected' };
