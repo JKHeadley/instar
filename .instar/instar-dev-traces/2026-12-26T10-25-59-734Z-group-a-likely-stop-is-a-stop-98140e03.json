@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-likely-stop-is-a-stop",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T10:25:59.734Z",
+  "artifactPath": "upgrades/side-effects/group-a-likely-stop-is-a-stop.md",
+  "artifactSha256": "1c021e66023021cfde3101747eeda67cbcc92bc5612957ed7a7e34bf21677f3c",
+  "coveredFiles": [
+    "src/core/emergencyStopJudge.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number in one existing definition. No setting, stored format, route or page changes.",
+  "eli16Path": "upgrades/side-effects/a-likely-stop-is-a-stop.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-likely-stop-is-a-stop.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67d51515e0af90969f9ea0df169640d22428a6d62eee8ca6ef38310fd007acf3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T10:25:59.982Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

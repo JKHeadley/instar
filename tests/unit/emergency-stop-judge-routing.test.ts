@@ -45,8 +45,21 @@ describe('emergency-stop model routing', () => {
     }));
   });
 
+  it('acts on a likely stop by itself instead of leaving it to the backup', async () => {
+    const { judge, evaluate, recordDecisionFlushed } = setup(0.47, 'no');
+    expect(await judge('Kill it. Now.')).toBe(true);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(recordDecisionFlushed).toHaveBeenCalledWith(expect.objectContaining({ decision: 'yes', model: 'jev-1.13.0' }));
+  });
+
+  it('lets a clear no pass without a stop and without the backup', async () => {
+    const { judge, evaluate } = setup(0.25, 'yes');
+    expect(await judge('The bus stop is on the left')).toBe(false);
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
   it('routes uncertain Jev results to the exact Luna model and records its decision', async () => {
-    const { judge, evaluate, recordDecisionFlushed } = setup(0.5, 'no');
+    const { judge, evaluate, recordDecisionFlushed } = setup(0.3, 'no');
     expect(await judge('Stop asking me')).toBe(false);
     expect(evaluate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       strictModelPin: true, requiredRoute: { framework: 'codex-cli', modelId: 'gpt-6-luna' },
@@ -58,7 +71,7 @@ describe('emergency-stop model routing', () => {
   it('gives the backup the time that Jev leaves of the eight seconds', async () => {
     const limits = vi.spyOn(AbortSignal, 'timeout');
     try {
-      const { judge, evaluate } = setup(0.5, 'no');
+      const { judge, evaluate } = setup(0.3, 'no');
       await judge('Stop asking me');
       expect(evaluate).toHaveBeenCalledOnce();
       expect(limits).toHaveBeenCalledWith(6_300);
@@ -66,12 +79,12 @@ describe('emergency-stop model routing', () => {
   });
 
   it('returns no decision if Luna provides no valid verdict', async () => {
-    const { judge } = setup(0.5, 'I cannot tell.');
+    const { judge } = setup(0.3, 'I cannot tell.');
     expect(await judge('stop')).toBeNull();
   });
 
   it('makes no backup call and gives no decision when no Codex account is available', async () => {
-    const { judge, evaluate } = setup(0.5, 'yes', () => null);
+    const { judge, evaluate } = setup(0.3, 'yes', () => null);
     expect(await judge('stop')).toBeNull();
     expect(evaluate).not.toHaveBeenCalled();
   });
@@ -105,7 +118,7 @@ describe('emergency-stop backup against the real Codex provider account rule', (
 
   function judgeOn(pickAccount?: () => { accountId: string; configHome: string } | null) {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      model: 'jev-1.13.0', answers: { decision: { noul: 0.5 } },
+      model: 'jev-1.13.0', answers: { decision: { noul: 0.3 } },
     }))));
     const luna = new CodexCliIntelligenceProvider({ codexPath: binary, resolveExecJson: () => false });
     return buildEmergencyStopJudge({ stateDir: '/unused-in-test', luna, pickAccount, provenance: () => null });
