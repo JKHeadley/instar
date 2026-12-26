@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-the-practice-stop-check-judges-a-sample",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T09:35:46.229Z",
+  "artifactPath": "upgrades/side-effects/group-the-practice-stop-check-judges-a-sample.md",
+  "artifactSha256": "fdaf588457321e97dc97f25a15e6a1979e0b069ead2818745186991ce42d1cf9",
+  "coveredFiles": [
+    "src/core/StopGateDb.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "src/server/stopGateShadowSampling.ts",
+    "tests/e2e/stop-gate-time-budget-lifecycle.test.ts",
+    "tests/integration/stop-gate-shadow-deferred-budget.test.ts",
+    "tests/integration/stop-notify-named-run-route.test.ts",
+    "tests/unit/stop-gate-fail-open-rows.test.ts",
+    "tests/unit/stop-gate-shadow-replay.test.ts",
+    "tests/unit/stop-gate-shadow-sampling.test.ts",
+    "tests/unit/stop-notifier-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One draw before an existing call and one added column. No setting and no page changes; enforce is untouched.",
+  "eli16Path": "upgrades/side-effects/the-practice-stop-check-judges-a-sample.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-practice-stop-check-judges-a-sample.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "20dae72019b8a7c68f50ef16e08a634666fbd4b2d34e5bc87943ac6d58f1d051",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T09:35:47.501Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -156,6 +156,7 @@ async function boot(authority: unknown): Promise<string> {
     stateDir: dir,
     startTime: new Date(),
     unjustifiedStopGate: authority,
+    stopCheckShadowDraw: () => true,
     stopGateDb: db,
   } as any));
   const server = app.listen(0);

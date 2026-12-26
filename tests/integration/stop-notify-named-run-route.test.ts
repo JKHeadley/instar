@@ -53,6 +53,8 @@ let db: StopGateDb | null = null;
 let server: Server | null = null;
 let sent: Array<{ topicId: string; sessionId: string; text: string }> = [];
 let logged: Array<{ sessionId: string; detail: string }> = [];
+let providerCalls = 0;
+let judgeGate: Promise<void> | null = null;
 
 beforeEach(() => {
   _resetForTests();
@@ -65,6 +67,8 @@ beforeEach(() => {
   );
   sent = [];
   logged = [];
+  providerCalls = 0;
+  judgeGate = null;
 });
 afterEach(async () => {
   if (server) await new Promise<void>(r => server!.close(() => r()));
@@ -75,16 +79,18 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/integration/stop-notify-named-run-route.test.ts:cleanup' });
 });
 
-function writeRun(active: boolean): void {
+function writeRun(active: boolean, goal = 'Fix the Lifeline noise bug'): void {
   fs.writeFileSync(
     path.join(stateDir, 'autonomous', `${TOPIC}.local.md`),
-    `---\nactive: ${active}\ngoal: "Fix the Lifeline noise bug"\nreport_topic: "${TOPIC}"\n---\n`,
+    `---\nactive: ${active}\ngoal: "${goal}"\nreport_topic: "${TOPIC}"\n---\n`,
   );
 }
 
-async function boot(verdict: string): Promise<string> {
+async function boot(verdict: string, draw = true, developmentAgent = false): Promise<string> {
   db = new StopGateDb({ dbPath: path.join(root, 'stop-gate.db') });
-  const intelligence: IntelligenceProvider = { evaluate: async () => verdict };
+  const intelligence: IntelligenceProvider = { evaluate: async () => { providerCalls += 1;
+      if (judgeGate) await judgeGate;
+      return verdict; } };
   const gate = new UnjustifiedStopGate({ intelligence, breakerStateStore: db, breakerKey: 'named-run' });
   const stopNotifier = new StopNotifier({
     notifyTopic: (topicId, sessionId, text) => sent.push({ topicId, sessionId, text }),
@@ -97,13 +103,14 @@ async function boot(verdict: string): Promise<string> {
   app.use(express.json());
   app.use(authMiddleware('test-token', 'test-agent'));
   app.use(createRoutes({
-    config: { authToken: 'test-token', stateDir, projectDir: root, projectName: 'echo', port: 0, developmentAgent: false },
+    config: { authToken: 'test-token', stateDir, projectDir: root, projectName: 'echo', port: 0, developmentAgent },
     stateDir,
     startTime: new Date(),
     sessionManager,
     unjustifiedStopGate: gate,
     stopGateDb: db,
     stopNotifier,
+    stopCheckShadowDraw: () => draw,
   } as any));
   server = app.listen(0);
   await new Promise<void>(r => server!.once('listening', () => r()));
@@ -132,6 +139,48 @@ describe('notify-on-stop Layer B — named run, own topic (real evaluate route)'
     expect(sent[0].text).toContain('Fix the Lifeline noise bug');
     expect(sent[0].text).toContain('Tests are running; I will check back.');
     expect(sent[0].text).not.toContain('end_turn'); // a harness stop code is never quoted as the message
+  });
+
+  it('a live named run is judged even when the injected draw misses', async () => {
+    writeRun(true);
+    const url = await boot(CONTINUE, false, true);
+    setMode('shadow');
+    const json = await post(url);
+    expect(json).toMatchObject({ decision: 'allow', shadow: 'deferred' });
+    const until = Date.now() + 1_000;
+    while (Date.now() < until && (sent.length < 1 || db!.recentEvents(1).length < 1)) await new Promise(r => setTimeout(r, 10));
+    expect(sent).toHaveLength(1);
+    expect(db!.recentEvents(1)[0]).toMatchObject({ shadowChance: 'always' });
+  });
+
+
+  it('an autonomous mark without a live goal is sampled and can be skipped', async () => {
+    writeRun(true, '');
+    const url = await boot(CONTINUE, false, true);
+    setMode('shadow');
+    const json = await post(url);
+    expect(json).toMatchObject({ decision: 'allow', shortCircuit: 'shadow-sample' });
+    expect(providerCalls).toBe(0);
+    expect(db!.recentEvents(10)).toHaveLength(0);
+  });
+
+
+  it('does not notify when the run becomes inactive while judging', async () => {
+    writeRun(true);
+    let release!: () => void;
+    judgeGate = new Promise<void>(resolve => { release = resolve; });
+    const url = await boot(CONTINUE, true, true);
+    setMode('shadow');
+    await post(url); // trial mode answers before the verdict
+    const asked = Date.now() + 5_000;
+    while (Date.now() < asked && providerCalls < 1) await new Promise(r => setTimeout(r, 10));
+    expect(providerCalls).toBe(1);
+    writeRun(false);
+    release();
+    const until = Date.now() + 5_000;
+    while (Date.now() < until && db!.recentEvents(1).length < 1) await new Promise(r => setTimeout(r, 10));
+    expect(db!.recentEvents(10)).toHaveLength(1);
+    expect(sent).toHaveLength(0);
   });
 
   it('an escalate on the same live run is log-only', async () => {

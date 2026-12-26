@@ -47,6 +47,12 @@ describe('notify-on-stop Layer B — wiring integrity', () => {
     expect(src).toMatch(/stopNotifier:\s*options\.stopNotifier\s*\?\?\s*null/);
   });
 
+  it('AgentServer forwards the injected shadow draw to the routes ctx', () => {
+    const src = read('src/server/AgentServer.ts');
+    expect(src).toMatch(/stopCheckShadowDraw\?:/);
+    expect(src).toMatch(/stopCheckShadowDraw:\s*options\.stopCheckShadowDraw/);
+  });
+
   it("the StopNotifier sends to the run's own topic and logs everything else (no lifeline sink)", () => {
     const src = read('src/commands/server.ts');
     const block = src.slice(src.indexOf('notify-on-stop Layer B'), src.indexOf('Response Review Pipeline'));
@@ -62,7 +68,7 @@ describe('notify-on-stop Layer B — wiring integrity', () => {
     const src = read('src/server/routes.ts');
     const call = src.slice(src.indexOf('ctx.stopNotifier?.maybeNotify(')).slice(0, 420);
     expect(call).toContain('topicId: stopTopicId');
-    expect(call).toContain('liveAutonomousRunGoal(ctx.config.stateDir, stopTopicId)');
+    expect(call).toContain('runGoal: stopTopicId ? liveAutonomousRunGoal(ctx.config.stateDir, stopTopicId) : null');
     expect(call).toContain('lastActivity: stopLastAgentMessage(body.untrustedContent.recentTurns, reasonPreview)');
   });
 
