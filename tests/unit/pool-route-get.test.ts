@@ -3,6 +3,8 @@
  * managed route with any other query is refused (never sent by bearer instead), an unrelated route is
  * left alone; and the answering side's redaction and byte bounds.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   classifyPoolRouteGet, poolRouteGetAllowed, createPoolRouteGetHandler, redactPoolRouteBody, POOL_ROUTE_GET_MAX_BYTES,
@@ -72,6 +74,23 @@ const CALLER_PATHS = [
   '/projects/roster-inventory?scope=local',
   '/projects/roster-inventory/history?scope=local',
   '/evolution/retention?scope=local',
+  // As attribution/peerFanout.ts, orderWiring.ts, quotaPacingRoutes.ts and the app pages build them.
+  '/attribution/resolve?scope=local&channel=telegram&conversation=12&message=34&date=2026-12-25',
+  '/attribution/find?scope=local&person=Ann&claim=keep+it+simple&date=2026-12-25&topicId=-100123',
+  '/attribution/trace?scope=local&q=keep+it+simple&archives=1',
+  '/attribution/trace?scope=local&claim=clm_1',
+  '/attribution/trace?scope=local&channel=telegram&conversation=12&message=34&date=2026-12-25',
+  '/quota-pacing?scope=local',
+  '/quota-pacing/account-choice?scope=local-summary',
+  '/quota-pacing/account-choice?scope=local',
+  '/quota-pacing/account-choice?scope=local&since=2026-12-24T00%3A00%3A00.000Z&limit=50&cursor=abc',
+  '/subscription-pool',
+  '/passkeys/pool-state',
+  '/mobile/resources?scope=local', '/mobile/messages?scope=local', '/mobile/insights?scope=local', '/mobile/proposals?scope=local',
+  '/mobile/inside?scope=local', '/mobile/permissions/slips?scope=local', '/mobile/permissions/features?scope=local',
+  '/mobile/health-issues/choices?scope=local',
+  '/mobile/conversations/read-markers?limit=500',
+  `/mobile/conversations/read-markers?limit=500&cursor=${'0a'.repeat(32)}`,
 ];
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
@@ -127,6 +146,15 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a peer id outside its shape', '/threadline/peers/fp1/health'],
   ['a project history that would ask on (no recursion)', '/projects/roster-inventory/history'],
   ['a retention report that would ask on (no recursion)', '/evolution/retention'],
+  ['an attribution search that would ask on (no recursion)', '/attribution/find?person=Ann&claim=x'],
+  ['an attribution search without its claim', '/attribution/find?scope=local&person=Ann'],
+  ['one account\'s quota history', '/quota-pacing?account=a1'],
+  ['a pooled quota read (no recursion)', '/quota-pacing?scope=pool'],
+  ['an account choice for a named machine (no second hop)', '/quota-pacing/account-choice?machine=m_other'],
+  ['a pooled account list (no recursion)', '/subscription-pool?scope=pool'],
+  ['a passkey state read with a query', '/passkeys/pool-state?machine=m_other'],
+  ['an app page that would ask on (no recursion)', '/mobile/resources'],
+  ['read marks with a cursor outside its shape', '/mobile/conversations/read-markers?limit=500&cursor=abc'],
   ['a fragment', '/attention?status=open#x'],
   ['too long', `/attention?status=${'a'.repeat(3000)}`],
   // Noncanonical paths: URL normalization could reach a handler off the list.
@@ -153,7 +181,7 @@ const UNMANAGED: unknown[] = [
   // Nothing beside the snapshot under /jobs: no job file, approval, start or switch by a signed read.
   '/jobs/portable-bundle', '/jobs/portable/export/a', '/jobs/portable/import/m_a/a', '/jobs/portable/import/m_a/a/approve', '/jobs/portable/rearm',
   '/jobs/a/trigger', '/jobs/a/run', '/jobs/a/enable', '/jobs/a/history', '/jobs/coverage-snapshot/a',
-  '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+  '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state/tick', '/orders/ord_1', '/orders?scope=local', '/follow-through/sent?scope=local', '/follow-through/digest', '/subscription-pool/a1', '/mobile/secrets?scope=local', '/mobile/conversations/read', '/mobile/media/abc', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));
@@ -167,6 +195,44 @@ describe('an unrelated route is left alone', () => {
   for (const p of UNMANAGED) it(String(p).slice(0, 60) || '(empty)', () => {
     expect(classifyPoolRouteGet(p)).toBe('unmanaged');
     expect(poolRouteGetAllowed(p)).toBe(false);
+  });
+});
+
+// Reads of another machine that still go the old way, each with its reason. A new one is added to the signed list
+// (src/core/poolRouteGet.ts) or named here. Only paths written out at the call are seen; one built elsewhere is not.
+const LEFT_OUT: ReadonlyArray<[path: string, why: string]> = [
+  ['/sessions', 'its rows are acted on over the bearer route'],
+  ['/topic-profile/options', 'its choice is then written over the bearer route'],
+  ['/routing-spend/caps', 'not seen refused'],
+  ['/benchmark-divergence', 'not seen refused'],
+  ['/updates/running-version', 'belongs to an update sent over the bearer route'],
+  ['/blocker-lifecycle/', 'not seen refused'],
+  ['/notifications/quiet', 'its switch is written over the bearer route'],
+  ['/attention/', 'one item, then acted on over the bearer route'],
+];
+
+describe('every read of another machine is signed or named', () => {
+  it('finds no other path at the calls in src', () => {
+    const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
+    const signed = CALLER_PATHS.map((p) => p.split('?')[0]);
+    const unnamed: string[] = [];
+    let seen = 0;
+    for (const file of files(path.join(process.cwd(), 'src'))) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const call of text.matchAll(/\bpoolPeerFetch\(/g)) {
+        const from = call.index + call[0].length;
+        const args = /^[^`';{]*[`'](\/[^`']*)[`']([\s\S]{0,160})/.exec(text.slice(from, from + 700));
+        if (!args || /method:\s*'(?:POST|PATCH|PUT|DELETE)'/.test(args[2]) || /^,\s*init\b/.test(args[2])) continue;
+        seen++;
+        const p = args[1].split(/[?$]/)[0];
+        if (signed.some((s) => s === p || (p.endsWith('/') && s.startsWith(p)))) continue;
+        if (LEFT_OUT.some(([left]) => p === left || p.startsWith(left.endsWith('/') ? left : `${left}/`))) continue;
+        unnamed.push(`${path.relative(process.cwd(), file)}: ${args[1]}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+    expect(unnamed).toEqual([]);
   });
 });
 
@@ -217,6 +283,16 @@ describe('the answering handler', () => {
     for (const p of UNMANAGED) expect(await handle(p)).toEqual({ ok: false, reason: 'path-not-allowed' });
     expect(await handle({ path: '/jobs' })).toEqual({ ok: false, reason: 'path-not-allowed' });
     expect(f.calls).toHaveLength(0);
+  });
+
+  it('tells the passkey route the verified sender, tells no other route, and refuses it without one', async () => {
+    const f = recordingFetch(() => new Response('{}'));
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean: (t) => t, fetchImpl: f.fetchImpl });
+    expect(await handle('/passkeys/pool-state')).toEqual({ ok: false, reason: 'sender-unknown' });
+    expect(f.calls).toHaveLength(0);
+    await handle('/passkeys/pool-state', 'm_asker');
+    await handle('/quota-pacing?scope=local', 'm_asker');
+    expect(f.calls.map((c) => (c.init?.headers as Record<string, string>)['X-Instar-Machine-Id'])).toEqual(['m_asker', undefined]);
   });
 
   it('answers a failed local read as this machine\'s failure', async () => {

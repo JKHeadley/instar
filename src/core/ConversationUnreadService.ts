@@ -22,7 +22,7 @@ import { isPeerBooting } from '../server/BootReadiness.js';
 import type { OwnerIdentity, ResolvedPerson, ConversationOwner } from './MobilePeople.js';
 import type { BrowsedMessage, ConversationSummary } from './AppConversationStore.js';
 import type { PoolPeerTarget, RopeResultRecorder } from '../server/poolPeerFetch.js';
-import { poolPeerFetch } from '../server/poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch } from '../server/poolPeerFetch.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../server/peerUrlGuard.js';
 import {
   ConversationReadMarkerStore, accessRefOf, type CatchUpState, atMsOf, canonicalConversationRef, comparePositions, countUnread, isMessagePosition,
@@ -556,7 +556,7 @@ export class ConversationUnreadService {
         if (!catchUpAttemptDue(st, this.now(), { force: !!only })) return;
         if (only) st.failures = 0;
         result.peers++;
-        if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: (p.kind ?? null) as PeerEndpointKind }, allow).ok) { result.failed.push(p.machineId); return; }
+        if (!peerReadAllowed({ url: p.url, kind: (p.kind ?? null) as PeerEndpointKind }, `/mobile/conversations/read-markers?limit=${CATCH_UP_PAGE}`, allow)) { result.failed.push(p.machineId); return; }
         let cursor = st.cursor;
         let landed = 0;
         try {

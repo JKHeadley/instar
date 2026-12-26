@@ -38744,11 +38744,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (ctx.fetchPasskeyPeerState) return ctx.fetchPasskeyPeerState(peer, timeoutMs);
     if (!peer.url) return { ok: false, reason: 'no-known-url' };
     const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-    if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: 'last-known-url' }, extraAllowlist).ok) return { ok: false, reason: 'url-rejected' };
+    // pool-route-get: signed when the mesh is wired (machine tokens are not shared); no token, so no URL guard.
+    if (!poolRouteGoesSigned('/passkeys/pool-state') && !isPeerUrlAllowedForCredentials({ url: peer.url, kind: 'last-known-url' }, extraAllowlist).ok) return { ok: false, reason: 'url-rejected' };
     try {
-      const r = await fetch(`${peer.url.replace(/\/$/, '')}/passkeys/pool-state`, {
+      const signal = AbortSignal.timeout(timeoutMs);
+      const r = (await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await fetch(`${peer.url.replace(/\/$/, '')}/passkeys/pool-state`, {
         headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}`, 'X-Instar-Machine-Id': passkeySelfMachineId() },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
       if (r.status === 404 || r.status === 503) return { ok: false, reason: 'route-missing' };
       if (r.status === 401 || r.status === 403) return { ok: false, reason: 'unauthorized' };

@@ -21,6 +21,8 @@ import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.
 import { UsageLedger } from '../../src/monitoring/UsageLedger.js';
 import { UsagePoolPuller } from '../../src/monitoring/UsagePoolPuller.js';
 import { peerAuthRefusals } from '../../src/core/peerAuthRefusals.js';
+import { PeerFanout } from '../../src/core/attribution/peerFanout.js';
+import { poolFanOut } from '../../src/server/poolFanOut.js';
 
 const ASKER = 'm_asker';
 const PEER = 'm_peer';
@@ -56,7 +58,7 @@ async function peerMachine(standDownOff = false) {
     rbac: { routerHolder: () => PEER, ownerOf: () => null, placementTargetOf: () => null },
     recordNonce: (s, n) => seen.add(`${s}:${n}`),
     handlers: {
-      'pool-route-get': (c) => createPoolRouteGetHandler({ baseUrl: url, token: PEER_TOKEN, clean: (t) => t })((c as { path?: unknown }).path),
+      'pool-route-get': (c, sender) => createPoolRouteGetHandler({ baseUrl: url, token: PEER_TOKEN, clean: (t) => t })((c as { path?: unknown }).path, sender),
     },
   });
   const app = express();
@@ -76,6 +78,9 @@ async function peerMachine(standDownOff = false) {
     res.json({ entries: [{ sessionName: 'peer-session', topicId: 7, state: 'quiescing' }], liveTopics: [7] });
   });
   app.get('/completion-claim/audit', (_req, res) => { res.json({ records: [{ day: '2026-12-24', claimShapeId: 'shape-1', count: 3, message: 'never crosses' }] }); });
+  app.get('/attribution/trace', (_req, res) => { res.json({ rows: [] }); });
+  app.get('/quota-pacing', (_req, res) => { res.json({ logins: [] }); });
+  app.get('/passkeys/pool-state', (req, res) => { res.json({ asker: req.headers['x-instar-machine-id'] ?? null }); });
   app.get('/usage/rollup', (req, res) => { res.json(peerUsage!.exportPage(Number(req.query.after))); });
   for (const v of SHOW_ONLY) app.get(v.sent.split('?')[0], (_req, res) => { res.json(v.body); });
   const dir = tempDir();
@@ -247,6 +252,40 @@ describe('pool views between machines with different tokens', () => {
     expect(holder.peerCursors()).toEqual([expect.objectContaining({ machineId: PEER, lastSeq: peerUsage.exportPage(0).lastSeq })]);
     expect(peerAuthRefusals.get(PEER)).toBeNull();
     expect(peer.hits).toEqual(['foreign /usage/rollup?after=0', 'own /usage/rollup?after=0']);
+  });
+
+  it('the reads a machine makes by itself (who said it, quota, passkeys) are answered signed, also at an address the token may not go to', async () => {
+    const peer = await peerMachine();
+    let listed = peer.url;
+    const target = () => ({ machineId: PEER, url: listed, kind: 'tailscale' as const });
+    const said = () => new PeerFanout({ peers: () => [target()], authToken: () => ASKER_TOKEN }).getAll('/attribution/trace?scope=local&q=x');
+    const quota = async () => {
+      const got: Array<[boolean, string | undefined]> = [];
+      await poolFanOut({ config: { authToken: ASKER_TOKEN }, resolvePeerUrls: () => [target()] } as never,
+        { path: '/quota-pacing?scope=local', peerTimeoutMs: 4000, fanOutDeadlineMs: 6000, maxBytes: 10_000, accept: () => null, onResult: (_p, ok, reason) => { got.push([ok, reason]); } });
+      return got;
+    };
+    // CONTROL: without the signed mesh every one of them is refused with the wrong token.
+    askingMachine(peer.url, false);
+    expect(await said()).toEqual([{ machine: PEER, answered: false }]);
+    expect(await quota()).toEqual([[false, 'http-error']]);
+    expect(peerAuthRefusals.get(PEER)).not.toBeNull();
+    peerAuthRefusals.recordAccepted(PEER);
+    peer.hits.length = 0;
+
+    listed = 'http://100.64.0.9:4042'; // no token is ever sent to plain http in this range
+    askingMachine(peer.url, true);
+    expect(await said()).toEqual([{ machine: PEER, answered: true, json: { rows: [] } }]);
+    expect(await quota()).toEqual([[true, undefined]]);
+    expect(await (await signedPoolRouteGet(PEER, '/passkeys/pool-state'))!.json()).toEqual({ asker: ASKER });
+    expect(peerAuthRefusals.get(PEER)).toBeNull();
+    expect(peer.hits).toEqual(['own /attribution/trace?scope=local&q=x', 'own /quota-pacing?scope=local', 'own /passkeys/pool-state']);
+  });
+
+  it('server.ts hands the verified sender on, and the passkey state is asked signed before any read with the token', () => {
+    const read = (f: string) => fs.readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
+    expect(read('commands/server.ts')).toContain("'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender)");
+    expect(read('server/routes.ts')).toContain("(await signedPoolRouteGet(peer.machineId, '/passkeys/pool-state', signal)) ?? await fetch(");
   });
 
   it('the muzzle check in server.ts reads the other machine signed, before any read with its own token', () => {

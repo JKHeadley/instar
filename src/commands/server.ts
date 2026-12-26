@@ -32615,7 +32615,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // conversations the session served so the machine answering a person applies the audience.
         // signed-helper-placement: the receive side, built on first use (signedPlacementBootWiring.ts).
         const _helperPlacement = signedPlacementReceiverOnFirstUse({ config, meshSelfId, meshIdMgr, state });
-        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }>; routeGet: (target: unknown) => Promise<import('../core/poolRouteGet.js').PoolRouteGetAnswer> } | null = null;
+        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }>; routeGet: (target: unknown, sender?: string) => Promise<import('../core/poolRouteGet.js').PoolRouteGetAnswer> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
           const clean = (t: string) => redactForDevice(t, [config.authToken, config.dashboardPin]);
@@ -33093,7 +33093,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
-            'pool-route-get': (cmd) => _servePoolReads().routeGet((cmd as { path?: unknown }).path),
+            'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender),
             // disk-steward-ack: the lead's answer to this machine's own disk notice (the peer half of POST /disk-steward/posted).
             'disk-steward-ack': (cmd) => ({ ok: applyDiskStewardAck(_diskStewardRoutes?.()?.steward, cmd) }),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
