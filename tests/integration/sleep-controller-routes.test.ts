@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import * as sleep from '../../src/monitoring/SleepController.js';
 import { SleepController, nextLocalJobAt, sleepRequestWriter, type SleepInput } from '../../src/monitoring/SleepController.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -98,6 +99,25 @@ describe('GET /sleep (integration)', () => {
     }
     scheduler.isJobLocal = () => false;
     expect((await read()).decision).toBe('would-sleep');
+  });
+
+  it('passes the real work sample through the sleep route', async () => {
+    const server = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8');
+    const sample = server.slice(server.indexOf('const act = agentActivityState.snapshot();'), server.indexOf('audit: sleepAuditSink'));
+    expect(sample).toContain('...sleepWork({');
+    expect(sample).toContain('runs: activeAutonomousJobs(config.stateDir), commitments');
+    expect(sample).toContain('jobAt: nextLocalJobAt(scheduler), beaconAt: sleepBeacon?.nextFireAt() ?? null');
+    let beaconAt: number | null = deepIdle.now + 300_000;
+    const app = appWith(new SleepController({
+      sample: () => ({ ...deepIdle, ...sleep.sleepWork({
+        now: deepIdle.now, runs: [], jobAt: null, beaconAt,
+        commitments: [{ status: 'pending', topicId: 42, checkInAt: new Date(deepIdle.now + 600_000).toISOString() }],
+      }) }),
+    }, { enabled: true, dryRun: true }));
+    const read = async () => (await request(app).get('/sleep').expect(200)).body.verdict;
+    expect((await read()).wakeAt).toBe(beaconAt);
+    beaconAt = null;
+    expect((await read()).wakeAt).toBe(deepIdle.now + 600_000);
   });
 
   it('surfaces the blocking guard reason when a guard holds the agent awake', async () => {

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import request from 'supertest';
+import * as sleep from '../../src/monitoring/SleepController.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -105,6 +106,7 @@ describe('check-in reminder server tick', () => {
     const config = makeConfig(tmpDir, stateDir, { dryRun: false });
     const telegram = new TelegramAdapter({ token: 't', chatId: '-1001' } as never, stateDir);
 
+    expect('sleepWork' in sleep).toBe(true);
     const first = await boot(config, stateDir, telegram);
     const past = new Date(Date.now() - 3_600_000).toISOString();
     const future = new Date(Date.now() + 3_600_000).toISOString();
@@ -113,12 +115,18 @@ describe('check-in reminder server tick', () => {
     const closed = openCommitment(first.tracker, 4323, 'already delivered', past);
     first.tracker.withdraw(closed.id, 'test fixture');
 
+    // Sample the real persisted commitments as of an hour before the first deadline.
+    const next = (now: number) => sleep.sleepWork({
+      now, commitments: first.tracker.getAll(), jobAt: null, beaconAt: null, runs: [],
+    }).nextScheduledJobAt;
+    expect(next(Date.parse(past) - 3_600_000)).toBe(Date.parse(past));
     await until(() => !!first.tracker.get(due.id)?.checkInReminderSentAt, 5 * TICK_MS);
     await wait(2.5 * TICK_MS);
 
     expect(sends).toHaveLength(1);
     expect(sends[0].thread).toBe(4321);
     expect(sends[0].text).toContain('report back on the refresh');
+    expect(next(Date.now())).toBe(Date.parse(future));
     expect(first.tracker.get(notYet.id)?.checkInReminderSentAt).toBeUndefined();
     expect(first.spawnSession).not.toHaveBeenCalled();
 

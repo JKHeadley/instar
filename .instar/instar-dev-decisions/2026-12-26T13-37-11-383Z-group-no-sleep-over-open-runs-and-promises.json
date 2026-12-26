@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T13:37:11.383Z",
+  "slug": "group-no-sleep-over-open-runs-and-promises",
+  "headCommit": "6c3d47eb53aeff55eed05e32242f70407993ca86",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 118,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/PromiseBeacon.ts",
+      "src/monitoring/SleepController.ts"
+    ],
+    "addedLines": 98,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c6c678365c06dc0a0e9d57738c0a695e8df7293dc91da8196dc5df42adb0909d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three source files, no new part, setting, route or stored value. Sleeping is off by default; the restart repair uses the ordinary limit and the ordinary quiet-hours check.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T13-36-50-219Z-group-no-sleep-over-open-runs-and-promises-155995fc.json",
+      "hash": "26c7e79eb97835294b59fc7df467dd038dbe4b98",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-sleep-over-open-runs-and-promises.md",
+      "hash": "7b921418913811980d45c7de1ed6521fd6e4d74f",
+      "stagedHash": "7b921418913811980d45c7de1ed6521fd6e4d74f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 127
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 159
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 135
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 160
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 338
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 128
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1268
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "6a5ff15e590c255efa3e9de51d3d87c7507eda19",
+        "stagedBlob": "dc9d0a25ea39bb86a46d18d267a69d574156cc21"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 51,
+        "deleted": 16,
+        "baseBlob": "0b6455e6a6c46d6e11537acb587d960afa884469",
+        "stagedBlob": "e720bde68b7b62197be38851695028a49a1adf62"
+      },
+      {
+        "path": "src/monitoring/SleepController.ts",
+        "added": 32,
+        "deleted": 1,
+        "baseBlob": "23d6590c96d04ff269f08c47cbbc33249ab33aa6",
+        "stagedBlob": "97baffc9c61e4c83e274821b2a9a98eb5b847133"
+      }
+    ]
+  }
+}

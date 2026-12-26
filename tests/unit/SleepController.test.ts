@@ -2,6 +2,7 @@
  * Unit tests — SleepController decision logic (agent hard-sleep, Stage B foundation).
  * Covers BOTH sides of every guard boundary, and the dry-run-never-acts contract.
  */
+import * as sleep from '../../src/monitoring/SleepController.js';
 import { describe, it, expect, vi } from 'vitest';
 import {
   evaluateSleep,
@@ -37,6 +38,16 @@ describe('evaluateSleep', () => {
 
   it('awake when a session is running (even if otherwise deep-idle)', () => {
     expect(evaluateSleep(input({ runningSessions: 1 }), T).decision).toBe('awake');
+  });
+
+  it('awake while an autonomous run remains open', () => {
+    const v = evaluateSleep(input({ activeAutonomousRuns: 1 }), T);
+    expect(v.decision).toBe('awake');
+    expect(v.reason).toMatch(/autonomous run/i);
+  });
+
+  it('may sleep when no autonomous run remains open', () => {
+    expect(evaluateSleep(input({ activeAutonomousRuns: 0 }), T).decision).toBe('would-sleep');
   });
 
   it('awake when activity is within the idle grace window', () => {
@@ -226,6 +237,53 @@ describe('sleepRequestWriter', () => {
       expect(new Date(data.expiresAt).getTime()).toBeGreaterThan(Date.now());
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test-cleanup' });
+    }
+  });
+});
+
+describe('work that must survive sleep', () => {
+  const iso = (offset: number) => new Date(NOW + offset).toISOString();
+  const reminder = { status: 'pending' as const, topicId: 4, checkInAt: iso(300_000) };
+  const sample = (over: Partial<Parameters<typeof sleep.sleepWork>[0]>) => {
+    expect('sleepWork' in sleep).toBe(true);
+    return sleep.sleepWork({ now: NOW, runs: [], commitments: [], jobAt: null, beaconAt: null, ...over });
+  };
+
+  it.each([
+    ['unbounded', '3', iso(-300_000), null, 1],
+    ['expired', '3', iso(-300_000), 60, 0],
+    ['unreadable start', '3', 'not a date', 60, 1],
+    ['legacy without topic', null, iso(-10_000), 60, 1],
+    ['expired legacy', null, iso(-60_000), 60, 0],
+  ] as const)('checks the run window for %s', (_, topic, startedAt, durationSeconds, count) => {
+    const work = sample({ runs: [{ topic, startedAt, durationSeconds }] });
+    expect(work.activeAutonomousRuns).toBe(count);
+    expect(evaluateSleep(input(work), T).decision).toBe(count ? 'awake' : 'would-sleep');
+  });
+
+  it('ignores posted, closed, exhausted and foreign reminders', () => {
+    const past = { ...reminder, checkInAt: iso(-60_000) };
+    const work = sample({ selfMachineId: 'here', commitments: [
+      { ...past, checkInReminderSentAt: iso(-10_000) }, { ...past, status: 'delivered' },
+      { ...past, checkInReminderAttempts: 5 }, { ...past, ownerMachineId: 'elsewhere' },
+    ] });
+    expect(work.nextScheduledJobAt).toBeNull();
+    expect(evaluateSleep(input(work), T).decision).toBe('would-sleep');
+    expect(evaluateSleep(input(sample({ commitments: [past] })), T).decision).toBe('keep-awake');
+  });
+
+  it('wakes for the earliest of the reminder, job and heartbeat', () => {
+    const work = { commitments: [reminder], jobAt: NOW + 600_000 };
+    expect(evaluateSleep(input(sample(work)), T).wakeAt).toBe(NOW + 300_000);
+    expect(sample({ ...work, jobAt: NOW + 250_000 }).nextScheduledJobAt).toBe(NOW + 250_000);
+    expect(evaluateSleep(input(sample({ ...work, beaconAt: NOW + 200_000 })), T).wakeAt).toBe(NOW + 200_000);
+  });
+
+  it('keeps awake if commitments or the job schedule cannot be read', () => {
+    for (const work of [sample({ commitments: undefined, jobAt: NOW + 300_000 }),
+      sample({ commitments: [reminder], jobAt: undefined })]) {
+      expect(work.nextScheduledJobAt).toBeUndefined();
+      expect(evaluateSleep(input(work), T).decision).toBe('keep-awake');
     }
   });
 });

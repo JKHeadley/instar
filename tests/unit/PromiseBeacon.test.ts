@@ -18,7 +18,8 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { LlmQueue } from '../../src/monitoring/LlmQueue.js';
 import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
-import { PromiseBeacon } from '../../src/monitoring/PromiseBeacon.js';
+import { evaluateSleep, DEFAULT_SLEEP_THRESHOLDS } from '../../src/monitoring/SleepController.js';
+import { PromiseBeacon, type PromiseBeaconConfig } from '../../src/monitoring/PromiseBeacon.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function tmpState() {
@@ -37,6 +38,152 @@ describe('PromiseBeacon', () => {
   let cleanup: () => void;
   beforeEach(() => { ({ dir, cleanup } = tmpState()); });
   afterEach(() => cleanup());
+
+  function timedBeacon(options: Partial<PromiseBeaconConfig> = {}) {
+    const tracker = baseTracker(dir);
+    const beacon = new PromiseBeacon({
+      stateDir: dir, commitmentTracker: tracker, llmQueue: new LlmQueue({ maxDailyCents: 100 }),
+      proxyCoordinator: new ProxyCoordinator(), captureSessionOutput: () => '',
+      getSessionForTopic: () => null, isSessionAlive: () => false, sendMessage: async () => {},
+      ...options,
+    });
+    return { beacon, tracker };
+  }
+
+  it('recovers a quiet-hours retry on restart and rechecks quiet hours before sending', async () => {
+    const first = timedBeacon();
+    const c = first.tracker.record({
+      type: 'one-time-action', userRequest: 'report progress', agentResponse: 'will check',
+      topicId: 42, beaconEnabled: true, cadenceMs: 300_000, nextUpdateDueAt: '2099-01-01T00:00:00Z',
+    });
+    first.beacon.start();
+    first.beacon.stopFor(c.id);
+    await first.beacon['suppress'](c, 'quiet-hours');
+    first.beacon.stop();
+    const sendMessage = vi.fn(async () => {});
+    const now = new Date().setHours(23, 0, 0, 0);
+    const { beacon, tracker } = timedBeacon({
+      userOutputEnabled: true, sendMessage, quietHours: { start: '22:00', end: '08:00' },
+      now: () => now,
+    });
+    beacon['updateHotState'](c.id, hot => { hot.lastHeartbeatAt = new Date(now).toISOString(); });
+    try {
+      beacon.start();
+      await vi.waitFor(() => expect(beacon.getScheduledIds()).toContain(c.id), { timeout: 10_000 });
+      expect(tracker.get(c.id)?.beaconSuppressed).toBe(false);
+      expect(tracker.get(c.id)?.beaconSuppressionReason).toBeUndefined();
+      beacon.stopFor(c.id);
+      await beacon.fire(c.id);
+      expect(tracker.get(c.id)?.beaconSuppressionReason).toBe('quiet-hours');
+      expect(beacon.getScheduledIds()).toContain(c.id);
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally { beacon.stop(); }
+  });
+
+  it.each(['daily-spend-cap', 'boot-cap-exceeded', 'conversation-unreachable'])(
+    'leaves %s suppressed on a fresh start', async reason => {
+      const first = timedBeacon();
+      const c = first.tracker.record({
+        type: 'one-time-action', userRequest: 'check progress', agentResponse: 'will check',
+        topicId: 42, beaconEnabled: true, nextUpdateDueAt: '2099-01-01T00:00:00Z',
+      });
+      await first.tracker.mutate(c.id, prev => ({ ...prev, beaconSuppressed: true, beaconSuppressionReason: reason }));
+      const companion = first.tracker.record({
+        type: 'one-time-action', userRequest: 'report progress', agentResponse: 'will report',
+        topicId: 43, beaconEnabled: true, cadenceMs: 300_000, nextUpdateDueAt: '2099-01-01T00:00:00Z',
+      });
+      await first.tracker.mutate(companion.id, prev => ({
+        ...prev, beaconSuppressed: true, beaconSuppressionReason: 'quiet-hours',
+      }));
+      const { beacon, tracker } = timedBeacon();
+      try {
+        beacon.start();
+        await vi.waitFor(() => expect(beacon.getScheduledIds()).toContain(companion.id), { timeout: 10_000 });
+        expect(beacon.getScheduledIds()).toEqual([companion.id]);
+        expect(tracker.get(c.id)?.beaconSuppressed).toBe(true);
+        expect(tracker.get(c.id)?.beaconSuppressionReason).toBe(reason);
+      } finally { beacon.stop(); }
+    },
+  );
+
+  it.each(['heartbeat', 'grouped send', 'daily cap retry'])('keeps the server awake during a pending %s', async kind => {
+    const { beacon, tracker } = timedBeacon();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    vi.useFakeTimers();
+    try {
+      beacon.start();
+      const c = tracker.record({
+        type: 'one-time-action', userRequest: 'check progress', agentResponse: 'will check',
+        topicId: 42, beaconEnabled: true, cadenceMs: 300_000, nextUpdateDueAt: '2099-01-01T00:00:00Z',
+      });
+      if (kind === 'heartbeat') {
+        vi.spyOn(beacon, 'fire').mockReturnValue(held);
+      } else {
+        beacon.stopFor(c.id);
+        if (kind === 'grouped send') {
+          vi.spyOn(beacon, 'flushTopicAggregate').mockImplementation(async () => { await held; return 'sent'; });
+          beacon['armAggregateTimer'](42, { lastSentAt: new Date().toISOString(), cadenceMs: 300_000, pending: [] });
+        } else {
+          await beacon['suppress'](c, 'daily-spend-cap');
+          expect(beacon.nextFireAt?.()).toBe(Date.now());
+          beacon.stopFor(c.id);
+          expect(beacon.nextFireAt()).toBeNull();
+          await beacon['suppress'](c, 'daily-spend-cap');
+          vi.spyOn(tracker, 'mutate').mockImplementation(async () => { await held; return c; });
+        }
+      }
+      const decision = () => evaluateSleep({
+        now: Date.now(), runningSessions: 0, lastActivityAt: Date.now() - 1_800_000, lastInboundAt: null,
+        leaseActive: false, holdsLease: false, inflightWork: false, nextScheduledJobAt: beacon.nextFireAt?.(),
+      }, DEFAULT_SLEEP_THRESHOLDS).decision;
+      expect(beacon.nextFireAt?.()).toBe(kind === 'daily cap retry' ? Date.now() : Date.now() + 300_000);
+      expect(decision()).toBe(kind === 'daily cap retry' ? 'keep-awake' : 'would-sleep');
+      await vi.advanceTimersByTimeAsync(kind === 'daily cap retry' ? 3_600_000 : 300_000);
+      const now = Date.now();
+      expect(beacon.getScheduledIds()).toEqual([]);
+      expect(beacon.nextFireAt?.()).toBe(now);
+      expect(decision()).toBe('keep-awake');
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(beacon.nextFireAt()).toBe(kind === 'daily cap retry' ? now + 1000 : null);
+      beacon.stopFor(c.id);
+      expect(decision()).toBe('would-sleep');
+    } finally {
+      release();
+      beacon.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports only armed heartbeat deadlines and drops them on pause, firing and stop', async () => {
+    const { beacon, tracker } = timedBeacon();
+    vi.useFakeTimers();
+    try {
+      expect(beacon.nextFireAt?.()).toBeNull();
+      beacon.start();
+      const c = tracker.record({
+        type: 'one-time-action', userRequest: 'check progress', agentResponse: 'will check',
+        topicId: 42, beaconEnabled: true, cadenceMs: 300_000, nextUpdateDueAt: '2001-01-01T00:00:00Z',
+      });
+      expect(beacon.nextFireAt()).toBe(Date.now() + 300_000);
+      beacon.stopFor(c.id);
+      beacon.schedule({ ...c, beaconPaused: true });
+      expect(beacon.nextFireAt()).toBeNull();
+      beacon.schedule(c);
+      vi.spyOn(beacon, 'fire').mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(beacon.fire).toHaveBeenCalledWith(c.id);
+      expect(beacon.nextFireAt()).toBeNull();
+      beacon.schedule(c);
+      expect(beacon.nextFireAt()).toBe(Date.now() + 1000);
+      beacon.stop();
+      expect(beacon.nextFireAt()).toBeNull();
+    } finally {
+      beacon.stop();
+      vi.useRealTimers();
+    }
+  });
 
   it('B1: suppresses the heartbeat entirely when the tmux snapshot is unchanged (default)', async () => {
     const tracker = baseTracker(dir);
