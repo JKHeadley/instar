@@ -180,7 +180,7 @@ export function localVerifyAttentionItem(key: string, detail: Record<string, unk
   // Queue controls (docs/specs/local-verify-queue-controls.md): each id carries its time, so each event is one item.
   const operatorTitle = key.startsWith('local-verify:operator-hold-due:') ? 'Local Verify: a held change is past its expected release'
     : key.startsWith('local-verify:operator-file-unreadable:') ? 'Local Verify: the list of held changes could not be read'
-      : key.startsWith('local-verify:operator-lease-moved:') ? 'Local Verify: held changes stayed on a machine that no longer runs the line' : null;
+      : key.startsWith('local-verify:operator-lease-moved:') ? 'Local Verify: held changes of a machine that no longer runs the line' : null;
   if (operatorTitle) {
     return {
       id, mode: 'create', title: operatorTitle,

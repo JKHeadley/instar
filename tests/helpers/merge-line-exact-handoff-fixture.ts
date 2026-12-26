@@ -1,4 +1,5 @@
 // safe-fs-allow: caller owns temporary home cleanup via SafeFsExecutor.
+import type { LeadStateGate } from '../../src/monitoring/GuardLatchStore.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -7,7 +8,8 @@ import { GreenPrAutoMerger } from '../../src/monitoring/GreenPrAutoMerger.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 /** Real production watcher/deps/routes; only GitHub and merge-process boundaries are replaced. */
-export function exactHandoffFixture(home: string, lease: { holds(): boolean } = { holds: () => true }) {
+export function exactHandoffFixture(home: string, lease: { holds(): boolean } = { holds: () => true },
+  leadState?: LeadStateGate) {
   const stateDir = path.join(home, '.instar'); fs.mkdirSync(stateDir, { recursive: true });
   const calls: string[][] = [], attempts: Array<{ pr: number; headRefOid: string }> = [];
   let held = false, head = 'a'.repeat(40), lookupCount = 0;
@@ -32,7 +34,7 @@ export function exactHandoffFixture(home: string, lease: { holds(): boolean } = 
   const opts: GreenPrWiringOpts = { repoPath: home, safeMergePath: path.join(home, 'safe-merge.mjs'), stateDir, machineId: 'm_handoff',
     repo: 'JKHeadley/instar', agentNamespace: 'echo', expectedGhLogin: 'EchoOfDawn', mergeTimeoutMs: 1_500_000,
     mergeKillGraceMs: 60_000, holdsLease: () => lease.holds(), leaseEpoch: () => 1, postAttentionAggregate: async () => {},
-    auditPath: path.join(home, 'logs/green-pr-automerge.jsonl'), ghExec };
+    auditPath: path.join(home, 'logs/green-pr-automerge.jsonl'), ghExec, leadState };
   const latches = buildGuardLatchStore(opts), deps = buildGreenPrDeps(opts, latches);
   deps.runner = { probeContract: async () => ({ ok: true, version: 2 }), reapOrphan: async () => ({ reaped: false }),
     run: async (a) => { attempts.push(a); return { outcome: 'merged', confirmedMerged: true }; } };
@@ -44,5 +46,5 @@ export function exactHandoffFixture(home: string, lease: { holds(): boolean } = 
     sessionManager: { listRunningSessions: () => [] } as never, state: { getJobState: () => null, getSession: () => null } as never,
     greenPrAutoMerger: watcher, guardLatchStore: latches, startTime: new Date(),
   } as unknown as RouteContext));
-  return { watcher, app, deps, attempts, calls, lookupCount: () => lookupCount, hold: () => { held = true; }, move: () => { head = 'b'.repeat(40); } };
+  return { watcher, app, deps, latches, attempts, calls, lookupCount: () => lookupCount, hold: () => { held = true; }, move: () => { head = 'b'.repeat(40); } };
 }

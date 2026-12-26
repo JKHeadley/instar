@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-26T23:29:44.864Z",
+  "slug": "group-stops-move-with-lead",
+  "headCommit": "76897d423c973136844f7989632e744c6b763b61",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 579,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "src/commands/server.ts",
+      "src/data/awareness/local-verify-lead-without-checkout.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/GuardLatchStore.ts",
+      "src/monitoring/MergeLeadHandover.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 562,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "05dd93d5fde6f18f28dfaaa72c20b780cd2b322e8c2e240283d371534289110b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "claim-vs-evidence",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/merge-lead-handover.test.ts",
+      "howCaught": "The store said that a machine taking the lead reads the same stops, while the server gave it an empty reader. The cases run two machines with real stores whose journal rows are carried from one to the other, and the end-to-end cases ask the real merge watcher; they fail if the reading is not connected."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The merge gate gets one more question before the two it has. It can only hold a merge back; what may merge otherwise stays unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T23-29-21-463Z-group-stops-move-with-lead-b9f4c799.json",
+      "hash": "309885e5a876188c0cf3e33ddc95b30448e0074a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stops-move-with-lead.md",
+      "hash": "785dc970fd5ad57d8b8bbd117e1bb62377d5deae",
+      "stagedHash": "785dc970fd5ad57d8b8bbd117e1bb62377d5deae"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 419
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 172
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 695
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1114
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1380
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c676382f9762aafab6fdd912ae28e3d25a23968d",
+        "stagedBlob": "8ab6e51f735da000bd88e7ade80d99388ce0172a"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "1278ece425c7e1ab74e9162d83c36c8e83e13ddf",
+        "stagedBlob": "d66b538a8d1438677cce83cdbbb81876cdfdf815"
+      },
+      {
+        "path": "src/data/awareness/local-verify-lead-without-checkout.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b5e4dcb088d49c41534a2983bd370563601ada02",
+        "stagedBlob": "bfe7e85e03248e48289e3f2980bb41aaeb1d44fe"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "8fa53f685c0738311eda5c84062fbeec55c52242",
+        "stagedBlob": "7e4a82b2f4d2ab74f33242dce7e07f00469c911b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "8f1f45b350db597f16a1fdd44f50c5b491fc321c",
+        "stagedBlob": "c22d9724deb3b28f12931f4ee1046c5970578c4b"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cdd6d857d837a678ebddd40f646c43b72e291239",
+        "stagedBlob": "77c9677ca926d64a80bf34617b87b0907383723e"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "2b11fa2fd3276f36593c66390a6e451c6a6242b3",
+        "stagedBlob": "effc7269c7578a75c79cbaf778949e1f3a2e5890"
+      },
+      {
+        "path": "src/monitoring/GuardLatchStore.ts",
+        "added": 48,
+        "deleted": 6,
+        "baseBlob": "64bc7a63a077fd569dd493bb0da2e5578cfa507e",
+        "stagedBlob": "c30978a7a2cfb8811f0419ba755f8ff1b1a8e136"
+      },
+      {
+        "path": "src/monitoring/MergeLeadHandover.ts",
+        "added": 387,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fee6574c35a84381ca550367545704bafdfe594e"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 82,
+        "deleted": 2,
+        "baseBlob": "a166f1dfaeaf3045498694b6eeb40a2e5e977660",
+        "stagedBlob": "915e7df1f8352969f6fa1b8039b906375f76d45c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "946bf38dbb08a1ae15a0064872df10bdda37bd2a",
+        "stagedBlob": "3300cb78af6ab4c25c36483d2f6a7b4a9112888e"
+      }
+    ]
+  }
+}

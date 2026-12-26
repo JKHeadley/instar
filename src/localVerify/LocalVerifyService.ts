@@ -15382,8 +15382,8 @@ export class LocalVerifyService {
 
   /**
    * This machine holds records and no longer holds the coordinator lease: the machine that took
-   * over cannot read this file and starts with no holds. One notice lists each held and fronted
-   * change with its reason, so they can be set again there.
+   * over cannot read this file; it carries the holds over from the shared journal (MergeLeadHandover)
+   * when the rows reached it. One notice lists each held and fronted change with its reason.
    */
   private noticeOperatorLeaseLost(holder: string | null): void {
     const held = this.operator.held().map((r) => ({ pr: r.pr, reason: r.hold!.reason, by: r.hold!.by }));
@@ -15391,7 +15391,7 @@ export class LocalVerifyService {
     this.operator.setLeaseNotice(this.now());
     this.operator.persist();
     const line = (x: { pr: number; reason: string; by: string }) => `PR #${x.pr} (${x.reason}; set by ${x.by})`;
-    const note = `This machine no longer runs the test line${holder ? ` (${holder} does now)` : ''}, and the machine that took over does not know these choices. Held back from testing here: ${held.length ? held.map(line).join('; ') : 'none'}. Moved to the front here: ${fronted.length ? fronted.map(line).join('; ') : 'none'}. Set them again on the machine that runs the line now.`;
+    const note = `This machine no longer runs the test line${holder ? ` (${holder} does now)` : ''}, and the machine that took over takes the held changes over from the shared record if that record reached it (its merge watcher names them). Held back from testing here: ${held.length ? held.map(line).join('; ') : 'none'}. Moved to the front here: ${fronted.length ? fronted.map(line).join('; ') : 'none'}. Moves to the front do not go along: set those again on the machine that runs the line now, and any hold it does not show.`;
     const key = `local-verify:operator-lease-moved:${new Date(this.now()).toISOString()}`;
     const attention = () => this.signal(key, { note, holder, held, fronted });
     const row = (to: 'operating-session' | 'attention', why?: string, phase?: string | null) =>
@@ -15400,7 +15400,7 @@ export class LocalVerifyService {
     if (!send) { row('attention', 'no-operating-session-set'); attention(); return; }
     // The operating session is told directly; the attention item is the fallback when no session is set or the message could not be sent.
     const work: Promise<void> = Promise.resolve()
-      .then(() => send({ subject: 'Local Verify: held changes stayed on a machine that no longer runs the line', body: note }))
+      .then(() => send({ subject: 'Local Verify: held changes of a machine that no longer runs the line', body: note }))
       .then((r) => { if (r.sent) row('operating-session', undefined, r.phase ?? null); else { row('attention', 'not-delivered', r.phase ?? null); attention(); } },
         (e) => { row('attention', `send-failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`); attention(); });
     this.pendingMainWork.push(work);
