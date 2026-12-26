@@ -342,6 +342,27 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(result.stderr).toMatch(/deferred/i);
   });
 
+  it('passes when a spec only names the standard "Deferral = Deletion" by its title', async () => {
+    stageFixture({
+      specFrontmatter: 'title: Titled spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
+      specBody: 'This follows Deferral = Deletion (every note is stored at once). All of it ships here.',
+    });
+    const result = await runHook(process.env, sandbox);
+    expect(result.stderr).not.toMatch(/orphan deferral/i);
+    expect(result.status).toBe(0);
+  });
+
+  it('beside the title of the standard a real deferral is still blocked, and only that one is named', async () => {
+    stageFixture({
+      specFrontmatter: 'title: Titled spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
+      specBody: 'This follows Deferral = Deletion. Runtime wiring is deferred for v2.',
+    });
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('"deferred"');
+    expect(result.stderr).not.toContain('"Deferral"');
+  });
+
   it.each([
     ['heading', '## Runtime is deferred for v2'],
     ['blockquote callout', '> [!NOTE]\n> Runtime is deferred for v2.'],

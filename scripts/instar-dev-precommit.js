@@ -682,6 +682,8 @@ function findOrphanDeferrals(content) {
     while ((m = regex.exec(content)) !== null) {
       const start = m.index;
       if (isKnownInlineCodeEnumReference(content, start, start + m[0].length)) continue;
+      // The exact title of the standard names a rule; it parks no work.
+      if (/^Deferral = Deletion\b/.test(content.slice(start, start + 20))) continue;
       if (requireUnnegated) {
         // Look at up to 8 chars immediately before the match. Treat
         // matches preceded by "no ", "non-", "non ", "un" as legitimate

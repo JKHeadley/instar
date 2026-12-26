@@ -303,6 +303,40 @@ describe('verifyStandingPacket refuses a wrong packet', () => {
   });
 });
 
+describe('entries without the operator\'s words', () => {
+  const proposal = (t: Topic, i: number, originKind: string) => {
+    expect(t.store.writeProtected(T, 'ledger-entry', `dc-p${i}`, [], { ...meta(), status: 'pending' }, { type: 'decision', refId: `p${i}`, originKind, evidenceMessageIds: [100 + i], at: Date.parse(ts(20)) + i }).written).toBe(true);
+  };
+
+  it('stay out of both short variants, and the full packet lists them apart with their origin', () => {
+    const t = topic();
+    realistic(t, { turnChars: 500 });
+    for (let i = 1; i <= 20; i++) proposal(t, i, i === 20 ? 'extract-user' : 'extract-agent');
+    const p = build(t);
+    expect(p.reduced).toBe(true);
+    expect(p.delivered).not.toContain('no operator row bound');
+    expect(p.delivered).toContain(t.rows.get(6)!.text);
+    expect(p.delivered).toContain(t.rows.get(10)!.text);
+    expect(p.delivered).toContain('entries without the operator\'s words 20');
+    const own = p.full.slice(p.full.indexOf(SECTION.ledger), p.full.indexOf(SECTION.recent));
+    expect(own).not.toContain('dc-p');
+    const apart = p.full.slice(p.full.indexOf(SECTION.proposals));
+    expect(apart).toContain('- proposed by the agent: decision dc-p1 ');
+    expect(apart).toContain('- from a message not confirmed as the operator\'s: decision dc-p20 ');
+    expect(renderKeepInstructions(t.store, t.src, T).text).not.toContain('no operator row bound');
+    expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
+  });
+
+  it('owner marks are brought up to date before the packet is built, and a failure there still stages', () => {
+    const t = topic();
+    realistic(t);
+    const make = (refreshCorpus: (id: number) => void) => new StandingPacketStager({ stateDir: t.stateDir, store: t.store, rows: t.src, refreshCorpus });
+    const late = make(() => opRow(t, 40, 'Marked as mine only now.')).stageNow(T);
+    expect(late.ok && late.packet.full.includes('Marked as mine only now.')).toBe(true);
+    expect(make(() => { throw new Error('unreadable'); }).stageNow(T).ok).toBe(true);
+  });
+});
+
 describe('renderKeepInstructions (the PreCompact producer)', () => {
   it('Anchor, live ledger and H1, verbatim and whole, under the keep ceiling', () => {
     const t = topic();

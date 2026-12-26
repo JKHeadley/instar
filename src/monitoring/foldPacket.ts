@@ -122,7 +122,7 @@ const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z
 
 /** Map the standing packet's section keys onto the fold packet's. */
 const FROM_STANDING: Partial<Record<SectionKey, FoldSectionKey>> = {
-  anchor: 'anchor', recent: 'recent', h3: 'h3', ledger: 'ledger', h2: 'h2', h1: 'h1', chunks: 'pointers',
+  anchor: 'anchor', recent: 'recent', h3: 'h3', ledger: 'ledger', h2: 'h2', h1: 'h1', chunks: 'pointers', proposals: 'pointers',
 };
 
 export function buildFoldPacket(i: BuildFoldPacketInput): FoldPacket {

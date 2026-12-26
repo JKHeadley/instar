@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-words-stay-and-a-rule-has-a-name",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T06:14:24.881Z",
+  "artifactPath": "upgrades/side-effects/group-words-stay-and-a-rule-has-a-name.md",
+  "artifactSha256": "80f0fb447174417167982c434aa8c8536fb9bebe7511f7a0e41b6874ce785b54",
+  "coveredFiles": [
+    "scripts/instar-dev-precommit.js",
+    "src/monitoring/contextLayers/contextLayersBoot.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/standingPacketBoot.ts",
+    "src/monitoring/foldPacket.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/instar-dev-precommit-deferrals.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+  "eli16Path": "upgrades/side-effects/words-stay-and-a-rule-has-a-name.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-words-stay-and-a-rule-has-a-name.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4c61d7196ab7a26a6b6488ba4cfad1b235fb296ca9de22a7f21c479e913bcdde",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T06:14:25.308Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

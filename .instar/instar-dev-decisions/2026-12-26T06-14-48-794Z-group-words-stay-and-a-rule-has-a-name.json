@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-26T06:14:48.794Z",
+  "slug": "group-words-stay-and-a-rule-has-a-name",
+  "headCommit": "fc71b2ffc56e1127ddb99de5114bbcd30d6b06af",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/instar-dev-precommit.js",
+      "src/monitoring/contextLayers/contextLayersBoot.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/contextLayers/standingPacketBoot.ts",
+      "src/monitoring/foldPacket.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4c61d7196ab7a26a6b6488ba4cfad1b235fb296ca9de22a7f21c479e913bcdde",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 2 gaps; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T06-14-24-881Z-group-words-stay-and-a-rule-has-a-name-a39d6878.json",
+      "hash": "b32ae095cd774c8538578f75726db689d2234c96",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-words-stay-and-a-rule-has-a-name.md",
+      "hash": "93ca0aa69a78b5945c91fe03de64940235880ad1",
+      "stagedHash": "93ca0aa69a78b5945c91fe03de64940235880ad1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 75
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 102
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/instar-dev-precommit.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "dc5b88f89dcbfbd8b1d14424870f2438f94d649c",
+        "stagedBlob": "4207ba83679833faf0c0e037d704591749c121a2"
+      },
+      {
+        "path": "src/monitoring/contextLayers/contextLayersBoot.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "2bba69bafe04f210826c81007a0f27add724238e",
+        "stagedBlob": "c51284f1d16e3891142cfdeef15517f3d7c85fd3"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 19,
+        "deleted": 5,
+        "baseBlob": "38ccb1e7c6107ef3604c006e7463349398ea746a",
+        "stagedBlob": "8ef2b3060006686360f25ce2dcade1f38042ed80"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacketBoot.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0f4d438c284726adcabcc3154973383350424fa7",
+        "stagedBlob": "4a0a6d4cd85ec7fa4642c26127ba03a7229b108d"
+      },
+      {
+        "path": "src/monitoring/foldPacket.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "839833696d60ab31c5073616bd0e2f1d64e199f8",
+        "stagedBlob": "0f2bcaf7600f514a905a68c3cc068f2442ae3cf5"
+      }
+    ]
+  }
+}

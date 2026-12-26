@@ -41,6 +41,8 @@ export interface ContextLayers {
   attachTicker(t: LayerTicker): void;
   /** Attach U once the capture pipeline builds it (the route reads its counters). */
   attachUserCorpus(u: UserCorpus): void;
+  /** Bring one topic's owner marks up to date; nothing happens before the corpus is attached. */
+  refreshUserCorpus(topicId: number): void;
   /** U on this machine, or null when capture is not wired here. */
   userCorpus(): UserCorpus | null;
   /** Attach A and G once the capture pipeline builds them (the route reads their counters). */
@@ -153,6 +155,7 @@ export function buildContextLayers(deps: {
     spend,
     attachTicker(t) { ticker = t; },
     attachUserCorpus(u) { userCorpus = u; },
+    refreshUserCorpus(topicId) { userCorpus?.refresh(topicId); },
     userCorpus: () => userCorpus,
     attachAnchorLedger(a) { anchorLedger = a; },
     anchorLedger: () => anchorLedger,
