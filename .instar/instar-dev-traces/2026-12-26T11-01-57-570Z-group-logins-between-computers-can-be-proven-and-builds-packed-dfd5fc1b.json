@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-logins-between-computers-can-be-proven-and-builds-packed",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:01:57.570Z",
+  "artifactPath": "upgrades/side-effects/group-logins-between-computers-can-be-proven-and-builds-packed.md",
+  "artifactSha256": "34473b95d9e2a58ec86940f1909e2eca074f98bb9ac0717c45ad59129ab4a59a",
+  "coveredFiles": [
+    "scripts/development-release.mjs",
+    "src/core/MutualSshHealthController.ts",
+    "src/core/MutualSshRuntime.ts",
+    "src/core/MutualSshVerifier.ts",
+    "src/core/PeerAuthorizedKeys.ts",
+    "src/core/SshBootstrapAdvert.ts",
+    "src/core/SshPeerAdmissionStore.ts",
+    "tests/integration/mutual-ssh-pairing-number.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/development-release-contract.test.ts",
+    "tests/unit/mutual-ssh-autobootstrap.test.ts",
+    "tests/unit/mutual-ssh-hardening.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The number of a pairing comes from both sides, one script reads a version number from a better source, and one test waits for a button; no timer, route or setting is added.",
+  "eli16Path": "upgrades/side-effects/logins-between-computers-can-be-proven-and-builds-packed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-logins-between-computers-can-be-proven-and-builds-packed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b916ea630f33d7e2a5fc99050b8ede40eaa87641dda424d7b046e19ee94c5cc6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:01:58.633Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/integration/mutual-ssh-pairing-number.test.ts",
+      "howCaught": "two machines with different pairing times that do not prove each other, or an old message, proof or key that counts after a new pairing or a restart, makes a test fail"
+    }
+  }
+}

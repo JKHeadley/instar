@@ -14,7 +14,7 @@ import {
 import { MutualSshProbeScheduler } from './MutualSshProbeScheduler.js';
 import { SshPeerAdmissionStore } from './SshPeerAdmissionStore.js';
 import { SshHostKeyLifecycle, canonicalHostKeyProposal } from './SshHostKeyLifecycle.js';
-import { canonicalSshBootstrapAdvert, validateSshBootstrapAdvert, type SshBootstrapAdvert } from './SshBootstrapAdvert.js';
+import { canonicalSshBootstrapAdvert, sharedPairingEpoch, validateSshBootstrapAdvert, type SshAdvertAnswer, type SshBootstrapAdvert } from './SshBootstrapAdvert.js';
 import { PeerAuthorizedKeys, type PeerAuthorizedKey } from './PeerAuthorizedKeys.js';
 import { StandingSshVerifier } from './StandingSshVerifier.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
@@ -116,6 +116,8 @@ export class MutualSshRuntime {
   private endpoint: MachineSshEndpoint | null = null;
   private listen: { host: string; port: number } | null = null;
   private readonly adverts = new Map<string, SshBootstrapAdvert>();
+  /** What the other end signed last, in its own numbers. Kept when evidence is cleared: an older advert must stay older. */
+  private readonly remotes = new Map<string, SshAdvertAnswer & { issuedAt: string }>();
   private readonly candidateAdverts = new Map<string, SshBootstrapAdvert>();
   private readonly hostKeys = new Map<string, SshHostKeyLifecycle>();
   private readonly proofs = new Map<string, DirectionalSshProof>();
@@ -147,7 +149,7 @@ export class MutualSshRuntime {
     this.scheduler = new MutualSshProbeScheduler(concurrency, freshness, 8_000);
     this.controller = new MutualSshHealthController(this.verifier, {
       refreshAdvert: async target => { await this.exchangeAdvert(target.targetMachineId); },
-      reconcileAdmission: async target => { const advert = this.adverts.get(target.targetMachineId); if (advert) this.installAdvert(advert); },
+      reconcileAdmission: async target => { const advert = this.adverts.get(target.targetMachineId); const remote = this.remotes.get(target.targetMachineId); if (advert && remote) this.installAdvert(advert, remote.pairingEpoch); },
       rotateSourceKey: async target => {
         this.identity = this.identityManager.ensure({ forceClientRotation: true });
         target.sourceClientKeyGeneration = this.identity.clientGeneration;
@@ -203,6 +205,12 @@ export class MutualSshRuntime {
       const livePeerIds = new Set(peers.map(peer => peer.machineId));
       for (const machineId of this.knownPeers) if (!livePeerIds.has(machineId)) this.revoke(machineId);
       for (const machineId of livePeerIds) this.knownPeers.add(machineId);
+      for (const peer of peers) {
+        // Paired anew on this side: the old evidence goes now, also while the other end is away. This is seen from the
+        // advert in memory; after a restart it is seen when the other end's next bound advert arrives.
+        const advert = this.adverts.get(peer.machineId);
+        if (advert && advert.pairingEpoch !== this.pairEpoch(peer)) this.clearPeerEvidence(peer.machineId);
+      }
       this.scheduler.validate(peers.length + 1);
       for (const peer of peers) {
         try { await this.exchangeAdvert(peer.machineId); this.bootstrapFailures.delete(peer.machineId); }
@@ -228,14 +236,26 @@ export class MutualSshRuntime {
     } finally { this.running = false; }
   }
 
-  handleAdvert(raw: unknown, authenticatedSender: string): { advert: SshBootstrapAdvert } {
+  handleAdvert(raw: unknown, authenticatedSender: string): { advert: SshBootstrapAdvert; bound: boolean } {
     const advert = validateSshBootstrapAdvert(raw, authenticatedSender, this.d.agentId);
     const { machineSignature, ...unsigned } = advert;
     if (!this.d.verify(authenticatedSender, canonicalSshBootstrapAdvert(unsigned), machineSignature)) throw new Error('ssh-advert-machine-signature-invalid');
     const peer = this.d.listPeers().find(row => row.machineId === authenticatedSender);
-    if (!peer || peer.pairingEpoch !== advert.pairingEpoch) throw new Error('ssh-advert-epoch-mismatch');
-    this.installAdvert(advert);
-    return { advert: this.localAdvert(peer.pairingEpoch) };
+    if (!peer) throw new Error('ssh-advert-machine-not-listed');
+    // The two pairing times are each machine's own and never equal. What binds this advert to
+    // the pairing and the start of today is that it signs back OUR current values. Without
+    // that nothing is installed; the answer below tells the other end what to sign.
+    const { answers } = advert;
+    const bound = answers?.machineId === this.d.selfMachineId && answers.pairingEpoch === peer.pairingEpoch && answers.observerBootId === this.d.observerBootId;
+    if (bound) {
+      const seen = this.remotes.get(authenticatedSender);
+      const age = seen ? Date.parse(advert.issuedAt) - Date.parse(seen.issuedAt) : 1;
+      // The same instant decides nothing between two pairings or starts: the one installed stays, the next round settles it.
+      if (age < 0 || (age === 0 && (advert.pairingEpoch !== seen!.pairingEpoch || advert.observerBootId !== seen!.observerBootId))) throw new Error('ssh-advert-older-than-installed');
+      this.installAdvert({ ...advert, pairingEpoch: sharedPairingEpoch({ machineId: this.d.selfMachineId, pairingEpoch: peer.pairingEpoch }, advert) }, advert.pairingEpoch);
+      this.remotes.set(authenticatedSender, { machineId: authenticatedSender, pairingEpoch: advert.pairingEpoch, observerBootId: advert.observerBootId, issuedAt: advert.issuedAt });
+    }
+    return { advert: this.localAdvert(peer.pairingEpoch, { machineId: authenticatedSender, pairingEpoch: advert.pairingEpoch, observerBootId: advert.observerBootId }), bound };
   }
 
   handleProof(raw: unknown, authenticatedSender: string): { accepted: true } {
@@ -257,7 +277,7 @@ export class MutualSshRuntime {
     if (!Number.isSafeInteger(proof.pairingEpoch) || !Number.isSafeInteger(proof.sourceClientKeyGeneration) || !Number.isSafeInteger(proof.targetHostKeyGeneration)) throw new Error('ssh-proof-invalid');
     if (!Number.isFinite(Date.parse(proof.verifiedAt)) || !Number.isFinite(Date.parse(proof.expiresAt))) throw new Error('ssh-proof-invalid');
     const peer = this.d.listPeers().find(row => row.machineId === authenticatedSender);
-    if (!peer || peer.pairingEpoch !== proof.pairingEpoch) throw new Error('ssh-proof-epoch-mismatch');
+    if (!peer || this.pairEpoch(peer) !== proof.pairingEpoch) throw new Error('ssh-proof-epoch-mismatch');
     const advert = this.adverts.get(authenticatedSender);
     if (!advert || advert.observerBootId !== proof.observerBootId || advert.clientKeyGeneration !== proof.sourceClientKeyGeneration) throw new Error('ssh-proof-source-generation-mismatch');
     if (proof.targetHostKeyGeneration !== this.identity.hostGeneration) throw new Error('ssh-proof-target-generation-mismatch');
@@ -412,7 +432,13 @@ export class MutualSshRuntime {
     }
   }
 
-  private localAdvert(pairingEpoch: number): SshBootstrapAdvert {
+  /** The number both ends of a pair share now; null until the other end has signed back our values. */
+  private pairEpoch(peer: MutualSshPeer): number | null {
+    const remote = this.remotes.get(peer.machineId);
+    return remote ? sharedPairingEpoch({ machineId: this.d.selfMachineId, pairingEpoch: peer.pairingEpoch }, remote) : null;
+  }
+
+  private localAdvert(pairingEpoch: number, answers?: SshAdvertAnswer): SshBootstrapAdvert {
     const now = Date.now();
     const issuedAt = new Date(now).toISOString();
     const transition = this.identity.hostGeneration > 1 ? {
@@ -428,6 +454,7 @@ export class MutualSshRuntime {
       issuedAt, expiresAt: new Date(now + Math.min(300_000, this.d.freshnessMs ?? 300_000)).toISOString(),
       ...(transition ? { hostKeyTransitionSignature: this.d.sign(canonicalHostKeyProposal(transition)) } : {}),
       ...(this.d.localStandingSsh ? { standingSsh: this.d.localStandingSsh } : {}),
+      ...(answers ? { answers: { machineId: answers.machineId, pairingEpoch: answers.pairingEpoch, observerBootId: answers.observerBootId } } : {}),
     };
     return { ...unsigned, machineSignature: this.d.sign(canonicalSshBootstrapAdvert(unsigned)) };
   }
@@ -435,17 +462,30 @@ export class MutualSshRuntime {
   private async exchangeAdvert(machineId: string): Promise<void> {
     const peer = this.d.listPeers().find(row => row.machineId === machineId);
     if (!peer) return;
-    const response = await this.d.send(machineId, { type: 'ssh-bootstrap-advert', advert: this.localAdvert(peer.pairingEpoch) }) as { advert?: unknown };
-    if (response?.advert) this.handleAdvert(response.advert, machineId);
+    let known = this.remotes.get(machineId);
+    // At most twice: the first answer tells us what the other end wants signed back, the second carries it.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await this.d.send(machineId, { type: 'ssh-bootstrap-advert', advert: this.localAdvert(peer.pairingEpoch, known) }) as { advert?: unknown; ok?: boolean; reason?: unknown };
+      if (response?.ok === false) throw new Error(typeof response.reason === 'string' ? response.reason : 'ssh-advert-refused');
+      if (!response?.advert) return;
+      if (!this.handleAdvert(response.advert, machineId).bound) throw new Error('ssh-advert-not-for-this-pairing');
+      const now = this.remotes.get(machineId);
+      if (known && now?.pairingEpoch === known.pairingEpoch && now.observerBootId === known.observerBootId) return;
+      known = now;
+    }
   }
 
-  private installAdvert(advert: SshBootstrapAdvert): void {
+  /** `advert.pairingEpoch` is the shared number here; `remoteEpoch` is the one the other end signed. */
+  private installAdvert(advert: SshBootstrapAdvert, remoteEpoch: number): void {
     let prior = this.adverts.get(advert.machineId);
-    if (prior && (advert.pairingEpoch < prior.pairingEpoch || (advert.pairingEpoch === prior.pairingEpoch && (advert.clientKeyGeneration < prior.clientKeyGeneration || advert.hostKeyGeneration < prior.hostKeyGeneration)))) throw new Error('ssh-advert-rollback-rejected');
-    if (prior && advert.pairingEpoch > prior.pairingEpoch) {
+    if (prior && advert.pairingEpoch === prior.pairingEpoch && (advert.clientKeyGeneration < prior.clientKeyGeneration || advert.hostKeyGeneration < prior.hostKeyGeneration)) throw new Error('ssh-advert-rollback-rejected');
+    if (prior && advert.pairingEpoch !== prior.pairingEpoch) {
       this.clearPeerEvidence(advert.machineId);
       prior = undefined;
     }
+    // A key outlives a restart, the memory of its advert does not: compare the key itself.
+    if (!prior && this.peerAuthorizedKeys?.grants(advert.agentId).some(held => held.machineId === advert.machineId
+      && (held.pairingEpoch !== advert.pairingEpoch || held.clientKeyGeneration !== advert.clientKeyGeneration || held.publicKey !== advert.clientPublicKey.trim().split(/\s+/, 2).join(' ')))) this.clearPeerEvidence(advert.machineId);
     if (prior && (advert.clientKeyGeneration !== prior.clientKeyGeneration || advert.clientPublicKey !== prior.clientPublicKey)) {
       const revoked = this.peerAuthorizedKeys?.revoke(this.d.agentId, advert.machineId);
       this.standingEvidence.delete(advert.machineId);
@@ -457,7 +497,7 @@ export class MutualSshRuntime {
       const lifecycle = this.hostKeys.get(advert.machineId) ?? new SshHostKeyLifecycle({ generation: prior.hostKeyGeneration, publicKey: prior.sshHostPublicKeys[0] });
       this.hostKeys.set(advert.machineId, lifecycle);
       const proposal = {
-        agentId: advert.agentId, machineId: advert.machineId, pairingEpoch: advert.pairingEpoch,
+        agentId: advert.agentId, machineId: advert.machineId, pairingEpoch: remoteEpoch,
         generation: advert.hostKeyGeneration, previousGeneration: prior.hostKeyGeneration,
         publicKey: advert.sshHostPublicKeys[0], issuedAt: advert.issuedAt, machineSignature: advert.hostKeyTransitionSignature,
       };
@@ -477,11 +517,11 @@ export class MutualSshRuntime {
   private targetFor(peer: MutualSshPeer): SshProbeTarget | null {
     const advert = this.candidateAdverts.get(peer.machineId) ?? this.adverts.get(peer.machineId);
     const endpoint = advert?.endpoints[0];
-    if (!advert || !endpoint) return null;
+    if (!advert || !endpoint || advert.pairingEpoch !== this.pairEpoch(peer)) return null;
     return {
       sourceMachineId: this.d.selfMachineId, targetMachineId: peer.machineId,
       host: endpoint.host, port: endpoint.port, endpointId: `${endpoint.source}:${createHash('sha256').update(`${endpoint.host}:${endpoint.port}`).digest('hex').slice(0, 12)}`,
-      pairingEpoch: peer.pairingEpoch, observerBootId: this.d.observerBootId,
+      pairingEpoch: advert.pairingEpoch, observerBootId: this.d.observerBootId,
       sourceClientKeyGeneration: this.identity.clientGeneration, targetHostKeyGeneration: advert.hostKeyGeneration,
       targetHostPublicKey: advert.sshHostPublicKeys[0], clientPrivateKeyPath: this.identity.clientPrivateKeyPath,
       expectedMachineFingerprint: peer.machineFingerprint,
@@ -527,7 +567,7 @@ export class MutualSshRuntime {
     if (!this.peerAuthorizedKeys) return;
     const peer = this.d.listPeers().find(row => row.machineId === machineId);
     const advert = this.adverts.get(machineId);
-    if (!peer || !advert || peer.pairingEpoch !== advert.pairingEpoch) return;
+    if (!peer || !advert || this.pairEpoch(peer) !== advert.pairingEpoch) return;
     const local = this.proofs.get(this.key(this.d.selfMachineId, machineId));
     const remote = this.proofs.get(this.key(machineId, this.d.selfMachineId));
     if (!MutualSshVerifier.mutual(local, remote, Date.now(), {
@@ -595,7 +635,7 @@ export class MutualSshRuntime {
     const peers = this.d.listPeers().filter(peer => peer.machineId !== this.d.selfMachineId);
     const allProven = peers.length > 0 && peers.every(peer => {
       const proof = this.proofs.get(this.key(peer.machineId, this.d.selfMachineId));
-      return this.proofFresh(proof) && proof?.targetHostKeyGeneration === this.identity.hostGeneration && proof.pairingEpoch === peer.pairingEpoch;
+      return this.proofFresh(proof) && proof?.targetHostKeyGeneration === this.identity.hostGeneration && proof.pairingEpoch === this.pairEpoch(peer);
     });
     if (allProven) void this.retirePreviousHost();
   }

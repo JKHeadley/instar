@@ -51,6 +51,12 @@ export function canonicalDirectionalSshProof(proof: Omit<DirectionalSshProof, 'm
   });
 }
 
+/** ssh2's own words for a server that answered and took none of the offered keys. */
+const KEY_REFUSED = 'All configured authentication methods failed';
+
+/** The other end answered over SSH and refused this machine's key. */
+export class SshKeyRefusedError extends Error {}
+
 export class MutualSshVerifier {
   async probe(target: SshProbeTarget, now = Date.now()): Promise<DirectionalSshProof> {
     const nonce = randomBytes(24).toString('base64url');
@@ -74,7 +80,7 @@ export class MutualSshVerifier {
         });
         stream.end(`${JSON.stringify(challenge)}\n`);
       }));
-      client.once('error', reject);
+      client.once('error', error => reject(error.message === KEY_REFUSED ? new SshKeyRefusedError(error.message) : error));
       client.connect({
         host: target.host, port: target.port, username: 'instar', privateKey: fs.readFileSync(target.clientPrivateKeyPath),
         readyTimeout: 7_500, hostVerifier: (key: Buffer) => key.equals(expectedHost.getPublicSSH()),

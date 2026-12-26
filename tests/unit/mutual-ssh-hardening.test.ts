@@ -10,7 +10,7 @@ import { SshPeerAdmissionStore } from '../../src/core/SshPeerAdmissionStore.js';
 import { MutualSshVerifier, type DirectionalSshProof } from '../../src/core/MutualSshVerifier.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MutualSshRuntime, sshMachineList, type MutualSshPeer } from '../../src/core/MutualSshRuntime.js';
-import { canonicalSshBootstrapAdvert, type SshBootstrapAdvert } from '../../src/core/SshBootstrapAdvert.js';
+import { canonicalSshBootstrapAdvert, sharedPairingEpoch, type SshBootstrapAdvert } from '../../src/core/SshBootstrapAdvert.js';
 import { canonicalDirectionalSshProof } from '../../src/core/MutualSshVerifier.js';
 import { captureMutualSshFailure, classifyMutualSshFailure } from '../../src/core/MutualSshHealthController.js';
 import { MachineSshIdentity } from '../../src/core/MachineSshIdentity.js';
@@ -161,10 +161,12 @@ describe('mutual SSH hardened lifecycle', () => {
       clientKeyGeneration: 2, hostKeyGeneration: 1, clientPublicKey: publicKey('s'),
       sshHostPublicKeys: [publicKey('h')], endpoints: [], issuedAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      answers: { machineId: 'self', pairingEpoch: 7, observerBootId: 'self-boot-1' },
     };
     first.handleAdvert({ ...unsignedAdvert, machineSignature: signature(sourceKeys.privateKey, canonicalSshBootstrapAdvert(unsignedAdvert)) }, 'source');
     const unsignedProof: Omit<DirectionalSshProof, 'machineSignature' | 'monotonicDeadlineMs'> = {
-      sourceMachineId: 'source', targetMachineId: 'self', pairingEpoch: 7, observerBootId: 'source-boot-1',
+      sourceMachineId: 'source', targetMachineId: 'self',
+      pairingEpoch: sharedPairingEpoch({ machineId: 'source', pairingEpoch: 7 }, { machineId: 'self', pairingEpoch: 7 }), observerBootId: 'source-boot-1',
       endpointId: 'private', sourceClientKeyGeneration: 2, targetHostKeyGeneration: 1,
       targetHostKeyFingerprint: 'host-fp', verifiedAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 60_000).toISOString(), challengeDigest: 'challenge',
@@ -376,7 +378,7 @@ describe('mutual SSH hardened lifecycle', () => {
     expect(asked).toEqual(['listed']);
     expect(runtime.status().pairs.map(pair => pair.machines[1])).toEqual(['listed']);
     expect(runtime.handleAdvert(advert('listed'), 'listed').advert.machineId).toBe('self');
-    expect(() => runtime.handleAdvert(advert('other'), 'other')).toThrow('ssh-advert-epoch-mismatch');
+    expect(() => runtime.handleAdvert(advert('other'), 'other')).toThrow('ssh-advert-machine-not-listed');
     await runtime.rollback();
   });
 

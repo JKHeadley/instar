@@ -1,3 +1,4 @@
+import { CLOCK_AHEAD_MS } from './SshBootstrapAdvert.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -40,12 +41,13 @@ export class SshPeerAdmissionStore {
   reconcile(desired: SshPeerAdmission[], now = this.clock.wallNow()): void {
     const next = new Map<string, SshPeerAdmission>();
     for (const row of desired) {
-      if (Date.parse(row.expiresAt) <= now || Date.parse(row.expiresAt) - now > 300_000) continue;
+      if (Date.parse(row.expiresAt) <= now || Date.parse(row.expiresAt) - now > 300_000 + CLOCK_AHEAD_MS) continue; // the lease itself stays capped below
       const fp = fingerprint(row.publicKey);
       const collision = [...next.values()].some(x => fingerprint(x.publicKey) === fp && (x.agentId !== row.agentId || x.machineId !== row.machineId));
       if (collision) throw new Error('ssh-admission-key-identity-conflict');
       const previous = this.admissions.get(fp);
-      if (previous && (row.pairingEpoch < previous.pairingEpoch || (row.pairingEpoch === previous.pairingEpoch && row.clientGeneration < previous.clientGeneration))) {
+      // The number of a pair says same or other pairing, not earlier or later.
+      if (previous && row.pairingEpoch === previous.pairingEpoch && row.clientGeneration < previous.clientGeneration) {
         next.set(fp, previous);
         continue;
       }

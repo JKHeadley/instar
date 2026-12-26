@@ -24,7 +24,9 @@ if (command === 'pack' && directory && !agentHome) {
   const original = fs.readFileSync(packagePath, 'utf8');
   const pkg = JSON.parse(original);
   if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw new Error('Expected stable source version');
-  const stable = run('npm', ['view', 'instar', 'version']).trim();
+  // The newest ordinary version in npm's list. npm's own label for it ("latest") can stay behind for many releases.
+  const stable = [JSON.parse(run('npm', ['view', 'instar', 'versions', '--json']))].flat()
+    .filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
   if (pkg.version !== stable) throw new Error('Source version must equal the published stable version for safe rollback and return to stable');
   const version = `${pkg.version}-dev.${timestamp}.${sourceSha.slice(0, 12)}`;
   try {

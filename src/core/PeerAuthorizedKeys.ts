@@ -88,8 +88,15 @@ export class PeerAuthorizedKeys {
 
   /** The machines of this agent that hold a managed key now. */
   machines(agentId: string): string[] {
-    const held = this.read().split(/\r?\n/).map(row => managedIdentity(row, this.marker));
-    return [...new Set(held.flatMap(row => row?.agentId === agentId ? [row.machineId] : []))];
+    return [...new Set(this.grants(agentId).map(held => held.machineId))];
+  }
+
+  /** The same, with the pairing and the key each managed line was written for. */
+  grants(agentId: string): Array<{ machineId: string; pairingEpoch: number; clientKeyGeneration: number; publicKey: string }> {
+    return this.read().split(/\r?\n/).flatMap(row => {
+      const held = managedIdentity(row, this.marker);
+      return held?.agentId === agentId ? [held] : [];
+    });
   }
 
   has(key: PeerAuthorizedKey): boolean {
@@ -212,14 +219,14 @@ function managedLine(parsed: { type: string; body: string }, comment: string, fo
   return `restrict,command="${forcedCommand}" ${parsed.type} ${parsed.body} ${comment}`;
 }
 
-function managedIdentity(line: string, marker: PeerKeyNamespace): { agentId: string; machineId: string } | null {
+function managedIdentity(line: string, marker: PeerKeyNamespace): { agentId: string; machineId: string; pairingEpoch: number; clientKeyGeneration: number; publicKey: string } | null {
   // Match only the exact managed key position. This recognizes the legacy bare
   // line and the new restricted line, while preserving unrelated operator keys.
-  const match = /^(?:restrict,command="[^"\s]+" )?ssh-ed25519 [A-Za-z0-9+/=]+ (instar-(?:peer|recovery)-access:[^\s]+)$/.exec(line.trim());
+  const match = /^(?:restrict,command="[^"\s]+" )?(ssh-ed25519 [A-Za-z0-9+/=]+) (instar-(?:peer|recovery)-access:[^\s]+)$/.exec(line.trim());
   if (!match) return null;
-  const fields = match[1].split(':');
+  const fields = match[2].split(':');
   if (fields[0] !== marker || fields.length !== 5 || !fields[1] || !fields[2]) return null;
-  try { return { agentId: decodeURIComponent(fields[1]), machineId: decodeURIComponent(fields[2]) }; }
+  try { return { agentId: decodeURIComponent(fields[1]), machineId: decodeURIComponent(fields[2]), pairingEpoch: Number(fields[3]), clientKeyGeneration: Number(fields[4]), publicKey: match[1] }; }
   catch {
     // @silent-fallback-ok — malformed managed comments are untrusted, unmanaged lines
     return null;

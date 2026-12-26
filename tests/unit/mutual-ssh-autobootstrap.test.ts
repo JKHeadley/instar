@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MachineSshIdentity } from '../../src/core/MachineSshIdentity.js';
 import { SshPeerAdmissionStore } from '../../src/core/SshPeerAdmissionStore.js';
-import { MutualSshVerifier } from '../../src/core/MutualSshVerifier.js';
+import { MutualSshVerifier, SshKeyRefusedError } from '../../src/core/MutualSshVerifier.js';
 import { MutualSshHealthController } from '../../src/core/MutualSshHealthController.js';
 import { validateSshBootstrapAdvert } from '../../src/core/SshBootstrapAdvert.js';
 import { MutualSshProbeScheduler } from '../../src/core/MutualSshProbeScheduler.js';
@@ -37,8 +37,11 @@ describe('mutual SSH bootstrap security invariants', () => {
     const store = new SshPeerAdmissionStore(root);
     const expiry = new Date(Date.now() + 60_000).toISOString();
     store.reconcile([{ agentId: 'agent-a', machineId: 'a', pairingEpoch: 2, clientGeneration: 2, observerBootId: 'boot', publicKey: key, expiresAt: expiry }]);
-    store.reconcile([{ agentId: 'agent-a', machineId: 'a', pairingEpoch: 1, clientGeneration: 99, observerBootId: 'boot', publicKey: key, expiresAt: expiry }]);
-    expect(store.list()[0].pairingEpoch).toBe(2);
+    store.reconcile([{ agentId: 'agent-a', machineId: 'a', pairingEpoch: 2, clientGeneration: 1, observerBootId: 'boot', publicKey: key, expiresAt: expiry }]);
+    expect(store.list()[0].clientGeneration).toBe(2);
+    // Another number is another pairing, not an earlier one: it replaces the lease.
+    store.reconcile([{ agentId: 'agent-a', machineId: 'a', pairingEpoch: 1, clientGeneration: 1, observerBootId: 'boot', publicKey: key, expiresAt: expiry }]);
+    expect(store.list()[0]).toMatchObject({ pairingEpoch: 1, clientGeneration: 1 });
     expect(() => store.reconcile([
       { agentId: 'agent-a', machineId: 'a', pairingEpoch: 3, clientGeneration: 3, observerBootId: 'boot', publicKey: key, expiresAt: expiry },
       { agentId: 'agent-b', machineId: 'b', pairingEpoch: 3, clientGeneration: 3, observerBootId: 'boot', publicKey: key, expiresAt: expiry },
@@ -56,6 +59,13 @@ describe('mutual SSH bootstrap security invariants', () => {
     const identity = new MachineSshIdentity(temp(), 'agent', 'key-source').ensure();
     const base = { machineId: 'a', agentId: 'agent', pairingEpoch: 1, observerBootId: 'boot', clientKeyGeneration: 1, hostKeyGeneration: 1, clientPublicKey: identity.clientPublicKey, sshHostPublicKeys: [identity.hostPublicKey], issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), endpoints: [{ host: '8.8.8.8', port: 4045, source: 'lan' }] };
     expect(() => validateSshBootstrapAdvert(base, 'a', 'agent')).toThrow('endpoint-invalid');
+    const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const whole = { ...base, endpoints: [], observerBootId: 'boot-0001', machineSignature: 'x'.repeat(64), issuedAt: soon(20_000), expiresAt: soon(315_000) };
+    expect(validateSshBootstrapAdvert(whole, 'a', 'agent').machineId).toBe('a');
+    expect(() => validateSshBootstrapAdvert({ ...whole, answers: { machineId: 'b', pairingEpoch: '7', observerBootId: 'boot-0002' } }, 'a', 'agent')).toThrow('answer-invalid');
+    expect(() => validateSshBootstrapAdvert({ ...base, endpoints: [], issuedAt: soon(20_000), expiresAt: soon(20_000 - 1_000) }, 'a', 'agent')).toThrow('expired');
+    expect(() => validateSshBootstrapAdvert({ ...base, endpoints: [], expiresAt: soon(310_000) }, 'a', 'agent')).toThrow('expired');
+    expect(() => validateSshBootstrapAdvert({ ...base, endpoints: [], issuedAt: soon(40_000), expiresAt: soon(60_000) }, 'a', 'agent')).toThrow('expired');
     expect(() => validateSshBootstrapAdvert({ ...base, endpoints: [], expiresAt: new Date(0).toISOString() }, 'a', 'agent')).toThrow('expired');
   });
 
@@ -68,12 +78,25 @@ describe('mutual SSH bootstrap security invariants', () => {
     const target = { sourceMachineId: 'a', targetMachineId: 'b', host: '10.0.0.2', port: 4045, endpointId: 'lan', pairingEpoch: 1, observerBootId: 'boot', sourceClientKeyGeneration: 1, targetHostKeyGeneration: 1, targetHostPublicKey: 'ssh-ed25519 AAAA', clientPrivateKeyPath: '/none', expectedMachineFingerprint: 'fp', expectedSourceClientKeyFingerprint: 'client-fp', verifyMachineResponse: () => true };
     await controller.check(target);
     expect(verifier.probe).toHaveBeenCalledTimes(4);
+    expect(hooks.rotateSourceKey).not.toHaveBeenCalled(); // unreachable: a new key would only cost the login
     expect(hooks.notifyExhausted).toHaveBeenCalledOnce();
     expect(hooks.notifyExhausted).toHaveBeenCalledWith(target, 'connect-refused', 'ECONNREFUSED');
     expect(controller.health([target])[0]).toMatchObject({
       lastFailureClass: 'connect-refused',
       lastFailureDetail: 'ECONNREFUSED',
     });
+  }, 15_000);
+
+  it.each([
+    ['the other end refused this key', new SshKeyRefusedError('All configured authentication methods failed'), undefined, 1],
+    ['a signed reply names another pairing', new Error('ssh-proof-identity-mismatch'), undefined, 0],
+    ['only this machine failed on its own admissions', new SshKeyRefusedError('All configured authentication methods failed'), new Error('ssh-admission-authority-invalid'), 0],
+  ])('makes a new key only after a refusal over SSH: %s', async (_name, probeError, localError, rotations) => {
+    const verifier = { probe: vi.fn().mockRejectedValue(probeError) } as any;
+    const hooks = { refreshAdvert: vi.fn(), reconcileAdmission: vi.fn(), rotateSourceKey: vi.fn(), notifySecurity: vi.fn(), notifyExhausted: vi.fn() };
+    if (localError) hooks.reconcileAdmission.mockRejectedValue(localError);
+    await new MutualSshHealthController(verifier, hooks).check({ sourceMachineId: 'a', targetMachineId: 'b', pairingEpoch: 1 } as any);
+    expect(hooks.rotateSourceKey).toHaveBeenCalledTimes(rotations);
   }, 15_000);
 
   it('covers all 90 ten-machine directions within the full timeout-path budget without starvation', async () => {

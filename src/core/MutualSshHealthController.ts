@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import type { DirectionalSshProof, MutualSshVerifier, SshProbeTarget } from './MutualSshVerifier.js';
+import { SshKeyRefusedError, type DirectionalSshProof, type MutualSshVerifier, type SshProbeTarget } from './MutualSshVerifier.js';
 import { scrubForStore } from './durableSecretScrub.js';
 
 export type MutualSshFailureClass = 'connect-refused' | 'timeout' | 'host-key-changed' | 'admission-refused' | 'identity-mismatch' | 'firewall-denied' | 'vpn-route-unavailable' | 'system-sleep' | 'port-collision' | 'unknown';
@@ -54,12 +54,15 @@ export class MutualSshHealthController {
     const started = Date.now();
     this.running += 1;
     try {
+      let keyRefused = false;
       for (let attempt = 1; attempt <= 4 && Date.now() - started < 120_000; attempt += 1) {
         current.attempts = attempt;
         try {
           if (attempt === 2) await this.hooks.refreshAdvert(target);
           if (attempt === 3) await this.hooks.reconcileAdmission(target);
-          if (attempt === 4) await this.hooks.rotateSourceKey(target);
+          // A new key helps only where the other end answered the last probe and refused this one. In any
+          // other case it would only make the login key held there useless, for example while that server is down.
+          if (attempt === 4 && keyRefused) await this.hooks.rotateSourceKey(target);
           const proof = await this.verifier.probe(target);
           current.proof = proof; current.failure = undefined; current.attempts = 0;
           this.state.set(key, current);
@@ -69,6 +72,7 @@ export class MutualSshHealthController {
           // expected input: it is classified, retained in health state, and
           // ultimately surfaced through notifyExhausted/notifySecurity.
           current.failure = captureMutualSshFailure(error);
+          keyRefused = error instanceof SshKeyRefusedError;
           if (current.failure.failureClass === 'host-key-changed') {
             await this.hooks.notifySecurity(target, current.failure.failureClass, current.failure.detail);
             break;
