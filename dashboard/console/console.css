@@ -1702,8 +1702,12 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .done-pass .done-mark { color: var(--ok, var(--text-strong)); }
 .projects-section .done-fail .done-mark { color: var(--bad); }
 .projects-section .project-chat { margin-left: var(--s-2); }
-.projects-section .projects-finished, .projects-section .projects-loose { margin-top: var(--s-3); }
-.projects-section .projects-finished > summary, .projects-section .projects-loose > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.projects-section .projects-fold, .projects-section .projects-loose { margin-top: var(--s-3); }
+.projects-section .projects-fold > summary, .projects-section .projects-loose > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.projects-section .projects-fold > summary { justify-content: space-between; padding-right: 4px; }
+.projects-section .projects-fold[open] > summary .chev { transform: rotate(90deg); }
+/* A paused project's day stands under its name on a phone too: the list is read to choose what starts again. */
+@media (max-width: 599px) { .projects-section .projects-paused .project-text > .project-state { position: static; width: auto; height: auto; flex: 0 0 100%; clip: auto; } }
 /* Project apps (project-apps.md §3.5): Open buttons and the summary line on the collapsed row; offers, Add app, pins in the details. */
 .projects-section .project-app-line { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .projects-section .project-app-line.app-pending { color: var(--text-muted); }

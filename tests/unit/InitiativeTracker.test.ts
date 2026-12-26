@@ -49,6 +49,18 @@ function baseInput(id = 'demo') {
 }
 
 describe('InitiativeTracker — CRUD', () => {
+  it('keeps the time of a pause until the record is something else, and takes a known earlier one', async () => {
+    await tracker.create(baseInput());
+    const before = Date.now();
+    const at = (await tracker.update('demo', { status: 'paused' })).pausedAt!;
+    expect(Date.parse(at)).toBeGreaterThanOrEqual(before);
+    expect((await tracker.update('demo', { status: 'paused', description: 'Another aim.' })).pausedAt).toBe(at);
+    await tracker.update('demo', { pausedAt: '2026-01-05T09:00:00-08:00' });
+    expect(new InitiativeTracker(tmpDir).get('demo')!.pausedAt).toBe('2026-01-05T17:00:00.000Z');
+    for (const bad of ['soon', '2999-01-01T00:00:00Z']) await expect(tracker.update('demo', { pausedAt: bad })).rejects.toThrow(/pausedAt/);
+    expect((await tracker.update('demo', { status: 'active' })).pausedAt).toBeUndefined();
+    await expect(tracker.update('demo', { pausedAt: '2026-01-05T17:00:00Z' })).rejects.toThrow(/paused record/);
+  });
   it('creates an initiative with sane defaults', async () => {
     const created = await tracker.create(baseInput());
     expect(created.id).toBe('demo');

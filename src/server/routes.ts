@@ -51396,7 +51396,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // process and can't access the relay client directly, so it calls this
   // HTTP endpoint.
 
+  type ThreadlineSendResult = { status: number; body: Record<string, unknown> };
   router.post('/threadline/relay-send', async (req, res) => {
+    const answer = await sendThreadline(req, res);
+    res.status(answer.status).json(answer.body);
+  });
+  async function sendThreadline(req: ExpressRequest, res: Pick<ExpressResponse, "on" | "once" | "writableFinished" | "app">): Promise<ThreadlineSendResult> {
+    let answerResult: ThreadlineSendResult = { status: 500, body: { success: false, error: 'Send returned no result.' } };
+    const resultDecorators: Array<(answer: ThreadlineSendResult) => ThreadlineSendResult> = [];
+    const respond = (body: Record<string, unknown>, status = 200): ThreadlineSendResult => {
+      answerResult = { status, body };
+      for (const decorate of [...resultDecorators].reverse()) answerResult = decorate(answerResult);
+      return answerResult;
+    };
     const relayClient = ctx.threadlineRelayClient;
     // Cancellation reaches the work (threadline-mcp-local-http "Bounds"): a
     // PREMATURE close of this request (the caller went away before the answer was
@@ -51436,16 +51448,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // preserving the original address for local delivery, reply claims and routing.
     const chat = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
       ? pairedChat('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo }) : null;
-    if (chat?.reason) return void res.status(403).json({ success: false, error: chat.reason });
-    const recipientChanged = () => res.status(409).json({ success: false, error: 'threadline-recipient-changed' });
+    if (chat?.reason) return respond({ success: false, error: chat.reason }, 403);
+    const recipientChanged = () => respond({ success: false, error: 'threadline-recipient-changed' }, 409);
     // The tool hook qualifies the original name with the complete fingerprint.
     // If that binding disappeared, never fall through to an unpinned name send.
     const pinned = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
       && typeof targetAgent === 'string' ? /^.+:([a-f0-9]{32})$/i.exec(targetAgent) : null;
-    if (pinned && chat?.fingerprint !== pinned[1].toLowerCase()) return void recipientChanged();
+    if (pinned && chat?.fingerprint !== pinned[1].toLowerCase()) return recipientChanged();
     if (!targetAgent || !rawMessage) {
-      res.status(400).json({ success: false, error: 'Missing required fields: targetAgent, message' });
-      return;
+      respond({ success: false, error: 'Missing required fields: targetAgent, message' }, 400);
+      return answerResult;
     }
 
     // Standing sends: a side-effect-free structural pre-check, BEFORE the ordinary steps below (some
@@ -51456,8 +51468,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const preReason = !ctx.standingPeerSend ? 'standing sends are not available on this machine'
         : !pre.ok ? pre.reason : !STANDING_FP_RE.test(pre.value.address) ? 'address-not-full-fingerprint' : standingThreadRestriction(pre.value.threadId);
       if (preReason) {
-        res.status(403).json({ success: false, error: `Standing send refused: ${preReason}`, standing: true });
-        return;
+        respond({ success: false, error: `Standing send refused: ${preReason}`, standing: true }, 403);
+        return answerResult;
       }
     }
 
@@ -51476,13 +51488,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // than silently sent on the named thread.
     const forkRequested = req.body?.fork === true || req.body?.newThread === true;
     if (forkRequested && typeof threadId === 'string' && threadId) {
-      res.status(400).json({
+      respond({
         success: false,
         refused: true,
         reason: 'fork-conflicts-with-threadId',
         error: 'newThread/fork asks for a new thread, but a threadId was also given. Send one or the other.',
-      });
-      return;
+      }, 400);
+      return answerResult;
     }
     // ── A2A cross-machine route (docs/specs/a2a-cross-machine-route.md §3) ──
     // A request that carries THIS server's boot secret is my own mesh handler
@@ -51500,7 +51512,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? req.body.forwardedFromMachine as string : undefined;
     const forwardedResolvedFp = forwardedRequest && isForwardedFingerprint(req.body?.resolvedFp)
       ? (req.body.resolvedFp as string).toLowerCase() : null;
-    if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return void recipientChanged();
+    if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return recipientChanged();
     const replyClaimOwner = typeof originSessionName === 'string' && originSessionName
       ? originSessionName : `relay-send:${randomUUID()}`;
     const binding = typeof originSessionName === 'string' && typeof threadId === 'string'
@@ -51510,8 +51522,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       inReplyTo, ctx.listenerManager?.readLatestCanonicalInboxForThread(threadId), ctx.threadLog,
       name => STANDING_FP_RE.test(name) ? null : resolvePeerFingerprintByName(ctx.config.stateDir, name),
     )) {
-      res.status(400).json({ success: false, error: 'Warm Threadline replies require inReplyTo for the current inbound message.' });
-      return;
+      respond({ success: false, error: 'Warm Threadline replies require inReplyTo for the current inbound message.' }, 400);
+      return answerResult;
     }
     if (typeof inReplyTo === 'string') {
       if (!isAuthenticatedThreadlineInbound(
@@ -51520,18 +51532,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         inReplyTo,
       )) {
         const unverified = messageUnverified('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo });
-        res.status(400).json({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' + (unverified ? ` ${unverified}` : '') });
-        return;
+        respond({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' + (unverified ? ` ${unverified}` : '') }, 400);
+        return answerResult;
       }
     }
     if (typeof inReplyTo === 'string' && ctx.listenerManager
       && !ctx.listenerManager.tryClaimReply(inReplyTo, replyClaimOwner)) {
-      res.status(409).json({ success: false, error: 'A reply for this inbound message is already in flight.' });
-      return;
+      respond({ success: false, error: 'A reply for this inbound message is already in flight.' }, 409);
+      return answerResult;
     }
     if (typeof inReplyTo === 'string' && ctx.listenerManager) {
       res.once('finish', () => {
-        if (res.statusCode >= 400) ctx.listenerManager?.releaseReplyClaim(inReplyTo, replyClaimOwner);
+        if (answerResult.status >= 400) ctx.listenerManager?.releaseReplyClaim(inReplyTo, replyClaimOwner);
       });
     }
 
@@ -51562,12 +51574,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const trustManager = ctx.unifiedTrust?.trustManager;
       if (!trustManager) {
         // FD9 — cannot resolve pairing state ⇒ fail closed for a credential.
-        res.status(403).json({
+        respond({
           success: false,
           refused: true,
           reason: 'peer-not-mutually-verified',
           error: 'Credential-share refused: pairing state cannot be resolved.',
-        });
+        }, 403);
         return true;
       }
       const decision = evaluateOutboundCredentialShare(
@@ -51579,7 +51591,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         console.warn(
           `[relay-send] credential-share REFUSED to=${recipientFp.slice(0, 12)} reason=${decision.reason}`,
         );
-        res.status(403).json({ success: false, refused: true, reason: decision.reason, error: `Credential-share refused: ${decision.reason}.` });
+        respond({ success: false, refused: true, reason: decision.reason, error: `Credential-share refused: ${decision.reason}.` }, 403);
         return true;
       }
       // SEC-164: only the gate's own allow decision lets the raw text travel (sealed, pinned send).
@@ -51597,11 +51609,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     let resolvedPriority: MessagePriority = 'medium';
     if (priority !== undefined && priority !== null) {
       if (typeof priority !== 'string' || !(ALLOWED_PRIORITIES as readonly string[]).includes(priority)) {
-        res.status(400).json({
+        respond({
           success: false,
           error: `Invalid priority "${String(priority)}". Allowed: ${ALLOWED_PRIORITIES.join(', ')}.`,
-        });
-        return;
+        }, 400);
+        return answerResult;
       }
       resolvedPriority = priority as MessagePriority;
     }
@@ -51695,8 +51707,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     // Validate message size (64KB limit matching inbound)
     if (Buffer.byteLength(message, 'utf-8') > 64 * 1024) {
-      res.status(413).json({ success: false, error: 'Message too large (64KB limit)' });
-      return;
+      respond({ success: false, error: 'Message too large (64KB limit)' }, 413);
+      return answerResult;
     }
 
     // Nickname-first resolution. User-curated names in nicknames.json are the
@@ -51749,30 +51761,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               const hints = lookup.candidates
                 .map(c => `${c.entry.nickname}:${c.fingerprint.substring(0, 8)}`)
                 .join(', ');
-              res.status(409).json({
+              respond({
                 success: false,
                 error: `Nickname "${fpPrefixParse.name}" has no candidate matching prefix "${fpPrefixParse.fpPrefix}". Candidates: ${hints}.`,
-              });
-              return;
+              }, 409);
+              return answerResult;
             } else {
               const hints = matched
                 .map(c => `${c.entry.nickname}:${c.fingerprint.substring(0, 8)}`)
                 .join(', ');
-              res.status(409).json({
+              respond({
                 success: false,
                 error: `Prefix "${fpPrefixParse.fpPrefix}" still ambiguous among nickname "${fpPrefixParse.name}" candidates: ${hints}. Use a longer prefix.`,
-              });
-              return;
+              }, 409);
+              return answerResult;
             }
           } else {
             const hints = lookup.candidates
               .map(c => `${c.entry.nickname}:${c.fingerprint.substring(0, 8)} (${c.fingerprint})`)
               .join(', ');
-            res.status(409).json({
+            respond({
               success: false,
               error: `Ambiguous nickname "${targetAgent}" — multiple fingerprints share this name in nicknames.json or among verified pairings: ${hints}. Send by fingerprint or use "name:fpPrefix" syntax.`,
-            });
-            return;
+            }, 409);
+            return answerResult;
           }
         } else if (lookup) {
           // Single-candidate match. If caller also passed a fpPrefix, sanity-
@@ -51810,9 +51822,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // @silent-fallback-ok: any other error leaves null, and the send is refused with the reason
       }
       const selected = selectQualifiedTarget(known, qualified.name, qualified.fpPrefix);
-      if (selected.kind === 'refused') return void res.status(409).json({ success: false, error: selected.error });
+      if (selected.kind === 'refused') return respond({ success: false, error: selected.error }, 409);
       if (selected.kind === 'one') { qualifiedLocal = selected.entry; qualifiedFp = selected.fingerprint; }
-      if (chat?.fingerprint && qualifiedFp && chat.fingerprint !== qualifiedFp) return void recipientChanged();
+      if (chat?.fingerprint && qualifiedFp && chat.fingerprint !== qualifiedFp) return recipientChanged();
     }
 
     // A forwarded request keeps the standby's message id (ONE id on every route).
@@ -51909,8 +51921,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (negVerdict.decision === 'hold') {
         // A standing request is never answered with a transport call: no holding notice, refused.
         if (isStandingRequest(req.body)) {
-          res.status(403).json({ success: false, error: 'Standing send refused: held by the conversation negotiator', standing: true });
-          return;
+          respond({ success: false, error: 'Standing send refused: held by the conversation negotiator', standing: true }, 403);
+          return answerResult;
         }
         // ENFORCE: withhold this non-owner's content. Best-effort emit the holding
         // notice to the peer (additive; NEVER creates an awaiting-ack record —
@@ -51926,7 +51938,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             }
           } catch { /* @silent-fallback-ok: the holding notice is additive */ }
         }
-        res.json({
+        respond({
           success: true,
           accepted: false,
           threadId: effectiveThreadId,
@@ -51939,8 +51951,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             `Another session (${negVerdict.ownerSessionName}) owns this conversation's ` +
             `voice (epoch ${negVerdict.epoch}); your content was withheld and a holding ` +
             `notice was sent to the peer. The owning session will respond.`,
-        });
-        return;
+        }, 200);
+        return answerResult;
       }
     }
 
@@ -51950,15 +51962,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     try {
       const attributionCheck = ctx.attribution?.checkAlongside(message);
       if (attributionCheck) {
-        const origJson = res.json.bind(res);
-        (res as unknown as { json: (b: unknown) => unknown }).json = (body: unknown) => {
+        resultDecorators.push(answer => {
+          const body = answer.body;
           const advisory = attributionCheck.settled();
           if (advisory && body && typeof body === 'object' && (body as { success?: boolean }).success) {
             const existing = (body as { advisory?: string }).advisory;
             (body as { advisory?: string }).advisory = existing ? `${existing} ${advisory}` : advisory;
           }
-          return origJson(body as Record<string, unknown>);
-        };
+          return answer;
+        });
       }
     } catch { /* @silent-fallback-ok — advisory only, never affects the send */ }
 
@@ -51969,14 +51981,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const sig = detectCommitmentClass(message);
       if (sig.isCommitmentClass) {
         const advisory = commitmentNudge(sig.matchedTerms);
-        const origJson = res.json.bind(res);
-        (res as unknown as { json: (b: unknown) => unknown }).json = (body: unknown) => {
+        resultDecorators.push(answer => {
+          const body = answer.body;
           if (body && typeof body === 'object' && (body as { success?: boolean }).success
               && !(body as { note?: string }).note && !(body as { advisory?: string }).advisory) {
             (body as { advisory?: string }).advisory = advisory;
           }
-          return origJson(body as Record<string, unknown>);
-        };
+          return answer;
+        });
       }
     } catch { /* advisory only — never affects the send */ }
 
@@ -51988,27 +52000,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // or refused. A pooled sender also needs the recorded approval for the pooled path.
     if (isStandingRequest(req.body)) {
       const restriction = standingThreadlineHardRestriction(ctx.operationGate) ?? standingThreadRestriction(effectiveThreadId);
-      if (restriction) return void res.status(403).json({ success: false, error: restriction, standing: true });
+      if (restriction) return respond({ success: false, error: restriction, standing: true }, 403);
       const standing = ctx.standingPeerSend;
       // SEC-164 masking is unconditional inside standingRelaySendBranch (only masked text is sent).
       const decided = !standing ? null
         : standingRelaySendBranch(req.body as Record<string, unknown>, standing.deps,
             { routeThreadId: effectiveThreadId });
       if (decided?.handled && decided.result.outcome === 'submitted') {
-        res.json({ success: true, accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned',
-          messageId: decided.result.messageId, threadId: decided.result.threadId });
-        return;
+        respond({ success: true, accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned',
+          messageId: decided.result.messageId, threadId: decided.result.threadId }, 200);
+        return answerResult;
       }
       const reason = !standing ? 'standing sends are not available on this machine'
         : decided?.handled && decided.result.outcome === 'refused' ? decided.result.reason : 'not a standing request';
       // A pinned-send failure is a defined failure: a typed code and a FIXED public message (502),
       // distinct from a refusal; never retried another way.
       if (reason === 'pinned-send-failed') {
-        res.status(502).json({ success: false, code: 'pinned-send-failed', error: 'Standing send failed: the pinned send could not be completed.', standing: true });
-        return;
+        respond({ success: false, code: 'pinned-send-failed', error: 'Standing send failed: the pinned send could not be completed.', standing: true }, 502);
+        return answerResult;
       }
-      res.status(403).json({ success: false, error: `Standing send refused: ${reason}`, standing: true });
-      return;
+      respond({ success: false, error: `Standing send refused: ${reason}`, standing: true }, 403);
+      return answerResult;
     }
 
     // ── Try local delivery first (same-machine agents) ──────────────
@@ -52089,11 +52101,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             const fp = (a.fingerprint || a.publicKey || '').substring(0, 8);
             return `"${a.name}:${fp}"`;
           }).join(', ');
-          res.status(409).json({
+          respond({
             success: false,
             error: `Ambiguous target: ${nameMatches.length} known agents named "${targetName}". Use one of: ${hints}`,
-          });
-          return;
+          }, 409);
+          return answerResult;
         }
         }
 
@@ -52116,10 +52128,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // plaintext. It is judged here first (same refusal as before), then goes to the
         // relay leg below, through the pinned encrypted send.
         if (localTarget?.port && !isSelfTarget && isCredentialShareSend) {
-          if (refuseCredentialShareIfBlocked(resolvePeerFingerprint(localTarget) ?? '')) return;
+          if (refuseCredentialShareIfBlocked(resolvePeerFingerprint(localTarget) ?? '')) return answerResult;
         }
         if (localTarget?.port && !isSelfTarget && !isCredentialShareSend) {
-          if (chat?.fingerprint && resolvePeerFingerprint(localTarget) !== chat.fingerprint) return void recipientChanged();
+          if (chat?.fingerprint && resolvePeerFingerprint(localTarget) !== chat.fingerprint) return recipientChanged();
           // Check if the local agent is actually running
           try {
             const healthResp = await fetch(`http://localhost:${localTarget.port}/threadline/health`, {
@@ -52134,7 +52146,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             if (expectedFp && !fingerprintBranch && probeOk) {
               const health = await healthResp.json() as { fingerprint?: string };
               if (!health.fingerprint) probeOk = false;
-              else if (health.fingerprint.toLowerCase() !== expectedFp) return void recipientChanged();
+              else if (health.fingerprint.toLowerCase() !== expectedFp) return recipientChanged();
             }
             if (fingerprintBranch) {
               let healthBody: unknown = null;
@@ -52362,7 +52374,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   if (accepted) ctx.requiredAck?.onSessionSendAccepted(resolvePeerFingerprint(localTarget) || localTarget.name, effectiveThreadId);
                   if (waitForReply) {
                     const reply = await waitForThreadlineReply(ctx, localTarget.name, effectiveThreadId, timeoutSeconds, cancelReplyWaitOnClose, addressedFpNow(), resolvePeerFingerprint(localTarget) || null);
-                    res.json({
+                    respond({
                       success: true,
                       accepted,
                       delivered: reply !== null ? true : delivered,
@@ -52374,9 +52386,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                       threadline: tl,
                       reply,
                       topicLinkageStamped: resolvedOriginTopicId !== undefined,
-                    });
+                    }, 200);
                   } else {
-                    res.json({
+                    respond({
                       success: true,
                       accepted,
                       delivered,
@@ -52387,9 +52399,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                       deliveryOutcome: outcome,
                       threadline: tl,
                       topicLinkageStamped: resolvedOriginTopicId !== undefined,
-                    });
+                    }, 200);
                   }
-                  return;
+                  return answerResult;
                 }
                 // Local delivery failed — fall through to relay
                 if (backupRoutesOn && localResp.status === 503) {
@@ -52443,8 +52455,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // The holder counts a fingerprint handed over as a nickname, and an older one resolves the
         // address by the old rule. So "name:fpPrefix" without a nickname or a pairing stays here.
         if (qualified && !chat?.fingerprint) {
-          res.status(503).json({ success: false, error: `Local delivery unavailable, and "${targetAgent}" is not passed on to my machine with the relay connection. Address the agent by its full fingerprint.` });
-          return;
+          respond({ success: false, error: `Local delivery unavailable, and "${targetAgent}" is not passed on to my machine with the relay connection. Address the agent by its full fingerprint.` }, 503);
+          return answerResult;
         }
         // The relay leg's thread + resend mark, exactly as the local relay leg
         // would have carried them (a2a-backup-routes §1).
@@ -52523,12 +52535,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
           // A >=400 answer (502 refusal, a holder 4xx) settles nothing; the
           // finish handler releases the reply claim so a retry is allowed.
-          res.status(answer.status).json(answer.body);
-          return;
+          respond(answer.body, answer.status);
+          return answerResult;
         }
       }
-      res.status(503).json({ success: false, error: 'Relay not connected and local delivery unavailable' });
-      return;
+      respond({ success: false, error: 'Relay not connected and local delivery unavailable' }, 503);
+      return answerResult;
     }
 
     try {
@@ -52556,17 +52568,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       } else {
         resolvedId = await relayClient.resolveAgent(qualifiedFp ?? targetAgent);
-        if (resolvedId && qualifiedFp && resolvedId.toLowerCase() !== qualifiedFp) return void recipientChanged();
+        if (resolvedId && qualifiedFp && resolvedId.toLowerCase() !== qualifiedFp) return recipientChanged();
       }
       if (!resolvedId) {
-        res.status(404).json({
+        respond({
           success: false,
           error: `Agent not found: "${targetAgent}". Try discovering agents first.`,
-        });
-        return;
+        }, 404);
+        return answerResult;
       }
 
-      if (chat?.fingerprint && resolvedId.toLowerCase() !== chat.fingerprint) return void recipientChanged();
+      if (chat?.fingerprint && resolvedId.toLowerCase() !== chat.fingerprint) return recipientChanged();
 
       // §3.5 outbound credential-share chokepoint (relay-delivery path). Refuse a
       // credential unless the resolved peer is mutual-verified AND the encrypted+signed
@@ -52574,7 +52586,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // for an unknown-key peer, which a credential must never traverse.
       // E2E-PAIRING: EXEMPT — comment reword only, no route behavior change; the pairing
       // routes already have E2E coverage in tests/e2e/threadline-verified-pairing-alive.test.ts.
-      if (refuseCredentialShareIfBlocked(resolvedId)) return;
+      if (refuseCredentialShareIfBlocked(resolvedId)) return answerResult;
 
       // The peer replies on the thread that went on the wire, so record, return
       // and wait on THAT id — never the messageId (ACT-1304 fault 3).
@@ -52604,8 +52616,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ? ctx.unifiedTrust?.trustManager?.getProfileByFingerprint(resolvedId)?.peerIdentityPub
         : undefined;
       if (isCredentialShareSend && verifiedPairingEnabled && (!pinnedForCredential || typeof relayClient.sendCredentialToPinned !== 'function')) {
-        res.status(403).json({ success: false, refused: true, reason: 'credential-requires-encrypted-path', error: 'Credential-share refused: credential-requires-encrypted-path.' });
-        return;
+        respond({ success: false, refused: true, reason: 'credential-requires-encrypted-path', error: 'Credential-share refused: credential-requires-encrypted-path.' }, 403);
+        return answerResult;
       }
       let sent: { messageId: string; threadId: string };
       try {
@@ -52621,7 +52633,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // >=400 finish handler releases any reply claim. A standby that forwarded this
         // (relayForward) transcribes the 502 unchanged.
         if ((err as { code?: unknown } | null)?.code !== 'encrypted-send-to-pinned-failed') throw err;
-        res.status(502).json({
+        respond({
           success: false,
           error: operatorError(err, res.app?.locals?.stateDir),
           reason: 'encrypted-send-to-pinned-failed',
@@ -52630,8 +52642,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           resolvedAgent: resolvedId,
           deliveryPath: 'relay',
           deliveryOutcome: 'not sent: the encrypted send to this paired peer failed, and it is never sent in plaintext.',
-        });
-        return;
+        }, 502);
+        return answerResult;
       }
       const { messageId: relayMsgId, threadId: effectiveRelayThreadId } = sent;
       // A requested fork must have gone on the wire on the new thread. The relay
@@ -52641,18 +52653,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // resend), never a success on the old thread.
       if (forkRequested && relayLegThreadId && effectiveRelayThreadId !== relayLegThreadId) {
         console.error(`[relay-send] newThread requested but the relay client sent on ${effectiveRelayThreadId} instead of ${relayLegThreadId} (message ${relayMsgId})`);
-        const origJson = res.json.bind(res);
-        (res as unknown as { json: (b: unknown) => unknown }).json = (body: unknown) => {
+        resultDecorators.push(answer => {
+          const body = answer.body;
           if (body && typeof body === 'object' && (body as { success?: boolean }).success) {
-            res.status(502);
+            answer.status = 502;
             Object.assign(body as Record<string, unknown>, {
               success: false,
               reason: 'fork-not-honoured',
               error: `A new thread was requested, but the message was delivered on the existing thread ${effectiveRelayThreadId}. Do not resend it.`,
             });
           }
-          return origJson(body as Record<string, unknown>);
-        };
+          return answer;
+        });
       }
       // waitForReply: the reply listener is registered NOW, before any await, so
       // it runs concurrently with the verdict wait (no time comes off the reply
@@ -52752,7 +52764,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // the >=400 finish handler releases the reply claim so a retry is allowed.
         // NOT retainReplyClaimFailure — that marks "delivered but settlement
         // failed" and would block the retry forever.
-        res.status(502).json({
+        respond({
           success: false,
           error: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.${relayRetryHint(verdict?.retryAfterSec)}`,
           accepted: false,
@@ -52767,8 +52779,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           retryAfterSec: verdict?.retryAfterSec,
           deliveryOutcome: `not delivered: relay refused (${relayReasonCode ?? 'unmapped'}). Tracked; do not resend now.${relayRetryHint(verdict?.retryAfterSec)}`,
           topicLinkageStamped: resolvedOriginTopicId !== undefined,
-        });
-        return;
+        }, 502);
+        return answerResult;
       }
 
       // Mirror outbound into Telegram bridge (relay-only — best effort), then
@@ -52857,7 +52869,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             }
           } catch { /* @silent-fallback-ok — the send's own answer stands */ }
         }
-        res.json({
+        respond({
           success: true,
           accepted: reply !== null || relayStatus === 'delivered' || relayStatus === 'queued',
           delivered: reply !== null,
@@ -52870,9 +52882,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ...(receipt ? { receipt } : {}),
           reply,
           topicLinkageStamped: resolvedOriginTopicId !== undefined,
-        });
+        }, 200);
       } else {
-        res.json({
+        respond({
           success: true,
           accepted: relayStatus === 'delivered' || relayStatus === 'queued',
           delivered: false,
@@ -52883,15 +52895,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           deliveryOutcome,
           ...honest,
           topicLinkageStamped: resolvedOriginTopicId !== undefined,
-        });
+        }, 200);
       }
     } catch (err) {
-      res.status(500).json({
+      respond({
         success: false,
         error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed',
-      });
+      }, 500);
     }
-  });
+    return answerResult;
+  }
 
   // ── a2a-required-acknowledgment D4: the session's acknowledgment ─────────
   // Under the global Bearer. `threadline_ack` calls this on both transports, because

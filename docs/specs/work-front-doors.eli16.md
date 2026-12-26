@@ -45,3 +45,5 @@ Nothing new. Justin approved the spec with option C on 2026-11-15; the board's a
 **What a project is for, and its finished cards (26 December).** If you open one of these rows, it now shows the purpose that is written in the project's record. And when a project leaves the list, for example because you closed it, its finished cards leave the corner for cards without a project as well. The board still keeps them under Done. A card that is still open stays in sight.
 
 **Projects you started again (26 December).** Such a project says so behind its state: "Restarted by you" and the day, until it is paused or done. And the line "could not be handed to the agent" no longer counts cards that are held back on purpose.
+
+**Paused projects (26 December).** Projects at rest were missing from the list, so nobody could choose there which one starts again. Now they stand in one closed line at the end, "Paused" with their number. Open it and each project shows its name and since when it rests. For older pauses the day was never written down; the row says so until somebody enters it.

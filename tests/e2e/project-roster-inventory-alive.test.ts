@@ -98,11 +98,14 @@ describe('project roster inventory — production wiring', () => {
         await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'Keep the harbour lit.', phases: [{ id: 'p', name: 'P' }] });
         await tracker.update(id, { telegramTopicId: '202' });
       }
+      await tracker.create({ id: 'kite', title: 'Kite Repair', description: 'Mend the kite.', phases: [{ id: 'p', name: 'P' }] });
+      await tracker.update('kite', { telegramTopicId: '303', status: 'paused', pausedAt: '2026-01-15T18:00:00Z' });
     }, log);
     const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const rows = r.body.projects as Array<Record<string, unknown>>;
-    expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202']);
+    expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202', 'telegram:303']);
+    expect(rows.at(-1)).toMatchObject({ title: 'Kite Repair', goal: 'Mend the kite.', state: 'paused', stateWords: 'Paused since Jan 15' });
     expect(rows.find((p) => p.key === CK)).toHaveProperty('actions');
     const row = rows.find((p) => p.key === 'telegram:202')!;
     expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'moving', stateWords: 'Moving · Restarted by you, Jan 15' });

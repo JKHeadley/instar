@@ -290,14 +290,15 @@ export function mountPairPage(doc, {
   }
 
   // Taps on the page's buttons: a reset deadline first, then the call; the result is shown only
-  // while the session that made it is still the live one.
+  // while the session that made it is still the live one. `done` is the words for a done action, or
+  // a function that reads the answer and finds them.
   async function act(path, done, failed, onDone) {
     if (!auth || now() >= auth.expiresAt) { forget(EXPIRED); return; }
     let message;
     try {
       const r = await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       // A refusal's own plain reason (mobile-pairing-approve §3.3) beats a general sentence.
-      message = r.ok ? done : (r.data && typeof r.data.detail === 'string' ? r.data.detail : failed);
+      message = r.ok ? (typeof done === 'function' ? await done(r) : done) : (r.data && typeof r.data.detail === 'string' ? r.data.detail : failed);
       if (r.ok && onDone) onDone();
     } catch (e) { if (gone(e)) return; message = 'Could not reach the agent.'; }
     await refresh();
@@ -365,6 +366,22 @@ export function mountPairPage(doc, {
     }
   }
 
+  // Devices the owner was asked about: no second tap here, because each one asks the owner again.
+  const askedOwner = new Set();
+
+  /** What a removal really did. "Removed." needs the agent's confirmation and a fresh list that agrees. */
+  async function removalWords(answer, r) {
+    const d = answer.data || {};
+    if (d.revoked !== true) {
+      if (d.pending === 'pending-owner-confirm') askedOwner.add(r.id);
+      return typeof d.detail === 'string' && d.detail ? d.detail : `Not removed yet. That ${r.what} keeps working until the removal is confirmed.`;
+    }
+    let list = null;
+    try { const read = await request('/mobile/devices'); list = read.ok && read.data && read.data.devices; } catch (e) { if (gone(e)) throw e; }
+    const row = Array.isArray(list) ? list.find((x) => x && x.id === r.id) : null;
+    return row && row.status === 'revoked' ? 'Removed.' : 'The agent confirmed the removal, but its list does not show it yet. Check the list again before you rely on it.';
+  }
+
   function renderPaired(devices, opts = {}) {
     ensureLayout();
     pairedBox.replaceChildren();
@@ -380,13 +397,16 @@ export function mountPairPage(doc, {
     const row = make('div', { cls: 'pair-device-row' }, pairedBox);
     const words = make('div', { cls: 'pair-device-words' }, row);
     make('span', { cls: 'pair-device-name', text: r.name }, words);
-    make('span', { cls: 'pair-device-detail', text: `${r.what[0].toUpperCase()}${r.what.slice(1)} · ${r.detail}` }, words);
-    if (!r.removable) return;
+    const asked = askedOwner.has(r.id);
+    make('span', { cls: 'pair-device-detail', text: `${r.what[0].toUpperCase()}${r.what.slice(1)} · ${asked ? 'Not removed yet. The owner was asked.' : r.detail}` }, words);
+    if (asked) make('button', { cls: 'pair-remove', text: 'Check again', type: 'button' }, row).addEventListener('click', () => { void refreshPaired(); });
+    if (!r.removable || asked) return;
     const remove = make('button', { cls: 'pair-remove', text: 'Remove', type: 'button', attrs: { 'aria-label': `Remove ${r.name}` } }, row);
     remove.addEventListener('click', () => {
-      if (!confirmFn(`Remove this ${r.what}? It will stop reaching this agent at once.`)) return;
+      if (!confirmFn(`Remove this ${r.what}? It stops reaching this agent once the removal is confirmed.`)) return;
       remove.disabled = true;
-      void act(`/mobile/devices/${encodeURIComponent(r.id)}/revoke`, 'Removed.', `Could not remove that ${r.what}. Try again.`, () => { void refreshPaired(); });
+      void act(`/mobile/devices/${encodeURIComponent(r.id)}/revoke`, (answer) => removalWords(answer, r), `Could not remove that ${r.what}. Try again.`)
+        .then(() => { remove.disabled = askedOwner.has(r.id); });
     });
   }
 
