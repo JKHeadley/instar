@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T09:56:42.450Z",
+  "slug": "group-a-pin-does-not-stop-the-owner",
+  "headCommit": "63624ddd5d0aa93ae0261c1ba9d024fe5d00cf93",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionRefresh.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26bf88697e62262f1a934f4f70057e67dcdf34f9545dfacfd94e7ff9cca42ba8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition in one existing function. No setting, stored format or page changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T09-56-20-195Z-group-a-pin-does-not-stop-the-owner-06b1aac0.json",
+      "hash": "a5be1c737353499a281b812fd820c201106c4e5a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-pin-does-not-stop-the-owner.md",
+      "hash": "49fd6554edd514509dd71dad78d183c0792082e8",
+      "stagedHash": "49fd6554edd514509dd71dad78d183c0792082e8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 117
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 251
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 110
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 119
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 139
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 154
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 876
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "74bcf74152ed6d854cf14d39cac8c8a047776ce2",
+        "stagedBlob": "05da03b7e4c8f1c1e211e88b786c70c61249f584"
+      }
+    ]
+  }
+}

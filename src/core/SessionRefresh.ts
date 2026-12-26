@@ -455,6 +455,7 @@ export class SessionRefresh {
         // @silent-fallback-ok — unreadable placement alone never prevents a revival.
         continue;
       }
+      if (source === 'activeOwner' && target === self) return null;
       if (!target || target === self) continue;
       let name = 'another machine';
       try {
