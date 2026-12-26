@@ -109,6 +109,8 @@ export interface MessageRouterConfig {
    * (tests and embedders without a SessionManager).
    */
   isOwnSession?: (tmuxSession: string) => boolean;
+  /** Starts a conversation whose last session did not end on purpose (messaging/wakeForMessage.ts). */
+  waker?: { noteSent(envelope: MessageEnvelope): void; consider(envelope: MessageEnvelope): string | null };
   /**
    * messages-reach-renamed-sessions §A: who holds the role a same-agent message
    * names, as of `asOf` (ms). Absent ⇒ today's exact-name behaviour.
@@ -586,6 +588,7 @@ export class MessageRouter implements IMessageRouter {
       ttlMinutes,
       threadId,
       inReplyTo: options?.inReplyTo,
+      ...(options?.report === true ? { report: true } : {}),
     };
 
     const envelope: MessageEnvelope = {
@@ -609,6 +612,7 @@ export class MessageRouter implements IMessageRouter {
 
     // Save to local store (outbox)
     await this.store.save(envelope);
+    if (from.agent === this.config.localAgent) this.config.waker?.noteSent(envelope);
 
     // Track thread if message has a threadId
     if (threadId) {
@@ -1113,6 +1117,10 @@ export class MessageRouter implements IMessageRouter {
         // A resolver that threw is not a holder verdict; only a real refusal waits.
         holderPending = !reason.startsWith('resolver failed') && isHolderPendingRefusal(refused);
         if (refused.kind === 'none') refusalDetail = describeHolderRefusal(refused, requested, asOf);
+        if (holderPending) {
+          const said = this.config.waker?.consider(envelope);
+          if (said) refusalDetail += `; ${said}`;
+        }
         const failureReason = addressFailure(reason);
         if (!holderPending && failureReason) {
           const options = refused.kind === 'ambiguous' ? refused.candidates : refused.suggestions;

@@ -32,6 +32,7 @@ describe('holder retry is alive in the server lifecycle', () => {
   let identity: MachineIdentityManager, peer: MachineIdentityManager, nonces: NonceStore;
   let peerId: string, localId: string;
   const typed: string[] = [];
+  const considered: Array<{ id: string; report: boolean }> = [];
   const authToken = 'holder-lifecycle-fixture';
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'holder-alive-'));
@@ -62,6 +63,7 @@ describe('holder retry is alive in the server lifecycle', () => {
         sessions: state.listSessions(), prefix: 'echo', asOf, sessionNameForTopic: () => null, isStandingDown: () => false,
       }),
       refusalAuditPath: path.join(stateDir, 'logs', 'message-delivery-refusals.jsonl'),
+      waker: { noteSent: () => {}, consider: (e) => { considered.push({ id: e.message.id, report: e.message.report === true }); return 'made-up answer'; } },
     }, { identityManager: identity, signingKeyPem: identity.loadSigningKey(), nonceStore: nonces, securityLog });
     retry = new DeliveryRetryManager(store, delivery, {
       agentName: 'echo', isLocalEnvelope: () => true, isPinnedSessionLive: isGeneration,
@@ -115,6 +117,19 @@ describe('holder retry is alive in the server lifecycle', () => {
     const refused = await request(server.getApp()).post(MESSAGE_GENERATION_PATH).set(signed()).set('Content-Type', 'application/json').send(body);
     expect(refused.status).toBe(403);
     expect(refused.body.observation).toBeUndefined();
+  });
+
+  it('POST /messages/send hands a message for a closed conversation on, with its report mark, and passes the answer back', async () => {
+    state.saveSession({ id: 'closed', name: 'closed', tmuxSession: 'echo-closed', status: 'completed', startedAt: new Date(Date.now() - 3_600_000).toISOString() } as Session);
+    const post = (extra: object) => request(server.getApp()).post('/messages/send').set('Authorization', `Bearer ${authToken}`).send({
+      from: { agent: 'echo', session: 'sender', machine: 'self' }, to: { agent: 'echo', session: 'echo-closed', machine: 'local' },
+      type: 'handoff', priority: 'medium', subject: 'closed conversation', body: 'A made-up question.', ...extra,
+    });
+    const question = await post({});
+    const report = await post({ report: true });
+    expect([question.status, report.status]).toEqual([201, 201]);
+    expect(considered).toEqual([{ id: question.body.messageId, report: false }, { id: report.body.messageId, report: true }]);
+    expect(question.body.notice).toContain('made-up answer');
   });
 
   it('POST /messages/send is alive; an unresolved holder waits durably and the real retry pins and delivers', async () => {

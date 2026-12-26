@@ -77,6 +77,9 @@ export interface AgentMessage {
   /** Priority level — affects delivery urgency and retry behavior */
   priority: MessagePriority;
 
+  /** True when the sender expects nothing back. An older version ignores it. */
+  report?: true;
+
   /** Human-readable subject line (max 200 chars) */
   subject: string;
 
@@ -450,6 +453,8 @@ export interface SendMessageOptions {
   threadId?: string;
   /** Message this is replying to */
   inReplyTo?: string;
+  /** The sender expects nothing back: the message starts no closed conversation. */
+  report?: boolean;
 }
 
 /** Result of a send operation */

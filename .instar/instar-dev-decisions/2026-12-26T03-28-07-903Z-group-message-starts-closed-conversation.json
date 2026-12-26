@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-26T03:28:07.903Z",
+  "slug": "group-message-starts-closed-conversation",
+  "headCommit": "d2f73f24931507dff694b33a81d482d54f7e8548",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 312,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/sessionAddressResolver.ts",
+      "src/messaging/types.ts",
+      "src/messaging/wakeForMessage.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 308,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8174576d056d6c8b447cec29775e6f7e109f9f9ec5700d2a25b16be6b3c283af",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It starts sessions by itself, within stored limits and through an existing path. A revert undoes it; the two files are then read by nobody.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T03-27-35-632Z-group-message-starts-closed-conversation-ae95b701.json",
+      "hash": "8f4fc3027c042d26c503918c156161f98b112ac1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-message-starts-closed-conversation.md",
+      "hash": "b58b77620e53671d61fd24fd36375d6c1e9783b7",
+      "stagedHash": "b58b77620e53671d61fd24fd36375d6c1e9783b7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 176
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 188
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 200
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 366
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 279
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 460
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 67
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 972
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "29c6e1cbd66e879688f154946a524879de094ad3",
+        "stagedBlob": "03534b09792c7efaf8011c56e1d3cf4f6187f3fb"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "98cc05cd66680eedee076b7e3ceb72f45da46088",
+        "stagedBlob": "f820df7704658be64440bc36e76319b05eb0c49f"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "db7daf149c2dec0bb60067361fd240cb4dcc3106",
+        "stagedBlob": "ed04095dee978db067c5f3961232ec9c2d83e41b"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "4b6b9b5a7c44f344d94fb723bcc5472db66f30b5",
+        "stagedBlob": "b79e1f36783bd5f4f780070e0bfda62b3d039889"
+      },
+      {
+        "path": "src/messaging/sessionAddressResolver.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a9a7df1f94df90b236456c79c4f8ab5c77b3d1ad",
+        "stagedBlob": "f22d72b2204370631945aeecc7fc4a8c36e93647"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f0e4f6b92d5fb2ef606c49b05936930539ccd39f",
+        "stagedBlob": "01d7b936fb561671f438e4d6b619f796ed5710f8"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 250,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "66ccfb63954138928060d60a6bbd35d73ed399eb"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ce07cb9d0d67b422d6e5045767c17c1e4d81fa6f",
+        "stagedBlob": "22208bbbf4b668a811db0eaa73083a2454ae68a2"
+      }
+    ]
+  }
+}
