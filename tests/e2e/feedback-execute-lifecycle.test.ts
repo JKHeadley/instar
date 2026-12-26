@@ -23,6 +23,7 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { HostSpawnSemaphore, getHostSpawnSemaphore } from '../../src/core/hostSpawnSemaphore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig, IntelligenceOptions, IntelligenceProvider } from '../../src/core/types.js';
+import { JsonlFeedbackStore } from '../../src/feedback-factory/store/JsonlFeedbackStore.js';
 import { handleFeedbackSubmit } from '../../src/feedback-factory/receiver/handlers.js';
 import { BlobInboxStore } from '../../src/feedback-factory/receiver/BlobInboxStore.js';
 import { BlobInboxClient } from '../../src/feedback-factory/inbox/BlobInboxClient.js';
@@ -205,8 +206,12 @@ describe('feedback executor — production lifecycle (live on a development agen
     blob = new FakeBlobServer();
     await blob.start();
     process.env[TOKEN_ENV] = 'feedback-execute-e2e-blob-token';
+    // Existing local text still drives the repair workflow. Incoming counts must not join it.
+    const localReports = new JsonlFeedbackStore(path.join(stateDir, 'state', 'feedback-factory', 'store'));
     const inboxClient = new BlobInboxClient({ token: process.env[TOKEN_ENV]!, apiBase: blob.baseUrl });
     for (const [index, body] of Array.from({ length: 3 }, (_, i) => ({ feedbackId: `fb-crash-${i}`, title: 'Scheduler crashes on resume', description: 'untrusted raw detail', type: 'bug' })).entries()) {
+      localReports.addFeedback({ ...body, feedbackId: 'fb-local-' + index,
+        receivedAt: new Date().toISOString(), verified: true });
       const timestamp = String(Date.now() + index);
       const signature = createHmac('sha256', INBOX_SECRET).update(`${timestamp}.${JSON.stringify(body)}`).digest('hex');
       const received = await handleFeedbackSubmit({ headers: { 'user-agent': 'instar/1.3.0', 'x-instar-signature': signature, 'x-instar-timestamp': timestamp }, body },

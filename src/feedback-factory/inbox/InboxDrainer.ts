@@ -14,9 +14,7 @@
  * store append has returned. A crash between commit and delete re-delivers the
  * blob on the next tick and dedup drops it.
  *
- * Poison handling: a blob that cannot be parsed/validated is QUARANTINED (re-put
- * under `quarantine/`, then deleted from the inbox) so one malformed object can
- * never wedge the drain loop, and nothing is silently destroyed.
+ * For malformed input, record only the failure category before clearing the inbox object.
  *
  * Signal-vs-authority: this component holds NO decision authority — every
  * accept/reject decision happened in the front's intake defense chain. The
@@ -24,6 +22,8 @@
  * `GET /feedback-inbox/status`.
  */
 
+import { feedbackSummary } from '../../core/feedbackPayload.js';
+import { isValidType } from '../receiver/defense.js';
 import type { BlobInboxClient, BlobEntry } from './BlobInboxClient.js';
 import type { FeedbackItem } from '../processor/types.js';
 
@@ -135,11 +135,11 @@ export class InboxDrainer {
         if (progressed === 0) break;
       }
       this.lastError = null;
-    } catch (err) {
+    } catch {
       // A list-level failure (network, auth) ends the pass; blobs stay queued.
       this.errors++;
       pass.errors++;
-      this.lastError = String(err instanceof Error ? err.message : err);
+      this.lastError = 'Inbox listing failed';
       this.log(`[feedback-inbox] drain pass failed: ${this.lastError}`);
     } finally {
       this.ticking = false;
@@ -153,12 +153,11 @@ export class InboxDrainer {
       const content = await this.client.fetchContent(blob.url);
       const item = parseInboxItem(content);
       if (!item) {
-        // Poison object: preserve under quarantine/, then clear from the inbox.
-        await this.client.put(`quarantine/${blob.pathname.replace(/^.*?\//, '')}`, content);
+        await this.client.put('quarantine/invalid.json', JSON.stringify({ reason: 'invalid-inbox-record' }));
         await this.client.del([blob.url]);
         this.quarantined++;
         pass.quarantined++;
-        this.log(`[feedback-inbox] quarantined malformed inbox object ${blob.pathname}`);
+        this.log(`[feedback-inbox] recorded malformed inbox object`);
         return true;
       }
       if (this.store.hasFeedback(item.feedbackId)) {
@@ -174,12 +173,12 @@ export class InboxDrainer {
       // …delete only after the store write returned (at-least-once + dedup).
       await this.client.del([blob.url]);
       return true;
-    } catch (err) {
+    } catch {
       // Leave the blob in place — it re-delivers next tick.
       this.errors++;
       pass.errors++;
-      this.lastError = String(err instanceof Error ? err.message : err);
-      this.log(`[feedback-inbox] failed to drain ${blob.pathname}: ${this.lastError}`);
+      this.lastError = 'Inbox item processing failed';
+      this.log(`[feedback-inbox] ${this.lastError}`);
       return false;
     }
   }
@@ -211,7 +210,20 @@ export function parseInboxItem(content: string): FeedbackItem | null {
   }
   if (!parsed || typeof parsed !== 'object') return null;
   const row = parsed as Record<string, unknown>;
-  if (typeof row.feedbackId !== 'string' || row.feedbackId.length === 0) return null;
+  if (typeof row.feedbackId !== 'string' || !/^fb-[a-z0-9-]{1,36}$/.test(row.feedbackId)) return null;
   if (typeof row.title !== 'string' || typeof row.description !== 'string') return null;
-  return row as unknown as FeedbackItem;
+  // Older senders may have supplied additional fields. Construct the complete row here.
+  const receivedAt = typeof row.receivedAt === 'string' && Number.isFinite(Date.parse(row.receivedAt))
+    ? new Date(row.receivedAt).toISOString() : new Date().toISOString();
+  return {
+    feedbackId: row.feedbackId,
+    type: isValidType(row.type) ? row.type : 'other',
+    ...feedbackSummary(row.title),
+    instarVersion: typeof row.instarVersion === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(row.instarVersion)
+      ? row.instarVersion : 'unknown',
+    // A count has no issue text to cluster or reopen.
+    status: 'processed',
+    verified: row.verified === true,
+    receivedAt,
+  };
 }

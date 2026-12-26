@@ -153,9 +153,13 @@ describe('feedback-inbox pipeline (Tier 2) — accept → durable inbox → drai
     // Durable on disk — a fresh store over the same dir sees the verified row.
     const reread = new JsonlFeedbackStore(dataDir);
     expect(reread.hasFeedback('fb-integ-001')).toBe(true);
-    const row = reread.getUnprocessedFeedback()[0];
-    expect(row).toMatchObject({ feedbackId: 'fb-integ-001', verified: true, status: 'unprocessed' });
+    expect(reread.getUnprocessedFeedback()).toEqual([]);
+    const row = reread.findFeedback('fb-integ-001')!;
+    expect(row).toMatchObject({ feedbackId: 'fb-integ-001', verified: true, status: 'processed' });
     expect(typeof row.receivedAt).toBe('string');
+    expect(row.title).toBe('[REPORT] Instar');
+    expect(row.description).toBe('One report recorded locally.');
+    expect(row).not.toHaveProperty('sourceIp');
   });
 
   it('a retransmit after drain is deduped at ingest (at-least-once made idempotent)', async () => {
@@ -174,8 +178,9 @@ describe('feedback-inbox pipeline (Tier 2) — accept → durable inbox → drai
     const pass = await drainer.drainOnce();
     expect(pass).toMatchObject({ drained: 0, duplicates: 1 });
     expect(blob.count('inbox/')).toBe(0);
-    // Still exactly one unprocessed row for the id.
-    expect(store.getUnprocessedFeedback().filter((f) => f.feedbackId === 'fb-integ-001')).toHaveLength(1);
+    // The same summary stays outside the work queue.
+    expect(store.findFeedback('fb-integ-001')?.status).toBe('processed');
+    expect(store.getUnprocessedFeedback()).toEqual([]);
   });
 
   it('front-side dedup over the wire: same feedbackId while still in the inbox → duplicate:true', async () => {

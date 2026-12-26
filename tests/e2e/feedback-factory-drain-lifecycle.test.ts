@@ -12,6 +12,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
 import { validateCanonicalPipelineRuntimeEvidence } from '../../src/core/canonicalPipelineRuntimeEvidence.js';
 import { promoteConsumerFromProposal } from '../helpers/feedbackConsumerPromotion.js';
+import { JsonlFeedbackStore } from '../../src/feedback-factory/store/JsonlFeedbackStore.js';
 import { handleFeedbackSubmit } from '../../src/feedback-factory/receiver/handlers.js';
 import { BlobInboxStore } from '../../src/feedback-factory/receiver/BlobInboxStore.js';
 import { BlobInboxClient } from '../../src/feedback-factory/inbox/BlobInboxClient.js';
@@ -47,9 +48,13 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     blob = new FakeBlobServer();
     await blob.start();
     process.env[TOKEN_ENV] = 'feedback-drain-e2e-blob-token';
+    // Existing local text still drives the repair workflow. Incoming counts must not join it.
+    const localReports = new JsonlFeedbackStore(path.join(stateDir, 'state', 'feedback-factory', 'store'));
     const inboxClient = new BlobInboxClient({ token: process.env[TOKEN_ENV]!, apiBase: blob.baseUrl });
     for (let index = 0; index < 6; index++) {
       const body = { feedbackId: `feedback-e2e-${index}`, title: 'Recurring scheduler crash', description: 'untrusted raw detail', type: 'bug' };
+      localReports.addFeedback({ ...body, feedbackId: 'fb-local-' + index,
+        receivedAt: new Date().toISOString(), verified: true });
       const timestamp = String(Date.now() + index);
       const signature = createHmac('sha256', INBOX_SECRET).update(`${timestamp}.${JSON.stringify(body)}`).digest('hex');
       const received = await handleFeedbackSubmit({
