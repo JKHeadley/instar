@@ -609,7 +609,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     handToStall: (key) => {
       const r = union();
       if (!r.complete) return { outcome: 'union-incomplete' };
-      const plan = _pmPlanWake(r.entries, key, { idleStartMs: Date.now(), alreadyWoken: false }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle' });
+      const plan = _pmPlanWake(r.entries, key, { idleStartMs: Date.now(), alreadyWoken: false }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle', startedAt: Date.now() - process.uptime() * 1000 });
       return plan.action === 'refused' ? { outcome: `refused:${plan.reason}` } : cap.applyWakeRequest(key, plan);
     },
   });

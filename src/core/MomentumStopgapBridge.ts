@@ -6,7 +6,7 @@
  * mints every record itself; nothing a client sends is stored as a record.
  */
 import { foldProjectMomentum, type MomentumUnionEntry } from './ProjectMomentumFold.js';
-import { latestFreshness, openEpisode } from './MomentumCaptureService.js';
+import { FRESH_FOR_WAKE_MS, latestFreshness, latestWake, openEpisode, MAX_WAKE_ATTEMPTS, REFUSED_RETRY_MS } from './MomentumCaptureService.js';
 import { MOMENTUM_AGENT_KEY } from './ProjectMomentumRecords.js';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import { episodeKey, type StopEpisode } from './MomentumStall.js';
@@ -71,22 +71,57 @@ export function coverage(entries: ReadonlyArray<MomentumUnionEntry>, now: number
   };
 }
 
+/** Past this many intervals overdue the newest assessment is too old for Momentum's own wake pass (FRESH_FOR_WAKE_MS). */
+export const OVERDUE_INTERVALS = 4;
+/** A lease heartbeat older than this is missing: no pass has finished for that long (§5.3, the stopgap's own limit). */
+export const HEARTBEAT_MISSING_MS = 30 * 60_000;
+
+/**
+ * The runnable steps no wait holds, when nobody is looking at the project any more; otherwise none. Worked out from the
+ * records alone: the next look is overdue, or the lease heartbeat is missing and the last look is too old for Momentum's
+ * own wake pass. A last look that scheduled no next one (idle, waiting) never counts; a project never looked at is due
+ * from its enrollment.
+ *
+ * After a start (`startedAt`, the server's own) looks from before it are old without anybody having failed to look. They
+ * count once a pass has completed since the start, or after four intervals, whichever comes first.
+ */
+export function overdueRunnable(entries: ReadonlyArray<MomentumUnionEntry>, key: string, now: number, intervalMs: number, startedAt: number): string[] {
+  const p = coverage(entries, now).projects.find((x) => x.key === key);
+  if (!p || p.nextAssessmentAt === null) return [];
+  const at = latestFreshness(entries, key)?.at;
+  const lookedAt = typeof at === 'number' ? at : null;
+  const hb = latestHeartbeat(entries);
+  if (now - startedAt < OVERDUE_INTERVALS * intervalMs && (lookedAt ?? 0) < startedAt && !(hb?.passComplete && hb.at >= startedAt)) return [];
+  // With no heartbeat ever, the project's enrollment stands in for it: a server just switched on has not failed yet.
+  const missing = now - (hb?.at ?? firstRecordAt(entries, key) ?? now) > HEARTBEAT_MISSING_MS && lookedAt !== null && now - lookedAt > FRESH_FOR_WAKE_MS;
+  if (!missing && p.overdueMs <= OVERDUE_INTERVALS * intervalMs) return [];
+  return foldProjectMomentum(key, entries, now).nodes.filter((n) => n.runnable && !n.heldByWait).map((n) => n.nodeId).sort();
+}
+
 export type WakeRequestPlan =
+  /**
+   * The look is overdue, so no wake pass will send: the caller delivers this episode's wake itself, as `attempt`. It is
+   * applied before the send (no `phase`: the attempt is held until its check-back) and again with what became of it.
+   */
+  | { action: 'deliver'; episode: StopEpisode; isOpen: boolean; attempt: number; phase?: 'sent' | 'not-sent' }
   | { action: 'use-episode'; episode: StopEpisode }
   | { action: 'open-episode'; episode: StopEpisode }
   | { action: 'already-woken'; episode: StopEpisode }
-  | { action: 'refused'; reason: 'not-enrolled' | 'turn-running' | 'turn-state-unknown' | 'not-stalled' | 'bad-request' };
+  | { action: 'refused'; reason: 'not-enrolled' | 'turn-running' | 'turn-state-unknown' | 'not-stalled' | 'bad-request' | 'already-sent' | 'attempts-spent' | 'wake-refused' };
 
 /**
  * Plan a stopgap wake request. A request matches the open episode when the two idle-start times fall within one
  * interval. With no open episode, one opens only when the stall rule holds: no live turn, and the newest
  * assessment found runnable work with no linked progress.
+ *
+ * `staleIdle` is a fresh look at an idle session whose assessment is overdue. The word alone changes nothing: only when
+ * the records show the look overdue is the wake planned for delivery. A receipt (`alreadyWoken`) never starts a wake.
  */
 export function planWakeRequest(
   entries: ReadonlyArray<MomentumUnionEntry>,
   key: string,
-  req: { idleStartMs: unknown; alreadyWoken?: unknown },
-  ctx: { now: number; intervalMs: number; turnState: 'running' | 'idle' | 'unknown' },
+  req: { idleStartMs: unknown; alreadyWoken?: unknown; staleIdle?: unknown },
+  ctx: { now: number; intervalMs: number; turnState: 'running' | 'idle' | 'unknown'; startedAt: number },
 ): WakeRequestPlan {
   const idle = req.idleStartMs;
   if (typeof idle !== 'number' || !Number.isFinite(idle) || idle <= 0 || idle > ctx.now + ctx.intervalMs) return { action: 'refused', reason: 'bad-request' };
@@ -95,10 +130,22 @@ export function planWakeRequest(
   // Any open episode is this stall: an episode keeps its first idle start while later stalled turns extend it, so
   // the stopgap's own idle start (its last screen change) can be far later. Only progress closes an episode.
   const open = openEpisode(entries, key);
-  if (open) return already ? { action: 'already-woken', episode: open } : { action: 'use-episode', episode: open };
+  const overdue = req.staleIdle === true && !already ? overdueRunnable(entries, key, ctx.now, ctx.intervalMs, ctx.startedAt) : [];
+  if (open && !overdue.length) return already ? { action: 'already-woken', episode: open } : { action: 'use-episode', episode: open };
   if (ctx.turnState === 'running') return { action: 'refused', reason: 'turn-running' };
   if (ctx.turnState === 'unknown') return { action: 'refused', reason: 'turn-state-unknown' };
   const f = latestFreshness(entries, key);
+  if (overdue.length) {
+    const episode: StopEpisode = open ?? { episodeKey: episodeKey(key, idle), conversationKey: key, idleStartMs: idle, turnEnds: 0, lastTurnEndMs: typeof f?.lastTurnEndAt === 'number' ? f.lastTurnEndAt : idle, stalledNodes: overdue, wakeIntentId: null, closedAtMs: null };
+    const last = latestWake(entries, key, episode.episodeKey);
+    // Momentum's own sent wake stays sent until its check-back settles it; any other one holds until that time.
+    if (last && ((last.state === 'sent' && last.reason !== 'stopgap-direct') || ((last.state === 'sent' || last.state === 'minted') && ctx.now < last.checkBackAt))) return { action: 'refused', reason: 'already-sent' };
+    if (typeof last?.refusedAt === 'number' && (last.state === 'refused' || last.state === 'declined') && ctx.now - last.refusedAt < REFUSED_RETRY_MS) return { action: 'refused', reason: 'wake-refused' };
+    // A declined attempt never went out, so it is made again; one whose outcome is unknown counts.
+    const attempt = last?.state === 'declined' ? last.attempt : (last?.attempt ?? 0) + 1;
+    if (attempt > MAX_WAKE_ATTEMPTS) return { action: 'refused', reason: 'attempts-spent' };
+    return { action: 'deliver', episode, isOpen: !!open, attempt };
+  }
   // A drifting stretch (activity, but nothing linked moving) is a stall too, as nextEpisode counts it.
   if (!f || (f.verdict !== 'stalled' && f.verdict !== 'drifting')) return { action: 'refused', reason: 'not-stalled' };
   const stalledNodes = Array.isArray(f.stalledNodes) ? (f.stalledNodes as string[]) : [];

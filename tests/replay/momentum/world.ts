@@ -30,7 +30,7 @@ import { workCardRecordStoreSchema, type UnionEntry as BoardEntry } from '../../
 
 /** The installed stopgap script (Echo's agent home); its cases skip with a reason where it isn't present (CI). */
 export const STOPGAP_SCRIPT = process.env.MOMENTUM_STOPGAP_SCRIPT ?? '';
-export function runStopgap(input: Record<string, unknown>): { outcome: string; sent: string[]; posts: Array<Record<string, unknown> | null>; pending: Array<Record<string, unknown>>; stale: string[] } {
+export function runStopgap(input: Record<string, unknown>): { outcome: string; sent: string[]; posts: Array<Record<string, unknown> | null>; wakes: Array<Record<string, unknown>>; pending: Array<Record<string, unknown>>; stale: string[] } {
   const out = execFileSync('python3', [path.join(__dirname, 'stopgap_probe.py')], { input: JSON.stringify({ script: STOPGAP_SCRIPT, ...input }), encoding: 'utf8', timeout: 20_000 });
   return JSON.parse(out.trim().split('\n').pop()!);
 }
@@ -404,5 +404,5 @@ export class ReplayWorld {
   view() { return foldProjectMomentum(KEY, this.entries, this.now); }
   enrolled() { return enrolledKeys(this.entries, this.now); }
   coverage() { return coverage(this.entries, this.now); }
-  planWake(req: { idleStartMs: number; alreadyWoken?: boolean }, turnState: 'idle' | 'running' | 'unknown' = 'idle') { return planWakeRequest(this.entries, KEY, req, { now: this.now, intervalMs: 3 * MIN, turnState }); }
+  planWake(req: { idleStartMs: number; alreadyWoken?: boolean }, turnState: 'idle' | 'running' | 'unknown' = 'idle') { return planWakeRequest(this.entries, KEY, req, { now: this.now, intervalMs: 3 * MIN, turnState, startedAt: this.now - 120 * MIN }); }
 }

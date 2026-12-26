@@ -465,6 +465,37 @@ describe('/corrections routes (integration)', () => {
     expect(res.body.records).toHaveLength(1); // both params ignored → full set
   });
 
+  describe('POST /corrections/analyze for a first mention', () => {
+    const judged = { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 41, at: '2026-05-01T10:00:00.000Z' };
+    function seeded() {
+      ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+      const l = ledger;
+      const id = l.record({ kind: 'user-preference', learning: 'Write recipes in grams.', scrubbedSummary: 's', deterministicWeight: 3, topicId: 7, ...{ firstMention: judged } })!.id;
+      for (let i = 0; i < 4; i++) l.record({ kind: 'user-preference', learning: 'Lead with the shortest answer.', scrubbedSummary: 's', deterministicWeight: 3, topicId: 1, sessionId: `s${i % 2}`, detectedAt: `2026-05-0${(i % 2) + 1}T10:00:00Z` });
+      return id;
+    }
+    const stored = () => { const p = path.join(stateDir, 'preferences.json'); return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf-8')).preferences.map((x: { learning: string }) => x.learning) : []; };
+
+    it('switched on, the run at once stores that wish only; the weekly run stores the rest', async () => {
+      const id = seeded();
+      let on = false;
+      const ctx = { ...ctxFor(stateDir, ledger), liveConfig: { get: (key: string, fallback: unknown) => (key === 'monitoring.correctionLearning.firstMention' ? on : fallback) } } as unknown as RouteContext;
+      const app = appWith(ctx);
+      const before = await request(app).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
+      expect(before.status).toBe(200);
+      expect(stored()).toEqual([]);
+      on = true; // read live: the same server, no restart
+      const at = await request(app).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
+      expect(at.body.routed).toMatchObject({ total: 1, toPreferences: 1 });
+      expect(stored()).toEqual(['Write recipes in grams.']);
+      expect(ledger!.get(id)?.status).toBe('acted-on');
+      await request(app).post('/corrections/analyze').set(auth());
+      expect(stored()).toEqual(['Write recipes in grams.', 'Lead with the shortest answer.']);
+      const list = await request(app).get('/corrections').set(auth());
+      expect(JSON.stringify(list.body)).not.toContain('firstMention');
+    });
+  });
+
   describe('/health does NOT serialize the ephemeral capture ring', () => {
     it('the /health response shape contains no captured turn text', async () => {
       ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });

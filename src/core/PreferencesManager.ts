@@ -16,7 +16,7 @@
  *     the max of old/new), never a growing pile of duplicates.
  *   - Absent file ≡ no preferences (never throws; reads return an empty store).
  *   - The session-start block is bounded by `maxInjectedPreferencesBytes` and
- *     priority-ordered by recency × confidence × dedupeCount.
+ *     ordered newest first; confidence and dedupeCount decide only at the same time.
  *
  * SIGNAL-ONLY: this surface NEVER blocks or rewrites an outbound message. It
  * only stores preferences, serves them, and the session-start hook injects them
@@ -112,8 +112,8 @@ export interface RecordPreferencePayload {
 export interface RecordPreferenceOptions {
   /**
    * Priority ordering for the injected block. Mirrors the spec's
-   * `preferencesInjectionPriority` config string. Slice 1a supports the single
-   * documented form; unknown strings fall back to it.
+   * `preferencesInjectionPriority` config string. There is one order, newest
+   * first; every string means it.
    */
   injectionPriority?: string;
 }
@@ -130,19 +130,14 @@ function clampConfidence(value: number | undefined): number {
 }
 
 /**
- * Compute the priority score for ordering injected preferences. Higher first.
- * `recency × confidence × dedupeCount` per the spec default. Recency is a
- * monotonically-increasing epoch-ms reading of `recordedAt` (newer = larger),
- * so a fresher, higher-confidence, more-recurrent preference sorts first.
+ * Order of the injected preferences: newest first. Confidence and count decide only between entries of the same
+ * time. Multiplying the three put every entry seen twice before every new one, so a full block cut the newest first.
  */
-function priorityScore(entry: PreferenceEntry): number {
-  const recencyMs = Date.parse(entry.recordedAt);
-  const recency = Number.isNaN(recencyMs) ? 0 : recencyMs;
-  const confidence = clampConfidence(entry.confidence);
-  const dedupeCount = Math.max(1, entry.dedupeCount || 1);
-  // recencyMs dominates the magnitude, which is the intended "recency-led"
-  // ordering; confidence and dedupeCount break ties / amplify within an epoch.
-  return recency * confidence * dedupeCount;
+function byPriority(a: PreferenceEntry, b: PreferenceEntry): number {
+  const time = (e: PreferenceEntry) => Date.parse(e.recordedAt) || 0;
+  return time(b) - time(a)
+    || clampConfidence(b.confidence) - clampConfidence(a.confidence)
+    || Math.max(1, b.dedupeCount || 1) - Math.max(1, a.dedupeCount || 1);
 }
 
 /**
@@ -159,11 +154,11 @@ export function formatPreferencesForSessionStart(
   store: PreferencesStore,
   maxBytes = 4000,
 ): string {
-  const active = [...store.preferences].sort((a, b) => priorityScore(b) - priorityScore(a));
+  const active = [...store.preferences].sort(byPriority);
   if (active.length === 0) return '';
 
   const header = "<auto-learned-preference src='correction-loop'>";
-  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win.';
+  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win. Where two disagree, the newer one holds; the newest stands first.';
   const footer = '</auto-learned-preference>';
 
   // Greedily include the highest-priority preferences until we'd exceed maxBytes.

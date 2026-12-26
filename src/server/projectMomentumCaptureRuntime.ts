@@ -216,6 +216,8 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
    * - open-episode: the stall rule held, so the episode is opened for the wake pass.
    * - already-woken: the stopgap woke the session directly. An open intent not yet sent is recorded as sent by the
    *   stopgap; one already sent stays as it is; otherwise a new attempt is recorded as sent. Its check-back follows.
+   * - deliver: the route sends this attempt itself. Held as minted before the send, so a lost answer, a failed record or a
+   *   restart can't send it twice; then sent, or declined when nothing went out (made again, no attempt spent, no hold).
    */
   const applyWakeRequest = (key: string, plan: WakeRequestPlan): { outcome: string } => {
     if (plan.action === 'refused') return { outcome: 'refused' };
@@ -232,6 +234,11 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
       const last = latestWake(r.entries, key, plan.episode.episodeKey);
       const spent = !!last && last.attempt >= MAX_WAKE_ATTEMPTS && last.state !== 'sent' && last.state !== 'minted' && last.state !== 'declined';
       return { outcome: spent ? 'attempts-spent' : 'noop' };
+    }
+    if (plan.action === 'deliver') {
+      const at = Date.now(); const id = wakeIntentId(plan.episode.episodeKey, plan.attempt);
+      const outcome = plan.phase === 'sent' ? { state: 'sent', reason: 'stopgap-direct', sentAt: at } : plan.phase === 'not-sent' ? { state: 'declined', reason: 'stopgap-not-sent', refusedAt: 0 } : { state: 'minted', reason: 'stopgap-direct' };
+      return d.write({ type: 'wake-intent', conversationKey: key, keyParts: ['wake', id], body: { id, episodeKey: plan.episode.episodeKey, conversationKey: key, attempt: plan.attempt, mintedAt: at, checkBackAt: at + d.intervalMs, ...outcome } });
     }
     const isNew = plan.action === 'open-episode' || !r.entries.some((e) => e.data.recordType === 'stop-record' && (e.data.body as { episodeKey?: string } | undefined)?.episodeKey === plan.episode.episodeKey);
     if (isNew) {

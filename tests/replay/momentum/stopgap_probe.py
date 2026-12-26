@@ -2,8 +2,9 @@
 
 Input (stdin, JSON): {"script": path, "enrolled": {...}|null, "coverage": {...}|null, "post": [status, body],
 "cacheKeys": [...], "pending": [...], "topic": 5, "since": seconds,
-"session": {...}, "ownership": [status, body]}
-Output (stdout, JSON): {"outcome", "sent": [suffixes], "posts": [bodies], "pending": [rows], "stale": [...]}
+"session": {...}, "ownership": [status, body], "enrolledAgain": what the second list read answers (default: the same),
+"wakeIntake": [status, body] allows a request to the stopgap-wake intake and answers it}
+Output (stdout, JSON): {"outcome", "sent": [suffixes], "posts": [bodies], "wakes": [stopgap-wake bodies], "pending": [rows], "stale": [...]}
 """
 import importlib.util, json, os, sys, tempfile, urllib.parse
 
@@ -21,6 +22,8 @@ if cfg.get("cacheKeys") is not None:
 for row in cfg.get("pending") or []:
     open(m.MOMENTUM_PENDING, "a").write(json.dumps(row) + "\n")
 posts = []
+wakes = []
+list_reads = []
 topic = cfg.get("topic", 5)
 
 def call(method, path, body=None):
@@ -30,9 +33,14 @@ def call(method, path, body=None):
             raise AssertionError(f"ownership requested for the wrong topic: {path}")
         return tuple(cfg.get("ownership", [404, None]))
     if path.endswith("/enrolled"):
-        return (200, cfg["enrolled"]) if cfg.get("enrolled") is not None else (0, None)
+        list_reads.append(path)
+        listing = cfg["enrolledAgain"] if len(list_reads) > 1 and "enrolledAgain" in cfg else cfg.get("enrolled")
+        return (200, listing) if listing is not None else (0, None)
     if path.endswith("/coverage"):
         return (200, cfg["coverage"]) if cfg.get("coverage") is not None else (0, None)
+    if method == "POST" and path == f"/work/projects/telegram:{topic}/momentum/stopgap-wake" and cfg.get("wakeIntake"):
+        wakes.append(body)
+        return tuple(cfg["wakeIntake"])
     if method != "POST" or not path.endswith("/wake-request"):
         raise AssertionError(f"unexpected stopgap request: {method} {path}")
     posts.append(body)
@@ -58,9 +66,11 @@ if cfg.get("flushOnly"):
     out["outcome"] = "flushed"
 else:
     sent = []
+    m.wake_text = lambda _topic: "made-up next step"  # never the installed plan of a real project
     out["outcome"] = m.momentum_dispatch(topic, cfg.get("since", 1_800_000_000), sent.append, cfg["session"])
     out["sent"] = sent
 out["posts"] = posts
+out["wakes"] = wakes
 out["pending"] = [json.loads(l) for l in open(m.MOMENTUM_PENDING)] if os.path.exists(m.MOMENTUM_PENDING) else []
 out["stale"] = m._MOMENTUM.get("stale") or []
 print(json.dumps(out))

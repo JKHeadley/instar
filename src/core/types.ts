@@ -8269,6 +8269,11 @@ export interface MonitoringConfig {
      * message; on any error the message sends normally and the detector no-ops.
      */
     selfViolationSignal?: boolean;
+    /**
+     * A preference that two models call lasting counts at its first mention instead of after repeats (default: false,
+     * read live). Spec §3.5a. A wish with an end, a permission, or an unclear answer keeps the recurrence gate.
+     */
+    firstMention?: boolean;
     /** Min total occurrences before a learning crosses the recurrence gate (Slice 1b). */
     minSupport?: number;
     /** Distinct calendar days required for an infra-gap learning (Slice 1b, restart-proof). */

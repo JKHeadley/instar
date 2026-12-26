@@ -130,7 +130,7 @@ describe('projectMomentumCaptureRuntime wiring', () => {
     await rt.capture.reassess(KEY); // first look
     await rt.capture.reassess(KEY); // nothing moved: stalled, but a re-assessment never opens an episode
     expect(await rt.wake.tick()).toMatchObject({ sent: 0 });
-    const plan = planWakeRequest(entries as never, KEY, { idleStartMs: Date.now() - 25 * 60_000 }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle' });
+    const plan = planWakeRequest(entries as never, KEY, { idleStartMs: Date.now() - 25 * 60_000 }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle', startedAt: Date.now() - 120 * 60_000 });
     expect(plan.action).toBe('open-episode');
     expect(rt.applyWakeRequest(KEY, plan).outcome).toBe('emitted');
     expect(await rt.wake.tick()).toMatchObject({ sent: 1 });

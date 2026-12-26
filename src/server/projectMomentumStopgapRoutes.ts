@@ -8,6 +8,9 @@
  * - POST /work/projects/:key/momentum/wake-request { idleStartMs, alreadyWoken? } → the server plans and mints the
  *   records itself (MomentumStopgapBridge.planWakeRequest); nothing the client sends is stored as a record.
  *   Momentum off → 503, so the stopgap wakes directly as it does today.
+ *   With `staleIdle` (a fresh look at an idle session) and an assessment this server itself finds overdue, no wake pass
+ *   would send, so this route delivers one wake and answers `{ action: 'wake-delivered', episodeKey, mode, delivery }`.
+ *   `delivery`: 'typed' (S10, under the reservation) or 'router-accepted' (S7: the message router took it, no more).
  *
  * Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §4.3, §6):
  * - the enrolled list keeps draining bindings listed (mode `draining`) until they settle, with the flag off as well, as
@@ -21,10 +24,11 @@
  */
 import type { Router, Request, Response } from 'express';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
-import { enrolledKeys, coverage, planWakeRequest, type WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
+import { enrolledKeys, coverage, overdueRunnable, planWakeRequest, type WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
 import { registerRows, type PriorityRecord } from '../core/MomentumPriorityRegister.js';
 import type { PurposeReview } from '../core/MomentumPurposeReview.js';
-import { openEpisode } from '../core/MomentumCaptureService.js';
+import { openEpisode, wakeBrief } from '../core/MomentumCaptureService.js';
+import { wakeIntentId } from '../core/MomentumStall.js';
 import type { StopgapRequest } from './projectMomentumS10Runtime.js';
 
 /** The S10 runtime's stopgap surface (projectMomentumS10Runtime). */
@@ -61,6 +65,8 @@ export interface StopgapRouteDeps {
    */
   purposeReviewAccess?: (review: PurposeReview | null) => PurposeReview | null;
   now?: () => number;
+  /** When this server started. Default: the process start, so mounting the routes again never resets it. */
+  startedAt?: () => number;
   /** s10: the S10 runtime's stopgap surface, or null when Momentum is not built on this server. */
   s10?: () => StopgapS10Surface | null;
   /** s10 §6: the legacy stopgap action on this machine, for when Momentum is not built here (S7 behaviour, local only). */
@@ -69,6 +75,7 @@ export interface StopgapRouteDeps {
 
 export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRouteDeps): void {
   const now = () => (d.now ? d.now() : Date.now());
+  const startedAt = () => (d.startedAt ? d.startedAt() : Date.now() - process.uptime() * 1000);
   const gate = (req: Request, res: Response): MomentumUnionRead | null => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return null; }
     if (!d.ready()) { res.status(503).json({ error: 'momentum-not-running-here' }); return null; }
@@ -77,6 +84,19 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     return read;
   };
   const s10Of = (): StopgapS10Surface | null => { try { return d.s10?.() ?? null; } catch { return null; } }; // @silent-fallback-ok: an unreadable S10 surface answers as before S10
+  /** Hand one stopgap action to the owning intake (§6), or to the legacy executor when Momentum is not built here. */
+  const act = async (key: string, sreq: StopgapRequest): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const s10 = s10Of();
+    try {
+      if (s10) return await s10.stopgapRoute(key, sreq);
+      if (d.legacyStopgap) return await d.legacyStopgap(key, sreq);
+      return { status: 503, body: { error: 'stopgap-intake-unavailable' } };
+    } catch (err) { return { status: 503, body: { error: 'stopgap-intake-failed', detail: String((err as Error)?.message ?? err).slice(0, 120) } }; } // @silent-fallback-ok: a failed intake answers 503; the script takes no action
+  };
+  /** Answers that prove nothing went out. Any other failure (a lost reply, a throw) may hide a delivery. */
+  const notSent = (r: { status: number; body: Record<string, unknown> }): boolean => r.status === 409 || ['send-failed', 'no-send-path', 'stopgap-intake-unavailable'].includes(String(r.body.error));
+  /** Projects whose overdue wake is being delivered right now: a second request meanwhile sends nothing. */
+  const delivering = new Set<string>();
   router.get('/work/projects/momentum/enrolled', (req, res) => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
     const s10 = s10Of();
@@ -105,13 +125,7 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
       ...(typeof b.toMachine === 'string' && /^[\w.-]{1,128}$/.test(b.toMachine) ? { toMachine: b.toMachine } : {}),
     };
     if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'paused' }); return; } } // @silent-fallback-ok: unreadable is paused, the safe side
-    const s10 = s10Of();
-    let out: { status: number; body: Record<string, unknown> };
-    try {
-      if (s10) out = await s10.stopgapRoute(key, sreq);
-      else if (d.legacyStopgap) out = await d.legacyStopgap(key, sreq);
-      else out = { status: 503, body: { error: 'stopgap-intake-unavailable' } };
-    } catch (err) { out = { status: 503, body: { error: 'stopgap-intake-failed', detail: String((err as Error)?.message ?? err).slice(0, 120) } }; } // @silent-fallback-ok: a failed intake answers 503; the script takes no action
+    const out = await act(key, sreq);
     res.status(out.status).json(out.body);
   });
   router.get('/work/projects/momentum/coverage', (req, res) => {
@@ -145,7 +159,7 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     // answered owner-paused even while the union is incomplete or Momentum isn't running here. Unreadable = paused.
     if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'owner-paused' }); return; } }
     if (!d.ready()) { res.status(409).json({ error: 'momentum-evidence-unknown' }); return; }
-    const body = (req.body ?? {}) as { idleStartMs?: unknown; alreadyWoken?: unknown };
+    const body = (req.body ?? {}) as { idleStartMs?: unknown; alreadyWoken?: unknown; staleIdle?: unknown };
     // s10 §2, §6: the wake-request route tries to establish a Codex binding's cursor (R74), and an S10 binding's request
     // names the server's own open episode (its key is the triggering turn's, never the idle minute), opening none.
     const s10 = s10Of();
@@ -158,16 +172,21 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
         if (body.alreadyWoken === true && !(ep && s10.alreadyWokenBacked(key, ep.episodeKey))) { res.json({ action: 'ignored', reason: 'already-woken-unbacked', episodeKey: ep?.episodeKey ?? null }); return; }
         // An open episode is named and nothing is opened. With none yet (the binding just switched, R74), the stall rule
         // below opens one, and the wake pass reserves its wake like any other.
-        if (ep) { res.json({ action: 'use-episode', episodeKey: ep.episodeKey, mode: s10.bindingView(key).mode }); return; }
+        // An overdue look has no pass behind it: that request goes on to the plan below, which delivers.
+        const overdue = body.staleIdle === true && body.alreadyWoken !== true && overdueRunnable(read.entries, key, now(), d.intervalMs, startedAt()).length > 0;
+        if (ep && !overdue) { res.json({ action: 'use-episode', episodeKey: ep.episodeKey, mode: s10.bindingView(key).mode }); return; }
       }
     }
     let turnState: 'running' | 'idle' | 'unknown' = 'unknown';
     try { turnState = await d.turnState(key); } catch { turnState = 'unknown'; } // unreadable: never open an episode on it
     const fresh = d.readUnion(); // re-read after the async probe
     if (!fresh.complete) { res.status(409).json({ error: 'momentum-evidence-unknown' }); return; }
-    const plan = planWakeRequest(fresh.entries, key, { idleStartMs: body.idleStartMs, alreadyWoken: body.alreadyWoken }, { now: now(), intervalMs: d.intervalMs, turnState });
+    const plan = planWakeRequest(fresh.entries, key, { idleStartMs: body.idleStartMs, alreadyWoken: body.alreadyWoken, staleIdle: body.staleIdle }, { now: now(), intervalMs: d.intervalMs, turnState, startedAt: startedAt() });
     if (plan.action === 'refused') { res.status(plan.reason === 'bad-request' ? 400 : 409).json({ error: plan.reason }); return; }
-    const out = d.apply(key, plan);
+    const deliver = plan.action === 'deliver' ? plan : null;
+    // One delivery per episode in S10: its ledger already holds this one, and naming it again is no new wake.
+    if (deliver && (delivering.has(key) || (s10 && s10.bindingView(key).mode !== 's7' && s10.alreadyWokenBacked(key, deliver.episode.episodeKey)))) { res.status(409).json({ error: 'already-sent', episodeKey: deliver.episode.episodeKey }); return; }
+    const out = d.apply(key, deliver ? { action: deliver.isOpen ? 'use-episode' : 'open-episode', episode: deliver.episode } : plan);
     // Momentum has sent this episode's wake, or is sending it now: the stopgap must not wake it directly too.
     if (out.outcome === 'already-sent') { res.status(409).json({ error: 'already-sent', episodeKey: plan.episode.episodeKey }); return; }
     // Paused by the owner: nobody wakes it, the stopgap included.
@@ -175,6 +194,23 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     if (out.outcome === 'owner-paused') { res.status(409).json({ error: 'owner-paused' }); return; }
     if (out.outcome === 'attempts-spent') { res.status(409).json({ error: 'attempts-spent', episodeKey: plan.episode.episodeKey }); return; }
     if (out.outcome !== 'emitted' && out.outcome !== 'noop') { res.status(503).json({ error: 'not-recorded', outcome: out.outcome }); return; }
-    res.json({ action: plan.action, episodeKey: plan.episode.episodeKey });
+    if (!deliver) { res.json({ action: plan.action, episodeKey: plan.episode.episodeKey }); return; }
+    const { episode, attempt } = deliver;
+    delivering.add(key);
+    try {
+      const inS7 = !s10 || s10.bindingView(key).mode === 's7';
+      // S7: the attempt is held in the records first, so nothing can send it twice. S10's reservation does that itself.
+      if (inS7 && d.apply(key, deliver).outcome !== 'emitted') { res.status(503).json({ error: 'not-recorded', episodeKey: episode.episodeKey }); return; }
+      // S7 sends exactly this text; the S10 intake writes its own and adds the marks itself.
+      const sent = await act(key, { action: 'wake', seq: attempt, ...(inS7 ? { body: wakeBrief(episode, wakeIntentId(episode.episodeKey, attempt)) } : {}) });
+      if (sent.status !== 200) {
+        // Parked, no session, an explicit failure: no attempt is spent. An unclear outcome stays held until its check-back.
+        if (inS7 && notSent(sent)) d.apply(key, { ...deliver, phase: 'not-sent' });
+        res.status(sent.status).json({ ...sent.body, episodeKey: episode.episodeKey }); return;
+      }
+      const mode = sent.body.mode === 's10' ? 's10' : 's7';
+      const recorded = !inS7 || d.apply(key, { ...deliver, phase: 'sent' }).outcome === 'emitted';
+      res.json({ action: 'wake-delivered', episodeKey: episode.episodeKey, mode, delivery: mode === 's10' ? 'typed' : 'router-accepted', recorded });
+    } finally { delivering.delete(key); }
   });
 }

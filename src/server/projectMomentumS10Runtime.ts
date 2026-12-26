@@ -145,7 +145,7 @@ export async function legacyStopgapExecute(x: { tmuxSession: string; routerSend?
   if (req.action === 'wake') {
     if (!x.routerSend) return { status: 503, body: { error: 'no-send-path' } };
     let ok = false;
-    try { ok = await x.routerSend(req.toSession ?? x.tmuxSession, req.toMachine ?? 'local', (req.subject ?? 'Project Alignment check').slice(0, 200), (req.body ?? '').slice(0, 8000)); } catch { ok = false; } // @silent-fallback-ok: a failed send answers 503 and the script records it
+    try { ok = await x.routerSend(req.toSession ?? x.tmuxSession, req.toMachine ?? 'local', (req.subject ?? 'Project Alignment check').slice(0, 200), (req.body ?? '').slice(0, 8000)); } catch { return { status: 503, body: { error: 'send-unconfirmed' } }; } // @silent-fallback-ok: a throw may come after the message left, so it is named apart from an explicit failure
     return { status: ok ? 200 : 503, body: ok ? { action: 'wake', mode: 's7' } : { error: 'send-failed' } };
   }
   const scr = x.capturePane?.(x.tmuxSession) ?? null;

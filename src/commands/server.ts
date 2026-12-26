@@ -21191,12 +21191,42 @@ export async function startServer(options: StartOptions): Promise<void> {
 
             // Shared distill fn — used by BOTH the hot-path capture and the
             // off-hot-path backlog drainer (same per-sentinel LlmQueue + cap).
-            const correctionDistill = (prompt: string) =>
+            const correctionDistill = (prompt: string, onServed?: (served: { model: string; framework?: string }) => void) =>
               correctionLlmQueue.enqueue(
                 'background',
-                () => sharedIntelligence.evaluate(prompt, { model: 'fast', maxTokens: 400, temperature: 0, attribution: { component: 'server:correction-learning' } }), // attribution for /metrics/features
+                () => sharedIntelligence.evaluate(prompt, { model: 'fast', maxTokens: 400, temperature: 0, attribution: { component: 'server:correction-learning' }, ...(onServed ? { onModel: onServed } : {}) }), // attribution for /metrics/features
                 0.3,
               );
+
+            // A lasting wish at its first mention (spec §3.5a). Read live, off by default. The second question has its
+            // own name, so sessions.componentFrameworks.overrides can send it to the measured model.
+            const firstMention = {
+              enabled: () => liveConfig.get<boolean | undefined>('monitoring.correctionLearning.firstMention', undefined) === true,
+              judge: async (prompt: string) => {
+                let served: { model: string; framework?: string } | undefined;
+                const text = await correctionLlmQueue.enqueue(
+                  'background',
+                  () => sharedIntelligence.evaluate(prompt, { model: 'balanced', maxTokens: 200, temperature: 0, attribution: { component: 'server:correction-learning/lasting' }, onModel: (info) => { served = info; } }),
+                  0.3,
+                );
+                return { text, served };
+              },
+            };
+            // The gate normally runs once a week. A record that may count at once asks it at once, for first mentions
+            // only; if that fails, the weekly run finds the record still open.
+            const onCorrectionRecorded = (record: import('../monitoring/CorrectionLedger.js').CorrectionRecord) => {
+              recordCorrectionClassReview?.(record);
+              if (record.firstMention?.qualifies !== true || record.status !== 'open') return;
+              void fetch(`http://localhost:${config.port}/corrections/analyze`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken}`, 'X-Instar-Origin': 'correction-loop' },
+                body: JSON.stringify({ firstMentionOnly: true }),
+                signal: AbortSignal.timeout(30_000),
+              }).then(
+                (r) => { if (!r.ok) correctionAudit({ decision: 'first-mention-later', topicId: record.topicId, detail: `answer ${r.status}` }); },
+                () => { correctionAudit({ decision: 'first-mention-later', topicId: record.topicId, detail: 'no answer' }); },
+              );
+            };
 
             // Off-hot-path drainer. Single-flight (a `draining` guard prevents an
             // overlapping drain from a near-simultaneous trigger) and fail-open
@@ -21299,7 +21329,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   rateCeiling: { maxPerWindow: cl.distillPerTopicRatePerMinute ?? 8, windowMs: 60_000 },
                   backlog: captureBacklog,
                   audit: correctionAudit,
-                  onRecorded: (record) => recordCorrectionClassReview?.(record),
+                  onRecorded: onCorrectionRecorded,
+                  firstMention,
                 },
                 {
                   topicId: entry.topicId ?? null,
@@ -21349,7 +21380,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                     rateCeiling: { maxPerWindow: cl.distillPerTopicRatePerMinute ?? 8, windowMs: 60_000 },
                     backlog: captureBacklog,
                     audit: (e) => correctionAudit({ ...e, trigger: 'jev' }),
-                    onRecorded: (record) => recordCorrectionClassReview?.(record),
+                    onRecorded: onCorrectionRecorded,
+                    firstMention,
                   },
                   {
                     topicId: signal.topicId,

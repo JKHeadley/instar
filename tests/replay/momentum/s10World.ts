@@ -753,7 +753,7 @@ export class S10World {
 
   /** The S7 stopgap wake request (MomentumStopgapBridge.planWakeRequest + the capture runtime's applyWakeRequest). */
   s7WakeRequest(idleStartMs: number, turnState: 'idle' | 'running' | 'unknown' = 'idle', via = this.lease): { outcome: string } {
-    const plan = planWakeRequest(this.union(via).entries, KEY, { idleStartMs }, { now: Date.now(), intervalMs: 3 * MIN, turnState });
+    const plan = planWakeRequest(this.union(via).entries, KEY, { idleStartMs }, { now: Date.now(), intervalMs: 3 * MIN, turnState, startedAt: Date.now() - 120 * MIN });
     this.action('wake-request-plan', { action: (plan as { action: string }).action });
     return this.m(via).cap.applyWakeRequest(KEY, plan as never);
   }

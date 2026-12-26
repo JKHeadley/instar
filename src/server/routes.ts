@@ -39964,11 +39964,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         minDistinctSessionsPreference: cl?.minDistinctSessionsPreference ?? 2,
         minSupportPreferenceSpread: cl?.minSupportPreferenceSpread,
         minDistinctTopicsPreferenceSpread: cl?.minDistinctTopicsPreferenceSpread ?? 2,
+        firstMention: (ctx.liveConfig?.get<boolean | undefined>('monitoring.correctionLearning.firstMention', undefined) ?? cl?.firstMention) === true,
       }, getJevCorrectionGrouper());
       // Meaning grouping (docs/specs/correction-meaning-grouping.md): judge
       // candidate pairs before the gate. Never throws; off/unavailable keeps
       // the word-overlap edges alone, and the report says which ran.
-      const grouping = await analyzer.refreshMeaningGrouping();
+      // The run right after a first mention routes only that and asks no grouping questions of its own.
+      const firstMentionOnly = req.body?.firstMentionOnly === true;
+      if (firstMentionOnly) analyzer.useCachedMeaningGrouping();
+      const grouping = firstMentionOnly ? null : await analyzer.refreshMeaningGrouping();
 
       const prefs = new PreferencesManager(ctx.config.stateDir);
       // WS2.1 SEND-SIDE: this per-request PreferencesManager is the SOLE recordPreference
@@ -40061,8 +40065,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
 
       const analysis = analyzer.analyze();
-      const routed = await driver.route();
-      const verified = driver.runVerification().evaluated.length;
+      const routed = await driver.route({ firstMentionOnly });
+      const verified = firstMentionOnly ? 0 : driver.runVerification().evaluated.length;
       res.json({
         analysis: {
           considered: analysis.considered,

@@ -726,6 +726,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       // is enabled, the outbound self-violation observe-only hook stays inert
       // unless this sub-flag is ALSO true. SIGNAL-ONLY — never blocks a message.
       selfViolationSignal: false,
+      // A lasting wish counts at its first mention (spec §3.5a). Off until its owner turns it on.
+      firstMention: false,
       minSupport: 4,
       minDistinctDaysInfraGap: 3,
       minDistinctDaysPreference: 2,
@@ -743,7 +745,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       verifyWindowDaysInfraGap: 14,
       verifyWindowDaysPreference: 7,
       maxInjectedPreferencesBytes: 4000,
-      preferencesInjectionPriority: 'recency*confidence*dedupeCount',
+      preferencesInjectionPriority: 'newest first',
       maxReopens: 2,
       maxRoutesPerTick: 5,
       feedbackPostDelayMs: 7000,

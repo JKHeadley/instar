@@ -191,6 +191,8 @@ describe('Agent awareness for GET /preferences', () => {
       const at = lines.findIndex((l) => l.includes(PREFERENCES_LIST_MARKER));
       expect(lines[at - 1]).toMatch(/^- See what's currently injected/);
       expect(lines[at]).toBe(PREFERENCES_LIST_CLAUDEMD_LINE(4321));
+      expect(lines[at + 1]).toMatch(/^- \*\*A lasting wish at its first mention\*\*/);
+      expect(out.split('**A lasting wish at its first mention**').length - 1).toBe(1);
     } finally {
       SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/unit/console-dated-preferences.test.ts' });
     }
