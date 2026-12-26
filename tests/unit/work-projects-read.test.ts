@@ -309,6 +309,18 @@ describe('topics with an active registry project that nobody tracks', () => {
     const row = projectsView(compose([record('101', 'harbour-lights')])).active.find((p: { key: string }) => p.key === 'telegram:101');
     expect(row).toMatchObject({ title: '🌊 Harbour Lights', stateWords: UNTRACKED_UNKNOWN_WORDS, checkNow: null, phoneLine: null, checksLine: null, whyLine: null, doneLine: null, chatHref: '#/work/chats?c=telegram%3A101' });
   });
+  it('a state that rests on the last message says so in the opened row; a tracked project does not', async () => {
+    const { projectsView } = await import('../../dashboard/console/projects-model.js');
+    const why = 'Goes by the last message in its conversation; no done list is checked.';
+    const untracked = { key: 'telegram:101', title: '🌊 Harbour Lights', state: 'moving', stateWords: 'Moving', why };
+    const rows = projectsView({ projects: [
+      untracked, { ...untracked, key: 'telegram:102', state: 'quiet', stateWords: 'Quiet' }, { ...untracked, key: 'telegram:103', why: null },
+      { ...untracked, key: 'telegram:104', state: 'unknown' }, { ...untracked, key: 'telegram:105', actions: {} },
+    ] }).active;
+    expect(Object.fromEntries(rows.map((p: { key: string; whyLine: string | null }) => [p.key, p.whyLine]))).toEqual({
+      'telegram:101': why, 'telegram:102': why, 'telegram:103': null, 'telegram:104': `Why it's not known: ${why}`, 'telegram:105': null,
+    });
+  });
   it('the route offers an app only on the tracked row: adding one to an untracked project would be refused', async () => {
     const app = express(); const router = express.Router();
     mountProjectsRoutes(router, {
