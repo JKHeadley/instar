@@ -18151,6 +18151,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           socketCfg,
         );
         socketSentinel.on('recovered', (n: string) => notifier.record('recovered', 'socket-disconnect', n));
+        socketSentinel.on('notice-log', (n: string, text: string) => notifier.record('notice-log', 'socket-disconnect', n, text));
         socketSentinel.on('recovery-error', (e: { sessionName: string; err: unknown }) =>
           notifier.record('recovery-error', 'socket-disconnect', e.sessionName, e.err instanceof Error ? e.err.message : String(e.err)));
         socketSentinel.start();

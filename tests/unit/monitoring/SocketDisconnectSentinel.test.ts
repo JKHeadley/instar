@@ -47,12 +47,14 @@ function makeDeps(opts: {
   recentOutput?: string | (() => string);
   resumeAccept?: boolean;
   notifyCapture?: Captured[];
+  noticeLogCapture?: Captured[];
   recoveredAfter?: number; // attempts before output flips
 } = {}) {
   let attemptCount = 0;
   let nudgeAccepted = opts.resumeAccept ?? true;
   let currentOutput = typeof opts.recentOutput === 'function' ? opts.recentOutput() : (opts.recentOutput ?? 'socket connection closed unexpectedly');
   const captured: Captured[] = opts.notifyCapture ?? [];
+  const noticeLog: Captured[] = opts.noticeLogCapture ?? [];
   const timers: Array<() => void> = [];
   return {
     getRecentOutput: (_sessionName: string) => {
@@ -74,6 +76,7 @@ function makeDeps(opts: {
     },
     clearTimer: (_handle: ReturnType<typeof setTimeout>) => {},
     captured,
+    noticeLog,
     drainTimers: () => {
       while (timers.length > 0) {
         const fn = timers.shift();
@@ -86,21 +89,25 @@ function makeDeps(opts: {
 }
 
 describe('SocketDisconnectSentinel — lifecycle', () => {
-  it('report() creates state, sends first user notice, and schedules an attempt', () => {
+  it('report() logs routine status and schedules an attempt', () => {
     const deps = makeDeps();
     const sentinel = new SocketDisconnectSentinel(deps);
+    sentinel.on('notice-log', (sessionName, text) => deps.noticeLog.push({ sessionName, text }));
     sentinel.report('agent-1');
     expect(sentinel.isRecoveryActive('agent-1')).toBe(true);
-    expect(deps.captured.length).toBe(1);
-    expect(deps.captured[0].text).toMatch(/lost its connection/i);
+    expect(deps.captured.length).toBe(0);
+    expect(deps.noticeLog.length).toBe(1);
+    expect(deps.noticeLog[0].text).toMatch(/lost its connection/i);
   });
 
   it('report() is idempotent — second call within recovery is a no-op', () => {
     const deps = makeDeps();
     const sentinel = new SocketDisconnectSentinel(deps);
+    sentinel.on('notice-log', (sessionName, text) => deps.noticeLog.push({ sessionName, text }));
     sentinel.report('agent-1');
     sentinel.report('agent-1');
-    expect(deps.captured.length).toBe(1);
+    expect(deps.captured.length).toBe(0);
+    expect(deps.noticeLog.length).toBe(1);
   });
 
   it('scanSession() triggers report when output contains a disconnect pattern', () => {
@@ -120,6 +127,7 @@ describe('SocketDisconnectSentinel — lifecycle', () => {
   it('recovers when output clears within verify window', async () => {
     const deps = makeDeps({ recoveredAfter: 1 });
     const sentinel = new SocketDisconnectSentinel(deps);
+    sentinel.on('notice-log', (sessionName, text) => deps.noticeLog.push({ sessionName, text }));
     sentinel.report('agent-1');
     // First drain: backoff timer fires runAttempt → resumeFn (attemptCount=1) → schedules verify
     deps.drainTimers();
@@ -127,7 +135,7 @@ describe('SocketDisconnectSentinel — lifecycle', () => {
     await new Promise(r => setImmediate(r));
     deps.drainTimers();
     expect(sentinel.isRecoveryActive('agent-1')).toBe(false);
-    expect(deps.captured.some(c => /reconnected and back to work/i.test(c.text))).toBe(true);
+    expect(deps.noticeLog.some(c => /reconnected and back to work/i.test(c.text))).toBe(true);
   });
 
   it('escalates after maxAttempts when output never clears', async () => {

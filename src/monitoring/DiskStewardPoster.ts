@@ -119,7 +119,7 @@ export interface PosterDeps {
 }
 
 /** The line a disk post carries when the owner chose to keep disk notices quiet (§6.2: the choice stays, and the post shows it). */
-export const OWNER_QUIET_LINE = 'You chose to keep disk notices quiet, so this one waits in your Notifications feed instead of reaching you. Turn disk notices back on there to have them pushed.';
+export const OWNER_QUIET_LINE = 'Disk notices are switched off, so this one waits in your Notifications feed. You can turn them back on there.';
 
 export function makeDiskStewardSender(deps: PosterDeps): (post: DuePost) => Promise<SendOutcome> {
   return async (post) => {

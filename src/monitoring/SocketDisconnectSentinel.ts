@@ -193,11 +193,8 @@ export class SocketDisconnectSentinel extends EventEmitter {
     };
     this.states.set(sessionName, state);
 
-    // First user notice — tone-gated path via notifyFn.
-    void this.notify(
-      sessionName,
-      `${friendlyName(sessionName)} lost its connection to Claude Code. Trying to recover; will let you know if it can't.`,
-    );
+    // Routine connection status belongs in the log. Escalation remains the user-facing path.
+    this.emit('notice-log', sessionName, `${friendlyName(sessionName)} lost its connection to Claude Code. Trying to recover; will let you know if it can't.`);
 
     this.scheduleNextAttempt(sessionName);
   }
@@ -278,10 +275,7 @@ export class SocketDisconnectSentinel extends EventEmitter {
     // output, the session has progressed past the freeze.
     if (!detectSocketDisconnect(output)) {
       state.status = 'recovered';
-      void this.notify(
-        sessionName,
-        `${friendlyName(sessionName)} is reconnected and back to work.`,
-      );
+      this.emit('notice-log', sessionName, `${friendlyName(sessionName)} is reconnected and back to work.`);
       this.emit('recovered', sessionName);
       this.clear(sessionName);
       return;

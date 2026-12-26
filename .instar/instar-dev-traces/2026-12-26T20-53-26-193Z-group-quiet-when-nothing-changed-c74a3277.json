@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-quiet-when-nothing-changed",
+  "sessionId": "5358b54b-3bca-451c-95f1-6a4d67df0119",
+  "timestamp": "2026-12-26T20:53:26.193Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-when-nothing-changed.md",
+  "artifactSha256": "503194fd0b766eccf46f5ca46989bcd9b394ad083c754e39289bfd5e976b4942",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/SentinelNotifier.ts",
+    "src/monitoring/SocketDisconnectSentinel.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/monitoring/SocketDisconnectSentinel.test.ts",
+    "tests/unit/notification-disk-push-default.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the question whether a notice is due changes. Cleaning, reconnecting and the final warning keep their way, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/quiet-when-nothing-changed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-when-nothing-changed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bcae7240eaaf5f35e801bb3d03411ede1a3f382992a603d65427836b1043549f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T20:53:26.825Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

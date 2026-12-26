@@ -18,7 +18,7 @@ function setup(config: SelectivityConfig) {
   const summaries: string[] = [];
   gate.onSummary = async (text) => { summaries.push(text); };
   cleanup.push(async () => { await gate.close(); SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/notification-disk-push-default.test.ts' }); });
-  return { gate, summaries };
+  return { gate, summaries, root };
 }
 const disk = { origin: 'automated' as const, category: 'disk-steward' as const, sourceContext: 'src/monitoring/DiskStewardPoster.ts' };
 
@@ -56,7 +56,40 @@ describe('disk notices push by default', () => {
     await gate.route(7, 'Mac Studio: 40 GiB free of 926 GiB (4%).', disk);
     await gate.tickDigest();
     expect(summaries).toHaveLength(1);
-    expect(summaries[0]).toMatch(/disk space/i);
+    expect(summaries[0]).toBe('There was a disk space warning today. These notices are switched off, so please look in your Notifications feed.');
+    expect(summaries[0]).not.toMatch(/quiet notices|job-status|number/i);
+  });
+
+  it('digest off with disk and other quiet notices sends only the fixed disk sentence', async () => {
+    const { gate, summaries } = setup({ enabled: true, dryRun: false, push: { categories: { 'disk-steward': false } } });
+    await gate.route(7, 'A quiet job.', { origin: 'automated', category: 'job-status', sourceContext: 'x' });
+    await gate.route(7, 'Mac Studio disk warning.', disk);
+    await gate.tickDigest();
+    expect(summaries).toEqual(['There was a disk space warning today. These notices are switched off, so please look in your Notifications feed.']);
+  });
+
+  it('the note stays once a day across a restart', async () => {
+    const config: SelectivityConfig = { enabled: true, dryRun: false, push: { categories: { 'disk-steward': false } } };
+    const { gate, summaries, root } = setup(config);
+    await gate.route(7, 'Mac Studio disk warning.', disk);
+    await gate.tickDigest();
+    expect(summaries).toHaveLength(1);
+    await gate.close();
+    const restarted = new NotificationSelectivityGate(root, 'test-machine', () => config);
+    restarted.onSummary = async (text) => { summaries.push(text); };
+    try {
+      await restarted.route(7, 'Mac Studio disk warning again.', disk);
+      await restarted.tickDigest();
+      expect(summaries).toHaveLength(1);
+    } finally { await restarted.close(); }
+  });
+
+  it('disk notices switched on: neither delivered ones nor one held by the short-term limit bring the note', async () => {
+    const { gate, summaries } = setup({ enabled: true, dryRun: false });
+    for (let i = 0; i < 4; i++) await gate.route(7, `Mac Studio disk warning ${i}.`, disk);
+    expect(gate.store.summarySince(0)['disk-steward']).toBe(4); // the store counts delivered notices as well; the fourth was held
+    await gate.tickDigest();
+    expect(summaries).toEqual([]);
   });
 
   it('with the digest off and no quiet disk post, no summary is sent', async () => {

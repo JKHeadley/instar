@@ -106,7 +106,7 @@ interface PersistedState {
   lastPrune: PruneSummary | null;
   breaker: number;
   due: DuePost | null;
-  lastPost: { at: number; postId: string; level: Level; critical: boolean } | null;
+  lastPost: { at: number; postId: string; level: Level; critical: boolean; free?: number } | null;
   sizes?: { at: number; partial: boolean; folders: Array<{ name: string; bytes: number }> };
   worktrees?: WorktreePlan;
   wholeDisk?: WholeDiskResult;
@@ -280,7 +280,7 @@ export class DiskSteward {
         this.state.healedAt = null;
       }
       if (step.ended) {
-        if (this.state.episodePosted) this.queueRecovery(now, m.free, m.total);
+        if (this.state.due?.kind === 'alert') this.state.due = null; // an unsent warning is out of date once the disk is fine again
         this.state.episodeStart = null;
         this.state.episodePosted = false;
         this.state.criticalFirstDone = false;
@@ -447,19 +447,28 @@ export class DiskSteward {
 
   private queueAlert(now: number, _firstCritical: boolean, kind: DuePost['kind'] = 'alert'): void {
     const post = this.basePost(now, kind);
-    if (kind === 'alert' && this.state.episodePosted) {
-      // Nothing clearable and no real drop since the last post: the repeat backs off;
-      // a drop of 2% of the disk resets it (§3.5).
-      this.state.cadence.warnBackoff = nextRepeatBackoff(this.state.cadence.warnBackoff, {
-        lastPostFree: this.state.cadence.lastPostFree, free: post.free, total: post.total, reclaimable: post.cacheReclaimableBytes,
-      });
+    if (kind === 'alert' && this.state.lastPost) {
+      const last = this.state.lastPost;
+      const rank: Record<Level, number> = { ok: 0, warn: 1, escalate: 2 };
+      if (this.state.episodePosted) {
+        this.state.cadence.warnBackoff = nextRepeatBackoff(this.state.cadence.warnBackoff, {
+          lastPostFree: this.state.cadence.lastPostFree, free: post.free, total: post.total, reclaimable: post.cacheReclaimableBytes,
+        });
+      }
+      const unchanged = now - last.at < 24 * HOUR
+        && rank[post.level] <= rank[last.level]
+        && (!post.critical || last.critical)
+        && (last.free === undefined || last.free - post.free < REPEAT_RESET_FRACTION * post.total);
+      if (unchanged) {
+        // Cleaning still ran, but no due post is created. Preserve the episode
+        // and advance the cadence so the next round does not restart it.
+        this.state.episodePosted = true;
+        this.state.cadence.lastPostAt = now;
+        this.state.cadence.lastPostFree ??= last.free;
+        this.state.due = null;
+        return;
+      }
     }
-    this.state.due = post;
-  }
-
-  private queueRecovery(now: number, free: number, total: number): void {
-    const post = this.basePost(now, 'recovery');
-    post.free = free; post.total = total; post.level = 'ok'; post.critical = false;
     this.state.due = post;
   }
 
@@ -471,7 +480,7 @@ export class DiskSteward {
     if (!due || due.postId !== postId) return false;
     const now = this.deps.now();
     if (outcome === 'posted') {
-      this.state.lastPost = { at: now, postId, level: due.level, critical: due.critical };
+      this.state.lastPost = { at: now, postId, level: due.level, critical: due.critical, free: due.free };
       this.state.cadence.lastPostAt = now;
       if (due.kind === 'alert') { this.state.episodePosted = true; this.state.cadence.stage += 1; this.state.cadence.lastPostFree = due.free; }
       this.state.due = null;
