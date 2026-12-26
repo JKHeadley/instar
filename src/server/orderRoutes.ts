@@ -66,6 +66,11 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
       const scope = String(req.query.scope ?? 'pool');
       const ref = typeof req.query.ref === 'string' ? req.query.ref : undefined;
       if (scope === 'local') {
+        // A peer that asks in pages gets one page and whether more follows; an older one asks without `after` and gets all.
+        if (typeof req.query.after === 'string') {
+          res.json({ schemaVersion: 1, machineId: deps.selfMachineId(), ...svc.pageForPeers(req.query.after, ref) });
+          return;
+        }
         // The peer read: this machine's rows only, open plus closed in the last 30 days (no window for a ref lookup).
         res.json({ schemaVersion: 1, machineId: deps.selfMachineId(), orders: svc.localForPeers(ref) });
         return;

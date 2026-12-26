@@ -1,0 +1,260 @@
+{
+  "ts": "2026-12-26T08:28:28.542Z",
+  "slug": "group-written-word-counts-and-orders-read-whole",
+  "headCommit": "ce0a5481814f270a9459add41ff635d0c3130d8b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 22,
+  "loc": 747,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/evaluation/tone_gate_replay_counts.mjs",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/attribution/channelReaders.ts",
+      "src/core/cosOwnerPauseSource.ts",
+      "src/core/cosOwnerWord.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/awareness/chief-of-staff-owner-pause.md",
+      "src/data/awareness/tone-gate-replay-input.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/TelegramAdapter.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/orderWiring.ts",
+      "src/server/AgentServer.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 679,
+    "deletedLines": 68
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2b4d6cd1d5ed5f98f39072df3d6e9f35cacf2dde7bc7ee6e33f28a04982881ac",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "test",
+      "citation": "tests/unit/orders-wiring.test.ts",
+      "howCaught": "a list whose pages do not lead on, or that never ends, makes a test fail if the reading does not stop and name the computer"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections and one local record for development agents; no timer, route or authority is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T08-28-05-869Z-group-written-word-counts-and-orders-read-whole-a06b26f2.json",
+      "hash": "c7e5366909ba7d7957f8f80c5ff312241feb9821",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-written-word-counts-and-orders-read-whole.md",
+      "hash": "a8296f550ce5906107ee5eccd2133501729274dc",
+      "stagedHash": "a8296f550ce5906107ee5eccd2133501729274dc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 30
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 272
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/evaluation/tone_gate_replay_counts.mjs",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a828c69a50ee7864ca6db3cfc7606023b069ac54"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "481dae1ad6cefb57b0e957c5881b3ed0bef65cfb",
+        "stagedBlob": "bc3a93f9fd12b9a991a763ecb4ac389ca23a75e5"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 94,
+        "deleted": 26,
+        "baseBlob": "29465df92a60869574b906611d05ea749b6e01b4",
+        "stagedBlob": "cd0054276fd5ebf6e63b2aaf3ce5c8ebb9af7506"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 54,
+        "deleted": 4,
+        "baseBlob": "28d5827c21a7dfab104fa2ec540163c0429c8312",
+        "stagedBlob": "bddf29bdfdf79557531210a85ceb2de6f30d6c23"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6d91c788c55e9386faaeb39a0342e7ba773a2e93",
+        "stagedBlob": "967adc2d9702cc3348c05f6fc629db10b970d68d"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d553b91d7a3afd6c147e8e312b5ff3e364b66946",
+        "stagedBlob": "e05fe4860682ca46fe4b6ff3c6ea24ff7c98edb1"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "eb21a9a687ce9a2d91ebc93ff079899066fe2658",
+        "stagedBlob": "f49ad80dd8b76f60287dc840b4711b96411a3da0"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 186,
+        "deleted": 8,
+        "baseBlob": "f021be8c7fbc0a3d4a3f21ccac471313a8bebcbe",
+        "stagedBlob": "d31ccd5604654f281f8cde21c988a1fd80c8db5a"
+      },
+      {
+        "path": "src/core/attribution/channelReaders.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "9f91f5581f5a0b7f9339a9ff4a962a589a51bfaa",
+        "stagedBlob": "8230720d92e48af3156249ab4b48d56c7b5d5b65"
+      },
+      {
+        "path": "src/core/cosOwnerPauseSource.ts",
+        "added": 33,
+        "deleted": 4,
+        "baseBlob": "b5f2f603568f1b891f034df6d7761ae22929b0e0",
+        "stagedBlob": "ddb37096fb78dba4421d7942a776353cf1c4f453"
+      },
+      {
+        "path": "src/core/cosOwnerWord.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "14ad83ed8e318712b9456a30c4b8fe3c73172ca3"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "30e411d38fbb56865db7ff6a54f82b4230e983ad",
+        "stagedBlob": "e6cdeacfa8107dfcd29a1ee009eb8b9057e57841"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "3224536f5d47485426e4f9e0732375d93e68f2f6",
+        "stagedBlob": "72e071e155eb1c7771ec93c1f19c9f19179f90f7"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-owner-pause.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "09c8ca3bf2efc2fe1d41523dfce8e6bdffa0f837",
+        "stagedBlob": "d9a5e1fc647b332a42b9546c6b115063fca9290e"
+      },
+      {
+        "path": "src/data/awareness/tone-gate-replay-input.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "efb494efcd4b4c1effb1889e5e2cf8dfaac64ad1"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "479189fa84190661033b7d294778936fa2df7478",
+        "stagedBlob": "cd650a8cd519eadade131c1f7fbffa5f402ce3e9"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4ead08a1f124ca3a8b35b140a84a836fa021d2fa",
+        "stagedBlob": "665609593cc27fa25acbd7c5689679d3c0717db4"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a7c3e48468e3c3795782884405284f67a7855060",
+        "stagedBlob": "4705933893a178f7a95c2322beaad135a55d541b"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 31,
+        "deleted": 13,
+        "baseBlob": "8e89e09be914344493514fc5cdef92da1b98b1bf",
+        "stagedBlob": "b24977640d78656362a6708f2d813a247f003ca4"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "2e454535c6c31f86b6820f1acfde06edbec53e69",
+        "stagedBlob": "8e417c2cbfe2fdbccc2674539d1828c59fc52dac"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "6beaa60af6836e19da5fbf4c485b01c276d1aef5",
+        "stagedBlob": "deb2d562522be8fa5a021981ac7d502dcf150154"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "6753d07000b9a3005035a8e8c2ae8ebff13d6ffd",
+        "stagedBlob": "776fb455c26ef6599fc8646eb3239f739765f323"
+      }
+    ]
+  }
+}

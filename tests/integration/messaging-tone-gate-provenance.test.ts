@@ -29,7 +29,7 @@ import {
 } from '../../src/core/IntelligenceRouter.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
-import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { MessagingToneGate, resolveToneGateOperatorConfig } from '../../src/core/MessagingToneGate.js';
 import {
   DecisionQualityRecorderImpl,
   installDecisionQualityRecorder,
@@ -121,6 +121,32 @@ afterEach(async () => {
 describe('GET /judgment-provenance — a real tone-gate verdict emits a row (integration)', () => {
   const OUTBOUND_BODY = 'ZX9_OUTBOUND_BODY_MARKER — everything looks good, deploy is green';
   const PASS = JSON.stringify({ pass: true, issue: '', suggestion: '' });
+
+  it('keeps the local replay out of the served report and its cross-machine projection', async () => {
+    const { router } = makeRouter(PASS);
+    const gate = new MessagingToneGate(router, resolveToneGateOperatorConfig({ developmentAgent: true }));
+    const marker = 'SYNTHETIC_RECENT_ROW';
+    await gate.review(OUTBOUND_BODY, { channel: 'telegram', recentMessages: [{ role: 'user', text: marker }] });
+    await jpl!.flush();
+    const dir = path.join(tmpDir!, 'state', 'judgment-provenance');
+    const file = fs.readdirSync(dir).find(f => f.endsWith('.jsonl'))!;
+    const local = fs.readFileSync(path.join(dir, file), 'utf8');
+    expect(local).toContain(marker);
+    expect(local).toContain('replayParts');
+    const res = await request(appWith(ctxWith())).get('/judgment-provenance?limit=50').set('Authorization', 'Bearer ' + AUTH);
+    expect(res.status).toBe(200);
+    const served = JSON.stringify(res.body);
+    expect(served).toContain('tone-replay-input-v1');
+    expect(served).not.toContain(marker);
+    expect(served).not.toContain('ZX9_OUTBOUND_BODY_MARKER');
+    expect(served).not.toContain('replayParts');
+    const pool = await request(appWith(ctxWith())).get('/judgment-provenance?scope=pool').set('Authorization', 'Bearer ' + AUTH);
+    expect(pool.status).toBe(200);
+    const exported = JSON.stringify(pool.body);
+    expect(exported).toContain('tone-replay-input-v1');
+    expect(exported).not.toContain(marker);
+    expect(exported).not.toContain('ZX9_OUTBOUND_BODY_MARKER');
+  });
 
   it('a PASS verdict lands a redacted provenance row with the tone component, decision point, and identity-only context', async () => {
     const { router } = makeRouter(PASS);

@@ -78,8 +78,11 @@ export interface PeerOrderReaderDeps {
   maxPeers?: number;
 }
 
+/** Order copies taken from one peer. Real lists stay far below this; it only bounds a broken peer. */
+const MAX_PEER_ORDERS = 20_000;
+
 /**
- * Fan-out read. A 404 (an older peer without the route) or a 503 (the feature
+ * Fan-out read, page by page. A 404 (an older peer without the route) or a 503 (the feature
  * off there) counts as holding no orders; any other failure names the peer as
  * unreadable so the digest's coverage line says so.
  */
@@ -96,22 +99,37 @@ export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: str
     const unreadable: string[] = [];
     await Promise.all(peers.map(async (p) => {
       try {
-        const r = await d.fetchPeer(p, `/orders?scope=local${opts.ref ? `&ref=${encodeURIComponent(opts.ref)}` : ''}`);
-        if (!r) { unreadable.push(p.machineId); return; }
-        if (r.status === 404 || r.status === 503) return;
-        if (r.status !== 200) { unreadable.push(p.machineId); return; }
-        const body = await r.json() as { schemaVersion?: unknown; orders?: unknown };
-        if (body.schemaVersion !== 1 || !Array.isArray(body.orders)) { unreadable.push(p.machineId); return; }
+        const ref = opts.ref ? `&ref=${encodeURIComponent(opts.ref)}` : '';
         let skipped = 0;
-        for (const b of body.orders.slice(0, 2000)) {
-          // SEC-203: a peer's copy gets the same shape checks as a locally built block; a malformed one is skipped.
-          const checked = validatePeerBlock(b, now());
-          if (!checked.ok) { skipped++; continue; }
-          copies.push({ block: checked.value, machineId: p.machineId, local: false });
+        let seen = 0;
+        let after = '';
+        for (;;) {
+          const r = await d.fetchPeer(p, `/orders?scope=local&after=${encodeURIComponent(after)}${ref}`);
+          if (!r) { unreadable.push(p.machineId); return; }
+          if (after === '' && (r.status === 404 || r.status === 503)) return; // on a later page the rest is missing
+          if (r.status !== 200) { unreadable.push(p.machineId); return; }
+          const body = await r.json() as { schemaVersion?: unknown; orders?: unknown; more?: unknown };
+          if (body.schemaVersion !== 1 || !Array.isArray(body.orders)) { unreadable.push(p.machineId); return; }
+          const last = after;
+          for (const b of body.orders.slice(0, MAX_PEER_ORDERS - seen)) {
+            // SEC-203: a peer's copy gets the same shape checks as a locally built block; a malformed one is skipped.
+            const checked = validatePeerBlock(b, now());
+            if (!checked.ok) { skipped++; continue; }
+            copies.push({ block: checked.value, machineId: p.machineId, local: false });
+            if (checked.value.orderId > after) after = checked.value.orderId;
+          }
+          seen += body.orders.length;
+          // A page that does not lead on, or more than we take: the rest is missing, and the coverage line says so.
+          if (seen > MAX_PEER_ORDERS || (body.more === true && (after === last || seen === MAX_PEER_ORDERS))) {
+            unreadable.push(p.machineId);
+            console.warn(`[orders] the list of ${p.machineId} was not read to its end (${seen} order copies)`);
+            break;
+          }
+          if (body.more !== true) break; // the last page, or an older peer that sent everything at once
         }
         // A skipped copy is named in the coverage line like any other unreadable data, never silently lost.
         if (skipped > 0) {
-          unreadable.push(p.machineId);
+          if (!unreadable.includes(p.machineId)) unreadable.push(p.machineId);
           console.warn(`[orders] ${skipped} order copy(ies) from ${p.machineId} failed the shape checks and were skipped`);
         }
       } catch {

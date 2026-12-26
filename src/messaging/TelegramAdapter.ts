@@ -1501,7 +1501,7 @@ export class TelegramAdapter implements MessagingAdapter {
   isInboundRefused: ((topicId: number, senderId: number) => boolean) | null = null;
 
   /** Chief of Staff (docs/specs/chief-of-staff-topic.md §3): an owner tap on a `cos:` button; set by the server with the loop. */
-  onChiefOfStaffTap: ((tap: { data: string; fromUserId: number; callbackQueryId: string; chatId?: string; messageId?: number }) => Promise<'ok' | 'ignored' | 'paused' | 'resumed' | 'recheck-failed' | 'write-failed'>) | null = null;
+  onChiefOfStaffTap: ((tap: { data: string; fromUserId: number; callbackQueryId: string; chatId?: string; messageId?: number }) => Promise<'ok' | 'ignored' | 'paused' | 'resumed' | 'closed' | 'reopened' | 'recheck-failed' | 'write-failed'>) | null = null;
   /** Callback to inject text input into a tmux session. Wired by server.ts. */
   public onPromptTextResponse: ((sessionName: string, text: string) => boolean) | null = null;
   /** Callback when relay lease should extend idle timeout for a session */
@@ -8161,6 +8161,8 @@ export class TelegramAdapter implements MessagingAdapter {
         answer = r === 'ok' ? 'Done.'
           : r === 'paused' ? "Paused. I won't start, restart or nudge it from here on; anything already under way may still finish."
           : r === 'resumed' ? 'Resumed.'
+          : r === 'closed' ? 'Closed. Nothing is deleted, and its conversation stays.'
+          : r === 'reopened' ? 'Open again.'
           : r === 'recheck-failed' ? "Your original message changed or can't be confirmed as yours, so nothing changed; ask me again."
           : r === 'write-failed' ? "Couldn't save that; tap again in a minute."
           : r === 'ignored' ? 'That action no longer applies.' : answer;

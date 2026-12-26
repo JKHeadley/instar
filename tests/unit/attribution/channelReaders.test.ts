@@ -27,6 +27,24 @@ describe('ChannelReaders', () => {
     expect(lookup.authorship).toBe('UNRESOLVED');
   });
 
+  it('hands on what the owner wrote in one topic since a moment, or null when the log cannot say', async () => {
+    type Since = (topic: string, since: string, owner: string, except?: string) => Promise<string[] | null>;
+    const since: Since = (...args) => (new ChannelReaders({ stateDir: dir }) as unknown as { ownerTextsSince: Since }).ownerTextsSince(...args);
+    const topic = String(telegramRow.topicId); const from = telegramRow.timestamp;
+    expect(await since(topic, from, '42')).toBeNull();
+    const at = (minute: number) => `2026-10-08T05:${String(minute).padStart(2, '0')}:00.000Z`;
+    write('telegram-messages.jsonl', [
+      { ...telegramRow, messageId: 1, text: 'before', timestamp: '2026-10-01T00:00:00.000Z' }, telegramRow,
+      { ...telegramRow, messageId: 2, text: 'go on', timestamp: at(1) }, { ...telegramRow, messageId: 3, text: 'other topic', topicId: 7, timestamp: at(2) },
+      { ...telegramRow, messageId: 4, text: 'a colleague', telegramUserId: 9, timestamp: at(3) }, { ...telegramRow, messageId: 5, text: 'the agent', fromUser: false, timestamp: at(4) },
+      { ...telegramRow, messageId: 6, text: 'sender unknown', telegramUserId: undefined, timestamp: at(5) },
+    ]);
+    expect(await since(topic, from, '42', String(telegramRow.messageId))).toEqual(['go on', 'sender unknown']);
+    // The log begins later than the message: nothing later can be ruled out.
+    expect(await since(topic, '2026-09-30T00:00:00.000Z', '42')).toBeNull();
+    expect(await since(topic, 'not a time', '42')).toBeNull();
+  });
+
   it('reports a legacy row as unclassifiable, not as a person', async () => {
     write('telegram-messages.jsonl', [{ ...telegramRow, timestamp: '2026-07-30T00:00:00.000Z' }]);
     const lookup = await new ChannelReaders({ stateDir: dir }).readLocal(ref('telegram', '102965', '123160'));

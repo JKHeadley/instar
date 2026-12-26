@@ -29,10 +29,11 @@ import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
+  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
+import { clearOwnerComment, clearOwnerMessage, ownerWordId, ownerWordLine, plainlyAgrees, speaksOfDecision, type OwnerWordAction } from './cosOwnerWord.js';
 import type { ChiefOfStaffActionProtocol, CosProtocolOutcome } from './ChiefOfStaffActionProtocol.js';
 
 // ── config ───────────────────────────────────────────────────────────────────
@@ -555,7 +556,7 @@ export interface ChiefOfStaffLoopDeps {
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
-export interface PauseAsk { key: string; action: 'pause' | 'resume'; marker: string; ownerText: string; writtenIn: string | null; sentAt: string; chatId: string; askMessageId: number }
+export interface PauseAsk { key: string; action: OwnerWordAction; marker: string; ownerText: string; writtenIn: string | null; sentAt: string; chatId: string; askMessageId: number }
 
 export interface PauseAskDeps {
   /** Send the ask with its one button; returns the chat and message actually used, 'unconfirmed' when the send was
@@ -569,7 +570,9 @@ export interface PauseAskDeps {
   olderMachines: () => string[];
   /** The display name of the conversation a cited message was written in, when known. */
   conversationName: (conversation: string) => string | null;
-  /** `chiefOfStaff.ownerPause.asks` (default on): off refuses PAUSE asks only. */
+  /** One plain line into the project's own conversation, once the owner's written word has decided. False when it failed. */
+  tell?: (conversationKey: string, text: string) => Promise<boolean>;
+  /** `chiefOfStaff.ownerPause.asks` (default on): off refuses pausing and closing only. */
   asksEnabled: () => boolean;
   /** Whether THIS machine receives the owner's button presses (it polls Telegram, or its lifeline does and forwards). */
   receivesCallbacks: () => boolean;
@@ -669,14 +672,18 @@ function itemOf(bs: BindingState, itemId: string): { id: string; kind: string; t
 }
 
 export type PauseAskResult =
-  | { ok: true; askId: string; olderMachines: string[] }
+  /** `decided`: the owner's written word was enough (§3.2a). `button`: it was not, and why; the owner was asked. */
+  | { ok: true; askId: string; olderMachines: string[]; button?: string; decided?: { line: string; told: boolean; already: boolean } }
   | { ok: false; status: 422 | 503; reason: string };
 
 /** Re-check outcomes that mean "could not look", not "the source changed": they never block the owner's tap. */
 const RECHECK_UNAVAILABLE: ReadonlySet<string> = new Set(['unreachable', 'unverifiable', 'not-found', 'pinned-copy', 'owner-unknown', 'identity-unverified']);
 
+/** The button of an ask, by what it asks for. */
+const ASK_WORDS: Record<OwnerWordAction, { button: string; code: string }> = { pause: { button: 'Pause', code: 'p' }, resume: { button: 'Resume', code: 'r' }, close: { button: 'Close', code: 'c' }, reopen: { button: 'Reopen', code: 'o' } };
+
 /** What a Chief of Staff tap did; the adapter turns it into the owner's one-line answer. */
-export type OwnerTapResult = 'ok' | 'ignored' | 'paused' | 'resumed' | 'recheck-failed' | 'write-failed';
+export type OwnerTapResult = 'ok' | 'ignored' | 'paused' | 'resumed' | 'closed' | 'reopened' | 'recheck-failed' | 'write-failed';
 
 // ── the loop ─────────────────────────────────────────────────────────────────
 
@@ -835,6 +842,12 @@ export class ChiefOfStaffLoop {
     const bs = foldBindingState(union).get(conversationKey);
     if (!bs || !bs.confirmed) return null;
     return { closed: bs.closed, paused: !!bs.pausedBy };
+  }
+
+  /** Projects closed and not opened again: a list built from the projects registry leaves them out, so a project the
+   *  owner closed never comes back as one that nobody tracks. Empty when the records cannot be read. */
+  closedProjects(): ReadonlySet<string> {
+    return this.safe(() => new Set([...foldBindingState(this.unionMemo())].filter(([, bs]) => bs.closed).map(([key]) => key)), new Set<string>());
   }
 
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */
@@ -2276,31 +2289,86 @@ export class ChiefOfStaffLoop {
   /** The source floor (cosOwnerPauseSource.checkOwnerPauseSource over the attribution resolver and the verified owner
    *  id), bound once attribution is running; until then asks answer `attribution-unavailable`. */
   private pauseSourceCheck: ((marker: string) => Promise<OwnerPauseSource>) | null = null;
-  bindPauseSourceCheck(fn: ((marker: string) => Promise<OwnerPauseSource>) | null): void { this.pauseSourceCheck = fn; }
+  /** What the owner wrote in a project's own conversation since a moment; null = cannot be said. Unbound = null. */
+  private ownerTextsSince: ((conversationKey: string, since: string, except?: string) => Promise<string[] | null>) | null = null;
+  bindPauseSourceCheck(fn: ((marker: string) => Promise<OwnerPauseSource>) | null, textsSince: ((conversationKey: string, since: string, except?: string) => Promise<string[] | null>) | null = null): void { this.pauseSourceCheck = fn; this.ownerTextsSince = textsSince; }
 
-  async requestOwnerPause(conversationKey: string, action: 'pause' | 'resume', marker: string): Promise<PauseAskResult> {
+  /**
+   * Why the owner's written word is NOT enough by itself, or null when it is (spec §3.2a): written in the project's own
+   * conversation or on a document line naming it, every word clear, and nothing of his since that may change it.
+   */
+  private async ownerWordUnclear(conversationKey: string, action: OwnerWordAction, src: OwnerPauseSource & { ok: true }, names: string[]): Promise<string | null> {
+    if (src.ref && `telegram:${src.ref.conversation}` !== conversationKey) return 'other-conversation';
+    const means = (text: string): OwnerWordAction | null => clearOwnerMessage(text, names);
+    if ((src.comment ? clearOwnerComment(src.comment.marked, src.ownerText, names) : means(src.ownerText)) !== action) return 'words-not-clear';
+    let since: string[] | null = null;
+    try { since = await this.ownerTextsSince?.(conversationKey, src.at, src.ref?.message) ?? null; } catch { /* @silent-fallback-ok: later words that cannot be read mean the button, never "nothing later" */ since = null; }
+    if (!since) return 'later-words-unreadable';
+    // A take-back stands right behind the word: the next message, or any later entry on the same line, must agree.
+    const next = src.comment ? src.comment.later : since.slice(0, 1);
+    if (next.some((t) => means(t) !== action && !plainlyAgrees(t))) return 'later-words';
+    return since.some((t) => speaksOfDecision(t) && means(t) !== action) ? 'later-words' : null;
+  }
+
+  /** What each act needs: an open project to pause or close, a paused one to resume, a closed one to reopen. */
+  private ownerActRefusal(bs: BindingState | undefined, action: OwnerWordAction): string | null {
+    if (!bs?.bindingHlc || !bs.confirmed || !bs.binding || ((action === 'pause' || action === 'close') && bs.closed)) return 'no-project';
+    if (action === 'resume' && !bs.pausedBy) return 'not-paused';
+    return action === 'reopen' && !bs.closed ? 'not-closed' : null;
+  }
+
+  async requestOwnerPause(conversationKey: string, action: OwnerWordAction, marker: string, opts: { note?: string; quiet?: boolean } = {}): Promise<PauseAskResult> {
     const pa = this.d.pauseAsk;
     if (!pa || !this.safe(() => pa.receivesCallbacks(), false)) return { ok: false, status: 503, reason: 'not-callback-machine' };
     const check = this.pauseSourceCheck;
     if (!check) return { ok: false, status: 503, reason: 'attribution-unavailable' };
-    if (action === 'pause' && !this.safe(() => pa.asksEnabled(), true)) return { ok: false, status: 503, reason: 'asks-off' };
+    if ((action === 'pause' || action === 'close') && !this.safe(() => pa.asksEnabled(), true)) return { ok: false, status: 503, reason: 'asks-off' };
     this.memo = null;
     let union: UnionEntry[];
     try { union = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: an unreadable union sends no ask; the caller gets a named 503 */ return { ok: false, status: 503, reason: 'union-unreadable' }; }
     // A pause needs an open project; a resume needs a paused one, open or closed (a pause survives close, spec §3.2).
     const bs = foldBindingState(union).get(conversationKey);
-    if (!bs?.bindingHlc || !bs.confirmed || !bs.binding || (action === 'pause' && bs.closed)) return { ok: false, status: 422, reason: 'no-project' };
-    if (action === 'resume' && !bs.pausedBy) return { ok: false, status: 422, reason: 'not-paused' };
+    const refusal = this.ownerActRefusal(bs, action);
+    const src = refusal === 'no-project' && !bs?.binding ? null : await check(marker);
+    const wordId = src?.ok ? ownerWordId(conversationKey, action, src.comment ? src.comment.key : `${src.ref.conversation}/${src.ref.message}`) : null;
+    // One message or comment decides once: a repeat, also after the owner has undone it, changes and sends nothing.
+    if (wordId && ownerWordRecorded(union, wordId)) return { ok: true, askId: wordId, olderMachines: [], decided: { line: '', told: false, already: true } };
+    if (refusal || !bs?.binding) return { ok: false, status: 422, reason: refusal ?? 'no-project' };
+    if (!src?.ok) return { ok: false, status: src?.reason === 'unreachable' || src?.reason === 'owner-unknown' ? 503 : 422, reason: src?.reason ?? 'not-found' };
     const project = boundProjects(union).find((x) => x.conversationKey === conversationKey) ?? { conversationKey, binding: bs, goal: String(bs.binding.goal ?? ''), doneDefinition: [], checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] } };
-    const src = await check(marker);
-    if (!src.ok) return { ok: false, status: src.reason === 'unreachable' || src.reason === 'owner-unknown' ? 503 : 422, reason: src.reason };
-    const writtenIn = this.safe(() => pa.conversationName(src.ref.conversation), null);
+    const writtenIn = src.ref ? this.safe(() => pa.conversationName(src.ref!.conversation), null) : null;
     const older = this.safe(() => pa.olderMachines(), [] as string[]);
-    const ask = composePauseAsk({ action, title: this.label(project), ownerText: src.ownerText, marker: src.marker, writtenIn, date: src.at.slice(0, 10), olderMachines: older });
+    const own = this.safe(() => pa.conversationName(conversationKey.replace(/^telegram:/, '')), null);
+    let button = await this.ownerWordUnclear(conversationKey, action, src, [this.safe(() => this.d.projectTitle?.(project) ?? null, null), own].filter((n): n is string => !!n));
+    if (!button) {
+      this.memo = null;
+      let fresh: UnionEntry[];
+      try { fresh = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: nothing is written without reading the current state; the caller gets a named 503 */ return { ok: false, status: 503, reason: 'union-unreadable' }; }
+      // From here to the write there is no await, so two calls for one message cannot both pass.
+      if (ownerWordRecorded(fresh, wordId!)) return { ok: true, askId: wordId!, olderMachines: [], decided: { line: '', told: false, already: true } };
+      const now = foldBindingState(fresh).get(conversationKey);
+      const late = this.ownerActRefusal(now, action);
+      if (late) return { ok: false, status: 422, reason: late };
+      // A goal they confirmed after the word is the newer decision too; only here, never for a tap (spec §3.2a).
+      if (src.at <= lastOwnerDecisionTime(fresh, conversationKey) || src.at <= String(now!.binding!.confirmedAt ?? '')) button = 'older-than-last-decision';
+      else {
+        // `at` is when he wrote it, so a decision he made after that always counts as the newer one.
+        const rec: OwnerPauseRecord = { who: this.safe(() => pa.ownerName(), null) || 'owner', at: src.at, quote: (src.comment ? `${src.ownerText} (to: ${src.comment.marked})` : src.ownerText).slice(0, OWNER_PAUSE_QUOTE_MAX), messageRef: src.marker };
+        const r = this.d.journal.emit(`lifecycle:${conversationKey}:${this.d.now()}`, buildOwnerWordEvent(conversationKey, `owner-word-${action}`, now!.bindingHlc!, src.comment ? 'owner-comment' : 'owner-message', rec, wordId!, opts.note));
+        if (!(await this.durable(r))) return { ok: false, status: 503, reason: 'write-failed' };
+        this.memo = null;
+        this.clearAsksFor(conversationKey);
+        const line = ownerWordLine({ action, title: this.label(project), at: src.at, message: src.comment ? null : src.ownerText, note: opts.note });
+        let told = false;
+        if (!opts.quiet) { try { told = await pa.tell?.(conversationKey, line) ?? false; } catch { /* @silent-fallback-ok: the decision stands; the caller is told that the owner has not read the line yet */ told = false; } }
+        return { ok: true, askId: wordId!, olderMachines: older, decided: { line, told, already: false } };
+      }
+    }
+    const ask = composePauseAsk({ action, title: this.label(project), ownerText: src.ownerText, ...(src.comment ? { marked: src.comment.marked } : {}), marker: src.marker, writtenIn, date: src.at.slice(0, 10), olderMachines: older });
     const askId = crypto.randomBytes(8).toString('hex');
-    const label = `${action === 'pause' ? 'Pause' : 'Resume'}: ${cutAtWord(this.label(project), 30)}`;
+    const label = `${ASK_WORDS[action].button}: ${cutAtWord(this.label(project), 30)}`;
     let sent: { chatId: string; messageId: number } | 'unconfirmed' | null = null;
-    try { sent = await pa.send(ask.text, { label, id: `cos:${action === 'pause' ? 'p' : 'r'}:${askId}` }, ask.separateOwnerMessage ? src.ownerText : undefined); } catch { /* @silent-fallback-ok: a failed send writes no ask record; the caller gets a named 503 */ sent = null; }
+    try { sent = await pa.send(ask.text, { label, id: `cos:${ASK_WORDS[action].code}:${askId}` }, ask.separateOwnerMessage ? src.ownerText : undefined); } catch { /* @silent-fallback-ok: a failed send writes no ask record; the caller gets a named 503 */ sent = null; }
     if (sent === 'unconfirmed') return { ok: false, status: 503, reason: 'send-unconfirmed' };
     if (!sent) return { ok: false, status: 503, reason: 'send-failed' };
     // One open ask per project, whichever action: the new one replaces any older one, whose button is removed.
@@ -2308,18 +2376,18 @@ export class ChiefOfStaffLoop {
     for (const [id, a] of Object.entries(asks)) if (a.key === conversationKey) { delete asks[id]; void pa.removeButtons?.(a.chatId, a.askMessageId).catch(() => { /* @silent-fallback-ok: a leftover button finds no ask and answers "no longer applies" */ }); }
     asks[askId] = { key: conversationKey, action, marker: src.marker, ownerText: src.ownerText, writtenIn, sentAt: new Date(this.d.now()).toISOString(), chatId: sent.chatId, askMessageId: sent.messageId };
     pa.store.save(asks);
-    return { ok: true, askId, olderMachines: older };
+    return { ok: true, askId, olderMachines: older, button };
   }
 
   /** The owner tapped Pause / Resume on an ask (the adapter has already refused anyone but the owner). */
-  private async ownerPauseTap(kind: 'p' | 'r', askId: string, tap: { chatId?: string; messageId?: number } | undefined): Promise<OwnerTapResult> {
+  private async ownerPauseTap(kind: string, askId: string, tap: { chatId?: string; messageId?: number } | undefined): Promise<OwnerTapResult> {
     const pa = this.d.pauseAsk;
     if (!pa) return 'ignored';
     const asks = this.safe(() => pa.store.load(), {} as Record<string, PauseAsk>);
     const ask = asks[askId];
     // Only the exact message the server sent for this ask: a button on any other message does nothing.
     if (!ask || !tap || String(tap.chatId) !== String(ask.chatId) || tap.messageId !== ask.askMessageId) return 'ignored';
-    if ((kind === 'p') !== (ask.action === 'pause')) return 'ignored';
+    if (kind !== ASK_WORDS[ask.action].code) return 'ignored';
     // Attributed words are verified when they are enforced, not only when cited.
     let recheck: OwnerPauseSource;
     try { recheck = this.pauseSourceCheck ? await this.pauseSourceCheck(ask.marker) : { ok: false, reason: 'unreachable' }; } catch { /* @silent-fallback-ok: a re-check that cannot run writes nothing; the owner is told and the ask is kept */ recheck = { ok: false, reason: 'unreachable' }; }
@@ -2331,7 +2399,7 @@ export class ChiefOfStaffLoop {
     this.memo = null;
     let union: UnionEntry[];
     try { union = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: nothing is written without reading the current state; the ask is kept */ return 'write-failed'; }
-    const event = ask.action === 'pause' ? 'owner-pause' as const : 'owner-resume' as const;
+    const event = ask.action === 'pause' ? 'owner-pause' as const : ask.action === 'resume' ? 'owner-resume' as const : ask.action === 'close' ? 'closed' as const : 'reopened' as const;
     // One ask decides once (a redelivered callback, or a crash between the write and the ask delete). From here to the
     // emit there is no await, so two callbacks cannot both pass this check.
     const already = ownerPauseEventForAsk(union, askId);
@@ -2344,17 +2412,17 @@ export class ChiefOfStaffLoop {
       return 'ignored';
     }
     const bs = foldBindingState(union).get(ask.key);
-    if (!bs?.bindingHlc || !bs.confirmed || (event === 'owner-pause' && bs.closed)) return 'ignored';
+    if (!bs?.bindingHlc || !bs.confirmed || ((event === 'owner-pause' || event === 'closed') && bs.closed) || (event === 'reopened' && !bs.closed)) return 'ignored';
     // An owner decision newer than this ask (e.g. a Pause or Resume from the owner's phone, work-door-project-rows
     // §3.4) outlives it: the old button no longer applies.
-    if (bs.lastOwnerDecisionAt && bs.lastOwnerDecisionAt > ask.sentAt) { this.clearAsksFor(ask.key); return 'ignored'; }
+    if (lastOwnerDecisionTime(union, ask.key) > ask.sentAt) { this.clearAsksFor(ask.key); return 'ignored'; }
     const rec: OwnerPauseRecord = { who: this.safe(() => pa.ownerName(), null) || 'owner', at: new Date(this.d.now()).toISOString(), quote: ask.ownerText, messageRef: ask.marker };
-    const r = this.d.journal.emit(`lifecycle:${ask.key}:${this.d.now()}`, buildOwnerPauseEvent(ask.key, event, bs.bindingHlc, rec, askId));
+    const r = this.d.journal.emit(`lifecycle:${ask.key}:${this.d.now()}`, event === 'closed' || event === 'reopened' ? buildLifecycleEvent(ask.key, event, bs.bindingHlc, 'owner-tap', rec.at) : buildOwnerPauseEvent(ask.key, event, bs.bindingHlc, rec, askId));
     if (r.outcome !== 'emitted' && r.outcome !== 'accepted') return 'write-failed';
     if (r.seq !== undefined && this.d.journal.awaitDurable) { try { await this.d.journal.awaitDurable(r.seq); } catch { /* @silent-fallback-ok: not durable ⇒ the ask is kept and the owner told to tap again; a second tap finds this event by askId and writes nothing new */ return 'write-failed'; } }
     this.memo = null;
     this.clearAsksFor(ask.key);
-    return event === 'owner-pause' ? 'paused' : 'resumed';
+    return event === 'owner-pause' ? 'paused' : event === 'owner-resume' ? 'resumed' : event;
   }
 
   /** Remove every open ask for a project (its decision is recorded); best-effort button removal. */
@@ -2370,8 +2438,8 @@ export class ChiefOfStaffLoop {
 
   async ownerTap(actionId: string, by: 'owner-tap', tap?: { chatId?: string; messageId?: number }): Promise<OwnerTapResult> {
     this.memo = null; // the tap's writes must be visible to the next read
-    const pm = /^cos:(p|r):([a-f0-9]{16})$/.exec(actionId);
-    if (pm && by === 'owner-tap') return this.ownerPauseTap(pm[1] as 'p' | 'r', pm[2], tap);
+    const pm = /^cos:([prco]):([a-f0-9]{16})$/.exec(actionId);
+    if (pm && by === 'owner-tap') return this.ownerPauseTap(pm[1], pm[2], tap);
     const m = /^cos:(unpark|confirm-done):(.+?)(?:~([0-9a-f]{6}))?$/.exec(actionId);
     if (!m || by !== 'owner-tap') return 'ignored';
     const [, kind, conversationKey, shown] = m;

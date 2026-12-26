@@ -340,6 +340,14 @@ describe('Chief of Staff wait cards — close and reopen', () => {
     expect(t.sync().closed).toEqual([waitCardId(CK)]);
     expect(t.card()!.card.evidence.at(-1)?.text).toMatch(/You paused this project/);
 
+    // His written word does the same as his tap (cos-owner-pause-record §3.2a).
+    for (const event of ['owner-word-pause', 'owner-word-close']) {
+      const x = rig();
+      x.check('waiting-on-user'); x.sync();
+      x.add((hlc, origin) => ({ ...buildLifecycleEvent(CK, 'closed', x.bindingHlc, 'owner-tap', new Date(x.now()).toISOString())(hlc, origin)!, event, by: 'owner-message', who: 'Owner', quote: 'as I wrote', messageRef: 'tg:1', askId: 'word1' }));
+      expect(x.sync().closed, event).toEqual([waitCardId(CK)]);
+    }
+
     const u = rig();
     u.check('waiting-on-user'); u.sync();
     u.add(buildLifecycleEvent(CK, 'closed', u.bindingHlc, 'chief-of-staff', new Date(u.now()).toISOString()));

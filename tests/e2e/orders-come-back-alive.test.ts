@@ -169,6 +169,14 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       expect(lists[0].body).toContain(created.block.orderId);
       expect(starts).toHaveLength(1);
       expect(starts[0].key).toBe('telegram:22');
+      // What another machine asks of the running server: the first page, then what comes after its last order.
+      const page = await request(server.getApp()).get('/orders?scope=local&after=').set(auth());
+      expect(page.status).toBe(200);
+      expect(page.body.more).toBe(false);
+      const ids = page.body.orders.map((row: { orderId: string }) => row.orderId);
+      expect(ids).toContain(created.block.orderId);
+      const next = await request(server.getApp()).get(`/orders?scope=local&after=${ids.at(-1)}`).set(auth());
+      expect(next.body).toMatchObject({ orders: [], more: false });
     } finally {
       await server.stop();
     }
