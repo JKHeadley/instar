@@ -66,6 +66,7 @@ export const MODEL_ID_NORMALIZATION: Readonly<Record<string, string>> = {
   // structurally unmeasurable. An identity mapping, like the rest: the battery
   // reports runs under the same immutable public id production records.
   'gpt-5.4-mini': 'gpt-5.4-mini',
+  'gpt-6-luna': 'gpt-6-luna',
   'gemini-2.5-flash': 'gemini-2.5-flash',
   'gemini-2.5-pro': 'gemini-2.5-pro',
   'gemini-3.1-pro': 'gemini-3.1-pro',

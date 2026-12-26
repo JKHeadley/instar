@@ -4,30 +4,15 @@
  "tasks": {
   "tone-gate": {
    "perModel": {
-    "gpt-5.4-mini": {
-     "passRate": 1,
-     "passes": 14,
-     "deterministic": 14
-    },
-    "gpt-5.5": {
-     "passRate": 0.9643,
-     "passes": 27,
-     "deterministic": 28
-    },
-    "gemini-2.5-flash": {
-     "passRate": 1,
-     "passes": 14,
-     "deterministic": 14
-    },
-    "claude-haiku-4-5-20251001": {
+    "gpt-6-luna": {
      "passRate": 0.9286,
-     "passes": 13,
-     "deterministic": 14
+     "passes": 26,
+     "deterministic": 28
     }
    },
    "benchedPromptSource": "src/core/MessagingToneGate.ts#TONE_GATE_PROMPT_TEMPLATE",
-   "benchedPromptHash": "4ae0cf6b02663c21a695393727bd05662334f0d8f1a9d3e45d8d9b2141208d54",
-   "capturedAt": "2026-07-23T22:30:00.000Z"
+   "benchedPromptHash": "220a9320ca92e76b6c535431c131ec99a0ce3877821cb6699ff437aff97a8147",
+   "capturedAt": "2026-12-26T09:29:27.840Z"
   },
   "zombie-classify": {
    "perModel": {

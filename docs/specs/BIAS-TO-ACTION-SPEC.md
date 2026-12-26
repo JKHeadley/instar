@@ -20,9 +20,26 @@ contested-then-cleared: 1
 approved: true
 approved-by: Justin
 approved-via: "Telegram topic 28130 (2026-06-27): 'Please enter an autonomy session and continue until this is fully fixed' + 'you have my preapproval for any decisions needed in this autonomy session', following his directive to build 'stronger structural enforcement that pushes you to be more autonomous'. This spec is the faithful embodiment of that ask (the standing-authorization clause for B17). Approval recorded per the DYNAMIC-MCP autonomous-directive precedent. Ships OBSERVE-ONLY + dev-gated dark (non-FLOOR); the live-firing graduation (D8) is a separate future operator decision."
+related-work-review-sha256: 0787b1558834df9e4e1614385b803ea7783a08c902759481f8d3601f0824e6b5
 ---
 
 # Spec — Standing-Authorization signal for B17_FALSE_BLOCKER
+
+> **WITHDRAWN. Removed from the program on 26 December 2026.**
+>
+> **Why.** In live use the part never attached a grant, so it could not change a verdict, while its rule text went into
+> every message check. In a trial with it switched on it caught 1 of 12 matters it was written for. The approval note
+> at the top calls the specification a faithful embodiment of the request behind it. In use that did not come true.
+>
+> **What stands in its place.** The sentence "An approval ask is NOT a false blocker; judge B17 by its existing
+> carve-outs" stays, inside B17. In the installation where this was developed, a second session compares each question
+> with the approvals already given before it goes out, and a count once a week is planned. That is a working practice, not
+> a part of the program. The wish behind this file, more independence and fewer needless questions, stays open.
+>
+> **How to bring it back.** Revert the one change that removed it. The setting `monitoring.biasToAction` is ignored if an
+> installation still has it, and an existing `logs/bias-to-action.jsonl` is left where it is.
+>
+> The text below is kept as the record of what was built.
 
 ## Problem
 
@@ -142,6 +159,104 @@ enforcement (B17) by closing its authority-facing gap, and reuses **"Self-Unbloc
 Escalating — Rung FLOOR"** (the FLOOR carve-out) + **"Know Your Principal"** (verified-
 operator-only resolution). No new constitutional article — this is the missing clause of
 an existing standard, reconciled with the tracked `agent-autonomy-ratchet` follow-on.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T09:01:45Z",
+  "paths": [
+    "src/core/MessagingToneGate.ts",
+    "src/core/standing-authorization.ts",
+    "src/core/ask-when-authorized.ts",
+    "src/core/bias-to-action-telemetry.ts",
+    "src/core/operator-errand.ts"
+  ],
+  "keywords": [
+    "B17",
+    "standing authorization",
+    "bias-to-action",
+    "tone gate"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The live Work list was searched by title. No row matches.",
+      "locator": "evidence:work-projects-read-20261226",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Specifications in the tree at 1c9cc104, by the terms above. Only those that govern B17 are listed.",
+      "evidence": "Three specifications govern B17 or a rule beside it.",
+      "locator": "repo:docs/specs/never-a-false-blocker-standard.md",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "never-a-false-blocker-standard",
+          "decision": "reuse",
+          "reason": "It is the base of B17, which stays as it is."
+        },
+        {
+          "ref": "sibling-machine-reach",
+          "decision": "extend",
+          "reason": "One sentence of the reach rule named the removed part and now says what already holds."
+        },
+        {
+          "ref": "turn-end guard specification",
+          "decision": "set-aside",
+          "reason": "It works at the end of a turn, not in the message check."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All three open pull requests were read by title and by changed file. None changes the listed files.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Two commits of the last 14 days changed one of the listed files.",
+      "locator": "repo:1c9cc10441",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#5287",
+          "decision": "extend",
+          "reason": "It stores the parts of a check so that it can be repeated. The removed section leaves that list."
+        },
+        {
+          "ref": "#5264",
+          "decision": "set-aside",
+          "reason": "It changed other lines of the message check and does not touch the removed part."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The registry was searched by title. Two active records match.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "project-alignment",
+          "decision": "reuse",
+          "reason": "It compares a question with the approvals already given before it goes out."
+        },
+        {
+          "ref": "real-scenario-benchmark",
+          "decision": "reuse",
+          "reason": "It set the rules of the comparison and judged the result."
+        }
+      ]
+    }
+  }
+}
+```
 
 ## Open questions
 

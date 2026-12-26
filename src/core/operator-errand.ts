@@ -16,8 +16,7 @@
  * asked the operator to check a dashboard list its own key could read, then to
  * message it in Slack when its browser held the operator's signed-in account.
  *
- * Distinct from `ask-when-authorized.ts` (permission-seeking) and
- * `parked-on-user.ts` (deferring a follow-up action): this flags handing the
+ * Distinct from `parked-on-user.ts` (deferring a follow-up action): this flags handing the
  * operator an errand — a look, a check, or a send — the agent might do itself.
  */
 
