@@ -55,6 +55,13 @@ describe('the answer is plain words', () => {
     expect(subline(board(fs))).toContain('Of those, 1 have no fix planned.');
   });
 
+  it('says how many of those needing attention had their date moved later three times or more', () => {
+    const moved = (n: number) => ({ schedule: { first: '2026-10-01', moved: n } });
+    const some = [feature('a', 'stalled', moved(3)), feature('b', 'regressed', moved(2)), feature('c', 'stalled'), feature('d', 'on-track', moved(9)), feature('e', 'live', moved(5))];
+    expect(subline(board(some))).toContain('1 of the 3 had their date moved later three times or more.');
+    expect(subline(board(some.slice(1)))).not.toContain('moved later');
+  });
+
   it('is honest when the review cannot be read', () => {
     expect(headline(board([], { reviewState: 'unavailable' }))).toContain('isn’t answering');
   });
@@ -124,6 +131,15 @@ describe('the 80/20 card', () => {
     expect(c.map(x => x.label)).toEqual(['What it does', 'To move up', 'Now', 'Plan', 'Due']);
     expect(c.find(x => x.label === 'Now')!.tone).toBe('bad');
     expect(card(feature('b', 'live')).map(x => x.label)).toEqual([]);
+  });
+});
+
+describe('the first planned date on the card', () => {
+  const line = (moved: number) => card(feature('a', 'stalled', { schedule: { first: '2026-10-05', moved } })).find(x => x.label === 'First planned')?.text;
+  it('stands there once the date moved, and only then', () => {
+    expect(line(0)).toBeUndefined();
+    expect(line(1)).toMatch(/5.*, moved later once since$/);
+    expect(line(6)).toMatch(/5.*, moved later 6 times since$/);
   });
 });
 

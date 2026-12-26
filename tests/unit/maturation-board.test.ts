@@ -199,6 +199,26 @@ describe('progress is the review verdict, verbatim (§4)', () => {
     expect(f.unchangedReviews).toBe(1);
   });
 
+  it('keeps the first planned date and counts only the reviews that moved it later', () => {
+    const dates = ['2026-11-10', '2026-11-10', '2026-11-20', '2026-11-15', null, '2026-11-25', '2026-12-05'];
+    const reviews = dates.map((d, i) => parsed(`2026-10-${20 + i}`, [row('a', 'stalled', { expectedBy: d, stage: 'dark' }), row('b', 'stalled')]));
+    const [a, b] = buildMaturationBoard(input({ reviews })).features;
+    // Same date, an earlier date and a review without a date are not delays: 20, 25 November and 5 December are.
+    expect(a.schedule).toEqual({ first: '2026-11-10', moved: 3 });
+    expect(b.schedule).toBeNull();
+  });
+
+  it('starts again when the feature reached another step', () => {
+    const reviews = [
+      parsed('2026-10-24', [row('a', 'on-track', { expectedBy: '2026-11-01', stage: 'dark' })]),
+      parsed('2026-10-26', [row('a', 'on-track', { expectedBy: '2026-11-08', stage: 'dark' })]),
+      parsed('2026-10-28', [row('a', 'on-track', { expectedBy: '2026-11-20', stage: 'dry-run' })]),
+      parsed('2026-10-30', [row('a', 'on-track', { expectedBy: '2026-11-22' })]),
+    ];
+    expect(buildMaturationBoard(input({ reviews: reviews.slice(0, 2) })).features[0].schedule).toEqual({ first: '2026-11-01', moved: 1 });
+    expect(buildMaturationBoard(input({ reviews })).features[0].schedule).toEqual({ first: '2026-11-20', moved: 1 });
+  });
+
   it('flags carried evidence and an evidence-free positive verdict', () => {
     const f = buildMaturationBoard(input({ reviews: [parsed('2026-10-30', [
       row('a', 'live', { evidenceReadToday: false }),
