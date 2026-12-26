@@ -4,10 +4,14 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { dashboardRefreshScript } from '../../src/server/DashboardRefreshDiagnostics.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -15,7 +19,8 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-function fixture() {
+const ON = { enabled: true, type: 'quick' }, UP = { url: 'https://fixture.example.test' };
+function fixture(tunnelConfig: unknown = ON, tunnel: unknown = UP) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-rejection-http-'));
   cleanup.push(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test:dashboard-rejection-http:cleanup' }));
   const stateDir = path.join(root, '.instar'); fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
@@ -24,10 +29,10 @@ function fixture() {
   const telegram = new TelegramAdapter({ token: '123:dashboard-http-fixture', chatId: '-100123', dashboardTopicId: 5 }, stateDir);
   cleanup.push(() => telegram.stop());
   const config = { projectName: 'dashboard-http-fixture', projectDir: root, stateDir, port: 0, authToken: 'fixture-auth',
-    sessions: {}, tunnel: { enabled: true, type: 'quick' } };
+    sessions: {}, tunnel: tunnelConfig };
   const app = express(); app.use(express.json());
   app.use((req, res, next) => { if (req.get('Authorization') !== 'Bearer fixture-auth') { res.sendStatus(401); return; } next(); });
-  app.use(createRoutes({ config, telegram, tunnel: { url: 'https://fixture.example.test' }, sessionManager: {} } as never));
+  app.use(createRoutes({ config, telegram, tunnel, sessionManager: {} } as never));
   return { app, telegram, savedPath, saved };
 }
 
@@ -75,4 +80,48 @@ describe('dashboard refresh HTTP edit rejection', () => {
     expect(methods).toEqual(['editMessageText', 'sendMessage', 'unpinAllForumTopicMessages', 'pinChatMessage']);
     expect(JSON.parse(fs.readFileSync(f.savedPath, 'utf8')).messageId).toBe(99);
   });
+});
+
+describe('dashboard refresh with the tunnel switched off', () => {
+  const OFF = { enabled: false, type: 'quick' };
+  const noUrl = { url: null, lifecycleState: { episode: null } };
+  const post = (f: ReturnType<typeof fixture>) => request(f.app).post('/telegram/dashboard-refresh').set('Authorization', 'Bearer fixture-auth').send({});
+
+  it.each([['no tunnel', null], ['a tunnel without an address', noUrl]])('switched off in the settings, %s: a clean skip that sends nothing', async (_name, tunnel) => {
+    const f = fixture(OFF, tunnel); const wire = vi.fn(); vi.stubGlobal('fetch', wire);
+    const res = await post(f);
+    expect(res.status).toBe(200); expect(res.body).toMatchObject({ action: 'skipped', reason: 'tunnel-switched-off' });
+    expect(wire).not.toHaveBeenCalled(); expect(fs.readFileSync(f.savedPath, 'utf8')).toBe(f.saved);
+  });
+
+  it.each([
+    ['switched on, absent', ON, null, 'not wired'], ['switched on, no address', ON, noUrl, 'not advertising'],
+    ['no tunnel settings, absent', null, null, 'not wired'], ['no switch in the settings, no address', { type: 'quick' }, noUrl, 'not advertising'],
+  ])('%s: still a real failure', async (_name, settings, tunnel, words) => {
+    const f = fixture(settings, tunnel);
+    const res = await post(f);
+    expect(res.status).toBe(503); expect(res.body.stage).toBe('precondition'); expect(res.body.detail).toContain(words);
+  });
+
+  it('switched off while the old link is still up until the restart: the refresh runs as before', async () => {
+    const f = fixture(OFF, UP);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 88 } }))));
+    const res = await post(f);
+    expect(res.status).toBe(200); expect(res.body.action).toBe('refreshed');
+  });
+
+  it('the job script ends well for a switched-off tunnel and still fails for a missing one', async () => {
+    const run = async (settings: unknown) => {
+      const listener = fixture(settings, null).app.listen(0, '127.0.0.1');
+      cleanup.push(() => new Promise<void>(done => { listener.close(() => done()); }));
+      await new Promise<void>(ready => { listener.once('listening', ready); });
+      const port = (listener.address() as AddressInfo).port;
+      return promisify(execFile)('/bin/sh', ['-c', dashboardRefreshScript(port)], { timeout: 20_000,
+        env: { ...process.env, INSTAR_PORT: String(port), INSTAR_AUTH_TOKEN: 'fixture-auth' } })
+        .then(o => ({ code: 0, text: o.stdout }), (e: { code?: number; stderr?: string }) => ({ code: e.code, text: e.stderr ?? '' }));
+    };
+    const [off, missing] = await Promise.all([run(OFF), run(ON)]);
+    expect(off.code).toBe(0); expect(off.text).toContain('[dashboard-link-refresh] skipped');
+    expect(missing.code).toBe(1); expect(missing.text).toContain('HTTP 503');
+  }, 60_000);
 });

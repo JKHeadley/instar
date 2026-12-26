@@ -10,7 +10,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
-  tapCovers, tapBody, parseNeed, cardBrief, unescapeMd, dropWaitId, checkStatusOf, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf, firstSentence,
+  tapCovers, tapBody, pinExplain, parseNeed, cardBrief, unescapeMd, dropWaitId, checkStatusOf, statusChip, waitingWords, tileAsk, rankActions, chatLines, messagesPathOf, firstSentence,
 } from '../../dashboard/console/work-model.js';
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
@@ -176,11 +176,12 @@ async function render(c, messages) {
 describe('the page', () => {
   beforeEach(() => installDom());
 
+  const oneOpen = { ask: 'Do you find the report useful?', checks: [{ text: 'The report arrives.', status: 'passes' }, { text: 'The owner finds the report useful.', status: 'needs-you' }] };
   const confirmation = (over = {}) => card({
     status: 'waiting-on-person', waitKind: 'confirm', need: CONFIRM_NEED,
     recommendation: "Decide the items marked as needing your judgment: check them on the project's page, or reply in its conversation.",
     question: { id: 'q1', text: 'Do you find the report useful? If not, tap "Not yet": this leaves your list and is asked again in 14 days.', options: ['Not yet'] },
-    ...over,
+    brief: oneOpen, ...over,
   });
 
   it('a project tile opens the choices instead of offering Not yet alone', async () => {
@@ -199,13 +200,43 @@ describe('the page', () => {
     expect(decide.textContent).not.toContain('Recommended');
     expect(decide.textContent).toContain(c.recommendation);
     const answers = [...decide.querySelectorAll('.work-actions:not(.wc-quiet-actions) button')];
-    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Not yet', 'Done', 'Not important']);
+    expect(answers.map(b => b.firstChild.textContent)).toEqual(['Not yet', 'Yes', 'Not important']);
     expect(answers.every(b => b.className === 'btn-quiet btn-inline')).toBe(true);
     expect(answers[0].querySelector('.wc-return').textContent).toBe('Asks again in 14 days');
     answers[0].click();
     expect(document.querySelector('.story').textContent).not.toContain('The agent recommends');
     expect(document.querySelector('.story').textContent).toContain('Your answerNot yet');
     expect(tapBody(c, 'answer', { answer: 'Not yet' }).body.answer).toBe('Not yet');
+  });
+
+  it('a yes-or-no question is answered with Yes, without a note to write', async () => {
+    for (const text of ['Do you find the report useful?', 'Is this true? “The app feels finished for now.”']) {
+      const c = confirmation({ question: { id: 'q1', text: `${text} If not, tap "Not yet": this leaves your list and is asked again in 14 days.`, options: ['Not yet'] } });
+      const { main } = await render(c);
+      main.querySelector('.work-open').click();
+      [...document.querySelectorAll('.wc-decide button')].find(b => b.textContent === 'Yes').click();
+      expect(document.querySelector('textarea')).toBeNull();
+      expect(document.querySelector('.story').textContent).toContain('Your answerYes');
+      expect(tapBody(c, 'close-done', { note: 'Yes' }).body).toMatchObject({ action: 'archive', closeAs: 'done', note: 'Yes' });
+      expect(pinExplain(c, 'close-done')).toMatch(/^Answer yes: /);
+    }
+  });
+
+  it('a card that asks for something else keeps Done and its note', async () => {
+    const two = { ...oneOpen, checks: [...oneOpen.checks, { text: 'The owner likes the layout.', status: 'needs-you' }] };
+    const cut = CONFIRM_NEED; // its list ends with "and 2 more items", so what else is open is not known
+    const ask = (text: string) => ({ id: 'q1', text: `${text} If not, tap "Not yet": this leaves your list and is asked again in 14 days.`, options: ['Not yet'] });
+    for (const c of [
+      confirmation({ question: ask('Decide: No machine shows leftover sessions.') }),
+      confirmation({ question: ask('Do you find the report useful?'), brief: two }),
+      confirmation({ question: ask('Do you find the report useful?'), brief: undefined, need: cut }),
+    ]) {
+      const { main } = await render(c);
+      main.querySelector('.work-open').click();
+      [...document.querySelectorAll('.wc-decide button')].find(b => b.textContent === 'Done').click();
+      expect(document.querySelector('textarea')).toBeTruthy();
+      expect(pinExplain(c, 'close-done')).toMatch(/^Close as done: /);
+    }
   });
 
   it('checks both server messages and shows the Confirm done directions without recommending an answer', async () => {
