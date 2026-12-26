@@ -1,0 +1,114 @@
+{
+  "ts": "2026-12-26T22:09:16.231Z",
+  "slug": "group-release-smoke-test-waits-for-every-file",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: scripts/post-publish-smoke.mjs touches publish script (fleet publish path)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 86,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/post-publish-smoke.mjs"
+    ],
+    "addedLines": 46,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0fe4de0c933abbe4ad6e8244173966856a4428820f151a87eb855e5fc1919c6a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one smoke test per release, as before; it starts no new try after 75 minutes"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One release test script and its time limit, with unit cases on a made clock; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-08-55-047Z-group-release-smoke-test-waits-for-every-file-84678e74.json",
+      "hash": "a475482fa67bbda193f83f25a99755af47ca9def",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-release-smoke-test-waits-for-every-file.md",
+      "hash": "3b139619a82d9e1d65f538d11448d423c1120b65",
+      "stagedHash": "3b139619a82d9e1d65f538d11448d423c1120b65"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 112
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 65
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 54
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 47
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 31
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 133
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 109
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 72
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 197
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/post-publish-smoke.mjs",
+        "added": 46,
+        "deleted": 40,
+        "baseBlob": "43f7f6b23f921dd2380a352a08873e29f6c33cee",
+        "stagedBlob": "4194ac0fc5c419b9681b2fa40a24914172303efc"
+      }
+    ]
+  }
+}
