@@ -1440,6 +1440,7 @@ export class JobScheduler {
       if (!reason.startsWith('retry:')) this.clearRetryState(slug);
       this.scriptInFlight.add(slug);
       this.runScriptRunnerJob(job, reason);
+      if (reason.startsWith('queued:')) this.markCapacityJobStarted(slug);
       return 'triggered';
     }
 
@@ -1455,6 +1456,7 @@ export class JobScheduler {
       // explicit/non-retry triggers begin a fresh episode here.
       if (!reason.startsWith('retry:')) this.clearRetryState(slug);
       this.runScriptJob(job, reason);
+      if (reason.startsWith('queued:')) this.markCapacityJobStarted(slug);
       return 'triggered';
     }
 

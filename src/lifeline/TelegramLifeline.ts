@@ -120,6 +120,7 @@ import { recordFormatFallbackPlainRetry } from '../messaging/telegramFormatMetri
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from '../messaging/invisible-payload.js';
 import { telegramFetch } from '../messaging/telegram-egress.js';
 import { withOriginBotAuthoredText } from '../messaging/telegram-origin/OriginBotEgress.js';
+import { anonymousAdminTopic, anonymousAdminNotice } from '../messaging/anonymousTelegramAdmin.js';
 import { inboundTopicId, normalizeInboundThread, toWireParams } from '../messaging/telegramTopicSpace.js';
 import { formatLocalTimestamp } from '../utils/localTime.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
@@ -1531,20 +1532,24 @@ export class TelegramLifeline {
   }
 
   private notificationInbound = new Map<number, Map<string, number>>();
+  private readonly anonymousReplies = new Map<number, number>();
   private async processUpdate(update: TelegramUpdate): Promise<void> {
     const msg = update.message;
+    const anonymous = anonymousAdminTopic(msg, this.config, this.anonymousReplies);
+    if (anonymous === 'silent') return;
     // Trust-journey decision 5: the server records a reply's update_id as its single-use key.
     if (msg && typeof update.update_id === 'number') lifelineUpdateIds.set(msg, update.update_id);
     normalizeInboundThread(msg, { mainChatId: this.config.chatId, issuesChatId: this.config.issuesChatId });
     const configured = this.projectConfig.messaging?.find(item => item.type === 'telegram')?.config;
     const authorized = configured?.authorizedUserIds as number[] | undefined;
-    if (msg?.from && (!authorized?.length || authorized.includes(msg.from.id))) {
+    if (msg && (anonymous !== null || (msg.from && (!authorized?.length || authorized.includes(msg.from.id))))) {
       const topic = msg.message_thread_id ?? 1;
       const inbound = this.notificationInbound.get(topic) ?? new Map<string, number>();
       inbound.set(String(msg.message_id), Number.isFinite(msg.date) ? Math.min(Date.now(), msg.date * 1000) : 0); while (inbound.size > 20) inbound.delete(inbound.keys().next().value!);
       this.notificationInbound.set(topic, inbound);
       while (this.notificationInbound.size > 1000) this.notificationInbound.delete(this.notificationInbound.keys().next().value!);
-      return notificationContext.run({ origin: 'automated', category: 'message-loss-notice', sourceContext: 'lifeline-inbound', inboundMessageId: String(msg.message_id) }, () => this.processUpdateAdmitted(update));
+      return notificationContext.run({ origin: 'automated', category: 'message-loss-notice', sourceContext: 'lifeline-inbound', inboundMessageId: String(msg.message_id) },
+        () => anonymous !== null ? this.sendFixedNotice(anonymous, anonymousAdminNotice) : this.processUpdateAdmitted(update));
     }
     return this.processUpdateAdmitted(update);
   }

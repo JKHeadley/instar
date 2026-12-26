@@ -90,6 +90,25 @@ describe('the lifeline passes topic names on', () => {
     .filter((c) => String(c[0]).includes('/internal/telegram-forward'))
     .map((c) => JSON.parse((c[1] as { body: string }).body));
 
+  it('keeps anonymous posts out of forwarding, with a quiet pin and one reply in the same topic', async () => {
+    const ll = await lifeline();
+    const notice = vi.fn(async () => {});
+    Object.assign(ll, { sendFixedNotice: notice });
+    const chat = { id: -100123, type: 'supergroup' };
+    const message = { from: { id: 1087968824, first_name: 'Group' }, chat, date: 1, message_thread_id: 77 };
+    await ll.processUpdate({ update_id: 1, message: { ...message, message_id: 1, pinned_message: { message_id: 12 } } });
+    await ll.processUpdate({ update_id: 4, message: { ...message, message_id: 4, forum_topic_created: { name: 'News' } } });
+    expect(notice).not.toHaveBeenCalled();
+    await ll.processUpdate({ update_id: 2, message: { ...message, message_id: 2, text: 'Hello' } });
+    await ll.processUpdate({ update_id: 3, message: { ...message, message_id: 3, from: { id: 42 }, sender_chat: chat, text: 'Hello' } });
+    expect(forwards()).toEqual([
+      expect.objectContaining({ topicId: 77, pinOnly: true, pinnedMessageId: 12 }),
+      expect.objectContaining({ topicId: 77, nameOnly: true, topicName: 'News' }),
+    ]);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith(77, 'Telegram shows me the group name instead of yours. To talk to me here, send the message again as yourself.');
+  });
+
   it('a topic-created service message (no text) is forwarded as a name-only update', async () => {
     const ll = await lifeline();
     await ll.processUpdate({ update_id: 1, message: { message_id: 135187, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 135187, forum_topic_created: { name: 'Max credits' } } });
