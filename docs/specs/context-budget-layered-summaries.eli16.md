@@ -38,8 +38,9 @@ allowance with the agent's messages. A note of his words leaves the list only
 when he says something newer or takes it back, never because it is old.
 In the short text after a compaction, what he said to last comes before single
 orders and questions, whatever its age.
-What does not fit there follows in a second short text: one line for each lasting
-wish, in his own words, newest first.
+What does not fit there follows in a second text of up to six pages: one line for
+each lasting wish, in his own words, newest first. If even six pages are not
+enough, the last page says how many are left out.
 In the full text the long summary written by a model gets shorter when those
 messages would otherwise not fit.
 

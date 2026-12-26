@@ -96,8 +96,17 @@ export const DERIVED_FIELD_MAX_CHARS = 600;
 export const CHUNK_POINTERS_MAX = 12;
 /** A staged packet older than this is not delivered by the hook. */
 export const STANDING_PACKET_MAX_AGE_MS = 7 * 86_400_000;
-/** The second text a session sees at once after a compaction: the operator's lasting decisions the short text has no room for. */
-export const LASTING_TEXT_MAX_CHARS = 8_000;
+/**
+ * One page of the second text a session sees at once after a compaction: the operator's lasting decisions the short
+ * text has no room for. basis: external-constraint — Claude Code passes at most 10,000 characters of ONE hook
+ * (measured with 2.1.358: 9,999 whole, 10,500 as a preview; eight hooks at once all whole), so more room is a further
+ * page from its own hook entry (`lasting-words.mjs 2`), never a longer page.
+ */
+export const LASTING_TEXT_MAX_CHARS = 9_500;
+/** As many pages as the topic needs, at most this many (the hook entries: LASTING_WORDS_SETTINGS_HOOKS). */
+export const LASTING_TEXT_PAGES = 6;
+/** The staged file of page 1, 2, … */
+export const lastingFile = (topicKey: string, page: number): string => `${topicKey}.lasting${page > 1 ? `-${page}` : ''}.md`;
 /** The feature id (the layers' maturation-ladder entry). */
 export const STANDING_PACKET_SOURCE = 'standing-packet';
 
@@ -721,6 +730,8 @@ export interface StandingPacketPointer {
   omitted: number;
   /** sha256 of the staged second text (`<topic>.lasting.md`), or null when there is nothing to add. */
   lastingSha256?: string | null;
+  /** The same for the further pages (`<topic>.lasting-2.md`, …), in order. */
+  lastingMoreSha256?: (string | null)[];
 }
 
 export function standingPacketDir(stateDir: string): string { return path.join(contextLayersRoot(stateDir), '_standing'); }
@@ -753,7 +764,7 @@ function pruneRecovery(dir: string, now: number): void {
 export function unstageStandingPacket(stateDir: string, topicKey: string): void {
   if (!SAFE_TOPIC.test(topicKey)) return;
   const dir = standingPacketDir(stateDir);
-  for (const f of [path.join(dir, `${topicKey}.json`), path.join(dir, `${topicKey}.md`), path.join(dir, `${topicKey}.lasting.md`)]) {
+  for (const f of [path.join(dir, `${topicKey}.json`), path.join(dir, `${topicKey}.md`), ...Array.from({ length: LASTING_TEXT_PAGES }, (_, i) => path.join(dir, lastingFile(topicKey, i + 1)))]) {
     if (fs.existsSync(f)) SafeFsExecutor.safeRmSync(f, { force: true, operation: 'src/monitoring/contextLayers/standingPacket.ts:unstage' });
   }
 }
@@ -792,12 +803,14 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
 
 /**
  * The operator's lasting decisions that the short text does not show, newest first, one line each: the words chosen
- * when the message was recorded, or the whole message when it is short. The rest is counted, never shortened by rule.
- * Empty when there is nothing to add.
+ * when the message was recorded, or the whole message when it is short. What the pages cannot hold is counted, never
+ * shortened by rule. One text per page; none when there is nothing to add.
  */
-export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, maxChars: number = LASTING_TEXT_MAX_CHARS): string {
+export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, pages: number = LASTING_TEXT_PAGES): string[] {
   const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
   const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts; … = left out, see the number) ===';
+  // The pages reach the session in any order, so each names its place, and where the next one stands.
+  const place = (page: number, of: number) => of < 2 ? '' : page < of ? `Page ${page} of ${of}; the older ones: .instar/state/context-layers/_standing/${lastingFile(p.topicKey, page + 1)}\n` : `Page ${page} of ${of}, the oldest ones.\n`;
   const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} or the history before you decide what he settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
   // A restored message has no authority and stays out of the packet. One of the operator's own, marked lasting, stands here, named as restored.
   const us = store.list(p.topicKey, 'u');
@@ -807,9 +820,9 @@ export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: S
   const of = (m: number, i: 0 | 1) => order.get(m)?.[i] ?? 0;
   const wanted = [...new Set([...lastingMessages, ...[...restored].filter(([m, yes]) => yes && !over.has(m) && restoredIsOperators(Number(p.topicKey), m)).map(([m]) => m)])]
     .sort((a, b) => of(b, 0) - of(a, 0) || of(b, 1) - of(a, 1));
-  const room = maxChars - head.length - tail(wanted.length).length - 2;
-  const lines: string[] = [];
-  let used = 0, left = 0;
+  const room = LASTING_TEXT_MAX_CHARS - head.length - place(1, LASTING_TEXT_PAGES).length - tail(wanted.length).length - 2;
+  const filled: { lines: string[]; used: number }[] = [];
+  let left = 0;
   for (const m of wanted) {
     if (shown.has(m)) continue;
     const row = rows.getRow(Number(p.topicKey), m);
@@ -818,14 +831,18 @@ export function renderLastingText(store: LayerStore, rows: PacketRowSource, p: S
     const his = row && u?.rows?.[0] && u.data.pastedArtifact !== true && rowRefMatches(u.rows[0], row.text) ? row.text : '';
     const said = lastingWordsOf(store, p.topicKey, m, his) ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
     const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}: ${said}`;
-    if (!said || used + line.length + 1 > room) { left++; continue; }
-    lines.push(line); used += line.length + 1;
+    // Newest first and in order: a line that does not fit starts the next page.
+    let page = filled.at(-1);
+    if (said && (!page || page.used + line.length + 1 > room) && filled.length < pages) filled.push(page = { lines: [], used: 0 });
+    if (!said || !page || page.used + line.length + 1 > room) { left++; continue; }
+    page.lines.push(line); page.used += line.length + 1;
   }
-  return lines.length + left === 0 ? '' : [head, ...lines, tail(left)].join('\n');
+  if (filled.length === 0 && left > 0) filled.push({ lines: [], used: 0 });
+  return filled.map((f, i) => [head, ...f.lines, place(i + 1, filled.length) + tail(i + 1 === filled.length ? left : 0)].join('\n'));
 }
 
 /** Write a VERIFIED packet: full file first (when reduced), then the delivered text, then the pointer. */
-export function stageStandingPacket(stateDir: string, p: StandingPacket, now: number = Date.now(), lastingText = ''): StandingPacketPointer {
+export function stageStandingPacket(stateDir: string, p: StandingPacket, now: number = Date.now(), lastingPages: readonly string[] = []): StandingPacketPointer {
   if (!SAFE_TOPIC.test(p.topicKey)) throw new Error('unsafe topic key');
   for (const d of [contextLayersRoot(stateDir), standingPacketDir(stateDir), recoveryDir(stateDir)]) ensureDir(d);
   const fullPath = fullPacketPathFor(stateDir, p.topicKey);
@@ -836,15 +853,20 @@ export function stageStandingPacket(stateDir: string, p: StandingPacket, now: nu
   const body = Buffer.from(p.delivered, 'utf-8');
   const dir = standingPacketDir(stateDir);
   writeAtomic(path.join(dir, `${p.topicKey}.md`), body);
+  const sha = (text?: string) => text ? crypto.createHash('sha256').update(text).digest('hex') : null;
   const pointer: StandingPacketPointer = {
     schema: 'standing-packet/1', topicKey: p.topicKey,
     sha256: crypto.createHash('sha256').update(body).digest('hex'),
     chars: p.delivered.length, builtAt: p.builtAt, verified: true, reduced: p.reduced,
     fullPath: p.reduced ? fullPath : null, protectedRows: p.protectedRows, omitted: p.omitted.length,
-    lastingSha256: lastingText ? crypto.createHash('sha256').update(lastingText).digest('hex') : null,
+    lastingSha256: sha(lastingPages[0]), lastingMoreSha256: Array.from({ length: LASTING_TEXT_PAGES - 1 }, (_, i) => sha(lastingPages[i + 1])),
   };
   // The pointer names its hash, so a text without its pointer is never shown.
-  writeAtomic(path.join(dir, `${p.topicKey}.lasting.md`), lastingText);
+  for (let page = 1; page <= LASTING_TEXT_PAGES; page++) {
+    const file = path.join(dir, lastingFile(p.topicKey, page));
+    // A further page is written when it has text, or to empty one from before.
+    if (page === 1 || lastingPages[page - 1] || fs.existsSync(file)) writeAtomic(file, lastingPages[page - 1] ?? '');
+  }
   writeAtomic(path.join(dir, `${p.topicKey}.json`), JSON.stringify(pointer));
   return pointer;
 }
@@ -956,7 +978,7 @@ export class StandingPacketStager {
     }
     let pointer: StandingPacketPointer;
     try {
-      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingText(this.d.store, this.d.rows, packet, built.lastingMessages, this.d.restoredIsOperators));
+      pointer = stageStandingPacket(this.d.stateDir, packet, this.now(), renderLastingPages(this.d.store, this.d.rows, packet, built.lastingMessages, this.d.restoredIsOperators));
     } catch (e) {
       this.st.stageErrors++;
       this.unstage(topicKey);

@@ -1,0 +1,139 @@
+{
+  "ts": "2026-12-26T21:49:04.605Z",
+  "slug": "group-lasting-wishes-take-as-many-pages-as-they-need",
+  "headCommit": "2bc4813927013bf383e46e824763694fc52fdfb8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 121,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/templates/hooks/settings-template.json"
+    ],
+    "addedLines": 90,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "28b6b47c566016e2c3e829ade871f89c4ca638047718eae004aaf76c7d15f49f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt, schedule or call is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four source files; how many pages of a text the agent gets. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T21-48-40-383Z-group-lasting-wishes-take-as-many-pages-as-they-need-eafba4f6.json",
+      "hash": "31b5c81884b464d6f426f2b91e68519850ac4303",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lasting-wishes-take-as-many-pages-as-they-need.md",
+      "hash": "a06fa46343fc67b80ea7366101c794710cd85d74",
+      "stagedHash": "a06fa46343fc67b80ea7366101c794710cd85d74"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 105
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 445
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 96
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 91
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 33
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 476
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 84
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 73
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 124
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 64
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 807
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 4,
+        "deleted": 5,
+        "baseBlob": "ba8591f4555665b51b3e3a98c569ca05f9ec33f6",
+        "stagedBlob": "f03e246dfe52869288379a1cd709cfdb08f0f7b4"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 18,
+        "deleted": 10,
+        "baseBlob": "5fb7fc8626ba8f5048f5ddd112e44683c3f601d1",
+        "stagedBlob": "aad72e6031e7d55ddbfc7195f218ac23b34a49ae"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 38,
+        "deleted": 16,
+        "baseBlob": "7816d3edcffb845757f632196a2f5fa961e6123d",
+        "stagedBlob": "2263198b70005c3cd15646b3558b9858a0e3a99b"
+      },
+      {
+        "path": "src/templates/hooks/settings-template.json",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "b3b0193cafaba8f57d0d9710e71368ffa540b709",
+        "stagedBlob": "b63538c6348e992e927b488ae6aaa2e4b394ac92"
+      }
+    ]
+  }
+}

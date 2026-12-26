@@ -361,12 +361,18 @@ export const POST_COMPACT_SETTINGS_HOOK = {
   timeout: 5,
 } as const;
 
-/** The second text after a compaction (what the operator said to last). Shared by init and migrateSettings. */
-export const LASTING_WORDS_SETTINGS_HOOK = {
+/**
+ * The second text after a compaction (what the operator said to last), one hook per page (LASTING_TEXT_PAGES), because
+ * Claude Code passes at most 10,000 characters of ONE hook; an unused page prints nothing. Shared by init and migrateSettings.
+ */
+export const LASTING_WORDS_SETTINGS_HOOKS = ['', ' 2', ' 3', ' 4', ' 5', ' 6'].map((page) => ({
   type: 'command',
-  command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs"',
+  command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs"' + page,
   timeout: 5,
-} as const;
+}));
+/** Those an agent's SessionStart entries do not have yet. */
+export const missingLastingWordsHooks = (sessionStart: { hooks?: unknown[] }[]) =>
+  LASTING_WORDS_SETTINGS_HOOKS.filter((page) => !sessionStart.some((e) => (e.hooks as { command?: string }[] | undefined)?.some((h) => h.command === page.command)));
 
 /**
  * The PreCompact steering hook's settings entry (context-budget-layered-summaries
@@ -20252,8 +20258,9 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         patched = true;
         result.upgraded.push('.claude/settings.json: added SessionStart clear matcher (clear-seed.sh)');
       }
-      if (!sessionStart.some(e => e.hooks?.some(h => h.command?.includes('lasting-words.mjs')))) {
-        sessionStart.push({ matcher: 'compact', hooks: [{ ...LASTING_WORDS_SETTINGS_HOOK }] });
+      const pages = missingLastingWordsHooks(sessionStart);
+      if (pages.length > 0) {
+        sessionStart.push({ matcher: 'compact', hooks: pages });
         patched = true;
         result.upgraded.push('.claude/settings.json: added SessionStart compact matcher (lasting-words.mjs)');
       }
@@ -25444,7 +25451,7 @@ exit 0
   /**
    * The second text after a compaction: the operator's lasting decisions the short text has no room for.
    * Its own hook, because Claude Code passes at most 10,000 characters of ONE hook to the model.
-   * Prints only a text whose hash its fresh pointer names; anything else prints nothing.
+   * The argument is the page (none = the first). Prints only a text whose hash its fresh pointer names; anything else prints nothing.
    */
   static getLastingWordsHook(): string {
     return `// What the operator said to last, shown again after a compaction.
@@ -25464,10 +25471,11 @@ try {
   if (source === 'compact' && !off && /^[0-9]{1,15}$/.test(topic)) {
     const dir = path.join(root, 'state', 'context-layers', '_standing');
     const p = JSON.parse(fs.readFileSync(path.join(dir, topic + '.json'), 'utf-8'));
-    const text = fs.readFileSync(path.join(dir, topic + '.lasting.md'));
+    const page = Number(process.argv[2] || 1);
+    const text = fs.readFileSync(path.join(dir, topic + '.lasting' + (page > 1 ? '-' + page : '') + '.md'));
     const age = Date.now() - p.builtAt;
-    const same = crypto.createHash('sha256').update(text).digest('hex') === p.lastingSha256;
-    if (p.topicKey === topic && p.verified === true && age < 7 * 86400000 && age > -300000 && same && text.length < 26000) process.stdout.write(text + '\\n');
+    const same = crypto.createHash('sha256').update(text).digest('hex') === (page > 1 ? (p.lastingMoreSha256 || [])[page - 2] : p.lastingSha256);
+    if (p.topicKey === topic && p.verified === true && age < 7 * 86400000 && age > -300000 && same && text.length < 30000) process.stdout.write(text + '\\n');
   }
 } catch { /* @silent-fallback-ok — no staged text: the recovery block of the other hook stands alone, as before */ }
 `;

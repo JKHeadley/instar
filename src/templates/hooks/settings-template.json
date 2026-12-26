@@ -137,6 +137,36 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\" 2",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\" 3",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\" 4",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\" 5",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/lasting-words.mjs\" 6",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PreCompact": [
