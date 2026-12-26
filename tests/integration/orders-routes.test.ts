@@ -126,6 +126,14 @@ describe('order routes', () => {
     const peer = await request(app).get('/orders?scope=local').set(auth);
     expect(peer.body.schemaVersion).toBe(1);
     expect(peer.body.orders[0].orderId).toBe(res.body.orderId);
+    expect(peer.body.more).toBeUndefined();
+
+    // A machine that asks in pages: the first page starts before every id, the next one after the last id it got.
+    const first = await request(app).get('/orders?scope=local&after=').set(auth);
+    expect(first.body).toMatchObject({ schemaVersion: 1, more: false });
+    expect(first.body.orders).toEqual(peer.body.orders);
+    const next = await request(app).get(`/orders?scope=local&after=${res.body.orderId}`).set(auth);
+    expect(next.body).toMatchObject({ orders: [], more: false });
   });
 
   it('deliver closes the order and a second action answers 409', async () => {

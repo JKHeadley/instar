@@ -381,3 +381,22 @@ describe('digest for a conversation', () => {
     expect(owed.text).toBeNull();
   });
 });
+
+describe('the list another machine reads', () => {
+  it('in pages gives every order once, also when one is added between two pages', async () => {
+    const { svc } = service();
+    for (let i = 0; i < 5; i++) await svc.create({ ...input, retryId: `p${i}` }, issuer);
+    const before = svc.localForPeers().map((b) => b.orderId).sort();
+    const got: string[] = [];
+    let page = svc.pageForPeers('', undefined, 2);
+    expect(page.orders).toHaveLength(2);
+    await svc.create({ ...input, retryId: 'late' }, issuer);
+    for (;;) {
+      got.push(...page.orders.map((b) => b.orderId));
+      if (!page.more) break;
+      page = svc.pageForPeers(got[got.length - 1], undefined, 2);
+    }
+    expect(new Set(got).size).toBe(got.length);
+    expect(got).toEqual(expect.arrayContaining(before));
+  });
+});

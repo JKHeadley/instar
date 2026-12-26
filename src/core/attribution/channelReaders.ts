@@ -116,6 +116,27 @@ export class ChannelReaders {
     return turns.slice(-limit);
   }
 
+  /**
+   * What the owner wrote in one Telegram topic from a moment on, in this machine's own log. Null when that cannot be
+   * said: no log, or a log that begins later. A row of a person without a sender id counts as the owner's.
+   */
+  async ownerTextsSince(topic: string, since: string, ownerUid: string, except?: string): Promise<string[] | null> {
+    const from = Date.parse(since);
+    const file = channelLogPath(this.deps.stateDir, 'telegram');
+    if (!file || !Number.isFinite(from)) return null;
+    let first: number | null = null;
+    const texts: string[] = [];
+    await scanJsonlLog(file, (row) => {
+      const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
+      if (first === null && Number.isFinite(at)) first = at;
+      if (at < from || row.fromUser !== true || String(row.topicId) !== topic || String(row.messageId) === except) return false;
+      if (row.telegramUserId !== undefined && String(row.telegramUserId) !== ownerUid) return false;
+      if (typeof row.text === 'string') texts.push(row.text);
+      return false;
+    });
+    return first !== null && first <= from ? texts : null;
+  }
+
   /** One pass over a channel's log for many wanted keys (`conversation/message`). */
   readMany(channel: SourceChannel, wanted: Set<string>): Promise<Map<string, Record<string, unknown>>> {
     const file = channelLogPath(this.deps.stateDir, channel);

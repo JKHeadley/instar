@@ -135,6 +135,12 @@ describe('what counts as sent', () => {
     expect(texts().slice(2)).toEqual([expect.stringContaining('The repository is public')]);
   });
 
+  it('recognises a private decision log without telling the owner to replace keys', async () => {
+    found(commit('AGENT.md', 'state/judgment-provenance/2026-02-01.jsonl'));
+    await pass();
+    expect([note(), said]).toEqual(['other-private', []]);
+  });
+
   it('files that hold no key are no reason to speak', async () => {
     found(commit('AGENT.md', 'imported-history/manifest.json', 'history-acquisition/export.json', 'history-acquisition-archives/export.zip', 'import-preview-staging/chat.json', 'state/telegram-callback-seen.json', 'state/owner-record/entry.json', 'state/lifeline-ingress-secret.guard.json', 'machine-ssh/client-ed25519-g1.pub'));
     await pass();

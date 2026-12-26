@@ -106,7 +106,7 @@ export function isLegalTransition(from: CosTransition, to: CosTransition): boole
   return LEGAL_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress',
+export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-word-pause', 'owner-word-resume', 'owner-word-close', 'owner-word-reopen', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress',
   // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2): Momentum's server writes them; an older
   // build stores and ignores them (forward-compatible reader).
   'chain-link', 'background-live', 'background-live-void',
@@ -122,6 +122,10 @@ export type CosAdmittedBy = typeof COS_ADMITTED_BY[number];
 /** s10 §7.2: a consumed Momentum wake whose turn made an ordered linked change. */
 export interface ChainLinkRecord { attemptKey: string; changeKey: string; turnOpenedAt: string | null; turnEndAt: string }
 export type CosLifecycleEvent = typeof COS_LIFECYCLE_EVENTS[number];
+/** The owner's written word, and the act each one reads as (spec cos-owner-pause-record §3.2a). */
+export const OWNER_WORD_EVENTS = { 'owner-word-pause': 'owner-pause', 'owner-word-resume': 'owner-resume', 'owner-word-close': 'closed', 'owner-word-reopen': 'reopened' } as const;
+/** Where the rest of a merged project went: one short line. */
+export const OWNER_WORD_NOTE_MAX = 200;
 /**
  * The one writer of a `linked-progress` lifecycle event (docs/specs/project-momentum-s12-states.md §7): Project
  * Momentum's server, never a session, the Chief of Staff's judge or an owner tap.
@@ -404,6 +408,16 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (!isShortText(raw.who, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.quote, OWNER_PAUSE_QUOTE_MAX) || !isShortText(raw.messageRef, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.askId, 64)) return null;
           return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, who: raw.who, quote: raw.quote, messageRef: raw.messageRef, askId: raw.askId };
         }
+        if (Object.hasOwn(OWNER_WORD_EVENTS, raw.event)) {
+          // The owner's own written words are the decision (spec cos-owner-pause-record §3.2a).
+          if (raw.by !== 'owner-message' && raw.by !== 'owner-comment') return null;
+          const base = { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
+          // A copy that kept only the base fields (stored by an older build) still decides: the name alone says what.
+          if (raw.askId === undefined && raw.quote === undefined) return base;
+          if (!isShortText(raw.who, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.quote, OWNER_PAUSE_QUOTE_MAX) || !isShortText(raw.messageRef, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.askId, 64)) return null;
+          if (raw.note !== undefined && !isShortText(raw.note, OWNER_WORD_NOTE_MAX)) return null;
+          return { ...base, who: raw.who, quote: raw.quote, messageRef: raw.messageRef, askId: raw.askId, ...(raw.note !== undefined ? { note: raw.note } : {}) };
+        }
         if (raw.event === 'owner-item-check') {
           // Only the owner's own tap checks a judged done item (work-door-project-rows §3.3): never the Chief of Staff.
           if (raw.by !== 'owner-tap' || typeof raw.itemChecked !== 'boolean' || typeof raw.checkRef !== 'string' || !SHA256_HEX_RE.test(raw.checkRef)) return null;
@@ -591,6 +605,41 @@ export function buildOwnerPauseEvent(conversationKey: string, event: 'owner-paus
     if (!isValidConversationKey(conversationKey)) return null;
     return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, by: 'owner-tap', at: rec.at, who: rec.who, quote: rec.quote, messageRef: rec.messageRef, askId });
   };
+}
+
+/** The owner's written word as the decision (spec cos-owner-pause-record §3.2a): own names, because an older build
+ *  refuses a known event from a writer it does not know, and one refused record stalls that machine's whole stream. */
+export function buildOwnerWordEvent(conversationKey: string, event: keyof typeof OWNER_WORD_EVENTS, bindingHlc: HlcTimestamp, by: 'owner-message' | 'owner-comment', rec: OwnerPauseRecord, askId: string, note?: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey)) return null;
+    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, by, at: rec.at, who: rec.who, quote: rec.quote, messageRef: rec.messageRef, askId, ...(note ? { note } : {}) });
+  };
+}
+
+/**
+ * How every reader sees a lifecycle record: the owner's word reads as the same act by the owner, so one set of rules
+ * decides what a pause, a resume, a close or a reopening does. The stored record keeps its own name and writer.
+ */
+export function ownerDecisionView(d: Record<string, unknown>): Record<string, unknown> {
+  const event = typeof d.event === 'string' && Object.hasOwn(OWNER_WORD_EVENTS, d.event) ? OWNER_WORD_EVENTS[d.event as keyof typeof OWNER_WORD_EVENTS] : null;
+  if (!event || (d.by !== 'owner-message' && d.by !== 'owner-comment')) return d;
+  return { ...d, event, by: 'owner-tap', who: d.who ?? 'owner', quote: d.quote ?? 'in your own words', messageRef: d.messageRef ?? d.by, askId: d.askId ?? `${d.event}:${String(d.at)}` };
+}
+
+/** When the owner last paused, resumed, closed or reopened a project, by tap, phone or word. '' when never. */
+export function lastOwnerDecisionTime(entries: UnionEntry[], conversationKey: string): string {
+  let last = '';
+  for (const e of entries) {
+    if (e.data.recordType !== 'binding-lifecycle' || e.data.conversationKey !== conversationKey) continue;
+    const d = ownerDecisionView(e.data);
+    if (d.by === 'owner-tap' && ['owner-pause', 'owner-resume', 'closed', 'reopened'].includes(String(d.event)) && isIso(d.at) && d.at > last) last = d.at;
+  }
+  return last;
+}
+
+/** Whether this written word has decided already (one message or comment decides once, spec §3.2a). */
+export function ownerWordRecorded(entries: UnionEntry[], askId: string): boolean {
+  return entries.some((e) => e.data.recordType === 'binding-lifecycle' && e.data.askId === askId && Object.hasOwn(OWNER_WORD_EVENTS, String(e.data.event)));
 }
 
 /** The owner checks or unchecks one judgment done item (work-door-project-rows §3.3), written only from the owner's own tap. */
@@ -798,8 +847,9 @@ export function lateDeliveries(entries: UnionEntry[], machine: string, rows: Arr
 /** When the owner last acted on a project: confirmed its goal, or tapped anything but "Ask for an update". '' when never. */
 export function lastOwnerActionAt(entries: UnionEntry[], conversationKey: string): string {
   let last = '';
-  for (const { data: d } of entries) {
-    if (d.conversationKey !== conversationKey) continue;
+  for (const e of entries) {
+    if (e.data.conversationKey !== conversationKey) continue;
+    const d = ownerDecisionView(e.data);
     const at = d.recordType === 'binding' ? d.confirmedAt : d.recordType === 'binding-lifecycle' && d.by === 'owner-tap' && d.event !== 'check-requested' ? d.at : null;
     if (isIso(at) && at > last) last = at;
   }
@@ -1010,7 +1060,7 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
     if (e.data.recordType !== 'binding-lifecycle') continue;
     const hlc = hlcOf(e.data); const ck = e.data.conversationKey;
     if (!hlc || typeof ck !== 'string') continue;
-    (byConv.get(ck) ?? byConv.set(ck, []).get(ck)!).push({ data: e.data, hlc });
+    (byConv.get(ck) ?? byConv.set(ck, []).get(ck)!).push({ data: ownerDecisionView(e.data), hlc });
   }
   for (const [ck, events] of byConv) {
     const st = out.get(ck);

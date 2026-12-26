@@ -212,6 +212,8 @@ const DEFAULT_GENERATED_PATTERNS = [
 ];
 
 const DEFAULT_SECRET_PATTERNS = [
+  // A tracked decision log must stay local even when Git ignores only new files.
+  'state/judgment-provenance/',
   // machine-self-assertion FD9: every file read by the identity auto-accept
   // composite is excluded from git-sync by the same manifest that fences the
   // files API. New evidence inputs must join this list or the static test fails.

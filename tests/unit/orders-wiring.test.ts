@@ -103,6 +103,62 @@ describe('buildPeerOrderReader', () => {
     expect(out.unreadable).toEqual(['a']);
   });
 
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...good, orderId: deriveOrderId('telegram:1', `n${i}`) }))
+    .sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
+  const reading = (answer: (after: string) => unknown) => {
+    const asked: string[] = [];
+    const read = buildPeerOrderReader({
+      peers: () => [{ machineId: 'a', url: 'u' }],
+      fetchPeer: async (_p, path) => {
+        asked.push(path);
+        return { status: 200, json: async () => answer(new URLSearchParams(path.split('?')[1]).get('after') ?? '') };
+      },
+    });
+    return { read, asked };
+  };
+
+  it('reads a list of 3,500 orders to its end, page by page, and leaves none out', async () => {
+    const all = many(3500);
+    const { read, asked } = reading((after) => {
+      const rest = all.filter((o) => o.orderId > after);
+      return { schemaVersion: 1, orders: rest.slice(0, 2000), more: rest.length > 2000 };
+    });
+    const out = await read({ ref: 'PR 9' });
+    expect(new Set(out.copies.map((c) => c.block.orderId)).size).toBe(3500);
+    expect(out.unreadable).toEqual([]);
+    expect(asked).toEqual(['/orders?scope=local&after=&ref=PR%209', `/orders?scope=local&after=${all[1999].orderId}&ref=PR%209`]);
+  });
+
+  it('takes the whole list of an older machine that knows no pages, in one read', async () => {
+    const { read, asked } = reading(() => ({ schemaVersion: 1, orders: many(2500) }));
+    const out = await read({});
+    expect(out.copies).toHaveLength(2500);
+    expect(out.unreadable).toEqual([]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('names a machine whose list is not read to its end: a page that leads nowhere, or more than is taken', async () => {
+    const stuck = reading(() => ({ schemaVersion: 1, orders: many(3), more: true }));
+    expect((await stuck.read({})).unreadable).toEqual(['a']);
+    expect(stuck.asked).toHaveLength(2);
+    const huge = reading(() => ({ schemaVersion: 1, orders: many(20_001) }));
+    const out = await huge.read({});
+    expect(out.copies).toHaveLength(20_000);
+    expect(out.unreadable).toEqual(['a']);
+  });
+
+  it('names a machine that stops answering after the first page, and keeps that page', async () => {
+    const read = buildPeerOrderReader({
+      peers: () => [{ machineId: 'a', url: 'u' }],
+      fetchPeer: async (_p, path) => path.includes('after=&') || path.endsWith('after=')
+        ? { status: 200, json: async () => ({ schemaVersion: 1, orders: many(3), more: true }) }
+        : { status: 503, json: async () => ({}) },
+    });
+    const out = await read({});
+    expect(out.copies).toHaveLength(3);
+    expect(out.unreadable).toEqual(['a']);
+  });
+
   it('caches for a minute', async () => {
     let t = 0;
     const fetchPeer = vi.fn(async () => ({ status: 200, json: async () => ({ schemaVersion: 1, orders: [] }) }));

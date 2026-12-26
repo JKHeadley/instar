@@ -33981,6 +33981,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                     save: (asks: Record<string, import('../core/ChiefOfStaffLoop.js').PauseAsk>) => { state.set('cos-pause-asks', asks); },
                   },
                   removeButtons: (chatId: string, messageId: number) => telegram!.clearInlineButtons(chatId, messageId),
+                  // Into the project's own conversation: there "resume" or "reopen" undoes it.
+                  tell: async (conversationKey: string, text: string) => {
+                    const topic = Number(/^telegram:(\d+)$/.exec(conversationKey)?.[1]);
+                    return Number.isSafeInteger(topic) && topic > 0 ? (await telegram!.sendOfferList(topic, text, [])) !== null : false;
+                  },
                   // The chat actually used (the one-reader rule picks the topic or the owner's private chat), so the tap can match it.
                   send: async (text: string, button: { label: string; id: string }, ownerTextFirst?: string) => {
                     const tg = telegram!;

@@ -614,6 +614,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
       'Ships dryRun:true (the dry-run canary): on a dev agent the evidence pass, probes, decision trace (logs/stale-owner-release.jsonl) and GET /pool/stale-owner-release all run LIVE, but the engine logs would-claims and NEVER lands a force-claim CAS while dryRun holds — zero authority moves; graduation past dry-run is gated on the spec §5 quantified soak (≥5 operator-corroborated would-claims, zero wrong) PLUS the emission-fence + observer-staleness prerequisites. Additionally subordinate to multiMachine.sessionPool being live AND ≥2 registered machines (strict no-op otherwise). Probes are read-only authenticated handshakes to the operator\'s OWN machines — no external egress, no spend, no destructive action while the canary holds. Same dogfooding posture as topicProfiles / credentialRepointing.',
   },
   {
+    name: 'toneGateReplayInput',
+    configPath: 'toneGate.replayInput.enabled',
+    description: 'Development agents keep screened prompt sections locally so that a message review can be reconstructed and its fingerprint checked.',
+    justification: 'The existing decision log retains the private copy for 14 days by default. Reports, backups and sync omit the copy. An incomplete capture cannot qualify as exact. Other agents leave capture off even with an explicit opt-in.',
+  },
+  {
     name: 'stopGateReplayInput',
     configPath: 'monitoring.stopGateReplayInput.enabled',
     description: 'CMT-2204: the UnjustifiedStopGate keeps the credential-scrubbed stop reason + recent turns it judged (and its trusted evidence) under the provenance row\'s machine-local _contentFull, with a content-free prompt sha and a scrubChanged flag, so its decisions can be replayed against a cheaper model.',

@@ -85,7 +85,8 @@ ${REMEDIATION_GITIGNORE_BLOCK}
 /** The rules above without comments: what an ignore file that is already there gets where it lacks them. */
 const OWN_IGNORE_RULES = [...new Set(DEFAULT_GITIGNORE.split('\n').filter(line => line && !line.startsWith('#')))];
 /** Files that stay on this machine, as path prefixes from the root of the copy. */
-const LOCAL_ONLY_PATHS = ['config.json', 'secrets/', ...KEY_MATERIAL_PATHS];
+const PRIVATE_DECISIONS = 'state/judgment-provenance/';
+const LOCAL_ONLY_PATHS = [PRIVATE_DECISIONS, 'config.json', 'secrets/', ...KEY_MATERIAL_PATHS];
 
 /**
  * F-7 / A35 — exported for the F-7 atomic step that patches the user's
@@ -111,7 +112,7 @@ const DEFAULT_CONFIG: GitStateConfig = {
 
 /** The same files as Git patterns, to ask a history for them. */
 export const LOCAL_ONLY_HISTORY = ['log', '--full-history', '-m', '--format=', '--name-only', '--no-renames', '-z'];
-export const LOCAL_ONLY_PATTERNS = ['config.json*', 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE];
+export const LOCAL_ONLY_PATTERNS = [PRIVATE_DECISIONS, 'config.json*', 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE];
 
 function localOnly(namesNul: string): string[] {
   return [...new Set(namesNul.split('\0'))].filter(name => LOCAL_ONLY_PATHS.some(prefix => name.startsWith(prefix)));

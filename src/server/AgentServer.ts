@@ -274,6 +274,7 @@ import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRout
 import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
+import type { OwnerCommentRow } from '../core/cosOwnerPauseSource.js';
 import { resolveAudience, standingCheck, teamStateAt, teamView, type Audience, type AudienceFacts, type TeamDeps } from '../documents/teamAdapter.js';
 import { tierOfRole } from '../permissions/TeamAccess.js';
 import { createQueuePaceRoutes } from './queuePaceRoutes.js';
@@ -8100,8 +8101,13 @@ export class AgentServer {
       // A stand-in loop (tests) may lack the binder; unbound, pause asks refuse 503 attribution-unavailable.
       if (cosLoop && attribution?.enabled && typeof cosLoop.bindPauseSourceCheck === 'function') {
         cosLoop.bindPauseSourceCheck(async (marker) => {
-          const { checkOwnerPauseSource } = await import('../core/cosOwnerPauseSource.js');
+          const { checkOwnerPauseSource, checkOwnerCommentSource, isCommentMarker } = await import('../core/cosOwnerPauseSource.js');
+          if (isCommentMarker(marker)) return checkOwnerCommentSource({ comments: (docId) => this.ownerDocumentComments(docId) }, marker);
           return checkOwnerPauseSource({ resolve: (ref) => attribution.resolve(ref), ownerUid: () => options.telegram?.getVerifiedOwner() ?? null, identity: attribution.identity.map }, marker);
+        }, async (conversationKey, since, except) => {
+          const topic = /^telegram:(\d+)$/.exec(conversationKey)?.[1];
+          const owner = options.telegram?.getVerifiedOwner() ?? null;
+          return topic && owner ? attribution.readers.ownerTextsSince(topic, since, String(owner), except) : null;
         });
       }
     }
@@ -9182,7 +9188,11 @@ export class AgentServer {
     // project's page shows the card as proposed until the card-record graph authority exists. Read-only.
     const graphTelegramChatId=():string=>String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??'');
     // The projects registry places a project's own Telegram topic in the tree (read-only; no Chief of Staff tracking).
-    const graphRegistryProjects = () => options.initiativeTracker ? options.initiativeTracker.list({ kind: 'project' }) : [];
+    // A project the Chief of Staff has closed stays out, also while its registry record still says active.
+    const graphRegistryProjects = () => {
+      const closed = options.chiefOfStaffLoop?.closedProjects?.() ?? new Set<string>();
+      return options.initiativeTracker ? options.initiativeTracker.list({ kind: 'project' }).filter((p) => !closed.has(`telegram:${String(p.telegramTopicId)}`)) : [];
+    };
     // Membership takes the registry keys from the same project list the tree places (one registry read a response).
     const graphProjectMembership = (refs: readonly import('../core/conversationGraph.js').ConversationRef[], registryProjects?: ReadonlySet<string>) =>
       ownerTreeProjectMembership(refs, options.chiefOfStaffLoop?.creationPlacementSnapshot() ?? null, registryProjects ?? new Set());
@@ -11980,6 +11990,15 @@ export class AgentServer {
       return { ...facts, teamOn: 'error', logOpen: false, health: 'unreadable', confined: null };
     }
     return facts;
+  }
+
+  /** A document's comments as the owner reads them, or null when this machine does not hold it. */
+  private ownerDocumentComments(docId: string): OwnerCommentRow[] | null {
+    const service = isDocumentsEnabled(this.config) ? this.openDocuments(this.config.stateDir)?.service : null;
+    if (!service) return null;
+    try {
+      return service.comments(docId, { principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' }, access: this.mobilePairing?.teamLog()?.vector() ?? {}, reader: { kind: 'owner' } }, 'all');
+    } catch { return null; /* @silent-fallback-ok: a document that cannot be read proves nothing; the ask is refused as not found */ }
   }
 
   private openDocuments(stateDir: string): { store: DocumentStore; service: DocumentService } | null {

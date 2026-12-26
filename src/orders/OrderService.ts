@@ -81,6 +81,8 @@ export interface CreateOrderInput {
 
 const CONV_KEY_RE = ORDER_CONV_KEY_RE;
 const DONE_CHECK_RE = ORDER_DONE_CHECK_RE;
+/** Orders in one answer to a peer: about 2 MB of real orders (2026-12-25), half of what a signed answer may hold. */
+const PEER_PAGE = 2000;
 
 export class OrderService {
   constructor(private readonly d: OrderServiceDeps) {}
@@ -357,6 +359,12 @@ export class OrderService {
     return this.d.store.listLocal()
       .filter((o) => ref ? !!o.block.subject?.refs.includes(ref) : (o.view.state === 'open' || !o.view.closedAt || Date.parse(o.view.closedAt) >= cutoff))
       .map((o) => o.block);
+  }
+
+  /** The same rows in pages, by order id, so the list can grow without one answer growing with it. `after` is the last id of the page before. */
+  pageForPeers(after: string, ref?: string, size = PEER_PAGE): { orders: OrderBlock[]; more: boolean } {
+    const rest = this.localForPeers(ref).filter((b) => b.orderId > after).sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
+    return { orders: rest.slice(0, size), more: rest.length > size };
   }
 
   /** Every order across machines (local + fan-out), merged by id; adoption markers left out. */

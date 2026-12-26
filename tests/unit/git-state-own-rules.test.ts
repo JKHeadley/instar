@@ -140,6 +140,41 @@ describe('the state copy and its own ignore rules', () => {
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
   });
 
+  const daily = 'state/judgment-provenance/2026-02-01.jsonl';
+  const marker = 'MADE_UP_REPLAY_MARKER';
+
+  it('unstages a tracked decision log after a new entry and leaves the entry on disk', () => {
+    const manager = new GitStateManager(dir);
+    manager.init();
+    git(dir, 'remote', 'add', 'origin', other);
+    put(daily, '{}\n');
+    git(dir, 'add', '-f', daily);
+    git(dir, 'commit', '-m', 'tracked daily log');
+    const before = git(dir, 'rev-parse', 'HEAD');
+    fs.appendFileSync(path.join(dir, daily), JSON.stringify({ _contentFull: { replayParts: marker } }) + '\n');
+    expect(() => manager.commit('routine backup')).toThrow(/Nothing was committed: state\/judgment-provenance/);
+    expect(git(dir, 'diff', '--cached', '--name-only')).toBe('');
+    expect(backup()).toBeNull();
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(before);
+    expect(fs.readFileSync(path.join(dir, daily), 'utf8')).toContain(marker);
+    nothingSent();
+  });
+
+  it('sends a clean backup and refuses a later history containing a removed decision log', () => {
+    new GitStateManager(dir).init();
+    git(dir, 'remote', 'add', 'origin', other);
+    put(daily, JSON.stringify({ _contentFull: { replayParts: marker } }));
+    const first = backup()!.head;
+    expect(saved(other)).not.toContain(daily);
+    git(dir, 'add', '-f', daily);
+    git(dir, 'commit', '-m', 'tracked by hand');
+    git(dir, 'rm', '--cached', daily);
+    git(dir, 'commit', '-m', 'stop tracking');
+    expect(backup()).toBeNull();
+    expect(git(other, 'rev-parse', 'main')).toBe(first);
+    expect(git(other, 'log', '--all', '--format=%H', '--', daily)).toBe('');
+  });
+
   it('an address that got the copy before does not get such a file later', () => {
     const manager = new GitStateManager(dir);
     manager.init();

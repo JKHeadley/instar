@@ -168,6 +168,11 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(r.body.unknownLifecycleEvents).toEqual({});
       const ask = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action: 'pause', marker: '[source: telegram 1/2 2026-11-13]' });
       expect(ask.status).toBe(503); expect(ask.body.error).toBe('not-callback-machine');
+      // His written word (§3.2a) closes and reopens through the same route: alive here, and as honest about this boot.
+      for (const action of ['close', 'reopen']) {
+        const word = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action, marker: '[source: document 11111111-2222-4333-8444-555555555555/owner:c1 version 4]' });
+        expect([word.status, word.body.error], action).toEqual([503, 'not-callback-machine']);
+      }
       // cos-measured-done-items: the read shows nothing moved, and the route is alive: the agent's own token is not a
       // project session, so it is refused by name (never 404, never written).
       expect(d.body.measured.active).toBe(false);

@@ -1,6 +1,6 @@
 # Pausing a tracked project — Plain-English Overview
 
-> The one-line version: when the owner asks to pause a project the Chief of Staff tracks, the agent sends them one Telegram button showing their own words, and only the owner's tap pauses it. The agent can never pause work by itself and say the owner asked.
+> The one-line version: when the owner writes clearly that a project the Chief of Staff tracks should pause, resume, close or open again, that is done at once and they get one line about it. When their words are not clear, they get one Telegram button, and only their tap decides. The agent can never do it by itself and say the owner asked.
 
 ## The problem
 
@@ -13,14 +13,15 @@ The Chief of Staff watches each tracked project. If a project looks stuck, it re
 
 ## What this adds
 
-- **An ask.** When the owner says "pause X" in chat, the agent cites that message. The server checks it really is the owner's own message, then sends the owner one Telegram message: their whole message, the project's name, what pausing does, and a "Pause" button. A resume works the same way.
-- **The tap decides.** Only the owner's tap on that exact message pauses or resumes the project. A button on any other message, a tap from anyone else, or the same button pressed twice does nothing new.
+- **An ask.** When their words are not clear enough to act on, the agent cites the message that asks for a pause. The server checks it really is the owner's own message, then sends the owner one Telegram message: their whole message, the project's name, what pausing does, and a "Pause" button. A resume works the same way.
+- **Their clear word decides (since 25 December 2026).** The owner was asked again, more than once, about projects they had already decided in writing. Now "please pause this" in the project's own conversation is enough, and so is "agreed" on a document line that reads "Project X: close". The agent's session reads the message in its context, with everything they wrote there after it, and judges what it means. The server only checks whether the button can be skipped: it must know every word, find nothing later from them that could change it (their very next message must agree or give thanks), and see that it is their newest decision. Then they get one line with their own sentence (or that they agreed in a comment), its date and the word that undoes it. Closing deletes nothing and does not claim that the work was finished.
+- **In doubt, the tap decides.** Only the owner's tap on that exact message pauses or resumes the project. A button on any other message, a tap from anyone else, or the same button pressed twice does nothing new.
 - **What a pause stops.** No more checks, no restarts, no nudges, and no reviving a run the Chief of Staff started. A session already running keeps going until it ends, and runs the owner started themselves are not touched. Every note that goes out anyway reminds the owner what is paused and since when.
 - **Honest answers.** The owner sees "Paused" only after it is safely saved. If saving fails, or their message was edited since, they are told plainly and nothing changes.
 
 ## The safeguards in plain terms
 
-The agent cannot pause work it would rather not do and blame the owner: it can only ask, it must quote the owner's real words, and the decision is the owner's tap. The dashboard PIN does not count, because any session with the agent's API key can read it.
+The agent cannot pause work it would rather not do and blame the owner: it must cite the owner's real words, and the decision is those words when they are clear, or the owner's tap when they are not. Each message or comment counts once, so an old word cannot come back after they have undone it. The dashboard PIN does not count, because any session with the agent's API key can read it.
 
 ## What changed during review
 

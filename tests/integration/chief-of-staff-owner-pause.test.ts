@@ -34,14 +34,17 @@ const ctxV = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
 const rows: Record<string, { row: Record<string, unknown>; authorship: ResolveResult['authorship'] }> = {
   '142745': { row: { text: OWNER_TEXT, fromUser: true, provenance: 'user', forwarded: false, telegramUserId: OWNER, timestamp: '2026-11-13T16:52:10.000Z' }, authorship: 'human' },
   '142746': { row: { text: OWNER_TEXT, fromUser: false, provenance: 'agent', telegramUserId: 1, timestamp: '2026-11-13T16:53:00.000Z' }, authorship: 'agent-outbound' },
+  '8001': { row: { text: 'Please pause this project now', fromUser: true, provenance: 'user', forwarded: false, telegramUserId: OWNER, timestamp: '2026-11-03T16:54:00.000Z' }, authorship: 'human' },
+  '8002': { row: { text: 'close this because it is finished', fromUser: true, provenance: 'user', forwarded: false, telegramUserId: OWNER, timestamp: '2026-11-04T16:54:00.000Z' }, authorship: 'human' },
   '142747': { row: { text: OWNER_TEXT, fromUser: true, provenance: 'user', forwarded: false, telegramUserId: 555, timestamp: '2026-11-13T16:54:00.000Z' }, authorship: 'human' },
 };
 
-function app(opts: { loop: boolean }) {
+function app(opts: { loop: boolean; later?: string[] | null }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-pause-')); dirs.push(dir);
   const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
   const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => { const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm1' }; const data = build(hlc, 'm1'); if (!data) return { outcome: 'dropped' }; const v = chiefOfStaffRecordStoreSchema.validate(data, ctxV()); if (!v) return { outcome: 'dropped:schema' }; entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin: 'm1' }, origin: 'm1' }); return { outcome: 'emitted', seq: ++seq }; };
   const sent: Array<{ text: string; id: string }> = [];
+  const told: string[] = [];
   let asks: Record<string, PauseAsk> = {};
   const loop = new ChiefOfStaffLoop({
     now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
@@ -55,14 +58,16 @@ function app(opts: { loop: boolean }) {
       receivesCallbacks: () => true, asksEnabled: () => true, ownerName: () => 'Justin', olderMachines: () => [], conversationName: () => 'Instar 2.0',
       store: { load: () => JSON.parse(JSON.stringify(asks)), save: (a) => { asks = JSON.parse(JSON.stringify(a)); } },
       send: async (text, button) => { sent.push({ text, id: button.id }); return { chatId: '-100', messageId: 900 + sent.length }; },
+      ...{ tell: async (key: string, text: string) => { told.push(`${key} ${text}`); return true; } },
     },
   });
-  loop.bindPauseSourceCheck((marker) => checkOwnerPauseSource({
+  // The second reader (his later messages) is the server's own log; unset here it cannot be read, so the button goes out.
+  (loop.bindPauseSourceCheck as unknown as (check: unknown, later: unknown) => void).call(loop, (marker: string) => checkOwnerPauseSource({
     resolve: async (ref) => { const r = rows[ref.message]; return r ? { outcome: 'found', row: r.row, failed: [], authorship: r.authorship } : { outcome: 'not-found', failed: [] }; },
     ownerUid: () => OWNER,
     identity: (_c, id) => (id === String(OWNER) ? 'Justin Headley' : id === '555' ? 'Justin' : null),
-  }, marker));
-  emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Instar 2.0', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+  }, marker), async () => opts.later ?? null);
+  emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Instar 2.0', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: '2026-11-01T00:00:00.000Z' } as never));
   const state = new Map<string, unknown>([['chief-of-staff-topic', 900]]);
   const ctx = {
     config: { projectName: 'echo', projectDir: dir, stateDir: dir, port: 0, authToken: 'tok-1', dashboardPin: '424242', sessions: {}, scheduler: {} },
@@ -76,7 +81,7 @@ function app(opts: { loop: boolean }) {
   a.use(express.json());
   a.use(authMiddleware(() => 'tok-1', 'echo'));
   a.use(createRoutes(ctx));
-  return { a, entries, sent, loop, asks: () => asks, emit };
+  return { a, entries, sent, told, loop, asks: () => asks, emit };
 }
 const auth = { Authorization: 'Bearer tok-1', 'X-Instar-AgentId': 'echo', 'X-Instar-Request': '1' };
 const route = `/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`;
@@ -114,6 +119,23 @@ describe('POST /chief-of-staff/projects/:key/pause-ask', () => {
     const [rid, rask] = Object.entries(asks())[0];
     expect(await loop.ownerTap(`cos:r:${rid}`, 'owner-tap', { chatId: rask.chatId, messageId: rask.askMessageId })).toBe('resumed');
     expect(foldBindingState(entries).get(CK)!.pausedBy).toBeNull();
+  });
+  it('clear words that nothing later touches decide at once: no button, one line, once only', async () => {
+    const { a, sent, told, entries } = app({ loop: true, later: ['thank you'] });
+    const pause = { action: 'pause', marker: `[source: telegram ${CK.slice(9)}/8001 2026-11-03]` };
+    const r = await request(a).post(route).set(auth).send(pause);
+    expect(r.status).toBe(200); expect(r.body).toMatchObject({ asked: false, decided: true, already: false, told: true });
+    expect([sent.length, told.length]).toEqual([0, 1]); expect(told[0]).toContain('is paused, as you wrote on 3 November');
+    expect((await request(a).get('/chief-of-staff').set(auth)).body.projects[0].pausedBy).toMatchObject({ quote: 'Please pause this project now' });
+    expect((await request(a).post(route).set(auth).send(pause)).body).toMatchObject({ decided: false, already: true });
+    const close = { action: 'close', marker: `[source: telegram ${CK.slice(9)}/8002 2026-11-04]` };
+    for (const note of ['', 7, 'x'.repeat(201)]) expect((await request(a).post(route).set(auth).send({ ...close, note })).status, String(note).slice(0, 5)).toBe(400);
+    expect((await request(a).post(route).set(auth).send({ ...pause, note: 'x' })).status).toBe(400);
+    const c = await request(a).post(route).set(auth).send({ ...close, note: 'The rest went to another project', quiet: true });
+    expect(c.body).toMatchObject({ decided: true, told: false }); expect(c.body.line).toContain('The rest went to another project.');
+    expect(told).toHaveLength(1);
+    expect((await request(a).get('/chief-of-staff').set(auth)).body.projects).toEqual([]);
+    expect(foldBindingState(entries).get(CK)!.closed).toBe(true);
   });
   it('the PIN tap route still refuses a pause; unknown lifecycle events are counted in the status', async () => {
     const { a, emit, entries } = app({ loop: true });

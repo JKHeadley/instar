@@ -175,6 +175,12 @@ describe('Tone-gate advisory migration E2E lifecycle (feature is alive)', () => 
     expect(resolveToneGateOperatorConfig(config).advisoryMigration).toBe(true);
   });
 
+  it('enables local replay on a development boot and respects the live switch', () => {
+    expect(resolveToneGateOperatorConfig(config).replayInput).toEqual({ enabled: true });
+    expect(resolveToneGateOperatorConfig({ ...config, toneGate: { replayInput: { enabled: false } } }).replayInput)
+      .toEqual({ enabled: false });
+  });
+
   it('an explicit false rolls the migration back on the same live config (no deploy)', () => {
     expect(
       resolveToneGateOperatorConfig({ ...config, toneGate: { advisoryMigration: false } })

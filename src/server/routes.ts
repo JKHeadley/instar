@@ -12,6 +12,7 @@ import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isS
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
+import { OWNER_WORD_NOTE_MAX } from '../core/ChiefOfStaffStore.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
 import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
@@ -11341,16 +11342,23 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // POST /chief-of-staff/projects/:key/pause-ask — the agent asks the OWNER to pause or resume a tracked project
   // (spec cos-owner-pause-record §3.2). Body: { action: 'pause'|'resume', marker } citing the owner's own logged
-  // message. This sends the owner one Telegram button; only the owner's tap on that exact message pauses or resumes.
+  // message or his comment on a document; also 'close' and 'reopen'. Clear words of his that nothing later touches decide
+  // at once (§3.2a) and he gets one line. Anything else sends him one Telegram button, and only his tap decides.
   router.post('/chief-of-staff/projects/:key/pause-ask', async (req, res) => {
     if (!ctx.chiefOfStaffLoop) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
     const b = (req.body ?? {}) as Record<string, unknown>;
-    if (b.action !== 'pause' && b.action !== 'resume') { res.status(400).json({ error: 'action must be pause or resume' }); return; }
-    if (typeof b.marker !== 'string' || !b.marker.trim()) { res.status(400).json({ error: 'marker is required: the owner message, as [source: telegram <topic>/<message> <date>]' }); return; }
+    if (b.action !== 'pause' && b.action !== 'resume' && b.action !== 'close' && b.action !== 'reopen') { res.status(400).json({ error: 'action must be pause, resume, close or reopen' }); return; }
+    if (b.note !== undefined && (b.action !== 'close' || typeof b.note !== 'string' || !b.note.trim() || b.note.length > OWNER_WORD_NOTE_MAX)) { res.status(400).json({ error: `note goes with close: one line, at most ${OWNER_WORD_NOTE_MAX} characters` }); return; }
+    if (typeof b.marker !== 'string' || !b.marker.trim()) { res.status(400).json({ error: 'marker is required: the owner message, as [source: telegram <topic>/<message> <date>], or his comment, as [source: document <document>/<comment> version <number>]' }); return; }
     const key = String(req.params.key ?? '');
-    const r = await ctx.chiefOfStaffLoop.requestOwnerPause(key, b.action, b.marker);
+    const r = await ctx.chiefOfStaffLoop.requestOwnerPause(key, b.action, b.marker, { ...(typeof b.note === 'string' ? { note: b.note.trim() } : {}), quiet: b.quiet === true });
     if (!r.ok) { res.status(r.status).json({ error: r.reason }); return; }
-    res.json({ ok: true, asked: true, olderMachines: r.olderMachines, note: 'The owner has been asked; nothing is paused until they tap.' });
+    if (r.decided) {
+      const { line, told, already } = r.decided;
+      res.json({ ok: true, asked: false, decided: !already, already, line, told, olderMachines: r.olderMachines, note: already ? 'This message or comment has decided already; nothing was changed or sent. If an earlier call for it answered write-failed, the owner has not been told: tell them.' : told ? "The owner's written word decided it, and they have the line." : "The owner's written word decided it. They have NOT been told: send them the line." });
+      return;
+    }
+    res.json({ ok: true, asked: true, why: r.button, olderMachines: r.olderMachines, note: `The owner has been asked; nothing changes until they tap (${b.action}).` });
   });
   // POST /chief-of-staff/projects/:key/question — a project's own session puts one question with fixed options on its
   // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only the session working in that project's
