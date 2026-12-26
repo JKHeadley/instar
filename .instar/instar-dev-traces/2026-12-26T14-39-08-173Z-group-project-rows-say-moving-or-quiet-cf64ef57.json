@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-project-rows-say-moving-or-quiet",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T14:39:08.173Z",
+  "artifactPath": "upgrades/side-effects/group-project-rows-say-moving-or-quiet.md",
+  "artifactSha256": "17964d2208c9bf2c85fa49838de4705ebafb9388341841b535d377a392b10342",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/WorkBoardPickupController.ts",
+    "src/core/types.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/WorkBoardPickupController.test.ts",
+    "tests/unit/agent-work-cards-runtime.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four source files and one comment. What a page says about a project is computed from a log and a setting that are already read, and one count leaves out cards held on purpose. No route, model call, timer, stored record or migration. One revert restores the old page.",
+  "eli16Path": "upgrades/side-effects/project-rows-say-moving-or-quiet.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-rows-say-moving-or-quiet.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b796ad339bf85a2acee4025daf55202f33632e779460e381fc6030df6854dd42",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T14:39:09.013Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one read of the Work page and one count change."
+  }
+}

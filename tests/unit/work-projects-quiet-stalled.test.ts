@@ -71,9 +71,9 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastEvidenceChangeAt: iso(48 * H) })).state).toBe('stalled');
   });
   it('dates quiet from the newer of progress and a change in evidence', () => {
-    const p = row(proj({ lastProgressAt: iso(3 * H), lastEvidenceChangeAt: iso(6 * 24 * H) }));
+    const p = row(proj({ lastProgressAt: iso(30 * H), lastEvidenceChangeAt: iso(6 * 24 * H) }));
     expect(p.state).toBe('quiet');
-    expect(p.stateSince).toBe(iso(3 * H));
+    expect(p.stateSince).toBe(iso(30 * H));
   });
   it('an item the owner checked is not open', () => {
     const r = proj({ doneDefinition: [{ id: 'j', text: 'Looks right', kind: 'judgment', certify: 'owner-confirms' }], doneItems: {}, ownerChecks: { j: { at: iso(H), who: 'owner' } } });
@@ -122,10 +122,26 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastEvidenceChangeAt: iso(72 * H), lastMessageAt: iso(30 * H) }))).toMatchObject({ state: 'quiet', stateWords: 'Quiet since yesterday' });
     expect(row(proj({ lastVerdict: 'stalled', lastEvidenceChangeAt: iso(3 * H), lastMessageAt: message })).stateWords).toBe('Stalled since Nov 13');
   });
+  it('reads Moving for a day after something happened, and Quiet since that day afterwards', () => {
+    const words = (over: Partial<CosProjectRow>) => { const r = row(proj(over)); return [r.state, r.stateWords, r.stateSince]; };
+    expect(words({ lastEvidenceChangeAt: iso(5 * H) })).toEqual(['moving', 'Moving', null]);
+    expect(words({ lastEvidenceChangeAt: iso(5 * H), lastMessageAt: iso(24 * H - 1) })).toEqual(['moving', 'Moving', null]);
+    expect(words({ lastEvidenceChangeAt: iso(5 * H), lastMessageAt: iso(24 * H) })).toEqual(['quiet', 'Quiet since yesterday', iso(24 * H)]);
+    // An old wait reason belongs to a check that said moving, not to this one.
+    expect(row(proj({ lastEvidenceChangeAt: iso(5 * H), lastWaitFacet: 'all-held' }))).toMatchObject({ stateWords: 'Moving', waitFacet: null });
+  });
+  it('names the day the owner started a project again, whatever its state, until it is paused or done', () => {
+    const words = (over: Partial<CosProjectRow>, day = '2026-11-18') => composeProjects([proj(over)], null, { ...ctx, restartedOn: { 'telegram:138345': day } }).projects[0]!.stateWords;
+    expect(words({ lastEvidenceChangeAt: iso(5 * H) })).toBe('Moving · Restarted by you, Nov 18');
+    expect(words({})).toBe('Stalled since Nov 13 · Restarted by you, Nov 18');
+    expect(words({ lastVerdict: 'done-verified' })).not.toContain('Restarted');
+    expect(words({ pausedBy: { who: 'Owner', at: iso(H), quote: 'wait', messageRef: 'telegram:1/2' } })).not.toContain('Restarted');
+    expect(words({}, 'soon')).toBe('Stalled since Nov 13');
+  });
   it('sorts quiet after moving and before unknown', () => {
     const a = composeProjects([
       proj({ conversationKey: 'telegram:1', title: 'U', lastCheckUnreadable: true }),
-      proj({ conversationKey: 'telegram:2', title: 'Q', lastEvidenceChangeAt: iso(H) }),
+      proj({ conversationKey: 'telegram:2', title: 'Q', lastEvidenceChangeAt: iso(30 * H) }),
       proj({ conversationKey: 'telegram:3', title: 'M', lastVerdict: 'moving', lastEvidenceChangeAt: iso(H) }),
       proj({ conversationKey: 'telegram:4', title: 'S' }),
     ], null, ctx);

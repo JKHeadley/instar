@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-26T14:39:31.024Z",
+  "slug": "group-project-rows-say-moving-or-quiet",
+  "headCommit": "6af9d7649169688e782ecdc9b8654678584c0815",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/WorkBoardPickupController.ts",
+      "src/core/types.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 62,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b796ad339bf85a2acee4025daf55202f33632e779460e381fc6030df6854dd42",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one read of the Work page and one count change."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four source files and one comment. What a page says about a project is computed from a log and a setting that are already read, and one count leaves out cards held on purpose. No route, model call, timer, stored record or migration. One revert restores the old page.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T14-39-08-173Z-group-project-rows-say-moving-or-quiet-cf64ef57.json",
+      "hash": "651ce0b0c7ca9a889e9711aa3dc4160c3b3f175b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-rows-say-moving-or-quiet.md",
+      "hash": "560544977264f51446e32f554c9998a9104b76f6",
+      "stagedHash": "560544977264f51446e32f554c9998a9104b76f6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 494
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 144
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 105
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 30
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 237
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 144
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 144
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 92
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 987
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "24fbcce81c16b0b48e1aa0c4b2298aa70df423c1",
+        "stagedBlob": "fce8574c41de07998f50f4e30f269c007d478e48"
+      },
+      {
+        "path": "src/core/WorkBoardPickupController.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "ae9b3d9347d5d66cf1cc09abb57e7b5221950397",
+        "stagedBlob": "3a2ce5740788b33b81e6fa33a0a1c9a1e9f5a2c2"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "cbe0d1c1f5eb50f830571b6c931bac1c82d9d17f",
+        "stagedBlob": "24d747bd04f5902766a65a8acd668c4a1ca9046c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "698db6d980f85c08cd528f94037402ce5a676100",
+        "stagedBlob": "19fbd82ce38f127583079a23102e496598dd0c14"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 38,
+        "deleted": 17,
+        "baseBlob": "6c8fa91ad56e8c328c7008d7a3bd1f7e53f44c4a",
+        "stagedBlob": "8c9dbcd7fbe4af7f6ded90a974e89f7595da7951"
+      }
+    ]
+  }
+}

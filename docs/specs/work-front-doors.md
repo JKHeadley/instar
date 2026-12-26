@@ -338,9 +338,11 @@ placement; the tree still answers.
 The Work list (`GET /work/projects`) follows the same rule (a read of the list on
 2026-12-25 missed such topics): each topic with an active registry project and no tracking is one
 row under the topic's name, also when two active projects share the topic. It
-has no checks and no actions, says "Recorded as active, no progress check",
-shows the purpose written in the registry record when it is opened, and creates
-no tracking. An unreadable registry is named in `couldNotCheck`.
+has no checks and no actions, shows the purpose written in the registry record
+when it is opened, and creates no tracking. Its state goes by the last message in
+its topic: "Moving" for a day, then "Quiet since <day>"; the answer says that this
+is the basis. Where the last message is not known (another computer serves the
+topic, or the log is still being read) the row says so and is never called quiet. An unreadable registry is named in `couldNotCheck`.
 Closing a project ends its tracking but leaves its registry record active, so
 a topic whose tracking was closed gets no such row. Reopening brings the tracked
 row back. A registry record made after the closing is a new start and is shown,
@@ -348,3 +350,7 @@ and so is one without a readable date.
 If the closings cannot be read, the topics stay and the gap is named.
 A finished card whose project is not in the list is left out of the cards in no
 project; the board keeps it under Done. An open card of such a project stays there.
+A project the owner started again carries "Restarted by you, <day>" behind its
+state until it is paused or done; the day stands in `chiefOfStaff.restartProjects`.
+The line about cards that could not be handed to the agent leaves out quiet cards:
+those are held back on purpose.

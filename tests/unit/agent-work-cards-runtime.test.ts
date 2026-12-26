@@ -196,6 +196,7 @@ describe('quiet, with one self-heal first', () => {
     expect(m.briefs).toHaveLength(2); // the second re-pickup parks: no third brief
     const v = m.rt.svc.view(o.cardId)!;
     expect(v.status).toBe('quiet');
+    expect(m.rt.controller.status().parked).toBe(0); // held back on purpose, not a failed hand-over
     expect(v.pickups.some((p) => p.status === 'parked' && p.cause.repickup && /agent-churn/.test(p.closedReason ?? ''))).toBe(true);
     await m.rt.controller.tick();
     expect(m.rt.holderStats.quietRepickups).toBe(2); // none written while the park stands

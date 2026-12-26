@@ -200,7 +200,7 @@ describe('the section', () => {
     const recorded = projectsSection(composeProjects([], null, ctxNow, { topics: [{ conversationKey: 'telegram:101', title: 'Harbour Lights' }], couldNotCheck: [] }));
     const older = projectsSection({ couldNotCheck: [], projects: [{ key: CK, title: 'Rows', state: 'unknown', stateWords: 'Not known', lastCheckAt: new Date(T0).toISOString() }] });
     expect(older.querySelector('.project-mark').textContent).toBe('?'); // an older server sends no actions, but it did check
-    expect([recorded.querySelector('.project-mark').textContent, recorded.querySelector('.project-state').textContent]).toEqual(['•', 'Recorded as active, no progress check']);
+    expect([recorded.querySelector('.project-mark').textContent, recorded.querySelector('.project-state').textContent]).toEqual(['•', "Couldn't check: the last message in its conversation is not known here"]);
   });
   it('every row carries one sign that it opens, which turns with the row and is not read aloud', async () => {
     const s = await section(onlyReport());

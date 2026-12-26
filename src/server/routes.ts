@@ -3787,6 +3787,11 @@ export function createRoutes(ctx: RouteContext): Router {
       const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
       return readRegistryTopics({
         tracker: ctx.initiativeTracker, topicName: (id) => ctx.telegram?.getTopicName(id) ?? null,
+        // This computer's log is the whole conversation only while no other computer serves it.
+        lastMessageAt: (id) => {
+          const owner = ctx.sessionOwnershipRegistry?.ownerOf(String(id)) ?? null;
+          return owner === null || owner === ctx.meshSelfId ? ctx.telegram?.latestTopicEntries([id]).get(id)?.timestamp ?? null : null;
+        },
         chiefOfStaffTopicId: typeof cosTopic === 'number' ? cosTopic : null, otherMachine: () => !!ctx.coordinator && askHasOtherMachine(),
         closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map(),
       });
@@ -3797,7 +3802,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // Project apps (docs/specs/project-apps.md §3.3): additive fields on each row, only when the feature is on.
     appsFor: (key) => { const rt = ctx.projectAppsRuntime?.() ?? null; return rt && projectAppsEnabled(ctx.config) ? rt.view(key) : null; },
     // docs/specs/work-door-project-rows.md §3.1.4 / §3.2: whether this machine runs the checks, and "Ask for an update".
-    checkContext: () => ({ here: ctx.chiefOfStaffLoop?.checksHere() ?? false, gapMs: ctx.chiefOfStaffLoop?.requestGapMs() ?? 14 * 60_000 }),
+    checkContext: () => ({ here: ctx.chiefOfStaffLoop?.checksHere() ?? false, gapMs: ctx.chiefOfStaffLoop?.requestGapMs() ?? 14 * 60_000, restartedOn: ctx.chiefOfStaffLoop?.restartedOn() }),
     // "Quiet since …" / "Stalled since …" in the owner's zone (the same `timezone` the Chief of Staff's note hour uses).
     timeZone: () => (ctx.config as { timezone?: string }).timezone || undefined,
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),

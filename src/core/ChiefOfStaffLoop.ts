@@ -58,13 +58,15 @@ export interface ChiefOfStaffLoopConfig {
   noteSectionCap: number;
   /** The projects whose work the loop may start again by itself (conversation keys). Null (not set): every tracked project. */
   restartProjects: string[] | null;
+  /** The day the owner started a named project again (`telegram:<topic>@YYYY-MM-DD` in the same list), by conversation key. */
+  restartedOn: Record<string, string>;
 }
 
 export const CHIEF_OF_STAFF_LOOP_DEFAULTS: ChiefOfStaffLoopConfig = {
   tickMinutes: 15, defaultCadenceHours: 24, minCadenceHours: 1, maxRunHours: 4, operatorLeaseHours: 72,
   noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5,
   immediateMessagesPerDay: 3, restartsPerTick: 2, dirtyGapMinutes: 30, progressLinesThreshold: 20,
-  unknownStreakForNote: 3, noteSectionCap: 5, restartProjects: null,
+  unknownStreakForNote: 3, noteSectionCap: 5, restartProjects: null, restartedOn: {},
 };
 
 /** Clamp any operator-supplied value to its floor (§Fixed limits). The floors are the invariants. */
@@ -92,8 +94,15 @@ export function clampLoopConfig(c: Partial<ChiefOfStaffLoopConfig>): ChiefOfStaf
     progressLinesThreshold: num(c.progressLinesThreshold, d.progressLinesThreshold, 1),
     unknownStreakForNote: num(c.unknownStreakForNote, d.unknownStreakForNote, 1),
     noteSectionCap: num(c.noteSectionCap, d.noteSectionCap, 1),
-    restartProjects: Array.isArray(c.restartProjects) ? c.restartProjects.filter((k): k is string => typeof k === 'string') : null,
+    ...restartEntries(c.restartProjects),
   };
+}
+
+/** The restart list's entries: the conversation keys, and the day where an entry ends in `@YYYY-MM-DD`. No list: null. */
+function restartEntries(list: unknown): Pick<ChiefOfStaffLoopConfig, 'restartProjects' | 'restartedOn'> {
+  if (!Array.isArray(list)) return { restartProjects: null, restartedOn: {} };
+  const entries = list.filter((k): k is string => typeof k === 'string').map((k) => k.split('@'));
+  return { restartProjects: entries.map(([key]) => key!), restartedOn: Object.fromEntries(entries.filter(([, day]) => /^\d{4}-\d{2}-\d{2}$/.test(day ?? ''))) };
 }
 
 /** s12 §7 pacing for a Momentum-enrolled project (docs/specs/project-momentum-s12-states.md, Fixed limits, F1). */
@@ -2637,6 +2646,9 @@ export class ChiefOfStaffLoop {
   /** "Ask for an update" eligibility: one tick less a minute after the last check, the SAME rule for the run-now
    *  path and a queued request's tick (a tick that fires a little early still honours a request one tick old). */
   requestGapMs(): number { return this.tickMs() - 60_000; }
+
+  /** The day the owner started a project again, by conversation key, from the restart list. */
+  restartedOn(): Record<string, string> { return this.d.config().restartedOn; }
 
   /** Restarts started in the last tick interval, by ticks and by "Ask for an update" alike (one shared budget). */
   private restartTimes: number[] = [];
