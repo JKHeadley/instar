@@ -92,7 +92,7 @@ import { PracticeJournal, comparePractice, practiceHost, requirePractice, SPLIT_
   type PracticeBoundary, type HostRunner, type ComparisonInputs } from './splitPractice.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readOpenSurvivors, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
+import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, lastLocalHour, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readOpenSurvivors, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { MergeStartObserver, type ObserveWrite } from './mergeStartObserver.js';
@@ -5897,11 +5897,37 @@ export class LocalVerifyService {
     if (i >= 0 && this.leaveMainCheckToClock(this.queue[i].headSha)) this.queue.splice(i, 1);
   }
 
-  /** The switch is on and main is healthy, so its full checks are left to the clock. */
-  private mainChecksRunByClock(): boolean {
+  /** The switch itself, whatever the state of main. */
+  private mainCheckByClockOn(): boolean {
     let on = false;
     try { on = this.mainCheckByClock?.() === true; } catch { on = false; } // @silent-fallback-ok: an unreadable switch reads as off (every landing queues its check)
-    return on && !this.cfg.peerOnly && this.health.isHealthy();
+    return on && !this.cfg.peerOnly;
+  }
+
+  /** The switch is on and main is healthy, so its full checks are left to the clock. */
+  private mainChecksRunByClock(): boolean {
+    return this.mainCheckByClockOn() && this.health.isHealthy();
+  }
+
+  /**
+   * How long main may go without a check of this machine's own. With the switch on it is checked once a
+   * day: due once a `dailyCheckHour` o'clock has passed since the first landing it has not checked, and
+   * due until the check is done. Otherwise after 4 h. `suspectMs` is where main stops counting as healthy.
+   */
+  private mainClock(): { suspectMs: number; capMs?: number } {
+    if (!this.mainCheckByClockOn()) return { suspectMs: MAIN_HEALTH_LIMITS.unverifiedSuspectMs };
+    const now = this.now();
+    return { suspectMs: MAIN_HEALTH_LIMITS.unverifiedSuspectDailyMs, capMs: now - lastLocalHour(now, MAIN_HEALTH_LIMITS.dailyCheckHour) };
+  }
+
+  private mainRefreshAgeMs(durations: readonly number[]): number | null {
+    const c = this.mainClock();
+    return refreshAgeMs(durations, c.suspectMs, c.capMs);
+  }
+
+  private peerMainAllowed(): boolean {
+    const c = this.mainClock();
+    return peerMainRoutingAllowed(this.trust(), this.now(), c.suspectMs, c.capMs).allowed;
   }
 
   /** The `main` episode the corroboration trigger last fired for (one per head and clock episode). */
@@ -5917,7 +5943,7 @@ export class LocalVerifyService {
     const t = this.trust();
     const head = this.mainObs.head;
     if (t.notLocallyVerifiedAt === null || head === null) return;
-    const age = refreshAgeMs(t.durations, MAIN_HEALTH_LIMITS.unverifiedSuspectMs) ?? 2 * 60 * 60 * 1000;
+    const age = this.mainRefreshAgeMs(t.durations) ?? 2 * 60 * 60 * 1000;
     if (this.now() - t.notLocallyVerifiedAt <= Math.max(0, age)) return;
     const snap = this.health.snapshot();
     if (!(snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.reason === 'unverified-too-long'))) return;
@@ -6832,7 +6858,7 @@ export class LocalVerifyService {
       policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now };
     if (this.localMainBaselineAt === null || !this.creditBudget.compatible(this.localMainBaselineAt, this.equalTreeMainCredits)) return false;
     if (this.equalTreeMainCredits === 0 && matchingLocalMainReceipt(trust, { ...expected, head }, lease)) return true;
-    const age = refreshAgeMs(trust.durations, MAIN_HEALTH_LIMITS.unverifiedSuspectMs) ?? 2 * 60 * 60_000;
+    const age = this.mainRefreshAgeMs(trust.durations) ?? 2 * 60 * 60_000;
     if (trust.notLocallyVerifiedAt !== null && now - trust.notLocallyVerifiedAt > Math.max(0, age)) return false;
     const proof = this.openingCredit;
     const r = proof?.receipt;
@@ -7611,7 +7637,7 @@ export class LocalVerifyService {
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 6 h bound alone.
     if (e.kind === 'main' && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
-    if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
+    if (e.kind === 'main' && !this.peerMainAllowed()) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
     // The same active grace holds a routine main on either path. Rechecked at
     // reservation after the peer/protected-head awaits; PR choices remain eligible.
@@ -9219,7 +9245,7 @@ export class LocalVerifyService {
     return {
       localAnchor: t?.anchor ? { headSha: t.anchor.head, ageMs: Number.isFinite(anchorAt) ? Math.max(0, now - anchorAt) : 0 } : null,
       notLocallyVerifiedSinceMs: t && t.notLocallyVerifiedAt !== null ? now - t.notLocallyVerifiedAt : null,
-      refreshAgeMs: t ? refreshAgeMs(t.durations, MAIN_HEALTH_LIMITS.unverifiedSuspectMs) : null,
+      refreshAgeMs: t ? this.mainRefreshAgeMs(t.durations) : null,
       mainKeptLocal: this.mainKeptLocalCount,
       peers: this.configuredPeers().map((p) => {
         const q = t?.quarantine[p.machineId];
@@ -9257,7 +9283,7 @@ export class LocalVerifyService {
     const age = this.health.unverifiedAge();
     this.health.noteUnverifiedAge(
       olderClock(age.unknownSince ?? this.mainObs.oldestUnverifiedAt, this.cfg.peerOnly ? null : this.trust().notLocallyVerifiedAt),
-      { atLeast: age.unknownSince !== null },
+      { atLeast: age.unknownSince !== null, limitMs: this.mainClock().suspectMs },
     );
     if (!this.cfg.peerOnly) this.maybeEnqueueLocalCorroboration();
     if (!this.cfg.peerOnly) await this.pollPeers().catch((e) => this.audit({ event: 'peer-poll-error', detail: e instanceof Error ? e.message : String(e) }));
@@ -10204,7 +10230,7 @@ export class LocalVerifyService {
       this.routineMainGrace.until = this.now();
     }
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.
-    if (entry.kind === 'main' && !this.cfg.peerOnly && this.mainOnPeersOn() && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) this.mainKeptLocalCount++;
+    if (entry.kind === 'main' && !this.cfg.peerOnly && this.mainOnPeersOn() && !this.peerMainAllowed()) this.mainKeptLocalCount++;
     this.start(entry);
   }
 
@@ -10215,7 +10241,7 @@ export class LocalVerifyService {
     const target = cur === null ? null : (this.releaseAlias.get(cur) ?? cur);
     // SEC-113 D2.3: while main is routed here, only this machine's own verdicts count as covered
     // (peers can write `lastGreenHead` and `verifiedMainHeads`), so a head a peer called green still runs.
-    const local = !this.cfg.peerOnly && this.mainOnPeersOn() && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed;
+    const local = !this.cfg.peerOnly && this.mainOnPeersOn() && !this.peerMainAllowed();
     const alreadyCovered = target !== null && cur !== null && (local
       ? (target === this.trust().anchor?.head || this.trust().locallyVerified.includes(target))
       : (target === this.health.snapshot().lastGreenHead || this.verifiedMainHeads.includes(target) || this.mainSupersededAt.has(cur)));
@@ -10559,7 +10585,7 @@ export class LocalVerifyService {
       || this.mainBaselineRequired()) return selected;
     const main = admissible.find((entry) => entry.kind === 'main' && (entry.notBefore === undefined || entry.notBefore <= now));
     if (!main || main.explicitRerun || this.queue.some((entry) => entry.kind === 'main' && entry.explicitRerun)) return selected;
-    const latest = routineMainGroupLatestStart(oldest, MAIN_FAIR_SHARE_MS, MAIN_HEALTH_LIMITS.unverifiedSuspectMs);
+    const latest = routineMainGroupLatestStart(oldest, MAIN_FAIR_SHARE_MS, this.mainClock().suspectMs);
     if (selected.kind !== 'main') {
       // Normal ordering already picks a ready group. Keep it local through the
       // existing starting/dispatching reservation, only if its runtime fits.

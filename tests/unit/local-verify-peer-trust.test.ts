@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   emptyPeerTrust, holdingDecision, matchingLocalMainReceipt, noteDuration, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn,
-  readPeerTrust, refreshAgeMs, rememberPeerGreen, resetHoldingState, writePeerTrust, PEER_TRUST_LIMITS,
+  lastLocalHour, readPeerTrust, refreshAgeMs, rememberPeerGreen, resetHoldingState, writePeerTrust, PEER_TRUST_LIMITS,
 } from '../../src/localVerify/peerTrust.js';
 
 const H = 3 * 60 * 60 * 1000;
@@ -65,6 +65,25 @@ describe('refresh age and routing', () => {
     expect(refreshAgeMs(ten(20 * MIN), 2 * H)).toBe(4 * 60 * MIN);
     expect(refreshAgeMs(ten(90 * MIN), H)).toBe(H - 135 * MIN); // 45 minutes
     expect(refreshAgeMs(ten(120 * MIN), H)!).toBeLessThanOrEqual(0);
+  });
+  it('a check due from a local hour: one moment a day, also where the clock change removes or repeats that hour', () => {
+    const at = (day: number, h: number, m = 0) => new Date(2026, 5, day, h, m).getTime();
+    expect(lastLocalHour(at(10, 1, 59), 2)).toBe(at(9, 2));
+    expect(lastLocalHour(at(10, 2), 2)).toBe(at(10, 2));
+    expect(lastLocalHour(at(10, 23), 2)).toBe(at(10, 2));
+    const before = process.env.TZ;
+    try {
+      for (const [zone, start] of [['America/Los_Angeles', '2027-03-13T20:00:00Z'], ['Europe/Berlin', '2026-10-24T10:00:00Z']] as const) {
+        process.env.TZ = zone;
+        const seen: number[] = [];
+        for (let t = Date.parse(start), end = t + 48 * 60 * MIN; t < end; t += 10 * MIN) {
+          const due = lastLocalHour(t, 2);
+          expect(due).toBeLessThanOrEqual(t);
+          if (seen.at(-1) !== due) seen.push(due);
+        }
+        expect([zone, seen.length]).toEqual([zone, 3]); // the one before the start, then one each night
+      }
+    } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
   });
   it('routing to peers needs an anchor, a measurement, room in the bound, and a second clock younger than the refresh age', () => {
     const s = emptyPeerTrust();

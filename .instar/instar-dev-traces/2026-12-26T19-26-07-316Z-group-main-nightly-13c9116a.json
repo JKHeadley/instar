@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-main-nightly",
+  "sessionId": "fb779d0c-3832-42fc-9972-aa4aa819b39c",
+  "timestamp": "2026-12-26T19:26:07.316Z",
+  "artifactPath": "upgrades/side-effects/group-main-nightly.md",
+  "artifactSha256": "1d2c34377a478827ca2d24be47c0e7995b0e99dce4a7dbc0c207bd458a75118b",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-check-by-clock.md",
+    "src/data/feature-ladders.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/unit/local-verify-peer-trust.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two numbers and the hour of an existing clock; what a check does and what a landing needs are unchanged.",
+  "eli16Path": "upgrades/side-effects/main-nightly.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-nightly.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9428449567632698e34bc17da362bb4669edf8c5ef403008ae7bd9b45a330ba3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T19:26:07.815Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/mainHealth.test.ts",
+      "howCaught": "Steady state is bounded to one check a day: the case \"one check a day, due from 02:00 and not before\" fails if the clock orders a second one in the same day."
+    }
+  }
+}

@@ -205,6 +205,7 @@ function svcSetup(opts: { stateDir?: string; startAt?: number; healthy?: boolean
   const signalDetails: Array<{ key: string; detail: Record<string, unknown> }> = [];
   const healthChanges: string[] = [];
   let t = opts.startAt ?? Date.parse('2026-10-21T12:00:00.000Z');
+  let holders: number[] = [];
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views?.[pr] ?? null,
     baseHead: async (branch) => Object.values(opts.views ?? {}).find((v) => v.baseRefName === branch)?.baseRefOid ?? null,
@@ -218,7 +219,7 @@ function svcSetup(opts: { stateDir?: string; startAt?: number; healthy?: boolean
     isGroupAlive: () => false,
     killGroup: () => {},
     readProcessArgs: async () => null,
-    foreignSuiteHolders: () => [],
+    foreignSuiteHolders: () => holders.map((pid) => ({ pid })),
     isAncestor: async (a, d) => (opts.ancestor ? opts.ancestor(a, d) : false),
     signal: (k, d) => { signals.push(k); signalDetails.push({ key: k, detail: d }); },
     ...(opts.commitInfo ? { commitInfo: opts.commitInfo } : {}),
@@ -240,7 +241,7 @@ function svcSetup(opts: { stateDir?: string; startAt?: number; healthy?: boolean
   };
   const inputOf = (i: number) => JSON.parse(fs.readFileSync(spawned[i].inputPath, 'utf-8')) as { pr: number; headSha: string; baseSha: string; kind?: string };
   const auditLines = () => fs.readFileSync(path.join(stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { svc, stateDir, spawned, signals, signalDetails, healthChanges, finish, inputOf, auditLines, advance: (ms: number) => { t += ms; }, now: () => t };
+  return { svc, stateDir, spawned, signals, signalDetails, healthChanges, finish, inputOf, auditLines, setHolders: (h: number[]) => { holders = h; }, advance: (ms: number) => { t += ms; }, now: () => t };
 }
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
 const view = (pr: number, head: string): PrView => ({ author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: head, baseRefName: 'main', baseRefOid: sha('b') });
@@ -332,22 +333,72 @@ describe('LocalVerifyService — the main verify', () => {
       expect(s.signals).not.toContain('local-verify:main-unverified');
     });
 
-    it('on, with ten measured runs: one landing and no other, the check starts after 4 hours and main stays healthy until it ends', async () => {
-      const s = await verified(true);
+    /** A machine with ten measured runs, main checked by itself at 10:00 local time, and a landing one minute later. */
+    const measured = async () => {
+      const s = await verified(true, { startAt: new Date(2026, 11, 26, 10, 0).getTime() });
       const trust = (s.svc as unknown as { trust(): { durations: number[]; notLocallyVerifiedAt: number | null } }).trust();
       trust.durations = Array.from({ length: 10 }, () => 50 * MIN);
-      s.svc.noteMainHead(sha('2')); // the landing: the clock starts here
-      const seen = s.now();
-      expect(trust.notLocallyVerifiedAt).toBe(seen);
+      s.advance(MIN); s.svc.noteMainHead(sha('2')); // the landing: the clock starts here
+      expect(trust.notLocallyVerifiedAt).toBe(s.now());
       s.advance(2 * MIN); s.svc.noteMainHead(sha('2')); await s.svc.settle();
-      s.advance(seen + 240 * MIN - s.now()); await s.svc.tick();
+      return { s, trust, until: async (day: number, h: number, m: number) => { s.advance(new Date(2026, 11, day, h, m).getTime() - s.now()); await s.svc.tick(); } };
+    };
+
+    it('on, with ten measured runs: one check a day, due from 02:00 and not before, and main stays healthy all day', async () => {
+      const { s, until } = await measured();
+      for (const [d, h, m] of [[26, 14, 2], [26, 23, 0], [27, 1, 59]]) await until(d!, h!, m!);
       expect(s.spawned).toHaveLength(1);
-      s.advance(MIN); await s.svc.tick();
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      await until(27, 2, 1);
       expect(s.spawned).toHaveLength(2);
       expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('2') });
-      s.advance(60 * MIN); await s.svc.tick();
-      expect(s.svc.mainHealth().state).toBe('healthy');
+      await until(27, 2, 10); s.svc.noteMainHead(sha('3')); await s.svc.settle(); // lands while the check runs
+      await until(27, 2, 40);
+      const at = new Date(s.now()).toISOString();
+      await s.finish(1, ok({ ...mainRecord(sha('2'), 'success'), startedAt: at, finishedAt: at }));
+      await until(27, 12, 0); await until(28, 1, 59);
+      expect(s.spawned).toHaveLength(2); // the new landing waits for its own night
+      await until(28, 2, 1);
+      expect(s.spawned).toHaveLength(3);
+      expect(s.inputOf(2)).toMatchObject({ kind: 'main', headSha: sha('3') });
       expect(s.signals).not.toContain('local-verify:main-unverified');
+    });
+
+    it('on, a busy night: the check stays due and starts when the machine is free; after 30 hours without it main is suspect', async () => {
+      const { s, until } = await measured();
+      s.setHolders([999]);
+      await until(27, 2, 1); await until(27, 9, 0);
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.snapshot().queue.map((e) => [e.kind, e.headSha])).toEqual([['main', sha('2')]]);
+      await until(27, 16, 1);
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      await until(27, 16, 2);
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
+      s.setHolders([]); await s.svc.tick();
+      expect(s.spawned).toHaveLength(2);
+    });
+
+    it('on, the machine is off from 01:00 to 10:00: the check is due when it is back, and main is still healthy', async () => {
+      const { s, until } = await measured();
+      await until(27, 1, 0); s.svc.shutdown();
+      const n = svcSetup({ commitInfo: plain, stateDir: s.stateDir, startAt: new Date(2026, 11, 27, 10, 0).getTime() });
+      n.svc.setMainCheckByClock(() => true);
+      await n.svc.boot();
+      for (const _ of [1, 2]) { n.svc.noteMainHead(sha('2')); await n.svc.settle(); }
+      await n.svc.tick();
+      expect(n.spawned).toHaveLength(1);
+      expect(n.inputOf(0)).toMatchObject({ kind: 'main', headSha: sha('2') });
+      expect(n.svc.mainHealth().state).toBe('healthy');
+      n.svc.shutdown();
+    });
+
+    it('switched off during the day: the short limits are back at once', async () => {
+      const { s, until } = await measured();
+      await until(26, 17, 0); // 7 hours after the landing
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      s.setHolders([999]); s.svc.setMainCheckByClock(() => false); await s.svc.tick();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', reason: 'unverified-too-long' });
+      expect(s.svc.snapshot().queue.map((e) => e.kind)).toEqual(['main']);
     });
 
     it('on, restarted during the wait: the check is still owed and starts on the same clock', async () => {

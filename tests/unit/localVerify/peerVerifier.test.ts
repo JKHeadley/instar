@@ -3427,6 +3427,21 @@ describe('a main verify on whichever host is free', () => {
       expect(trustOf(c.stateDir)).toMatchObject({ anchor: { head: HEAD }, notLocallyVerifiedAt: null });
     });
 
+    it('mainCheckByClock on: no own check by day, then the daily one stays here and never goes to a peer', async () => {
+      const { c } = await peerGreen();
+      c.svc.setMainCheckByClock(() => true);
+      const seen = trustOf(c.stateDir).notLocallyVerifiedAt as number;
+      const night = new Date(seen); night.setHours(2, 0, 0, 0); if (night.getTime() <= seen) night.setDate(night.getDate() + 1);
+      const mains = () => c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => [e.headSha, !!e.remote]);
+      c.advance(night.getTime() - 60_000 - c.now()); await c.svc.tick(); await c.flush();
+      expect(mains()).toEqual([]);
+      expect(c.svc.mainHealth().state).toBe('healthy');
+      c.advance(2 * 60_000); await c.svc.tick();
+      expect(mains()).toEqual([[HEAD, false]]);
+      c.setForeignHolders([]); await c.svc.tick(); await c.runTimers();
+      expect(JSON.parse(fs.readFileSync(c.spawned[0]!.inputPath, 'utf-8'))).toMatchObject({ kind: 'main', headSha: HEAD });
+    });
+
     it('this machine\'s own red on the head a peer called green quarantines that peer and, with no third machine, tells the owner', async () => {
       const { c } = await peerGreen();
       c.advance(4 * H + 60_000);
