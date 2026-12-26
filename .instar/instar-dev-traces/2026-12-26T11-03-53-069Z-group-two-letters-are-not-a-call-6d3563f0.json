@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-two-letters-are-not-a-call",
+  "sessionId": "4d232f91-a241-424b-a926-6c38e2ea36c4",
+  "timestamp": "2026-12-26T11:03:53.069Z",
+  "artifactPath": "upgrades/side-effects/group-two-letters-are-not-a-call.md",
+  "artifactSha256": "e4d675c10f2357def25baa0fa98aa5da2d4ad1c6f07ea2d438091ecddafac35d",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One text check in one generated hook reads a plain variable and a quoted search word as ordinary words under narrow conditions; every other rule is unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/two-letters-are-not-a-call.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-letters-are-not-a-call.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e0a7afda4b6955e3cc8ea0929f1930a55ba050b90e07db786c91303ad19800f5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T11:03:53.325Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added"
+  }
+}
