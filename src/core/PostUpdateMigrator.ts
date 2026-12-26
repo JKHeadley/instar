@@ -23709,7 +23709,10 @@ ${DANGEROUS_COMMAND_ANCHOR_CHECK}
 # -e: a pattern that starts with "-" is a pattern, not a grep option.
 # The setup template's plain-SQL ask-first rules (DROP/TRUNCATE/DELETE FROM) are deliberately NOT here:
 # updated agents have long run without them and routine sqlite maintenance would start blocking (SEC-043).
-for pattern in "rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset" "instar[^ ]* nuke" "cli.js nuke"; do
+ALWAYS_BLOCK_PATTERNS=("rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset" "instar[^ ]* nuke" "cli.js nuke")
+# Nothing in the list can match: the loop below has nothing to do.
+if guard_no_match -qi "\${ALWAYS_BLOCK_PATTERNS[@]}"; then ALWAYS_BLOCK_PATTERNS=(); fi
+for pattern in "\${ALWAYS_BLOCK_PATTERNS[@]}"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
     # Only inside text that is data (a message, a heredoc body, a search): not a command.
     guard_anchor_verdict "$pattern" >/dev/null 2>&1
@@ -23754,7 +23757,10 @@ if echo "$INPUT" | grep -qiE 'git +push[^|;&]*--force-with-lease'; then
 fi
 
 # Risky commands — behavior depends on safety level
-for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" "git clean -fd" "git +([^|;&]* +)?reset +([^|;&]* +)?--hard" "git +([^|;&]* +)?clean +([^|;&]* +)?(-[a-zA-Z]*f|--force)" "git +([^|;&]* +)?push +([^|;&]* +)?(--force|-f)([^a-zA-Z0-9-]|$)" "prisma db push" "prisma migrate deploy"; do
+RISKY_PATTERNS=("rm -rf \\." "git push --force" "git push -f" "git reset --hard" "git clean -fd" "git +([^|;&]* +)?reset +([^|;&]* +)?--hard" "git +([^|;&]* +)?clean +([^|;&]* +)?(-[a-zA-Z]*f|--force)" "git +([^|;&]* +)?push +([^|;&]* +)?(--force|-f)([^a-zA-Z0-9-]|$)" "prisma db push" "prisma migrate deploy")
+# Nothing in the list can match: the loop below has nothing to do.
+if guard_no_match -qiE "\${RISKY_PATTERNS[@]}" && guard_no_word_check "\${RISKY_PATTERNS[@]}"; then RISKY_PATTERNS=(); fi
+for pattern in "\${RISKY_PATTERNS[@]}"; do
   if echo "$INPUT" | grep -qiE -e "$pattern" || guard_needs_word_check "$pattern"; then
     # Only inside text that is data (a message, a heredoc body, a search): not a command.
     guard_anchor_verdict "$pattern" >/dev/null 2>&1

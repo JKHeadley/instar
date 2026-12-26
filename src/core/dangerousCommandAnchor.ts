@@ -691,6 +691,24 @@ guard_needs_word_check() {
   esac
 }
 
+# One question ahead of a pattern loop, with the loop's own flags, patterns and input. True only on a clean "no
+# match": echo ended with 0 and grep with 1. Every other end, a missing grep included, leaves the loop as it is.
+guard_no_match() {
+  local flags="$1" p
+  shift
+  for p in "$@"; do set -- "$@" -e "$p"; shift; done
+  echo "$INPUT" | grep "$flags" "$@" 2>/dev/null
+  [ "$PIPESTATUS $?" = "0 1" ]
+}
+
+# The risky loop also asks guard_needs_word_check, which sees forms that grep does not.
+guard_no_word_check() {
+  local p
+  for p in "$@"; do
+    if guard_needs_word_check "$p"; then return 1; fi
+  done
+}
+
 # The root, home and raw-device rules in every spelling: split or reordered flags, quoted targets.
 if printf '%s' "$INPUT" | grep -qiE '(rm|dd)([^A-Za-z0-9_]|$)'; then
   GUARD_ANCHOR_HIT=$(guard_anchor_verdict "rm -rf /" "rm -rf ~" "dd if=")
