@@ -151,6 +151,8 @@ export interface AssembleOptions {
   now?: number;
   /** Parts already built for this topic (the stager shares one build between the packet and the keep text). */
   built?: BuiltParts;
+  /** How many messages of the topic could not be read in before this build (0: all are in). */
+  notReadIn?: number;
 }
 
 /** One rendered protected row: where its verbatim text sits in a packet. */
@@ -404,6 +406,7 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   const group = (g: number) => rest.filter((id) => groupOf(id) === g);
   const byAge = (a: string, b: string) => ageOf(a) - ageOf(b);
   const protectedPriority = [...anchorIds, ...group(0).sort(byAge), ...group(1).sort(byAge), ...group(2), ...group(3)];
+  if (o.notReadIn) notes.recent.push(`${o.notReadIn} older message(s) of this conversation are not read in yet and are missing in this packet; the next one reads on. Search the history before you say that something was never said.`);
   // What the selection above left out is counted, never silent: a message quoted or named in any part is not left out.
   const inPacket = new Set<number | undefined>([...missingRows, ...parts.flatMap((p) => [p.quotes, ...p.spans.map((s) => s.messageId)])]);
   const leftOut = new Set(allOps.map((u) => u.rows![0].messageId).filter((m) => !inPacket.has(m))).size;
@@ -886,8 +889,8 @@ export interface StandingPacketStagerDeps {
   rows: PacketRowSource;
   /** The topic's TopicIntent file (live-set phase and re-reference floor); null when unavailable. */
   intent?: (topicId: number) => TopicIntentFile | null;
-  /** Bring the topic's owner marks (U) up to date; never touches the ledger, so it can never ask the operator anything. */
-  refreshCorpus?: (topicId: number) => void;
+  /** Bring the topic's owner marks (U) up to date; how many messages are still not read in. Never touches the ledger, so it can never ask the operator anything. */
+  refreshCorpus?: (topicId: number) => number | void;
   /** Is this restored message the operator's own (sender and not forwarded)? Absent: none is shown. */
   restoredIsOperators?: (topicId: number, messageId: number) => boolean;
   /** This machine's live Claude Code sessions bound to the topic (Instar session ids), for the keep-instructions. */
@@ -955,11 +958,12 @@ export class StandingPacketStager {
     const fullPacketPath = fullPacketPathFor(this.d.stateDir, topicKey);
     this.sweepEndedKeep();
     // A quiet topic keeps old owner marks until its next turn: bring them up to date before its words are chosen.
-    try { this.d.refreshCorpus?.(topicId); } catch { /* @silent-fallback-ok — the packet is built from the marks as they stand, as before */ }
+    let notReadIn = 0;
+    try { notReadIn = Number(this.d.refreshCorpus?.(topicId) ?? 0); } catch { /* @silent-fallback-ok — the packet is built from the marks as they stand, as before */ }
     let packet: StandingPacket;
     let built: BuiltParts;
     try {
-      built = buildParts(this.d.store, this.d.rows, topicKey, { fullPacketPath, intent, now: this.now() });
+      built = buildParts(this.d.store, this.d.rows, topicKey, { fullPacketPath, intent, now: this.now(), notReadIn });
       packet = assembleStandingPacket(this.d.store, this.d.rows, topicKey, { fullPacketPath, intent, now: this.now(), built });
     } catch (e) {
       this.st.stageErrors++;

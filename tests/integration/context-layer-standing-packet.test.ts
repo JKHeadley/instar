@@ -142,6 +142,42 @@ describe('standing packet — real AgentServer', () => {
     expect(b.layers!.store.read(String(T), 'u', 'm-11')!.data).toMatchObject({ label: 'recovered', authority: 'none' });
   });
 
+  describe('a machine that takes a conversation over has its messages, but has read none of them in', () => {
+    const N = 650;
+    async function takenOver(now?: () => number) {
+      const b = await boot({ layers: true });
+      const uc = new UserCorpus({ store: b.layers!.store, rows: b.topicMemory, isOperator: ({ senderKey }) => senderKey === 'telegram:42', machine: 'm_it', now });
+      b.layers!.attachUserCorpus(uc);
+      for (let i = 1; i <= N; i++) {
+        const text = `Rule ${i}: water tree number ${i} at dawn.`;
+        b.topicMemory.insertMessage({ messageId: 100 + i, topicId: T, text, fromUser: true, telegramUserId: 42, timestamp: new Date(Date.UTC(2026, 8, 2, 10, i)).toISOString(), sessionName: null, origin: 'imported' });
+        // Marked on the other machine, and copied here.
+        if ([1, 300, N].includes(i)) b.layers!.store.writeDerived(String(T), 'u-lasting', `m-${100 + i}`, { lasting: true, quoteSha256: rowRefFor(100 + i, text).sha256 }, meta);
+      }
+      const build = () => {
+        expect(b.layers!.standingPacket()!.stageNow(String(T)).ok).toBe(true);
+        const read = (f: string) => fs.readFileSync(path.join(standingPacketDir(b.stateDir), `${T}${f}`), 'utf-8');
+        return { rules: [...read('.lasting.md').matchAll(/: Rule (\d+):/g)].map((m) => Number(m[1])), missing: Number(/^(\d+) older message\(s\) of this conversation are not read in yet/m.exec(read('.md'))?.[1] ?? 0) };
+      };
+      return { build };
+    }
+
+    it('the first packet already has all his lasting messages, the newest as well', async () => {
+      const { build } = await takenOver();
+      expect(build()).toEqual({ rules: [N, 300, 1], missing: 0 });
+    });
+
+    it('cut short by its time it has the newest and says how many are missing; the next packet reads on', async () => {
+      // Every look at the clock is later than the limit allows: one page and the newest page, no more.
+      let at = Date.UTC(2026, 10, 10);
+      const { build } = await takenOver(() => (at += 5_000));
+      expect(build()).toEqual({ rules: [N, 1], missing: N + 2 - 2 * 200 });
+      expect(build()).toEqual({ rules: [N, 300, 1], missing: N + 2 - 3 * 200 });
+      build();
+      expect(build()).toEqual({ rules: [N, 300, 1], missing: 0 });
+    });
+  });
+
   it('layers off: 503', async () => {
     const b = await boot({ layers: false });
     const res = await auth(request(b.server.getApp()).get(`/topic/${T}/standing-packet`));

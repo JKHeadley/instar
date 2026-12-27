@@ -673,7 +673,9 @@ export class MessageRouter implements IMessageRouter {
       result.notice = unknownAgentNotice(to.agent, this.config.localAgent);
     } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
       result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
-        + 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.';
+        + (delivery.waitsForPlace
+          ? 'It waits and is delivered as soon as there is room. Do not send it again.'
+          : 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.');
     } else if (isLocalAgent && delivery?.phase === 'failed'
       && addressFailure(delivery.failureReason)) {
       // A concurrent delivery attempt may already have recorded the refusal.
@@ -1105,6 +1107,7 @@ export class MessageRouter implements IMessageRouter {
           deliveryPending: true,
         };
         delete envelope.delivery.holderPending;
+        delete envelope.delivery.waitsForPlace;
         try { await this.store.updateDelivery(envelope.message.id, envelope.delivery); } catch (err) {
           // @silent-fallback-ok: leave the persisted envelope for recovery; never type without a durable pin
           console.warn(`[message-router] pin write failed for ${envelope.message.id}: ${err instanceof Error ? err.message : err}`);

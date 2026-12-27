@@ -3,7 +3,7 @@
  * the running retry delivers it. Real store, router, address lookup, retry manager and stored
  * limits. The sessions are made up and the start is a stand-in: nothing is really started.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -241,6 +241,122 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     expect(starts).toHaveLength(1);
     expect((await send('demo-part-530')).notice).toContain('too few session places are free');
     release();
+  });
+
+  describe('a message that finds no room waits for it', () => {
+    let time: number;
+    const given: string[] = [];
+    /** Lets time pass and runs the retry every fifteen seconds, as the server does. */
+    const passes = async (ms: number) => {
+      for (const end = time + ms; time < end;) { time += 15_000; clock = time; await retry.runRecoveryCycle(); }
+    };
+    beforeEach(() => {
+      time = clock; given.length = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => time);
+      (retry as unknown as { config: { onDeadLetter: (e: unknown, reason: string) => void } }).config.onDeadLetter = (_e, reason) => { given.push(reason); };
+    });
+    afterEach(() => { vi.restoreAllMocks(); });
+    const phase = async (id: string) => (await store.get(id))?.delivery.phase;
+
+    it('far longer than the usual minutes, also over a server restart, and is typed once when a place is free', async () => {
+      closed(590);
+      places = { max: 14, running: 11 };
+      const sent = await send('demo-part-590');
+      expect(sent.notice).toContain('It waits and is delivered as soon as there is room. Do not send it again.');
+      await passes(HOUR);
+      serverStarts();
+      await passes(HOUR);
+      expect(await phase(sent.messageId)).toBe('received');
+      expect(starts).toHaveLength(0);
+      places = { max: 14, running: 10 };
+      await passes(5 * MINUTE);
+      expect(starts.map((s) => s.key)).toEqual(['telegram:590']);
+      expect(typed.map((t) => t.to)).toEqual(['demo-again-1']);
+      expect((await store.get(sent.messageId))?.delivery.waitsForPlace).toBeUndefined();
+      expect(given).toEqual([]);
+    });
+
+    it('two for one conversation both arrive, with one start', async () => {
+      closed(591);
+      places = { max: 14, running: 11 };
+      await send('demo-part-591'); await send('demo-part-591');
+      await passes(20 * MINUTE);
+      places = { max: 14, running: 10 };
+      await passes(5 * MINUTE);
+      expect(starts).toHaveLength(1);
+      expect(typed.map((t) => t.to)).toEqual(['demo-again-1', 'demo-again-1']);
+    });
+
+    it('the seventh in an hour is started when the hour is over', async () => {
+      for (let t = 592; t < 599; t++) closed(t);
+      for (let t = 592; t < 598; t++) await send(`demo-part-${t}`);
+      const seventh = await send('demo-part-598');
+      expect(seventh.notice).toContain('It waits and is delivered as soon as there is room');
+      await passes(50 * MINUTE);
+      expect(starts).toHaveLength(6);
+      await passes(15 * MINUTE);
+      expect(starts).toHaveLength(7);
+      expect(await phase(seventh.messageId)).toBe('delivered');
+    });
+
+    it('is given up at its own time limit, and the sender hears why', async () => {
+      closed(599);
+      places = { max: 14, running: 11 };
+      const sent = await send('demo-part-599');
+      const envelope = (await store.get(sent.messageId))!;
+      envelope.message.ttlMinutes = 30;
+      await store.updateEnvelope(envelope);
+      await passes(31 * MINUTE);
+      expect(given).toHaveLength(1);
+      expect(given[0]).toContain('there was no room until its time ran out');
+      expect(given[0]).toContain('too few session places are free');
+      expect(starts).toHaveLength(0);
+    });
+
+    it.each([
+      ['paused', { paused: true, closed: false }, 'it is paused'],
+      ['finished', { paused: false, closed: true }, 'has not been delivered'],
+    ])('but not for a %s conversation: that one is given up after the usual few minutes', async (_name, state, words) => {
+      closed(601);
+      places = { max: 14, running: 11 };
+      project = () => state;
+      const sent = await send('demo-part-601');
+      expect(sent.notice).toContain(words);
+      expect(sent.notice).toContain('The server will retry for a few minutes and then give up');
+      expect((await store.get(sent.messageId))?.delivery.waitsForPlace).toBeUndefined();
+      await passes(8 * MINUTE);
+      expect(given).toHaveLength(1);
+      expect(given[0]).not.toContain('there was no room');
+      expect(starts).toHaveLength(0);
+    });
+
+    it('goes to a session that somebody else opened meanwhile, and no longer counts as waiting', async () => {
+      closed(602);
+      places = { max: 14, running: 11 };
+      const sent = await send('demo-part-602');
+      expect((await store.get(sent.messageId))?.delivery.waitsForPlace).toBe(true);
+      await passes(20 * MINUTE);
+      running(602, 'demo-other-1');
+      await passes(3 * MINUTE);
+      expect(typed.map((t) => t.to)).toEqual(['demo-other-1']);
+      expect((await store.get(sent.messageId))?.delivery.waitsForPlace).toBeUndefined();
+      expect(starts).toHaveLength(0);
+    });
+
+    it('has the usual few minutes once there is room but the session does not come up', async () => {
+      closed(600);
+      places = { max: 14, running: 11 };
+      comesUp = false;
+      const sent = await send('demo-part-600');
+      await passes(HOUR);
+      places = { max: 14, running: 10 };
+      await passes(4 * MINUTE);
+      expect(starts).toHaveLength(1);
+      expect(given).toEqual([]);
+      await passes(5 * MINUTE);
+      expect(await store.get(sent.messageId)).toBeNull();
+      expect(given).toHaveLength(1);
+    });
   });
 
   it('is not started when the operator stopped it before it was closed as idle, also after a server restart', async () => {

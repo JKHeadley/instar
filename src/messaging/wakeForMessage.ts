@@ -192,7 +192,8 @@ export class MessageWaker {
 
   /**
    * A message found no session. Starts the conversation when every bound allows it. Returns
-   * words for the sender, or null when the sender hears what it hears today. Never throws and
+   * words for the sender, or null when the sender hears what it hears today. When only room is
+   * missing, the message is marked as waiting for it. Never throws and
    * never waits for the start.
    */
   consider(envelope: MessageEnvelope): string | null {
@@ -209,6 +210,7 @@ export class MessageWaker {
     const m = envelope.message;
     if (m.type === 'delivery-notice') return null;
     if (m.report === true) return 'This message is marked as a report. Reports do not request a conversation start. If it asks for work, omit report:true.';
+    delete envelope.delivery.waitsForPlace; // judged anew on every try
     const start = this.d.start();
     if (!start || this.d.serverUptimeMs() < QUIET_AFTER_SERVER_START_MS) return null;
     const sessions = this.d.sessions();
@@ -233,14 +235,17 @@ export class MessageWaker {
     if (state.wakes.some((w) => w.firstMessageId === m.id)) return null;
     const lastHour = state.wakes.filter((w) => now - w.at < HOUR_MS);
     if (lastHour.some((w) => w.topicId === topicId)) return 'a start was already tried for a waiting message within the last hour';
-    if (lastHour.length >= WAKES_PER_HOUR) return `it was not started, because ${WAKES_PER_HOUR} conversations were already started for waiting messages within the last hour`;
     const { max, running } = this.d.places();
-    if (!(running + this.starting + 1 + PLACES_KEPT_FREE <= max)) return 'it was not started, because too few session places are free';
+    const noRoom = lastHour.length >= WAKES_PER_HOUR
+      ? `it was not started, because ${WAKES_PER_HOUR} conversations were already started for waiting messages within the last hour`
+      : running + this.starting + 1 + PLACES_KEPT_FREE <= max ? undefined : 'it was not started, because too few session places are free';
 
-    // Read last, because it is by far the largest record.
+    // Read after the counts, because it is by far the largest record; before the mark, because a paused or finished
+    // conversation is not started when there is room either.
     const project = this.d.project(topicId);
     if (project.closed) return null;
     if (project.paused) return 'it is paused, so this message did not start it';
+    if (noRoom) { envelope.delivery.waitsForPlace = true; return noRoom; }
 
     // Stored before the start: a second message at the same moment, or after a restart, finds it.
     const tell = lastHour.length + 1 === WAKES_PER_HOUR && !(now - (state.toldAt ?? -Infinity) < HOUR_MS);
@@ -255,7 +260,7 @@ export class MessageWaker {
       .then((r) => console.log(`[message-wake] conversation ${topicId} for message ${m.id}: ${r.started ? 'started' : 'not started'} (${r.reason})`))
       .catch((err) => console.warn(`[message-wake] conversation ${topicId}: the start failed: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => { this.starting--; });
-    if (tell) this.d.tellChief(`${WAKES_PER_HOUR} conversations were started for waiting messages within one hour. That is the limit: until an hour has passed since the first of them, further messages to closed conversations wait and are given up as before.`);
+    if (tell) this.d.tellChief(`${WAKES_PER_HOUR} conversations were started for waiting messages within one hour. That is the limit: until an hour has passed since the first of them, further messages to closed conversations wait.`);
     return 'it is being started for this message';
   }
 

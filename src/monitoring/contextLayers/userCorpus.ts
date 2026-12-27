@@ -67,6 +67,9 @@ export const QUOTE_MIN_WORDS = 5;
  * small write, and the current message's own row is always listed first.
  */
 export const REFRESH_ROWS = 200;
+/** Before a packet is built, at most so many pages and so long: a large history must not hold up a start. */
+export const READ_IN_PAGES = 50;
+export const READ_IN_MS = 1_000;
 /** Agent rows scanned back for referent candidates, and candidates offered. */
 const CANDIDATE_SCAN = 12;
 const CANDIDATES = 3;
@@ -77,7 +80,7 @@ export const tokensForChars = (chars: number): number => Math.ceil(chars / 4);
 
 /** The minimal TopicMemory surface U reads. */
 export interface UserCorpusRowSource {
-  getUserCorpusRows(topicId: number, opts?: { afterRowId?: number; limit?: number; messageId?: number }): { rows: Array<{ rowId: number; message: TopicMessage }>; complete: boolean; maxRowId: number };
+  getUserCorpusRows(topicId: number, opts?: { afterRowId?: number; limit?: number; messageId?: number; newest?: boolean }): { rows: Array<{ rowId: number; message: TopicMessage }>; complete: boolean; maxRowId: number };
   messagePrecedes(topicId: number, earlierMessageId: number, laterMessageId: number): boolean | null;
   getAgentMessagesBefore(topicId: number, messageId: number, limit?: number): TopicMessage[];
 }
@@ -489,6 +492,23 @@ export class UserCorpus {
     if (stopped) { this.backfillPending.add(topicId); return { listed, written, complete: false }; }
     if (r.complete) this.backfillPending.delete(topicId); else this.backfillPending.add(topicId);
     return { listed, written, complete: r.complete };
+  }
+
+  /**
+   * Before a packet is built: read on until every row is listed, not one page only. On a machine that takes a
+   * conversation over, thousands may wait. When one page is not enough, the newest rows come next, so that a listing
+   * cut short by its limits lacks the middle, never the newest. Returns how many rows are still not listed.
+   */
+  readIn(topicId: number): number {
+    const until = this.now() + READ_IN_MS;
+    let r = this.refresh(topicId);
+    if (r.complete) return 0;
+    for (const { rowId, message } of this.o.rows.getUserCorpusRows(topicId, { newest: true, limit: REFRESH_ROWS }).rows) this.listRow(topicId, rowId, message);
+    // A page that a failed write stopped is shorter: the next build tries it again.
+    for (let i = 1; i < READ_IN_PAGES && !r.complete && r.listed >= REFRESH_ROWS && this.now() < until; i++) r = this.refresh(topicId);
+    if (r.complete) return 0;
+    const waiting = this.o.rows.getUserCorpusRows(topicId, { afterRowId: this.watermark.get(topicId) ?? 0, limit: 10_000 }).rows;
+    return waiting.filter(({ message }) => !this.o.store.read(String(topicId), 'u', entryKeyFor(message.messageId))).length;
   }
 
   /**

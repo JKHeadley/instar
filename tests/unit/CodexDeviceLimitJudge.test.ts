@@ -262,9 +262,13 @@ describe('CodexDeviceLimitJudge.judge', () => {
     expect(r).toMatchObject({ verdict: 'not_device_limit', decidedBy: 'referee', deciders: 1 });
   });
 
-  it('Jev timeout is unavailable', async () => {
-    const r = await makeJudge({ fetchImpl: jevFetch('hang'), getConfig: () => ({ timeoutMs: 10 }), referee: refProvider(true) }).judge.judge(job());
-    expect(r).toMatchObject({ verdict: 'device_limit', decidedBy: 'referee' });
+  it('Jev out of time ends the question: no second engine, undecided, one outage report', async () => {
+    const seen: IntelligenceOptions[] = [];
+    const { judge, degradations } = makeJudge({ fetchImpl: jevFetch('hang'), getConfig: () => ({ timeoutMs: 10 }), referee: refProvider(true, seen) });
+    expect(await judge.judge(job())).toMatchObject({ verdict: 'undecided', decidedBy: 'none', reason: 'no-answer-in-time' });
+    await judge.judge(job());
+    expect(seen).toHaveLength(0);
+    expect(degradations).toHaveLength(1);
   });
 
   it('disabled ⇒ undecided, no call', async () => {
@@ -299,6 +303,91 @@ describe('budget', () => {
     expect((await judge.judge(job())).reason).toBe('cap-exhausted');
     expect((await judge.judge(job({ accountId: 'other' }))).verdict).toBe('device_limit');
     expect(calls.n).toBe(3);
+  });
+
+  it('a call without an answer is given back, so a real lockout is still judged after a slow stretch', async () => {
+    let slow = true;
+    const fetchImpl = ((u: string, i?: RequestInit) => jevFetch(slow ? 'hang' : 'device_limit')(u, i)) as unknown as typeof fetch;
+    const config = { timeoutMs: 10, maxChecksPerDay: 1, perAccountPerDay: 1 };
+    const { judge } = makeJudge({ fetchImpl, getConfig: () => config });
+    for (let i = 0; i < 3; i++) expect((await judge.judge(job())).reason).toBe('no-answer-in-time');
+    expect(judge.getCounters()).toMatchObject({ capRemaining: 1, capExhausted: 0 });
+    slow = false;
+    // Also after a restart, which counts the day again from the log.
+    const again = makeJudge({ fetchImpl, getConfig: () => config }).judge;
+    expect(await again.judge(job())).toMatchObject({ verdict: 'device_limit', decidedBy: 'jev' });
+    expect((await again.judge(job())).reason).toBe('cap-exhausted');
+  });
+
+  it('a second engine without an answer is given back as well; the answered first call counts', async () => {
+    for (const mode of ['error', 'hang'] as const) {
+      const { judge } = makeJudge({
+        fetchImpl: jevFetch('cannot_tell'), referee: refProvider(mode),
+        getConfig: () => ({ maxChecksPerDay: 10, referee: { timeoutMs: 10 } }),
+      });
+      await judge.judge(job({ accountId: mode }));
+      expect(judge.getCounters().capRemaining).toBe(mode === 'error' ? 9 : 8);
+    }
+  });
+
+  it('an unreadable reply counts and the second engine is asked; a refused connection does not count', async () => {
+    for (const [fetchImpl, left] of [
+      [(async () => new Response('not json', { status: 200 })) as unknown as typeof fetch, 0],
+      [(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch, 1],
+    ] as const) {
+      const seen: IntelligenceOptions[] = [];
+      const account = `acct-${left}`;
+      const config = { maxChecksPerDay: 1 };
+      const logPath = path.join(dir, `reply-${left}.jsonl`);
+      const { judge } = makeJudge({ fetchImpl, logPath, getConfig: () => config, referee: refProvider('error', seen) });
+      await judge.judge(job({ accountId: account }));
+      expect(judge.getCounters().capRemaining).toBe(left);
+      expect(seen).toHaveLength(left); // the counted reply used the only place of the day
+      expect(makeJudge({ logPath, getConfig: () => config }).judge.getCounters().capRemaining).toBe(left);
+    }
+    const seen: IntelligenceOptions[] = [];
+    const { judge } = makeJudge({
+      fetchImpl: (async () => new Response('not json', { status: 200 })) as unknown as typeof fetch,
+      logPath: path.join(dir, 'reply-room.jsonl'), referee: refProvider(true, seen),
+    });
+    expect(await judge.judge(job())).toMatchObject({ verdict: 'device_limit', decidedBy: 'referee' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a call from before midnight never gives a place back to the new day, also after a restart', async () => {
+    const config = { maxChecksPerDay: 1 };
+    const held: Array<{ resolve: (r: Response) => void; reject: (e: Error) => void }> = [];
+    let hold = true;
+    const fetchImpl = ((u: string, i?: RequestInit) => hold
+      ? new Promise<Response>((resolve, reject) => { held.push({ resolve, reject }); })
+      : jevFetch('device_limit')(u, i)) as unknown as typeof fetch;
+    const { judge } = makeJudge({ fetchImpl, getConfig: () => config });
+    now = Date.parse('2026-10-31T23:59:59Z');
+    const late = judge.judge(job({ accountId: 'first' }));
+    hold = false;
+    now = Date.parse('2026-11-01T00:00:01Z');
+    expect((await judge.judge(job({ accountId: 'second' }))).verdict).toBe('device_limit');
+    const aborted = new Error('aborted'); aborted.name = 'AbortError';
+    held[0].reject(aborted);
+    expect((await late).reason).toBe('no-answer-in-time');
+    expect(judge.getCounters().capRemaining).toBe(0);
+    expect((await judge.judge(job({ accountId: 'third' }))).reason).toBe('cap-exhausted');
+    expect(makeJudge({ getConfig: () => config }).judge.getCounters().capRemaining).toBe(0);
+  });
+
+  it('a call answered after midnight counts for the day it was made, in memory and in the log', async () => {
+    const config = { maxChecksPerDay: 2 };
+    let answer: (r: Response) => void = () => {};
+    const fetchImpl = (() => new Promise<Response>((resolve) => { answer = resolve; })) as unknown as typeof fetch;
+    const { judge } = makeJudge({ fetchImpl, getConfig: () => config, referee: refProvider(true) });
+    now = Date.parse('2026-10-31T23:59:59Z');
+    const late = judge.judge(job({ accountId: 'first' }));
+    now = Date.parse('2026-11-01T00:00:01Z');
+    answer(await jevFetch('cannot_tell')('', {}));
+    // Jev was asked on the first day, the second engine on the new one.
+    expect(await late).toMatchObject({ verdict: 'device_limit', decidedBy: 'referee' });
+    expect(judge.getCounters().capRemaining).toBe(1);
+    expect(makeJudge({ getConfig: () => config }).judge.getCounters().capRemaining).toBe(1);
   });
 
   it('is seeded from the log across a restart', async () => {

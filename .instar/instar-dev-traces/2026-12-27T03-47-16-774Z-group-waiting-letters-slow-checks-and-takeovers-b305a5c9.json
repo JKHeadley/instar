@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-waiting-letters-slow-checks-and-takeovers",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T03:47:16.774Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-letters-slow-checks-and-takeovers.md",
+  "artifactSha256": "29e64f4aaf2ccfae344a85f27abeb4a44990931b2f514c8a62e94112af3335c3",
+  "coveredFiles": [
+    "src/core/CodexDeviceLimitJudge.ts",
+    "src/memory/TopicMemory.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/types.ts",
+    "src/messaging/wakeForMessage.ts",
+    "src/monitoring/contextLayers/contextLayersBoot.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "src/monitoring/contextLayers/userCorpus.ts",
+    "tests/integration/context-layer-standing-packet.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/CodexDeviceLimitJudge.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/waiting-letters-slow-checks-and-takeovers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-letters-slow-checks-and-takeovers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79625282fa51ab42e824e1b89da0254a2e318c374f055a2d4d28ff8ed274d02c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T03:47:17.559Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
