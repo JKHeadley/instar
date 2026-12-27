@@ -1,3 +1,4 @@
+import { retireHistory, recoverHistory } from './chat-outbox.js';
 import { renderNotifications } from './notifications.js';
 import { installNetState } from './net-state.js';
 import { beginConsoleOutbox, getConsoleOutbox } from './outbox-runner.js';
@@ -252,6 +253,7 @@ function signInEnded(removed = false) {
       && (!authLogoutFenceBound || localStorage.getItem(LOGOUT_FENCE_KEY) === authLogoutFence)) {
       // Unlike the bearer, this changes even when the next PIN unlock returns the same token.
       localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
+      void retireHistory().catch(() => { /* Invalidation is retried at the next open. */ });
       localStorage.removeItem(TOKEN_KEY);
     }
   } catch { /* storage may be unavailable; this tab still locks */ }
@@ -297,7 +299,7 @@ async function renderUnlock(message) {
       const data = await r.json().catch(() => ({}));
       if ((r.status === 404 || r.status === 503) && await validToken(input.value)) {
         // No PIN configured here: the legacy dashboard accepts the raw token too.
-        try { localStorage.setItem(TOKEN_KEY, input.value); } catch { /* storage blocked */ }
+        try { localStorage.removeItem('instar_chat_session_end'); localStorage.setItem(TOKEN_KEY, input.value); } catch { /* storage blocked */ }
         token = input.value; start(); return;
       }
       if (!r.ok || typeof data.token !== 'string') {
@@ -306,7 +308,7 @@ async function renderUnlock(message) {
       }
       // The bearer follows the existing dashboard storage policy. Human proof
       // stays only in page memory for owner-only pages, until server expiry.
-      try { localStorage.setItem(TOKEN_KEY, data.token); } catch { /* storage blocked */ }
+      try { localStorage.setItem('instar_chat_session_end', data.sessionExpiresAt || ''); localStorage.setItem(TOKEN_KEY, data.token); } catch { /* storage blocked */ }
       rememberOperatorSession(data);
       input.value = '';
       token = data.token;
@@ -1008,10 +1010,16 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
   applyTheme(readTheme());
   await loadPreviewInfo();
   try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { token = ''; }
+  // A sign-out in an older tab may have interrupted the physical erase.
+  void recoverHistory().catch(() => { /* An unreadable store cannot display history. */ });
   // An owner's paired phone opens signed in without the PIN (mobile-console-device-signin §3.5).
   let ticket = '';
   try { ticket = takeTicket(sessionStorage); } catch { ticket = ''; }
-  const signIn = await signInAtBoot({ storedToken: token, ticket, fetchFn: (p, o) => fetch(p, o), keep: rememberCardProof });
+  const signIn = await signInAtBoot({ storedToken: token, ticket, fetchFn: (p, o) => fetch(p, o), keep: data => {
+    rememberCardProof(data);
+    try { localStorage.setItem('instar_chat_session_end', data.sessionExpiresAt || ''); } catch { /* storage blocked */ }
+  } });
+  if (token && signIn.via !== 'stored') void retireHistory().catch(() => { /* Retry at next open. */ });
   if (signIn.via === 'ticket') {
     // Stored exactly as the PIN unlock stores it.
     try { localStorage.setItem(TOKEN_KEY, signIn.token); } catch { /* storage blocked */ }

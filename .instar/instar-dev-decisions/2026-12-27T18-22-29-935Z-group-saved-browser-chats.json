@@ -1,0 +1,189 @@
+{
+  "ts": "2026-12-27T18:22:29.935Z",
+  "slug": "group-saved-browser-chats",
+  "headCommit": "ae2b3ad434c6ba3d5c66714fc8260a87ae87eb45",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 595,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-outbox.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/console.js",
+      "dashboard/console/files.js",
+      "dashboard/console/outbox-runner.js",
+      "dashboard/console/saved-chats.js",
+      "dashboard/docs/doc-page.js",
+      "dashboard/index.html",
+      "dashboard/maturation/app.js",
+      "src/data/awareness/web-chat-durable-outbox.md"
+    ],
+    "addedLines": 571,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "adb8fb7fb8d76793b132554984d880a9cec92606a43786897bc199bf76ce7ea5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Messages are private. A reader checked identity isolation and the order of invalidation and erasure, and another reader checked compatibility with older tabs.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T18-21-52-369Z-group-saved-browser-chats-8ddd7825.json",
+      "hash": "ffa6ab7540db1f7bac60002136447d1082051eca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-saved-browser-chats.md",
+      "hash": "054e9a47b05957b9f9f5c3a9dc1a360fd0d34a61",
+      "stagedHash": "054e9a47b05957b9f9f5c3a9dc1a360fd0d34a61"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 140
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 126
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 167
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 175
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 108
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 193
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 196
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 281
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1334
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1593
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-outbox.js",
+        "added": 148,
+        "deleted": 3,
+        "baseBlob": "0d19e8c98d8c068f5a818d79661b9f912d22d6c1",
+        "stagedBlob": "64dfefbd993b45ab7bab62d01cf759534a4d9b8d"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 194,
+        "deleted": 11,
+        "baseBlob": "0f75473f8f4e8576c5934f2db74f2ed01354d915",
+        "stagedBlob": "8254669d089d2d53c3e91167e18bf45934395cb1"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c279ad5b69bb6df778823e81e4eea3490eb70fcb",
+        "stagedBlob": "4677e64a0b7e7ad28e341f7cd5297df254a84c36"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "016ddf7c964ed9bc5b5d3a066fc0236ceff2c970",
+        "stagedBlob": "8eed0ebae31465e3bb5cc8b9a371c1c0babbfb22"
+      },
+      {
+        "path": "dashboard/console/files.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "0ff59354064a61da932400d6df8606ac5ba36946",
+        "stagedBlob": "485c5729e2afb6ea4be25a627dceb40459fb3675"
+      },
+      {
+        "path": "dashboard/console/outbox-runner.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "30274cc9c80eff7a39c69b1c39a1253754132f36",
+        "stagedBlob": "56bed0ad59114037a98c63b2d4da7a605acea9f5"
+      },
+      {
+        "path": "dashboard/console/saved-chats.js",
+        "added": 192,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b2019e1eabac86107095e7bc96b8ac1bc51441b3"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "e4160bc65dd4b890645408c559dce2dddc8dbc17",
+        "stagedBlob": "0e7366ec5178707f35c7bc46a96f95d68394be1e"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "16e9aad607920980104ac1d399bdd68f4fdde97f",
+        "stagedBlob": "0d821fad1a3ae47517fe14811915864c98795306"
+      },
+      {
+        "path": "dashboard/maturation/app.js",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "0be5f33ce999b100670ca5bdb819e0b7d388a257",
+        "stagedBlob": "bb3e683c8d5f764e9c957561d400d74afa48eb4d"
+      },
+      {
+        "path": "src/data/awareness/web-chat-durable-outbox.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "9de5829676aceab7e73eeb02841c09f69ddace04",
+        "stagedBlob": "758882ddb696154ab5d26fb090f063c1dbf5d035"
+      }
+    ]
+  }
+}

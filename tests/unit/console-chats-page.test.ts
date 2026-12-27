@@ -106,7 +106,15 @@ function fakeIndexedDB() {
                   writable(); const captured = clone(value);
                   return request(() => { const key = explicit ?? keyOf(captured, schema.keyPath); working.get(n)!.set(token(key), captured); return key; });
                 },
-                delete: (key: any) => { writable(); return request(() => working.get(n)!.delete(token(key))); },
+                delete: (key: any) => {
+                  writable();
+                  return request(() => {
+                    const map = working.get(n)!;
+                    if (typeof key?.includes === 'function' && typeof key === 'object' && !Array.isArray(key)) {
+                      for (const [id, value] of map) if (key.includes(keyOf(value, schema.keyPath))) map.delete(id);
+                    } else map.delete(token(key));
+                  });
+                },
                 clear: () => { writable(); return request(() => working.get(n)!.clear()); },
               };
               const cursor = (query: any, indexPath = schema.keyPath) => {
@@ -1909,6 +1917,11 @@ describe('definitive reconnect startup outcomes', () => {
 });
 
 describe('interactive chat history explanations', () => {
+  function savedCount(idb: ReturnType<typeof fakeIndexedDB>) {
+    const epochs = idb.databases.get('instar-chat-outbox')?.stores.get('epochs');
+    return epochs && [...epochs.keys()].filter(key => key.startsWith('history:')).length;
+  }
+
   async function openHistory(history: (call: Call) => Promise<{ status: number; body?: unknown }> | { status: number; body?: unknown }) {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');
@@ -1925,6 +1938,89 @@ describe('interactive chat history explanations', () => {
     await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`))).toBe(true));
     return opened;
   }
+
+  it('keeps only the latest 50 confirmed text rows and labels the last successful read', async () => {
+    const rows = Array.from({ length: 52 }, (_, i) => ({
+      eventId: String(i), text: 'Row ' + i, role: 'agent', at: new Date(1_600_000_000_000 + i * 1000).toISOString(),
+      files: [{ name: 'private' }],
+    }));
+    const { page, idb } = await openHistory(() => ({ status: 200, body: {
+      messages: [...rows, { ...rows[0], eventId: 'local:draft' }, { ...rows[0], eventId: 'no-text', text: '' }],
+    } }));
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    let copy: any;
+    const read = page.saved.read(page.device.record, 'app:' + UUID).then((value: any) => { copy = value; });
+    await vi.waitFor(() => expect(copy).toBeTruthy());
+    await read;
+    expect(copy.rows).toHaveLength(50);
+    expect(copy.rows[0]).toEqual({ id: '2', text: 'Row 2', who: null, side: 'left', at: rows[2].at });
+    expect(copy.rows[49].id).toBe('51');
+    expect(JSON.stringify(copy)).not.toContain('private');
+    expect(Date.parse(copy.at)).toBeGreaterThan(Date.parse(rows[51].at));
+  });
+
+  it('paints literal saved text while a signed refresh waits, then clears a confirmed empty chat and keeps the draft', async () => {
+    const ref = 'app:' + UUID;
+    const row = { eventId: 'first', role: 'agent', at: new Date().toISOString(), text: '<em>Saved reply</em>' };
+    let finish!: (value: { status: number; body: unknown }) => void;
+    const pending = new Promise<{ status: number; body: unknown }>(resolve => { finish = resolve; });
+    let stale = false;
+    const { page, doc, idb } = await openHistory(() => stale ? pending : { status: 200, body: { messages: [row] } });
+    await vi.waitFor(() => expect(doc.querySelector('.chat-text')?.textContent).toContain(row.text));
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    stale = true;
+    page.onQuery('');
+    page.onQuery('c=' + encodeURIComponent(ref));
+    await vi.waitFor(() => expect(doc.querySelector('[data-saved-id] .chat-text')?.textContent).toBe(row.text));
+    expect(doc.querySelector('[data-saved-id] em')).toBeNull();
+    expect(doc.querySelector('.saved-when')?.textContent).toContain('Checking');
+    const compose = doc.querySelector('.chat-compose') as HTMLTextAreaElement;
+    compose.value = 'Keep this draft';
+    finish({ status: 200, body: { messages: [] } });
+    await vi.waitFor(() => expect(doc.querySelector('[data-saved-id]')).toBeNull());
+    expect(doc.body.textContent).not.toContain(row.text);
+    expect(compose.value).toBe('Keep this draft');
+  });
+
+  it('keeps a saved conversation on an incomplete pool read but hides it on refusal across reopen', async () => {
+    const row = { eventId: 'private', role: 'agent', at: new Date().toISOString(), text: 'Prior reply' };
+    let answer = { status: 200, body: { messages: [row] } as any };
+    const { page, doc, idb } = await openHistory(() => answer);
+    const reopen = () => { page.onQuery(''); page.onQuery('c=' + encodeURIComponent('app:' + UUID)); };
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    answer = { status: 200, body: { messages: [], pool: { failed: [{ machineId: 'peer' }] } } };
+    reopen();
+    await vi.waitFor(() => expect(doc.querySelector('.saved-when')?.textContent).toContain('Couldn’t refresh'));
+    expect(doc.querySelector('[data-saved-id]')?.textContent).toContain(row.text);
+    answer = { status: 403, body: { error: 'refused' } };
+    doc.querySelector<HTMLButtonElement>('.saved-when + button')!.click();
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(0));
+    expect(doc.querySelector('[data-saved-id]')).toBeNull();
+    expect(doc.querySelector('.saved-list')).toBeNull();
+    answer = { status: 502, body: {} };
+    reopen();
+    await vi.waitFor(() => expect(page.view.historyPending).toBe(false));
+    expect(doc.body.textContent).not.toContain(row.text);
+  });
+
+  it('a missing conversation clears only its own saved messages and the same visit can still save others', async () => {
+    const row = { eventId: 'private', role: 'agent', at: new Date().toISOString(), text: 'Prior reply' };
+    let missing = false;
+    const { page, idb } = await openHistory(() => missing ? { status: 404 } : { status: 200, body: { messages: [row] } });
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    const epochs = () => [...idb.databases.get('instar-chat-outbox').stores.get('epochs').values()]
+      .filter(r => r.id.startsWith('history:') && r.sealed);
+    const other = page.saved.begin(page.device.record, 'telegram:42');
+    const saving = other.save('Another', [{ id: 'other', text: 'Keep', at: row.at, side: 'left' }]);
+    await vi.waitFor(() => expect(epochs()).toHaveLength(2));
+    await saving;
+    missing = true;
+    page.onQuery('');
+    page.onQuery('c=' + encodeURIComponent('app:' + UUID));
+    await vi.waitFor(() => expect(epochs()).toHaveLength(1));
+    expect(page.saved.disposed()).toBe(false);
+    expect(savedCount(idb)).toBe(2); // the empty chat retains only an ordering barrier
+  });
 
   it('explains a pending first read, names the wait after ten seconds, then explains an empty result', async () => {
     let finish!: (value: { status: number; body: unknown }) => void;

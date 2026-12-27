@@ -274,6 +274,10 @@ async function forgetThisComputer() {
   try { sig = await dev.bd.signText(dev.privateKey, M.joinForgetString({ deviceId: dev.rec.deviceId, host: location.host, timeMs })); } catch { notice('This computer could not be forgotten. Try again.'); return; }
   const r = await fetchJson('/docs/_link/forget-self', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: dev.rec.deviceId, timeMs, sig }) });
   if (!r.ok && r.status !== 404) { notice(M.errorWords(r.status, r.data, errCtx())); return; }
+  // Forget also ends the dashboard on a linked computer, even with its tab closed.
+  try { localStorage.setItem('instar_chat_history_fence', 'erase:' + (globalThis.crypto?.randomUUID?.() || Date.now())); }
+  catch { /* Browser storage may be unavailable. */ }
+  void import('/dashboard/console/chat-outbox.js').then(m => m.recoverHistory()).catch(() => { /* Retry on next open. */ });
   // Clear this computer's own state: the key, and every unsent comment draft (a shared computer's next person starts clean).
   try { await docsTx('readwrite', (st) => { st.delete(String(dev.rec.machineId)); }); } catch { /* storage unavailable */ }
   try { for (let i = window.localStorage.length - 1; i >= 0; i--) { const k = window.localStorage.key(i); if (k && k.startsWith(M.DRAFT_PREFIX)) window.localStorage.removeItem(k); } } catch { /* storage unavailable */ }

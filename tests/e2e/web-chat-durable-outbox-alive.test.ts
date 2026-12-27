@@ -186,6 +186,64 @@ async function settle(browser: ChromeCdpReloginBrowser) {
 }
 
 describe('durable web outbox — real Chrome and production native HTTP lifecycle', () => {
+  it('opens a previously read conversation before browser status answers and hides it at known expiry', async () => {
+    const fixture = await boot();
+    const { browser } = await open(fixture);
+    const key = await conversation(browser);
+    await admit(browser, key, 'Confirmed text from a signed read');
+    expect((await settle(browser)).accepted).toBeTruthy();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const ref=${JSON.stringify('app:' + key)};
+      const query='c='+encodeURIComponent(ref);
+      localStorage.setItem('instar_token',${JSON.stringify(TOKEN)});
+      const {renderChats}=await import('/dashboard/console/chats.js');
+      const main=document.createElement('main');document.body.append(main);
+      const visit=(q)=>{
+        history.replaceState(null,'','#/work/chats'+(q?'?'+q:''));
+        return renderChats(main,{isCurrent:()=>true});
+      };
+      async function until(predicate){
+        const deadline=Date.now()+10000;
+        while(Date.now()<deadline){
+          if(await predicate())return;
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+        }
+        throw new Error('The expected chat state did not appear');
+      }
+      let page=visit(query);
+      await until(async()=>page.saved && (await page.saved.read(device.record,ref))?.rows.some(r=>r.text==='Confirmed text from a signed read'));
+      page.dispose();
+      const realFetch=window.fetch;
+      let held=0;
+      window.fetch=(url,opts)=>{
+        if(String(url).includes('/mobile/browser-devices/status')){held++;return new Promise(()=>{})}
+        return realFetch(url,opts);
+      };
+      fixtureState.offline=true;
+      page=visit('');
+      await until(()=>main.querySelector('.saved-chats a.chat-row'));
+      const list=main.textContent.includes('Chats saved in this browser');
+      page.onQuery('c='+encodeURIComponent('app:'+crypto.randomUUID()));
+      await until(()=>main.textContent.includes('This chat hasn’t been saved in this browser.'));
+      const missing=main.textContent.includes('Try again')&&main.textContent.includes('Back to saved chats');
+      page.onQuery(query);
+      await until(()=>main.querySelector('.saved-when'));
+      const navigated=main.textContent.includes('Confirmed text from a signed read');
+      page.dispose();
+      page=visit(query);
+      await until(()=>main.querySelector('.saved-when'));
+      const direct=main.textContent.includes('Confirmed text from a signed read');
+      const offline=main.querySelector('.saved-when').textContent.startsWith('Offline');
+      localStorage.setItem('instar_chat_session_end',new Date(Date.now()-1000).toISOString());
+      window.dispatchEvent(new Event('focus'));
+      const hidden=!main.textContent.includes('Confirmed text from a signed read')&&!main.querySelector('.chat-row');
+      page.dispose();window.fetch=realFetch;
+      return {held,list,missing,navigated,direct,offline,hidden};
+    })()`);
+    expect(result).toMatchObject({ list: true, missing: true, navigated: true, direct: true, offline: true, hidden: true });
+    expect(result.held).toBeGreaterThanOrEqual(2);
+  }, 90_000);
+
   it('saves offline text and file bytes, closes the full profile, and reconnects without opening the original chat', async () => {
     const fixture = await boot();
     const first = await open(fixture);

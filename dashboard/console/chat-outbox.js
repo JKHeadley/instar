@@ -124,8 +124,8 @@ export function createChatOutbox(options = {}) {
   async function finishCleanup(epoch) {
     return transaction(STORES, 'readwrite', (cx) => cx.get('epochs', GLOBAL, (g) => {
       if (!g || g.epoch !== epoch || !g.cleanupPending) { cx.set(false); return; }
-      cx.store('entries').clear(); cx.store('parts').clear(); cx.store('keys').clear();
-      cx.put('epochs', { ...g, cleanupPending: false }); cx.set(true);
+      cx.store('entries').clear(); cx.store('parts').clear(); cx.store('keys').clear(); cx.store('epochs').delete(historyRange());
+      cx.put('epochs', { ...g, cleanupPending: false, historyCleanup: null }); cx.set(true);
     }));
   }
   async function bindSession() {
@@ -171,6 +171,7 @@ export function createChatOutbox(options = {}) {
       return await transaction(STORES, 'readwrite', (cx) => cx.get('epochs', `scope:${scope}`, (s) => {
         if (!s || s.epoch !== epoch || !s.cleanupPending) { cx.set(false); return; }
         cx.delete('keys', scope);
+        cx.store('epochs').delete(historyRange(scope));
         deleteCursor(cx, 'entries', 'scope', scope, () => deleteCursor(cx, 'parts', 'scope', scope, () => {
           cx.put('epochs', { ...s, cleanupPending: false }); cx.set(true);
         }));
@@ -476,8 +477,152 @@ export function createChatOutbox(options = {}) {
     const scope = await scopeOf(record);
     return transaction(['epochs'], 'readonly', (cx) => liveState(cx, session, scope, () => cx.get('epochs', metricsKey(session, scope), (m) => cx.set({ ...(m || { admitted: 0, accepted: 0, held: 0, failure: 0, acceptanceDurationMs: 0 }), unknown: unknownMetrics.has(scope) }))));
   }
-  return { bindSession, isLive, legacyAllowed, identityScope: scopeOf, admit, list, get, update, part, remove, allowFinal, claimAttempt, finishAttempt, resetAttempts, assertLive, verifyClaim, clearAll, clearScope, metrics, recordFailure };
+  // Keep the v1 schema usable by open tabs and older servers. Both hashes are
+  // lowercase hex. Neither 'global' nor 'scope:…' falls inside this key range.
+  const historyId = (scope, chat) => 'history:' + scope + ':' + chat;
+  function historyRange(scope) {
+    const prefix = scope ? 'history:' + scope + ':' : 'history:';
+    return ranges().bound(prefix, prefix + 'g', false, true);
+  }
+
+  // The queue can survive losing a sign-in. Retire history first in a small, separate
+  // transaction so a crash or a full disk during erasure cannot revive the old index.
+  async function finishHistoryCleanup(generation) {
+    return transaction(['epochs'], 'readwrite', (cx) => cx.get('epochs', GLOBAL, (g) => {
+      if (g?.historyCleanup !== generation) return;
+      cx.store('epochs').delete(historyRange());
+      cx.put('epochs', { ...g, historyCleanup: null, historyEpoch: null, historyLogout: null });
+    }));
+  }
+  async function clearHistory(current = () => true) {
+    const generation = uuid();
+    const retired = await transaction(['epochs'], 'readwrite', (cx) => cx.get('epochs', GLOBAL, (g) => {
+      if (!current(g)) return;
+      cx.put('epochs', { ...(g || blankGlobal()), historyGeneration: generation, historyCleanup: generation });
+      cx.set(true);
+    }));
+    if (retired) await finishHistoryCleanup(generation);
+  }
+
+  // Pre-history builds know only the ordinary logout fence and global epoch.
+  // Recover work here, never in bindSession: a failed erase must not stop sends.
+  async function recoverSavedRows() {
+    const pending = await transaction(['epochs'], 'readonly', cx => cx.get('epochs', GLOBAL, g => {
+      if (g?.historyCleanup) cx.set(g.historyCleanup);
+      else if (g?.historyEpoch != null && (g.historyEpoch !== g.epoch || g.historyLogout !== logoutFence())) {
+        cx.set({ epoch: g.historyEpoch, logout: g.historyLogout });
+      }
+    }));
+    if (typeof pending === 'string') await finishHistoryCleanup(pending);
+    else if (pending) await clearHistory(g => g?.historyEpoch === pending.epoch && g.historyLogout === pending.logout);
+  }
+
+  // Use the outbox's identity keys but a separate authenticated domain. Neither
+  // conversation references nor sign-in credentials are stored as index keys.
+  async function history(session, record, login, current) {
+    const keys = await ensureKeys(session, record);
+    const { scope, scopeEpoch, key, indexKey } = keys;
+    const tag = async (kind, value) => hex(await crypt().subtle.sign('HMAC', indexKey,
+      enc.encode(JSON.stringify(['history', kind, value]))));
+    const signIn = await tag('login', login);
+    const logout = logoutFence();
+    const generation = await transaction(['epochs'], 'readonly', (cx) =>
+      liveState(cx, session, scope, (g, s) => {
+        if (!current() || logout !== logoutFence() || g.historyCleanup || s.epoch !== scopeEpoch) throw error('history-ended');
+        cx.set(g.historyGeneration || 'initial');
+      }));
+    const access = (mode, fn) => transaction(['epochs'], mode, (cx) =>
+      liveState(cx, session, scope, (g, s) => {
+        if (!current() || logout !== logoutFence() || g.historyCleanup || s.epoch !== scopeEpoch
+          || generation !== (g.historyGeneration || 'initial')) throw error('history-ended');
+        fn(cx, g);
+      }));
+    const aad = (chat, version, kind = 'messages') => enc.encode(JSON.stringify(['history-v1', kind, scope, chat,
+      signIn, generation, session.epoch, scopeEpoch, version]));
+    const valid = (row) => row?.scope === scope && row.signIn === signIn && row.generation === generation
+      && row.epoch === session.epoch && row.scopeEpoch === scopeEpoch;
+    async function begin(ref) {
+      const chat = await tag('chat', ref);
+      return access('readwrite', (cx, g) => {
+        const version = (g.historySequence || 0) + 1;
+        cx.put('epochs', { ...g, historySequence: version, historyEpoch: g.epoch, historyLogout: logout });
+        cx.set({ chat, version });
+      });
+    }
+    async function commit(ticket, value) {
+      const { chat, version } = ticket;
+      const seal = (kind, data) => sealOutboxBytes(crypt(), key, aad(chat, version, kind),
+        enc.encode(JSON.stringify(data)));
+      const [sealed, label] = value === null ? [null, null] : await Promise.all([
+        seal('messages', value), seal('label', { ref: value.ref, title: value.title, at: value.at }),
+      ]);
+      return access('readwrite', (cx) => cx.get('epochs', historyId(scope, chat), (old) => {
+        if (old && old.version >= version) { cx.set(false); return; }
+        // An empty page leaves only its ordering barrier until logout.
+        cx.put('epochs', { id: historyId(scope, chat), scope, chat, version, epoch: session.epoch, scopeEpoch, signIn, generation, sealed, label });
+        cx.set(true);
+      }));
+    }
+    async function read(ref) {
+      const chat = await tag('chat', ref);
+      const row = await access('readonly', (cx) => cx.get('epochs', historyId(scope, chat), (r) => cx.set(r)));
+      if (!valid(row) || !row.sealed) return null;
+      const value = JSON.parse(dec.decode(await openOutboxBytes(crypt(), key, aad(chat, row.version), row.sealed)));
+      return access('readonly', (cx) => cx.get('epochs', historyId(scope, chat), (latest) =>
+        cx.set(valid(latest) && latest.version === row.version ? value : null)));
+    }
+    async function list() {
+      const rows = await access('readonly', (cx) => {
+        const found = [];
+        const request = cx.store('epochs').openCursor(historyRange(scope));
+        request.onsuccess = cx.safe(() => {
+          const cursor = request.result;
+          if (!cursor) { cx.set(found); return; }
+          if (valid(cursor.value) && cursor.value.sealed) found.push(cursor.value);
+          cursor.continue();
+        });
+      });
+      const titles = await Promise.all(rows.map(async (row) => {
+        const bytes = await openOutboxBytes(crypt(), key, aad(row.chat, row.version, 'label'), row.label);
+        return JSON.parse(dec.decode(bytes));
+      }));
+      return access('readonly', (cx) => {
+        const live = [];
+        if (!rows.length) { cx.set(live); return; }
+        let remaining = rows.length;
+        rows.forEach((row, i) => cx.get('epochs', historyId(scope, row.chat), (latest) => {
+          if (valid(latest) && latest.version === row.version) live.push(titles[i]);
+          if (--remaining === 0) cx.set(live.sort((a, b) => b.at.localeCompare(a.at)));
+        }));
+      });
+    }
+    return { begin, commit, read, list };
+  }
+
+  return { history, clearHistory, recoverSavedRows, bindSession, isLive, legacyAllowed, identityScope: scopeOf, admit, list, get, update, part, remove, allowFinal, claimAttempt, finishAttempt, resetAttempts, assertLive, verifyClaim, clearAll, clearScope, metrics, recordFailure };
 }
 
 let singleton;
 export function getChatOutbox() { return singleton ||= createChatOutbox(); }
+
+// No message or sign-in material goes through storage events. Retire the local
+// generation synchronously even if the tab closes before IndexedDB can erase it.
+export const HISTORY_FENCE = 'instar_chat_history_fence';
+const ERASE = 'erase:';
+const logoutFence = () => localStorage.getItem('instar_console_logout_fence');
+export async function retireHistory() {
+  const stamp = ERASE + globalThis.crypto.randomUUID();
+  let marked = false;
+  try { localStorage.setItem(HISTORY_FENCE, stamp); marked = true; } catch { /* IDB retirement is still attempted */ }
+  globalThis.window?.dispatchEvent(new window.Event('instar-history-ended'));
+  await getChatOutbox().clearHistory(() => !marked || localStorage.getItem(HISTORY_FENCE) === stamp);
+  if (marked && localStorage.getItem(HISTORY_FENCE) === stamp) localStorage.setItem(HISTORY_FENCE, stamp.slice(ERASE.length));
+}
+
+export async function recoverHistory() {
+  const stamp = localStorage.getItem(HISTORY_FENCE);
+  if (stamp?.startsWith(ERASE)) {
+    await getChatOutbox().clearHistory(() => localStorage.getItem(HISTORY_FENCE) === stamp);
+    if (localStorage.getItem(HISTORY_FENCE) === stamp) localStorage.setItem(HISTORY_FENCE, stamp.slice(ERASE.length));
+  } else await getChatOutbox().recoverSavedRows();
+}

@@ -1438,6 +1438,7 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-open { display: flex; flex-direction: column; gap: var(--s-2); min-height: calc(100dvh - 160px); }
 .chat-bar { display: flex; align-items: center; gap: var(--s-2); }
 .chat-back { text-decoration: none; font-size: 22px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.saved-chats .chat-back { font-size: inherit; }
 .chat-titles { flex: 1; min-width: 0; }
 .chat-title { margin: 0; font-size: 18px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-sub { margin: 2px 0 0; font-size: 13px; color: var(--text-muted); }

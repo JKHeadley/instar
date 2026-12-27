@@ -14,6 +14,8 @@ import { machineNames } from './home-model.js';
 
 import { exactId, reactionState, forwardDestinations, replyPreview } from './chat-message-actions.js';
 import { el, setKids, sheet, closeSheet, askPin, cardProofHeaders, forgetOperatorSession, operatorSession } from './ui.js';
+import { frontCouldNotReach } from './net-state.js';
+import { savedChats, savedPage, savedThread, savedWords, savedPosition, restorePosition } from './saved-chats.js';
 import { sendPageAct } from './owner-send.js';
 import { conversationSession } from './conversation-session.js';
 import { isLinkedToken } from './linked-dashboard.js';
@@ -63,6 +65,8 @@ const HIERARCHY_TTL_MS = 60000;
 const PROJECTS_OPEN_KEY = 'instar_chat_projects_open';
 const GROUPS_OPEN_KEY = 'instar_chat_groups_open';
 
+const completeHistory = data => Array.isArray(data?.messages) && !data.partial
+  && !data.failed?.length && !data.pool?.failed?.length;
 const bearer = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } };
 const now = () => Date.now();
 
@@ -167,6 +171,7 @@ class ChatsPage {
     return c;
   }
   dispose() {
+    this.saved?.dispose();
     this.stopChatLinks?.();
     this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
     this.live = false;
@@ -202,14 +207,22 @@ class ChatsPage {
       this.paintNote('Conversations need a secure address. Open the dashboard at its secure address (https), or on this computer at localhost.');
       return;
     }
-    this.paintLoading();
+    this.saved?.dispose();
+    this.saved = savedChats(lock => this.hideSaved(lock));
+    this.startOutcome = 'checking';
+    if (!this.savedPageVisible) this.paintLoading();
+    void this.showSavedPage(this.ctxQuery());
     void this.loadChiefOfStaffNeeds().then(() => { if (this.live) this.refreshNeedCard(); });
     const st = await this.device.status(null);
     if (!this.live) return;
-    if (st.off) { this.startOutcome = 'definite'; this.paintNote(OFF_TEXT); return; }
+    if (st.off) { this.saved.end(true); this.startOutcome = 'definite'; this.paintNote(OFF_TEXT); return; }
     if (!st.ok) {
-      const network = st.networkError === true || st.error === 'unreachable';
+      const network = st.networkError === true || st.error === 'unreachable' || frontCouldNotReach(Number(st.error?.split('-')[1]));
       this.startOutcome = network ? 'network' : 'definite';
+      if (network) {
+        void this.showSavedPage(this.ctxQuery());
+        if (this.savedPageVisible) return;
+      } else this.saved.end(['status-401', 'status-403', 'status-410'].includes(st.error));
       this.paintRetry(network ? 'Couldn\'t reach the agent to check this browser.' : 'The agent could not approve this browser status. Retry after checking your sign-in.', () => this.start()); return;
     }
     this.startOutcome = 'definite';
@@ -217,6 +230,7 @@ class ChatsPage {
     let rec = null;
     try { rec = await this.device.load(st.data.machineId); } catch { rec = null; }
     if (!this.live) return;
+    if (!rec || rec.status !== 'active' || !this.saved.matches(rec)) this.saved.end();
     if (!rec || rec.status === 'enrolling' || !rec.deviceId) {
       // No key for the machine answering this address: maybe this browser was set up on another
       // machine and the address moved (§4.6 elsewhere). Ask about that key; never delete it on a guess.
@@ -245,6 +259,84 @@ class ChatsPage {
     }
     if (rec.status === 'pending') { this.paintPending({ fingerprint: rec.fingerprint, approval: rec.approval, expiresAt: rec.expiresAt }); return; }
     this.openApp();
+  }
+
+  hideSaved(lock) {
+    if (!this.live) return;
+    if (lock && this.pageEl) {
+      this.teardownApp();
+      this.rows = [];
+      this.quickPages.clear();
+      this.paintRetry('Check your sign-in to open conversations.', () => this.start());
+    }
+    if (this.savedPageVisible) {
+      this.savedPageVisible = false;
+      this.paintRetry('Check your sign-in to open conversations.', () => this.start());
+    }
+    if (this.view?.snapshot) {
+      this.dropSnapshot(this.view);
+      this.view.historyError = 'Check your sign-in to open conversations.';
+      this.paintHistoryState(this.view);
+    }
+    this.savedList?.remove();
+    this.savedList = null;
+  }
+
+  // This path may finish while the very first status request is still outstanding.
+  // Do not mount a signer, composer, polling leader, or read observer in this view.
+  async showSavedPage(query) {
+    const saved = this.saved;
+    const ref = refFromQuery(query);
+    const visit = this.savedVisit = {};
+    const valid = () => this.live && this.saved === saved && this.savedVisit === visit
+      && !this.pageEl && saved.current() && this.startOutcome !== 'definite';
+    try {
+      const snapshot = ref ? await saved.read(null, refString(ref)) : null;
+      if (ref && (!valid() || snapshot === undefined)) return;
+      const titles = await saved.list();
+      if (!valid() || (!titles.length && !snapshot)) return;
+      const retry = () => this.start();
+      this.savedPageVisible = true;
+      savedPage(this.main, titles, ref, snapshot, this.startOutcome === 'network', retry);
+    } catch { /* The ordinary status and retry path stays available. */ }
+  }
+
+  async showSavedList(owner) {
+    const saved = this.saved;
+    const titles = await saved.list().catch(() => []);
+    if (!this.live || !saved.current() || this.listEl !== owner || this.listHasLoaded || !titles.length) return;
+    this.savedList?.remove();
+    this.savedList = el('section', { class: 'saved-list' }, el('h2', { class: 'card-title', text: 'Chats saved in this browser' }),
+      titles.map(t => el('a', { class: 'chat-row', text: t.title, href: hashFor(parseConversationRef(t.ref)) })));
+    owner.before(this.savedList);
+  }
+
+  async showSnapshot(v) {
+    const saved = this.saved;
+    const value = await saved.read(this.device.record, refString(v.ref)).catch(() => null);
+    if (!value || !this.live || !v.live || this.view !== v || !saved.current() || v.historyMissing || v.historyReady || v.list.length) return;
+    const nodes = savedThread(value, !!v.historyError, () => this.loadFirst(v));
+    v.snapshot = { ...nodes, at: value.at, title: value.title };
+    v.msgs.before(nodes.line, nodes.button);
+    v.msgs.append(...nodes.messages);
+    this.paintHistoryState(v);
+    restorePosition(v.msgs, v.savedAnchor, nodes.messages.find(n => n.dataset.savedId === v.savedAnchor?.id));
+    v.savedAnchor = null;
+  }
+
+  dropSnapshot(v) {
+    const snapshot = v.snapshot;
+    if (!snapshot) {
+      const anchor = v.savedAnchor;
+      v.savedAnchor = null;
+      return anchor;
+    }
+    const anchor = savedPosition(v.msgs);
+    snapshot.line.remove();
+    snapshot.button.remove();
+    for (const node of snapshot.messages) node.remove();
+    v.snapshot = null;
+    return anchor;
   }
 
   // ── Chief of Staff (chief-of-staff-topic.md §1.4/§5): what its projects need from the owner leads this page,
@@ -460,6 +552,7 @@ class ChatsPage {
       const r = await this.device.call(method, path, opts);
       if (method === 'GET' && opts.signal?.aborted) return { ...r, gone: true };
       if (r.status !== 401) { if (r.ok) this.retries401 = 0; return r; }
+      this.saved?.end(true);
       const what = await this.handle401(method === 'GET' ? opts.signal : undefined);
       if (what !== 'retry') return { ...r, gone: true };
       await new Promise((res) => this.later(res, 500 * 2 ** this.retries401));
@@ -470,6 +563,12 @@ class ChatsPage {
   // ── the app: list + conversation ──
   openApp() {
     if (!this.live) return;
+    this.savedAnchor = savedPosition(this.main.querySelector('.saved-chats .chat-messages'));
+    this.savedPageVisible = false;
+    if (!this.saved || this.saved.disposed()) {
+      this.saved?.dispose();
+      this.saved = savedChats(lock => this.hideSaved(lock));
+    }
     const record = this.device.record;
     this.ownIds = loadOwn(record && record.deviceId);
     const skew = this.device.clock.skewMinutes();
@@ -519,6 +618,7 @@ class ChatsPage {
       this.viewEl);
     setKids(this.main, this.pageEl);
     this.startPolling();
+    void this.showSavedList(this.listEl);
     this.loadList(false);
     this.onQuery(this.ctxQuery());
     void this.ensureOutbox().catch((error) => { this.outboxError = error; this.paintPendingSends(); });
@@ -606,6 +706,7 @@ class ChatsPage {
           result = { ...result, listLimit: limit };
           this.applyList(result.data, more, limit);
         } else if (this.listRevision === request.revision) {
+          if ([401, 403, 410].includes(result.status)) this.saved?.end(true);
           this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
           if (this.listError.off) { this.listFeatureOff = true; this.paintList(); }
         }
@@ -645,6 +746,7 @@ class ChatsPage {
       this.paintListReadState();
       return;
     }
+    this.savedList?.remove(); this.savedList = null;
     this.listHasLoaded = true; this.listError = null; this.listFeatureOff = false; this.listRevision++;
     const rows = listRows(data).map(row => row.messageActions ? { ...row, actionsReadAt: now() } : row);
     if (!more) { this.chiefRow = listPinned(data); this.pinnedKey = this.chiefRow?.key || null; } // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
@@ -999,7 +1101,13 @@ class ChatsPage {
 
   // ── the open conversation ──
   onQuery(query) {
-    if (!this.pageEl) return;
+    if (!this.pageEl) {
+      if (this.saved && this.startOutcome !== 'definite') {
+        if (this.savedPageVisible) this.paintLoading();
+        void this.showSavedPage(query);
+      }
+      return;
+    }
     if (new URLSearchParams(query).get('checkIn') === '1') this.refreshNeedCard();
     const ref = refFromQuery(query);
     const cur = this.view ? refString(this.view.ref) : '';
@@ -1035,6 +1143,8 @@ class ChatsPage {
     const row = this.rows.find((r) => r.key === refString(ref));
     const v = { ref, sourceTarget, sourceGeneration: 0, historyReady: false, earlierLoadSeq: 0, live: true, list: [], nextBefore: null, oldestTs: null, media: new Map(), mediaQueue: [], mediaInFlight: 0, slackKey: null, abort: this.abortable(), sending: 0, pins: [], pinIndex: 0 };
     this.view = v;
+    v.savedAnchor = this.savedAnchor;
+    this.savedAnchor = null;
     const title = el('h2', { class: 'chat-title', text: row ? row.title : 'Conversation' });
     // Fill in a verified name when a later list read resolves this conversation.
     v.titleEl = !row || row.title === UNNAMED_TELEGRAM_CONVERSATION ? title : null;
@@ -1084,6 +1194,7 @@ class ChatsPage {
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintList();
+    void this.showSnapshot(v);
     this.loadFirst(v, { recoverUnfinished: true });
     this.loadAppStrip(v);
     this.loadLiveSession(v);
@@ -1185,11 +1296,14 @@ class ChatsPage {
         v.historyError = r.status === 404 ? 'This conversation is not here any more.' : 'Couldn\'t load this conversation right now.';
         return;
       }
-      v.historyReady = true;
+      if (!completeHistory(r.data) && !r.data?.messages?.length) {
+        v.historyError = 'Couldn’t check the whole conversation. Try again.';
+        return;
+      }
       this.applyHistory(v, r.data, { replace: true });
       // Preserve the existing open-time recovery; a history retry never resumes a send.
       if (recoverUnfinished) this.resumeUnfinished(v);
-      this.scrollToEnd(v);
+      if (!v.keptPosition) this.scrollToEnd(v);
       this.findSource(v);
     } catch {
       // A failed history read changes only its explanation, never messages or a draft.
@@ -1207,15 +1321,57 @@ class ChatsPage {
     if (!v.historyReads) v.historyReads = new Map();
     const current = v.historyReads.get(path);
     if (current) return current;
-    const pending = this.call('GET', path).finally(() => {
+    const pending = this.historyRequest(v, path, () => this.call('GET', path)).finally(() => {
       if (v.historyReads.get(path) === pending) v.historyReads.delete(path);
     });
     v.historyReads.set(path, pending);
     return pending;
   }
 
+  async historyRequest(v, path, send) {
+    const ref = refString(v.ref);
+    const events = path.includes('/events?');
+    const baseline = path.includes('knownRows=') ? this.quickPages.get(ref) : null;
+    const ticket = !events && !this.saved?.disposed() && this.saved?.begin(this.device.record, ref);
+    const historyVersion = v.historyVersion || 0;
+    const r = await send();
+    if (!this.live || !v.live || this.view !== v || r.gone) return { ...r, gone: true, ok: false };
+    if ([401, 403, 410].includes(r.status)) {
+      this.saved.end(true);
+      return r;
+    }
+    if (r.status === 404 && ticket?.latest()) {
+      v.historyMissing = true;
+      this.dropSnapshot(v);
+      this.saveSnapshot(v, ticket, []);
+      this.savedList?.querySelectorAll('a').forEach(a => { if (a.hash === hashFor(v.ref)) a.remove(); });
+      return r;
+    }
+    if (!ticket || !r.ok || historyVersion !== (v.historyVersion || 0)) return r;
+    if (!ticket.latest()) return { ...r, stale: true, gone: true, ok: false };
+    if (completeHistory(r.data)) {
+      const data = path.includes('knownRows=') ? rebuildQuickPage(baseline, r.data).data : r.data;
+      if (Array.isArray(data?.messages)) {
+        const rows = bubbles(v.ref.kind, data.messages, { own: this.ownCheck() });
+        if (rows.length || !data.messages.length) this.saveSnapshot(v, ticket, rows);
+      }
+    }
+    return r;
+  }
+
+  saveSnapshot(v, ticket, rows) {
+    const title = this.rows.find(r => r.key === refString(v.ref))?.title || v.snapshot?.title || 'Conversation';
+    void ticket.save(title, rows).catch(() => { /* Never turn a storage failure into a failed network read. */ });
+  }
+
   paintHistoryState(v) {
     if (!v.historyNotice) return;
+    if (v.snapshot) {
+      v.historyNotice.hidden = true;
+      v.snapshot.line.textContent = savedWords(v.snapshot.at, !!v.historyError, navigator.onLine === false);
+      v.snapshot.button.hidden = !v.historyError || v.historyPending;
+      return;
+    }
     const hasMessages = v.list.length > 0;
     v.historyNotice.hidden = hasMessages && !v.historyError;
     v.historyRetry.hidden = v.historyPending || (!v.historyError && hasMessages);
@@ -1240,7 +1396,24 @@ class ChatsPage {
       if (v.ref.kind === 'telegram') { const t = rows.length ? Date.parse(rows[0].timestamp) : NaN; v.oldestTs = Number.isFinite(t) ? t : null; }
       v.earlier.hidden = v.ref.kind === 'telegram' ? !(rows.length >= 50) : !v.nextBefore;
     }
+    if (!earlier && !rows.length && !completeHistory(data)) {
+      v.historyError = 'Couldn’t check the whole conversation. Try again.';
+      this.paintHistoryState(v);
+      return;
+    }
+    const anchor = !earlier && this.dropSnapshot(v);
+    if (!earlier) v.historyReady = true;
+    // Saved nodes are gone even for a confirmed empty response. Keep live events
+    // from other tabs that arrived after the history request began.
+    v.restoringPosition = !!anchor;
     this.setBubbles(v, mergeBubbles(v.list, next), { announceNew: !replace && !earlier });
+    if (anchor) {
+      restorePosition(v.msgs, anchor, v.nodes.get(anchor.id));
+      v.keptPosition = true;
+      v.restoringPosition = false;
+      v.newMessages.hidden = this.atChatEnd(v);
+      this.maybeMarkRead(v);
+    }
   }
 
   setBubbles(v, list, { announceNew = false } = {}) {
@@ -1281,7 +1454,7 @@ class ChatsPage {
    * read yet: the report is held, and asked for again when the end is reached or a running report is done.
    */
   async maybeMarkRead(v) {
-    if (!v || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
+    if (!v || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
     v.readHeld = Boolean(v.markInFlight) || (!v.newMessages.hidden && !this.atChatEnd(v));
     if (v.readHeld) return;
     const row = this.rows.find((r) => r.key === refString(v.ref));
@@ -1772,6 +1945,8 @@ class ChatsPage {
       if (r.gone) { closeSheet(); return; }
       if (!r.ok) { go.disabled = false; err.textContent = (r.data && (r.data.detail || r.data.error)) || 'That did not work.'; return; }
       closeSheet();
+      const ticket = this.saved?.begin(this.device.record, refString(v.ref));
+      if (ticket) this.saveSnapshot(v, ticket, []);
       this.rows = this.rows.filter((x) => x.key !== refString(v.ref));
       location.hash = '#/work/chats';
       this.loadList(false);
@@ -2088,6 +2263,7 @@ class ChatsPage {
   catchupFinishedWith(r, view) {
     const definite = (r.status > 0 && r.status < 500) || (r.status === 503 && ['native-conversations-off', 'browser-devices-off', 'slack-owner-unset', 'chat-unavailable'].includes(r.data?.error));
     if (definite && !r.ok) {
+      if ([401, 403, 410].includes(r.status)) this.saved?.end(true);
       const text = r.data?.detail || (r.status === 404 ? 'This conversation is not available here.' : 'Conversations are not available with this sign-in right now.');
       if (view?.live) view.statusLine.textContent = text;
       else if (this.failedEl) { this.failedEl.textContent = text; this.failedEl.hidden = false; }
@@ -2106,8 +2282,10 @@ class ChatsPage {
     if (!list.ok) return this.catchupFinishedWith(list, view);
     this.applyList(list.data, false);
     if (view?.live) {
-      const history = await this.catchupRead(this.historyPath(view, { pool: view.ref.kind !== 'slack' }));
+      const path = this.historyPath(view, { pool: view.ref.kind !== 'slack' });
+      const history = await this.historyRequest(view, path, () => this.catchupRead(path));
       if (!this.live || this.view !== view || !view.live) return false;
+      if (history.gone) return false;
       if (!history.ok) return this.catchupFinishedWith(history, view);
       this.applyHistory(view, history.data);
       if (view.ref.kind === 'app') {
@@ -2589,8 +2767,13 @@ class ChatsPage {
     const v = this.view;
     if (!v || refString(v.ref) !== m.ref || !v.live) return;
     if (m.mode === 'events') {
+      if (m.data.events?.length) v.historyVersion = (v.historyVersion || 0) + 1;
       const since = v.list.find((b) => !b.id.startsWith('local:'))?.at || null;
-      this.setBubbles(v, applyEvents(v.list, m.data.events, { own: this.ownCheck(), since }), { announceNew: true });
+      const updated = applyEvents(v.list, m.data.events, { own: this.ownCheck(), since });
+      this.setBubbles(v, updated, { announceNew: true });
+      if (v.historyReady && m.data.events?.length && this.saved && !this.saved.disposed()) {
+        this.saveSnapshot(v, this.saved.begin(this.device.record, m.ref), updated);
+      }
       if (Array.isArray(m.data.events) && m.data.events.some((e) => e && e.kind === 'pin')) this.loadPins(v);
     }
     else this.applyHistory(v, m.data);
@@ -2612,7 +2795,7 @@ class ChatsPage {
     if (attachmentSheet && v.attachmentSheet === attachmentSheet && this.view === v
       && (!r.ok || this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
         || (context && context === attachmentSheet.context && r.data?.attachmentContext !== context))) closeSheet();
-    if (r.ok && v.live) this.applyHistory(v, r.data);
+    if (r.ok && !r.gone && v.live) this.applyHistory(v, r.data);
   }
 }
 

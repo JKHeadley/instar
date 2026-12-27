@@ -1,7 +1,7 @@
 // Browser-local pending sends. The server remains the authority for effects and delivery.
 // See docs/specs/web-chat-durable-outbox.md. No received conversation content is persisted here.
 import { createBrowserDevice, sameDeviceIdentity, setBrowserDeviceCleanup, newRequestId, keyDecision, deleteRecord } from './browser-device.js';
-import { getChatOutbox } from './chat-outbox.js';
+import { getChatOutbox, retireHistory } from './chat-outbox.js';
 import { declaredKindFor, parseConversationRef, sendOutcome, UNFINISHED_KEY } from './chats-model.js';
 
 const WORK_LOCK = 'instar-chat-outbox-active-work-v1';
@@ -30,7 +30,11 @@ export function isOutboxStorageFailure(error) {
 }
 
 // Registered before Chats can take a definitive key-removal path; the store opens lazily.
-setBrowserDeviceCleanup((record) => getChatOutbox().clearScope(record));
+setBrowserDeviceCleanup(async (record) => {
+  const cleanup = getChatOutbox().clearScope(record);
+  void retireHistory().catch(() => { /* Independent history erasure retries on open. */ });
+  await cleanup;
+});
 let current = null;
 export function getConsoleOutbox() { return current; }
 export async function beginConsoleOutbox(options = {}) {
