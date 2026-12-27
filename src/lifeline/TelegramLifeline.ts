@@ -189,7 +189,7 @@ interface TelegramUpdate {
     id: string;
     from: { id: number; first_name: string; username?: string; is_bot?: boolean };
     data?: string;
-    message?: { message_id: number; chat: { id: number; type?: string }; message_thread_id?: number };
+    message?: { message_id: number; chat: { id: number; type?: string }; message_thread_id?: number; text?: string; entities?: unknown[]; reply_markup?: { inline_keyboard?: unknown[] } };
   };
 }
 
@@ -1923,6 +1923,8 @@ export class TelegramLifeline {
           fromIsBot: query.from.is_bot,
           chatType: query.message?.chat?.type,
           topicId: query.message?.message_thread_id,
+          // The tapped card as it stands, so the server can write the answer under it.
+          card: query.message ? { text: query.message.text, entities: query.message.entities, rows: query.message.reply_markup?.inline_keyboard } : undefined,
         });
         const sendCallback = (): Promise<Response> => {
           const cbHeaders: Record<string, string> = { 'Content-Type': 'application/json' };

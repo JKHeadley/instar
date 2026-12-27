@@ -6,6 +6,7 @@
  * working service off here (`shutdown: authorized`), which the recipe carries out. Absent ledger
  * answers 503.
  */
+import type { TapAnswer } from '../messaging/settledCard.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import fs from 'node:fs';
@@ -150,7 +151,7 @@ export interface RecommendedServiceRouteDeps {
 }
 
 /** A tap on an offer button. `fromIsOwner` is the adapter's owner-principal check; a yes needs it, a no does not. */
-export type OfferTapHandler = (tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<string>;
+export type OfferTapHandler = (tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<TapAnswer>;
 
 /** Between two sends of the same pending list, when the first returned no message id. */
 export const OFFER_RESEND_AFTER_MS = 60 * 60_000;
@@ -567,13 +568,19 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   deps.registerOfferTapHandler?.(async ({ action, nonce, fromIsOwner }) => {
     const ledger = deps.ledger();
     if (!ledger) return 'Choices cannot be saved on this machine right now.';
+    // One message holds the buttons of several services: only those that still work stay.
+    const open = (data: string): boolean => {
+      const t = taps.peek(data.slice(data.lastIndexOf(':') + 1));
+      return !!t && ledger.effective(t.service).choice === 'unset';
+    };
     const tap = taps.peek(nonce);
+    // Not known here can also mean an unread file or another machine's list, so the card keeps its buttons.
     if (!tap || tap.action !== action) return 'That button has been used or has expired. My dashboard has the list.';
     const row = catalog.find((r) => r.id === tap.service);
     if (!row) return 'That service is no longer offered.';
     if (ledger.effective(row.id).choice !== 'unset') {
       taps.consume(nonce);
-      return 'Already answered.';
+      return { text: 'Already answered.', open };
     }
     if (action === 'no') {
       if (!taps.admitNo()) return 'Too many answers this hour. My dashboard has the list.';
@@ -586,7 +593,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       try { tokens.invalidateService(row.id); } catch { /* @silent-fallback-ok — nosAtOpen still voids every open page */ }
       taps.invalidateService(row.id);
       endSetup(row.id);
-      return `No to ${row.name}. I won't ask again without a real reason.`;
+      return { text: `No to ${row.name}. I won't ask again without a real reason.`, line: `${row.name}: you said no.`, open };
     }
     if (!fromIsOwner) return 'Only the owner can say yes.';
     if (!row.wayIn) return 'A yes to this one needs the page, with your PIN.';
@@ -595,7 +602,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (owner === null || !reach(row.id)) return 'I cannot start setup from this machine right now.';
     if (!taps.consume(nonce)) return 'Already answered.';
     if (!applyYes(ledger, row, { origin: 'first-offer', offerTextHash: offerTextHash(row), grantMachine: ledger.machineId(), principal: owner })) return 'That choice could not be saved. Nothing changed.';
-    return `Yes to ${row.name}. Setting it up now; I'll say when it works.`;
+    return { text: `Yes to ${row.name}. Setting it up now; I'll say when it works.`, line: `${row.name}: you said yes.`, open };
   });
 
   const reconcile = async (): Promise<void> => {

@@ -215,6 +215,51 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
     expect(read).toMatchObject({ verified: 'verified', client: 'browser', text: 'The exact offline caption', filename: 'offline.txt', bytes: 'The original offline file bytes.' });
   }, 120_000);
 
+  it('keeps a waiting message when the server ends the sign-in of the open page, and sends it once after unlocking again', async () => {
+    const fixture = await boot();
+    const { browser } = await open(fixture);
+    const key = await conversation(browser);
+    const queued = await admit(browser, key, 'Written before the sign-in ended');
+    // From here on the page itself works: its own unlock form, its own reads and its own sends.
+    const unlock = () => browser.runInPage<boolean>(`(async()=>{
+      const until=async(q)=>{const end=Date.now()+20000;while(!document.querySelector(q)&&Date.now()<end)await new Promise(r=>setTimeout(r,50));return !!document.querySelector(q)};
+      runner.dispose();
+      if(!await until('.pin-input'))return false;
+      document.querySelector('.pin-input').value=${JSON.stringify(PIN)};
+      document.querySelector('form.unlock-card').requestSubmit();
+      return until('main#main');
+    })()`);
+    const stored = () => browser.runInPage<number>(`(async()=>{const s=await store.bindSession();return (await store.list(s,device.record)).length})()`);
+    expect(await unlock()).toBe(true);
+    expect(await stored()).toBe(1);
+
+    fixture.config.authToken = 'outbox-browser-fixture-second-token';
+    const locked = await browser.runInPage<any>(`(async()=>{
+      location.hash='#/work/promises';const end=Date.now()+20000;
+      while(!document.querySelector('.unlock-error')?.textContent&&Date.now()<end)await new Promise(r=>setTimeout(r,50));
+      return {text:document.body.textContent,main:!!document.querySelector('main#main'),token:localStorage.getItem('instar_token')};
+    })()`);
+    expect(locked).toMatchObject({ main: false, token: null });
+    expect(locked.text).toContain('Unlock to continue. Messages you already sent from here are saved in this browser until they go out.');
+    expect(locked.text).not.toContain('only typed');
+    expect(await stored()).toBe(1);
+    expect(fixture.targetRequests).toHaveLength(0);
+
+    expect(await unlock()).toBe(true);
+    const left = await browser.runInPage<number>(`(async()=>{
+      fixtureState.offline=false;window.dispatchEvent(new Event('online'));const end=Date.now()+20000;let n=1;
+      while(n&&Date.now()<end){n=(await store.list(await store.bindSession(),device.record)).length;await new Promise(r=>setTimeout(r,50));}
+      return n;
+    })()`);
+    expect(left).toBe(0);
+    expect(fixture.targetRequests).toHaveLength(1);
+    expect(fixture.effects).toHaveLength(1);
+    expect(fixture.effects[0].message).toContain('Written before the sign-in ended');
+    const sent = await browser.runInPage<any>(`(async()=>{const d=bd.createBrowserDevice({bearer:()=>localStorage.getItem('instar_token')});await d.load(device.record.machineId);return d.call('GET',${JSON.stringify(`/mobile/chat/app/${key}/messages`)})})()`);
+    expect(sent.data.messages.filter((m: any) => m.text === 'Written before the sign-in ended')).toHaveLength(1);
+    expect(queued.queued).toBe(1);
+  }, 120_000);
+
   it('replays a lost accepted final acknowledgment after browser restart and expired upload state without another effect', async () => {
     const fixture = await boot();
     const first = await open(fixture);

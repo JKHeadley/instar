@@ -18,6 +18,7 @@ single-run-completable: true
 frontloaded-decisions: 13
 cheap-to-change-tags: 0
 contested-then-cleared: 0
+related-work-review-sha256: dc0da25bc429bc0f30306476879604e0e7966fac61031f5e54eb92fb0f70063f
 ---
 
 # Web Chat Pending Sends Survive Tab Closure
@@ -59,6 +60,8 @@ The retained actor is the existing signed browser identity tuple: host, machineI
 Capture the signing record/key before signature preparation. Revalidate matching identity plus caller liveness/generation after crypto and immediately before invoking fetch. A replacement record must not sign or send an older entry. Check identity after storage, decryption, upload and retry awaits as well. The existing server rechecks device/person/grants; no client verdict bypasses it.
 
 Bind each authenticated console session to its durable epoch once at sign-in/startup; a sibling tab never adopts a newer epoch merely because another Send or route opens. After epoch invalidation it must sign in again before admission. Every queue read/drain and physical-attempt admission requires the entry admission epoch to equal the bound session epoch, plus the exact scope epoch; matching identity alone never revives an old row. Every queue write checks a durable scope/global epoch and entry revision in the same transaction. Updates require an existing row and matching generation; a stale callback cannot recreate a deleted row. Sign-out first stops/aborts the current app's workers, then durably advances the outbox session epoch BEFORE attempting content erasure. The invalidation transaction also marks cleanup-pending, which prevents any fresh session from binding/admitting until cleanup completes. After invalidation commits, a separate atomic deletion removes rows/parts/keys and clears cleanup-pending only if the same epoch is still current. A startup may finish that exact pending cleanup before binding. A stale cleanup transaction cannot erase a newer epoch's admissions; a superseding logout owns its own cleanup. A deletion abort cannot restore the prior session's admission authority. Retain existing browser enrollment. Distinguish failure to invalidate (do not claim sibling sessions stopped; notify visibly and retain retry) from failure to erase (already fenced but cleanup incomplete). A content-free localStorage logout fence/broadcast also invalidates live sibling instances immediately; the durable epoch is the reopen authority, never the broadcast alone. Clear the bearer as today. Do not claim pending content was cleared if storage cleanup failed; report that concrete failure on the sign-out screen.
+
+**An ended sign-in is not a sign-out (December 2026).** The console has no sign-out control of its own, and until now every 401 and nearly every 403 ran the sign-out above and erased what was waiting. The server's reason now decides. A 401, or a 403 with "Invalid auth token", means that the current sign-in is no longer accepted: this tab stops its work, empties the page and asks for the PIN, and the changed fence and the removed bearer lock the other tabs. The encrypted rows, their keys and the durable epoch stay. Any other 403 refuses one read only; it locks nothing and erases nothing. An answer to a request of an earlier sign-in is ignored, also when the next unlock returns the same bearer. After unlocking, saved sends are shown and sent only after a fresh status answer has confirmed the same browser as active. An answer that does not confirm it hides them; a missing answer leaves visible what this sign-in has already shown and sends nothing. The erase procedure above stays in the store for a sign-out control; key removal clears its scope as before.
 
 Every definitive key-removal decision clears that identity's outbox: revocation/Forget, and same-enrollment-machine declined, expired or not-found. The same answer from another machine preserves it. Cleanup checks expected key identity. This clears the identity's outbox and encryption key before removing its signing record. These are two databases: use explicit ordered cleanup, not a false claim of cross-database atomicity. Pass the expected key identity into deletion and recheck it, so a delayed result cannot delete a replacement enrollment. Failure is visible/retryable, not silently ignored. An already dispatch-admitted or uncertain network request cannot be unsent by local sign-out/deletion. Removal of a saved copy never claims server cancellation.
 
@@ -168,3 +171,96 @@ None.
 ## Platform references
 
 Use browser-native operations, not a new cryptographic construction: [W3C Web Cryptography recommendation](https://www.w3.org/TR/2017/REC-WebCryptoAPI-20170126/). Respect transaction lifecycle and explicit abort/commit behavior described by the [IndexedDB specification](https://w3c.github.io/IndexedDB/#transaction-lifecycle). Automatic same-origin recovery ownership follows the [Web Locks specification](https://www.w3.org/TR/web-locks/). Actual profile/restart tests establish this implementation's behavior; standards references alone are not evidence of a successful save.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-26T21:19:24Z",
+  "paths": [
+    "dashboard/console/console.js",
+    "dashboard/console/outbox-runner.js",
+    "dashboard/console/promises.js",
+    "dashboard/console/chat-outbox.js"
+  ],
+  "keywords": [
+    "web-chat-durable-outbox",
+    "chat-outbox",
+    "LOGOUT_FENCE",
+    "outbox",
+    "signs out",
+    "sign-in ends"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The lists of projects, work projects and initiatives were searched by their whole text for the terms on the web chat, the saved messages and the sign-in. Three initiatives match, no project.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "telegram-parity-6",
+          "decision": "set-aside",
+          "reason": "It is about opening the web chat instantly and without a connection. What happens to waiting messages when a sign-in ends is decided here."
+        },
+        {
+          "ref": "feedback-cba14149-3a56-4e2a-abfc-c020115fa35a",
+          "decision": "set-aside",
+          "reason": "It is about reading a conversation again after it is opened, not about messages that wait to be sent."
+        },
+        {
+          "ref": "feedback-c88760d9-b2a9-4384-b884-afbe84baa445",
+          "decision": "set-aside",
+          "reason": "It is about the list of sent messages on the servers of several machines, not about the store in a browser."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "All specifications were searched for the name of this document, the store, the mark between tabs and the words on signing out. One other document names it.",
+      "locator": "repo:docs/specs/native-device-stop-phrases.eli16.md",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "native-device-stop-phrases",
+          "decision": "set-aside",
+          "reason": "It decides which short messages stop work at once. This change leaves that as it is."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All three open pull requests were read by title and by changed file. None changes the pages or documents named above.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "The commits of the last 14 days that changed the three pages, the store or this document were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#5274",
+          "decision": "set-aside",
+          "reason": "It closes only the form that was opened. It does not touch signing in or saved messages."
+        },
+        {
+          "ref": "#4857",
+          "decision": "reuse",
+          "reason": "A saved message that changed is read again and not taken for a missing one. This change relies on that."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The project registry was read. No project matches the terms above.",
+      "locator": "evidence:projects-read-20261226",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

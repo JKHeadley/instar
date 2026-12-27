@@ -489,6 +489,35 @@ describe('PostUpdateMigrator — reference layout conversion', () => {
     expect(fs.existsSync(path.join(h.projectDir, CLAUDE_MD_LEGACY_BACKUP_REL))).toBe(false);
   });
 
+  const RULE = 'When this conversation is the front desk (topic 12), answer first';
+
+  it('a rule on top of AGENT.md is not taken as the agent\'s name', () => {
+    const named = (agentMd: string) => {
+      fs.writeFileSync(path.join(h.stateDir, 'AGENT.md'), agentMd);
+      return migrator(h).buildCanonicalClaudeMd();
+    };
+    expect(named(`# ${RULE}\n`)).toContain('I am tester, the autonomous agent');
+    expect(named(`# ${RULE}\n`)).not.toContain('front desk');
+    // Both sides of the limit; a name with a bracket stays a name; a name field counts whatever the title says.
+    expect(named(`# ${'N'.repeat(40)}\n`)).toContain(`I am ${'N'.repeat(40)}, the autonomous agent`);
+    expect(named(`# ${'N'.repeat(41)}\n`)).toContain('I am tester, the autonomous agent');
+    expect(named('# Tessa (front desk)\n')).toContain('I am Tessa (front desk), the autonomous agent');
+    expect(named(`# ${RULE}\n\n**Name**: Tessa\n`)).toContain('I am Tessa, the autonomous agent');
+  });
+
+  it('an update puts right a CLAUDE.md that already carries the rule as the name', () => {
+    legacyFile(h);
+    migrator(h).migrateClaudeMdReferenceLayout(fresh());
+    const wrong = fs.readFileSync(h.claudeMd, 'utf-8').replaceAll('I am tester', `I am ${RULE}`);
+    expect(wrong).toContain(`I am ${RULE}`);
+    fs.writeFileSync(h.claudeMd, wrong);
+    fs.writeFileSync(path.join(h.stateDir, 'AGENT.md'), `# ${RULE}\n`);
+    migrator(h).migrateClaudeMd(fresh());
+    const now = fs.readFileSync(h.claudeMd, 'utf-8');
+    expect(now).toContain('I am tester, the autonomous agent');
+    expect(now).not.toContain('front desk');
+  });
+
   it('context-death step skips CLAUDE.md with markers (the canonical document carries the block)', () => {
     legacyFile(h);
     migrator(h).migrateClaudeMdReferenceLayout(fresh());

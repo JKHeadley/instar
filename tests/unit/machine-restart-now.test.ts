@@ -16,6 +16,10 @@ import { HostMaintenanceStore, episodesOf, type EpisodeRow } from '../../src/mon
 import { RestartActuator } from '../../src/monitoring/machineMaintenance/RestartActuator.js';
 import { RestartNowController, SHORT_DRAIN_MS, RUNG2_AFTER_MS } from '../../src/monitoring/machineMaintenance/RestartNowController.js';
 import type { HoldReading } from '../../src/monitoring/machineMaintenance/readings.js';
+import type { TapAnswer } from '../../src/messaging/settledCard.js';
+
+/** The pop-up of a tap, whether or not its card is settled with it. */
+const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 
 const H = 60 * 60_000;
 const hold = (id: HoldReading['id'], active: boolean, evidence: string | null = null): HoldReading => ({ id, active, label: { S1: 'OS update installing', S2: 'Disk or firmware operation', S3: 'A person using the machine now', S4: 'On battery under 50%' }[id], evidence, provenLive: false });
@@ -99,24 +103,38 @@ describe('RestartNowController', () => {
     expect(sent[1].buttons[0].text).toBe('Restart anyway');
   });
 
+  it('closes a card it knows to be over, and leaves one it does not know as it is', async () => {
+    const c = make();
+    const unknown = '0'.repeat(24);
+    // A plain text changes nothing on the card; an object closes it.
+    expect(await tap(c, `mc:rn:${unknown}`)).toMatch(/expired/);
+    expect(await tap(c, `mc:rnc:${unknown}`)).toBe('There is no restart counting down.'); // it may be counting down on another machine
+    await c.offer();
+    const nonce = nonceOf();
+    await tap(c, `mc:rn:${nonce}`);
+    expect(await tap(c, `mc:rn:${nonce}`)).toEqual({ text: expect.stringMatching(/expired/) });
+    await tap(c, `mc:rnc:${nonce}`);
+    expect(await tap(c, `mc:rnc:${nonce}`)).toEqual({ text: 'There is no restart counting down.', closed: 'The countdown for this restart is over, so it can no longer be cancelled here.' });
+  });
+
   it('refuses a tap from anyone but the owner, an unknown or expired card, and an unarmed ingress guard', async () => {
     const c = make();
     await c.offer();
     const data = `mc:rn:${nonceOf()}`;
-    expect(await tap(c, data, false)).toMatch(/Only the owner/);
-    expect(await tap(c, 'mc:rn:' + '0'.repeat(24))).toMatch(/expired/);
+    expect(said(await tap(c, data, false))).toMatch(/Only the owner/);
+    expect(said(await tap(c, 'mc:rn:' + '0'.repeat(24)))).toMatch(/expired/);
     armed = false;
-    expect(await tap(c, data)).toMatch(/can't accept this tap safely/);
+    expect(said(await tap(c, data))).toMatch(/can't accept this tap safely/);
     armed = true;
     clock += 16 * 60_000;
-    expect(await tap(c, data)).toMatch(/expired/);
+    expect(said(await tap(c, data))).toMatch(/expired/);
     expect(store.readLedger()).toEqual([]);
   });
 
   it('the owner\'s tap reserves an operator episode, tells the sessions, offers Cancel, and at T-0 runs rung 1 through the actuator', async () => {
     const c = make();
     await c.offer();
-    expect(await tap(c, `mc:rn:${nonceOf()}`)).toMatch(/Restarting at/);
+    expect(said(await tap(c, `mc:rn:${nonceOf()}`))).toMatch(/Restarting at/);
     expect(latest()).toMatchObject({ kind: 'operator', state: 'reserved', by: 'telegram:7' });
     expect(notices[0]).toMatch(/restarts at .* in 5 minutes.*Save your place/);
     expect(sent[1].text).toMatch(/3 running sessions have been told/);
@@ -124,7 +142,7 @@ describe('RestartNowController', () => {
     expect(timers.at(-1)!.ms).toBe(SHORT_DRAIN_MS);
     expect(spawned).toEqual([]);
     // The card is single-use.
-    expect(await tap(c, `mc:rn:${nonceOf()}`)).toMatch(/expired/);
+    expect(said(await tap(c, `mc:rn:${nonceOf()}`))).toMatch(/expired/);
 
     clock += SHORT_DRAIN_MS;
     await c.step();
@@ -149,7 +167,7 @@ describe('RestartNowController', () => {
     await c.offer();
     const n = nonceOf();
     await tap(c, `mc:rn:${n}`);
-    expect(await tap(c, `mc:rnc:${n}`)).toMatch(/Cancelled\. Nothing restarted/);
+    expect(said(await tap(c, `mc:rnc:${n}`))).toMatch(/Cancelled\. Nothing restarted/);
     expect(latest()).toMatchObject({ state: 'aborted', reason: 'owner-cancelled' });
     expect(notices.at(-1)).toMatch(/cancelled/);
     await c.step();
@@ -161,14 +179,14 @@ describe('RestartNowController', () => {
     await tap(c, `mc:rn:${n2}`);
     clock += SHORT_DRAIN_MS;
     await c.step();
-    expect(await tap(c, `mc:rnc:${n2}`)).toMatch(/Too late to cancel/);
+    expect(said(await tap(c, `mc:rnc:${n2}`))).toMatch(/Too late to cancel/);
   });
 
   it('a person or battery hold that appeared after the card gets a fresh card, not a restart', async () => {
     const c = make();
     await c.offer();
     holds![3] = hold('S4', true, '30%');
-    expect(await tap(c, `mc:rn:${nonceOf()}`)).toMatch(/Something changed since the card: on battery under 50%/);
+    expect(said(await tap(c, `mc:rn:${nonceOf()}`))).toMatch(/Something changed since the card: on battery under 50%/);
     expect(store.readLedger()).toEqual([]);
     await new Promise((r) => setTimeout(r, 0));
     expect(sent.at(-1)!.text).toMatch(/It is on battery \(30%\)/);
@@ -178,7 +196,7 @@ describe('RestartNowController', () => {
     bootAt = clock - 2 * H;
     const c = make();
     await c.offer();
-    expect(await tap(c, `mc:rn:${nonceOf()}`)).toMatch(/Restarting at/);
+    expect(said(await tap(c, `mc:rn:${nonceOf()}`))).toMatch(/Restarting at/);
     expect(latest()).toMatchObject({ kind: 'operator', state: 'reserved' });
   });
 
@@ -198,8 +216,8 @@ describe('RestartNowController', () => {
   it('"Not now" uses the card; a countdown from an earlier boot is cleared on resume and never dispatched', async () => {
     const c = make();
     await c.offer();
-    expect(await tap(c, `mc:rnx:${nonceOf()}`)).toMatch(/not restarting/);
-    expect(await tap(c, `mc:rn:${nonceOf()}`)).toMatch(/expired/);
+    expect(said(await tap(c, `mc:rnx:${nonceOf()}`))).toMatch(/not restarting/);
+    expect(said(await tap(c, `mc:rn:${nonceOf()}`))).toMatch(/expired/);
 
     await c.offer();
     await tap(c, `mc:rn:${nonceOf(1)}`);

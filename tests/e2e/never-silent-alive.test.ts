@@ -20,6 +20,10 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildNeverSilent, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
 import { observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
+import type { TapAnswer } from '../../src/messaging/settledCard.js';
+
+/** The pop-up of a tap, whether or not its card is settled with it. */
+const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
@@ -179,11 +183,11 @@ describe('never-silent conversations — production wiring', () => {
     expect(w.respawns).toHaveLength(0);
     expect(w.sent).toHaveLength(1);
     expect(w.sent[0]!.button).toMatchObject({ text: 'Move to Codex' });
-    expect(await w.ns.handleTelegramTap({ data: w.sent[0]!.button!.data, fromIsOwner: true })).toMatch(/Moving this conversation to Codex/);
+    expect(said(await w.ns.handleTelegramTap({ data: w.sent[0]!.button!.data, fromIsOwner: true }))).toMatch(/Moving this conversation to Codex/);
     await w.ns.watcher.settle();
     expect(w.profiles.get(6648)).toMatchObject({ framework: 'codex-cli', updatedBy: 'system:never-silent:tap' });
     expect(w.respawns).toHaveLength(1);
-    expect(await w.ns.handleTelegramTap({ data: w.sent[0]!.button!.data, fromIsOwner: true })).toMatch(/Already moving/);
+    expect(said(await w.ns.handleTelegramTap({ data: w.sent[0]!.button!.data, fromIsOwner: true }))).toMatch(/Already moving/);
     expect(w.respawns).toHaveLength(1);
   });
 
@@ -195,7 +199,7 @@ describe('never-silent conversations — production wiring', () => {
     w.advance(121_000);
     await w.ns.watcher.tick();
     const nonce = w.sent[0]!.button!.data;
-    expect(await w.ns.handleTelegramTap({ data: nonce, fromIsOwner: true })).toMatch(/Moving this conversation/);
+    expect(said(await w.ns.handleTelegramTap({ data: nonce, fromIsOwner: true }))).toMatch(/Moving this conversation/);
     await w.ns.watcher.settle();
     expect(w.profiles.get(6649)).toEqual({ framework: 'claude-code', updatedBy: 'telegram:justin' });
     expect(w.sent.at(-1)!.text).toMatch(/couldn't move this conversation to Codex/);

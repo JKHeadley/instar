@@ -1,4 +1,5 @@
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
+import { settleCard, type CardButton, type TapAnswer } from './settledCard.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
@@ -359,6 +360,9 @@ interface TelegramUpdate {
       message_id: number;
       chat: { id: number; type?: string };
       message_thread_id?: number;
+      text?: string;
+      entities?: unknown[];
+      reply_markup?: { inline_keyboard?: CardButton[][] };
     };
     data?: string;
   };
@@ -1186,14 +1190,14 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   private tunnelConsentHandler: ((action: 'grant' | 'decline', nonce: string) => Promise<string>) | null = null;
   /** Offer-list buttons (docs/specs/recommended-services.md, Offers). Wired by the recommended-services routes. */
-  private recommendedOfferHandler: ((tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<string>) | null = null;
-  setRecommendedOfferHandler(fn: ((tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<string>) | null): void { this.recommendedOfferHandler = fn; }
+  private recommendedOfferHandler: ((tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<TapAnswer>) | null = null;
+  setRecommendedOfferHandler(fn: ((tap: { action: 'no' | 'yes'; nonce: string; fromIsOwner: boolean }) => Promise<TapAnswer>) | null): void { this.recommendedOfferHandler = fn; }
   /** Machine care enrolment tap (`mc:enrol|dnm:<24 hex>`). P-class, owner-only; the handler owns the nonce. */
-  private machineCareTapHandler: ((tap: { data: string; fromIsOwner: boolean; fromUserId: number }) => Promise<string>) | null = null;
-  setMachineCareTapHandler(fn: ((tap: { data: string; fromIsOwner: boolean; fromUserId: number }) => Promise<string>) | null): void { this.machineCareTapHandler = fn; }
+  private machineCareTapHandler: ((tap: { data: string; fromIsOwner: boolean; fromUserId: number }) => Promise<TapAnswer>) | null = null;
+  setMachineCareTapHandler(fn: ((tap: { data: string; fromIsOwner: boolean; fromUserId: number }) => Promise<TapAnswer>) | null): void { this.machineCareTapHandler = fn; }
   /** Never-Silent Conversation one-tap ask (`ns:m:<24 hex>`). The handler owns the nonce check and idempotency. */
-  private neverSilentAskHandler: ((tap: { data: string; fromIsOwner: boolean }) => Promise<string>) | null = null;
-  setNeverSilentAskHandler(fn: ((tap: { data: string; fromIsOwner: boolean }) => Promise<string>) | null): void { this.neverSilentAskHandler = fn; }
+  private neverSilentAskHandler: ((tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>) | null = null;
+  setNeverSilentAskHandler(fn: ((tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>) | null): void { this.neverSilentAskHandler = fn; }
 
   /** Approve and Hold under a message that links a work card (`wb:`). Wired by the routes; the handler judges owner, card and state. */
   public onWorkCardTap: ((t: { data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: number; verified: boolean }) => Promise<{ text: string; row?: { text: string; data: string } | null }>) | null = null;
@@ -1206,6 +1210,46 @@ export class TelegramAdapter implements MessagingAdapter {
     await this.apiCall('editMessageReplyMarkup', { chat_id: t.chatId, message_id: t.messageId,
       reply_markup: { inline_keyboard: answer.row ? [[{ text: answer.row.text, callback_data: answer.row.data }]] : [] } }).catch(() => {
       // @silent-fallback-ok — tidying only: the decision is recorded, and an old button answers with the card's state
+    });
+  }
+
+  /** The lines put under a card since this server started, newest cards only. */
+  private readonly cardLines = new Map<string, string[]>();
+
+  /**
+   * Answers a tap on a card with buttons: the pop-up at once, then the card itself when something was decided.
+   * One step for machine care, the one-tap ask and the offer list. An edit that fails changes no decision.
+   */
+  private async answerCardTap(query: NonNullable<TelegramUpdate['callback_query']>, answer: TapAnswer): Promise<void> {
+    if (typeof answer === 'string') return this.answerCallback(query.id, answer);
+    await this.answerCallback(query.id, answer.text);
+    if (!answer.later) return this.settleTappedCard(query, answer);
+    // Not awaited: the move behind the answer may take minutes, and the next tap must not wait for it.
+    void answer.later.then((line) => (line === null ? undefined : this.settleTappedCard(query, { line }))).catch((err: unknown) => {
+      console.warn(`[telegram] a card was not updated after its answer: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
+
+  private async settleTappedCard(query: NonNullable<TelegramUpdate['callback_query']>, answer: { line?: string; closed?: string; open?: (data: string) => boolean }): Promise<void> {
+    const m = query.message;
+    if (typeof m?.message_id !== 'number' || m.chat?.id === undefined) return;
+    const key = `${m.chat.id}:${m.message_id}`;
+    const answered = this.cardLines.get(key) ?? [];
+    const card = settleCard({ text: m.text, entities: m.entities, rows: m.reply_markup?.inline_keyboard }, answer, answered);
+    if (!card) return;
+    if (answer.line && !answered.includes(answer.line)) {
+      this.cardLines.delete(key);
+      this.cardLines.set(key, [...answered, answer.line]);
+      if (this.cardLines.size > 50) this.cardLines.delete(this.cardLines.keys().next().value!);
+    }
+    const target = { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: card.rows } };
+    // The text comes back from Telegram already formatted, so it goes out untouched, with its own marks.
+    const edit = card.text !== undefined && card.text !== m.text
+      ? this.apiCall('editMessageText', { ...target, text: card.text, ...(card.entities ? { entities: card.entities } : {}), _formatMode: 'legacy-passthrough' })
+      : this.apiCall('editMessageReplyMarkup', target);
+    await edit.catch((err: unknown) => {
+      // @silent-fallback-ok — tidying only: the decision is saved, and an old button answers that it was used
+      console.warn(`[telegram] a card was not updated after its answer: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
 
@@ -8291,24 +8335,24 @@ export class TelegramAdapter implements MessagingAdapter {
     if (query.data.startsWith('mc:')) {
       const approver = this.getConfiguredApprover();
       const fromIsOwner = approver !== undefined && query.from.id === approver;
-      let statusText = 'That button is no longer active.';
+      let answer: TapAnswer = 'That button is no longer active.';
       if (this.machineCareTapHandler) {
-        try { statusText = await this.machineCareTapHandler({ data: query.data, fromIsOwner, fromUserId: query.from.id }); }
-        catch { statusText = "Couldn't take that. Nothing changed; I'll ask again later."; } // @silent-fallback-ok — the tap is answered plainly and nothing was written
+        try { answer = await this.machineCareTapHandler({ data: query.data, fromIsOwner, fromUserId: query.from.id }); }
+        catch { answer = "Couldn't take that. Nothing changed; I'll ask again later."; } // @silent-fallback-ok — the tap is answered plainly and nothing was written
       }
-      await this.apiCall('answerCallbackQuery', { callback_query_id: query.id, text: statusText, show_alert: statusText.length > 60 }).catch(() => {});
+      await this.answerCardTap(query, answer);
       return;
     }
 
     if (query.data.startsWith('ns:')) {
       const approver = this.getConfiguredApprover();
       const fromIsOwner = approver !== undefined && query.from.id === approver;
-      let statusText = 'That button is no longer active.';
+      let answer: TapAnswer = 'That button is no longer active.';
       if (this.neverSilentAskHandler) {
-        try { statusText = await this.neverSilentAskHandler({ data: query.data, fromIsOwner }); }
-        catch { statusText = "Couldn't take that. It stays where it is and I'll tell you here when it's fixed."; }
+        try { answer = await this.neverSilentAskHandler({ data: query.data, fromIsOwner }); }
+        catch { answer = "Couldn't take that. It stays where it is and I'll tell you here when it's fixed."; }
       }
-      await this.apiCall('answerCallbackQuery', { callback_query_id: query.id, text: statusText, show_alert: statusText.length > 60 }).catch(() => {});
+      await this.answerCardTap(query, answer);
       return;
     }
 
@@ -8320,15 +8364,15 @@ export class TelegramAdapter implements MessagingAdapter {
       }
       const approver = this.getConfiguredApprover();
       const fromIsOwner = approver !== undefined && query.from.id === approver;
-      let statusText = 'My dashboard has the list.';
+      let answer: TapAnswer = 'My dashboard has the list.';
       if (this.recommendedOfferHandler) {
         try {
-          statusText = await this.recommendedOfferHandler({ action: m[1] === 'y' ? 'yes' : 'no', nonce: m[2]!, fromIsOwner });
+          answer = await this.recommendedOfferHandler({ action: m[1] === 'y' ? 'yes' : 'no', nonce: m[2]!, fromIsOwner });
         } catch {
-          statusText = 'Could not take that. My dashboard has the list.';
+          answer = 'Could not take that. My dashboard has the list.';
         }
       }
-      await this.apiCall('answerCallbackQuery', { callback_query_id: query.id, text: statusText, show_alert: statusText.length > 60 }).catch(() => {});
+      await this.answerCardTap(query, answer);
       return;
     }
 

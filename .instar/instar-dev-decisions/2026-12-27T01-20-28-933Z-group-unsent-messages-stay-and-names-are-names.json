@@ -1,0 +1,193 @@
+{
+  "ts": "2026-12-27T01:20:28.933Z",
+  "slug": "group-unsent-messages-stay-and-names-are-names",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 352,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.js",
+      "dashboard/console/outbox-runner.js",
+      "dashboard/console/promises.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/awareness/web-chat-durable-outbox.md",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/settledCard.ts",
+      "src/monitoring/machineMaintenance/EnrolmentController.ts",
+      "src/monitoring/machineMaintenance/RestartNowController.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 234,
+    "deletedLines": 118
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd4287013ab90cbb8c1a65e9377ec0c7de15e47b5926fd1eeedc0f5e08b09405",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T01-19-58-073Z-group-unsent-messages-stay-and-names-are-names-11414e6c.json",
+      "hash": "1ae96200c99cd2128d14893184283bfd605bd155",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-unsent-messages-stay-and-names-are-names.md",
+      "hash": "cd142ab9fa6be56716d11a5d260bb71c2bbd7d63",
+      "stagedHash": "cd142ab9fa6be56716d11a5d260bb71c2bbd7d63"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 418
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1707
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1157
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.js",
+        "added": 26,
+        "deleted": 55,
+        "baseBlob": "9035ec0050bf697ba19afc6fd17989f177a07952",
+        "stagedBlob": "f596d8d04690e0ed398ec393caba90ef01f69606"
+      },
+      {
+        "path": "dashboard/console/outbox-runner.js",
+        "added": 19,
+        "deleted": 12,
+        "baseBlob": "38baa58387e0d6b0278115474404447971fd27cb",
+        "stagedBlob": "3618957bb84536bac4f536fb784e484759d820d2"
+      },
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "717d174c5038cbac0f991f12ab6ba1260bea4eb2",
+        "stagedBlob": "3a36f49524fd038bcd5a6ab2fab3d1d8a9387de9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "00784823ab6bcd8151ce75346dabc507e8d4c597",
+        "stagedBlob": "dc8d59dc2b9e6d14e20711d9dd94bd34770b5d77"
+      },
+      {
+        "path": "src/data/awareness/web-chat-durable-outbox.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "154cc027c0f4be981d2dc0b23fbdcf640db13e68",
+        "stagedBlob": "9de5829676aceab7e73eeb02841c09f69ddace04"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "5c8fc48b5a98ff15bc1249649b7cd5952b09d1ef",
+        "stagedBlob": "93149b800c1199336c2b5516100775236241bc4c"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 62,
+        "deleted": 18,
+        "baseBlob": "25a8508ae1f593e549eae24e53a156d61926d7fc",
+        "stagedBlob": "6c5fdb61cb9958380f4c836190a408541360090f"
+      },
+      {
+        "path": "src/messaging/settledCard.ts",
+        "added": 64,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c91e7bf6b3e1a095eed6100ad57361efd782bfcd"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/EnrolmentController.ts",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "496e93431af452eda17f46f59ad8d8975c4ae7a5",
+        "stagedBlob": "0312211a678b8f1cf168820f436bd3f27e265b5f"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/RestartNowController.ts",
+        "added": 15,
+        "deleted": 8,
+        "baseBlob": "ac8215f4d46d6682e788617a559e4a48c1e6a7d4",
+        "stagedBlob": "ce0df6d4765b42985ec381b1a91b8ca55489b78b"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "4183cd58797d903219a868c5b491b0af0e1d26f2",
+        "stagedBlob": "fcb5973c0437d3d999d246beaa97cf3c49b933fd"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "a609cccfc311a29d8782e71e063875131538e951",
+        "stagedBlob": "e2b4d332685ef99393c19fea9685cd3f21feca17"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "c101fc5d15f92f57c7c9ff7b150db49fdefc52ec",
+        "stagedBlob": "194b030a5cf795e61e442efa83d93c39eb376741"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "4b21659ce0e06b9728e85922fec444f11594b3a6",
+        "stagedBlob": "60b401537d872dec85b0a487a7e354b92b60f31a"
+      }
+    ]
+  }
+}

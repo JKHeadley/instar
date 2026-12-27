@@ -66,6 +66,7 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
   const serverVersion = getInstarVersion();
   const routed: Array<{ text: string; from: unknown }> = [];
   const callbacks: string[] = [];
+  const tappedCards: unknown[] = [];
   const answered: Array<Record<string, unknown>> = [];
   const restarts: Array<{ bucket: string; reason: string }> = [];
 
@@ -122,7 +123,7 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
       },
       logInboundMessage: () => {},
       isAuthorizedSender: () => false,
-      handleForwardedCallback: async (q: { id: string }) => { callbacks.push(q.id); },
+      handleForwardedCallback: async (q: { id: string; message?: unknown }) => { callbacks.push(q.id); tappedCards.push(q.message); },
     };
 
     server = new AgentServer({
@@ -404,5 +405,17 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
     expect(onDisk.verified).toBe(g.verified);
     expect(onDisk.armedAt).toBe(g.armedAt);
     expect(JSON.stringify(h)).not.toContain(readLifelineIngressSecret(stateDir)!);
+  });
+
+  it('a tap through the real lifeline brings its card along, so the answer can be written under it', async () => {
+    const update = tap('tap-card-1');
+    const entities = [{ type: 'bold', offset: 0, length: 3 }];
+    const reply_markup = { inline_keyboard: [[{ text: 'No', callback_data: 'approve:deploy' }]] };
+    Object.assign(update.callback_query.message, { text: 'Two offers', entities, reply_markup });
+    await makeLifeline().processUpdate(update);
+    expect(tappedCards.at(-1)).toEqual({ message_id: 5, chat: { id: -100123 }, text: 'Two offers', entities, reply_markup });
+    // A lifeline from before this change sends no card: the tap still arrives.
+    await makeLifeline().processUpdate(tap('tap-card-2'));
+    expect(tappedCards.at(-1)).toEqual({ message_id: 5, chat: { id: -100123 } });
   });
 });

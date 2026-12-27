@@ -14,6 +14,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { EnrolmentController, ENROL_OFFER_TTL_MS, SUDOERS_RULE_PATH, cardText } from '../../src/monitoring/machineMaintenance/EnrolmentController.js';
 import type { EnrolmentStatus } from '../../src/monitoring/machineMaintenance/enrolmentReadiness.js';
+import type { TapAnswer } from '../../src/messaging/settledCard.js';
+
+/** The pop-up of a tap, whether or not its card is settled with it. */
+const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 
 const RULE = 'me ALL=(root) NOPASSWD: /sbin/shutdown -r now, /sbin/reboot -q\n';
 
@@ -82,29 +86,46 @@ describe('EnrolmentController', () => {
   it('Approve from the owner installs the exact rule and enrols as proving', async () => {
     const c = make();
     await c.offer();
-    expect(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 })).toMatch(/Enrolled\. The first restart is a proving one/);
+    expect(said(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 }))).toMatch(/Enrolled\. The first restart is a proving one/);
     expect(sudo.installed).toBe(RULE);
     expect(sudo.ran.some((r) => r.includes(SUDOERS_RULE_PATH))).toBe(true);
     expect(record()).toMatchObject({ machineId: 'm_studio', mode: 'proving', principal: 'telegram:7', ruleInstalled: true, maintainerAgent: 'echo' });
     // The nonce is single-use.
-    expect(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 })).toMatch(/expired/);
+    expect(said(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 }))).toMatch(/expired/);
+  });
+
+  it('closes a card it knows to be over, and leaves one it does not know as it is', async () => {
+    const c = make();
+    await c.offer();
+    const nonce = nonceOf();
+    const file = path.join(dir, 'enrol-offers.json');
+    const offers = fs.readFileSync(file, 'utf-8');
+    const press = () => c.onTap({ data: `mc:enrol:${nonce}`, fromIsOwner: true, fromUserId: 7 });
+    // A plain text changes nothing on the card; an object closes it.
+    fs.writeFileSync(file, offers.replaceAll('m_studio', 'm_other'));
+    expect(await press()).toMatch(/expired/);
+    fs.writeFileSync(file, 'not readable');
+    expect(await press()).toMatch(/expired/);
+    fs.writeFileSync(file, offers);
+    clock += ENROL_OFFER_TTL_MS;
+    expect(await press()).toEqual({ text: expect.stringMatching(/expired/) });
   });
 
   it('refuses: not the owner, unknown nonce, expired offer, guard cannot prove taps, a refusal now active', async () => {
     const c = make();
     await c.offer();
     const data = `mc:enrol:${nonceOf()}`;
-    expect(await c.onTap({ data, fromIsOwner: false, fromUserId: 9 })).toMatch(/Only the owner/);
-    expect(await c.onTap({ data: 'mc:enrol:' + '0'.repeat(24), fromIsOwner: true, fromUserId: 7 })).toMatch(/expired/);
+    expect(said(await c.onTap({ data, fromIsOwner: false, fromUserId: 9 }))).toMatch(/Only the owner/);
+    expect(said(await c.onTap({ data: 'mc:enrol:' + '0'.repeat(24), fromIsOwner: true, fromUserId: 7 }))).toMatch(/expired/);
     armed = false;
-    expect(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 })).toMatch(/can't accept this tap safely yet/);
+    expect(said(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 }))).toMatch(/can't accept this tap safely yet/);
     armed = true;
     st = status({ refusal: 'other-user-active', offerable: false });
-    expect(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 })).toMatch(/Someone else is using/);
+    expect(said(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 }))).toMatch(/Someone else is using/);
     expect(fs.existsSync(path.join(dir, 'enrolment.json'))).toBe(false);
     clock += ENROL_OFFER_TTL_MS;
     st = status();
-    expect(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 })).toMatch(/expired/);
+    expect(said(await c.onTap({ data, fromIsOwner: true, fromUserId: 7 }))).toMatch(/expired/);
     expect(fs.existsSync(path.join(dir, 'enrolment.json'))).toBe(false);
   });
 
@@ -112,7 +133,7 @@ describe('EnrolmentController', () => {
     sudo.nopasswd = false;
     const c = make();
     await c.offer();
-    expect(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 })).toMatch(/administrator step/);
+    expect(said(await c.onTap({ data: `mc:enrol:${nonceOf()}`, fromIsOwner: true, fromUserId: 7 }))).toMatch(/administrator step/);
     expect(sudo.installed).toBeNull();
     expect(record()).toMatchObject({ mode: 'attended', ruleInstalled: false });
   });
@@ -129,7 +150,7 @@ describe('EnrolmentController', () => {
     const c = make();
     await c.offer();
     const n = /mc:dnm:([0-9a-f]{24})/.exec(sent[0].buttons[1].data)![1];
-    expect(await c.onTap({ data: `mc:dnm:${n}`, fromIsOwner: true, fromUserId: 7 })).toMatch(/won't restart this machine/);
+    expect(said(await c.onTap({ data: `mc:dnm:${n}`, fromIsOwner: true, fromUserId: 7 }))).toMatch(/won't restart this machine/);
     expect(fs.existsSync(path.join(dir, 'do-not-maintain.json'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'enrolment.json'))).toBe(false);
   });

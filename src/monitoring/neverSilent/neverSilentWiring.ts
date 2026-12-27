@@ -3,6 +3,7 @@
  * Turns the server's live objects into the watcher's injected deps, so server.ts only
  * hands over closures and the logic stays unit-testable.
  */
+import type { TapAnswer } from '../../messaging/settledCard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
@@ -91,7 +92,7 @@ export interface NeverSilentWiring {
   observeLogged: (platform: ConversationPlatform, key: string, row: { messageId: string; text: string; fromUser: boolean; provenance?: string; senderName?: string }) => void;
   /** SEC-183: the ingress point that owns the signed label reports an agent-signed inbound message. */
   observeSigned: (platform: ConversationPlatform, key: string, messageId: string, signedByAgent: string) => void;
-  handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<string>;
+  handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>;
   /** A reader-visible send on this platform succeeded (egress hook). */
   onPlatformSendOk: (platform: ConversationPlatform) => void;
   start: (intervalMs?: number) => void;

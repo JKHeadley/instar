@@ -1,7 +1,6 @@
 import { renderNotifications } from './notifications.js';
 import { installNetState } from './net-state.js';
 import { beginConsoleOutbox, getConsoleOutbox } from './outbox-runner.js';
-import { getChatOutbox } from './chat-outbox.js';
 // Instar console — shell, auth, routing, Home rendering.
 // Spec: docs/specs/console-makeover.md. Home is read-only; the Promises page
 // can close or resume a promise through its existing bearer-protected routes.
@@ -67,7 +66,6 @@ let authLogoutFence = null;
 let authLogoutFenceBound = false;
 let outboxStart = null;
 let outboxProblem = '';
-let signOutPending = null;
 let refreshTimer = null;
 let refreshCurrent = null; // the current page's in-place refresh, for net-state's onBack
 let lastGood = {};                      // card id → last model that was not unknown
@@ -126,14 +124,23 @@ function toggleTheme() {
 const MIN_TIMEOUT_MS = 20000;
 const RETRY_DELAY_MS = 0; // retry at once: a timeout already waited MIN_TIMEOUT_MS
 async function getOnce(path, timeoutMs) {
+  const signIn = authGeneration;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, { headers: readHeaders(path, token), signal: ctl.signal, cache: 'no-store' });
+    // An answer to an earlier sign-in says nothing about the present one.
+    if (signIn !== authGeneration) return { ...failure('not signed in'), status: r.status };
     const needs = path.split('?', 1)[0] === '/needs';
     if (needs && r.headers.has('X-Instar-Saved-At')) return failure('a current list was not available');
     if (r.status === 403 && needs) return { ...failure('the server answered 403'), status: r.status };
-    if (r.status === 401 || r.status === 403) { signOut(); return { ...failure('not signed in'), status: r.status }; }
+    if (r.status === 401 || r.status === 403) {
+      // The server's reason decides: 403 is also the refusal of one read, and that ends no sign-in.
+      const why = r.status === 403 ? await r.json().catch(() => null) : null;
+      if (r.status === 403 && why?.error !== 'Invalid auth token') return { ...failure('the server answered 403'), status: r.status };
+      if (signIn === authGeneration) signInEnded();
+      return { ...failure('not signed in'), status: r.status };
+    }
     if (r.status === 503) return failure('switched off on this agent');
     if (!r.ok) return { ...failure(`the server answered ${r.status}`), status: r.status, retryable: r.status >= 500 };
     try { return { ok: true, data: await r.json() }; } catch { return failure('the answer was not readable'); }
@@ -155,7 +162,7 @@ async function get(path, timeoutMs = TIMEOUT_MS) {
 async function getCommitments() {
   const path = '/commitments?scope=mesh';
   const first = await get(path, COMMITMENTS_TIMEOUT_MS);
-  if (first.ok || first.reason === 'not signed in') return first;
+  if (first.ok || first.status === 403 || first.reason === 'not signed in') return first; // a refusal is an answer
   // A single missed read should not erase the operator's action queue.
   await new Promise((resolve) => setTimeout(resolve, 300));
   return get(path, COMMITMENTS_TIMEOUT_MS);
@@ -236,46 +243,20 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', checkStoredSignIn);
 window.addEventListener('focus', checkStoredSignIn);
 
-function signOut() {
-  if (signOutPending) return signOutPending;
-  const controller = getConsoleOutbox();
-  const pending = outboxStart;
-  authGeneration++;
-  authLogoutFenceBound = false;
-  // Stop immediately, before asynchronous storage work or another page can run.
-  if (controller) controller.dispose();
-  lifecycle.dispose();
-  forgetOperatorSession();
-  net.clear();
+/** The server no longer accepts this sign-in. Every tab locks; saved sends stay encrypted for this browser. */
+function signInEnded() {
   try {
-    // Unlike the bearer, this changes even when the next PIN unlock returns the same token.
-    localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
-    localStorage.removeItem(TOKEN_KEY);
-  } catch { /* durable epoch invalidation remains authoritative when storage is blocked */ }
-  try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* durable retirement still forbids later import */ }
-  token = '';
-  document.body.replaceChildren(el('main', { class: 'unlock' }, el('p', { text: 'Signing out…' })));
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-  refreshCurrent = null;
-  outboxStart = null;
-  signOutPending = (async () => {
-    let message = '';
-    try {
-      const started = controller || (pending ? await pending.catch(() => null) : null);
-      if (started) { started.dispose(); await started.clearAll(); }
-      else await getChatOutbox().clearAll();
-      outboxProblem = '';
-    } catch (error) {
-      const phase = error && (error.phase || error.stage || error.code);
-      message = phase === 'erase' || phase === 'cleanup' || (error && error.invalidated === true)
-        ? 'You are signed out and saved sends are stopped, but their local copies could not be erased. Retry clearing them.'
-        : 'You are signed out here, but this browser could not confirm that saved sends in other tabs were stopped or cleared. Retry clearing them.';
-      outboxProblem = message;
+    // Another tab may have unlocked again already, even with the same key: then only this tab locks.
+    if ((localStorage.getItem(TOKEN_KEY) || '') === token
+      && (!authLogoutFenceBound || localStorage.getItem(LOGOUT_FENCE_KEY) === authLogoutFence)) {
+      // Unlike the bearer, this changes even when the next PIN unlock returns the same token.
+      localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
+      localStorage.removeItem(TOKEN_KEY);
     }
-    await renderUnlock(message);
-    signOutPending = null;
-  })();
-  return signOutPending;
+  } catch { /* storage may be unavailable; this tab still locks */ }
+  const waiting = getConsoleOutbox()?.stored ? ' Messages you already sent from here are saved in this browser until they go out.' : '';
+  const typed = [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
+  signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`);
 }
 
 async function renderUnlock(message) {
@@ -327,15 +308,6 @@ async function renderUnlock(message) {
       start();
     } catch { err.textContent = 'The server could not be reached.'; btn.disabled = false; }
   });
-  if (message) {
-    const retry = el('button', { class: 'btn-quiet', type: 'button', text: 'Retry clearing saved messages' });
-    retry.addEventListener('click', async () => {
-      retry.disabled = true; btn.disabled = true;
-      try { await getChatOutbox().clearAll(); outboxProblem = ''; await renderUnlock(); }
-      catch { err.textContent = message; retry.disabled = false; btn.disabled = false; }
-    });
-    form.append(retry);
-  }
   document.body.append(el('main', { class: 'unlock' }, form));
   input.focus();
 }
@@ -654,7 +626,7 @@ function loadHome(reconnecting = false) {
     paint(id);
     paintHeadline(models);
   };
-  const annotate = (model, ...reads) => reads.some((r) => r && (r.retrying || (!r.ok && r.reason !== 'not signed in' && r.reason !== 'switched off on this agent')))
+  const annotate = (model, ...reads) => reads.some((r) => r && (r.retrying || (!r.ok && r.status !== 403 && r.reason !== 'not signed in' && r.reason !== 'switched off on this agent')))
     ? { ...model, retrying: true, line: [model.line, 'Checking again automatically.'].filter(Boolean).join(' ') } : model;
   const refresh = (key) => {
     const names = results.pool ? machineNames(results.pool) : {};
@@ -683,7 +655,7 @@ function loadHome(reconnecting = false) {
       // retry for coverage just as we do after a transport timeout.
       const partial = result.ok && (key === 'sessions' && Array.isArray(result.data?.pool?.failed) && result.data.pool.failed.length > 0
         || key === 'topics' && ((result.data?.pool?.failed?.length || 0) > 0 || (result.data?.pool?.unresolved?.length || 0) > 0));
-      const retryable = partial || (!result.ok && !['not signed in', 'switched off on this agent'].includes(result.reason));
+      const retryable = partial || (!result.ok && result.status !== 403 && !['not signed in', 'switched off on this agent'].includes(result.reason));
       const filled = partial ? fillFromLastComplete(key, result) : null;
       if (result.ok && !partial) rememberComplete(key, result);
       results[key] = filled || (partial ? { ...result, retrying: true } : result);
@@ -946,7 +918,7 @@ function route() {
       };
       const timer = setInterval(refreshNow, REFRESH_MS);
       refreshCurrent = refreshNow;
-      // Cleared by the next route() (and signOut), never by a re-run's own visit change.
+      // Cleared by the next route() (and signedOutElsewhere), never by a re-run's own visit change.
       refreshTimer = timer;
     }
   } else if (group) renderGroup(main, group);
@@ -956,7 +928,6 @@ function route() {
 }
 
 async function start() {
-  if (signOutPending) await signOutPending;
   if (!token) return;
   if (!authLogoutFenceBound) {
     try { authLogoutFence = localStorage.getItem(LOGOUT_FENCE_KEY); } catch { authLogoutFence = null; }

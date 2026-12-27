@@ -8,6 +8,8 @@ const WORK_LOCK = 'instar-chat-outbox-active-work-v1';
 const REQUEST_MS = 20_000;
 const enc = new TextEncoder();
 const actorOf = (r) => ({ machineId: r.machineId, deviceId: r.deviceId, host: r.host, keyHash: r.keyHash });
+/** An answer that denies the status check, unlike a lost connection. */
+const refused = (st) => st?.error === 'status-401' || st?.error === 'status-403';
 const online = () => globalThis.navigator?.onLine !== false;
 const exactStop = (text, support) => Array.isArray(support?.stopPhrases)
   ? support.stopPhrases.includes(String(text).trim().toLowerCase()) : null;
@@ -76,7 +78,7 @@ export class OutboxRunner {
     this.authFence = captureSignInFence();
     this.active = true; this.session = null; this.record = null; this.status = null;
     this.entries = []; this.listeners = new Set(); this.timers = new Map(); this.controllers = new Set();
-    this.checked = new Set(); this.manual = new Set(); this.running = null; this.again = false;
+    this.confirmed = null; this.checked = new Set(); this.manual = new Set(); this.running = null; this.again = false;
     this.onOnline = () => { void this.reconnect(); };
     globalThis.addEventListener?.('online', this.onOnline);
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('instar-chat-outbox-v1') : null;
@@ -98,12 +100,6 @@ export class OutboxRunner {
     this.channel?.close();
     this.listeners.clear();
   }
-  async clearAll() {
-    this.dispose();
-    await this.store.clearAll();
-    try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* durable retirement still prevents import */ }
-    this.changed();
-  }
   async deadline(fn) {
     const c = new AbortController(); this.controllers.add(c);
     const timer = this.setTimer(() => c.abort(), REQUEST_MS);
@@ -113,24 +109,33 @@ export class OutboxRunner {
   async fresh(record) {
     if (!this.active || !this.session || !record) return null;
     const st = await this.deadline((signal) => this.device.status(record.keyHash, { signal }));
-    if (!this.active || !st?.ok) return null;
+    if (!this.active) return null;
+    if (refused(st)) this.hide();
+    if (!st?.ok) return null;
     const decision = keyDecision(st.data, record);
     if (decision.action === 'delete') {
-      this.entries = [];
+      this.confirmed = null; this.entries = []; this.stored = 0;
       this.error = new Error('This browser was removed. Saved-message cleanup must complete before recovery.');
       this.emit();
       await deleteRecord(record.machineId, record);
       this.record = null;
       return null;
     }
-    if (st.data.machineId !== record.machineId || st.data.key?.state !== 'active') return null;
+    if (st.data.machineId !== record.machineId || st.data.key?.state !== 'active') { this.hide(); return null; }
+    this.confirmed = actorOf(record);
     this.status = st.data;
     return st.data;
   }
+  /** The server answered, but not that this browser is active: saved sends stay stored and leave the page. */
+  hide() { this.confirmed = null; this.entries = []; this.emit(); }
   async refreshView() {
     if (!this.session || !this.record || !this.active) return;
     try {
-      this.entries = await this.store.list(this.session, this.record);
+      const rows = await this.store.list(this.session, this.record);
+      this.stored = rows.length; // also while they are hidden: the lock screen says whether something waits
+      // Until this very browser identity is confirmed, only what is already on the page may stay visible.
+      const shown = new Set(this.entries.map((e) => e.requestId));
+      this.entries = sameDeviceIdentity(this.confirmed, this.record) ? rows : rows.filter((e) => shown.has(e.requestId));
       this.metrics = await this.store.metrics(this.session, this.record);
       this.error = null;
     } catch (error) { this.error = error; this.metrics = null; }
@@ -204,6 +209,7 @@ export class OutboxRunner {
       throw error;
     }
     this.changed();
+    this.entries = [...this.entries, saved]; // just written here, so it is shown also without a connection
     await this.refreshView();
     if (match === true && !files.length && online() && isCurrent()) await this.immediateStop(saved, isCurrent);
     else void this.reconnect();
@@ -414,11 +420,12 @@ export class OutboxRunner {
     this.running = (async () => {
       try {
         const initial = await this.deadline((signal) => this.device.status(null, { signal }));
+        if (this.active && refused(initial)) this.hide();
         if (!this.active || !initial?.ok) { await this.refreshView(); return false; }
         const record = await this.device.load(initial.data.machineId);
         if (!this.active) return false;
         if (!record || (this.record && !sameDeviceIdentity(this.record, record))) {
-          this.entries = []; this.record = null; this.status = null; this.lastAccepted = null; this.metrics = null;
+          this.confirmed = null; this.entries = []; this.stored = 0; this.record = null; this.status = null; this.lastAccepted = null; this.metrics = null;
           this.error = new Error('Saved messages remain bound to their original browser identity.'); this.emit();
           if (!record) return false;
         }
