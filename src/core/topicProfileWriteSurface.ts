@@ -45,6 +45,7 @@
  *  - new-axis live writes apply at the next natural spawn, told out loud.
  */
 
+import { STANDING_RULE_PRINCIPAL, type StandingRuleVerdict } from './standingEngineRule.js';
 import type { TopicProfileStore, TopicProfile } from './TopicProfileStore.js';
 import { ProfileValidationRefusal, ProfileLockTimeoutError, ProfileDisplayConflictError, FlushRefusedError } from './TopicProfileStore.js';
 import type { TopicProfileResolver } from './TopicProfileResolver.js';
@@ -131,6 +132,11 @@ export interface TopicProfileWriteSurfaceDeps {
    * operator, which they never have: today's refusal.
    */
   tokenMayWrite?: (topicKey: string) => { ok: true } | { ok: false; reply: string };
+  /**
+   * Does the owner's standing instruction carry this token write to a conversation without an operator
+   * (standingEngineRule.ts)? Absent ⇒ it carries nothing.
+   */
+  standingRule?: (topicKey: string, patch: Record<string, unknown>) => Promise<StandingRuleVerdict>;
   /** Request-scoped signed peer check of binding existence, for unbound Telegram token writes only. */
   remoteTokenOperatorBound?: (topicKey: string) => Promise<boolean>;
   /** Active `/local-model` binding (§5.2 — refuses cloud model pins). */
@@ -174,6 +180,9 @@ const ALL_FIELDS = ['framework', ...NEW_AXES] as const;
 const EXECUTION_FIELDS = ALL_FIELDS.filter(field => field !== 'messageOriginDisplay');
 const DEFAULT_REAPPLY_COOLDOWN_MS = 600_000;
 class ProposalChangedError extends Error {}
+class StandingRuleOvertakenError extends Error {}
+/** One question to the standing rule, and its answer when it was a yes. */
+interface StandingAsk { patch: Record<string, unknown>; authorizedBy?: string; stillHolds?: () => boolean }
 
 export class TopicProfileWriteSurface {
   private readonly deps: TopicProfileWriteSurfaceDeps;
@@ -232,12 +241,14 @@ export class TopicProfileWriteSurface {
         || !/^claude-(opus|sonnet)-[0-9]+-[0-9]+$/.test(req.patch.model) || !regime.enabled || regime.dryRun || !order.eligible())) {
       return { ok: false, reply: 'The model order no longer matches this conversation.', refusal: { reason: 'proposal-changed' } };
     }
+    // A confirmed proposal carries its own fence under the lock; the standing rule brings another and never joins it.
+    const standing: StandingAsk | undefined = req.confirmation ? undefined : { patch: { ...req.patch } };
     const authRefusal = await this.authorize(topicKey, req.principal, req.origin,
-      order ? { sourceTopicId: order.topicId } : req.crossTopicConfirm);
+      order ? { sourceTopicId: order.topicId } : req.crossTopicConfirm, standing);
     if (authRefusal) return authRefusal;
     const updatedBy = order
       ? `owner-model-order:${order.topicId}:${order.messageId}:${this.principalStamp(req.principal)}`
-      : this.principalStamp(req.principal);
+      : standing?.authorizedBy ?? this.principalStamp(req.principal);
 
     // ── §10.2 closed-enum clamp (every field, before persist) ──────────────
     const resolved = this.deps.resolver.resolve(topicKey);
@@ -371,11 +382,13 @@ export class TopicProfileWriteSurface {
               },
               ...(shadowFields.length ? { shadow: shadowNewAxes } : {}),
             } : {}),
+            ...(standing?.stillHolds ? { beforeWrite: () => { if (!standing.stillHolds!()) throw new StandingRuleOvertakenError(); } } : {}),
           },
         );
         changed = result.changed;
         supersededParked = result.supersededParked;
       } catch (err) {
+        if (err instanceof StandingRuleOvertakenError) return this.overtaken(topicKey, req.origin);
         if (err instanceof ProposalChangedError) return { ok: false,
           reply: 'The settings or ownership changed after that question. I need to send a fresh question before changing anything.',
           refusal: { reason: 'proposal-changed' } };
@@ -502,6 +515,12 @@ export class TopicProfileWriteSurface {
     };
   }
 
+  /** Something newer than the standing rule's answer stands under the lock: it stays, nothing was written. */
+  private overtaken(topicKey: string, origin: ProfileWriteOrigin): ProfileWriteResult {
+    this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', standingRule: 'overtaken', topic: topicKey, principal: 'api-token', origin });
+    return { ok: false, reply: 'This conversation changed while I was checking, so I left its settings as they are.', refusal: { reason: 'no-bound-operator' } };
+  }
+
   // ── §10.3 undo ────────────────────────────────────────────────────────────
 
   async undo(req: {
@@ -511,7 +530,10 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
+    // A move the standing rule made is taken back with this one call, by whoever could ask for it.
+    const mark = () => { const c = this.deps.store.resolve(topicKey); return c ? `${c.updatedBy} ${c.updatedAt}` : ''; };
+    const byRule = req.principal.kind === 'token' && mark().startsWith(`${STANDING_RULE_PRINCIPAL}:`) ? mark() : null;
+    const authRefusal = byRule ? null : await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -541,9 +563,11 @@ export class TopicProfileWriteSurface {
     const before = this.profileSnapshot(topicKey);
     let changed = false;
     try {
-      const result = await this.deps.store.mutate(topicKey, { ...patch, updatedBy }, { shiftPrevious: true });
+      const result = await this.deps.store.mutate(topicKey, { ...patch, updatedBy }, { shiftPrevious: true,
+        ...(byRule ? { beforeWrite: () => { if (mark() !== byRule) throw new StandingRuleOvertakenError(); } } : {}) });
       changed = result.changed;
     } catch (err) {
+      if (err instanceof StandingRuleOvertakenError) return this.overtaken(topicKey, req.origin);
       return this.writeFailure(err, topicKey, updatedBy, req.origin);
     }
     // §5.3 cancel marker — the undo's mutate flushed durably.
@@ -822,6 +846,7 @@ export class TopicProfileWriteSurface {
     principal: ProfileWritePrincipal,
     origin: ProfileWriteOrigin,
     crossTopicConfirm?: { sourceTopicId: number },
+    standing?: StandingAsk,
   ): Promise<ProfileWriteResult | null> {
     const bound = this.deps.boundOperator(topicKey);
     if (principal.kind === 'token') {
@@ -842,7 +867,9 @@ export class TopicProfileWriteSurface {
       }
       // §10.1: token-trust refuses when no authoritative binding can be verified.
       if (!bound) {
-        this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin });
+        const rule = standing && this.deps.standingRule && /^\d+$/.test(topicKey) ? await this.deps.standingRule(topicKey, standing.patch) : null;
+        if (standing && rule?.ok) { standing.authorizedBy = rule.authorizedBy; standing.stillHolds = rule.stillHolds; return null; }
+        this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin, ...(rule && !rule.ok && rule.reason !== 'no-standing-rule' ? { standingRule: rule.reason } : {}) });
         return {
           ok: false,
           reply: this.deps.remoteTokenOperatorBound

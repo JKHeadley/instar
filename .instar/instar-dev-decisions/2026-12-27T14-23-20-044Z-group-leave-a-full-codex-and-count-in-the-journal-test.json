@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-27T14:23:20.044Z",
+  "slug": "group-leave-a-full-codex-and-count-in-the-journal-test",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 280,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/standingEngineRule.ts",
+      "src/core/topicCreationProvenance.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/core/types.ts",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 267,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "268b34453dc7e977a502819e818625b46bbdc60bb9c1ec1bd6992b1a174a3714",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections without a new timer or route. The first adds one narrow permission: it is off by default, goes in one direction, is proven again at each write and is taken back with one call. The second changes one test.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T14-22-49-656Z-group-leave-a-full-codex-and-count-in-the-journal-test-43012762.json",
+      "hash": "db2b2e9dff820079b524d0b8a6cfa16c31df397c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-leave-a-full-codex-and-count-in-the-journal-test.md",
+      "hash": "f1e3031cb57a4e88993e496d4469346f63ded5a5",
+      "stagedHash": "f1e3031cb57a4e88993e496d4469346f63ded5a5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 98
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "507bfc1dcd6af88635275e8cf819afa85f6f54a5",
+        "stagedBlob": "1b910af9fc60107ad6462ec67249bf3d9c179a4b"
+      },
+      {
+        "path": "src/core/standingEngineRule.ts",
+        "added": 178,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "98618670c311c27cd60b1a6591aaaa3279f27716"
+      },
+      {
+        "path": "src/core/topicCreationProvenance.ts",
+        "added": 12,
+        "deleted": 8,
+        "baseBlob": "52fef9537a2cd373199f8afc0e6d39f466d64247",
+        "stagedBlob": "f939c1f60878ab378e815989aee146d33e595719"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 32,
+        "deleted": 5,
+        "baseBlob": "02a75561f5ef3065728d8698157c7ee9c06fe516",
+        "stagedBlob": "3d195bdbbe2db02021d146b45f616f1365099890"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "cec0425308d30faa6f09a85da72820423ce74fb8",
+        "stagedBlob": "2950313c676abb6291abdd8b6afaf21d1c2b97e0"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": "a79ee7cf6964fb787b70dd560d20fb004bdedafc",
+        "stagedBlob": "f3cdb74f48e5dc2d5e52248b4aba78843a31179e"
+      }
+    ]
+  }
+}

@@ -85,6 +85,17 @@ export function parseOnBehalfOf(raw: unknown): { topicId: number; messageId: num
   return { topicId: t as number, messageId: m as number };
 }
 
+/** Is this logged row the operator's own message: typed by them, not forwarded, not through a proxy? */
+export function isOperatorsOwnRow(e: LogRowLike, operator: string): boolean {
+  return e.fromUser === true
+    && String(e.telegramUserId ?? '') === operator
+    && e.forwarded === false
+    && !e.rowOrigin
+    && !e.teamPhone
+    && e.via === undefined
+    && e.authorship === 'human';
+}
+
 /**
  * Check a citation. Identity only: the agent judged the meaning when it chose the message; the
  * owner sees the quote. Deterministic and side-effect free.
@@ -105,14 +116,7 @@ export function checkCitation(
   if (!e) return { ok: false, reason: 'message-not-found' };
   const at = Date.parse(String(e.timestamp));
   if (!Number.isFinite(at) || now - at > CITATION_MAX_AGE_MS || at - now > 60_000) return { ok: false, reason: 'message-too-old' };
-  const fromOperator = e.fromUser === true
-    && String(e.telegramUserId ?? '') === operator
-    && e.forwarded === false
-    && !e.rowOrigin
-    && !e.teamPhone
-    && e.via === undefined
-    && e.authorship === 'human';
-  if (!fromOperator) return { ok: false, reason: 'message-not-from-operator' };
+  if (!isOperatorsOwnRow(e, operator)) return { ok: false, reason: 'message-not-from-operator' };
   return { ok: true, cited: { topicId: ref.topicId, messageId: ref.messageId, uid: operator, at: new Date(at).toISOString() }, text: String(e.text ?? '') };
 }
 

@@ -45,6 +45,7 @@ import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate
 import { resolveFailureReplicationTransport, isFailureReplicationKindAllowed, filterFailureReplicationBatch } from '../core/FailureCalloutReplicatedStore.js';
 import { CHIEF_OF_STAFF_TOPIC_STATE_KEY } from '../messaging/ChiefOfStaffTopic.js';
 import { configureClaudeChildAuth, configureClaudeReviewerLogin, sweepClaudeAuthEnvFiles } from '../core/claudeChildAuth.js';
+import { bindStandingEngineRule } from '../core/standingEngineRule.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
 import { holdSetupForSession } from '../recommended/setupState.js';
 import { SlackPrincipalResolver } from '../permissions/SlackPrincipalResolver.js';
@@ -9143,6 +9144,18 @@ export async function startServer(options: StartOptions): Promise<void> {
               : Promise.resolve({ ok: false, status: 503, reason: 'mesh-unavailable' }),
             log: message => console.warn(`[topic-profile] ${message}`),
           }, topicKey),
+          standingRule: bindStandingEngineRule({
+            rule: () => liveConfig.get<unknown>('topicProfiles.standingEngineRule', undefined),
+            telegram: () => telegram ?? null,
+            operators: () => _agentServerRef?.getTopicOperatorStore() ?? null,
+            confinement: () => new TeamConfinement(config.stateDir),
+            sessions: sessionManager,
+            profiles: _topicProfileStore,
+            resolver: _topicProfileResolver,
+            accounts: () => subscriptionPool.list(),
+            scheduler: () => _quotaAwareScheduler,
+            fullAtPct: () => config.subscriptionPool?.swapSoftThresholdPct,
+          }),
           // session-swap-any-conversation §3.4: a token write to an app or Slack conversation.
           tokenMayWrite: (topicKey) => tokenMayWriteConversation(topicKey, {
             app: (key) => {

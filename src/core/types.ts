@@ -4644,6 +4644,9 @@ export interface InstarConfig {
     spawnFailureBreakerThreshold?: number;
     /** §8 'switch now' confirmation validity window, ms (default 300000). */
     switchNowConfirmTtlMs?: number;
+    /** Where the owner's standing instruction to leave Codex stands, and the workers' conversations it is for
+     *  (standingEngineRule.ts). Absent = no such rule. */
+    standingEngineRule?: { topicId: number; messageId: number; workerTopics: number[] };
     /** Identified owner profile proposal lifetime, ms (default 1800000). */
     proposalConfirmTtlMs?: number;
     /**

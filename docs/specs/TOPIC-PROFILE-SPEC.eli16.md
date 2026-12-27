@@ -80,6 +80,13 @@ recorded with who made it and announced in the topic, so a change you didn't mak
   current settings," which is just today's behavior.
 - Pinning a framework that isn't installed, or a Claude model on a Codex topic, is **refused with
   a clear reason** — never a crash.
+- A program can't change the settings of a conversation nobody is known to own. There is **one
+  exception**, and it is off until it is set up: if you have once told me in writing to move working
+  conversations off Codex when it runs out, I may do that for the worker conversations named in the
+  settings, and only from Codex to Claude. The server checks your original message each time, and checks
+  that no person has written there. If anything can't be checked, the answer stays no. Every such move is
+  written down with its source and can be taken back in one step. The check reads this machine's record: a
+  message that only a switched-off machine has seen can be missed.
 - Rapidly toggling settings won't thrash your sessions — changes coalesce and at most one respawn
   fires, inside the existing rate guard.
 - It ships **off for everyone else, on for me** (the dev agent), behind a flag, with a dry-run
