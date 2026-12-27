@@ -166,4 +166,15 @@ describe('ORG-INTENT session-start injection E2E lifecycle', () => {
       expect(res.body).toEqual({ present: false });
     });
   });
+
+  describe('Phase 4: a line that no session gets', () => {
+    it('is named by GET /intent/org and at the end of the start text', async () => {
+      fs.writeFileSync(path.join(stateDir, 'ORG-INTENT.md'), '# Organizational Intent: Corner Bakery\n## Constraints\nOvens are checked twice.\n- Never sell old bread\n');
+      const org = await request(app).get('/intent/org').set(auth());
+      expect(org.status).toBe(200);
+      expect(org.body.notPassedOn).toEqual({ lines: [{ section: 'Constraints', line: 3 }], identityLines: [] });
+      const start = await request(app).get('/intent/org/session-context').set(auth());
+      expect(start.body.block.split('\n').pop()).toBe('1 line of ORG-INTENT.md is not passed on: line 3.');
+    });
+  });
 });

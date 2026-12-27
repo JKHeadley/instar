@@ -25,7 +25,7 @@ import type { ThreadlineRouter } from './ThreadlineRouter.js';
 import { verify } from './ThreadlineCrypto.js';
 import { IdentityManager } from './client/IdentityManager.js';
 import { recordInboundAck, type InboundAckDeps } from './recordInboundAck.js';
-import { isAutoAckBody, autoAckBodyRecognition } from './autoAck.js';
+import { isAutoAckBody, autoAckBodyRecognition, dropRefusalNotice } from './autoAck.js';
 import { wireTypeOf } from './PeerUserMeantJudge.js';
 import { computeFingerprint } from './client/MessageEncryptor.js';
 import { recordThreadMessage } from './recordThreadMessage.js';
@@ -771,6 +771,11 @@ export function createThreadlineRoutes(
           true,
           5,
         ));
+        return;
+      }
+
+      if (dropRefusalNotice(body.message.body)) {
+        res.json({ accepted: true, delivered: false, threadId: body.message.threadId });
         return;
       }
 

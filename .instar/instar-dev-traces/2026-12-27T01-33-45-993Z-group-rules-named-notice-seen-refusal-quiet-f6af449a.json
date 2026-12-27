@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-rules-named-notice-seen-refusal-quiet",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T01:33:45.993Z",
+  "artifactPath": "upgrades/side-effects/group-rules-named-notice-seen-refusal-quiet.md",
+  "artifactSha256": "834971557ce7799c56ebc179358a8a152cd70649c58ac1183ff5797688d95794",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/OrgIntentIdentityLayer.ts",
+    "src/core/OrgIntentLines.ts",
+    "src/core/OrgIntentManager.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/NoOnlineBackupReminder.ts",
+    "src/monitoring/OnlineBackupWatch.ts",
+    "src/server/routes.ts",
+    "src/threadline/ThreadlineEndpoints.ts",
+    "src/threadline/autoAck.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "src/threadline/listener-daemon.ts",
+    "tests/e2e/org-intent-session-context-lifecycle.test.ts",
+    "tests/e2e/threadline/required-ack-alive.test.ts",
+    "tests/integration/org-intent-routes.test.ts",
+    "tests/integration/threadline/ack-never-acked.test.ts",
+    "tests/unit/OrgIntentManager-not-passed-on.test.ts",
+    "tests/unit/ThreadlineClient-pinned-credential.test.ts",
+    "tests/unit/listener-daemon-policy.test.ts",
+    "tests/unit/no-online-backup-reminder.test.ts",
+    "tests/unit/online-backup-watch.test.ts",
+    "tests/unit/telegram-newest-owner-topic.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/rules-named-notice-seen-refusal-quiet.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rules-named-notice-seen-refusal-quiet.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4687483292b2af22894410515248799d074bb98fdef06de006c5c97f8cee690a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T01:33:47.166Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

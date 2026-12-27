@@ -326,6 +326,32 @@ export function createRelayAckSettler(deps: RelayAckStageDeps, input: RelayAckSt
   };
 }
 
+// ── Refusal notices ────────────────────────────────────────────────────
+
+let refusalNoticeLogged = false;
+
+/**
+ * Is this body a peer's notice that it refused one of our messages (`type:
+ * 'delivery-refused'`)? Nothing here checks its signature, so the caller drops it: no
+ * session, answer or record. The type alone decides, because a notice may carry a
+ * readable text. One log line per process.
+ */
+export function dropRefusalNotice(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null || (body as { type?: unknown }).type !== 'delivery-refused') return false;
+  if (!refusalNoticeLogged) {
+    refusalNoticeLogged = true;
+    console.log('[threadline] a peer sent a refusal notice; dropped without effect (logged once per start)');
+  }
+  return true;
+}
+
+/** The same for the raw payload of a relay envelope, before anything decodes or decrypts it. */
+export function dropRefusalNoticePayload(payload: string): boolean {
+  let body: unknown;
+  try { body = JSON.parse(Buffer.from(payload, 'base64').toString('utf-8')); } catch { return false; } // @silent-fallback-ok: an encrypted payload is not JSON and goes its ordinary way
+  return dropRefusalNotice(body);
+}
+
 // ── Plaintext wire format (shared by the sender and the receiver) ──────
 
 /** Build the base64 JSON payload of a plaintext relay message. */

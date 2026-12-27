@@ -46,6 +46,7 @@ import { createPolicyRelayPredicate, createRelayPolicyWatcher, relayAllowedBy, r
 import { peekPairingPolicy, POLICY_TICK_MS, type PairingPolicyResult } from './MachineLocalPairingPolicy.js';
 import { IdentityManager } from './client/IdentityManager.js';
 import { MessageEncryptor } from './client/MessageEncryptor.js';
+import { dropRefusalNoticePayload } from './autoAck.js';
 import type { RelayClientConfig, MessageEnvelope } from './relay/types.js';
 import { DEFAULT_RELAY_URL } from './constants.js';
 import type { IdentityInfo } from './client/IdentityManager.js';
@@ -466,6 +467,7 @@ export class ListenerDaemon extends EventEmitter {
    * Handle incoming relay message — decrypt, write to inbox, signal server.
    */
   private handleMessage(envelope: MessageEnvelope): void {
+    if (dropRefusalNoticePayload(envelope.payload)) return;
     this.msgsIn++;
     this.lastMessageAt = new Date().toISOString();
 

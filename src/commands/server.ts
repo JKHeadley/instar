@@ -41032,9 +41032,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       projectDir: config.projectDir, stateDir: config.stateDir, gitBackup: config.gitBackup,
       speaks: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
       send: async (text, episode) => {
-        const topic = _cosTopicId() ?? telegram?.getLifelineTopicId();
+        // Lifeline last: a notice in a conversation nobody has ever written in is sent and not seen.
+        const topic = _cosTopicId() ?? telegram?.newestOwnerTopicId() ?? telegram?.getLifelineTopicId();
         if (!telegram || !topic) throw new Error('no conversation to report to');
-        await withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text));
+        return withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text));
       },
       log: (line) => console.warn(line),
     });

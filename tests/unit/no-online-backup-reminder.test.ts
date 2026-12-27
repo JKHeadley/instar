@@ -28,7 +28,7 @@ function setup(config: Record<string, unknown> = { gitBackup: { enabled: true, a
   const t = { now: Date.parse('2026-12-24T12:00:00Z'), speaks: true, fail: false };
   const make = () => new OnlineBackupWatch({
     projectDir, stateDir, gitBackup: config.gitBackup as { enabled?: boolean }, speaks: () => t.speaks, now: () => t.now,
-    send: async (text) => { if (t.fail) throw new Error('not delivered'); sent.push(text); },
+    send: async (text) => { if (t.fail) throw new Error('not delivered'); return { messageId: sent.push(text) }; },
   });
   const state = { watch: make() };
   /** One look a day; the server looks every hour. */
@@ -38,7 +38,13 @@ function setup(config: Record<string, unknown> = { gitBackup: { enabled: true, a
     git(['init', '-b', 'main'], cwd);
     if (remote) git(['remote', 'add', 'origin', path.join(root, 'remote.git')], cwd);
   };
-  return { root, projectDir, stateDir, settings, sent, t, make, state, days, git, repo, note: path.join(stateDir, 'state', 'no-online-backup.json') };
+  const commit = (cwd: string, file: string) => {
+    git(['config', 'user.email', 'test@example.invalid'], cwd); git(['config', 'user.name', 'Test'], cwd); git(['config', 'commit.gpgsign', 'false'], cwd);
+    git(['add', file], cwd); git(['commit', '-m', 'state'], cwd);
+  };
+  /** The online place itself; without it every push fails. */
+  const place = () => { const bare = path.join(root, 'remote.git'); fs.mkdirSync(bare); git(['init', '--bare', '-b', 'main'], bare); };
+  return { root, projectDir, stateDir, settings, sent, t, make, state, days, git, repo, commit, place, note: path.join(stateDir, 'state', 'no-online-backup.json') };
 }
 
 describe('an agent without any online backup', () => {
@@ -71,6 +77,28 @@ describe('an agent without any online backup', () => {
     expect(sent).toEqual([NO_BACKUP_TEXT]);
   });
 
+  it.each([
+    ['the backup is switched on', { gitBackup: { enabled: true, autoPush: true } }],
+    ['nothing was ever set', {}],
+  ])('is told by this reminder alone when a place is connected and no copy ever arrived (%s)', async (_why, config) => {
+    const { sent, days, repo, commit, projectDir } = setup(config);
+    repo(projectDir, true); commit(projectDir, '.instar/config.json');
+    await days(3);
+    expect(sent).toEqual([]);
+    await days(8);
+    expect(sent).toEqual([NO_BACKUP_TEXT, NO_BACKUP_TEXT]);
+  });
+
+  it('is told although an earlier message said that the backup had stopped, and that note stays', async () => {
+    const { sent, days, repo, commit, projectDir, stateDir } = setup();
+    repo(projectDir, true); commit(projectDir, '.instar/config.json');
+    const notice = path.join(stateDir, 'state', 'online-backup-notice.json');
+    fs.writeFileSync(notice, '{}');
+    await days(4);
+    expect(sent).toEqual([NO_BACKUP_TEXT]);
+    expect(fs.existsSync(notice)).toBe(true);
+  });
+
   it('is told when nothing was ever set about a backup', async () => {
     const { sent, days } = setup({});
     await days(4);
@@ -88,13 +116,17 @@ describe('the reminder ends', () => {
     expect(fs.existsSync(note)).toBe(false);
   });
 
-  it('when the recipe has connected the state folder to an online place', async () => {
-    const { sent, days, repo, git, stateDir, note } = setup();
+  it('when the first copy has arrived at the online place, not when the place is only connected', async () => {
+    const { sent, days, repo, git, commit, place, stateDir, note } = setup();
     await days(4);
-    repo(stateDir, true);
-    git(['add', 'config.json'], stateDir);
-    await days(8);
+    repo(stateDir, true); commit(stateDir, 'config.json');
+    await days(6);
     expect(sent).toHaveLength(1);
+    await days(1);
+    expect(sent).toHaveLength(2);
+    place(); git(['push', '-u', 'origin', 'main'], stateDir);
+    await days(8);
+    expect(sent).toHaveLength(2);
     expect(fs.existsSync(note)).toBe(false);
   });
 

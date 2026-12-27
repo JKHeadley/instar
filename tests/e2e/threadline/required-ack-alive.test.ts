@@ -277,4 +277,17 @@ describe('required acknowledgment — production path is alive', () => {
     (sender.client as unknown as { knownAgents: Map<string, unknown> }).knownAgents.delete(receiver.client.fingerprint);
     (receiver.client as unknown as { knownAgents: Map<string, unknown> }).knownAgents.delete(sender.client.fingerprint);
   });
+
+  // Last on purpose: its ordinary message stays in the sender's start queue.
+  it('a refusal notice over the real relay starts nothing; the message after it arrives', async () => {
+    const inner = receiver.client as unknown as { relayClient: { sendMessage(e: unknown): void } };
+    const raw = (messageId: string, body: unknown) => inner.relayClient.sendMessage({
+      from: receiver.client.fingerprint, to: sender.client.fingerprint, threadId: 'thread-refusal', messageId, timestamp: new Date().toISOString(),
+      payload: Buffer.from(JSON.stringify(body)).toString('base64'),
+    });
+    raw('refusal-1', { type: 'delivery-refused', refusedMessageId: 'ours-1', reason: 'encryption-required', text: 'Automatic notice, no reply needed.' });
+    raw('chat-1', { type: 'chat', text: 'A real message after the notice' });
+    await waitFor(() => sender.routed.includes('A real message after the notice'));
+    expect(sender.routed).toEqual(['A real message after the notice']);
+  });
 });

@@ -852,7 +852,7 @@ import type { WorkingMemoryAssembler } from '../memory/WorkingMemoryAssembler.js
 import type { QuotaManager } from '../monitoring/QuotaManager.js';
 import type { ThreadlineRouter } from '../threadline/ThreadlineRouter.js';
 import { evaluateAndRecordInbound } from '../threadline/WarrantsReplyGate.js';
-import { isAutoAckBody, autoAckBodyRecognition, looksLikeAutoAckText } from '../threadline/autoAck.js';
+import { isAutoAckBody, autoAckBodyRecognition, dropRefusalNotice, looksLikeAutoAckText } from '../threadline/autoAck.js';
 import { parseKindedAck, sanitizeAckSummary, summaryProblem } from '../threadline/requiredAck.js';
 import { wireTypeOf } from '../threadline/PeerUserMeantJudge.js';
 import type { HandshakeManager } from '../threadline/HandshakeManager.js';
@@ -37761,7 +37761,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const { OrgIntentManager } = await import('../core/OrgIntentManager.js');
       const manager = new OrgIntentManager(ctx.config.stateDir);
       const parsed = manager.parse();
-      res.json(parsed);
+      const left = manager.notPassedOn();
+      const any = left.lines.length + left.identityLines.length > 0;
+      // A file in which nothing is understood used to read as "no file". Its lines are named now.
+      res.json(any ? { ...(parsed ?? { name: null, constraints: [], goals: [], values: [], tradeoffHierarchy: [] }), notPassedOn: left } : parsed);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Failed to read org intent' });
     }
@@ -37776,11 +37779,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   //   { present: false }                                      when absent/template-only
   router.get('/intent/org/session-context', async (_req, res) => {
     try {
-      const { OrgIntentManager, formatOrgIntentForSessionStart } = await import('../core/OrgIntentManager.js');
+      const { OrgIntentManager, formatOrgIntentForSessionStart, formatNotPassedOn } = await import('../core/OrgIntentManager.js');
       const manager = new OrgIntentManager(ctx.config.stateDir);
       const parsed = manager.parse();
+      const left = formatNotPassedOn(manager.notPassedOn());
       if (!parsed) {
-        res.json({ present: false });
+        res.json(left ? { present: true, block: left, name: null, counts: { constraints: 0, goals: 0, values: 0, tradeoffHierarchy: 0 } } : { present: false });
         return;
       }
       // Say only what is running: the outbound check exists only with responseReview on (org-pack-and-join §D).
@@ -37790,6 +37794,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const notes = takeMessageNotes(ctx.config.stateDir);
       const noteLines = notes.map((n) => '  - (' + n.conversation + ') ' + n.note).join('\n');
       if (notes.length) block += '\n\nPOLICY CHECK NOTES ON MESSAGES YOU SENT:\n' + noteLines;
+      if (left) block += '\n\n' + left;
       res.json({
         present: true,
         block,
@@ -49704,6 +49709,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const envelope = req.body;
       if (!envelope?.message?.id) {
         res.status(400).json({ error: 'Invalid envelope' });
+        return;
+      }
+
+      if (dropRefusalNotice(envelope.message.body)) {
+        res.json({ ok: true, accepted: true, delivered: false });
         return;
       }
 

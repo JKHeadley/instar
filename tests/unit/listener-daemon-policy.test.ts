@@ -214,3 +214,20 @@ describe('listener daemon: machine-local pairing policy', () => {
     expect(fs.existsSync(path.join(stateDir, 'state', 'machine-local'))).toBe(false);
   });
 });
+
+describe('listener daemon: a refusal notice is not put into the inbox', () => {
+  it('writes the ordinary message and not the notice', async () => {
+    const d = makeDaemon(() => result('allow'));
+    const started = d.start();
+    const socket = login();
+    await started;
+    const arrive = (messageId: string, body: unknown) => socket.frame({ type: 'message', envelope: {
+      from: 'a'.repeat(32), to: 'b'.repeat(32), threadId: 'thread-r', messageId, timestamp: new Date().toISOString(),
+      payload: Buffer.from(JSON.stringify(body)).toString('base64'),
+    } });
+    arrive('m-notice', { type: 'delivery-refused', refusedMessageId: 'm-refused-1', reason: 'encryption-required' });
+    arrive('m-chat', { type: 'chat', text: 'What does "delivery-refused" mean?' });
+    const rows = fs.readFileSync(path.join(stateDir, 'threadline', 'inbox.jsonl.active'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l).id);
+    expect(rows).toEqual(['m-chat']);
+  });
+});

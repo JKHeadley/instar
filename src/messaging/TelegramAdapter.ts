@@ -80,7 +80,7 @@ import { topicRef } from './shared/topicRef.js';
 import { composeInboundPayload, escapeTypedPathTags, historyTextFor, toWireMedia, type InboundMediaLocal } from '../core/inboundMedia.js';
 import { displayName as mediaDisplayName } from '../core/appMediaTypes.js';
 import { approveTapResult, declineTapResult } from './ownerChatTap.js';
-import { learningOwnerId } from '../core/ownerWords.js';
+import { isOwnersOwnWords, learningOwnerId } from '../core/ownerWords.js';
 import {
   attentionConditionKeyOf, classifyAttentionLifecycle, decideAttentionExpiry, isOpenAttentionStatus, mayReopenInPlace,
   planAttentionSupersessions, resolveAttentionLifecycleConfig,
@@ -2761,6 +2761,17 @@ export class TelegramAdapter implements MessagingAdapter {
     return learningOwnerId(this.getVerifiedOwner(), this.config.authorizedUserIds);
   }
 
+  /** The conversation the owner wrote in last, for a notice that must be seen; undefined when none is known. */
+  newestOwnerTopicId(): number | undefined {
+    const owner = this.getLearningOwner();
+    return this.searchLog({
+      limit: 1,
+      // An agent can write through the owner's account: only the joined authorship tells the two apart.
+      where: (e) => typeof e.topicId === 'number' && isOwnersOwnWords(e, owner)
+        && !['agent-verified', 'rejected'].includes(this.authorshipJoin.join([e])[0].authorship),
+    })[0]?.topicId ?? undefined;
+  }
+
   /** Whether every owner source is wired: a configured owner, or the verified-operator lookup. */
   ownerSourcesReady(): boolean {
     return this.getConfiguredApprover() !== undefined || this.callbackApproverResolver !== null;
@@ -4996,6 +5007,7 @@ export class TelegramAdapter implements MessagingAdapter {
     messageId?: number;
     since?: Date;
     limit?: number;
+    where?: (entry: LogEntry) => boolean;
   } = {}): LogEntry[] {
     return this.searchLogWithCoverage(opts).entries;
   }
@@ -5016,6 +5028,7 @@ export class TelegramAdapter implements MessagingAdapter {
     messageId?: number;
     since?: Date;
     limit?: number;
+    where?: (entry: LogEntry) => boolean;
   } = {}): { entries: LogEntry[]; complete: boolean; searchedBytes: number; totalBytes: number } {
     if (!fs.existsSync(this.messageLogPath)) return { entries: [], complete: true, searchedBytes: 0, totalBytes: 0 };
 
@@ -5038,7 +5051,7 @@ export class TelegramAdapter implements MessagingAdapter {
       let pos = totalBytes;
       let carry = Buffer.alloc(0);
       let reachedOlder = false;
-      const byteCap = queryLower ? TelegramAdapter.SEARCH_TEXT_BYTE_CAP : Infinity;
+      const byteCap = queryLower || opts.where ? TelegramAdapter.SEARCH_TEXT_BYTE_CAP : Infinity;
       while (pos > 0 && matches.length < limit && !reachedOlder) {
         if (totalBytes - pos >= byteCap) { capped = true; break; }
         const size = Math.min(CHUNK, pos);
@@ -5063,6 +5076,7 @@ export class TelegramAdapter implements MessagingAdapter {
             if (sinceMs && new Date(entry.timestamp).getTime() < sinceMs) { reachedOlder = true; continue; }
             if (opts.topicId !== undefined && entry.topicId !== opts.topicId) continue;
             if (opts.messageId !== undefined && entry.messageId !== opts.messageId) continue;
+            if (opts.where && !opts.where(entry)) continue;
             if (queryLower && !entry.text.toLowerCase().includes(queryLower)) continue;
             matches.unshift(entry); // Maintain chronological order
           } catch { /* @silent-fallback-ok: a malformed log line is skipped, as before */ }

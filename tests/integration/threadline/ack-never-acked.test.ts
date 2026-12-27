@@ -356,6 +356,23 @@ describe('B. POST /messages/relay-agent — an inbound ack records no-reply and 
     expect(await messageStore.exists('real-b3')).toBe(true);
   });
 
+  it('a refusal notice: no row, no store, no router, no sign of life; a message that quotes one is routed', async () => {
+    handleInboundMessage.mockClear();
+    tracker.recordSent({ messageId: 'ours-refused', peerFp: 'codey', threadId: 'thread-refused' });
+    const r = await post(envelope('refusal-b', { ...NOTICE, content: 'Automatic notice, no reply needed.' }, 'thread-refused'));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ accepted: true, delivered: false });
+    await tick(); await tick();
+    expect(handleInboundMessage).not.toHaveBeenCalled();
+    expect(ledgerOf().getRow('local:relay-agent:codey', 'refusal-b')).toBeNull();
+    expect(await messageStore.exists('refusal-b')).toBe(false);
+    expect(tracker.get('ours-refused')?.state).toBe('awaiting-ack');
+
+    await post(envelope('quote-b', { type: 'chat', content: `What does this mean: ${JSON.stringify(NOTICE)}` }, 'thread-refused'));
+    await tick(); await tick();
+    expect(handleInboundMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('a real message that only OPENS with the ack words is routed (string and object body)', async () => {
     handleInboundMessage.mockClear();
     const r1 = await post(envelope('real-b4', 'Message received. Deploy the relay fix to both machines now.', 'thread-b4'));
@@ -366,6 +383,10 @@ describe('B. POST /messages/relay-agent — an inbound ack records no-reply and 
     expect(handleInboundMessage).toHaveBeenCalledTimes(2);
   });
 });
+
+// ── Refusal notices, on both HTTP routes ───────────────────────────
+
+const NOTICE = { type: 'delivery-refused', refusedMessageId: 'ours-refused', reason: 'encryption-required' };
 
 // ── C. signed HTTP receive ─────────────────────────────────────────
 
@@ -452,6 +473,18 @@ describe('C. POST /threadline/messages/receive — an inbound ack records no-rep
     expect(ledger.getRow(aFp, 'ack-c1')?.disposition).toBe('no-reply');
     expect(ledger.getRow(aFp, 'ack-c2')?.disposition).toBe('no-reply');
     expect(tracker.get('ours-c')?.state).toBe('acked');
+  });
+
+  it('a refusal notice: accepted, no row, no router, no sign of life', async () => {
+    const router = { handleInboundMessage: vi.fn(async () => ({ handled: true, path: 'cold' })) };
+    const lastHeard = tracker.peerHealth(aFp).lastInboundAt;
+    const r = await post(app(router), msg('refusal-c', NOTICE));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ accepted: true, delivered: false });
+    await tick(); await tick();
+    expect(router.handleInboundMessage).not.toHaveBeenCalled();
+    expect(ledger.getRow(aFp, 'refusal-c')).toBeNull();
+    expect(tracker.peerHealth(aFp).lastInboundAt).toBe(lastHeard);
   });
 
   it('a real message is still routed', async () => {
