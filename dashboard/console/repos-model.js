@@ -2,6 +2,7 @@
 // nothing itself and touches no DOM. One answer (GET /repos?scope=pool) feeds both this page and the
 // Needs-you list (needs-model.js), so the two cannot disagree.
 
+import { verifiedDisplayName, plainReferenceText } from './display-identity.js';
 import { sourceState } from './development-model.js';
 
 export const REPOS_PAGE = '#/capacity/repos';
@@ -38,7 +39,7 @@ export function repoNeedRows(res) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.defects)) return null;
   return d.defects.filter(validDefect)
     .sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
-    .map((x) => ({ key: x.key, machineName: typeof x.machineName === 'string' ? x.machineName : '', main: x.title, sub: typeof x.detail === 'string' ? x.detail : '', kind: x.kind, href: `${REPOS_PAGE}?s=${encodeURIComponent(x.key)}`, refs: Array.isArray(x.repos) ? x.repos.slice(0, 8).map(String) : [] }));
+    .map((x) => ({ key: x.key, machineName: verifiedDisplayName(x.machineName, x.machineId) || 'a machine', main: plainReferenceText(x.title), sub: typeof x.detail === 'string' ? plainReferenceText(x.detail) : '', kind: x.kind, href: `${REPOS_PAGE}?s=${encodeURIComponent(x.key)}`, refs: Array.isArray(x.repos) ? x.repos.slice(0, 8).map(String) : [] }));
 }
 
 /**
@@ -76,7 +77,7 @@ export function buildReposPage(res) {
     .filter((m) => m && typeof m === 'object')
     .map((m) => ({
       id: String(m.machineId || ''),
-      name: String(m.machineName || m.machineId || 'a machine'),
+      name: verifiedDisplayName(m.machineName, m.machineId) || 'Machine name unavailable',
       source: m.source,
       unseen: m.source === 'unknown' || m.error === 'switched-off',
       note: m.source === 'unknown' ? 'I couldn’t reach it and have nothing it shared, so I can’t say what is there.' : m.source === 'replicated' ? 'Unreachable just now: this is what it last shared.' : m.error === 'switched-off' ? 'The repository list is switched off there.' : '',

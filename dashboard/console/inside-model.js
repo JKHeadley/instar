@@ -283,9 +283,7 @@ export function buildStats(res) {
       ...KINDS.map((k) => ({ label: KIND_WORDS[k], text: String(Number(counts[k]) || 0) })),
       { label: 'Classifier fires since start', text: String(d.classifierFired ?? 0) },
       { label: 'Rotations', text: String(d.rotationCount ?? 0) },
-      { label: 'Unclosed threads past their time (raw counter)', text: String(d.unclosedThreadsOverTtl ?? 0) },
     ],
-    ttlNote: 'The last counter has no caller that raises it, so zero here proves nothing about quiet threads; abandoned threads show as their own records instead.',
   };
 }
 

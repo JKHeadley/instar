@@ -218,7 +218,7 @@ describe('Pace', () => {
 });
 
 describe('Feedback', () => {
-  it('a pending readiness approval is the first to-do, built from the real proposal shape with the server’s summary verbatim', () => {
+  it('a pending approval identifies the model without agent or machine identifiers', () => {
     const p = proposal();
     const f = buildFeedback(feedbackOk({ readiness: ok(p) }), NOW);
     expect(f.state).toBe('ok');
@@ -227,7 +227,7 @@ describe('Feedback', () => {
     const card = authorityCard('readiness', p);
     expect(card.summary).toBe(p.summary);
     expect(card.envelope).toEqual({ maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5 });
-    expect(card.boundTo).toBe('agent echo · machine studio (epoch 7) · model gpt-6-luna via codex-cli');
+    expect(card.boundTo).toBe('model gpt-6-luna via codex-cli');
     expect(card.canRevoke).toBe(false);
     expect(f.tiles.find((t) => t.key === 'needs')).toMatchObject({ n: 2, tone: 'attn' });
     expect(f.line).toBe('Feedback: 2 things need you, 14 to sort');
@@ -851,12 +851,13 @@ describe('borrowed helpers on the run machine, in plain words', () => {
     expect(borrowedLaneWords(undefined)).toBe('not tried yet (no dry run)');
     expect(borrowedLaneWords({ state: 'practice', proven: true, evidence: { coverage: { complete: true } } })).toBe('practising (1 of 5 checks met)');
   });
-  it('a summary only while a helper is set up; a dry run in progress is said', () => {
+  it('a helper summary shows dry run progress without its machine identifier', () => {
     expect(borrowedSummary(null)).toBeNull();
     expect(borrowedSummary({ mode: 'off', helpers: [{ machineId: 'm' }] })).toBeNull();
     expect(borrowedSummary({ mode: 'practice', helpers: [] })).toBeNull();
     const s = borrowedSummary({ mode: 'practice', helpers: [{ machineId: 'm_laptop', dryRunRunning: true, lanes: {} }] })!;
     expect(s.title).toBe('Borrowed machines practise for the test line');
-    expect(s.rows[0]).toMatchObject({ machine: 'm_laptop', dry: 'A dry run is going on.', last: 'It has not been given any work yet.' });
+    expect(s.rows[0]).not.toHaveProperty('machine', 'm_laptop');
+    expect(s.rows[0]).toMatchObject({ dry: 'A dry run is going on.', last: 'It has not been given any work yet.' });
   });
 });

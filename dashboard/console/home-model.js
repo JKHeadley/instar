@@ -10,6 +10,7 @@
 // shipped code directly.
 
 import { verifiedDisplayName, plainReferenceText } from './display-identity.js';
+import { guardTitle, humanKey } from './allowed-model.js';
 import { sessionTopicName } from './topic-names.js';
 import { unreachableSentence, poolMachine } from './unreachable-model.js';
 
@@ -228,7 +229,9 @@ export function buildNeeds(res, now = Date.now(), names = {}) {
 // ── 3. What I'm doing ─────────────────────────────────────────────────────
 /** Strip machine prefixes and bracketed bootstrap noise from a session name. */
 export function sessionLabel(s, topicNames = {}) {
-  const name = String(sessionTopicName(s, topicNames) || (s && (s.name || s.tmuxSession)) || 'A session').replace(/^\[.*?\]\s*/, '').trim();
+  const name = sessionTopicName(s, topicNames)
+    || verifiedDisplayName(String(s?.name || '').replace(/^\[.*?\]\s*/, ''), s?.id)
+    || 'A session';
   return name.length > 80 ? name.slice(0, 77) + '…' : name;
 }
 
@@ -245,7 +248,7 @@ export function buildDoing(res, now = Date.now(), names = {}, topicNames = {}) {
     const last = s.telemetry && s.telemetry.lastActivity ? `active ${ago(s.telemetry.lastActivity, now)}` : null;
     return {
       main: sessionLabel(s, topicNames),
-      sub: [s.machineNickname, duration(s.startedAt, now)].filter(Boolean).join(' · '),
+      sub: [verifiedDisplayName(s.machineNickname, s.machineId), duration(s.startedAt, now)].filter(Boolean).join(' · '),
       end: last || '',
     };
   });
@@ -467,13 +470,11 @@ export function buildAllowed(guardsRes, mandateRes, now = Date.now()) {
   const notOn = guards.filter((g) => g && typeof g.effective === 'string' && !isOn(g.effective))
     .sort((a, b) => Number(byDesign(a)) - Number(byDesign(b)) || Number(a.effective === 'on-dry-run') - Number(b.effective === 'on-dry-run'));
   const all = notOn.map((g) => ({
-    main: g.criticalPath || g.key || 'A safety check',
-    sub: g.criticalPath ? g.key : '',
+    main: g.criticalPath ? guardTitle(g.criticalPath) : humanKey(g.key),
     // warning-path: #/settings/allowed
     end: byDesign(g) ? 'off by design' : (GUARD_WORD[g.effective] || String(g.effective).replace(/-/g, ' ')),
     // warning-path: #/settings/allowed
     tone: byDesign(g) || g.effective === 'on-dry-run' ? undefined : 'attn',
-    mono: true,
   }));
   return {
     // warning-path: #/settings/allowed
