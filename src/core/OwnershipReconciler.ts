@@ -99,6 +99,9 @@ export interface OwnershipReconcilerDeps {
   isTopicBusy: (sessionKey: string) => boolean;
   /** Journal pairing (§3.3): every landed CAS emits a placement entry. */
   emitPlacement: (sessionKey: string, r: CasResult & { ok: true }, reason: 'reconcile-transfer' | 'reconcile-claim' | 'reconcile-force-claim' | 'reconcile-adopt' | 'reconcile-abort-transfer' | 'stale-owner-release') => void;
+  /** A move this machine takes back returns its waiting messages too, as the drain's and the app pool's own
+   *  taking back do. Without it nobody types them: they still name the machine that never claimed. */
+  restoreDeliveryLedger?: (sessionKey: string, transferEpoch: number, activeEpoch: number) => void;
   /** Fix #3 / Finding N4: how long a `transferring` may sit (from its `timestamp`) before
    *  the owner aborts a transfer toward an unreachable target. Default 120s. */
   transferDeadlineMs?: number;
@@ -818,6 +821,11 @@ export class OwnershipReconciler {
       if (!countOnce) report[counter]++;
       this.log(`${action.type} landed for ${sessionKey} (${reason}, epoch ${r.record.ownershipEpoch})`);
       featureEvidence.record('multiMachine.seamlessness.ws13Reconcile', { kind: 'fired', reason: `${action.type} landed (${reason})`, context: { topic: sessionKey, action: action.type, step: reason, epoch: r.record.ownershipEpoch, dryRun: false } });
+      if (action.type === 'abort-transfer') {
+        const activeEpoch = r.record.ownershipEpoch;
+        try { this.d.restoreDeliveryLedger?.(sessionKey, activeEpoch - 1, activeEpoch); }
+        catch (err) { this.log(`waiting messages of ${sessionKey} not reopened: ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok — logged; as after the drain's own taking back, they stay fenced
+      }
       try { this.d.emitPlacement(sessionKey, r, reason); } catch { /* §3.3 pairing is observability — never endangers the CAS */ }
       this.conflictSince.delete(sessionKey);
       return true;

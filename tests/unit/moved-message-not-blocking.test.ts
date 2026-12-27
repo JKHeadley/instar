@@ -3,8 +3,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
 import { createInboundDeliveryTransferHandler, createInboundDeliveryTransferStep } from '../../src/core/CodexLifecycleProductionComposition.js';
 import { InboundDeliveryStore } from '../../src/core/InboundDeliveryStore.js';
+import { OwnershipReconciler } from '../../src/core/OwnershipReconciler.js';
 import type { PendingInjectStore } from '../../src/core/PendingInjectStore.js';
 import { handOverOnlyWaiting, ownEpoch } from '../../src/core/SessionDrainRunner.js';
+import { InMemorySessionOwnershipStore, SessionOwnershipRegistry } from '../../src/core/SessionOwnershipRegistry.js';
 
 // Seen on 25 Dec 2026 in two moves out of two: a conversation moved while Codex was answering. The old
 // machine gave the answer after the ledger had gone over; on the new machine that message stayed "being
@@ -244,4 +246,67 @@ it('an early message still waiting when the conversation moves on goes with it',
   });
   expect(move.rowCount).toBe(1);
   expect(store.get(C, 'early')).toMatchObject({ transferState: 'exported', ownerMachineId: 'local', ownerEpoch: 2 });
+});
+
+/** This machine handed its messages over, then its server restarted before the move was finished. */
+function restartedInTheMiddleOfAMove() {
+  const fixture = codexFollowupFixture();
+  cleanups.push(() => fixture.cleanup());
+  const before = fixture.boot();
+  const hmacKey = (before.manager as unknown as Seam).inboundDeliveryHmacKey;
+  for (const id of ['typed', 'waiting']) before.store.prepare({
+    conversationId: C, deliveryId: id, incarnation: C, framework: 'codex-cli', envelope: `text of ${id}`, hmacKey, ownerMachineId: 'local', ownerEpoch: 2,
+  });
+  expect(before.store.bindRolloutBaseline(C, 'typed', fixture.rollout, 'native-rollout', 0)).toBe(true);
+  for (const [from, to] of [['prepared', 'dispatch-armed'], ['dispatch-armed', 'dispatch-started'], ['dispatch-started', 'dispatched']] as const) {
+    expect(before.store.transition(C, 'typed', from, to)).toBe(true);
+  }
+  expect(before.store.recordTranscriptConsumed(C, 'typed', 'turn', 10)).toBe(true);
+  expect(before.store.recordResponded(C, 'typed', 'turn', 20)).toBe(true);
+  const nonces = new Set<string>();
+  const records = new SessionOwnershipRegistry({
+    store: new InMemorySessionOwnershipStore(), seenNonce: (key) => nonces.has(key), recordNonce: (key) => { nonces.add(key); },
+  });
+  let n = 0;
+  const cas = (action: Parameters<SessionOwnershipRegistry['cas']>[0]) => records.cas(action, { sessionKey: C, sender: 'local', nonce: `n${++n}` });
+  for (const action of [{ type: 'place', machineId: 'local' }, { type: 'claim', machineId: 'local' }, { type: 'transfer', to: 'other', drain: true }] as const) expect(cas(action).ok).toBe(true);
+  before.manager.exportInboundDeliveryTransfer({
+    conversationId: C, sourceMachineId: 'local', sourceEpoch: 2, targetMachineId: 'other', transferEpoch: 3, activeEpoch: 4, targetEncryptionPublicKey: publicKey,
+  });
+  expect(before.store.get(C, 'waiting')).toMatchObject({ transferState: 'exported', ownerMachineId: 'other' });
+
+  const { manager, paste, store } = fixture.boot();
+  const seam = manager as unknown as Seam;
+  seam.ownerEpochForConversation = (c) => ownEpoch(records.read(c), 'local');
+  const movedAt = records.read(C)!.timestamp;
+  const tick = (afterMs: number) => new OwnershipReconciler({
+    enabled: () => true, dryRun: () => false, selfMachineId: () => 'local', pinStore: () => null, ownership: records,
+    machines: () => ['local', 'other'].map((machineId) => ({ machineId, online: true, lastSeenMs: movedAt + afterMs })),
+    isTopicBusy: () => false, emitPlacement: () => undefined, now: () => movedAt + afterMs,
+    restoreDeliveryLedger: (key, transferEpoch, activeEpoch) => { manager.restoreInboundDeliveryAfterAbortedTransfer(key, 'local', transferEpoch, activeEpoch); },
+  }).tick();
+  const typed = (text: string) => paste.mock.calls.filter((call) => JSON.stringify(call).includes(text)).length;
+  return { cas, tick, store, typed, drain: () => seam.dispatchPreparedInboundDeliveries() };
+}
+
+it('a move cut off by a restart comes back with its waiting message, which is typed once', async () => {
+  const here = restartedInTheMiddleOfAMove();
+  expect(here.tick(60_000).aborts).toBe(0);
+  here.drain();
+  expect(here.typed('text of waiting')).toBe(0);
+  expect(here.tick(300_000).aborts).toBe(1);
+  await vi.waitFor(() => { here.drain(); expect(here.typed('text of waiting')).toBe(1); }, { timeout: 5_000 });
+  expect(here.tick(600_000).aborts).toBe(0);
+  here.drain();
+  expect(here.typed('text of waiting')).toBe(1);
+  expect(here.typed('text of typed')).toBe(0);
+});
+
+it('a move the other machine did take over is not reopened here after a restart', () => {
+  const here = restartedInTheMiddleOfAMove();
+  expect(here.cas({ type: 'claim', machineId: 'other' }).ok).toBe(true);
+  expect(here.tick(300_000).aborts).toBe(0);
+  here.drain();
+  expect(here.typed('text of')).toBe(0);
+  expect(here.store.get(C, 'waiting')).toMatchObject({ transferState: 'exported', ownerMachineId: 'other' });
 });
