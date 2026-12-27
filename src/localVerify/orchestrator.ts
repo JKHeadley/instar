@@ -383,6 +383,8 @@ export interface VerifyRunInput {
   rental?: RentalRunInput;
   /** Absolute path of the program that has the bulk of the tests run on borrowed Linux machines (outsideRun.ts). */
   outside?: string;
+  /** Only with `outside`: the program that has the files that need a Mac run on another Mac. Absent: they run here. */
+  outsideMac?: string;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -1330,26 +1332,29 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       } else if (input.outside) {
         sentOutside = true;
         if (train || shortRunFiles || flow || input.kind === 'main') throw new Requeue('outside-needs-a-mac');
-        const program = input.outside;
         const lines = budget(Math.max(...LANES.map(l => d.lanes[l.name])));
         const until = seams.now() + lines.ms;
         let result: Awaited<ReturnType<typeof runOutside>>;
         try {
           const tree = (await gitOk(['rev-parse', mergeCommit + '^{tree}'], 'outside')).trim();
+          const { outside, outsideMac } = input;
+          // Both programs get the same question and answer in the same form.
+          const ask = async (program: string, name: string, files: readonly SplitAssignment[]) => {
+            const askFile = path.join(p.reportsDir, `${name}-ask.json`);
+            const answer = path.join(p.reportsDir, `${name}-answer.json`);
+            seams.fs.writeFile(askFile, JSON.stringify({ repo: input.repo, head: input.headSha, base: input.baseSha, tree, node: input.nodeVersion, agentHome: input.agentHome, files,
+              home: inventory.files.map(f => f.path).filter(file => !files.some(g => g.files.includes(file))) }));
+            // Not the run's own environment: its PATH begins with programs of the tested change.
+            const r = await exec(process.execPath, [program, askFile, answer], 'outside', budget(Math.min(OUTSIDE_MAX_MS, lines.ms)), input.baseEnv, stopLanes.signal);
+            if (r.status !== 0 || r.signal || r.aborted) throw new Error('No answer from outside');
+            return seams.fs.readFile(answer) ?? '';
+          };
           result = await runOutside({
             inventory, tree, node: input.nodeVersion, stop: stopLanes,
             textOf: file => seams.fs.readFile(path.join(p.runDir, file)),
             runHome: group => runLane(LANES.find(l => l.name === group.lane)!, group),
-            askOutside: async files => {
-              const ask = path.join(p.reportsDir, 'outside-ask.json');
-              const answer = path.join(p.reportsDir, 'outside-answer.json');
-              seams.fs.writeFile(ask, JSON.stringify({ repo: input.repo, head: input.headSha, base: input.baseSha, tree, node: input.nodeVersion, agentHome: input.agentHome, files,
-                home: inventory.files.map(f => f.path).filter(file => !files.some(g => g.files.includes(file))) }));
-              // Not the run's own environment: its PATH begins with programs of the tested change.
-              const r = await exec(process.execPath, [program, ask, answer], 'outside', budget(Math.min(OUTSIDE_MAX_MS, lines.ms)), input.baseEnv, stopLanes.signal);
-              if (r.status !== 0 || r.signal || r.aborted) throw new Error('No answer from outside');
-              return seams.fs.readFile(answer) ?? '';
-            },
+            askOutside: files => ask(outside, 'outside', files),
+            ...(outsideMac ? { askMac: files => ask(outsideMac, 'mac', files) } : {}),
           });
         } catch (e) {
           seams.log({ event: 'outside-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
