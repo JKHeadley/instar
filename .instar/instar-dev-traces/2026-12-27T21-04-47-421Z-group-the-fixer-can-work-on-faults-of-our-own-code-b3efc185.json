@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-the-fixer-can-work-on-faults-of-our-own-code",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:04:47.421Z",
+  "artifactPath": "upgrades/side-effects/group-the-fixer-can-work-on-faults-of-our-own-code.md",
+  "artifactSha256": "2a4bf2c81483a9ce9ed8339d3be30092689c89d846c88ec55d4c871d685ad107",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+    "src/feedback-factory/execute/executePolicy.ts",
+    "src/feedback-factory/execute/executorPorts.ts",
+    "src/feedback-factory/execute/ownFaults.ts",
+    "src/feedback-factory/execute/publishEvidence.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "src/feedback-factory/triage/FeedbackTriageStore.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "tests/fixtures/feedbackExecuteHarness.ts",
+    "tests/integration/feedback-execute-routes.test.ts",
+    "tests/unit/feedback-factory/execute-github-runtime.test.ts",
+    "tests/unit/feedback-factory/execute-own-faults.test.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "tests/unit/feedback-factory/execute-wiring.test.ts",
+    "tests/unit/feedback-factory/own-faults.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A new source of work inside an existing pipeline that is off by default, with its limits and approvals unchanged.",
+  "eli16Path": "upgrades/side-effects/the-fixer-can-work-on-faults-of-our-own-code.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-fixer-can-work-on-faults-of-our-own-code.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a1526a79986f366f3901e9f747de10cb8a23e24b06e0308de23ec706960ab0a1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T21:04:48.536Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

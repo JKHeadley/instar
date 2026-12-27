@@ -243,6 +243,7 @@ export class DegradationReporter {
 
   private events: DegradationEvent[] = [];
   private issuePolicy: DegradationIssuePolicy | null = null;
+  private ownFaultSink: ((fault: { stack: string; code: string; name: string; version: string }) => void) | null = null;
   private readonly ignoredNoted = new Set<string>();
   /** Reentrancy guard for gateHealthAlert (event-loop WEDGE fix, 2026-06-21). */
   private _gatingHealthAlert = false;
@@ -348,6 +349,14 @@ export class DegradationReporter {
    */
   setIssuePolicy(policy: DegradationIssuePolicy | null): void {
     this.issuePolicy = policy;
+  }
+
+  /**
+   * Who writes down where in our own code a fault was reported. It gets the call stack, the error code and the name,
+   * never the reason or any other text. Internal-only and ignored events are not handed over.
+   */
+  setOwnFaultSink(sink: ((fault: { stack: string; code: string; name: string; version: string }) => void) | null): void {
+    this.ownFaultSink = sink;
   }
 
   /** A policy that fails is treated as no choice made, so a problem can only stay in view. */
@@ -572,6 +581,12 @@ export class DegradationReporter {
     // F-3 path: produce a NormalizedDegradationEvent and either dispatch
     // it to the Remediator (if set) or queue it (if RestartPending).
     const normalized = this._normalize(full);
+
+    if (this.ownFaultSink && !full.internalOnly) {
+      try {
+        this.ownFaultSink({ stack: new Error().stack ?? '', code: normalized.errorCode, name: full.feature, version: this.instarVersion });
+      } catch { /* @silent-fallback-ok: the event itself is recorded and reported as usual; only this extra line is missing */ }
+    }
 
     if (this.restartPending) {
       this.enqueueRestartPending(normalized);

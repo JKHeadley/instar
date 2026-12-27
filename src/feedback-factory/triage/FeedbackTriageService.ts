@@ -22,6 +22,7 @@ import {
   FEEDBACK_TRIAGE_MODEL_TIMEOUT_MS, TRIAGE_PROMPT_OVERHEAD_CHARS, TriageContractViolation, TriageOutputRejected,
   secondOpinionSaysIgnore, type FeedbackTriageArbiter, type TriageCallResult,
 } from './FeedbackTriageArbiter.js';
+import { isOwnFaultKey } from '../execute/ownFaults.js';
 import { FeedbackTriageStore, type TriageRow } from './FeedbackTriageStore.js';
 import type { FeedbackTriageAuditLog } from './FeedbackTriageAuditLog.js';
 import { buildTriagePacket, nearestNeighbours, type BuiltPacket, type MergedPr, type TriagePacket } from './triagePacket.js';
@@ -596,8 +597,9 @@ export class FeedbackTriageService {
 
   // ── selection, packets and batches ───────────────────────────────────────────
 
+  /** Faults of our own code are never sorted: they are no reports (execute/ownFaults.ts). */
   private feedbackInitiatives(): Initiative[] {
-    return this.opts.initiatives.list({ kind: 'task' }).filter((i) => typeof i.feedbackWorkKey === 'string' && i.feedbackWorkKey.length > 0);
+    return this.opts.initiatives.list({ kind: 'task' }).filter((i) => typeof i.feedbackWorkKey === 'string' && i.feedbackWorkKey.length > 0 && !isOwnFaultKey(i.feedbackWorkKey));
   }
 
   private clusterIdFor(initiative: Initiative): string | null {
@@ -991,6 +993,7 @@ export class FeedbackTriageService {
   private openWork(initiatives: ReadonlyMap<string, Initiative>, clusters: ReadonlyMap<string, Cluster>): TriageRow[] {
     let reports: Map<string, FeedbackItem[]> | null = null;
     return this.opts.store.inState('work').filter((row) => {
+      if (isOwnFaultKey(row.feedbackWorkKey)) return false;
       const initiative = initiatives.get(row.initiativeId);
       if (!initiative || !CLOSED_STATUSES.has(initiative.status)) return true;
       const closedBy = Date.parse(CLOSED_AT.exec(row.operatorOverride ?? '')?.[1] ?? '');
@@ -1027,7 +1030,7 @@ export class FeedbackTriageService {
   }
 
   summary(): Record<string, unknown> {
-    const rows = this.opts.store.all();
+    const rows = this.opts.store.all().filter((r) => !isOwnFaultKey(r.feedbackWorkKey));
     const byState: Record<string, number> = { untriaged: 0, queued: 0, work: 0, hold: 0, ignored: 0 };
     const byReason: Record<string, number> = {};
     for (const row of rows) {

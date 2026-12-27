@@ -23,6 +23,8 @@ import { DegradationReporter } from '../../monitoring/DegradationReporter.js';
 import type { FeedbackTriageRouteContext } from '../triage/buildFeedbackTriage.js';
 import type { AttentionInput } from '../triage/FeedbackTriageService.js';
 import { FeedbackExecuteStore } from './FeedbackExecuteStore.js';
+import { OwnFaultStore } from './ownFaults.js';
+import { FeedbackInitiativeConsumer } from '../drain/FeedbackInitiativeConsumer.js';
 import { FeedbackExecutorService, type ConfinedSessionPort, type ExecutorAdmission, type FeedbackExecutorServiceOptions, type IndependentReviewPort } from './FeedbackExecutorService.js';
 import { runCrossModelReview, resolveReviewerTimeoutMs, CONTEXT_BUDGET_BYTES, type ReviewerConfig } from '../../core/crossModelReviewer.js';
 import { resolveGoverningConstitution, type GoverningConstitution } from '../../core/standardsRegistryPath.js';
@@ -290,6 +292,10 @@ export function buildFeedbackExecutor(input: {
   const reviewerConfig = config as unknown as ReviewerConfig & { enabledFrameworks?: string[] };
   const review = buildFeedbackReviewPort(reviewerConfig);
 
+  // Written down from now on, whatever `source` says: the faults are there when somebody chooses them.
+  const ownFaults = new OwnFaultStore(input.drainStore, (label, text) => input.triage.store.seal(label, text), { clock });
+  DegradationReporter.getInstance().setOwnFaultSink((fault) => { ownFaults.record(fault); });
+
   const service = new FeedbackExecutorService({
     triageStore: input.triage.store,
     store,
@@ -306,6 +312,8 @@ export function buildFeedbackExecutor(input: {
     ...(input.localVerifyNeedsRestart ? { localVerifyNeedsRestart: input.localVerifyNeedsRestart } : {}),
     identityFacts: input.overrides?.identityFacts ?? (() => readIdentityFacts(config.stateDir)),
     rankedWork: () => input.triage.service.queue().map((item) => ({ initiativeId: String(item.initiativeId), clusterId: String(item.clusterId) })),
+    ownFaults,
+    ownFaultItems: new FeedbackInitiativeConsumer(input.initiativeTracker),
     enabled: input.enabled,
     config: resolveConfig,
     paths: { agentHome, stateDir: config.stateDir, configPath: path.join(config.stateDir, 'config.json'), testRunnerHoldersFile, ...(input.overrides?.homeDir ? { homeDir: input.overrides.homeDir } : {}) },

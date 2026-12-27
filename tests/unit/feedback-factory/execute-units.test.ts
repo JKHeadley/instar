@@ -40,6 +40,11 @@ describe('policy', () => {
       .toMatchObject({ dryRun: false, maxConcurrent: 10, maxDurationMinutes: 360, baseSmokeTests: ['tests/ok.test.ts'] });
   });
 
+  it('the source of work is the sorted reports unless `own-faults` is named exactly', () => {
+    const source = (value?: unknown) => resolveExecuteConfig({ source: value } as never, '/h', () => false).source;
+    expect([source(), source('own-faults'), source('Own-Faults'), source(['own-faults'])]).toEqual(['reports', 'own-faults', 'reports', 'reports']);
+  });
+
   it('tooling and protected paths', () => {
     for (const p of ['.husky/pre-push', 'scripts/x.mjs', 'package.json', 'packages/a/package.json', 'pnpm-lock.yaml', 'package-lock.json', 'vitest.config.ts',
       'vitest.e2e.config.ts', '.github/workflows/ci.yml', '.claude/settings.json', '.gitattributes', 'sub/.gitmodules', 'tsconfig.json',
