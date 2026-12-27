@@ -41,7 +41,7 @@ The confirm page takes either answer, with your PIN. A no stops the agent settin
 
 ## Known limits of the first list
 
-The groundwork can tell when a platform first accepted a reply, but that reply might only be a quick "got it", not useful work. A reply sent from another machine may not be seen by the machine that would send the offer. WhatsApp and the app can't prove delivery yet. These values also stay on one machine for now. The list is on for new agents with these limits, so it can follow a quick "got it", and it does not come where delivery cannot be proven. One setting, `recommendedServices.offers.enabled` set to false, turns it off.
+The groundwork can tell when a platform first accepted a reply, but that reply might only be a quick "got it", not useful work. A reply sent from another machine may not be seen by the machine that would send the offer. WhatsApp cannot confirm delivery yet. On a new agent your phone can confirm that it displayed a reply in a private app conversation. Without an owner Telegram topic, the list can arrive there. You choose what to set up on the dashboard with your PIN. These values also stay on one machine for now. The list is on for new agents with these limits, so it can follow a quick "got it", and it does not come where delivery cannot be proven. One setting, `recommendedServices.offers.enabled` set to false, turns it off.
 
 ## Stopping setup
 

@@ -34,6 +34,7 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 import { maskInbound, sessionRemovedKeyNote } from '../messaging/inboundCredentialMask.js';
 import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
+import { noteAppDisplay } from './appServiceOffers.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { AppAttachmentOpenToken } from '../core/AppAttachmentOpenToken.js';
 import { registerMobileAttachmentBrowseRoute } from './mobileAttachmentBrowseRoutes.js';
@@ -929,6 +930,9 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (reader.viaDevice) unread.touchBaseline(reader);
     // A request that carries `reader=` is never forwarded again (no loops, no pool-wide fan-out).
     const results = await unread.report(reader, marks, { forwarded: p.kind === 'token' });
+    if (p.kind === 'device' && reader.key === 'owner' && marks.some(m => m.ref.startsWith('app:'))) {
+      noteAppDisplay(svc, deps.pairing, req, marks, results);
+    }
     res.json({ results });
   });
 

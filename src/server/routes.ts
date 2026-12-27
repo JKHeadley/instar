@@ -83,7 +83,8 @@ import { GLOBAL_PIN_KEY, GLOBAL_PIN_MAX_ATTEMPTS } from '../core/PinAttemptStore
 import { replyWaiterAccepts } from '../threadline/replyWaiterMatch.js';
 import { type MintAuth, classifyGatedMint, keylessMintAdmission, mintReachesSession, mintIsUnverified, validateFieldNames, cleanFreeText, untrustedForAgent, fieldRef, KEYLESS_RECEIPT_NOTICE, KEYLESS_BROWSER_REFUSAL } from './secretDropMintPolicy.js';
 import { isRetiredLegacyOffer } from '../recommended/legacyDeclines.js';
-import { isMigrationComplete, recordDeliveredFirstResult } from '../recommended/offerPrerequisites.js';
+import { appListReceipt, appOfferDestination } from './appServiceOffers.js';
+import { isMigrationComplete, recordDeliveredFirstResult, rememberAppReply } from '../recommended/offerPrerequisites.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { ISSUES_TOPIC_OFFSET } from '../messaging/telegramTopicSpace.js';
 import { SlackOriginLedger, SlackOriginRecordingError } from '../messaging/slack/SlackOriginLedger.js';
@@ -20586,7 +20587,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     forget: () => { ctx.emailService?.forget(); },
     recipient: () => ctx.emailService?.recipient() ?? null,
   };
+  const holdsOfferLease = () => !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+  const appOffer = () => {
+    if (ctx.telegram?.getLifelineTopicId?.() !== undefined && callbackApprover() !== undefined) return null;
+    return appOfferDestination(ctx.appConversations, ctx.mobilePairingService);
+  };
   const recommendedHandle = registerRecommendedServiceRoutes(router, {
+    appOffer,
+    appListReceipt: listId => appListReceipt(ctx.appConversations, listId),
     email: emailSurface,
     emailRecipientHash: (recipient) => ctx.emailService?.recipientHashOf(recipient) ?? null,
     emailTimezone: () => ctx.config.email?.timezone || (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })(), // @silent-fallback-ok — UTC is one email day for every holder
@@ -20661,7 +20669,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     otherMachineCount: () => { const all = ctx.listPoolMachines?.() ?? []; return ctx.meshSelfId ? all.filter((m) => m.machineId !== ctx.meshSelfId).length : all.length; },
     sendOfferList: async (text, buttons) => {
       const topicId = ctx.telegram?.getLifelineTopicId?.();
-      if (!ctx.telegram || topicId === undefined) return null;
+      if (!ctx.telegram || topicId === undefined || !holdsOfferLease()) return null;
       return withNotificationEnvelope(stampNotification(), () => ctx.telegram!.sendOfferList(topicId, text, buttons));
     },
     linkBase: () => {
@@ -20736,16 +20744,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     },
     // Setup talks to the person from this machine, which needs a channel and the lease. An unreadable lease reads as not held.
     // Setting up Telegram itself needs no Telegram yet: that session runs where the dashboard shows it (startSetup below).
-    canReachOwner: (service) => { try { return (!!ctx.telegram || service === 'telegram') && (ctx.coordinator?.enabled ? ctx.coordinator.holdsLease() : true); } catch { return false; } }, // @silent-fallback-ok — not held means a yes waits, never a yes on a machine that can't talk
+    canReachOwner: (service) => { try { return holdsOfferLease() && (!!ctx.telegram || service === 'telegram' || !!appOffer()); } catch { return false; } }, // @silent-fallback-ok — not held means a yes waits, never a yes on a machine that can't talk
     // Messaging is the backup every address service names, so a working channel means a switch-off strands nobody.
     // The channel being switched off never counts as its own backup.
     otherRouteWorks: async (service) => (service !== 'telegram' && !!ctx.telegram) || (service !== 'slack' && !!ctx.slack),
     // Its own conversation, because setup needs the person: for a credential, a decision, and to say it works.
     startSetup: async (service, name, brief, existingTopic) => {
-      if (!ctx.telegram) {
-        // An agent with no Telegram can still say yes to Telegram: with no topic to give it, the setup session runs
-        // as a session the dashboard lists (the backup the catalog names), and the brief says so.
-        if (service !== 'telegram') throw new Error('setup needs a Telegram conversation to reach the person');
+      if (!holdsOfferLease()) throw new Error('setup needs the serving lease');
+      if (!ctx.telegram || (ctx.telegram.getLifelineTopicId?.() === undefined && appOffer())) {
+        // After approval the owner can follow the setup session in the dashboard.
+        if (service !== 'telegram' && !appOffer()) throw new Error('setup needs a private owner conversation');
         const sessionName = await ctx.sessionManager.spawnInteractiveSession(brief, `setup-${service}`, { awaitInitialInjection: true });
         return { sessionName };
       }
@@ -27594,6 +27602,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (preparedFiles) discardPrepared(app.media, preparedFiles);
       res.status(500).json({ error: 'reply-not-recorded', detail: operatorError(err, res.app?.locals?.stateDir) });
       return;
+    }
+    if (replyMetadata?.isProxy !== true) {
+      try {
+        const chat = app.liveConversation(key);
+        if (chat && !chat.ownerPerson) rememberAppReply(ctx.config.stateDir, key, eventId, messageId);
+      }
+      catch (err) {
+        DegradationReporter.getInstance().report({ feature: 'recommendedServices.firstResult',
+          primary: 'Remember the app reply awaiting display', fallback: 'Wait for another reply.',
+          reason: err instanceof Error ? err.message : String(err), impact: 'The first list of services waits.' });
+      }
     }
     // Push trigger (§4.7) — the hook point; increment 3 sends the push.
     app.onAgentReplyAppended(key, messageId);

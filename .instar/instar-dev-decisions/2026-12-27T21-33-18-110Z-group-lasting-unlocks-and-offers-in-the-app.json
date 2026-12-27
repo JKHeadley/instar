@@ -1,0 +1,191 @@
+{
+  "ts": "2026-12-27T21:33:18.110Z",
+  "slug": "group-lasting-unlocks-and-offers-in-the-app",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 429,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/OwnershipReconciler.ts",
+      "src/recommended/offerList.ts",
+      "src/recommended/offerPrerequisites.ts",
+      "src/recommended/reoffers.ts",
+      "src/server/AgentServer.ts",
+      "src/server/DashboardOperatorSessionStore.ts",
+      "src/server/LocalUnlockProofs.ts",
+      "src/server/PhoneDesktopSessionStore.ts",
+      "src/server/appServiceOffers.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 378,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "37452365530ff8f28227c603db6b317f00e2996b613ab5aa8ad8bedd16fb242c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The first list is sent once for an agent, and the existing rest time bounds the later question; nothing is added that could grow."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two short permissions of the owner written to a private file with their original end, and one list that may take the way into the app, and one more call of a step that exists; no route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T21-32-44-837Z-group-lasting-unlocks-and-offers-in-the-app-7020b095.json",
+      "hash": "41ad6a06f5e20b81b0daf937a7e7f2c0509007ac",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lasting-unlocks-and-offers-in-the-app.md",
+      "hash": "3a837fbaa8ef2541e311cc11898dc583784f388b",
+      "stagedHash": "3a837fbaa8ef2541e311cc11898dc583784f388b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 273
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "cf8ffab1e2f5b0116750e90a7a0a27b65bb529eb",
+        "stagedBlob": "11f5d8dfbb54c16cbb1172166451cc937379566c"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0f3dc1842311edad71aa1873bbedd237f8acdf18",
+        "stagedBlob": "580684fb08ad9e4c5df8717d4d7969c63aa0e530"
+      },
+      {
+        "path": "src/core/OwnershipReconciler.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "7edfefdf1a9c6723b5fff98d53ea2265efd32d6b",
+        "stagedBlob": "b008f8f180e4f287b4b35a09299e04e41948e4b7"
+      },
+      {
+        "path": "src/recommended/offerList.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "fb9c2cb5243ae200b15a7243dacb46830902f5a8",
+        "stagedBlob": "86a2ebe1c456f0ac75b778f7e8fd94821175ef45"
+      },
+      {
+        "path": "src/recommended/offerPrerequisites.ts",
+        "added": 33,
+        "deleted": 10,
+        "baseBlob": "83fb0023715bae44a84e9dc005d8fd2143f209d6",
+        "stagedBlob": "1971f3865c7bfff98a29941e89781b836e508070"
+      },
+      {
+        "path": "src/recommended/reoffers.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8afa75b57f73affe5a6228551bec364c04b8982b",
+        "stagedBlob": "51fdcd540cb41881e530fc88e8bd1bee52227a3f"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 21,
+        "deleted": 6,
+        "baseBlob": "945ffe765736e9f39d7df22d54e9fc0ebb09a9ff",
+        "stagedBlob": "2baa92c8856f74744bbe4035a0035e6c57ae6d90"
+      },
+      {
+        "path": "src/server/DashboardOperatorSessionStore.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "ee8269c5063194ed77583e1ac720123be5d9ab1c",
+        "stagedBlob": "840b923b89bcdbbc856f92c69001e19feda167f7"
+      },
+      {
+        "path": "src/server/LocalUnlockProofs.ts",
+        "added": 79,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ec1cf0757737d1c2524e0dbe3557fc6dfe5fec0a"
+      },
+      {
+        "path": "src/server/PhoneDesktopSessionStore.ts",
+        "added": 22,
+        "deleted": 4,
+        "baseBlob": "08fc26c6c85c94277b6bc7ec497a2fad7c66d00a",
+        "stagedBlob": "112d75cafc20cc68937f578f8074405b936a838c"
+      },
+      {
+        "path": "src/server/appServiceOffers.ts",
+        "added": 107,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "342b61dbaf8f73456fad48257f0de7cceee043b0"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "df55520b5df7a327c9f5b494b327113e4e70fb27",
+        "stagedBlob": "d782b2e6ac5cf38cabcca022f8abc7ce59c177fd"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 53,
+        "deleted": 21,
+        "baseBlob": "2f4cb7ec4ac35320546fcfec05dc433993980ba9",
+        "stagedBlob": "866ab70c3caa9d23b192194cfd5c8204cb012550"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 26,
+        "deleted": 7,
+        "baseBlob": "daa3bcb4a840eeb7b35efd76606f8bcb53342adc",
+        "stagedBlob": "662b6579f2d070b8643a60ed8a0ad63d1cc9e479"
+      }
+    ]
+  }
+}

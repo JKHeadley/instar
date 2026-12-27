@@ -125,6 +125,97 @@ describe('recommended services: re-offers after a real problem', () => {
     } finally { record.mockRestore(); }
   });
 
+  it('asks once in the app and observes the rest time after another problem', async () => {
+    enabled = undefined;
+    markNewAgent(dir);
+    const send = vi.fn(() => 'am-again');
+    build({ owner: () => null, appOffer: () => ({ send }), sendOfferList: undefined });
+    refuse();
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(ledger.reofferRows('owner').filter(r => r.state === 'offered')).toEqual([
+      expect.objectContaining({ messageId: 'am-again' }),
+    ]);
+    clock += 2 * 86400_000;
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    expect(ledger.reofferRows('owner').filter(r => r.state === 'event')).toHaveLength(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(ledger.effective(VOICE).choice).toBe('no');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the app rest time when the owner adds Telegram', async () => {
+    const send = vi.fn(() => 'am-asked');
+    build({ owner: () => null, appOffer: () => ({ send }) });
+    refuse();
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    expect(send).toHaveBeenCalledTimes(1);
+    build();
+    clock += 2 * 86400_000;
+    handle.recordProblem('voice-unreadable', 'telegram');
+    await tick!();
+    expect(ledger.reofferRows('42').map(r => r.state)).toEqual(['event']);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([false, true])('recovers an app follow-up receipt before resending (Telegram added = %s)', async (added) => {
+    const saved = new Map<string, string>();
+    const send = vi.fn((_text: string, key: string) => { saved.set(key, 'am-stored'); return 'am-stored'; });
+    build({ owner: () => null, appOffer: () => ({ send }), appListReceipt: key => saved.get(key) ?? null });
+    refuse();
+    vi.spyOn(ledger, 'recordReofferDelivered').mockImplementationOnce(() => { throw Error('disk full'); });
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    if (added) build({ appListReceipt: key => saved.get(key) ?? null });
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(ledger.reofferRows('owner').find(r => r.state === 'offered')?.messageId).toBe('am-stored');
+    expect(sent).toEqual([]);
+  });
+
+  it('holds the follow-up when the app owner becomes unclear before sending', async () => {
+    let privateChat = true;
+    const send = vi.fn(() => 'am-hidden');
+    build({ owner: () => null, appOffer: () => privateChat ? { send } : null });
+    refuse();
+    handle.recordProblem('voice-unreadable', 'app');
+    privateChat = false;
+    await tick!();
+    expect(ledger.reofferRows('owner').map(r => r.state)).toEqual(['event']);
+    expect(send).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
+  it('sends one Telegram follow-up after a problem with an unanswered app offer', async () => {
+    markNewAgent(dir);
+    fs.writeFileSync(path.join(dir, 'state', 'offer-prerequisites', 'first-result.json'), JSON.stringify({
+      carrier: 'app', messageId: 'am-paper', userId: null, at: new Date(clock).toISOString(),
+      conversationKey: '10000000-0000-4000-8000-000000000001',
+    }));
+    const lists: string[] = [];
+    build({ offersEnabled: () => true, appOffer: () => ({ send: text => { lists.push(text); return 'am-list'; } }) });
+    await tick!();
+    expect(sent).toEqual([]);
+    expect(ledger.offerState(VOICE, 'owner', clock)).toBe('offered');
+    expect(ledger.effective(VOICE).choice).toBe('unset');
+    clock += 1000;
+    build();
+    handle.recordProblem('voice-unreadable', 'telegram');
+    await tick!();
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('/dashboard/service-yes?service=voice-transcription');
+    expect(ledger.reofferRows('42').map(r => r.state)).toEqual(['event', 'pending', 'offered']);
+    expect(ledger.reofferRows('owner')).toEqual([]);
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toContain('To choose: http://10.0.0.5:4042/dashboard/service-yes?service=voice-transcription');
+  });
+
   it('a problem after a no is sent once, pending before and offered from the message id, and the no stands', async () => {
     build();
     refuse();

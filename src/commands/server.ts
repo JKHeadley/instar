@@ -31456,6 +31456,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return currentInboundByTopic?.has(sessionKey) ?? false;
               } catch { return false; /* @silent-fallback-ok — unknown busy state defers to the module's bounded deadline */ }
             },
+            restoreDeliveryLedger: (sessionKey, transferEpoch, activeEpoch) => {
+              if (_meshSelfId) sessionManager.restoreInboundDeliveryAfterAbortedTransfer(sessionKey, _meshSelfId, transferEpoch, activeEpoch);
+            },
             emitPlacement: (sessionKey, r, reason) => {
               try {
                 const topicNum = Number(sessionKey);
