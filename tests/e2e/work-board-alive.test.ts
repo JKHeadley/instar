@@ -361,6 +361,37 @@ describe('Work Board E2E (feature is alive)', () => {
     } finally { rig.runtime.stop(); await server.stop(); rig.journal.close(); }
   });
 
+  it('three everyday tasks named in one Telegram message are approved by one tap on the booted server and handed over', async () => {
+    const { config, stateDir } = mkConfig(true); const rig = mkRuntime(stateDir); rig.runtime.start();
+    const origin = 'https://agent.example-tunnel.dev'; const toasts: unknown[] = []; const sent: Array<{ text: string; buttons: Array<{ text: string; data: string }> }> = [];
+    const telegram = Object.create(TelegramAdapter.prototype) as TelegramAdapter;
+    Object.assign(telegram, {
+      outboundRelay: null, // as the real adapter starts: this machine sends by itself, so the message may carry a button
+      config: { chatId: '-100555' }, getOwnerUserId: () => 777, getChatId: () => '-100555', isAuthorizedSender: () => true, onTopicMessage: () => {}, logInboundMessage: () => {}, getSessionForTopic: () => null, getTopicHistory: () => [], stop: async () => {},
+      apiCall: async (m: string, body: Record<string, unknown>) => { if (m === 'answerCallbackQuery') toasts.push(body.text); return {}; },
+      sendToTopic: async (topicId: number, text: string, o?: { inlineButtons?: Array<{ text: string; data: string }> }) => { sent.push({ text, buttons: o?.inlineButtons ?? [] }); return { messageId: 9, topicId }; },
+    });
+    (config as unknown as { messaging: unknown[] }).messaging = [{ type: 'telegram', enabled: true, config: { chatId: '-100555' } }];
+    const server = new AgentServer({ config, sessionManager: { ...(sm() as object), clearInjectionTracker: () => undefined } as never, state: new StateManager(stateDir), telegram, tunnel: { url: origin, on: () => {} } as never, workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+    await server.start();
+    try {
+      const app = server.getApp(); const ids: string[] = [];
+      for (const title of ['Water the beds', 'Mow the lawn', 'Paint the fence']) {
+        const made = await request(app).post('/work-board/cards').set(auth()).send({ title, need: 'It is part of the garden work.', doneWhen: [{ id: 'd1', text: 'Done', certify: 'agent-may-certify' }], outward: false, act: 'work', recommendation: 'Yes.', whyYou: 'It is your garden.' });
+        expect(made.status, JSON.stringify(made.body)).toBe(201); ids.push(made.body.cardId);
+      }
+      const links = ids.map((id) => `${origin}/dashboard/console/#/work/board?card=${id}`);
+      const r = await request(app).post('/telegram/reply/42').set(auth()).send({ text: `The garden work:\n${links.join('\n')}` });
+      expect(r.status, JSON.stringify(r.body)).toBe(200); expect(sent[0].buttons.map((b) => b.text)).toEqual(['Approve these 3']);
+      const text = sent[0].text; const entities = links.map((l) => ({ type: 'url', offset: text.indexOf(l), length: l.length }));
+      const tapped = await request(app).post('/internal/telegram-callback').set(auth()).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
+        .send({ callbackQueryId: 'q7', data: sent[0].buttons[0].data, fromUserId: 777, fromIsBot: false, chatId: -100555, chatType: 'supergroup', topicId: 42, messageId: 9, card: { text, entities } });
+      expect(tapped.body.workCardTap).toBe(true); expect(toasts).toEqual(['All 3 are approved. The work can start.']);
+      for (const id of ids) expect((await request(app).get(`/work-board/cards/${id}`).set(auth())).body.card).toMatchObject({ approved: true });
+      await rig.runtime.controller.tick(); expect(rig.briefs.length).toBeGreaterThan(0);
+    } finally { await server.stop(); rig.runtime.stop(); rig.journal.close(); }
+  });
+
   it('an approval that sits in a rotated archive still counts after a restart', async () => {
     const { stateDir } = mkConfig(true);
     const a = mkRuntime(stateDir, { rotateBytes: 1500 });

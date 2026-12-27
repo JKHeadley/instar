@@ -63,11 +63,6 @@ export function isFetchBlockedPort(port: number): boolean {
 /** Agent name validation: alphanumeric, underscore, hyphen. Max 64 chars. */
 const AGENT_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
-const LOCK_OPTIONS_ASYNC = {
-  stale: 10_000,
-  retries: { retries: 5, factor: 2, minTimeout: 100 },
-};
-
 // lockSync doesn't support retries natively — we implement manual retries below
 const LOCK_OPTIONS_SYNC = {
   stale: 10_000,
@@ -151,42 +146,6 @@ export function saveRegistry(registry: AgentRegistry): void {
   } catch (err) {
     try { SafeFsExecutor.safeUnlinkSync(tmpPath, { operation: 'src/core/AgentRegistry.ts:119' }); } catch { /* ignore */ }
     throw err;
-  }
-}
-
-/**
- * Execute a read-modify-write cycle on the registry with file locking.
- * Uses proper-lockfile with stale detection to prevent deadlocks.
- */
-async function withLock<T>(fn: (registry: AgentRegistry) => T): Promise<T> {
-  ensureRegistryDir();
-
-  // Ensure the registry file exists before locking (proper-lockfile needs it)
-  if (!fs.existsSync(registryPath())) {
-    const initial = loadRegistry();
-    saveRegistry(initial);
-  }
-
-  let release: (() => Promise<void>) | undefined;
-  try {
-    release = await lockfile.lock(registryPath(), LOCK_OPTIONS_ASYNC);
-    const registry = loadRegistry();
-    const result = fn(registry);
-    saveRegistry(registry);
-    return result;
-  } catch (err) {
-    // If lock acquisition fails after retries, provide actionable error
-    if (err instanceof Error && err.message.includes('ELOCKED')) {
-      throw new Error(
-        'Registry is locked by another process. If no other instar process is running, ' +
-        'delete ~/.instar/registry.json.lock and retry.'
-      );
-    }
-    throw err;
-  } finally {
-    if (release) {
-      try { await release(); } catch { /* ignore unlock errors */ }
-    }
   }
 }
 

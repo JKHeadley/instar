@@ -1200,10 +1200,10 @@ export class TelegramAdapter implements MessagingAdapter {
   setNeverSilentAskHandler(fn: ((tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>) | null): void { this.neverSilentAskHandler = fn; }
 
   /** Approve and Hold under a message that links a work card (`wb:`). Wired by the routes; the handler judges owner, card and state. */
-  public onWorkCardTap: ((t: { data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: number; verified: boolean }) => Promise<{ text: string; row?: { text: string; data: string } | null }>) | null = null;
+  public onWorkCardTap: ((t: { data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: number; verified: boolean; message?: unknown }) => Promise<{ text: string; row?: { text: string; data: string } | null }>) | null = null;
 
   /** A work-card tap, from this adapter's own poll or from a forward the route judged (`verified`). */
-  async handleWorkCardTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: unknown; messageId: unknown; verified: boolean }): Promise<void> {
+  async handleWorkCardTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; topicId: unknown; messageId: unknown; verified: boolean; message?: unknown }): Promise<void> {
     const answer = this.onWorkCardTap ? await this.onWorkCardTap({ ...t, topicId: inboundTopicId(t.chatId as string | number | undefined, typeof t.topicId === 'number' ? t.topicId : undefined, this.topicSpace()) }) : { text: 'The Work Board is not available here right now, so nothing changed.' };
     await this.answerCallback(t.callbackQueryId, answer.text);
     if (answer.row === undefined || typeof t.messageId !== 'number' || (typeof t.chatId !== 'number' && typeof t.chatId !== 'string')) return;
@@ -8318,7 +8318,7 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // ── Work card Approve or Hold: read from getUpdates here, so authentic.
     if (query.data.startsWith('wb:')) {
-      await this.handleWorkCardTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot,
+      await this.handleWorkCardTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot, message: query.message,
         chatId: query.message?.chat?.id, topicId: query.message?.message_thread_id, messageId: query.message?.message_id, verified: true });
       return;
     }

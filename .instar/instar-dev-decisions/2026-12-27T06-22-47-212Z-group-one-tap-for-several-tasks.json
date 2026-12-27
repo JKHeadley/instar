@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-27T06:22:47.212Z",
+  "slug": "group-one-tap-for-several-tasks",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 248,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AgentRegistry.ts",
+      "src/core/ContextHierarchy.ts",
+      "src/data/awareness/work-board-cards-instead-of-asking.md",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/routes.ts",
+      "src/server/workCardTelegramTap.ts"
+    ],
+    "addedLines": 120,
+    "deletedLines": 128
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1524a0cce70ea513dc6d1ea3caa174cd4cb7e07ae864afb316c069790c72d58b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One tap runs several ordinary approvals, each bound to what is shown; two unused pieces go. No new authority, proof level, route or stored field.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T06-22-21-800Z-group-one-tap-for-several-tasks-93f1c3e6.json",
+      "hash": "e84179c536956d38c911625015aeef825768808e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-tap-for-several-tasks.md",
+      "hash": "0c9a456dfff0fd05248fd2c5446774ce0727b4a5",
+      "stagedHash": "0c9a456dfff0fd05248fd2c5446774ce0727b4a5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 272
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 543
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 543
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AgentRegistry.ts",
+        "added": 0,
+        "deleted": 41,
+        "baseBlob": "4221fd0ad24fd43161c3326bca9db8038cef916e",
+        "stagedBlob": "39cb0f1c3ea40d15b26f8361c4156f06c69c69cb"
+      },
+      {
+        "path": "src/core/ContextHierarchy.ts",
+        "added": 1,
+        "deleted": 76,
+        "baseBlob": "27cb79fe5420fc23f242f2e530a15800cf9e8966",
+        "stagedBlob": "3b4992054675e3794e99c05656cb40f7b7d70c0c"
+      },
+      {
+        "path": "src/data/awareness/work-board-cards-instead-of-asking.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1daede3daabba153f72c4c5216267042161fd31f",
+        "stagedBlob": "a58604135ad6cef409c1d124984371862ebd7ccf"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "d4d523f20ef9dd26c1389088ca4be58019d4a5fb",
+        "stagedBlob": "a79ee7cf6964fb787b70dd560d20fb004bdedafc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "49bf375808d19a9387c02f7874e304675f21166c",
+        "stagedBlob": "857cab04305d7bb8c4a16546ab7baea0b0f178d2"
+      },
+      {
+        "path": "src/server/workCardTelegramTap.ts",
+        "added": 110,
+        "deleted": 3,
+        "baseBlob": "8b81cc7da0254b47680a48c11389445e6052f5c6",
+        "stagedBlob": "a7badb9a2bf2661f6f12f90b6285c97c282359ec"
+      }
+    ]
+  }
+}
