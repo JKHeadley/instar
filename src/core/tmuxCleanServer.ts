@@ -15,6 +15,8 @@
  * Residuals, accepted (Chief ee43449d, Identity 6ab6910a): the spawn's own client argv for
  * milliseconds, and same-user `show-environment` access. A server that was already running before
  * this check is used as it is: this check proves it persistent, not how it was first started.
+ *
+ * On the shared server the same step also makes a plain `tmux kill-server` a refused command (below).
  */
 import { execFileSync } from 'node:child_process';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
@@ -30,16 +32,58 @@ export class TmuxCleanServerUnavailableError extends Error {
 export interface CleanTmuxServerOptions {
   /** Per-call tmux timeout. Default 5 s, the same as other tmux calls. */
   timeoutMs?: number;
+  /** Which socket counts as the shared one (tests: their own private server). */
+  isSharedSocket?: (socket: string) => boolean;
 }
 
-/** The server's `exit-empty` value, or null when no server answered (none running, or no answer in time). */
-function readExitEmpty(tmuxPath: string, timeoutMs: number): string | null {
+/**
+ * `kill-server` on the SHARED server ends every session of every agent on the machine. On 26 December 2026 the
+ * clean-up line of a trial did that: inside a session TMUX is set and wins over TMUX_TMPDIR, so the plain command
+ * reached the shared server. tmux lets a server give a command another meaning (`command-alias`); here kill-server
+ * becomes a name tmux does not know, so the whole command line is refused with an error code and this sentence.
+ * It stops an accident, not an intention: a shortened spelling still works, and
+ * `tmux set-option -su 'command-alias[90]'` takes it off. Any other server (-L, -S, TMUX_TMPDIR) stays as it is.
+ */
+const STOP_ALIAS = 'command-alias[90]';
+const STOP_REFUSED = 'kill-server="refused: this tmux server holds every session on this machine. For your own server: tmux -L NAME kill-server. For one session: tmux kill-session -t NAME"';
+
+interface TmuxServerState { exitEmpty: string; socket: string; stopAlias: string }
+
+/** What the server answers in one read, or null when no server answered (none running, or no answer in time). */
+function readServer(tmuxPath: string, timeoutMs: number): TmuxServerState | null {
+  let out: string;
   try {
-    const out = withSyncOp(() => execFileSync(tmuxPath, ['show-options', '-gv', 'exit-empty'], { encoding: 'utf-8', timeout: timeoutMs, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] }), 'tmux.server-check');
-    return String(out).trim();
-  } catch {
+    out = withSyncOp(() => execFileSync(tmuxPath, ['show-options', '-gv', 'exit-empty', ';', 'display-message', '-p', '#{socket_path}', ';', 'show-options', '-sqv', STOP_ALIAS], { encoding: 'utf-8', timeout: timeoutMs, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] }), 'tmux.server-check');
+  } catch (err) {
+    // A server that answers the first question but not the other two (an older tmux) has answered; it is only not protected.
+    const { status, stdout } = err as { status?: number | null; stdout?: string };
     // @silent-fallback-ok: not silent. null means "not proven"; the caller starts a server or refuses the spawn.
-    return null;
+    if (typeof status !== 'number' || !stdout) return null;
+    out = stdout;
+  }
+  const [exitEmpty = '', socket = '', stopAlias = ''] = String(out).split('\n').map((line) => line.trim());
+  return { exitEmpty, socket, stopAlias };
+}
+
+/** The socket every plain `tmux` of this user reaches: `default` in tmux's own folder under /tmp. */
+function isSharedSocket(socket: string): boolean {
+  return new RegExp(`^(/private)?/tmp/tmux-${process.getuid?.() ?? -1}/default$`).test(socket);
+}
+
+/** One log line per run of failures; the next session start tries again, because the server may have been slow or may be a new one. */
+let stopRefusalLogged = false;
+
+/** Never a condition for a spawn: when it cannot be set, the log says so and the session starts all the same. */
+function refuseStopOnSharedServer(tmuxPath: string, server: TmuxServerState, opts: CleanTmuxServerOptions, timeoutMs: number): void {
+  // Somebody's own alias at this place stays; so does ours.
+  if (server.stopAlias || !(opts.isSharedSocket ?? isSharedSocket)(server.socket)) return;
+  try {
+    withSyncOp(() => execFileSync(tmuxPath, ['set-option', '-s', STOP_ALIAS, STOP_REFUSED], { encoding: 'utf-8', timeout: timeoutMs, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe'] }), 'tmux.server-refuse-stop');
+    stopRefusalLogged = false;
+  } catch (err) {
+    if (stopRefusalLogged) return;
+    stopRefusalLogged = true;
+    console.warn(`[tmux] the shared server could not be told to refuse kill-server; one such command would end every session on this machine (${err instanceof Error ? err.message.split('\n')[0] : String(err)})`);
   }
 }
 
@@ -54,13 +98,13 @@ function runTmux(tmuxPath: string, args: string[], timeoutMs: number, op: string
 /** Throws TmuxCleanServerUnavailableError unless a persistent (`exit-empty off`) server is proven up. */
 export function ensureCleanTmuxServer(tmuxPath: string, opts: CleanTmuxServerOptions = {}): void {
   const timeoutMs = opts.timeoutMs ?? 5000;
-  const first = readExitEmpty(tmuxPath, timeoutMs);
-  if (first === 'off') return;
+  const first = readServer(tmuxPath, timeoutMs);
+  if (first?.exitEmpty === 'off') return refuseStopOnSharedServer(tmuxPath, first, opts, timeoutMs);
   if (first === null) runTmux(tmuxPath, ['start-server', ';', 'set-option', '-g', 'exit-empty', 'off'], timeoutMs, 'tmux.server-start');
   else runTmux(tmuxPath, ['set-option', '-g', 'exit-empty', 'off'], timeoutMs, 'tmux.server-persist');
-  const second = readExitEmpty(tmuxPath, timeoutMs);
-  if (second === 'off') return;
-  throw new TmuxCleanServerUnavailableError(second === null ? 'no server answered after the clean start' : `exit-empty reads ${JSON.stringify(second.slice(0, 16))}`);
+  const second = readServer(tmuxPath, timeoutMs);
+  if (second?.exitEmpty === 'off') return refuseStopOnSharedServer(tmuxPath, second, opts, timeoutMs);
+  throw new TmuxCleanServerUnavailableError(second === null ? 'no server answered after the clean start' : `exit-empty reads ${JSON.stringify(second.exitEmpty.slice(0, 16))}`);
 }
 
 let activeCheck: (tmuxPath: string) => void = (tmuxPath) => ensureCleanTmuxServer(tmuxPath);

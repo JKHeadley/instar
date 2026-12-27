@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-shared-terminal-server-refuses-stop",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T01:55:53.283Z",
+  "artifactPath": "upgrades/side-effects/group-shared-terminal-server-refuses-stop.md",
+  "artifactSha256": "48de997601e0b583a5d72a4571ea8697fd964a2980229162998a3f1842999e41",
+  "coveredFiles": [
+    "src/core/tmuxCleanServer.ts",
+    "tests/integration/tmux-shared-server-refuses-stop.test.ts",
+    "tests/unit/headless-prompt-off-argv.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One server option set in an existing check; no authority over a person or a session, no stored field, no route; undone by one line.",
+  "eli16Path": "upgrades/side-effects/shared-terminal-server-refuses-stop.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shared-terminal-server-refuses-stop.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "93994a9c7ffdb8336eb37cf8969d4c924d532d8885190c732e7f222f7614c628",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T01:55:53.511Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

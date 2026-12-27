@@ -2,7 +2,7 @@
  * CMT-169 (car 1 of CMT-136): headless job prompts leave argv, and the tmux server never starts
  * from a secret-bearing argv.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,7 +83,9 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
   let fakeTmux: string;
   let log: string;
   let state: string;
-  const FAKE_ENV = ['FAKE_HANG', 'FAKE_START_FAIL', 'FAKE_SET_FAIL', 'FAKE_START_EXITS'];
+  /** The one read: persistent, which server, and whether kill-server is refused there already. */
+  const READ = 'show-options -gv exit-empty ; display-message -p #{socket_path} ; show-options -sqv command-alias[90]';
+  const FAKE_ENV = ['FAKE_HANG', 'FAKE_START_FAIL', 'FAKE_SET_FAIL', 'FAKE_START_EXITS', 'FAKE_SOCKET', 'FAKE_ALIAS', 'FAKE_OLD_TMUX'];
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmt169-tmux-'));
     fakeTmux = path.join(dir, 'tmux');
@@ -95,7 +97,7 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
       '#!/bin/sh',
       `echo "$*" >> '${log}'`,
       'case "$1" in',
-      `  show-options) [ -n "$FAKE_HANG" ] && exec sleep 5; [ -f '${state}' ] || { echo 'no server running' >&2; exit 1; }; cat '${state}'; exit 0;;`,
+      `  show-options) [ -n "$FAKE_HANG" ] && exec sleep 5; [ -f '${state}' ] || { echo 'no server running' >&2; exit 1; }; cat '${state}'; [ -n "$FAKE_OLD_TMUX" ] && exit 1; echo "$FAKE_SOCKET"; echo "$FAKE_ALIAS"; exit 0;;`,
       // FAKE_START_EXITS: the start "succeeds" but the server is gone at once (the reviewer's case).
       `  start-server) [ -n "$FAKE_START_FAIL" ] && exit 1; [ -n "$FAKE_START_EXITS" ] && exit 0; echo off > '${state}'; exit 0;;`,
       `  set-option) [ -n "$FAKE_SET_FAIL" ] && exit 1; [ -f '${state}' ] || exit 1; echo off > '${state}'; exit 0;;`,
@@ -116,19 +118,59 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
   it('a running persistent server is proven with one read and nothing else', () => {
     fs.writeFileSync(state, 'off\n');
     ensure();
-    expect(calls()).toEqual(['show-options -gv exit-empty']);
+    expect(calls()).toEqual([READ]);
   });
 
   it('with no server, starts a clean one and proves it by reading exit-empty back', () => {
     ensure();
-    expect(calls()).toEqual(['show-options -gv exit-empty', 'start-server ; set-option -g exit-empty off', 'show-options -gv exit-empty']);
+    expect(calls()).toEqual([READ, 'start-server ; set-option -g exit-empty off', READ]);
   });
 
   it('a running server with exit-empty on is made persistent, then proven', () => {
     fs.writeFileSync(state, 'on\n');
     ensure();
-    expect(calls()).toEqual(['show-options -gv exit-empty', 'set-option -g exit-empty off', 'show-options -gv exit-empty']);
+    expect(calls()).toEqual([READ, 'set-option -g exit-empty off', READ]);
     expect(fs.readFileSync(state, 'utf8').trim()).toBe('off');
+  });
+
+  it('kill-server is refused on the server every plain tmux reaches, and on no other; an alias that is there stays', () => {
+    fs.writeFileSync(state, 'off\n');
+    const uid = process.getuid!();
+    const told = (socket: string, alias = '') => {
+      fs.writeFileSync(log, '');
+      Object.assign(process.env, { FAKE_SOCKET: socket, FAKE_ALIAS: alias });
+      ensure();
+      return calls().filter((c) => c.startsWith('set-option -s command-alias[90] kill-server=')).length;
+    };
+    expect(told(`/private/tmp/tmux-${uid}/default`)).toBe(1); // macOS
+    expect(told(`/tmp/tmux-${uid}/default`)).toBe(1); // Linux
+    for (const other of [`/private/tmp/tmux-${uid}/trial`, `/tmp/p-abc/tmux-${uid}/default`, `/tmp/tmux-${uid + 1}/default`, '']) expect(told(other), other).toBe(0);
+    expect(told(`/tmp/tmux-${uid}/default`, 'mine=list-keys')).toBe(0);
+  });
+
+  it('an older tmux that answers only the first question is still proven, and simply not protected', () => {
+    fs.writeFileSync(state, 'off\n');
+    process.env.FAKE_OLD_TMUX = '1';
+    ensure();
+    expect(calls()).toEqual([READ]);
+  });
+
+  it('a shared server that cannot refuse kill-server is used all the same, with one log line, and the next session start tries again', () => {
+    fs.writeFileSync(state, 'off\n');
+    process.env.FAKE_SET_FAIL = '1';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const shared = () => ensureCleanTmuxServer(fakeTmux, { timeoutMs: 30_000, isSharedSocket: () => true });
+      shared(); shared();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('could not be told to refuse kill-server');
+      expect(calls().filter((c) => c.startsWith('set-option'))).toHaveLength(2);
+      delete process.env.FAKE_SET_FAIL;
+      shared();
+      process.env.FAKE_SET_FAIL = '1';
+      shared();
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally { warn.mockRestore(); }
   });
 
   it('refuses when start-server fails', () => {

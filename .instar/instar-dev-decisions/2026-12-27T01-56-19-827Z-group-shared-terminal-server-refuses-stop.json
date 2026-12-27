@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-27T01:56:19.827Z",
+  "slug": "group-shared-terminal-server-refuses-stop",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 66,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/tmuxCleanServer.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "93994a9c7ffdb8336eb37cf8969d4c924d532d8885190c732e7f222f7614c628",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One server option set in an existing check; no authority over a person or a session, no stored field, no route; undone by one line.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T01-55-53-283Z-group-shared-terminal-server-refuses-stop-4c013e83.json",
+      "hash": "93d3d31e26bfc38d57c5997c5fe797e9d2a6d8d8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shared-terminal-server-refuses-stop.md",
+      "hash": "0c00053cc52691ab5f329795eaa274499a143833",
+      "stagedHash": "0c00053cc52691ab5f329795eaa274499a143833"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 133
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 323
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 142
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 178
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 103
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 116
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 362
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 757
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/tmuxCleanServer.ts",
+        "added": 55,
+        "deleted": 11,
+        "baseBlob": "f5226930cadfe373eff8034523751e5f930ab9e5",
+        "stagedBlob": "eb69002902ab721e56edac0c0f799b8d207e2491"
+      }
+    ]
+  }
+}
