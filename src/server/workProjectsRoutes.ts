@@ -604,7 +604,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
   // "Ask for an update" (work-door-project-rows §3.2): the owner's phone (device-signed, no Face ID) or the bearer.
   const check = async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
-    const role = needsViewer(req, deps.bearerOk);
+    const role = res.locals.dashboardScopedSession === true ? 'owner' : needsViewer(req, deps.bearerOk);
     if (role !== 'owner') { res.status(403).json({ error: 'owner-required', detail: 'Only the owner can ask for an update on a project.' }); return; }
     const key = (req.body as { key?: unknown } | undefined)?.key;
     if (typeof key !== 'string' || !isValidConversationKey(key)) { res.status(400).json({ error: 'bad-key', detail: 'Name the project by its conversation key.' }); return; }

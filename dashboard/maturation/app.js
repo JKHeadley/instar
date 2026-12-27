@@ -1,6 +1,7 @@
 // Standalone maturation board (docs/specs/maturation-board.md §7). Shares the
 // console's token (one PIN unlock covers both) and renders the same module.
 import { el, signInRefused } from '../console/ui.js';
+import { isLinkedToken, keepLinkedSession } from '../console/linked-dashboard.js';
 import { renderMaturation } from '../console/maturation-board.js';
 
 const TOKEN_KEY = 'instar_token'; // shared with the console and the legacy dashboard
@@ -112,7 +113,8 @@ function start() {
   applyTheme();
   const seen = [stored(TOKEN_KEY), stored(LOGOUT_FENCE_KEY)];
   token = seen[0] || '';
+  if (isLinkedToken(token)) keepLinkedSession(token, (t) => { token = t; });
   const valid = await validToken(token);
   // Signed out or in again elsewhere during the check: the answer is about a sign-in that is over.
-  if (valid && stored(TOKEN_KEY) === seen[0] && stored(LOGOUT_FENCE_KEY) === seen[1]) start(); else renderUnlock();
+  if (valid && stored(TOKEN_KEY) === token && (token === seen[0] || isLinkedToken(token)) && stored(LOGOUT_FENCE_KEY) === seen[1]) start(); else renderUnlock();
 })();

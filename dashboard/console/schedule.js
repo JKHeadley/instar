@@ -12,6 +12,7 @@ import {
 } from './schedule-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, noteLinked, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
+import { isLinkedToken, signInForLive } from './linked-dashboard.js';
 import { verifiedDisplayName } from './display-identity.js';
 
 const EYEBROW = 'Work · Schedule';
@@ -114,7 +115,10 @@ function connectLive() {
     const src = new EventSource(`/jobs/events?token=${encodeURIComponent(token())}`);
     live.source = src; live.state = 'live';
     src.addEventListener('open', () => { if (live.state === 'paused') { live.state = 'live'; live.since = null; if (onScreen()) paint(); } });
-    src.addEventListener('error', () => { if (live.state !== 'paused') { live.state = 'paused'; live.since = Date.now(); if (onScreen()) paint(); } });
+    src.addEventListener('error', () => { if (live.state !== 'paused') { live.state = 'paused'; live.since = Date.now(); if (onScreen()) paint(); }
+      // Refused, not just interrupted: the browser does not try again by itself. A linked computer gets a new session.
+      if (src.readyState === 2 && live.source === src && isLinkedToken(token())) setTimeout(async () => { if (live.source === src && await signInForLive(token())) { live.source = null; connectLive(); if (onScreen()) paint(); } }, 3000);
+    });
     src.addEventListener('job-state', (e) => {
       if (!last) return;
       let d; try { d = JSON.parse(e.data); } catch { return; }

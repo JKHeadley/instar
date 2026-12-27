@@ -347,6 +347,10 @@ describe('Conversations page', () => {
     expect(row?.querySelector('b')).toBeNull();
     // The Bearer token never signs a conversation read.
     expect(list!.headers.Authorization).toBeUndefined();
+    // Saved messages started with the page, before this browser had a key: they find it now, without a reload and without a fault on the page.
+    const { getConsoleOutbox } = await import('../../dashboard/console/outbox-runner.js');
+    await vi.waitFor(() => expect(getConsoleOutbox()?.record?.deviceId).toBe('dev-b1234567'));
+    expect(doc.body.textContent).not.toContain('could not be read');
   });
 
   it('an active browser opens a conversation, asks before sending a key-shaped message, and the send verifies', async () => {

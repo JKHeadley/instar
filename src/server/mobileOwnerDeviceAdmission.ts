@@ -7,6 +7,7 @@ import type { Request } from 'express';
 import { deviceKeyHashOf } from '../core/AppRecordSignatures.js';
 import { deviceKeyOf, isBrowserDevice } from '../core/MobileDeviceKeys.js';
 import { isOwnerProfile } from '../core/MobilePeople.js';
+import { setUpStanding } from './mobileBrowserDevices.js';
 import { deviceAdmissionIdentity, deviceAdmittedAt, devicePersonOf, isMobileNativeEnabled,
   type MobileDeviceAdmissionIdentity, type MobilePairingService } from './mobilePairingRoutes.js';
 
@@ -43,6 +44,9 @@ function ownerAdmissionRefusal(pairing: MobilePairingService, deviceId: string,
     if (device.status !== 'active' || !key) return 'device-inactive';
     if (deviceKeyHashOf(key) !== admitted.keyHash) return 'key-changed';
     if (pairing.keyLedger.isRevoked(admitted.keyHash, deviceId)) return 'key-revoked';
+    // A browser set up on a linked computer ends with that computer's approval, also for work that still waits.
+    const setUp = setUpStanding(pairing, device);
+    if (setUp !== 'ok') return setUp === 'ended' ? 'device-inactive' : 'unreadable';
     if ((device.userId ?? null) !== admitted.userId || (device.role ?? 'owner') !== admitted.role) return 'person-changed';
     const current = pairing.personOfDevice(device);
     if (!current.ok || current.role !== 'owner' || current.userId !== admitted.userId

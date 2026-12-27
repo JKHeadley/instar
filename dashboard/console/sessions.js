@@ -17,6 +17,7 @@ import {
 import { createInputTracker, WORDS } from './input-model.js';
 import { el, setKids, pageHead, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, noteLinked, cantTell, MACHINES_PAGE } from './ui.js';
 import { legacyHref } from './nav-model.js';
+import { signInForLive } from './linked-dashboard.js';
 import { topicNameMap } from './topic-names.js';
 import { openPasteSheet, pasteOnMessage } from './paste.js';
 
@@ -193,7 +194,7 @@ function connectWs() {
     if (was) { paint(); setStatus(`${notSentLine()} ${PAUSED}`.trim()); }
     // Reconnect with backoff while the page is on screen.
     if (onPage() && st.wsTries < 10) {
-      st.wsTimer = setTimeout(connectWs, Math.min(1000 * 2 ** st.wsTries++, 30_000));
+      st.wsTimer = setTimeout(async () => { if (await signInForLive(bearer()) || !bearer()) connectWs(); }, Math.min(1000 * 2 ** st.wsTries++, 30_000));
     }
   };
   ws.onmessage = (ev) => { let msg; try { msg = JSON.parse(ev.data); } catch { return; } onMessage(msg); };

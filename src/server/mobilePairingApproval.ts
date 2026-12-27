@@ -14,6 +14,7 @@ import { arrivedOverLocalTls } from '../core/desktopTransport.js';
 import type { DeviceRecord } from '../core/MobileDeviceKeys.js';
 import { isBrowserDevice } from '../core/MobileDeviceKeys.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { phoneLabel } from './linkedDashboard.js';
 import { BoundSecretStore, activeOwnerPhone, signedHost, verifyPresenceSignature } from './mobileConsoleTicket.js';
 import { approveAnswer, isPairingApproveEnabled, personFields, type MobilePairingService } from './mobilePairingRoutes.js';
 
@@ -33,6 +34,7 @@ export function pairingApproveMessage(approverDeviceId: string, host: string, ch
 
 const ENDED_DETAIL = 'That phone is no longer waiting: it was paired, declined, or its link expired.';
 /** The browser wording of ENDED_DETAIL (dashboard-conversations-browser-device §4.7). */
+const ENDED_DETAIL_DASHBOARD = 'That computer is no longer waiting: ask again on the computer.';
 const ENDED_DETAIL_BROWSER = 'That browser is no longer waiting: it was set up, declined, or its approval window ran out.';
 /** A decline that arrives after the approval already started (§4.1): never answered as declined. */
 export const ALREADY_APPROVED_DETAIL = 'Already approved — remove it in People > Phones if this wasn\'t you.';
@@ -70,9 +72,12 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     if (b.client === 'browser' && b.setupState !== 'awaiting') return null;
     return d;
   };
+  /** What one answer names: a waiting device, or a linked computer that asks for the whole dashboard. */
+  type Named = { id: string; fingerprint?: string };
   const ended = (res: Response, approver: string, target: string): void => {
     featureEvidence.record('mobilePairing', { kind: 'held', reason: 'phone approval refused: pairing-ended', context: { approver, deviceId: target } });
     const client = deviceClientOf(svc.devices.get(target) as (DeviceRecord & BrowserFields) | null | undefined);
+    if (svc.dashboard?.asksFor(target)) { res.status(409).json({ error: 'pairing-ended', detail: ENDED_DETAIL_DASHBOARD }); return; }
     res.status(409).json({ error: 'pairing-ended', detail: client === 'browser' ? ENDED_DETAIL_BROWSER : ENDED_DETAIL });
   };
   /** A pending record whose approval already started (§4.1 "Decline never races an approval"). */
@@ -86,9 +91,14 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     if (!approver) return;
     res.json({
       presenceKey: mayApprove(svc, approver), // piece 3a: carries mayApprove under the old name
-      waiting: svc.waitingPhones().map((d) => ({
+      waiting: [...svc.waitingPhones().map((d) => ({
         deviceId: d.id, client: isBrowserDevice(d) ? 'browser' : d.deviceKind === 'computer' ? 'computer' : 'phone', deviceName: d.deviceName, label: d.label, fingerprint: d.fingerprint ?? null, requestedAt: d.pairedAt, expiresAt: d.expiresAt ?? null, canApprove: svc.approvable(d), ...personFields(d, svc),
       })),
+      // The app shows one short line per row: the scope and its last day come first, the key stands with it.
+      ...(svc.dashboard?.waiting() ?? []).map((r) => ({
+        deviceId: r.id, client: 'browser', deviceName: phoneLabel(r.until), label: null, fingerprint: r.fingerprint,
+        requestedAt: new Date(r.askedAt).toISOString(), expiresAt: new Date(r.expiresAt).toISOString(), canApprove: true, role: 'owner',
+      }))],
     });
   });
 
@@ -99,14 +109,14 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     const action = (req.body as Record<string, unknown> | undefined)?.action;
     if (action !== 'approve' && action !== 'decline') { res.status(400).json({ error: 'bad-action', detail: 'action must be "approve" or "decline".' }); return; }
     const id = String(req.params.id);
-    const d = waitingRow(id);
+    const d: Named | null = svc.dashboard?.waitingById(id) ?? waitingRow(id);
     if (!d) { ended(res, approver, id); return; }
     const c = challenges.issue(`${approver}\n${pairingApproveLine(action, d.id, d.fingerprint!)}`, signedHost(req, svc, approver));
     res.json({ challenge: c.secret, expiresAt: new Date(c.expiresAt).toISOString() });
   });
 
   /** The challenge (deleted before it is judged) and the presence signature, for one exact line. */
-  const proven = (req: Request, res: Response, approver: string, action: PairingApproveAction, d: DeviceRecord): boolean => {
+  const proven = (req: Request, res: Response, approver: string, action: PairingApproveAction, d: Named): boolean => {
     const key = approverPresenceKey(svc, approver);
     if (!key) { res.status(403).json(APPROVER_REQUIRED); return false; }
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -132,6 +142,15 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     const approver = gate(req, res);
     if (!approver) return;
     const id = String(req.params.id);
+    const dashboard = svc.dashboard?.waitingById(id);
+    if (dashboard) {
+      if (!proven(req, res, approver, 'approve', dashboard)) return;
+      const outcome = svc.dashboard!.approve(id, approver);
+      if (outcome === 'approved') svc.tellOwner(`${svc.devices.get(approver)?.deviceName ?? 'Your paired phone'} let a linked computer open the whole dashboard with Face ID (key ${dashboard.fingerprint}). If that was not you, remove that computer and that phone in the app under People.`);
+      if (outcome === 'ended') { ended(res, approver, id); return; }
+      approveAnswer(res, outcome, id);
+      return;
+    }
     const d = waitingRow(id);
     if (!d) { ended(res, approver, id); return; }
     if (!proven(req, res, approver, 'approve', d)) return;
@@ -144,6 +163,14 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     const approver = gate(req, res);
     if (!approver) return;
     const id = String(req.params.id);
+    const dashboard = svc.dashboard?.waitingById(id);
+    if (dashboard) {
+      if (!proven(req, res, approver, 'decline', dashboard)) return;
+      svc.dashboard!.decline(id);
+      featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'dashboard declined by owner phone', context: { approver, deviceId: dashboard.computerId } });
+      res.json({ declined: true });
+      return;
+    }
     const d = waitingRow(id);
     if (!d) {
       if (alreadyApproving(id)) { res.status(409).json({ error: 'already-approved', detail: ALREADY_APPROVED_DETAIL }); return; }

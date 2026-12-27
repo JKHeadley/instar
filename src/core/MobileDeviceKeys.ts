@@ -187,6 +187,22 @@ const MAX_TOMBSTONES = 200;
 /** `team-invite`: a member's computer joined from the owner's team invite with the code shown on the owner's phone (member-browser-any-computer §3.3). `at-computer`: the owner typed the phone's number at the agent's own computer (identity A4). */
 export type ApprovedVia = 'telegram-dm' | 'dashboard-pin' | 'owner-phone' | 'owner-agent' | 'person-phone' | 'team-invite' | 'local-install' | 'at-computer';
 
+/** The owner's yes to the whole dashboard on one linked computer (instar-document-viewer §3.6b). */
+export interface DashboardGrant {
+  id: string;
+  approvedAt: string;
+  /** The owner phone whose Face ID said yes. */
+  approvedBy: string;
+  /** Never later than the link itself. */
+  until: string;
+  /** What was approved: this key of the computer, at this address, on this machine. Checked at every use. */
+  keyHash: string;
+  host: string;
+  machineId: string;
+  /** Keyed mark of the dashboard PIN then in force: another PIN ends the approval. Never the PIN or its digest. */
+  pinMark: string;
+}
+
 export interface DeviceRecord {
   id: string;
   deviceName: string | null;
@@ -266,6 +282,10 @@ export interface DeviceRecord {
   /** The key hash of the phone key that signed the link (stays the signer across a phone key rotation). */
   linkedByKeyHash?: string;
   linkExpiresAt?: string;
+  /** A browser set up for conversations from a linked computer's dashboard: it ends with that computer and that approval. */
+  setUpUnder?: { computerId: string; grantId: string };
+  /** Absent: this linked computer opens documents only. */
+  dashboardGrant?: DashboardGrant;
   /**
    * A member's computer that joined from the owner's team invite (member-browser-any-computer §3.3).
    * The intended binding is fixed at redeem from the limits then in force, so recovery never re-reads
@@ -385,6 +405,8 @@ export class DeviceRegistry {
    * device that approves changes that a new device was paired (app-trust-approval §C). Never throws out.
    */
   onActivated: ((d: DeviceRecord) => void) | null = null;
+  /** Called after a device was taken away, by any path: open dashboard pages of a linked computer end at once. */
+  onRevoked: (() => void) | null = null;
   private activated(d: DeviceRecord): void {
     try { this.onActivated?.(d); } catch { /* @silent-fallback-ok: a notice is a courtesy; the pairing itself is recorded */ }
   }
@@ -444,6 +466,19 @@ export class DeviceRegistry {
   }
 
   list(): DeviceRecord[] { return this.normalize(this.read()).devices; }
+
+  /** `list` that THROWS when the file cannot be read: "cannot tell" is never answered as "no devices". */
+  listChecked(): DeviceRecord[] { return this.normalize(this.readStrict()).devices; }
+
+  /** Stores the owner's yes with the active linked computer; false when there is none. Throws when it cannot be saved. */
+  setDashboardGrant(id: string, grant: DashboardGrant): boolean {
+    const f = this.normalize(this.readStrict());
+    const d = f.devices.find((x) => x.id === id && x.status === 'active' && x.scope === 'documents');
+    if (!d) return false;
+    d.dashboardGrant = grant;
+    this.write(f);
+    return true;
+  }
 
   /**
    * The registry read strictly: a missing file is empty, but a file that exists and cannot be read
@@ -678,6 +713,7 @@ export class DeviceRegistry {
     browserPublicKey: string; host: string; deviceName: string; enrollmentId: string;
     replaces?: { deviceId: string; keyHash: string } | null; session: string;
     maxBrowsers: number; maxSetupsPerHour: number; ledgerRevokedKeyHashes?: ReadonlySet<string>;
+    setUpUnder?: DeviceRecord['setUpUnder'] | null;
   }): CreatePendingBrowserResult {
     const f = this.normalize(this.read());
     const t = this.now();
@@ -699,6 +735,7 @@ export class DeviceRegistry {
       setupState: 'notifying', notifyingSince: new Date(t).toISOString(),
       expiresAt: new Date(t + PENDING_TTL_MS).toISOString(), wrongCodes: [],
       ...(row.replaces ? { replaces: { deviceId: row.replaces.deviceId, keyHash: row.replaces.keyHash } } : {}),
+      ...(row.setUpUnder ? { setUpUnder: row.setUpUnder } : {}),
     };
     f.devices.unshift(device);
     f.browserSetups = [...setups, { deviceId: id, at: t, session: row.session }];
@@ -909,7 +946,8 @@ export class DeviceRegistry {
     const d = f.devices.find((x) => x.id === id);
     if (!d) return false;
     // A revoked record can never be activated: its activation intent goes with it (second-pass review).
-    if (d.status !== 'revoked') { d.status = 'revoked'; d.revokedAt = at ?? new Date(this.now()).toISOString(); delete d.activating; clearPush(d); this.write(f); }
+    if (d.status !== 'revoked') { d.status = 'revoked'; d.revokedAt = at ?? new Date(this.now()).toISOString(); delete d.activating; delete d.dashboardGrant; clearPush(d); this.write(f); }
+    try { this.onRevoked?.(); } catch { /* @silent-fallback-ok: the sessions check the approval themselves at every use */ }
     return true;
   }
 

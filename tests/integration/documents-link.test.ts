@@ -13,6 +13,9 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DeviceRegistry } from '../../src/core/MobileDeviceKeys.js';
 import { deviceKeyHashOf } from '../../src/core/AppRecordSignatures.js';
 import { callerAddress, createDocumentLinkRoutes, describeBrowser, forgetLinkedBrowser, LINK_MAX_CODES_PER_CALLER, linkFingerprint, sweepLinkedBrowsers } from '../../src/server/documentLinkRoutes.js';
+import { DashboardSessionStore, MAX_FAMILIES_PER_COMPUTER } from '../../src/server/DashboardSessionStore.js';
+import type { DashboardAct, LinkedDashboard } from '../../src/server/linkedDashboard.js';
+import { makeDevice } from '../helpers/mobileDevice.js';
 import { DOC_PAGE_PATH } from '../../src/server/middleware.js';
 
 const tmp: string[] = [];
@@ -46,6 +49,7 @@ function setup(tier: 'member' | 'guest' = 'member', config: Record<string, unkno
   const faults: string[] = [];
   const svc = {
     devices,
+    machineId: () => 'm_test',
     browserOn: () => true,
     keyLedger: {
       recordActivation: (d: { id: string }) => { activations.push(d.id); return {}; },
@@ -416,5 +420,139 @@ describe('the agent\'s own machine as a host', () => {
     expect(ownLoopbackHost(req('192.168.1.5'), 'localhost:4062', 4062)).toBe(false);
     expect(ownLoopbackHost(req('127.0.0.1', { 'x-forwarded-for': '1.2.3.4' }), 'localhost:4062', 4062)).toBe(false);
     expect(ownLoopbackHost(req('127.0.0.1'), 'echo.example.dev', 4062)).toBe(false);
+  });
+});
+
+describe('the whole dashboard on the owner\'s linked computer: what ends it, and what does not (§3.6b)', () => {
+  async function dash() {
+    const code = await import('../../src/server/linkedDashboard.js');
+    const s = setup();
+    const key = rawKey();
+    const made = s.devices.createPending({ deviceName: 'Owner iPhone', label: null, publicKey: key, host: HOST });
+    if (!made.ok) throw new Error('owner setup failed');
+    s.devices.applyConfirm(made.device.id, { ok: true });
+    const comp = makeDevice();
+    const id = (await link({ ...s, phone: made.device }, comp.publicKey)).r.body.id as string;
+    const pin = { mark: 'mark-one' as string | null };
+    const on = { value: true };
+    /** The server as it stands after a start: sessions and questions are new, the approvals are read from the file. */
+    const start = () => {
+      const sessions = new DashboardSessionStore({ now: () => s.clock.t });
+      const board = new code.LinkedDashboard({ pairing: () => s.svc as never, sessions, enabled: () => on.value, pinMark: () => pin.mark, now: () => s.clock.t });
+      s.devices.onRevoked = () => sessions.endLostComputers();
+      return { sessions, board };
+    };
+    const computer = () => s.devices.get(id)!;
+    const approve = (board: LinkedDashboard) => {
+      const r = board.ask(computer());
+      if (typeof r === 'string') throw new Error(r);
+      return board.approve(r.id, made.device.id);
+    };
+    const session = (board: LinkedDashboard) => {
+      const r = board.openSession(computer());
+      return typeof r === 'string' ? r : r.token;
+    };
+    return { ...s, code, id, comp, owner: made.device, pin, on, start, computer, approve, session };
+  }
+
+  it('a restart keeps the approval; a PIN changed while the agent was down ends it', async () => {
+    const s = await dash();
+    expect(s.approve(s.start().board)).toBe('approved');
+    const { board, sessions } = s.start();
+    const t = s.session(board);
+    expect(sessions.verify(t)).toBe(true);
+    s.pin.mark = 'mark-two';
+    expect(s.session(s.start().board)).toBe('ended');
+    expect(sessions.verify(t)).toBe(false);
+  });
+
+  it('while the approval cannot be read every use is refused and nobody is signed out', async () => {
+    const s = await dash();
+    const { board, sessions } = s.start();
+    s.approve(board);
+    const t = s.session(board);
+    let closed = 0;
+    sessions.onFamilyInvalidated(t, () => { closed++; });
+    const file = path.join(tmp.at(-1)!, 'state', 'mobile-devices.json');
+    const kept = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{');
+    expect([sessions.verify(t), sessions.familyLiveForToken(t), sessions.refresh(t), closed]).toEqual([false, false, null, 0]);
+    fs.writeFileSync(file, kept);
+    s.pin.mark = null;
+    expect(sessions.verify(t)).toBe(false);
+    s.pin.mark = 'mark-one';
+    expect(sessions.verify(t)).toBe(true);
+    const next = sessions.refresh(t)!.token;
+    s.devices.revoke(s.id);
+    expect([closed, sessions.verify(next)]).toEqual([1, false]);
+  });
+
+  it('a yes counts only for exactly what was asked: the same key, link, end and PIN', async () => {
+    const s = await dash();
+    const { board } = s.start();
+    const ask = () => { const r = board.ask(s.computer()); if (typeof r === 'string') throw new Error(r); return r; };
+    const first = ask();
+    s.pin.mark = 'mark-two';
+    const second = ask(); // the question was replaced: a late answer to the first one is nobody's yes
+    expect(board.approve(first.id, s.owner.id)).toBe('ended');
+    s.pin.mark = 'mark-three';
+    expect(board.approve(second.id, s.owner.id)).toBe('ended');
+    const third = ask();
+    s.clock.t += 11 * 60_000;
+    expect(board.approve(third.id, s.owner.id)).toBe('ended');
+    expect(s.computer().dashboardGrant).toBeUndefined();
+    for (let i = 3; i < s.code.REQUESTS_PER_HOUR; i++) { ask(); s.pin.mark = `mark-${i}`; }
+    expect(board.ask(s.computer())).toBe('too-many');
+  });
+
+  it('is checked at every use: switched on here, the same key, address and machine', async () => {
+    const s = await dash();
+    const { board, sessions } = s.start();
+    s.approve(board);
+    s.on.value = false;
+    expect(s.session(board)).toBe('ended');
+    s.on.value = true;
+    const open = s.session(board);
+    expect(sessions.verify(open)).toBe(true);
+    const grant = s.computer().dashboardGrant!;
+    for (const other of [{ keyHash: 'another' }, { host: 'another.example.com' }, { machineId: 'another' }]) {
+      s.devices.setDashboardGrant(s.id, { ...grant, ...other });
+      expect([other, s.session(board)]).toEqual([other, 'ended']);
+    }
+    s.devices.setDashboardGrant(s.id, grant);
+    s.on.value = false;
+    expect(sessions.verify(open)).toBe(false);
+  });
+
+  it('never outlives the link, keeps a bounded number of pages, and a member\'s computer gets nothing', async () => {
+    const s = await dash();
+    const { board, sessions } = s.start();
+    s.approve(board);
+    const many = Array.from({ length: MAX_FAMILIES_PER_COMPUTER + 1 }, () => s.session(board));
+    const pinBrowser = sessions.issue().token;
+    expect([sessions.verify(many[0]), sessions.verify(many[1]), sessions.verify(pinBrowser)]).toEqual([false, true, true]);
+    // PIN guesses are counted for the computer, not anew for every page it opens.
+    expect(sessions.familyIdForToken(many[1])).toBe(sessions.familyIdForToken(many.at(-1)!));
+    s.clock.t = Date.parse(s.computer().linkExpiresAt!) - 60_000;
+    const late = board.openSession(s.computer());
+    expect(late).toMatchObject({ expiresAt: s.computer().linkExpiresAt });
+    s.clock.t += 60_000;
+    expect(sessions.verify((late as { token: string }).token)).toBe(false);
+
+    const m = await dash();
+    const memberKey = makeDevice();
+    const memberComputer = (await link({ ...m, phone: m.devices.list().find((d) => d.role === 'team')! }, memberKey.publicKey)).r.body.id as string;
+    const app = express().use(express.json()).use(m.start().board.routes());
+    const act = (name: DashboardAct, id: string, sign: (t: string) => string, host = HOST) => {
+      const timeMs = String(m.clock.t); const nonce = crypto.randomUUID();
+      return request(app).post(`/docs/_dashboard/${name}`).set('Host', host).set('X-Instar-Request', '1').send({ deviceId: id, timeMs, nonce, sig: sign(m.code.dashboardActString(name, id, host, timeMs, nonce)) });
+    };
+    expect((await act('request', memberComputer, memberKey.sign)).body).toEqual({ error: 'link-ended' });
+    expect((await act('request', m.id, memberKey.sign)).body).toEqual({ error: 'bad-signature' });
+    expect((await act('request', m.id, m.comp.sign, 'other.example.dev')).body).toEqual({ error: 'link-ended' });
+    expect((await act('request', 'never-seen', m.comp.sign)).status).toBe(404);
+    expect((await act('request', m.id, m.comp.sign)).status).toBe(201);
+    for (const name of ['request', 'status', 'session']) expect(DOC_PAGE_PATH('POST', `/docs/_dashboard/${name}`)).toBe(true);
+    expect(DOC_PAGE_PATH('GET', '/docs/_dashboard/session')).toBe(false);
   });
 });

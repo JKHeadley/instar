@@ -127,6 +127,11 @@ export function replaceMessage(oldDeviceId: string, newPublicKey: string, host: 
   return `${REPLACE_SIG_VERSION}\n${oldDeviceId}\n${newPublicKey}\n${host}\n${newEnrollmentId}`;
 }
 
+/** Does the linked computer a browser was set up on still stand? `ok` for every browser set up another way. */
+export function setUpStanding(svc: MobilePairingService, d: Pick<DeviceRecord, 'setUpUnder'>): 'ok' | 'ended' | 'unknown' {
+  return d.setUpUnder ? svc.dashboard?.setUpStanding(d) ?? 'unknown' : 'ok';
+}
+
 /** A strict low-S DER ECDSA-P256-SHA256 signature by `publicKey` over `message`. */
 export function verifyP256(publicKey: string, message: string, sigB64url: unknown): boolean {
   if (typeof sigB64url !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(sigB64url)) return false;
@@ -202,6 +207,8 @@ export class BrowserDeviceController {
     if (via === 'owner-agent') return 'not-pending';
     const before = this.svc.devices.get(deviceId);
     if (!before || !isBrowserDevice(before)) return 'not-pending';
+    // Asked for on a linked computer that has been forgotten since: nothing is approved any more.
+    if (setUpStanding(this.svc, before) !== 'ok') return 'not-pending';
     const effects: BrowserEffectKind[] = [...(before.replaces ? ['revokeReplaced' as const] : []), 'notice'];
     const at = new Date(this.now()).toISOString();
     // 10.1 — the intent. Refused unless still pending, not declined, no intent yet, and awaiting
@@ -619,11 +626,15 @@ export function mountBrowserDeviceRoutes(
     try { revokedKeys = svc.keyLedger?.revokedKeyHashes(); } catch { revokedKeys = undefined; } // @silent-fallback-ok — counting without the ledger is the stricter count
     // Caller-chosen, untrusted: format characters (bidi overrides, zero-width) are stripped so the name cannot reorder the approval text.
     const deviceName = cleanText(body.deviceName)?.replace(/\p{Cf}/gu, '').trim().slice(0, 60) || 'Browser';
+    // From a linked computer's dashboard: this browser ends with that computer (instar-document-viewer §3.6b).
+    const opener = svc.dashboard?.openerOf((req.get('Authorization') ?? '').replace(/^Bearer /, '')) ?? null;
+    if (opener === 'lost') { held(401, 'session-ended', { detail: 'This sign-in could not be confirmed any more. Reload the page and set up this browser again.' }); return; }
     let created: ReturnType<typeof svc.devices.createPendingBrowser>;
     try {
       created = svc.devices.createPendingBrowser({
         browserPublicKey: publicKey, host, deviceName, enrollmentId, replaces, session: setupKey,
         maxBrowsers: limits.maxBrowsers, maxSetupsPerHour: limits.maxSetupsPerHour, ledgerRevokedKeyHashes: revokedKeys,
+        setUpUnder: opener,
       });
     } catch (err) {
       svc.deps.reportDegradation?.('MobilePairing.registryWrite', err);

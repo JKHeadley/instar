@@ -1,0 +1,242 @@
+// The whole dashboard on a computer the owner has linked (docs/specs/instar-document-viewer.md §3.6b).
+// The computer signs with the key it got when it was linked (dashboard/docs/doc-page.js keeps it); the
+// owner says yes once on the phone. From then on this page gets its session by itself: no PIN, no reload.
+import { signText, newRequestId, createClock } from './browser-device.js';
+
+export const TOKEN_KEY = 'instar_token';                 // the sign-in every dashboard page shares
+export const LINKED_KEY = 'instar_dashboard_linked';     // {token, expiresAt}: that sign-in came from a link
+export const POLL_MS = 3000;
+const RENEW_CHECK_MS = 10 * 60_000;
+const DOCS_DB = 'instar-docs';                           // written only by the document page
+const DOCS_STORE = 'device';
+
+export const WORDS = Object.freeze({
+  open: 'Open with your phone',
+  title: 'Open the whole dashboard on this computer',
+  until: (iso) => `This computer can then open the dashboard until ${longDay(iso)}.`,
+  key: 'Check that your phone shows the same key:',
+  phone: 'On your phone, open the Instar app, tap Approve and confirm with Face ID.',
+  waiting: 'Waiting for your phone…',
+  pin: 'Enter your PIN instead',
+  declined: 'Your phone declined. Nothing was opened.',
+  ranOut: 'The time to approve is over. Ask your phone again.',
+  notApproved: 'This computer can no longer open the dashboard. Ask again with your phone, or enter your PIN.',
+  unlinked: 'This computer is no longer linked to your phone. Open one of your documents to link it again, or enter your PIN.',
+  elsewhere: 'Your agent runs on several computers. The one that knows this link does not answer right now. Try again later, or enter your PIN.',
+  later: 'Your agent cannot check this computer right now. Try again in a minute, or enter your PIN.',
+});
+
+export function longDay(iso) {
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** The exact text one act is signed over (src/server/linkedDashboard.ts dashboardActString). */
+export function actText(act, deviceId, host, timeMs, nonce) {
+  return `instar-dashboard-v1\n${act}\n${deviceId}\n${String(host).toLowerCase()}\n${timeMs}\n${nonce}`;
+}
+
+/** What one answer to "give me a session" means for the page. */
+export function sessionOutcome(status, data) {
+  if (status === 200 && data && typeof data.token === 'string') return 'open';
+  if (status === 403 && data && data.error === 'dashboard-not-approved') return 'ask';
+  if (status === 404 && data && data.error === 'unknown-computer') return 'elsewhere';
+  if (status === 401) return 'unlinked';
+  return 'later';
+}
+
+const read = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
+function linkedSession() { try { return JSON.parse(read(LINKED_KEY) || 'null'); } catch { return null; } }
+/** Did this sign-in come from a link (and not from a PIN)? */
+export function isLinkedToken(token) { const s = linkedSession(); return !!token && !!s && s.token === token; }
+
+function linkedRecords() {
+  return new Promise((resolve) => {
+    const f = globalThis.indexedDB;
+    if (!f) { resolve([]); return; }
+    const r = f.open(DOCS_DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(DOCS_STORE)) r.result.createObjectStore(DOCS_STORE, { keyPath: 'machineId' }); };
+    r.onerror = () => resolve([]);
+    r.onsuccess = () => {
+      const db = r.result;
+      try {
+        const q = db.transaction(DOCS_STORE, 'readonly').objectStore(DOCS_STORE).getAll();
+        q.onsuccess = () => { db.close(); resolve(q.result || []); };
+        q.onerror = () => { db.close(); resolve([]); };
+      } catch { db.close(); resolve([]); }
+    };
+  });
+}
+
+let computer = null;
+/** This computer's own key for this address, or null: then there is nothing to offer. */
+export async function linkedComputer() {
+  const host = location.host.toLowerCase();
+  const rec = (await linkedRecords()).filter((r) => r && r.deviceId && r.status === 'active' && String(r.host || '').toLowerCase() === host && r.keyPair && r.keyPair.privateKey)
+    .sort((a, b) => String(b.linkedAt || b.createdAt || '').localeCompare(String(a.linkedAt || a.createdAt || '')))[0];
+  if (!rec) return null;
+  if (!computer || computer.id !== rec.deviceId) computer = { id: rec.deviceId, key: rec.keyPair.privateKey, clock: createClock() };
+  return computer;
+}
+
+let plainFetch = (...a) => globalThis.fetch(...a);
+/** One signed act. Status 0: the agent could not be reached. */
+async function act(name, fields = {}) {
+  const c = await linkedComputer();
+  if (!c) return { status: 401, data: { error: 'link-ended' } };
+  for (let attempt = 0; ; attempt++) {
+    const timeMs = String(Math.floor(c.clock.now()));
+    const nonce = newRequestId(c.clock.now());
+    try {
+      const sig = await signText(c.key, actText(name, c.id, location.host, timeMs, nonce));
+      const sentAt = Date.now();
+      const r = await plainFetch(`/docs/_dashboard/${name}`, {
+        method: 'POST', cache: 'no-store', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...fields, deviceId: c.id, timeMs, nonce, sig }),
+      });
+      const data = await r.json().catch(() => null);
+      if (attempt === 0 && data && data.error === 'clock-skew') { c.clock.observeDateHeader(r.headers.get('Date'), sentAt, Date.now()); continue; }
+      return { status: r.status, data };
+    } catch { return { status: 0, data: null }; }
+  }
+}
+
+const known = new Set();
+let onToken = () => {};
+let onLost = () => {};
+/**
+ * A session for this computer, shared by every tab: one tab fetches it, the others take it over.
+ * `lost` is the sign-in that stopped working.
+ */
+export async function openSession(lost = '') {
+  const run = async () => {
+    const now = linkedSession();
+    if (lost && now && now.token !== lost && read(TOKEN_KEY) === now.token) return { state: 'open', token: now.token };
+    const a = await act('session');
+    const state = sessionOutcome(a.status, a.data);
+    if (state !== 'open') return { state };
+    // The mark first: another tab that sees the new sign-in must already know where it came from.
+    try {
+      localStorage.setItem(LINKED_KEY, JSON.stringify({ token: a.data.token, expiresAt: a.data.sessionExpiresAt }));
+      localStorage.setItem(TOKEN_KEY, a.data.token);
+    } catch { /* storage blocked: this tab still opens */ }
+    return { state, token: a.data.token };
+  };
+  const s = globalThis.navigator && navigator.locks ? await navigator.locks.request('instar-dashboard-session', run) : await run();
+  if (s.state === 'open') { known.add(s.token); onToken(s.token); }
+  return s;
+}
+
+let kept = false;
+/**
+ * Keeps a linked sign-in going while the page is open: renewed before it ends, and after a restart of
+ * the agent the refused request is sent once more with a new session. Only a refusal by the agent (the
+ * link or the approval is gone) reaches the page as a lost sign-in; "cannot check now" does not.
+ */
+export function keepLinkedSession(token, changed, lost = () => {}) {
+  onToken = changed;
+  onLost = lost;
+  if (isLinkedToken(token)) known.add(token);
+  if (kept) return;
+  kept = true;
+  plainFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input, init) => {
+    const answer = await plainFetch(input, init);
+    if (answer.status !== 401 || typeof input !== 'string') return answer;
+    const headers = new Headers((init && init.headers) || {});
+    const used = (headers.get('Authorization') || '').replace(/^Bearer /, '');
+    if (!known.has(used) || new URL(input, location.href).origin !== location.origin) return answer;
+    const s = await openSession(used);
+    if (s.state === 'later' || s.state === 'elsewhere') return new Response(JSON.stringify({ error: 'try-again', detail: WORDS[s.state] }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+    if (s.state !== 'open') { onLost(); return answer; }
+    headers.set('Authorization', `Bearer ${s.token}`);
+    return plainFetch(input, { ...init, headers });
+  };
+  setInterval(() => {
+    const s = linkedSession();
+    if (!s || read(TOKEN_KEY) !== s.token || !known.has(s.token)) return;
+    if (Date.parse(s.expiresAt) - Date.now() < 6 * 60 * 60_000) void openSession(s.token);
+  }, RENEW_CHECK_MS);
+}
+
+/**
+ * Before a live connection (terminal, job events) is opened again: such a connection cannot say why it was
+ * refused, so a plain request asks first. After a restart that brings a new session; after Forget the
+ * page learns it here. Returns the sign-in to use, '' when it is gone.
+ */
+export async function signInForLive(token) {
+  if (!known.has(token)) return token;
+  try { await globalThis.fetch('/sessions', { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } }).then((r) => { if (r.status === 401) token = ''; }); } catch { return token; }
+  return token && ((linkedSession() || {}).token || token);
+}
+
+/** Another tab renewed the shared sign-in: this one goes on with it instead of locking. */
+export function takeOverLinked(mine, stored) {
+  if (!known.has(mine) || !isLinkedToken(stored)) return false;
+  known.add(stored);
+  onToken(stored);
+  return true;
+}
+
+/**
+ * The sign-in offer above the PIN box; null when this computer is not linked. `opened(token)` runs once
+ * the session really works. `pinParts()` are the page's own PIN fields: out of the way while the phone is asked.
+ */
+export async function phoneOffer({ opened, className = '', pinParts = () => [] }) {
+  if (!(await linkedComputer())) return null;
+  // Did this browser open the dashboard through the link before? Then it says what changed.
+  const before = !!linkedSession();
+  const first = await openSession();
+  if (first.state === 'open') { opened(first.token); return null; }
+  if (first.state === 'unlinked' && !before) return null;
+  const box = document.createElement('div');
+  box.className = 'linked-open';
+  box.style.marginBottom = '24px';
+  const showPin = (yes) => { for (const n of pinParts()) n.style.display = yes ? '' : 'none'; };
+  const line = (tag, text, role) => { const n = document.createElement(tag); n.textContent = text; if (role) n.setAttribute('role', role); return n; };
+  let run = 0;
+  const offer = (message) => {
+    run++;
+    showPin(true);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = className; b.textContent = WORDS.open;
+    b.addEventListener('click', () => { b.disabled = true; void ask(); });
+    box.replaceChildren(...(message ? [line('p', message, 'status')] : []), b);
+  };
+  const finish = async () => {
+    const s = await openSession();
+    if (s.state === 'open') { opened(s.token); return true; }
+    if (s.state === 'ask') return false;
+    offer(WORDS[s.state]);
+    return true;
+  };
+  const ask = async () => {
+    // Approved already (another tab, or an earlier yes that still stands): nothing to ask.
+    if (await finish()) return;
+    const a = await act('request');
+    if (a.status !== 201) { offer((a.data && a.data.detail) || WORDS[sessionOutcome(a.status, a.data)] || WORDS.later); return; }
+    const mine = ++run;
+    const key = line('strong', a.data.fingerprint);
+    key.className = 'linked-key';
+    const status = line('p', WORDS.waiting, 'status');
+    const pin = line('button', WORDS.pin);
+    pin.type = 'button'; pin.className = 'btn-quiet';
+    pin.addEventListener('click', () => offer(''));
+    box.replaceChildren(line('h2', WORDS.title), line('p', WORDS.until(a.data.until)), line('p', WORDS.phone), line('p', WORDS.key), key, status, pin);
+    showPin(false);
+    const tick = async () => {
+      if (mine !== run || !box.isConnected) return;
+      const s = await act('status', { requestId: a.data.requestId });
+      if (mine !== run || !box.isConnected) return;
+      const state = s.status === 200 && s.data ? s.data.state : 'waiting';
+      if (state === 'approved') { if (!(await finish())) offer(WORDS.ranOut); return; }
+      if (state === 'declined') { offer(WORDS.declined); return; }
+      if (state === 'ended' || Date.now() > Date.parse(a.data.expiresAt) + POLL_MS) { offer(WORDS.ranOut); return; }
+      if (s.status === 401) { run++; showPin(true); box.replaceChildren(line('p', WORDS.unlinked, 'status')); return; }
+      setTimeout(tick, POLL_MS);
+    };
+    setTimeout(tick, POLL_MS);
+  };
+  if (first.state === 'unlinked') box.replaceChildren(line('p', WORDS.unlinked, 'status'));
+  else offer(first.state !== 'ask' ? WORDS[first.state] : before ? WORDS.notApproved : '');
+  return box;
+}

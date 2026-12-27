@@ -250,4 +250,41 @@ describe('passwords & keys in a DOM', () => {
     expect([...doc.querySelectorAll('.secret-label')].map((n) => n.textContent)).toEqual(['Stripe key']);
     expect(writes).toHaveLength(2);
   });
+
+  it('on a computer signed in by its link the page asks for the PIN instead of showing a failure', async () => {
+    dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/people/secrets' });
+    Object.assign(globalThis as Record<string, unknown>, { window: dom.window, document: dom.window.document, location: dom.window.location, Node: dom.window.Node });
+    const { renderSecrets } = await import('../../dashboard/console/secrets.js');
+    const main = dom.window.document.querySelector('main')!;
+    dom.window.localStorage.setItem('instar_token', 'dst_linked');
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+    (globalThis as Record<string, unknown>).localStorage = dom.window.localStorage;
+    const sent: unknown[] = [];
+    (globalThis as Record<string, unknown>).fetch = async (url: string, o: { body: string; headers: Record<string, string> }) => {
+      sent.push([url, o.headers.Authorization, JSON.parse(o.body)]);
+      const right = JSON.parse(o.body).pin === '482913';
+      return { ok: right, status: right ? 200 : 403, json: async () => (right ? { stepUpToken: 'proof', stepUpExpiresAt: new Date(Date.now() + 300_000).toISOString() } : { error: 'Incorrect PIN' }) };
+    };
+    const get = async (url: string, _ms?: number, extra: Record<string, string> = {}) => {
+      if (url.startsWith('/secrets/')) return extra['X-Instar-Step-Up'] === 'proof' ? { ok: true, data: { pending: [pend({ expiresAt: Date.now() + 600_000 })] } } : { ok: false, reason: 'the server answered 403', status: 403 };
+      return url === '/pool' ? { ok: true, data: { machines: [] } } : { ok: false, reason: 'switched off on this agent' };
+    };
+    await renderSecrets(main, { get });
+    expect(main.textContent).not.toContain('403');
+    (main.querySelector('button[data-ask-pin]') as HTMLButtonElement).click();
+    const doc = dom.window.document;
+    const enter = async (pin: string) => {
+      (doc.querySelector('.sheet input') as HTMLInputElement).value = pin;
+      doc.querySelector('.sheet form')!.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
+    };
+    await enter('000000');
+    expect(doc.querySelector('.sheet .action-status')!.textContent).toBe('Incorrect PIN');
+    await enter('482913');
+    expect(doc.querySelector('.sheet')).toBeNull();
+    expect(main.querySelectorAll('.secret-card')).toHaveLength(1);
+    // The PIN went to the proof route only, and the sign-in of this computer is still the linked one.
+    expect(sent).toEqual(['000000', '482913'].map((pin) => ['/dashboard/session/step-up', 'Bearer dst_linked', { pin }]));
+    expect(dom.window.localStorage.getItem('instar_token')).toBe('dst_linked');
+  });
 });

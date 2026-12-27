@@ -2394,6 +2394,7 @@
       "mainQuestion": "What is running and what needs attention in the legacy dashboard?",
       "route": "/dashboard/legacy",
       "sources": [
+        "dashboard/console/linked-dashboard.js",
         "dashboard/index.html"
       ],
       "shared": [

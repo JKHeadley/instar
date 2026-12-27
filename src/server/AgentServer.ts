@@ -156,6 +156,7 @@ import { runDryRunCompare } from '../feedback-factory/dryrun/dryRunCompare.js';
 import { InMemoryImportTarget, runImport, type ImportRunResult } from '../feedback-factory/migration/importRunner.js';
 import { SecretStore } from '../core/SecretStore.js';
 import { ConversationGraphOwnerGrantStore } from './ConversationGraphOwnerGrant.js';
+import { readDashboardPinGenerationHead } from '../core/DashboardPinGeneration.js';
 import {readConversationGraphOwnerCredential,readConversationGraphOwnerPolicy,initializeConversationGraphOwnerPolicy} from '../core/ConversationGraphOwnerPolicy.js';
 import {LiveConfig} from '../config/LiveConfig.js';
 import crypto from 'node:crypto';
@@ -255,6 +256,7 @@ import { createMaturationBoardRoutes, maturationBoardConfig, readReviewDir, reso
 import { createDocumentRoutes, isDocumentsEnabled, renderSessionContext } from './documentRoutes.js';
 import { documentsReplaceViews, publishAsDocument, safeVerdict, systemDocumentLink, type ReadablePageDeps } from '../documents/readablePages.js';
 import { createDocumentPageRoutes, notADocumentDevice, notADocumentDeviceRow } from './documentPageRoutes.js';
+import { setUpStanding } from './mobileBrowserDevices.js';
 import { documentDecisionRootOf } from './documentDecisionRoot.js';
 import { stableOrigin as configuredStableOrigin } from '../core/MobilePairing.js';
 import { checkRowOrigin, deviceStoodAt, type DeviceKeyLookup } from '../documents/originCheck.js';
@@ -269,6 +271,7 @@ import { OWNER_LINKED } from '../core/TeamAccessEvents.js';
 import { createDocumentJoinRoutes, joinedEndsAt, reconcileJoinedComputers } from './documentJoinRoutes.js';
 import { PinThrottle, normalizePinSource, UNATTRIBUTED_PIN_SOURCE } from '../core/PinThrottle.js';
 import { PIN_MARKER_COOKIE, issuePinMarker, verifyPinMarker, pinMarkerCookieOptions } from './pinUnlockMarker.js';
+import { LinkedDashboard } from './linkedDashboard.js';
 import { setDashboardSessionFamilyLookup } from './ownerPinSource.js';
 import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRoutes.js';
 import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
@@ -693,6 +696,32 @@ export class AgentServer {
     }
     this.dashboardPinVersion = version;
     return available;
+  }
+
+  /** The setting that gives a browser a session of its own after the PIN, instead of the shared credential. */
+  private dashboardSessionsOn(): boolean {
+    return (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true;
+  }
+
+  /** A session of a linked computer counts with that setting off too: the owner approved exactly that computer. */
+  private knowsDashboardSession(token: string | undefined): token is string {
+    return typeof token === 'string' && token.startsWith('dst_') && (this.dashboardSessionsOn() || this.dashboardSessionStore.boundToComputer(token));
+  }
+
+  /** The ONE answer to "may this dashboard session be used": every route, stream and socket asks here. */
+  private acceptsDashboardSession(token: string | undefined): token is string {
+    return this.knowsDashboardSession(token) && this.dashboardSessionStore.verify(token);
+  }
+
+  /**
+   * A keyed mark of the PIN in force, for approvals that end with it; null = it cannot be read now. It holds
+   * the generation every PIN change publishes, so an old PIN that is set again never brings an approval back.
+   */
+  private dashboardPinMark(): string | null {
+    if (!this.syncDashboardPinVersion() || !this.config.dashboardPin || !this.config.authToken || !this.dashboardPinVersion) return null;
+    let generation: string;
+    try { generation = readDashboardPinGenerationHead(this.config.stateDir) ?? 'first'; } catch { return null; } // @silent-fallback-ok — unreadable refuses this use; nothing ends
+    return createHmac('sha256', this.config.authToken).update(`dashboard-pin\n${this.dashboardPinVersion}\n${generation}`).digest('base64url');
   }
 
   private verifyDashboardOperatorSession(token: string | undefined): boolean {
@@ -2303,9 +2332,7 @@ export class AgentServer {
     // SEC-103: one credential check (before any body is read) for every parser above 64 KB.
     const bodyBudgetDeps: BodyBudgetDeps = {
       authToken: () => this.config.authToken,
-      dashboardSessionValid: (token) =>
-        (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-        && this.dashboardSessionStore.verify(token),
+      dashboardSessionValid: (token) => this.acceptsDashboardSession(token),
       memorySessionValid: options.memoryPrivacy ? (token) => options.memoryPrivacy!.sessionForToken(token) !== null : undefined,
       activeDevice: (id) => this.mobilePairing?.enabled() === true && this.mobilePairing.devices.get(id)?.status === 'active',
       // SEC-118: a device id unlocks the large budget only on a device route that takes a body.
@@ -2765,9 +2792,7 @@ export class AgentServer {
       // SEC-002b: when the scoped-token feature is on, hand the browser a short-lived, revocable
       // SESSION token (dst_) instead of the permanent master token. Dark by default → returns the
       // master exactly as before (the single-switch rollback and back-compat).
-      const scopedEnabled = (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } })
-        .security?.dashboardScopedToken?.enabled === true;
-      const scoped = scopedEnabled ? this.dashboardSessionStore.issue() : null;
+      const scoped = this.dashboardSessionsOn() ? this.dashboardSessionStore.issue() : null;
       res.json({
         token: scoped ? scoped.token : configRef.authToken,
         sessionExpiresAt: scoped?.expiresAt,
@@ -2782,10 +2807,12 @@ export class AgentServer {
     // (a true single-switch no-op). When enabled they self-auth: the caller's own dst_ token for
     // refresh/revoke, and a live-PIN check (through the SAME brute-force limiter as /dashboard/unlock)
     // for step-up.
-    const scopedTokenOn = (): boolean =>
-      (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true;
+    // A session of a linked computer (linkedDashboard.ts) exists with the switch off too, and only its
+    // own bearer opens these routes then.
+    const scopedTokenOn = (req: Request): boolean => this.dashboardSessionsOn()
+      || this.knowsDashboardSession(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
     this.app.post('/dashboard/session/refresh', (req: Request, res: Response) => {
-      if (!scopedTokenOn()) { res.status(404).json({ error: 'Not found' }); return; }
+      if (!scopedTokenOn(req)) { res.status(404).json({ error: 'Not found' }); return; }
       const header = String(req.headers.authorization ?? '');
       const token = header.startsWith('Bearer ') ? header.slice(7) : '';
       const next = token.startsWith('dst_') ? this.dashboardSessionStore.refresh(token) : null;
@@ -2793,7 +2820,7 @@ export class AgentServer {
       res.json({ token: next.token, sessionExpiresAt: next.expiresAt, sessionFamilyExpiresAt: next.familyExpiresAt });
     });
     this.app.post('/dashboard/session/revoke', (req: Request, res: Response) => {
-      if (!scopedTokenOn()) { res.status(404).json({ error: 'Not found' }); return; }
+      if (!scopedTokenOn(req)) { res.status(404).json({ error: 'Not found' }); return; }
       const header = String(req.headers.authorization ?? '');
       const token = header.startsWith('Bearer ') ? header.slice(7) : '';
       if (token.startsWith('dst_')) this.dashboardSessionStore.revokeFamily(token);
@@ -2805,7 +2832,7 @@ export class AgentServer {
     // proven a FRESH PIN step-up — so a plain stolen dst_ cannot sign everyone out. Dark-gated (404
     // when the feature is off), like the sibling session endpoints.
     this.app.post('/dashboard/session/revoke-all', (req: Request, res: Response) => {
-      if (!scopedTokenOn()) { res.status(404).json({ error: 'Not found' }); return; }
+      if (!scopedTokenOn(req)) { res.status(404).json({ error: 'Not found' }); return; }
       const header = String(req.headers.authorization ?? '');
       const token = header.startsWith('Bearer ') ? header.slice(7) : '';
       let masterOk = false;
@@ -2817,8 +2844,7 @@ export class AgentServer {
           );
         } catch { masterOk = false; }
       }
-      const stepUpOk = token.startsWith('dst_')
-        && this.dashboardSessionStore.verify(token)
+      const stepUpOk = this.acceptsDashboardSession(token)
         && this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined);
       if (!masterOk && !stepUpOk) {
         res.status(403).json({ error: 'step-up-required', reason: 'Re-enter your PIN to sign out all dashboard sessions on this agent.' });
@@ -2832,7 +2858,7 @@ export class AgentServer {
     // SAME public budget helpers as /dashboard/unlock (identity-security-piece1c), and is gated
     // behind the enabled flag.
     this.app.post('/dashboard/session/step-up', (req: Request, res: Response) => {
-      if (!scopedTokenOn()) { res.status(404).json({ error: 'Not found' }); return; }
+      if (!scopedTokenOn(req)) { res.status(404).json({ error: 'Not found' }); return; }
       if (unlockRefusedHere(req)) { res.status(403).json({ error: 'Open this dashboard through its HTTPS tunnel or from the machine itself.' }); return; }
       if (!configRef.dashboardPin) { res.status(503).json({ error: 'PIN authentication not yet available.' }); return; }
       // identity-security-piece1c: step-up is reachable without a bearer (the dashboard calls it with
@@ -3014,7 +3040,7 @@ export class AgentServer {
     mountConsoleTicketRedeemRoute(this.app, this.mobilePairing, () => configRef.authToken,
       // SEC-046: when the dashboard scoped-session feature is on, the console redeem mints a scoped
       // dst_ token (not the master), so this owner-phone sign-in path stays inside the scoped model.
-      () => ((this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
+      () => (this.dashboardSessionsOn()
         ? this.dashboardSessionStore.issue() : null),
       // The PIN's version is noted first, so a PIN changed later ends this proof too.
       (deviceId, bearer) => (this.syncDashboardPinVersion() ? this.everydayCardProofs.issue(deviceId, bearer) : null));
@@ -3432,9 +3458,7 @@ export class AgentServer {
       options.memoryPrivacy ? (session) => options.memoryPrivacy!.noteSessionReply(session.sessionId) : undefined,
       // SEC-002b: a dst_ scoped session token is accepted ONLY when the feature is enabled (dark by
       // default until the full live dashboard proof); read per-request so LiveConfig takes effect.
-      (token: string) =>
-        (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-        && this.dashboardSessionStore.verify(token),
+      (token: string) => this.acceptsDashboardSession(token),
       // SEC-002b: a credential route with a dst_ token needs a fresh live-PIN step-up proof (distinct
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
@@ -7288,13 +7312,10 @@ export class AgentServer {
       verifyDashboardOperatorSession: (token: string | undefined) => this.verifyDashboardOperatorSession(token),
       verifyEverydayCardProof: (token: string, bearer: string) => this.verifyEverydayCardProof(token, bearer),
       // SEC-002b: scoped dashboard session verify + stream-invalidation registration for SSE/WS.
-      dashboardScopedSessionVerify: (token: string | undefined) =>
-        (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-        && typeof token === 'string' && token.startsWith('dst_') && this.dashboardSessionStore.verify(token),
+      dashboardScopedSessionVerify: (token: string | undefined) => this.acceptsDashboardSession(token),
       // SEC-045: FAMILY-liveness for the per-delivery stream re-check (does not over-close on rotation).
       dashboardScopedSessionFamilyLive: (token: string | undefined) =>
-        (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-        && typeof token === 'string' && token.startsWith('dst_') && this.dashboardSessionStore.familyLiveForToken(token),
+        this.knowsDashboardSession(token) && this.dashboardSessionStore.familyLiveForToken(token),
       dashboardScopedSessionOnInvalidated: (token: string, cb: () => void) => this.dashboardSessionStore.onFamilyInvalidated(token, cb),
       conversationGraphDelegationRuntime: options.conversationGraphDelegationRuntime,
       conversationGraphDelegationRemoteRuntime: options.conversationGraphDelegationRemoteRuntime,
@@ -8121,9 +8142,9 @@ export class AgentServer {
     this.app.use(createWorkDiscoveryRouter({
       enabled: () => this.config.developmentAgent === true,
       mayReadPrivateWork: (req, res) => {
-        if (res.locals.dashboardScopedSession !== true || this.config.security?.dashboardScopedToken?.enabled !== true) return false;
+        if (res.locals.dashboardScopedSession !== true) return false;
         const bearer = req.get('Authorization');
-        return !!bearer?.startsWith('Bearer dst_') && this.dashboardSessionStore.verify(bearer.slice(7));
+        return !!bearer?.startsWith('Bearer ') && this.acceptsDashboardSession(bearer.slice(7));
       },
       conversationSource: () => workDiscoveryConversationSource,
       configuredMessaging: platform => this.config.messaging.some(adapter => adapter.enabled && adapter.type === platform),
@@ -8599,6 +8620,20 @@ export class AgentServer {
           .map((s) => s.nickname);
       },
     }));
+    {
+      // The whole dashboard on a computer the owner has linked, after one more yes on the phone (§3.6b).
+      // Before the document page, whose /docs/:id/session would take its address.
+      const dashboard = new LinkedDashboard({
+        pairing: () => this.mobilePairing ?? null, sessions: this.dashboardSessionStore,
+        enabled: () => isDocumentsEnabled(options.config) && this.mobilePairing?.browserOn() === true,
+        pinMark: () => this.dashboardPinMark(),
+      });
+      this.app.use(dashboard.routes());
+      if (this.mobilePairing) {
+        this.mobilePairing.dashboard = dashboard;
+        this.mobilePairing.devices.onRevoked = () => { this.dashboardSessionStore.endLostComputers(); dashboard.endLostBrowsers(); };
+      }
+    }
     // The document page and its device-signed writes (own auth; exempt from the bearer gate in middleware.ts).
     this.app.use(createDocumentPageRoutes(this.documentPageDeps(options)));
     // gemini-payg-metered-lane: POST /intelligence/gemini, /intelligence/gemini/review,
@@ -10890,9 +10925,7 @@ export class AgentServer {
           authToken: this.config.authToken,
           // SEC-002b: accept a dst_ scoped session token on /ws (dark by default) and close the
           // stream when its session family is revoked.
-          scopedSessionVerify: (token: string) =>
-            (this.config as { security?: { dashboardScopedToken?: { enabled?: boolean } } }).security?.dashboardScopedToken?.enabled === true
-            && token.startsWith('dst_') && this.dashboardSessionStore.verify(token),
+          scopedSessionVerify: (token: string) => this.acceptsDashboardSession(token),
           scopedSessionOnInvalidated: (token: string, cb: () => void) => this.dashboardSessionStore.onFamilyInvalidated(token, cb),
           instarDir: this.config.stateDir,
           hookEventReceiver: this.hookEventReceiver,
@@ -12240,6 +12273,8 @@ export class AgentServer {
     } else if (bound) { role = 'person'; personKey = bound; }
     // A browser approved only with the dashboard PIN can read but never write (§3.6); a guest's linked browser reads only.
     if (local?.scope && (!linkStillValid(local, svc, Date.now()) || !svc.browserOn())) return { status: 'revoked' };
+    // A browser set up for conversations on a linked computer ends with it, for document writes too.
+    if (local && setUpStanding(svc, local) !== 'ok') return { status: 'revoked' };
     const scope = local?.scope ?? svc.teamLog()?.state().browserLinks.get(keyHash)?.scope ?? svc.teamLog()?.state().computerLinks.get(keyHash)?.scope;
     // A guest's computer reads only. Decided from the person's current tier as well as the row, so
     // no machine can widen a guest's computer by rewriting its scope.
@@ -12567,6 +12602,7 @@ export class AgentServer {
           // page there), and a phone let in at the computer has no approval power until piece 3b (a
           // document decision is one). Neither is a document device.
           if (notADocumentDevice(d)) return null;
+          if (setUpStanding(svc, d) !== 'ok') return null;
           // A member's linked computer is valid only while its link is (expiry, the linking phone).
           if (d.scope && (!linkStillValid(d, svc, Date.now()) || !svc.browserOn())) return null;
           const key = deviceKeyOf(d) ?? null;

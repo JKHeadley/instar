@@ -95,7 +95,7 @@ import { consolePageUrl, createOperatorLinkOriginResolver, originOrNull } from '
 import { computePoolReadiness, getActivePoolReadiness, SINGLE_MACHINE_READINESS } from '../core/poolReadiness.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
 import { deviceMayUse, filterAttentionForPhone, filterTopicsForTeam, maskSessionsForPhone, stripViewSignatures, devicePersonOf, principalOf } from './mobilePairingRoutes.js';
-import { mountMobileCapacityRoutes, type SpendPart } from './mobileCapacityRoutes.js';
+import { dashboardOwnerReads, mountMobileCapacityRoutes, type SpendPart } from './mobileCapacityRoutes.js';
 import { mountUsageRoutes } from './usageRoutes.js';
 import { mountFleetUsageRoutes } from './fleetUsageRoutes.js';
 import { mountMobilePlansPeopleRoutes, type PeerList as PlansPeoplePeerList } from './mobilePlansPeopleRoutes.js';
@@ -26189,8 +26189,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const integrity = ProcessIntegrity.getInstance();
     return integrity?.runningVersion ?? (ctx.config.version || '0.0.0');
   };
-  const poolScopeAuthorized = (req: { headers: Record<string, unknown> }, res: { status: (c: number) => { json: (b: unknown) => unknown } }): boolean => {
-    if (!bearerMatches(req, ctx.config.authToken)) {
+  const poolScopeAuthorized = (req: import('express').Request, res: import('express').Response): boolean => {
+    if (!bearerMatches(req, ctx.config.authToken) && !dashboardOwnerReads(req)) {
       res.status(403).json({ error: 'forbidden', scope: 'pool' });
       return false;
     }
@@ -26375,7 +26375,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // protocol endpoints authenticate themselves), so every pairing route checks the agent
   // Bearer token itself (spec FD7). Returns false after sending 401.
   const pairingRouteAuthorized = (req: import('express').Request, res: import('express').Response): boolean => {
-    if (bearerMatches(req, ctx.config.authToken)) return true;
+    // A dashboard session: the auth middleware has already asked for the PIN again on every change here.
+    if (bearerMatches(req, ctx.config.authToken) || res.locals.dashboardScopedSession === true) return true;
     res.status(401).json({ error: 'unauthorized' });
     return false;
   };

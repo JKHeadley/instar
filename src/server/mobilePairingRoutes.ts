@@ -60,7 +60,7 @@ import {
 } from '../core/MobileDeviceKeys.js';
 import { mirrorPrefix, requestDeviceClient } from '../core/deviceClientWording.js';
 import {
-  BrowserDeviceController, browserApprovalText, isBrowserDevicesEnabled, isLoopbackHost, loopbackBindingOk, mountBrowserDeviceRoutes,
+  BrowserDeviceController, browserApprovalText, isBrowserDevicesEnabled, isLoopbackHost, loopbackBindingOk, mountBrowserDeviceRoutes, setUpStanding,
   type BrowserNoticeRaiser,
 } from './mobileBrowserDevices.js';
 import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
@@ -84,6 +84,7 @@ import { attentionForNonOwner, tierAtLeast, tierOfRole, type ConversationOp, typ
 import { buildSignedOrigin } from './mobileConversationRoutes.js';
 import { activeOwnerPhone, mountConsoleTicketDeviceRoutes } from './mobileConsoleTicket.js';
 import { mountPairingApprovalDeviceRoutes } from './mobilePairingApproval.js';
+import type { LinkedDashboard } from './linkedDashboard.js';
 import { mountIntroducerRoutes, mountIntroductionRedeemRoute, ownerIntroducers, type Introducer } from './mobilePairingIntroducer.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, mirrorMediaToTelegram, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
@@ -515,6 +516,8 @@ export class MobilePairingService {
     // Browser work (stuck setups, activation intents, effects) runs whatever the lease or the
     // browser switch says: it only finishes recorded work. Nothing is read when none is pending.
     this.browser.tick();
+    // Browsers set up on a linked computer end with it, whatever the lease says; looked at once a minute.
+    try { this.dashboard?.sweep(); } catch (err) { this.deps.reportDegradation?.('MobilePairing.linkedBrowsers', err); } // @silent-fallback-ok — reported; the next minute tries again, and each use is refused meanwhile
     if (!this.enabled() || this.holdsLease()) return;
     // The Telegram path's code travels through the lease holder's adapter, so a lease move voids
     // it. A dashboard-path device has no such dependency and survives a lease move (§4.4).
@@ -691,6 +694,8 @@ export class MobilePairingService {
 
   /** Set by the server: can a member's computer join from a team invite here? (§3.1 step 2) */
   computersCanJoin: (() => boolean) | null = null;
+  /** The whole dashboard on a linked computer (linkedDashboard.ts), wired by AgentServer: its requests wait beside the phones. */
+  dashboard: LinkedDashboard | null = null;
 
   /**
    * A conversation a team person creates is theirs, and confined from its first moment: its audience
@@ -1194,6 +1199,11 @@ export class MobilePairingService {
     const text = isBrowserDevice(d)
       ? `${approver?.deviceName ?? 'Your paired phone'} approved a new browser with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove the browser and that phone on the Phones page.`
       : `${approver?.deviceName ?? 'Your paired phone'} approved a new phone with Face ID: ${d.deviceName ?? 'unnamed'} (key ${d.fingerprint ?? 'unknown'}). If that was not you, remove both phones on the Phones page.`;
+    this.tellOwner(text);
+  }
+
+  /** A courtesy record in the owner's private chat, when there is one. */
+  tellOwner(text: string): void {
     void Promise.resolve(this.deps.ownerDM?.(text, '')).catch(() => { /* @silent-fallback-ok — a courtesy record; the activation already happened and shows on the Phones page */ });
   }
 
@@ -3342,6 +3352,9 @@ export function deviceAuthenticator(svc: MobilePairingService) {
       svc.browser.noteRefusal(peek!.id, v.reason === 'stale' ? 'stale-time' : v.reason);
     }
     if (!v.ok) return refuse(v.reason === 'rate-limited' ? 429 : 401, v.reason === 'rate-limited' ? 'too-many-requests' : 'device-unauthorized');
+    // A browser set up on a linked computer works only while that computer's approval stands, asked at every use.
+    const setUp = browserDevice ? setUpStanding(svc, peek!) : 'ok';
+    if (setUp !== 'ok') return setUp === 'ended' ? refuse(401, 'device-unauthorized') : refuse(503, 'try-again');
     // A browser may call only the routes named for it (§4.4); checked after the signature, before the person check.
     if (browserDevice && !rule.browser) return refuse(403, 'browser-device-not-allowed');
     // Identity A4: a phone let in by the number at the agent's computer is an owner phone for

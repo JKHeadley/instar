@@ -43,6 +43,7 @@ import { renderIdeas, ideasTile } from './ideas.js';
 import { renderWork } from './work.js';
 import { renderConversations, conversationsTile } from './conversations.js';
 import { paceCard } from './pace.js';
+import { isLinkedToken, keepLinkedSession, openSession, phoneOffer, takeOverLinked } from './linked-dashboard.js';
 import { takeTicket, signInAtBoot, validToken } from './ticket-model.js';
 import { createLifecycle, splitHash } from './page-lifecycle.js';
 import { renderChats } from './chats.js';
@@ -123,12 +124,12 @@ function toggleTheme() {
 // told "can't tell". Cross-machine reads in particular can be slow for a moment.
 const MIN_TIMEOUT_MS = 20000;
 const RETRY_DELAY_MS = 0; // retry at once: a timeout already waited MIN_TIMEOUT_MS
-async function getOnce(path, timeoutMs) {
+async function getOnce(path, timeoutMs, extra) {
   const signIn = authGeneration;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetch(path, { headers: readHeaders(path, token), signal: ctl.signal, cache: 'no-store' });
+    const r = await fetch(path, { headers: { ...readHeaders(path, token), ...extra }, signal: ctl.signal, cache: 'no-store' });
     // An answer to an earlier sign-in says nothing about the present one.
     if (signIn !== authGeneration) return { ...failure('not signed in'), status: r.status };
     const needs = path.split('?', 1)[0] === '/needs';
@@ -145,12 +146,13 @@ async function getOnce(path, timeoutMs) {
     return { ...failure(e && e.name === 'AbortError' ? `no answer within ${Math.round(timeoutMs / 1000)} seconds` : 'the server could not be reached'), retryable: true };
   } finally { clearTimeout(t); }
 }
-async function get(path, timeoutMs = TIMEOUT_MS) {
+/** `extra`: headers of one page's own proof, e.g. a PIN just entered for it. */
+async function get(path, timeoutMs = TIMEOUT_MS, extra = {}) {
   const ms = Math.max(Number(timeoutMs) || 0, MIN_TIMEOUT_MS);
-  const first = await getOnce(path, ms);
+  const first = await getOnce(path, ms, extra);
   if (first.ok || !first.retryable) return first;
   await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-  const second = await getOnce(path, ms);
+  const second = await getOnce(path, ms, extra);
   if (second.ok) return second;
   const { retryable: _r, ...out } = second;
   return { ...out, reason: `${out.reason}, twice` };
@@ -221,6 +223,7 @@ function signedOutElsewhere(message = 'You were signed out in another tab. Unloc
 function checkStoredSignIn() {
   if (!token) return false;
   try {
+    takeOverLinked(token, localStorage.getItem(TOKEN_KEY) || '');
     if ((localStorage.getItem(TOKEN_KEY) || '') !== token
       || (authLogoutFenceBound && localStorage.getItem(LOGOUT_FENCE_KEY) !== authLogoutFence)) {
       signedOutElsewhere();
@@ -231,7 +234,7 @@ function checkStoredSignIn() {
 }
 window.addEventListener('storage', (event) => {
   if (!token) return;
-  if (event.key === TOKEN_KEY && event.newValue !== token) signedOutElsewhere();
+  if (event.key === TOKEN_KEY && event.newValue !== token) { if (!takeOverLinked(token, event.newValue)) signedOutElsewhere(); }
   else if (event.key === LOGOUT_FENCE_KEY && authLogoutFenceBound && event.newValue !== authLogoutFence) signedOutElsewhere();
 });
 document.addEventListener('visibilitychange', () => {
@@ -255,6 +258,9 @@ function signInEnded() {
   const typed = hasDrafts() || [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
   signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`);
 }
+
+/** A sign-in that came from a link renews itself while this page is open. */
+function keepLinked() { keepLinkedSession(token, (t) => { token = t; }); }
 
 async function renderUnlock(message) {
   document.body.replaceChildren();
@@ -307,6 +313,9 @@ async function renderUnlock(message) {
   });
   document.body.append(el('main', { class: 'unlock' }, form));
   input.focus();
+  // A computer the owner has linked opens with the phone instead; the PIN stays the other way in.
+  const offer = await phoneOffer({ className: 'btn-primary', pinParts: () => [form.querySelector(':scope > p'), input, btn], opened: (t) => { token = t; keepLinked(); start(); } });
+  if (offer && form.isConnected) form.insertBefore(offer, form.querySelector('p'));
 }
 
 // ── shell ─────────────────────────────────────────────────────────────────
@@ -996,5 +1005,11 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
     try { localStorage.setItem(TOKEN_KEY, signIn.token); } catch { /* storage blocked */ }
   }
   token = signIn.token;
-  if (signIn.via === 'pin') renderUnlock(); else start();
+  if (signIn.via === 'pin') {
+    // The owner's yes for this computer still stands: open without asking anybody.
+    const linked = await openSession();
+    if (linked.state === 'open') token = linked.token;
+  }
+  if (isLinkedToken(token)) keepLinked();
+  if (!token) renderUnlock(); else start();
 })();
