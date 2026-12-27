@@ -20,8 +20,10 @@ import { spawnSync } from 'node:child_process';
 import { ThreadResumeMap } from '../../src/threadline/ThreadResumeMap.js';
 import type { ThreadResumeEntry } from '../../src/threadline/ThreadResumeMap.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxOk = spawnSync('tmux', ['-V'], { stdio: 'ignore' }).status === 0;
+usePrivateTmuxServer(tmuxOk && 'tmux', 'tests/integration/threadline-live-inject-real-tmux.test.ts');
 const SESSION = `livetest-${process.pid}-${Math.floor(process.hrtime()[1] % 100000)}`;
 
 function makeEntry(over: Partial<ThreadResumeEntry> = {}): ThreadResumeEntry {

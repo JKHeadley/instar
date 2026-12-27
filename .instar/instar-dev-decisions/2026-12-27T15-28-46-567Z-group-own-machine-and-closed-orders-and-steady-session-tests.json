@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-27T15:28:46.567Z",
+  "slug": "group-own-machine-and-closed-orders-and-steady-session-tests",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/machineRestartSentenceText.ts",
+      "src/data/awareness/machine-care-page.md",
+      "src/data/awareness/machine-restart-now.md",
+      "src/data/awareness/orders-come-back.md",
+      "src/orders/OrderService.ts",
+      "src/orders/orderModel.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "41d75d1649ada6490bfa2368f12d2031b5abbfd3a159237ff7f8da884ff97cbd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional field on a letter between sessions, a correction of instruction text and a change of test files; no new authority, route or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T15-28-24-738Z-group-own-machine-and-closed-orders-and-steady-session-tests-25b2729a.json",
+      "hash": "2c64e2676d3ee0be751ee4f32d858cbef77f1d5b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-machine-and-closed-orders-and-steady-session-tests.md",
+      "hash": "63d406bb374c22f1cbf835b481b3b3c92676c084",
+      "stagedHash": "63d406bb374c22f1cbf835b481b3b3c92676c084"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 116
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "e0c3a983dce4c6923f367c3a3a45c64010e70b73",
+        "stagedBlob": "344aa4ab3ba423cbcd2af8e3a664352837803b5b"
+      },
+      {
+        "path": "src/core/machineRestartSentenceText.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5cce812b728b446eb8534d8ee1ad1a9b136fcacc"
+      },
+      {
+        "path": "src/data/awareness/machine-care-page.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "749c7cf8edbf9e9cacabe956928e16ad6bf06331",
+        "stagedBlob": "5dabc38861492ddcc1fe5513c6682bc6f92723e8"
+      },
+      {
+        "path": "src/data/awareness/machine-restart-now.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2aa7547fe88c373138bc58c1226905be96421d71",
+        "stagedBlob": "edef2d7f7d326bfbc8c9f94789df5cc645c297f6"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "dab025eae18c69bc9aaa731e642d1a6771fd5c90",
+        "stagedBlob": "b95b41d00ff5a898a6f085a3c9b9c938f82f03d2"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "177428ed8be62a161471265a98071b27f2d30930",
+        "stagedBlob": "803a6b66d9ecf1cff9ca15786d1b457ef0c3b6a6"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "46e6c915c3e5d39e70fcfb4dae869980621f5831",
+        "stagedBlob": "9cfccc6048fb9698c25104060d0cd00cff840ba7"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d21cbd42fd31c6bcb7fdf79714887fcc3ff734e7",
+        "stagedBlob": "b2d14c2cb71b2bc38a5a31469f54fae81a2ec1b2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 36,
+        "deleted": 10,
+        "baseBlob": "194ce14448d06224fe2e5bab70468d73c3ce740c",
+        "stagedBlob": "09d8317e929ec6d03aced87a09a989e0e49794b1"
+      }
+    ]
+  }
+}

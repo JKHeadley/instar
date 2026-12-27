@@ -49,7 +49,7 @@ function fail(res: Response, err: unknown): void {
 
 function publicView(block: OrderBlock) {
   const view = replayOrder(block);
-  return { orderId: block.orderId, state: view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history };
+  return { orderId: block.orderId, state: view.unconfirmed ? 'unconfirmed' : view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history };
 }
 
 export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void {
@@ -92,7 +92,7 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
         if (issuer && o.block.issuer.conversationKey !== issuer) return false;
         if (assignee && o.view.assigneeKey !== assignee) return false;
         if (ref && !o.block.subject?.refs.includes(ref)) return false;
-        if (state === 'open') return o.view.state === 'open';
+        if (state === 'open') return o.view.state === 'open' && !o.view.unconfirmed;
         if (state === 'overdue') return o.view.state === 'open' && !o.view.unconfirmed && Date.parse(o.view.dueAt) <= now;
         if (state === 'closed') return o.view.state !== 'open';
         if (state === 'unconfirmed') return o.view.state === 'open' && o.view.unconfirmed;

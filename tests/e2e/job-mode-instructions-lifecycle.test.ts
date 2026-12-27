@@ -18,8 +18,10 @@ import { detectTmuxPath } from '../../src/core/Config.js';
 import { createMockClaude, waitFor } from '../helpers/setup.js';
 import type { InstarConfig, JobDefinition } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/e2e/job-mode-instructions-lifecycle.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 
 describeMaybe('E2E: job-mode instructions lifecycle', () => {

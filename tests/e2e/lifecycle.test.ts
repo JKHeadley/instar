@@ -23,8 +23,10 @@ import { loadConfig, ensureStateDir, detectTmuxPath } from '../../src/core/Confi
 import { createMockClaude, createSampleJobsFile, waitFor } from '../helpers/setup.js';
 import type { InstarConfig, JobDefinition } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/e2e/lifecycle.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 
 describeMaybe('E2E: Instar lifecycle', () => {
@@ -332,16 +334,12 @@ describeMaybe('E2E: Instar lifecycle', () => {
     expect(triggerRes.body.result).toBe('triggered');
 
     // "triggered" is returned before the session spawn settles. Prove the
-    // manual run really started: the scheduler writes lastRun and a
-    // job_triggered event for e2e-health only once its session is up.
-    await waitFor(
-      () => Boolean(state.getJobState('e2e-health')?.lastRun),
-      5000,
-    );
-    expect(
-      state.queryEvents({ type: 'job_triggered' })
-        .some(e => e.summary?.includes('"e2e-health"') && e.summary.includes('e2e-test')),
-    ).toBe(true);
+    // manual run really started: the scheduler writes this event only once its
+    // session is up. A refused start is stored as a failure, with its reason.
+    const started = () => state.queryEvents({ type: 'job_triggered' })
+      .some(e => e.summary?.includes('"e2e-health"') && e.summary.includes('e2e-test'));
+    await waitFor(() => started() || state.getJobState('e2e-health')?.lastResult === 'failure', 5000);
+    expect(started(), `e2e-health did not start: ${JSON.stringify(state.getJobState('e2e-health'))}`).toBe(true);
 
     // Verify event was logged
     const eventsRes = await request(app)

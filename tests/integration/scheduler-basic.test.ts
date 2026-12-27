@@ -20,10 +20,12 @@ import type { JobDefinition } from '../../src/core/types.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const TMUX_PREFIX = 'akit-sched-';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/integration/scheduler-basic.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 
 describeMaybe('JobScheduler (integration)', () => {

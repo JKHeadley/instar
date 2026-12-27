@@ -107,7 +107,7 @@ import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, cleanOrderText, isClosed, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
+import { captureRetryId, cleanOrderText, closeOrderLine, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -44265,6 +44265,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
+  /** Set below: closes the order a letter answers with `closesOrder`, or says why it stays open. */
+  let closeOrderOfLetter: ((m: { orderId: string; messageId: string; phase: string; fromSession: string; to: { session?: string; machine?: string } }) => Promise<{ orderClosed: string } | { orderNotClosed: string }>) | null = null;
   /** Set below: records the order of a letter sent with `orderDueAt`, or says why there is none. */
   let recordOrderOfLetter: ((m: { messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
   /** Set below: stores the order of a letter before it leaves, so the letter can name it. Null: the way above, after the send. */
@@ -44425,9 +44427,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (isClosed(view)) return null;
         return {
           orderId: block.orderId,
-          line: `This letter is order ${block.orderId}, due ${view.dueAt}. Close it: POST /orders/${block.orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask its sender to withdraw it.`,
+          line: `This letter is order ${block.orderId}, due ${view.dueAt}. ${closeOrderLine(block.orderId)}`,
           confirm: (sent) => runtime.service.confirmLetter(block.orderId, sent, caller),
         };
+      };
+      const conversationOfReceiver = async (to: { session?: string; machine?: string }): Promise<string | null> => {
+        const local = !to.machine || to.machine === 'local' || to.machine === selfId();
+        const here = local && to.session ? conversationOfTmux(to.session) : null;
+        if (here) return here;
+        const listing = await poolListing() as { sessions?: Array<Record<string, unknown>> } | null;
+        const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === to.session && (!to.machine || to.machine === 'local' || r.machineId === to.machine));
+        return typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+      };
+      // Only the field closes an order, never a number in the text: a question about an order is not its result.
+      closeOrderOfLetter = async (m) => {
+        if (ftCfg<boolean>('enabled', true) === false) return { orderNotClosed: 'orders are switched off on this agent' };
+        const caller = { session: m.fromSession, conversationKey: conversationOfTmux(m.fromSession) ?? undefined, verified: false };
+        await runtime.service.closeByLetter(m.orderId, { messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
+        return { orderClosed: m.orderId };
       };
       // The sender asked for an order with `orderDueAt`; a time in the text never makes one.
       recordOrderOfLetter = async (m) => {
@@ -44435,13 +44452,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!m.to.session || m.to.session === m.fromSession) return { orderNotRecorded: 'a letter needs another session to be an order' };
         const issuer = conversationOfTmux(m.fromSession);
         if (!issuer) return { orderNotRecorded: 'the sending session has no conversation the order could come back to' };
-        const local = !m.to.machine || m.to.machine === 'local' || m.to.machine === selfId();
-        let assignee = local ? conversationOfTmux(m.to.session) : null;
-        if (!assignee) {
-          const listing = await poolListing() as { sessions?: Array<Record<string, unknown>> } | null;
-          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
-          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
-        }
+        const assignee = await conversationOfReceiver(m.to);
         if (!assignee) return { orderNotRecorded: 'no conversation was found for the receiving session; POST /orders takes the conversation itself' };
         const out = await runtime.service.create(
           orderOfLetter(m, assignee),
@@ -49795,6 +49806,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(400).json({ error: 'a report asks nothing: send "orderDueAt" or "report": true, not both' });
         return;
       }
+      // `closesOrder` says that this letter carries the result of that order.
+      const closesOrder: unknown = req.body?.closesOrder;
+      if (closesOrder !== undefined && (typeof closesOrder !== 'string' || !ORDER_ID_RE.test(closesOrder))) {
+        res.status(400).json({ error: '"closesOrder" must be the number of one order ("ord_...")' });
+        return;
+      }
       if (!from || !to || !type || !priority || !subject || !body) {
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
         return;
@@ -49845,10 +49862,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             new Promise<{ orderNotRecorded: string }>((r) => { setTimeout(() => r({ orderNotRecorded: 'not known yet: the receiver is still being looked up; read GET /orders' }), 5_000).unref?.(); }),
           ]);
       }
+      // The letter stays sent whatever becomes of the closing; the answer says when the order is still open.
+      const closed = typeof closesOrder !== 'string' ? null
+        : !closeOrderOfLetter ? { orderNotClosed: 'this agent keeps no orders' }
+        : await Promise.race([
+          closeOrderOfLetter({ orderId: closesOrder, messageId: String(result.messageId), phase: result.phase, fromSession, to })
+            .catch((err: unknown) => ({ orderNotClosed: `the letter was sent, but order ${closesOrder} is still open: ${operatorError(err, res.app?.locals?.stateDir)}` })),
+          // An order held on another machine is closed there; the answer waits 5 s for it at most.
+          new Promise<{ orderNotClosed: string }>((r) => { setTimeout(() => r({ orderNotClosed: `not known yet: read GET /orders/${closesOrder}` }), 5_000).unref?.(); }),
+        ]);
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
       const senderNotice = ctx.messageRouter.senderSessionNotice?.(from) ?? undefined;
-      res.status(201).json({ ...result, ...order, ...(senderNotice ? { senderNotice } : {}) });
+      res.status(201).json({ ...result, ...order, ...closed, ...(senderNotice ? { senderNotice } : {}) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }

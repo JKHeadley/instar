@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { afterAll, beforeAll } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { UNIX_SOCKET_PATH_MAX } from './shortTmuxSocket.js';
 
@@ -85,4 +86,12 @@ export function startPrivateTmuxServer(tmuxPath: string, operation: string): Pri
     throw err;
   }
   return { socket, stop };
+}
+
+/** One line per test file that starts real sessions: its own server from before the first case until after the last. */
+export function usePrivateTmuxServer(tmuxPath: string | null | undefined | false, operation: string): void {
+  if (!tmuxPath) return; // no tmux on this machine: such files skip their cases
+  let server: PrivateTmuxServer | undefined;
+  beforeAll(() => { server = startPrivateTmuxServer(tmuxPath, operation); });
+  afterAll(() => { server?.stop(); });
 }

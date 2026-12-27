@@ -32,6 +32,9 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
+
+usePrivateTmuxServer(detectTmuxPath(), 'tests/integration/cos-measured-restore.test.ts');
 
 const AUTH = 'tok-measured';
 const CK = 'telegram:42';

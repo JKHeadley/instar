@@ -251,6 +251,7 @@ import { IMPORTED_HISTORY_PROJECT_PATH, IMPORTED_HISTORY_STATE_PATH } from './im
 import { RESUME_QUEUE_TOPIC_STOP_REWRITES } from './resumeQueueTopicStopText.js';
 import { DASHBOARD_PIN_REWRITES } from './dashboardPinSentenceText.js';
 import { CARD_ANSWER_REWRITES } from './cardAnswerSentenceText.js';
+import { MACHINE_RESTART_REWRITES } from './machineRestartSentenceText.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -2254,7 +2255,7 @@ Long-running machines collect stuck state, and a planned restart with work pause
 - Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/machine-maintenance\` → \`{ mode, uptimeDays, due, finalNight, nextWindow, plan, delays, safetyHolds, declaredKinds, lastRehearsal, evidence }\`. 503 means it is switched off on this agent (\`machineMaintenance.enabled: false\`); that says nothing about the machine. In \`delays\`, \`active: null\` means not read, never "clear". Audit: \`logs/machine-drain.jsonl\`.
 - D2 counts tmux sessions that belong to no agent. List known non-agent ones in \`machineMaintenance.nonAgentTmuxSessions\` (an exact name, or a prefix ending in \`*\`; default empty; read live); anything unlisted still counts. A Slack session is not D2: it is the \`slack-session\` kind and returns on the next message in its channel or thread, from a saved resume that lasts 24 hours.
 - Holds S1 and S2 are unproven readings until a live test shows they tell a real install from none. The status says so with \`provenLive: false\`.
-- **When to use** (PROACTIVE): the operator asks "what would a nightly restart do to this machine?", "is this machine overdue for a restart?" or "what can't be paused here?" → read the status and \`lastRehearsal\`. Never say machines restart themselves: they do not yet. Never run a restart or \`sudo shutdown\` by hand. Spec: \`docs/specs/machine-self-maintenance.md\`.
+- **When to use** (PROACTIVE): the operator asks "what would a nightly restart do to this machine?", "is this machine overdue for a restart?" or "what can't be paused here?" → read the status and \`lastRehearsal\`. ${MACHINE_RESTART_REWRITES[2][1]} ${MACHINE_RESTART_REWRITES[0][1]} Spec: \`docs/specs/machine-self-maintenance.md\`.
 `;
 }
 
@@ -2310,7 +2311,7 @@ export function MACHINE_WEDGE_CLAUDEMD_SECTION(port: number | string): string {
 - On a development agent, the host maintainer (one agent per login) samples four kinds of evidence every 10 minutes, every 2 while any is positive: ${MACHINE_WEDGE_CURRENT_F1_TEXT} F3 a stuck dialog (not built), F4 the agent itself (impaired or lagging while the processor is idle). Read it: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/machine-maintenance\` → \`wedge\` (\`families\`, \`window\`, \`candidate\`, \`condition\`, \`lastVerdict\`, \`forcedDueAt\`, \`brakes\`). \`wedge: null\` means the sampler is not running here; a family reading \`unknown\`, \`ineligible\` or \`not-covered\` means it was not read, never "healthy".
 - A candidate needs the SAME two families positive at 3 or more observations across 20 minutes; a negative resets it and a gap over 6 minutes restarts it. One family positive for 2 hours forms no candidate but marks the next restart window due early (\`forcedDueAt\`, on paper).
 - Each new wedge condition gets one judge call; its proposal (\`leave\`, \`gentle\`, \`restart-next-window\`, \`restart-now\`) is recorded with the rungs it WOULD run. **Nothing restarts, closes or dismisses anything** (\`actuation: "not-built"\`, \`canRestart: false\`). The operator notice is off unless \`machineMaintenance.wedgeRestart.dryRunNotice\` is true. Audit: \`logs/machine-maintenance.jsonl\`.
-${MACHINE_WEDGE_GENTLE_TEXT}- **When to use** (PROACTIVE): the operator says a machine is frozen, unreachable or "stuck" → read \`wedge\` on that machine (or \`?scope=pool\`) and quote the families and their reasons; never call a machine healthy from unread families, and never run a restart by hand.
+${MACHINE_WEDGE_GENTLE_TEXT}- **When to use** (PROACTIVE): the operator says a machine is frozen, unreachable or "stuck" → read \`wedge\` on that machine (or \`?scope=pool\`) and quote the families and their reasons; never call a machine healthy from unread families, ${MACHINE_RESTART_REWRITES[1][1]}
 `;
 }
 
@@ -19259,7 +19260,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * content-sniffed step replaces each exact old string with its new text in
    * CLAUDE.md, AGENTS.md and GEMINI.md where they exist. Idempotent: a file
    * with none of the old strings is untouched. The sentences about the dashboard
-   * PIN (dashboardPinSentenceText.ts) and about answers to cards (cardAnswerSentenceText.ts) are replaced in the same pass.
+   * PIN (dashboardPinSentenceText.ts) and about answers to cards (cardAnswerSentenceText.ts) and about
+   * who restarts a machine (machineRestartSentenceText.ts) are replaced in the same pass.
    */
   private migrateResumeQueueTopicStopText(result: MigrationResult): void {
     for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
@@ -19274,7 +19276,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       let next = content;
       let replaced = 0;
-      for (const [oldText, newText] of [...RESUME_QUEUE_TOPIC_STOP_REWRITES, ...DASHBOARD_PIN_REWRITES, ...CARD_ANSWER_REWRITES]) {
+      for (const [oldText, newText] of [...RESUME_QUEUE_TOPIC_STOP_REWRITES, ...DASHBOARD_PIN_REWRITES, ...CARD_ANSWER_REWRITES, ...MACHINE_RESTART_REWRITES]) {
         if (!next.includes(oldText)) continue;
         next = next.split(oldText).join(newText);
         replaced++;
@@ -19285,7 +19287,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       try {
         fs.writeFileSync(filePath, next);
-        result.upgraded.push(`${name}: rewrote ${replaced} outdated instruction line(s) (emergency stop, revival queue, dashboard PIN, answers to cards)`);
+        result.upgraded.push(`${name}: rewrote ${replaced} outdated instruction line(s) (emergency stop, revival queue, dashboard PIN, answers to cards, who restarts a machine)`);
       } catch (err) {
         result.errors.push(`${name}: resume-queue topic-stop text write failed: ${err instanceof Error ? err.message : String(err)}`);
       }

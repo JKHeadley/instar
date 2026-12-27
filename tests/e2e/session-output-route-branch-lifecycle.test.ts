@@ -15,8 +15,10 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { waitFor } from '../helpers/setup.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/e2e/session-output-route-branch-lifecycle.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 
 describeMaybe('session output route branch-test lifecycle', () => {

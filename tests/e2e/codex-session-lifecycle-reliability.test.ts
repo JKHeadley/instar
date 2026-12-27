@@ -25,8 +25,10 @@ import {
   type StageBRcArtifact, type StageBActivationStatus,
 } from '../../src/core/StageBActivationGate.js';
 import { waitFor } from '../helpers/setup.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/e2e/codex-session-lifecycle-reliability.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 const AUTH = 'codex-lifecycle-e2e-token';
 let ACTIVE: StageBActivationStatus;

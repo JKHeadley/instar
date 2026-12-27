@@ -27,10 +27,13 @@ import {
   signedPlacementReceivePolicy,
 } from '../../src/core/signedHelperPlacement.js';
 import { MESH_VERB_FENCE_CLASS } from '../../src/core/meshVerbFenceClass.js';
+import { detectTmuxPath } from '../../src/core/Config.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const STUDIO = 'm_studio';
 const MINI = 'm_mini';
 const OP = 'tests/e2e/signed-helper-placement-alive.test.ts';
+usePrivateTmuxServer(detectTmuxPath(), OP);
 
 describe('E2E: signed helper placement is ALIVE through the real AgentServer', () => {
   const TOKEN = 'mini-own-token';

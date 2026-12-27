@@ -34,8 +34,10 @@ import { processStartMs } from '../../src/core/processIdentity.js';
 import { createTempProject, waitFor } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
 import type { InstarConfig, Session } from '../../src/core/types.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const tmuxPath = detectTmuxPath();
+usePrivateTmuxServer(tmuxPath, 'tests/integration/foreign-process-survives-test-instance.test.ts');
 const describeMaybe = tmuxPath ? describe : describe.skip;
 
 function tmux(...args: string[]): string {
