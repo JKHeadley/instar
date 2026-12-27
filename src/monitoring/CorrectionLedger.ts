@@ -39,7 +39,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
-import type { FirstMention } from './correctionFirstMention.js';
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -81,8 +80,6 @@ export interface CorrectionRecord {
   verifyWindowEnd?: string;
   /** Durable identity shared by every record routed as one analyzer cluster. */
   routeClusterId?: string;
-  /** Whether the first mention may count, with both answers. INTERNAL-ONLY, on this machine only. */
-  firstMention?: FirstMention;
   reopenCount: number;
   createdAt: string;
   updatedAt: string;
@@ -118,7 +115,6 @@ export interface CorrectionRecordApiView {
 export interface RecordCorrectionInput {
   severity?: CorrectionSeverity;
   failureContext?: unknown;
-  firstMention?: FirstMention;
   kind: CorrectionKind;
   learning: string;
   scrubbedSummary: string;
@@ -321,9 +317,6 @@ export class CorrectionLedger {
     if (!recordColumns.some(column => column.name === 'failure_case_json')) {
       this.db.exec(`ALTER TABLE correction_records ADD COLUMN failure_case_json TEXT`);
     }
-    if (!recordColumns.some((column) => column.name === 'first_mention_json')) {
-      this.db.exec(`ALTER TABLE correction_records ADD COLUMN first_mention_json TEXT`);
-    }
     initFailureInvestigationAdmission(this.db);
     this.db.exec(
       `CREATE INDEX IF NOT EXISTS idx_corr_dedupe_session
@@ -493,20 +486,6 @@ export class CorrectionLedger {
           this.db.prepare('UPDATE correction_records SET failure_case_json=? WHERE id=?').run(JSON.stringify(failure), id);
           this.appendFailureEpisode(id, existing.version, failure);
         }
-        // The key drops words such as "don't" and the order of words, so a repeat may say the opposite of the sentence
-        // kept here. A new wording that was judged and qualifies takes its place and opens the record again, so that it
-        // is stored; any other wording only takes the first mention back, and the recurrence gate decides.
-        const other = existing.learning !== input.learning;
-        const judged = input.firstMention ?? existing.firstMention;
-        if (other && input.firstMention?.qualifies) {
-          this.db.prepare(`UPDATE correction_records SET learning=?, scrubbed_summary=?, llm_confidence=?, deterministic_weight=?,
-            first_mention_json=?, status='open', routed_via=NULL, verify_window_start=NULL, verify_window_end=NULL,
-            route_cluster_id=NULL, reopen_count=0 WHERE id=?`)
-            .run(input.learning, input.scrubbedSummary, llmConfidence, input.deterministicWeight, JSON.stringify(input.firstMention), id);
-        } else if (judged && (input.firstMention || other)) {
-          const kept = other && judged.qualifies ? { ...judged, qualifies: false, why: 'another-wording' } : judged;
-          this.db.prepare('UPDATE correction_records SET first_mention_json=? WHERE id=?').run(JSON.stringify(kept), id);
-        }
         return id;
       });
       const saved = this.get(recordTxn());
@@ -673,13 +652,6 @@ export class CorrectionLedger {
     }
   }
 
-  /** Keeps the judgment of an older note, only while the note is open, unchanged and not judged yet (olderWishes.ts). */
-  keepFirstMention(id: string, judged: FirstMention, ifMatch: number): CorrectionRecord | null {
-    const kept = this.db.prepare(`UPDATE correction_records SET first_mention_json=?, updated_at=?, version=version+1
-      WHERE id=? AND version=? AND status='open' AND first_mention_json IS NULL`).run(JSON.stringify(judged), new Date().toISOString(), id, ifMatch);
-    return kept.changes === 1 ? this.get(id) : null;
-  }
-
   /**
    * Atomically transition every member of one analyzer-time cluster.
    *
@@ -816,10 +788,9 @@ export class CorrectionLedger {
       learning: _internalLearning,
       sessionId: _internalSession,
       routeClusterId: _internalRouteCluster,
-      firstMention: _internalFirstMention,
       ...rest
     } = record;
-    void _internalLearning; void _internalSession; void _internalRouteCluster; void _internalFirstMention;
+    void _internalLearning; void _internalSession; void _internalRouteCluster;
     if (!includeFailureContext) {
       const { failureCase, investigationAdmission, ...summary } = rest;
       const admission = failureInvestigationAdmissionSummary(investigationAdmission);
@@ -855,7 +826,6 @@ export class CorrectionLedger {
       verifyWindowStart: (r.verify_window_start as string) ?? undefined,
       verifyWindowEnd: (r.verify_window_end as string) ?? undefined,
       routeClusterId: (r.route_cluster_id as string) ?? undefined,
-      ...(r.first_mention_json ? { firstMention: JSON.parse(String(r.first_mention_json)) as FirstMention } : {}),
       reopenCount: r.reopen_count as number,
       createdAt: r.created_at as string,
       updatedAt: r.updated_at as string,

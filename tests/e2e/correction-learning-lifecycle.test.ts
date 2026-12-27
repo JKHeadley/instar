@@ -21,7 +21,6 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -182,88 +181,6 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       expect(res.status).toBe(200);
       const store = JSON.parse(fs.readFileSync(prefsPath, 'utf-8'));
       expect(store.preferences.at(-1).learning).toContain('simple for every person');
-    });
-  });
-
-  describe('Phase 2b: a lasting wish counts at its first mention, on the production boot path', () => {
-    it.each([[true, 1], [undefined, 0]])('switch %s: %i stored after one mention, and the session start shows it', async (firstMention, count) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corr-e2e-first-'));
-      fs.mkdirSync(path.join(dir, '.instar', 'state', 'sessions'), { recursive: true });
-      fs.mkdirSync(path.join(dir, '.instar', 'state', 'jobs'), { recursive: true });
-      const server = new AgentServer({ config: {
-        projectName: 'corr-e2e-first', agentName: 'E2E', projectDir: dir, stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH,
-        monitoring: { correctionLearning: { enabled: true, ...(firstMention ? { firstMention } : {}) } },
-      } as InstarConfig, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
-      try {
-        const wish = (learning: string) => {
-          const ledger = new CorrectionLedger({ dbPath: path.join(dir, '.instar', 'correction-ledger.db'), machineId: 'e2e' });
-          ledger.record({ kind: 'user-preference', learning, scrubbedSummary: 's', deterministicWeight: 3, topicId: 7,
-            ...{ firstMention: { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 41, at: new Date().toISOString() } } });
-          ledger.close();
-        };
-        wish('Write recipes in grams.');
-        const run = await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
-        expect(run.status).toBe(200);
-        expect(run.body.routed.toPreferences).toBe(count);
-        const start = await request(server.getApp()).get('/preferences/session-context').set(auth());
-        expect(start.status).toBe(200);
-        expect(String(start.body.block ?? '').includes('Write recipes in grams.')).toBe(count === 1);
-        if (!firstMention) return;
-        // The opposite has the same key: it takes the place of the kept wish.
-        wish("Don't write recipes in grams.");
-        await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true });
-        const later = String((await request(server.getApp()).get('/preferences/session-context').set(auth())).body.block);
-        expect(later).toContain("Don't write recipes in grams.");
-        expect(later).not.toContain('Write recipes in grams.');
-      } finally {
-        await server.stop();
-        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2b' });
-      }
-    });
-  });
-
-  describe('Phase 2c: an older note is judged once and taken over through the production route', () => {
-    it('stands in the session start below a newer wish, with its own date', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corr-e2e-older-'));
-      const state = path.join(dir, '.instar');
-      fs.mkdirSync(path.join(state, 'state', 'sessions'), { recursive: true });
-      fs.mkdirSync(path.join(state, 'state', 'jobs'), { recursive: true });
-      const server = new AgentServer({ config: {
-        projectName: 'corr-e2e-older', agentName: 'E2E', projectDir: dir, stateDir: state, port: 0, authToken: AUTH,
-        monitoring: { correctionLearning: { enabled: true, firstMention: true } },
-      } as InstarConfig, sessionManager: createMockSessionManager() as any, state: new StateManager(state) });
-      const ledger = new CorrectionLedger({ dbPath: path.join(state, 'correction-ledger.db'), machineId: 'e2e' });
-      try {
-        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-02T10:00:05Z') });
-        const note = ledger.record({ kind: 'user-preference', learning: 'Write recipes in grams.', scrubbedSummary: 's', deterministicWeight: 2, topicId: 7 })!;
-        vi.useRealTimers();
-        ledger.record({ kind: 'user-preference', learning: 'Label both lines in charts.', scrubbedSummary: 's', deterministicWeight: 3, topicId: 7,
-          ...{ firstMention: { qualifies: true, why: 'qualifies', first: { duration: 'lasting' as const }, topicId: 7, messageId: 60, at: new Date().toISOString() } } });
-        const askGate = async () => { expect((await request(server.getApp()).post('/corrections/analyze').set(auth()).send({ firstMentionOnly: true })).status).toBe(200); };
-        const start = async () => String((await request(server.getApp()).get('/preferences/session-context').set(auth())).body.block ?? '');
-        await askGate();
-        expect(await start()).not.toContain('Write recipes in grams.');
-
-        fs.writeFileSync(path.join(state, 'state', 'older-wishes.json'), JSON.stringify([{ id: note.id, topicId: 7, messageId: 41 }]));
-        fs.writeFileSync(path.join(state, 'telegram-messages.jsonl'), `${JSON.stringify({ messageId: 41, topicId: 7, text: 'Always write recipes in grams', fromUser: true, telegramUserId: 42, timestamp: '2026-03-02T10:00:00Z' })}\n`);
-        const url = pathToFileURL(path.join(process.cwd(), 'src', 'monitoring', 'olderWishes.ts')).href;
-        const mod = await import(/* @vite-ignore */ url).catch(() => null);
-        expect(mod, 'older notes are judged').not.toBeNull();
-        await new mod.OlderWishes({
-          file: path.join(state, 'state', 'older-wishes.json'), messageLog: path.join(state, 'telegram-messages.jsonl'), ledger, owner: () => 42, available: () => true, askGate, audit: () => {},
-          distill: async () => JSON.stringify({ learning: 'x', kind: 'user-preference', severity: 'correction', duration: 'lasting', end: '', llm_confidence: 0.9, scrubbed_summary: 'x' }),
-          judge: async () => ({ text: JSON.stringify([{ id: '1', lasting: 'yes', permission: 'no', alone: 'yes', added: 'no' }]), served: { model: 'claude-sonnet-test', framework: 'claude-code' } }),
-        }).run();
-        const block = await start();
-        expect(block.indexOf('Write recipes in grams.')).toBeGreaterThan(block.indexOf('Label both lines in charts.'));
-        const kept = JSON.parse(fs.readFileSync(path.join(state, 'preferences.json'), 'utf-8')).preferences.find((p: { learning: string }) => p.learning === 'Write recipes in grams.');
-        expect(kept).toMatchObject({ recordedAt: '2026-03-02T10:00:05.000Z', topicId: 7 });
-      } finally {
-        vi.useRealTimers();
-        ledger.close();
-        await server.stop();
-        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2c' });
-      }
     });
   });
 

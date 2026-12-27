@@ -162,6 +162,7 @@ describe('Agent awareness for GET /preferences', () => {
   it('the CLAUDE.md template carries the line', () => {
     const md = generateClaudeMd('demo', 'Demo', 4321, true);
     expect(md).toContain(PREFERENCES_LIST_MARKER);
+    expect(md).not.toContain('monitoring.correctionLearning.firstMention');
     expect(md).toContain('http://localhost:4321/preferences`');
   });
 
@@ -176,7 +177,9 @@ describe('Agent awareness for GET /preferences', () => {
         '',
         '## Preferences I\'ve learned about you',
         '- See what\'s currently injected: `curl -H "Authorization: Bearer $AUTH" http://localhost:4321/preferences/session-context` (the block)',
+        '- **A lasting wish at its first mention** (off by default, `monitoring.correctionLearning.firstMention`): when on, a wish that two models call lasting is stored at once instead of after repeats, with the topic and message it came from. A wish that names an end, gives a permission, or gets an unclear answer still waits for repeats. The newest preference stands first at session start; where two disagree, the newer one holds.',
         '- Next bullet',
+        '- **A lasting wish at its first mention** My edited instruction',
         '',
       ].join('\n');
       const mdPath = path.join(tmp, 'CLAUDE.md');
@@ -191,8 +194,9 @@ describe('Agent awareness for GET /preferences', () => {
       const at = lines.findIndex((l) => l.includes(PREFERENCES_LIST_MARKER));
       expect(lines[at - 1]).toMatch(/^- See what's currently injected/);
       expect(lines[at]).toBe(PREFERENCES_LIST_CLAUDEMD_LINE(4321));
-      expect(lines[at + 1]).toMatch(/^- \*\*A lasting wish at its first mention\*\*/);
-      expect(out.split('**A lasting wish at its first mention**').length - 1).toBe(1);
+      expect(lines[at + 1]).toBe('- Next bullet');
+      expect(out).not.toContain('monitoring.correctionLearning.firstMention');
+      expect(out).toContain('My edited instruction');
     } finally {
       SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/unit/console-dated-preferences.test.ts' });
     }

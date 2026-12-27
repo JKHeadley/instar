@@ -60,13 +60,7 @@ written. The rows also keep a shared group id during the check-back period, so a
 repeat of any original wording reopens the whole lesson instead of letting one
 wording look “fixed” while another keeps recurring.
 
-## A lasting wish can count the first time
-
-Waiting for repeats means a person has to say the same thing several times. With a switch that is off by default, a wish can count at once. Two different models must both call it lasting. The second one also sees the original message and checks that the kept sentence is clear, adds nothing and gives no permission. A wish with an end, such as "until June", still waits. So does anything unclear. People change their minds: if a later message says the opposite, and both models call that one lasting too, the later wish takes the place of the earlier one at once. If they do not, the earlier one stays and its early yes is taken back. A sentence that loosens a safety rule never takes the place of the rule.
-
-An end word in the kept sentence alone does not stop a wish any more. "Keep the details folded until the reader opens them" names a condition that comes back each time. The second model tells this from a real end.
-
-Older notes get the same two questions once, a few at a time. The agent first looks up the message a note came from. If it cannot find it, or if somebody else wrote it, the note stays as it is. An old wish that is taken over keeps its old date, so a newer wish still wins.
+## How saved wishes appear
 
 At the start of a session the newest wish now stands first. Before, an old wish heard twice stood above every new one. Wishes you said in this conversation, to the Chief of Staff, in general or in the last two weeks stand before older ones from other conversations. Each has its time, and the later one counts.
 

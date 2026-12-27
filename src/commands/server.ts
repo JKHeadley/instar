@@ -21356,43 +21356,11 @@ export async function startServer(options: StartOptions): Promise<void> {
 
             // Shared distill fn — used by BOTH the hot-path capture and the
             // off-hot-path backlog drainer (same per-sentinel LlmQueue + cap).
-            const correctionDistill = (prompt: string, onServed?: (served: { model: string; framework?: string }) => void) =>
+            const correctionDistill = (prompt: string) =>
               correctionLlmQueue.enqueue(
                 'background',
-                () => sharedIntelligence.evaluate(prompt, { model: 'fast', maxTokens: 400, temperature: 0, attribution: { component: 'server:correction-learning' }, ...(onServed ? { onModel: onServed } : {}) }), // attribution for /metrics/features
+                () => sharedIntelligence.evaluate(prompt, { model: 'fast', maxTokens: 400, temperature: 0, attribution: { component: 'server:correction-learning' } }), // attribution for /metrics/features
                 0.3,
-              );
-
-            // A lasting wish at its first mention (spec §3.5a). Read live, off by default. The second question has its
-            // own name, so sessions.componentFrameworks.overrides can send it to the measured model.
-            const firstMention = {
-              enabled: () => liveConfig.get<boolean | undefined>('monitoring.correctionLearning.firstMention', undefined) === true,
-              judge: async (prompt: string) => {
-                let served: { model: string; framework?: string } | undefined;
-                const text = await correctionLlmQueue.enqueue(
-                  'background',
-                  () => sharedIntelligence.evaluate(prompt, { model: 'balanced', maxTokens: 200, temperature: 0, attribution: { component: 'server:correction-learning/lasting' }, onModel: (info) => { served = info; } }),
-                  0.3,
-                );
-                return { text, served };
-              },
-            };
-            // The gate normally runs once a week. A record that may count at once asks it at once, for first mentions
-            // only; if that fails, the weekly run finds the record still open.
-            const onCorrectionRecorded = (record: import('../monitoring/CorrectionLedger.js').CorrectionRecord) => {
-              recordCorrectionClassReview(record);
-              if (record.firstMention?.qualifies !== true || record.status !== 'open') return;
-              void askFirstMentionGate(record.topicId);
-            };
-            const askFirstMentionGate = (topicId: number | null): Promise<void> =>
-              fetch(`http://localhost:${config.port}/corrections/analyze`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken}`, 'X-Instar-Origin': 'correction-loop' },
-                body: JSON.stringify({ firstMentionOnly: true }),
-                signal: AbortSignal.timeout(30_000),
-              }).then(
-                (r) => { if (!r.ok) correctionAudit({ decision: 'first-mention-later', topicId, detail: `answer ${r.status}` }); },
-                () => { correctionAudit({ decision: 'first-mention-later', topicId, detail: 'no answer' }); },
               );
 
             // Off-hot-path drainer. Single-flight (a `draining` guard prevents an
@@ -21496,8 +21464,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   rateCeiling: { maxPerWindow: cl.distillPerTopicRatePerMinute ?? 8, windowMs: 60_000 },
                   backlog: captureBacklog,
                   audit: correctionAudit,
-                  onRecorded: onCorrectionRecorded,
-                  firstMention,
+                  onRecorded: (record) => recordCorrectionClassReview(record),
                 },
                 {
                   topicId: entry.topicId ?? null,
@@ -21547,8 +21514,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     rateCeiling: { maxPerWindow: cl.distillPerTopicRatePerMinute ?? 8, windowMs: 60_000 },
                     backlog: captureBacklog,
                     audit: (e) => correctionAudit({ ...e, trigger: 'jev' }),
-                    onRecorded: onCorrectionRecorded,
-                    firstMention,
+                    onRecorded: (record) => recordCorrectionClassReview(record),
                   },
                   {
                     topicId: signal.topicId,
@@ -21576,26 +21542,6 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (typeof backlogTimer.unref === 'function') backlogTimer.unref();
             }
 
-            // Notes from before wishes were judged at their first mention: a few every five minutes, only while the file
-            // that names their original messages is there.
-            if (!correctionMode.failuresOnly) {
-              const { OlderWishes } = await import('../monitoring/olderWishes.js');
-              const olderWishes = new OlderWishes({
-                file: path.join(config.stateDir, 'state', 'older-wishes.json'),
-                messageLog: path.join(config.stateDir, 'telegram-messages.jsonl'),
-                ledger: correctionLedger,
-                owner: () => telegram?.getLearningOwner(),
-                distill: correctionDistill,
-                judge: firstMention.judge,
-                available: () => {
-                  const r = quotaTracker?.getRecommendation();
-                  return firstMention.enabled() && llmCircuitAvailable() && r !== 'critical' && r !== 'stop';
-                },
-                askGate: () => askFirstMentionGate(null),
-                audit: correctionAudit,
-              });
-              setInterval(timedTick('server:olderWishes', () => { void olderWishes.run(); }), 5 * 60_000).unref();
-            }
             (globalThis as Record<string, unknown>).__instarCorrectionLearningWired = true;
             (globalThis as Record<string, unknown>).__instarCorrectionCaptureBacklogWired = !!captureBacklog;
             console.log(pc.green(`  Correction sentinel wired (${correctionMode.failuresOnly ? 'failure callouts only' : 'corrections and preferences'} → distill → ledger)`));

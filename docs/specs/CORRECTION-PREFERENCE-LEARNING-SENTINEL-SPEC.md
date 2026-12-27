@@ -158,38 +158,11 @@ The recurrence gate replaces the originally-asserted single-prong with a **three
 
 One cluster produces one route verdict. Before any external side effect, every supporting record is moved in one optimistic-concurrency-guarded SQLite transaction into the same verify window and assigned a durable `route_cluster_id`; any stale member aborts the whole transition and no side effect runs. Verification is cluster-scoped: recurrence of any durable member key reopens the whole cluster with a **fresh window start**, while preference persistence is checked against the one representative key actually written. Reopened clusters remain in the verification scan; the reset start prevents the old occurrence from consuming another reopen, while a genuinely new recurrence can advance the bounded reopen count. This prevents both duplicate routing after a partial lifecycle update and false verification when a sibling paraphrase recurs, while preserving every exact `dedupeKey`.
 
-### 3.5a A lasting wish counts at its first mention
+### 3.5a How saved preferences appear
 
-With `firstMention: true` (off by default, read live) a preference may cross without the recurrence gate. The gate stays for everything else.
+Existing preferences retain their dates and conversation scope. Retired settings and historical assessment data are ignored.
 
-1. **First answer.** The distillation prompt also asks how long the wish holds (`lasting`, `limited`, `once`) and which words name its end. Switched off, the prompt is the same as before, byte for byte.
-2. **Checks in code.** The wish keeps the gate if it is not `lasting`, if the first model or the message itself names an end, if the stored sentence loosens a rule, if the message is longer than the model saw, or if the stored sentence is longer than the start text shows.
-3. **Second answer.** Another model, `server:correction-learning/lasting`, sees the original and the stored sentence and answers four questions in one call: is it lasting, does it give a permission, is it clear alone, does it add anything or hold more widely than the original. Only the measured model counts (a Sonnet model). A missing or unreadable answer, or any answer against it, keeps the gate.
-4. **At once.** A qualifying record asks the gate at once, for first mentions only. If that run fails, the weekly run finds the record still open.
-
-**Switching on takes two settings.** `firstMention: true`, and `server:correction-learning/lasting` in `sessions.componentFrameworks.overrides` set to the engine that serves the measured model. With the first alone, another model may answer: the call is made and nothing ever qualifies. The audit log then says `second-model-not-measured`. Zero kept wishes with that word is a wrong setting, not a quiet week.
-
-The judged sentence itself is stored, with its own summary and confidence, under the group's key. If the same key later comes with another wording, for example the opposite, there are two ways. If the new wording qualifies too, it takes the place of the kept sentence, with its own summary, confidence and answers. The record opens again and is stored at once under the same key, so the start text shows only the later wish. If it does not qualify, the kept sentence stays, and its first mention no longer counts. The count of mentions goes on in both cases. A sentence that loosens a rule never qualifies (`loosens-a-rule`): it would otherwise inherit the count of the rule it contradicts.
-
-In a group of similar sentences only the wish mentioned last counts at its first mention, because an earlier one may be its opposite. Known limit: opposites with different keys that are stored at different times stay as two entries, and the newer one stands first. The same holds for a wish that was stored through a group: it stands under the oldest member's key, and a later opposite is stored under its own. A self-violation pattern is entered by hand and never cleared silently, so it stays when the sentence changes; it may then note the new wish as a violation, and whoever set it has to change it. A group that holds a sentence loosening a rule stays with the recurrence gate. Tool faults never take this way.
-
-**Older notes, judged once.** Notes made before this step existed were never asked. While `state/older-wishes.json` stands in the agent's folder (a list of note, topic and message number, no text), the server asks them the same two questions, five notes every five minutes and only while a model is free.
-
-- The original must be shown: exactly this topic and number in the log, one message only, the owner's own words by the same test as for new wishes (asked again before and after the models answer), written at most 24 hours before the note was made. Otherwise the note is left as it is and counted; so is a note whose message has already left the log.
-- The stored sentence is judged as it stands. If a model does not answer, or if another model than the measured one answers the second question, nothing is stored and the note is asked again, at most three times until the next start of the server. An answer is stored only if the note is still open, unchanged and not judged.
-- A shown original stands in for the weight, for these notes only. The record holds digests of the two judged texts; another stored sentence makes this void. The weight itself does not change.
-- A wish that is taken over keeps the date of its last mention, so it never stands above a newer one and never replaces its sentence.
-- The audit log says apart what was judged (`older-wish-lasting`, `older-wish-no`, `older-wish-later`) and what is really stored (`older-wish-stored`, `older-wish-waits`), with the id of the note and no text.
-
-A wish taken over at its first mention, older or new, also keeps the number of the conversation it was said in (`topicId`, absent means general). It goes to the agent's other machines with the preference. The order at session start reads it.
-
-Taken over does not mean shown at every start: the start text has a limit, and the oldest wishes stand at its end.
-
-After the last note nothing more is done. This part can be removed when the list is empty.
-
-The record keeps both answers, both models, the topic, the message and the time. They stay on this machine: not in the HTTP answers and not in the copy for other machines.
-
-**Newest first, with the switch on or off.** At session start the newest preference stands first. The first line says so: "The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one." Confidence and count decide only between entries of the same time. This part works at once and does not depend on `firstMention`.
+**Newest first.** At session start the newest preference stands first. The first line says so: "The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one." Confidence and count decide only between entries of the same time. This part works at once and does not depend on `firstMention`.
 
 **What was said here comes first.** The start and compaction scripts name their conversation (`X-Instar-Topic`). Then the general preferences, those said in this conversation or to the Chief of Staff, and all of the last 14 days stand first; older ones from other conversations stand behind them; each part newest first. When not everything fits, the older ones from elsewhere are left out first and counted. An entry ends with its time (UTC) instead of confidence and count, and the first line says: "Where two disagree, follow the one with the later time." So a newer wish from elsewhere still wins. Limit: a wish from elsewhere that is older than 14 days can be left out behind older general ones. A start without a conversation, and every page that reads the list, keeps the order by date alone.
 
@@ -300,7 +273,6 @@ This was the first version. Since December 2026 `enabled` is on for new agents, 
 "monitoring": {
   "correctionLearning": {
     "enabled": false,
-    "firstMention": false,         // §3.5a: a lasting wish counts at its first mention
     "minSupport": 4,
     "minDistinctDaysInfraGap": 3,
     "minDistinctDaysPreference": 2,
