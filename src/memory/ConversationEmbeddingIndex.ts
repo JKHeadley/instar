@@ -204,6 +204,12 @@ export class ConversationEmbeddingIndex {
     return r ? r.h : null;
   }
 
+  /** The stored vectors of some messages of one conversation; a message without one is left out. */
+  vectorsOf(ref: string, keys: ReadonlyArray<string>): Map<string, Float32Array> {
+    const rows = this.need().prepare('SELECT key, embedding FROM msg WHERE ref = ? AND embedding IS NOT NULL AND key IN (SELECT value FROM json_each(?))').all(ref, JSON.stringify(keys)) as Array<{ key: string; embedding: Buffer }>;
+    return new Map(rows.filter((r) => r.embedding.byteLength === this.dimensions * 4).map((r) => [r.key, new Float32Array(new Uint8Array(r.embedding).buffer)]));
+  }
+
   /** Insert or replace one row; `embedding` null ⇒ looked at, too short to embed. */
   upsert(row: { ref: string; key: string; platform: IndexPlatform; at: string; fromUser: boolean; hash: string; embedding: Float32Array | null }): void {
     if (row.embedding && row.embedding.length !== this.dimensions) throw new Error(`embedding has ${row.embedding.length} dimensions, the index ${this.dimensions}`);

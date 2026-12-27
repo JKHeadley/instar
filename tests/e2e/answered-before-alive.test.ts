@@ -1,0 +1,53 @@
+// The whole AgentServer: a request the owner has settled comes back with his words, everything else is sent. The server's own
+// index of meanings is used; the two models are scripted. All sentences are invented.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { TopicOperatorStore } from '../../src/users/TopicOperatorStore.js';
+import { FakeEmbedder } from '../helpers/fakeEmbedder.js';
+
+describe('the look for an earlier answer is alive in AgentServer', () => {
+  let server: AgentServer; let home: string; let memory: TopicMemory; const sent: string[] = [];
+  beforeAll(async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'answered-alive-')); const stateDir = path.join(home, '.instar');
+    fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true }); fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'fixture', port: 0 }));
+    const config = {
+      projectName: 'fixture', projectDir: home, stateDir, port: 0, authToken: 'fixture-answered', version: '0.0.0', developmentAgent: true, mobilePairing: { multiRoute: { enabled: false } },
+      sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
+    } as unknown as InstarConfig;
+    new TopicOperatorStore(path.join(stateDir, 'state')).setAuthenticatedOperator(42, { platform: 'telegram', uid: '7001', displayName: 'Robin' }, { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: '7001', messageId: '1' });
+    memory = new TopicMemory(stateDir); await memory.open(); const at = (m: number) => new Date(Date.now() - 6 * 86_400_000 + m * 60_000).toISOString();
+    memory.insertMessage({ messageId: 501, topicId: 42, text: 'Should the garden lights switch off at midnight every evening?', fromUser: false, timestamp: at(0), sessionName: null });
+    memory.insertMessage({ messageId: 502, topicId: 42, text: 'Yes, off at midnight.', fromUser: true, timestamp: at(3), sessionName: null, telegramUserId: 7001, forwarded: false });
+    const intelligence = { evaluate: async (_p: string, o?: { attribution?: { component?: string } }) => (o?.attribution?.component === 'AnsweredBeforeJudge' ? '{"same": 1, "difference": "", "kind": "other", "words": "off at midnight"}' : '{"pass": true, "rule": "", "issue": "", "suggestion": ""}') } as unknown as IntelligenceProvider;
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'fixture machine' });
+    server = new AgentServer({
+      conversationEmbedder: new FakeEmbedder(),
+      config, state: new StateManager(stateDir), intelligence, topicMemory: memory, messagingToneGate: new MessagingToneGate(intelligence),
+      sessionManager: { listRunningSessions: () => [], getSession: () => null, clearInjectionTracker: () => {}, on: () => {} } as never,
+      telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } } as never,
+    });
+    await server.start();
+  }, 30_000);
+  afterAll(async () => { await server?.stop(); memory?.close(); if (home) SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'answered-alive-fixture' }); });
+
+  const reply = (text: string) => request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-answered').send({ text });
+  it('hands the repeated question back with the number of his answer, and sends a report', async () => {
+    expect(server.conversationEmbeddings).not.toBeNull();
+    const held = await reply('Should the garden lights switch off at midnight, or stay on?');
+    expect(held.status).toBe(422); expect(held.body).toMatchObject({ notSent: true, rule: 'B28_ANSWERED_BEFORE' }); expect(held.body.issue).toContain('message 502');
+    expect(sent).toEqual([]);
+    expect((await reply('The garden lights are repaired.')).status).toBe(200); expect(sent).toEqual(['The garden lights are repaired.']);
+  });
+});
