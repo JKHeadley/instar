@@ -11,11 +11,13 @@ import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 const KEY = 'telegram:150870';
 const TOKEN = 'test-token';
 
-function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean; waitCheck?: unknown }) {
+function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean; waitCheck?: unknown; proof?: string; phone?: boolean }) {
   const a = express();
   if (opts.dashboard) a.use((_req, res, next) => { res.locals.dashboardScopedSession = true; next(); });
+  if (opts.phone) a.use((req, _res, next) => { Object.assign(req, { instarPrincipal: { kind: 'device' }, instarDevicePerson: { ok: true, role: 'owner' } }); next(); });
   const router = express.Router();
   mountProjectMomentumRoutes(router, {
+    ownerScreen: (req) => !!opts.proof && req.header('x-instar-operator-session') === opts.proof,
     enabled: () => opts.enabled,
     syncOn: () => opts.syncOn ?? true,
     readUnion: () => opts.read,
@@ -70,6 +72,25 @@ describe('GET /work/projects/:key/momentum', () => {
     expect(res.status).toBe(200);
     expect(res.body.view).toBe('full');
     expect(res.body.momentum.nodes[0].title).toBe('Root goal');
+  });
+
+  it('the PIN proof beside the bearer opens the full owner view; an empty, foreign or missing proof keeps the neutral one', async () => {
+    const a = app({ enabled: true, proof: 'proof-1', read: { complete: true, entries: [node] } });
+    const get = (headers: Record<string, string>) => request(a).get(`/work/projects/${KEY}/momentum`).set(headers);
+    const bearer = { Authorization: `Bearer ${TOKEN}` };
+    const full = await get({ ...bearer, 'X-Instar-Operator-Session': 'proof-1' });
+    expect([full.status, full.body.view, full.headers['cache-control']]).toEqual([200, 'full', 'no-store']);
+    expect(full.body.momentum.nodes[0]).toMatchObject({ title: 'Root goal', result: 'done thing', forecast: node.data.body.forecast, check: { type: 'pr-merged', spec: '1' } });
+    for (const h of [bearer, { ...bearer, 'X-Instar-Operator-Session': '' }, { ...bearer, 'X-Instar-Operator-Session': 'proof-2' }]) {
+      const r = await get(h);
+      expect([r.status, r.body.view]).toEqual([200, 'neutral']);
+      expect(Object.keys(r.body.momentum.nodes[0]).filter((k) => ['title', 'result', 'forecast', 'check'].includes(k))).toEqual([]);
+    }
+    // The owner's paired phone reads the forecast as before, with no proof of this kind.
+    const phone = await request(app({ enabled: true, phone: true, proof: 'proof-1', read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`);
+    expect([phone.body.view, phone.body.momentum.nodes[0].forecast]).toEqual(['full', node.data.body.forecast]);
+    // The proof alone is no way in.
+    expect((await get({ 'X-Instar-Operator-Session': 'proof-1' })).status).toBe(403);
   });
 
   it('marks the answer incomplete when replication is switched off', async () => {

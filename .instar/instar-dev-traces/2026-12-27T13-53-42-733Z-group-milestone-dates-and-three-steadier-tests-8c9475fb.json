@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-milestone-dates-and-three-steadier-tests",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T13:53:42.733Z",
+  "artifactPath": "upgrades/side-effects/group-milestone-dates-and-three-steadier-tests.md",
+  "artifactSha256": "50f707965fff300026596f5ac930ded117a93a6b68dc0b709102d586d59d0a7f",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/server/projectMomentumRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/github-approval-routes.test.ts",
+    "tests/integration/project-momentum-routes.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-project-milestones.test.ts",
+    "tests/unit/console-secrets.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reading view behind the PIN of the owner, without a new route, field or write, and two changes of test files only. The PIN proof opens one more read, so the security side read that part too.",
+  "eli16Path": "upgrades/side-effects/milestone-dates-and-three-steadier-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-milestone-dates-and-three-steadier-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "90665b1dae19ea4f9ac0425d33509fc83f343cc35939e63a6e381454df8f1431",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2026-12-27T13:53:43.656Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

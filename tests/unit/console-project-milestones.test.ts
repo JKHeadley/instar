@@ -1,0 +1,153 @@
+/**
+ * Target and forecast of each open milestone on an opened project of the Work page. The forecast is free text a session
+ * wrote: a date is shown only when one stands there, the whole text is one tap away, and only the owner's PIN opens it.
+ * All milestones are invented.
+ */
+// @ts-nocheck — the console modules are browser-native ESM (.js), no types.
+import path from 'node:path';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { JSDOM } from 'jsdom';
+
+const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
+const KEY = 'telegram:77';
+const noon = (day: string) => `${day}T12:00:00`; // local time, so the day is the same in every time zone
+const node = (over = {}) => ({ nodeId: 'n', title: 'Paint the boat', status: 'active', target: noon('2026-12-29'), forecast: 'Dec 30-31, when the varnish is dry', ...over });
+const full = (nodes, over = {}) => ({ view: 'full', complete: true, momentum: { nodes }, ...over });
+const neutral = (n = 1) => ({ view: 'neutral', complete: true, momentum: { nodes: Array.from({ length: n }, (_, i) => ({ nodeId: `n${i}`, status: 'active', target: noon('2026-12-29') })) } });
+const model = () => import(path.join(CONSOLE, 'projects-model.js'));
+
+describe('what the row says of a forecast', () => {
+  const check = async (want: Record<string, string>) => { const { forecastLine } = await model(); expect(Object.fromEntries(Object.keys(want).map((t) => [t, forecastLine?.(t)]))).toEqual(want); };
+  it('names one plain date or one plain range', async () => {
+    await check({ 'Dec 30': 'Forecast Dec 30', '2026-12-30': 'Forecast Dec 30', [noon('2026-12-30')]: 'Forecast Dec 30', '29 December, if the review is quick': 'Forecast Dec 29', 'Ready by December 30th, 2026. Two are left': 'Forecast Dec 30',
+      'Dec 30-31': 'Forecast Dec 30-31', 'Dec 30 to 31': 'Forecast Dec 30-31', 'Dec 30 until 31': 'Forecast Dec 30-31', '2026-12-30 to 2026-12-31': 'Forecast Dec 30-31', 'Dec 30 to Jan 2': 'Forecast Dec 30 to Jan 2' });
+  });
+  it('points to the sentence when dates stand there in any other way', async () => {
+    await check(Object.fromEntries(['not before Dec 30', 'Dec 30 at the earliest', 'from Dec 30', 'after Dec 30', 'April 31', '2026-13-40', '2026-02-29', 'Dec 30 and Jan 4', 'Dec 30 and 31', 'Dec 30 or 31', '30-31 December', 'Dec 31 to 30', 'Dec 30 to early January',
+      'Dec 12 the review, then Jan 5 the launch', 'Dec 1, Dec 5, Dec 9', 'moved from Dec 30 to Jan 4'].map((t) => [t, 'See forecast'])));
+  });
+  it('says that there is none when none stands there, and never works one out', async () => {
+    await check(Object.fromEntries(['', 'in three days', 'next week', 'tonight', 'Dec 2026', 'it may 5 times fail', 'version 1.3.27'].map((t) => [t, 'Forecast: No date recorded'])));
+  });
+});
+
+describe('the milestones of an opened project', () => {
+  let answers; let asked; let kept;
+  beforeEach(() => {
+    vi.resetModules();
+    const w = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/dashboard/console/#/work/board', pretendToBeVisual: true }).window;
+    for (const k of ['document', 'location', 'history', 'HTMLElement', 'Node', 'CSS', 'MutationObserver', 'getSelection', 'requestAnimationFrame', 'cancelAnimationFrame']) if (k in w) globalThis[k] = w[k];
+    Object.assign(globalThis, { window: w, localStorage: w.localStorage });
+    w.localStorage.setItem('instar_token', 'plain');
+    asked = []; kept = 'proof-1'; answers = { owner: full([node()]), plain: neutral(), status: 200 };
+    globalThis.fetch = vi.fn(async (url, o = {}) => {
+      const u = String(url);
+      if (u === '/dashboard/unlock-check') return { ok: true, status: 200, json: async () => ({ accepted: true }) };
+      if (u === '/dashboard/unlock') return { ok: true, status: 200, json: async () => ({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + 600_000).toISOString() }) };
+      asked.push([u, o.headers]);
+      return { ok: answers.status === 200, status: answers.status, json: async () => (o.headers['X-Instar-Operator-Session'] === kept ? answers.owner : answers.plain) };
+    });
+  });
+  /** One project row, opened by the person; `unlocked`: the PIN was typed in this page before. */
+  let ui;
+  const fold = (s, open) => { const row = s.querySelector('.project-row'); row.open = open; row.dispatchEvent(new window.Event('toggle')); };
+  async function opened(unlocked = true, lastsMs = 600_000) {
+    ui = await import(path.join(CONSOLE, 'ui.js'));
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    if (unlocked) ui.rememberOperatorSession({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + lastsMs).toISOString() });
+    const s = projectsSection({ couldNotCheck: [], projects: [{ key: KEY, title: 'Boats', state: 'moving', stateWords: 'Moving' }] });
+    document.body.replaceChildren(s);
+    expect(asked).toEqual([]); // A closed row asks for nothing.
+    fold(s, true);
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 0));
+    return s;
+  }
+  const lines = (s) => [...s.querySelectorAll('.project-milestones li')].map((li) => [li.querySelector('span').textContent, li.querySelector('.project-dates > span').textContent, li.querySelector('summary')?.textContent ?? li.querySelector('.project-dates > span:last-child').textContent]);
+
+  it('target and forecast stand side by side, the soonest first, and one tap shows the whole forecast as text', async () => {
+    answers.owner = full([node({ title: 'Launch <b>it</b>', target: noon('2027-01-05'), forecast: '<img src=x> next week' }), node(), node({ title: 'Buy wood', status: 'done' }), node({ title: 'Sell it', status: 'dropped' }), node({ title: 'Name it', target: 'soon', forecast: '' }), node({ title: 'Test it', target: noon('2027-01-09'), forecast: 'not before Jan 9' })]);
+    const s = await opened();
+    expect(asked).toEqual([[`/work/projects/${encodeURIComponent(KEY)}/momentum`, { Authorization: 'Bearer plain', 'X-Instar-Operator-Session': 'proof-1' }]]);
+    expect(lines(s)).toEqual([
+      ['Paint the boat', 'Target Dec 29', 'Forecast Dec 30-31'],
+      ['Launch <b>it</b>', 'Target Jan 5', 'Forecast: No date recorded'],
+      ['Test it', 'Target Jan 9', 'See forecast'],
+      ['Name it', 'No target recorded', 'Forecast: No date recorded']]);
+    const [a, b] = s.querySelectorAll('.project-milestones details');
+    expect([a.open, a.querySelector('p').textContent, b.querySelector('p').textContent]).toEqual([false, 'Dec 30-31, when the varnish is dry', '<img src=x> next week']);
+    expect(s.querySelector('.project-milestones img, .project-milestones b')).toBeNull();
+  });
+
+  it('without the PIN it names the next target and offers to unlock; only that tap asks, and then the forecasts stand there', async () => {
+    answers.plain = neutral(2);
+    const s = await opened(false);
+    const box = s.querySelector('.project-milestones');
+    expect(box.querySelector('.need-sub').textContent).toBe('2 open milestones. Next target Dec 29.');
+    expect([box.querySelector('button').textContent, document.querySelector('.pin-input')]).toEqual(['Forecast: unlock to see', null]);
+    box.querySelector('button').click();
+    await vi.waitFor(() => expect(document.querySelector('.pin-input')).not.toBeNull());
+    document.querySelector('.pin-input').value = 'invented';
+    document.querySelector('.pin-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(lines(s)).toEqual([['Paint the boat', 'Target Dec 29', 'Forecast Dec 30-31']]));
+  });
+
+  it('nothing is added when there are no open milestones, when it is switched off, or when it cannot be read', async () => {
+    for (const [status, owner] of [[200, full([])], [200, full([node({ status: 'done' })])], [503, {}], [403, {}], [500, {}]]) {
+      asked = []; Object.assign(answers, { status, owner });
+      const s = await opened();
+      expect(s.querySelector('.project-milestones').childNodes.length).toBe(0);
+      vi.resetModules();
+    }
+  });
+
+  const LOCKED = '1 open milestone. Next target Dec 29.Forecast: unlock to see';
+  const words = (s) => s.querySelector('.project-milestones').textContent;
+
+  it('a lock and the end of the unlock take the forecasts off the page at once', async () => {
+    let s = await opened();
+    expect(words(s)).toContain('when the varnish is dry');
+    ui.forgetOperatorSession();
+    expect(words(s)).toBe('');
+    await vi.waitFor(() => expect(words(s)).toBe(LOCKED));
+    asked = []; vi.resetModules();
+    s = await opened(true, 6_000); // the page counts an unlock as over five seconds before its end
+    expect(words(s)).toContain('when the varnish is dry');
+    await vi.waitFor(() => expect(words(s)).toBe(LOCKED), { timeout: 3_000 });
+  });
+
+  it('a closed row keeps nothing, and opening it again reads again', async () => {
+    const s = await opened();
+    fold(s, false);
+    expect([words(s), asked.length]).toEqual(['', 1]);
+    fold(s, true);
+    expect(words(s)).toBe('');
+    await vi.waitFor(() => expect(words(s)).toContain('Forecast Dec 30-31'));
+    expect(asked.length).toBe(2);
+  });
+
+  it('an answer that comes after the lock or after closing is thrown away', async () => {
+    const real = globalThis.fetch; let let_go; const gate = new Promise((r) => { let_go = r; });
+    globalThis.fetch = vi.fn(async (url, o) => { const r = await real(url, o); if (o?.headers?.['X-Instar-Operator-Session']) await gate; return r; });
+    const s = await opened();
+    ui.forgetOperatorSession();
+    await vi.waitFor(() => expect(words(s)).toBe(LOCKED));
+    let_go(); await new Promise((r) => setTimeout(r, 0));
+    expect(words(s)).toBe(LOCKED);
+    fold(s, false); fold(s, true); fold(s, false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(words(s)).toBe('');
+  });
+
+  it('the view of the short-lived dashboard sign-in does not hang on the PIN', async () => {
+    answers.plain = full([node()]);
+    const s = await opened(false);
+    ui.forgetOperatorSession();
+    expect([words(s).includes('Forecast Dec 30-31'), asked.length]).toEqual([true, 1]);
+  });
+
+  it('says when not every machine could be read', async () => {
+    answers.owner = full([node()], { complete: false });
+    expect((await opened()).querySelector('.project-milestones').textContent).toContain('Not every machine could be read, so this may not be everything.');
+  });
+});

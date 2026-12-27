@@ -11,6 +11,7 @@ import express from 'express';
 import request from 'supertest';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 import { mountMobilePermissionsRoutes, permissionPresenceMessage, type MobilePermissionsDeps, type ActionResult } from '../../src/server/mobilePermissionsRoutes.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
@@ -64,7 +65,8 @@ function setup(opts: { withPort?: boolean; live?: { head: string } } = {}) {
     const created = svc.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST, ...(person ?? {}) });
     if (!created.ok) throw new Error('setup');
     svc.devices.applyConfirm(created.device.id, { ok: true });
-    svc.devices.setPresenceKey(created.device.id, presence.publicKey);
+    // Kept by name: by date, a first request in the same millisecond as this approval would leave the phone out.
+    markApproverForTest(svc, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
   return { app, calls, pair, dir, live };
@@ -143,7 +145,7 @@ describe('POST /mobile/github/approvals/:pr/approve', () => {
     const c = setup({ withPort: false });
     const owner = c.pair();
     const r = await send(c.app, owner, '/mobile/permissions/challenge', { action: 'github-approval', target: '3478', headSha: HEAD });
-    expect(r.status).toBe(503);
+    expect(r.status, JSON.stringify(r.body)).toBe(503);
     expect(r.body.error).toBe('github-approval-unavailable');
   });
 });

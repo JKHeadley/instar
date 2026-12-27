@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-27T13:54:05.818Z",
+  "slug": "group-milestone-dates-and-three-steadier-tests",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 137,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/projects-model.js",
+      "dashboard/console/projects.js",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 133,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "90665b1dae19ea4f9ac0425d33509fc83f343cc35939e63a6e381454df8f1431",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reading view behind the PIN of the owner, without a new route, field or write, and two changes of test files only. The PIN proof opens one more read, so the security side read that part too.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T13-53-42-733Z-group-milestone-dates-and-three-steadier-tests-8c9475fb.json",
+      "hash": "bbcfa73e81a2304a1817f223034d02e84992c057",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-milestone-dates-and-three-steadier-tests.md",
+      "hash": "28d34e8466669888091382234f525e427b594ba9",
+      "stagedHash": "28d34e8466669888091382234f525e427b594ba9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 314
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1313
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1729
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "00c71180866b7686531e98a434ec8f4cd5ca1260",
+        "stagedBlob": "c279ad5b69bb6df778823e81e4eea3490eb70fcb"
+      },
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": "25742d52f0f5fbed132c283f7145155730d173b3",
+        "stagedBlob": "1ace3a2b87e1bbeaf4ef8f0e2b87f12b76041bbc"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 67,
+        "deleted": 3,
+        "baseBlob": "8d0ec9ae1ebeeeb834804204650f60f8f8fa007b",
+        "stagedBlob": "bad73f9ee5db444c5703df67b462766587c65e4e"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "dd7073354bd1fc80ba37b206e567ed4b83086583",
+        "stagedBlob": "e33779c73429e38f136a178d46e244911c120ca9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "194ce14448d06224fe2e5bab70468d73c3ce740c",
+        "stagedBlob": "f55ce417085536c9a3bb60339752fd16604bc523"
+      }
+    ]
+  }
+}

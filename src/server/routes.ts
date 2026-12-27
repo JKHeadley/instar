@@ -3942,6 +3942,7 @@ export function createRoutes(ctx: RouteContext): Router {
     waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
     // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    ownerScreen: (req) => { const token = req.headers['x-instar-operator-session']; return typeof token === 'string' && ctx.verifyDashboardOperatorSession?.(token) === true; },
     // s12 S12b: the acknowledgement routes and the fix view (absent unless the S12b pass is built).
     ownerFix: () => ctx.projectMomentumOwnerFix ?? null,
     s12bGateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),

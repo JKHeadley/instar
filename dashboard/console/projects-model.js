@@ -134,6 +134,65 @@ export function projectsView(data, now = Date.now()) {
   return { ok: true, active, finished, paused, loose, line, empty, off, count: active.length + finished.length + paused.length };
 }
 
+// ── Target and forecast of each milestone (GET /work/projects/:key/momentum) ───────────────────────
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH = '(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?';
+const DAY = '(\\d{1,2})(?:st|nd|rd|th)?(?![\\d:.]*\\d)';
+const DATE = new RegExp(`(\\d{4})-(\\d{2})-(\\d{2})(?:T[\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2})?)?|\\b${MONTH} ${DAY}(?:, (\\d{4}))?|\\b${DAY} ${MONTH}(?: (\\d{4}))?\\b`, 'g');
+const TO = '\\s?(?:-|–|to|until)\\s?';
+/** Words that make a date say something else than "then": the sentence itself is one tap away. */
+const UNSURE = /\b(?:not?|never|before|after|earliest|latest|later|from|between|since|or|than|instead|was|were|missed|moved|slipped|unless)\b/i;
+
+/**
+ * What the row says of a forecast, which is free text a session wrote: "Forecast Dec 30" or "Forecast Dec 30-31" when one
+ * plain date or one plain range stands there, "See forecast" when dates stand there in any other way, else that there is none.
+ */
+export function forecastLine(text) {
+  const all = String(text || ''), see = 'See forecast';
+  const found = [...all.matchAll(DATE)].map((m) => {
+    // With a clock time it is a moment, shown in local time as the target is.
+    const at = m[1] !== undefined && m[0].includes('T') ? new Date(m[0]) : null;
+    const [year, month, day] = at ? [at.getFullYear(), at.getMonth(), at.getDate()] : m[1] !== undefined ? [Number(m[1]), Number(m[2]) - 1, Number(m[3])]
+      : [Number(m[6] ?? m[9]) || null, MONTHS.indexOf((m[4] ?? m[8]).slice(0, 3).toLowerCase()), Number(m[5] ?? m[7])];
+    return { year, month, day, monthFirst: m[4] !== undefined && m[6] === undefined, from: m.index, to: m.index + m[0].length };
+  });
+  if (!found.length) return 'Forecast: No date recorded';
+  const real = (d) => { const t = new Date(d.year ?? 2028, d.month, d.day); return t.getMonth() === d.month && t.getDate() === d.day; };
+  const [a, b] = found, last = b ?? a;
+  const sentence = all.slice(0, a.from).split(/[;!?\n]|\.\s/).pop() + all.slice(a.from, last.to).replace(/\./g, '') + all.slice(last.to).split(/[;!?\n]|\.(?:\s|$)/)[0];
+  if (found.length > 2 || !found.every(real) || UNSURE.test(sentence) || /\d\s?(?:-|–|to|until|and|\/|&|,)\s?$/.test(all.slice(0, a.from))) return see;
+  const short = (d) => new Date(2028, d.month, d.day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  let end = b;
+  const rest = all.slice(last.to), more = new RegExp(`^${TO}${DAY}(?! ?${MONTH})`).exec(rest);
+  if (more && !b && a.monthFirst) end = { ...a, day: Number(more[1]), to: a.to + more[0].length };
+  else if (b && !new RegExp(`^${TO}$`).test(all.slice(a.to, b.from))) return see;
+  if (/^\s?(?:(?:-|–|and|\/|&|,)\s?\d{1,2}(?![\d:])|(?:to|until)\b)/.test(all.slice((end ?? a).to))) return see;
+  if (!end) return `Forecast ${short(a)}`;
+  // Backwards is no range; without years, up to half a year ahead is.
+  const ahead = a.year && end.year ? (end.year - a.year) * 12 + end.month - a.month : (end.month - a.month + 12) % 12;
+  if (!real(end) || ahead < 0 || ahead > 6 || (ahead === 0 && end.day <= a.day)) return see;
+  return ahead === 0 && short(a).endsWith(String(a.day)) ? `Forecast ${short(a)}-${end.day}` : `Forecast ${short(a)} to ${short(end)}`;
+}
+
+/**
+ * The open milestones of one project: name, target and forecast. Null when there is nothing to show. The view without the
+ * owner's proof has no names and no forecast: it gives the count and the next target, and `locked`.
+ */
+export function milestonesView(data) {
+  const nodes = data && data.momentum && Array.isArray(data.momentum.nodes) ? data.momentum.nodes : [];
+  const at = (n) => { const t = Date.parse(n.target); return Number.isFinite(t) ? t : Infinity; };
+  const open = nodes.filter((n) => n && (n.status === 'planned' || n.status === 'active')).sort((x, y) => at(x) - at(y));
+  if (!open.length) return null;
+  const target = (n) => (at(n) === Infinity ? 'No target recorded' : `Target ${shortDate(n.target)}`);
+  const note = data.complete === false ? 'Not every machine could be read, so this may not be everything.' : null;
+  if (data.view !== 'full') return { locked: true, note, line: `${open.length} open milestone${open.length === 1 ? '' : 's'}. ${at(open[0]) === Infinity ? 'No target recorded' : `Next target ${shortDate(open[0].target)}`}.` };
+  return { locked: false, note, rows: open.map((n) => {
+    const text = String(n.forecast || '').trim();
+    return { title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };
+  }) };
+}
+
 // ── Project apps (docs/specs/project-apps.md §3.5) ──────────────────────────────────────────────
 // The server adds apps / offers / answers / addable to a row only when the feature is on; a row
 // without them has no apps. Every address comes from the server's own console route, and only a
