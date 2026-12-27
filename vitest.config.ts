@@ -10,7 +10,8 @@ import { withTestRunnerBound } from './tests/setup/test-runner-bound.config-eval
 const unitWorkers = resolveUnitLaneWorkers();
 
 class StartFirstSequencer extends BaseSequencer {
-  async sort(specs: WorkspaceSpec[]) { return startFirst(await super.sort(specs)); }
+  async sort(specs: WorkspaceSpec[]) { const list = startFirst(await super.sort(specs)); if (process.env.TRIAL_ORDER === 'reversed') list.reverse();
+    const leak = list.filter((s) => s.moduleId.includes('leaves-behind')); const rest = list.filter((s) => !leak.includes(s)); rest.splice(20, 0, ...leak); return rest; }
 }
 
 export default defineConfig(withTestRunnerBound('unit', {
@@ -40,7 +41,7 @@ export default defineConfig(withTestRunnerBound('unit', {
     // nativeModuleHealth is LAST in setup order, so its teardown runs FIRST —
     // teardowns run in reverse, and the banner belongs closest to the summary.
     globalSetup: ['tests/setup/build-dist.globalSetup.ts', 'tests/setup/real-embedding-model.globalSetup.ts', 'tests/setup/nativeModuleHealth.globalSetup.ts'],
-    setupFiles: ['./tests/vitest-setup.ts'],
+    setupFiles: ['./tests/vitest-setup.ts', './tests/setup/leak-guard.ts'],
     environment: 'node',
     // Includes the bounded Supertest connect-retry window used under macOS
     // loopback pressure. Tests with genuinely longer waits declare their own cap.
