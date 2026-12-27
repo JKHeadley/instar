@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T19:56:47.122Z",
+  "slug": "group-map-filter-and-checked-text",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 39,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/maturation-board.js",
+      "src/core/MessagingToneGate.ts",
+      "src/core/specConstitutionCheckLedger.ts",
+      "src/data/awareness/spec-approval-constitution-check.md"
+    ],
+    "addedLines": 24,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "84f5e6904100d560c55868d7616222145bfc8d619d1383570441e546e5ef9f71",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of what one page shows and of what one check compares; no route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T19-56-22-733Z-group-map-filter-and-checked-text-37efff58.json",
+      "hash": "447e0271223a85bb054e912383dc683867f3aa6d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-map-filter-and-checked-text.md",
+      "hash": "2d13ed528979ae706b61f862bfec80758d509d6b",
+      "stagedHash": "2d13ed528979ae706b61f862bfec80758d509d6b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 96
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1068
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1349
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/maturation-board.js",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "6e592ab2ec5bb2535c35f8d248e37473ddd646a4",
+        "stagedBlob": "6f3cfb185240371e9e8a6f7a6883415c7c813657"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "301be50f49bfc4a706a7c574ce167db640893033",
+        "stagedBlob": "ae184a5ee1da027d608fba8a6ba4ae717e7356a7"
+      },
+      {
+        "path": "src/core/specConstitutionCheckLedger.ts",
+        "added": 15,
+        "deleted": 8,
+        "baseBlob": "4b64c7c2711cfb0598bb98e15cc81f5ac435cc66",
+        "stagedBlob": "7219352c1896182c3251846563227777ff3b3235"
+      },
+      {
+        "path": "src/data/awareness/spec-approval-constitution-check.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "423765907951e77304c28bb3f09e96600747f22a",
+        "stagedBlob": "b0e697303add82c58bf246c04b1998eee7e01b34"
+      }
+    ]
+  }
+}

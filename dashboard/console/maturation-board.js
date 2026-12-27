@@ -83,20 +83,22 @@ function draw(main, board, nav, pace = null) {
     el('a', { class: 'mb-link qh-entry', href: nav.href ? nav.href('?s=quality') : QUALITY_HREF, text: 'Quality history charts' }),
     pace);
 
-  // 2. The glance: one square per feature, coloured by group; a dot marks "no fix planned".
+  // The glance: one square per feature, coloured by group; a dot marks "no fix planned".
   const legend = el('div', { class: 'mb-legend' }, GROUPS.filter((g) => counts[g.id]).map((g) => el('button', {
     type: 'button', class: `mb-key${st.g === g.id ? ' on' : ''}`, 'data-tone': g.tone,
     onclick: () => set({ g: st.g === g.id ? '' : g.id, open: '' }),
   }, el('span', { class: 'mb-swatch' }), el('span', { class: 'mb-key-label', text: g.label }), el('span', { class: 'mb-key-n', text: String(counts[g.id]) }))));
-  const map = el('div', { class: 'mb-map', role: 'img', 'aria-label': GROUPS.filter((g) => counts[g.id]).map((g) => `${counts[g.id]} ${g.label.toLowerCase()}`).join(', ') },
-    squares(features).map((s) => el('button', {
+  const shown = filterRows(features, { q: st.q, nobody: st.nobody });
+  const mapCounts = groupCounts(shown);
+  const map = el('div', { class: 'mb-map', role: 'img', 'aria-label': GROUPS.filter((g) => mapCounts[g.id]).map((g) => `${mapCounts[g.id]} ${g.label.toLowerCase()}`).join(', ') || 'No matching features' },
+    squares(shown).map((s) => el('button', {
       type: 'button', class: `mb-sq${s.nobody ? ' nobody' : ''}`, 'data-tone': s.tone, title: s.title, 'aria-label': s.title,
       onclick: () => set({ f: s.id, open: s.group }),
     })));
   const glance = el('section', { class: 'mb-glance' }, map, legend,
     el('p', { class: 'mb-hint', text: 'Each square is one feature. The colour says how it is doing. A white dot means no fix is planned yet; no dot means a fix is planned or under way. Tap a colour to show only that group.' }));
 
-  // 3. Tools: one search box, one switch and a sort choice.
+  // Tools: one search box, one switch and a sort choice.
   const search = el('input', { type: 'search', class: 'mb-search', placeholder: 'Find a feature', value: st.q || '', 'aria-label': 'Find a feature' });
   let t = null;
   search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => set({ q: search.value.trim() }), 250); });
@@ -130,7 +132,7 @@ function draw(main, board, nav, pace = null) {
     return el('section', { class: 'mb-group' }, head, body);
   }).filter(Boolean);
 
-  setKids(main, hero, coveragePanel(lastCoverage, ladderApi), glance, tools,
+  setKids(main, hero, coveragePanel(lastCoverage, ladderApi), tools, glance,
     sections.length ? el('div', { class: 'mb-groups' }, sections) : el('p', { class: 'mb-sub', text: 'Nothing matches.' }),
     sourcesNote(board));
 
