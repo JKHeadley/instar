@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { contextLayersRoot } from './clearSeedPointer.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { PROBE_TYPES } from './foldProbe.js';
+import { FINAL_GRADES } from './foldGrade.js';
 
 export const FOLD_SHADOW_LOG_MAX_BYTES = 2 * 1024 * 1024;
 /** §16 Phase 2 exit: the shadow-fold count the rung review needs. */
@@ -37,6 +39,10 @@ export interface ShadowFoldRow {
   packet?: { bytes: number; problems: string[] } | null;
   probe?: { questions: number; byType: Record<string, number>; independent: number; coverage: { entries: number; represented: number } } | null;
   grades?: { retained: number; retrievable: number; lost: number; ungraded: number; lostRate: number | null; wouldBe: string; protectedLost: boolean } | null;
+  /** Each audit of the note, in order: its verdict and the kinds of defect it named. */
+  audits?: Array<{ verdict: 'accept' | 'send-back'; kinds: string[] }>;
+  /** Each graded question: did the item stand in the packet, and did the answerer look something up? Tells a gap in the packet from a wrong answer. */
+  questions?: Array<{ type: string; grade: string; present: boolean; lookup: boolean }>;
   /** Wall-clock per step, ms. */
   durations?: Record<string, number>;
   /** Model calls per component (FoldAudit, FoldProbe) and answerer turns. */
@@ -69,10 +75,13 @@ export function codesOnly(row: Omit<ShadowFoldRow, 't'>): Omit<ShadowFoldRow, 't
     // A sub-code is a hyphenated code token (mid-turn, not-json, no-judge): a plain word is never kept.
     return subCode && SUB_CODE.test(subCode) ? `${head}: ${subCode}` : head;
   })();
+  const word = (x: string, known: readonly string[]) => (known.includes(x) ? x : 'redacted');
   const codes = (xs: readonly string[] | undefined) => (xs ?? []).filter(isCode);
   return {
     ...row, reason,
     ...(row.handoff ? { handoff: { ...row.handoff, deficiencies: codes(row.handoff.deficiencies) } } : {}),
+    ...(row.audits ? { audits: row.audits.map((a) => ({ verdict: a.verdict === 'accept' ? 'accept' as const : 'send-back' as const, kinds: codes(a.kinds) })) } : {}),
+    ...(row.questions ? { questions: row.questions.map((q) => ({ type: word(q.type, PROBE_TYPES), grade: word(q.grade, FINAL_GRADES), present: q.present === true, lookup: q.lookup === true })) } : {}),
     ...(row.packet ? { packet: { ...row.packet, problems: codes(row.packet.problems) } } : {}),
   };
 }

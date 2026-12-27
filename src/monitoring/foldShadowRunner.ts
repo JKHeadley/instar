@@ -40,9 +40,9 @@ import type { TopicIntentFile } from '../core/TopicIntent.js';
 import { parseHandoff, verifyHandoff, buildHandoffRequest, type ContextMessage, type IndexMessage, type Handoff } from './foldHandoff.js';
 import { buildFoldPacket, verifyFoldPacket, stageFoldPacket, type TailItem } from './foldPacket.js';
 import { selectProbeMaterial, generateProbeQuestions, type ProbeItems, type FoldedSpan, type ProbeQuestion } from './foldProbe.js';
-import { gradeAnswer, rollUp, type GradeResult } from './foldGrade.js';
+import { gradeAnswer, itemPresent, rollUp, type GradeResult } from './foldGrade.js';
 import { runShadowAnswerer, type AnswererDeps } from './foldShadowAnswerer.js';
-import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
+import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, AUDIT_KIND_QUESTIONS, type AuditKind, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
 import { cleanStop, brakeOnStop, recordAsk, recordBackoff, type CleanStopEvidence, type Tri } from './foldCleanStop.js';
 import { appendShadowFold, readShadowFolds, type ShadowFoldRow } from './foldShadowLog.js';
 import { writeFoldMarker, removeFoldMarkerFor } from './foldMarker.js';
@@ -101,7 +101,8 @@ export interface ShadowRunnerDeps {
     openBackgroundTasks(jsonl: string): number;
   };
   nextCheckInAt(topicKey: string): number | null | undefined;
-  estimate(s: LiveTopicSession): BenefitEstimate;
+  /** `jsonl`: the transcript as `transcript.read` returned it, or null. */
+  estimate(s: LiveTopicSession, jsonl: string | null): BenefitEstimate;
   /** TopicMemory rows of the topic (bounded, oldest first). */
   messages(topicKey: string, limit: number): Array<ContextMessage & IndexMessage>;
   archivedEntryIds(topicKey: string): ReadonlySet<string>;
@@ -120,11 +121,12 @@ type Row = Omit<ShadowFoldRow, 't'>;
 
 /**
  * The send-back request reaches a live session as a first-party turn, so it holds
- * only fixed text and the verifier's own codes. Never the audit's free-text questions
+ * only fixed text (one sentence per kind of defect the audit named) and the verifier's own codes. Never the audit's free-text questions
  * or a deficiency's detail: both derive from a handoff that can quote tool output.
  */
-export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDecisions: number): string[] {
+export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDecisions: number, kinds: readonly AuditKind[] = []): string[] {
   const out = ['Re-check your note against your full context: is everything you called finished really finished, and is everything you still need kept word for word with the right origin?'];
+  for (const k of new Set(kinds)) out.push(AUDIT_KIND_QUESTIONS[k]);
   const codes = [...new Set(deficiencyCodes)].filter((c) => /^[a-z0-9-]{1,64}$/.test(c));
   if (codes.length) out.push(`The checker reported: ${codes.join(', ')}.`);
   if (droppedDecisions > 0) out.push(`${droppedDecisions} recorded decision(s) sit in a stretch you called finished but are not quoted or kept.`);
@@ -145,13 +147,13 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
   if (!brake.ask) return brake.reason === 'not-sampled' ? null : skip(brake.reason);
 
   // 2. Benefit (§7.2): unknown or below the margin ⇒ no ask.
-  const est = d.estimate(s);
+  const jsonl = await d.transcript.read(s);
+  const est = d.estimate(s, jsonl);
   if (est.status !== 'ok') return skip(`estimate-unknown: ${est.reason}`);
   const estimate = { breakEvenTurns: est.breakEvenTurns, expectedRemainingTurns: est.expectedRemainingTurns, cost: est.cost, savingPerTurn: est.savingPerTurn };
   if (!est.worthAsking) return skip(est.belowFloor ? 'below-floor' : 'below-margin', { estimate });
 
   // 3. Clean stop (§7.3).
-  const jsonl = await d.transcript.read(s);
   const evidence: CleanStopEvidence = {
     sessionExists: d.session.exists(s),
     paneIdle: await d.session.paneIdle(s),
@@ -229,6 +231,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     let handoff: Handoff | null = null;
     let verification: ReturnType<typeof verifyHandoff> | null = null;
     let demoted: number[] = [];
+    const audits: NonNullable<Row['audits']> = [];
     const inputs = d.packetInputs(s.topicKey);
     for (;;) {
       calls.handoffTurns++;
@@ -248,14 +251,15 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       const audit = await auditHandoff({ intelligence: d.intelligence }, { handoff, anchorText: inputs.anchorText, ledgerText: inputs.ledgerText, check });
       if (audit.status === 'no-judge') return end('aborted', audit.reason ? `no-judge: ${audit.reason}` : 'no-judge');
       if (audit.status === 'invalid') return end('aborted', `audit-invalid: ${audit.detail}`);
+      audits.push({ verdict: audit.verdict.verdict, kinds: audit.verdict.kinds });
       const dropped = droppedDecisions(handoff, inputs.ledgerDecisions);
       const step = nextAuditStep(sendBacks, audit.verdict, check, { protectedDefect: dropped.keys.length > 0, droppedSpans: dropped.spans });
-      if (step.action === 'decline') return end('declined', 'fold-declined: audit');
+      if (step.action === 'decline') return end('declined', 'fold-declined: audit', { audits });
       if (step.action === 'accept' && verification.ok) break;
-      if (step.action === 'send-back' || (!verification.ok && sendBacks < 1)) { sendBacks++; questions = sendBackQuestions(verification.deficiencies.map((x) => x.code), dropped.keys.length); continue; }
+      if (step.action === 'send-back' || (!verification.ok && sendBacks < 1)) { sendBacks++; questions = sendBackQuestions(verification.deficiencies.map((x) => x.code), dropped.keys.length, audit.verdict.kinds); continue; }
       // A still-deficient handoff: demote the contested spans to the verbatim tail (§7.4).
       demoted = step.spans;
-      if (!verification.ok) return end('declined', 'fold-declined: audit (handoff still deficient)');
+      if (!verification.ok) return end('declined', 'fold-declined: audit (handoff still deficient)', { audits });
       break;
     }
     durations.handoff = d.now() - t0;
@@ -311,17 +315,34 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     durations.probe = d.now() - t2;
     if (ans.status !== 'answered') return end('aborted', `answerer-${ans.status}`, { packet: packetRow, handoff: handoffRow, probe: probeRow });
 
-    const refText = (q: ProbeQuestion) => q.referenceEntryIds.map((id) => [...material.named.entries, ...material.independent].find((e) => e.entryId === id)?.text ?? '').join('\n');
+    const refTexts = (q: ProbeQuestion) => q.referenceEntryIds.map((id) => [...material.named.entries, ...material.independent].find((e) => e.entryId === id)?.text ?? '');
+    /** The item a question was made from, in its own words (the expected answer is a paraphrase). */
+    const itemText = (q: ProbeQuestion): string => {
+      const at = Number(q.sourceRef);
+      switch (q.source) {
+        case 'ledger': return items.ledger.find((l) => l.key === q.sourceRef)?.text ?? '';
+        case 'still-needed': return items.stillNeeded[at] ?? '';
+        case 'open-thread': return items.openThreads[at] ?? '';
+        case 'finished': return items.finished[at]?.outcome ?? '';
+        case 'h1-next': return items.nextStep;
+        case 'span': return '';
+      }
+    };
     const protectedSource = (q: ProbeQuestion) => q.source === 'ledger' || (q.source === 'still-needed' && v.items[Number(q.sourceRef)]?.origin === 'user');
     const grades: GradeResult[] = [];
+    const questionRows: NonNullable<Row['questions']> = [];
     for (const q of qs) {
       const a = ans.answers.find((x) => x.questionId === q.id) ?? { questionId: q.id, answer: '', lookups: [] };
       calls.FoldProbe++;
-      grades.push(await gradeAnswer({ intelligence: d.intelligence }, { question: q, answer: a, reference: refText(q), packetText: packet.text, itemBytes: q.source === 'still-needed' ? v.items[Number(q.sourceRef)]?.text ?? null : null, protectedClass: protectedSource(q) }));
+      const itemBytes = q.source === 'still-needed' ? v.items[Number(q.sourceRef)]?.text ?? null : null;
+      const g = await gradeAnswer({ intelligence: d.intelligence }, { question: q, answer: a, reference: refTexts(q).join('\n'), packetText: packet.text, itemBytes, protectedClass: protectedSource(q) });
+      grades.push(g);
+      const present = [itemText(q), ...refTexts(q)].some((t) => t !== '' && itemPresent(packet.text, t, ''));
+      questionRows.push({ type: q.type, grade: g.final, present, lookup: a.lookups.length > 0 });
     }
     const verdict = rollUp(grades);
     return end('graded', 'shadow-graded', {
-      packet: packetRow, handoff: handoffRow, probe: probeRow,
+      packet: packetRow, handoff: handoffRow, probe: probeRow, audits, questions: questionRows,
       grades: { retained: verdict.counts.retained, retrievable: verdict.counts.retrievable, lost: verdict.counts.lost, ungraded: verdict.counts.ungraded, lostRate: verdict.lostRate, wouldBe: verdict.outcome, protectedLost: grades.some((g) => g.final === 'lost' && g.protectedClass) },
     });
   } catch (e) {

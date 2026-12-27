@@ -37,7 +37,8 @@ import { fenceData, type ProbeQuestion } from './foldProbe.js';
 export const GRADE_COMPONENT = 'FoldProbe';
 export const GRADES = ['retained', 'retrievable', 'lost'] as const;
 export type Grade = typeof GRADES[number];
-export type FinalGrade = Grade | 'ungraded';
+export const FINAL_GRADES = [...GRADES, 'ungraded'] as const;
+export type FinalGrade = typeof FINAL_GRADES[number];
 
 /** Bounds on what the grader is shown. basis: an answer is a few sentences; 4,000 keeps both ends of a long one. */
 const ANSWER_CHARS = 4_000;
