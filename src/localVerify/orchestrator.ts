@@ -38,13 +38,15 @@ export interface UnitProcessTranscript {
   stderr: UnitProcessOutput;
 }
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
-import { FILE_CAUSES_SUFFIX, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import { FILE_CAUSES_SUFFIX, progressQuietMs, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
 import type { OpaqueReach } from './runtimeImportGraph.js';
 import { FLAKY_LIST_PATH, flakyListEligibility, parseFlakyList, type FlakyList, type FlakyListEntry } from './flakyList.js';
 import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
 export const PROGRESS_MAX_BYTES = 64 * 1024;
+/** No test file or case reported for this long at a lane's deadline: hung. The slowest file takes 71 seconds (2026-12-27). */
+export const STILL_MOVING_MS = 10 * 60_000;
 import {
   decideIsolationRerun, evaluateRun, importRelatedEligibility, parseVitestJson, passedByName, successfulLaneFileTimings, withoutNames,
   type FileCounts, type FlakyOnMainFile, type FlakyOnMainTest, type ImportRelatedRefusal, type LaneRunInput, type LaneTotals, type ParsedLaneReport,
@@ -180,7 +182,7 @@ export interface OrchestratorSeams {
   exec(
     command: string,
     args: string[],
-    opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean; captureUnitOutput?: boolean },
+    opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; /** Asked when the deadline is reached: this much longer, or 0 to stop. */ moreTimeMs?: () => number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean; captureUnitOutput?: boolean },
   ): Promise<ExecResult>;
   fs: OrchestratorFs;
   keepUnitTranscripts?(input: {
@@ -840,7 +842,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
   };
 
   /** `sampleLoad`: a lane part (one vitest process) logs step-load at its start and end; short steps do not. */
-  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false, sampleLoad = false) => {
+  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false, sampleLoad = false, moreTimeMs?: () => number) => {
     if (sampleLoad) logStepLoad(step, 'start');
     const t0 = seams.now();
     const r = await seams.exec(command, args, {
@@ -848,6 +850,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       onPid: (pid) => { ourPids.add(pid); },
       ...(signal ? { signal } : {}),
       ...(captureUnitOutput ? { captureUnitOutput } : {}),
+      ...(moreTimeMs ? { moreTimeMs } : {}),
     });
     // Per-step timing (metadata only): the Acceptance measurement reads these.
     seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.signal ? { signal: r.signal } : {}), ...(r.aborted ? { stoppedEarly: true } : {}) });
@@ -1528,7 +1531,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         laneEnv.AUDIT_CHANGE_HEAD_SHA = changeHead;
       }
       const t = seams.now();
-      const laneDeadlineAt = t + d.lanes[lane.name];
+      let laneDeadlineAt = t + d.lanes[lane.name];
       type Part = { raw?: string; report: ParsedLaneReport | null; status: number | null; signal: string | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
       /**
        * One vitest process of this lane. `afterFirst`: it runs the rest of a lane whose first part
@@ -1556,6 +1559,16 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           if (left <= 0) throw new RunError(`deadline:${key}`, 'the lane deadline was spent before the rest of the lane started');
           return budget(left);
         };
+        // At its deadline a lane whose tests still report is slow, not hung: it goes on, up to the run's total.
+        const moreTimeMs = () => {
+          const size = reporter && seams.fs.size ? seams.fs.size(progressPath) : null;
+          const quietMs = size !== null && size <= PROGRESS_MAX_BYTES ? progressQuietMs(seams.fs.readFile(progressPath), seams.now()) : null;
+          const more = quietMs !== null && quietMs < 0 ? Math.min(STILL_MOVING_MS, remaining()) : 0;
+          if (more <= 0) return 0;
+          laneDeadlineAt = Math.max(laneDeadlineAt, seams.now() + more);
+          seams.log({ event: 'deadline-extended', step: key, quietMs, moreMs: more });
+          return more;
+        };
         if (key === `${lane.name}-first`) collectEvidence(() => { startedFirstParts.add(lane.name); });
         let r: Awaited<ReturnType<typeof exec>>;
         try {
@@ -1567,7 +1580,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             path.join(binDir, 'vitest'),
             ['run', '--config', lane.config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${reportPath}`,
               ...fileArgs],
-            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit', true,
+            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit', true, moreTimeMs,
           );
         } catch (e) {
           if (e instanceof RunError && e.step.startsWith('deadline:')) {
