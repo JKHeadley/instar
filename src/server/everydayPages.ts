@@ -20,6 +20,7 @@ const always = (): null => null;
 const RULES = {
   // Learned
   'skill.verdict': always,
+  'correction.words': always,
   'skill.pending': (f) => (f.harm === false ? null : 'harmed'),
   'skill.unlock': always,
   'skill.lifecycle': () => 'not-everyday',
