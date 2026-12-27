@@ -28137,6 +28137,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         // ── Duplicate-session stand-down producer deps ──
         selfMachineId: () => _meshSelfId ?? null,
+        selfMachineName: () => _meshSelfId ? verifiedEntityName(_meshSelfId, machinePoolRegistry?.getCapacity(_meshSelfId)?.nickname) : null,
         standDown: _standDownRegistry
           ? {
             register: (req, selfId) => {

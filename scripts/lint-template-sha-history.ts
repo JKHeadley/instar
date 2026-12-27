@@ -5,7 +5,7 @@
  *
  * Spec: docs/specs/telegram-delivery-robustness.md § 7.
  *
- * Asserts that historical shipped Telegram and Slack reply templates
+ * Asserts that historical shipped Telegram, Slack and app reply templates
  * (across the last N first-parent commits) are either the current bundled
  * template or in their respective prior-shipped SHA allowlists.
  *
@@ -137,9 +137,11 @@ export function lintTemplateShaHistory(): LintResult {
   };
 }
 
-/** Protect the same shipped-template migration contract for Slack agents. */
-export function lintSlackTemplateShaHistory(priorShas: ReadonlySet<string> = PRIOR_SHIPPED_SLACK_RELAY_SHA256): LintResult {
-  const templateRel = 'src/templates/scripts/slack-reply.sh';
+/** Protect the same shipped-template migration contract for the Slack relay, and for the app relay by its own list. */
+export function lintSlackTemplateShaHistory(
+  priorShas: ReadonlySet<string> = PRIOR_SHIPPED_SLACK_RELAY_SHA256,
+  templateRel = 'src/templates/scripts/slack-reply.sh',
+): LintResult {
   const currentSha = createHash('sha256')
     .update(fs.readFileSync(path.join(REPO_ROOT, templateRel))).digest('hex');
   const allowed = new Set(priorShas);

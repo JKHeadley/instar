@@ -18,12 +18,13 @@
  *  - the owner-scoped dwell resets on an owner change.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { SessionReaper, type SessionReaperDeps, type SessionReaperConfig, type PressureReading } from '../../src/monitoring/SessionReaper.js';
 import { StandDownRegistry } from '../../src/core/StandDownRegistry.js';
+import { setTopicNameResolver } from '../../src/messaging/shared/topicRef.js';
 import type { Session } from '../../src/core/types.js';
 import type { TranscriptProbe } from '../../src/monitoring/transcriptProber.js';
 import type { DrainObservations } from '../../src/core/standDownDrain.js';
@@ -141,7 +142,7 @@ function harness(opts: {
 
   const reaper = new SessionReaper(deps, cfg);
   return {
-    reaper, registry, terminate, audits, attention, dir,
+    reaper, registry, terminate, audits, attention, dir, now: () => now,
     /** Advance one closeout dwell generation. */
     async tick() { now += 60_000; reachable = now - 30_000; await reaper.tick(); },
     setDrain(o: DrainObservations) { drainRef = o; },
@@ -150,6 +151,17 @@ function harness(opts: {
 }
 
 describe('stand-down producer — inside the real closeout', () => {
+  it('wires the local verified nickname to the stand-down notice', () => {
+    const source = fs.readFileSync('src/commands/server.ts', 'utf8');
+    const start = source.indexOf('topicOwnerElsewhereInfo: _topicOwnerElsewhereInfo');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const end = source.indexOf('standDown: _standDownRegistry', start);
+    expect(end).toBeGreaterThan(start);
+    expect(source.slice(start, end)).toContain(
+      'selfMachineName: () => _meshSelfId ? verifiedEntityName(_meshSelfId, machinePoolRegistry?.getCapacity(_meshSelfId)?.nickname) : null',
+    );
+  });
+
   it('registers a stand-down when the closeout terminate is VETOED (the busy duplicate)', async () => {
     const h = harness({ closeoutTerminated: false });
     try {
@@ -319,6 +331,61 @@ describe('Phase-5 review fixes — the legs that were silently vacuous', () => {
       expect(h.registry.list()).toHaveLength(0);
       expect(h.audits.some((a) => a.event === 'standdown-refused' && a.refusal === 'protected')).toBe(true);
     } finally { h.cleanup(); }
+  });
+
+  describe('the notice that a second session is frozen', () => {
+    type Notice = { id: string; title: string; summary: string; description?: string };
+    afterEach(() => setTopicNameResolver(null));
+
+    async function frozen(over: { title?: string | null; machine?: string | null; owner?: string; job?: boolean; ownerSilentAtTheEnd?: boolean } = {}): Promise<Notice> {
+      const { title = 'Garden plan', machine = 'Workshop', owner = 'Library' } = over;
+      setTopicNameResolver(() => title);
+      const notices: Notice[] = [];
+      let ownerAlive = true;
+      let at = 0;
+      const h = harness({
+        owner: () => ({ machineId: 'owner-id', displayName: owner }),
+        deps: {
+          selfMachineName: () => machine,
+          drainObservations: () => null,
+          raiseStandDownAttention: item => notices.push(item),
+          ...(over.job ? { listRunningSessions: () => [mkSession({ jobSlug: 'invented-job' })] } : {}),
+          ...(over.ownerSilentAtTheEnd ? { remoteOwnerHasLiveSession: () => ({ state: ownerAlive, reachableAt: at }) } : {}),
+        },
+      });
+      try {
+        at = h.now() + 30_000; await h.tick();
+        at = h.now() + 30_000; await h.tick();
+        const [entry] = h.registry.list();
+        const ticks = Math.floor((entry.expiresAt - entry.issuedAt) / 60_000) + 1;
+        for (let i = 1; i <= ticks; i++) { ownerAlive = i < ticks; at = h.now() + 30_000; await h.tick(); }
+        const expired = notices.filter(item => item.id.startsWith('standdown-expired:'));
+        expect(expired).toHaveLength(1);
+        expect(h.registry.getBySession(entry.sessionName)?.state).toBe('expired');
+        expect(JSON.stringify([expired[0].title, expired[0].summary, expired[0].description])).not.toMatch(/owner-id|mini-b|topic-46473|release/i);
+        return expired[0];
+      } finally { h.cleanup(); }
+    }
+
+    it('names the conversation and both machines as the dashboard shows them, and which one to close', async () => {
+      const notice = await frozen();
+      expect(notice.title).toBe('A second session for "Garden plan" is frozen');
+      expect(notice.summary).toBe('It runs on Workshop. It cannot start work or send messages, and nothing was deleted.');
+      expect(notice.description).toBe('A second session for "Garden plan" on Workshop did not finish its work in time and is now frozen. It cannot start work or send messages, and nothing was deleted. It can still count toward the session limit. The dashboard lists both sessions as "Garden plan". The one marked Library is the working one. To close the frozen one, tap × on the one marked Workshop and confirm.');
+    });
+
+    it.each([
+      ['the conversation has no name', { title: null }],
+      ['this machine has no name', { machine: null }],
+      ['the other machine has no name', { owner: 'another machine' }],
+      ['both machines have the same name', { owner: 'workshop' }],
+      ['the dashboard shows the name of a job instead', { job: true }],
+      ['the working session was not seen at the last look', { ownerSilentAtTheEnd: true }],
+    ] as const)('says only what happened when the two cannot be told apart: %s', async (_why, over) => {
+      const notice = await frozen(over);
+      expect(notice.description).toContain('did not finish its work in time and is now frozen. It cannot start work or send messages, and nothing was deleted.');
+      expect(`${notice.title} ${notice.summary} ${notice.description}`).not.toMatch(/dashboard|close|tap|×|working one/i);
+    });
   });
 
   it('gives a framework whose drain cannot be probed the SHORTER ttl', async () => {

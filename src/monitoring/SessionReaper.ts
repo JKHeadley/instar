@@ -28,7 +28,8 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core
 import { agyPaneIsPositivelyIdle } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { probeTranscript, transcriptDelta, type TranscriptProbe } from './transcriptProber.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
-import { TopicRef, topicRef } from '../messaging/shared/topicRef.js';
+import { TopicRef, topicNameFor, topicRef } from '../messaging/shared/topicRef.js';
+import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 
 export type PressureTier = 'normal' | 'moderate' | 'critical';
 export type Verdict = 'keep' | 'reap-eligible';
@@ -393,6 +394,8 @@ export interface SessionReaperDeps {
    *  construction. Absent/null ⇒ no stand-down is ever registered (the registry
    *  refuses without a trusted local identity — fail toward doing nothing). */
   selfMachineId?: () => string | null;
+  /** This machine's name as the dashboard shows it, for notices only. Null when it has none. */
+  selfMachineName?: () => string | null;
   /** The duplicate-session stand-down seam. Absent ⇒ feature dark ⇒ no-op. */
   standDown?: StandDownSeam;
   /** Live config read per tick (an edit applies with no restart). */
@@ -607,6 +610,26 @@ export type TopicMovedStreakValue =
     ownerMachineId?: string;
   }
   | { kind: 'held'; lastSeenAt: number };
+
+/**
+ * The notice that a second session is frozen. The dashboard shows both sessions under the same name
+ * with the same ×, and only the machine name tells them apart. So it says which one to close only
+ * when the name and both machine names are known and the machines have different names. Otherwise
+ * it says what happened and no more: closing the wrong one would stop the conversation.
+ */
+function frozenCopyNotice(topicId: number, name: string | null, ownerMachine: string | null, machine: string | null): { title: string; summary: string; description: string } {
+  const where = machine ? ` on ${machine}` : '';
+  const frozen = 'It cannot start work or send messages, and nothing was deleted.';
+  const close = name && ownerMachine && machine && ownerMachine.toLowerCase() !== machine.toLowerCase()
+    ? ` The dashboard lists both sessions as "${name}". The one marked ${ownerMachine} is the working one. To close the frozen one, tap × on the one marked ${machine} and confirm.`
+    : '';
+  const conversation = name ? `"${name}"` : topicRef(topicId);
+  return {
+    title: `A second session for ${conversation} is frozen`,
+    summary: machine ? `It runs on ${machine}. ${frozen}` : frozen,
+    description: `A second session for ${conversation}${where} did not finish its work in time and is now frozen. ${frozen} It can still count toward the session limit.${close}`,
+  };
+}
 
 export class SessionReaper extends EventEmitter {
   private readonly cfg: SessionReaperConfig;
@@ -1327,10 +1350,12 @@ export class SessionReaper extends EventEmitter {
       if (!session) { seam.dropVanished(entry.sessionName); this.#standDownLastDrainReason.delete(entry.sessionName); continue; }
 
       // ── 1. The agreement invariant ──
+      let ownerName = null as string | null;
       const stillOwnedElsewhere = (() => {
         try {
           const owner = this.#deps.topicOwnerElsewhereInfo?.(entry.topicId) ?? null;
           if (!owner || owner.machineId !== entry.ownerMachineId) return false;
+          ownerName = verifiedEntityName(owner.machineId, owner.displayName);
           const liveness = this.#deps.remoteOwnerHasLiveSession?.(entry.topicId, entry.ownerMachineId) ?? { state: 'unknown' as const };
           return liveness.state === true;
         } catch { return false; /* @silent-fallback-ok — unreadable ownership/liveness ⇒ a FAILED verify leg ⇒ hysteresis-then-RELEASE (reachability wins) */ }
@@ -1381,12 +1406,13 @@ export class SessionReaper extends EventEmitter {
           // dryRun entries reaching TTL are the EXPECTED state (nothing is
           // blocked, so the session keeps working) — paging the operator with an
           // enforcement-shaped alarm about an observe-only mode is noise.
+          let machine: string | null = null;
+          try { machine = this.#deps.selfMachineName?.() ?? null; }
+          catch { /* @silent-fallback-ok — the pool may still be starting. The notice then says only what happened. */ }
           this.#deps.raiseStandDownAttention?.({
             id: `standdown-expired:${entry.topicId}:${entry.sessionName}`,
             priority: 'high',
-            title: `A duplicate session for ${topicRef(entry.topicId)} never went quiet`,
-            summary: 'It has been asked to stand down for the full window and is now frozen, awaiting your call.',
-            description: `${TopicRef(entry.topicId)} is being served on ${entry.ownerMachineId}. The duplicate copy on this machine (${entry.sessionName}) was asked to stand down but never finished what it was holding. It is now frozen — it cannot start work and cannot send — and nothing has been destroyed. Tell me to release it and it resumes, or close it from the dashboard.`,
+            ...frozenCopyNotice(entry.topicId, session.jobSlug ? null : topicNameFor(entry.topicId), stillOwnedElsewhere ? ownerName : null, machine),
           });
         }
         continue;

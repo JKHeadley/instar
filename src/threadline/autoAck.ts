@@ -396,3 +396,17 @@ export function decodePlaintextPayload(payload: unknown): { text: string; type?:
     return null;
   }
 }
+
+/**
+ * Is this relay payload the simple delivery receipt in plaintext: exactly `type: 'ack'`, a text,
+ * and no `ack` field at all? A detailed receipt, also a malformed one, is not a simple one.
+ */
+export function isPlainReceiptPayload(payload: unknown): boolean {
+  try {
+    const p: unknown = JSON.parse(Buffer.from(payload as string, 'base64').toString('utf-8'));
+    return typeof p === 'object' && p !== null && !('ack' in p)
+      && (p as { type?: unknown }).type === AUTO_ACK_TYPE && typeof (p as { text?: unknown }).text === 'string';
+  } catch {
+    return false; // @silent-fallback-ok — an encrypted payload is not JSON; the caller reports it as undecryptable
+  }
+}

@@ -20,6 +20,7 @@ describe('job continuity alerts', () => {
   let scheduler: JobScheduler;
   let raise: ReturnType<typeof vi.fn>;
   let clear: ReturnType<typeof vi.fn>;
+  let timedStart: { mockRestore(): void };
 
   beforeEach(() => {
     project = createTempProject();
@@ -30,9 +31,11 @@ describe('job continuity alerts', () => {
     scheduler = new JobScheduler({ jobsFile, ...schedulerConfig },
       createMockSessionManager() as any, project.state, project.stateDir);
     scheduler.setTelegram({ sendToTopic: raise, clearAttentionCondition: clear } as any);
+    // The job is due every minute and start() sets a real timer: a full minute inside a case must not run it.
+    timedStart = vi.spyOn(JobScheduler.prototype, 'triggerJob').mockResolvedValue('skipped');
   });
 
-  afterEach(() => { scheduler.stop(); project.cleanup(); });
+  afterEach(() => { scheduler.stop(); timedStart.mockRestore(); project.cleanup(); });
 
   it('keeps a quiet result separate from notified and observes its daily cadence', async () => {
     raise.mockResolvedValue({ delivered: false, recorded: true, quietId: 'continuity-q' });
@@ -388,6 +391,7 @@ describe('job continuity alerts', () => {
       await vi.waitFor(() => expect(again).toHaveBeenCalledOnce()); // a failing job is reminded
       keepsSkipping();
       (scheduler as any).scheduleFailureAlert(job, episode);
+      await (scheduler as any).cronTasks.get(job.slug).trigger(); // a full minute passes here
       await vi.waitFor(() => expect((scheduler as any).failureAlertTimers.has(job.slug)).toBe(false));
       expect(again).toHaveBeenCalledOnce();
       expect(project.state.get('job-failure-alert-gci-review')).toMatchObject({ lastObservedFailures: 3 }); // still open
