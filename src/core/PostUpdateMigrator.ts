@@ -22889,7 +22889,7 @@ exit 0
   /** The learned preferences, fetched and printed the same way by the start and the compaction script. */
   private learnedPreferencesFetch(tokenVar: 'TOKEN' | 'AUTH_TOKEN'): string {
     return `if [ -n "\$PORT" ] && [ -n "\$${tokenVar}" ]; then
-  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" -- -sf --max-time 4 --connect-timeout 1 \\
+  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" "X-Instar-Memory-Scope: \${INSTAR_MEMORY_SCOPE:-}" "X-Instar-Topic: \${INSTAR_TELEGRAM_TOPIC:-}" -- -sf --max-time 4 --connect-timeout 1 \\
     "http://localhost:\${PORT}/preferences/session-context" 2>/dev/null)
   if [ -n "\$PREFS_RESPONSE" ]; then
     PREFS_BLOCK=\$(echo "\$PREFS_RESPONSE" | python3 -c "
@@ -22902,6 +22902,8 @@ except Exception:
     pass
 " 2>/dev/null)
     if [ -n "\$PREFS_BLOCK" ]; then
+      # The same text apart, for the program that shortens the output: what stands in the text could be a quotation.
+      if [ -n "\$INSTAR_PREFS_OUT" ]; then printf '%s\\n' "\$PREFS_BLOCK" > "\$INSTAR_PREFS_OUT"; fi
       echo ""
       echo "\$PREFS_BLOCK"
       echo ""
@@ -23021,6 +23023,8 @@ if [ "\$EVENT" = "compact" ]; then
     # standing packet (context budget §9.5) in place of today's conversation
     # context. Only this switch-on Claude Code path sets it; the exec path above
     # (switch off, other engines) keeps today's block exactly.
+    # The seed also writes the server's list of wishes into a file of this run: only what stands there is taken as such.
+    export INSTAR_PREFS_OUT=\$(mktemp 2>/dev/null)
     CB_SEED_OUT=\$(CB_PACKET_OK=1 bash "$INSTAR_DIR/hooks/instar/compaction-recovery.sh")
     CB_SEED_RC=\$?
     CB_STATE_ROOT="$INSTAR_DIR"
@@ -23049,6 +23053,7 @@ print(s if s and len(s)<=128 and all(c.isalnum() or c in '-_' for c in s) else '
       printf '%s\\n' "\$CB_SEED_OUT"
       if [ "\${#CB_SEED_OUT}" -le 9000 ]; then CB_FIT_OK=1; fi
     fi
+    if [ -n "\$INSTAR_PREFS_OUT" ]; then rm -f "\$INSTAR_PREFS_OUT"; fi
     # Which carrier this seed delivered (context budget §17 "delivered vs staged"):
     # the standing packet's 8-hex nonce, or legacy.
     CB_CARRIER=\$(printf '%s\\n' "\$CB_SEED_OUT" | python3 -c "${SEED_CARRIER_PY}" 2>/dev/null)
@@ -23770,11 +23775,12 @@ echo "=== END SESSION START ==="
 if [ -z "\$SS_FULL" ]; then
   ss_briefing
 else
+  export INSTAR_PREFS_OUT=\$(mktemp 2>/dev/null)
   ss_briefing > "\$SS_FULL"
   SS_ROOT="$INSTAR_DIR"
   if [ -n "\$INSTAR_AGENT_HOME" ] && [ -d "\$INSTAR_AGENT_HOME/.instar" ]; then SS_ROOT="\$INSTAR_AGENT_HOME/.instar"; fi
   node "$INSTAR_DIR/hooks/instar/fit-recovery-output.mjs" 9000 "\$SS_ROOT/state/context-layers/_recovery/start-\$\$-\$(date +%s).txt" startup < "\$SS_FULL" || cat "\$SS_FULL"
-  rm -f "\$SS_FULL"
+  rm -f "\$SS_FULL" \${INSTAR_PREFS_OUT:+"\$INSTAR_PREFS_OUT"}
 fi
 `;
   }
@@ -25616,11 +25622,20 @@ let pk = null;
   }
 }
 const inPk = (k) => pk !== null && k >= pk.i && k <= pk.j;
+// Where the conversation that starts at line 'from' ends: its LAST end line before the next part of the text. A message
+// that quotes such a line does not cut it short, and one that is quoted in a later part does not draw it out.
+const NEXT_PART = /^(--- (Your Identity|Your Memory|TELEGRAM SESSION)|<orders-for-this-conversation|<topic-operator|=== END )/;
+const convEnd = (from) => {
+  const isEnd = (l, k) => k > from && !inPk(k) && /^--- END CONVERSATION CONTEXT ---/.test(l);
+  const first = lines.findIndex(isEnd);
+  const next = first < 0 ? -1 : lines.findIndex((l, k) => k > first && NEXT_PART.test(l));
+  return lines.reduce((last, l, k) => (isEnd(l, k) && (next < 0 || k < next) ? k : last), -1);
+};
 const found = {};
 for (const sec of SECTIONS) {
   const i = lines.findIndex((l, k) => !inPk(k) && sec.start.test(l));
   if (i < 0) continue;
-  let j = lines.findIndex((l, k) => k > i && !inPk(k) && sec.end.test(l));
+  let j = sec.key === 'conv' ? convEnd(i) : lines.findIndex((l, k) => k > i && !inPk(k) && sec.end.test(l));
   if (j < 0) j = lines.length - 1;
   found[sec.key] = lines.slice(i, j + 1).join('\n');
 }
@@ -25628,19 +25643,73 @@ for (const sec of SECTIONS) {
 if (found.ident) {
   try {
     const known = new Set(fs.readFileSync(path.join(process.env.CLAUDE_PROJECT_DIR || '.', 'CLAUDE.md'), 'utf-8').split('\n').map((l) => l.trim()));
-    found.ident = found.ident.split('\n').filter((l) => !known.has(l.trim())).join('\n');
+    // Name and role stay: the first title and the first line of text.
+    const rows = found.ident.split('\n');
+    const name = rows.findIndex((l) => /^#/.test(l)), role = rows.findIndex((l, k) => k > 0 && /^[^#<\s-]/.test(l));
+    found.ident = rows.filter((l, k) => k === name || k === role || !known.has(l.trim())).join('\n');
   } catch { /* @silent-fallback-ok — no such file: the identity is shown as before */ }
 }
-// The learned preferences: the LAST such block after the conversation or the packet, so a quoted message cannot pose as them.
-{
-  const from = Math.max(pk ? pk.j : -1, lines.findIndex((l, k) => !inPk(k) && SECTIONS[0].end.test(l)));
+// The operator's own sentences and the learned preferences, from the file the hook wrote in this very run: a quotation in
+// the text can never pose as them. Without that file only the learned ones are looked for in the text, as before: the
+// LAST such block after the conversation or the packet.
+let apart = null;
+try { if (process.env.INSTAR_PREFS_OUT) apart = fs.readFileSync(process.env.INSTAR_PREFS_OUT, 'utf-8').split('\n'); } catch { /* @silent-fallback-ok — not written: the search in the text */ }
+if (apart) {
+  for (const [key, tag] of [['own', 'operator-own-sentences'], ['pref', 'auto-learned-preference']]) {
+    const i = apart.findIndex((l) => l.startsWith('<' + tag)), j = apart.indexOf('</' + tag + '>', i);
+    if (i >= 0 && j > i) found[key] = apart.slice(i, j + 1).join('\n');
+  }
+} else {
+  const open = lines.findIndex((l, k) => !inPk(k) && SECTIONS[0].start.test(l));
+  const close = open < 0 ? -1 : convEnd(open);
+  const from = open >= 0 && close < 0 ? lines.length : Math.max(pk ? pk.j : -1, close);
   const i = lines.reduce((last, l, k) => (k > from && /^<auto-learned-preference/.test(l) ? k : last), -1);
   const j = i < 0 ? -1 : lines.findIndex((l, k) => k > i && /^<\/auto-learned-preference>/.test(l));
   if (j > i) found.pref = lines.slice(i, j + 1).join('\n');
 }
 const note = (n) => '\n[... ' + n + ' characters not shown here; they are in the saved file named below ...]';
 const head = (t, n) => (t.length <= n ? t : t.slice(0, Math.max(0, n - 90)) + note(t.length - Math.max(0, n - 90)));
-const pref = !found.pref || found.pref.length <= 1200 ? found.pref || '' : head(found.pref, 1100) + '\n</auto-learned-preference>';
+// A list within n characters: each entry whole or not at all, in its order. The last line counts everything that is
+// missing, also what the server had left out before. If not one entry fits, that line stands alone.
+const LEARNED = ': GET /preferences'; // where the rest can be read; the operator's own sentences name no place
+const list = (t, n, where) => {
+  if (!t || t.length <= n) return t || '';
+  const rows = t.split('\n'), end = rows.pop(), top = [], entries = [];
+  let missing = 0;
+  for (const l of rows) {
+    const m = /^  - \((\d+) more(: GET \/preferences)?\)$/.exec(l);
+    if (m && (m[2] || '') === where) missing = Number(m[1]);
+    else if (l.startsWith('  - ')) entries.push(l);
+    else if (entries.length) entries[entries.length - 1] += '\n' + l;
+    else top.push(l);
+  }
+  const total = missing + entries.length, more = (k) => '  - (' + k + ' more' + where + ')', kept = [];
+  let used = [...top, more(total), end].join('\n').length;
+  for (const e of entries) if (used + e.length + 1 <= n) { kept.push(e); used += e.length + 1; }
+  if (kept.length) return [...top, ...kept, more(total - kept.length), end].join('\n');
+  const bare = [top[0], more(total), end].join('\n');
+  return bare.length <= n ? bare : '';
+};
+// Both lists after a fold: the operator's own sentences get at most half of the room, the learned preferences the rest.
+const both = (room) => {
+  const own = list(found.own, Math.min(1200, Math.floor(room / 2)), '');
+  return [own, list(found.pref, Math.min(4000, room - (own ? own.length + 1 : 0)), LEARNED)].filter(Boolean).join('\n');
+};
+// Name and role in at most n characters: whole titles and sentences from the start of the identity, a sentence last.
+const short = (t, n) => {
+  const rows = t.split('\n').filter((l) => l.trim() && !/^(<!--|--- End Identity)/.test(l));
+  const whole = rows.join('\n');
+  let out = rows[0] || '', good = '';
+  for (const l of rows.slice(1)) {
+    const title = /^#/.test(l), parts = title ? [l] : l.match(/.+?(?:[.!?]+(?=\s|$)|$)/g) || [];
+    for (let k = 0; k < parts.length && out.length <= n; k++) {
+      out += (k ? '' : '\n') + parts[k];
+      if (!title && out.length <= n) good = out;
+    }
+  }
+  if (good || whole.length <= n) return good || whole;
+  return whole.slice(0, n - 4).replace(/\s\S*$/, '') + ' ...'; // not one whole sentence fits: end at a word
+};
 const headTail = (t, h, n) => {
   if (t.length <= n) return t;
   const keepTail = Math.max(0, n - h - 100);
@@ -25650,7 +25719,7 @@ const headTail = (t, h, n) => {
 // looked for only AFTER the conversation, so a quoted message can never pose as one.
 if (process.argv[4] === 'startup') {
   const c0 = lines.findIndex((l) => /^--- CONVERSATION CONTEXT/.test(l));
-  const c1 = c0 < 0 ? -1 : lines.findIndex((l, k) => k > c0 && /^--- END CONVERSATION CONTEXT ---/.test(l));
+  const c1 = c0 < 0 ? -1 : convEnd(c0);
   const take = (start, end, n) => {
     const i = c0 >= 0 && c1 < 0 ? -1 : lines.findIndex((l, k) => k > c1 && start.test(l));
     if (i < 0) return '';
@@ -25670,7 +25739,8 @@ if (process.argv[4] === 'startup') {
     take(/^<orders-for-this-conversation/, /<\/orders-for-this-conversation>/, 2000),
     take(/^<topic-operator/, /<\/topic-operator>/, 700),
     take(/^--- TELEGRAM SESSION/, /^--- END TELEGRAM SESSION ---/, 700),
-    take(/^<auto-learned-preference/, /<\/auto-learned-preference>/, 2400),
+    list(found.own, 1200, ''),
+    list(found.pref, 2400, LEARNED),
   ].filter(Boolean);
   const top = ['=== SESSION START ===', ...must, ptr].join('\n');
   const room = limit - top.length - 120;
@@ -25684,44 +25754,36 @@ const pointer = [
   '',
   '--- RECOVERY BLOCK CONDENSED ---',
   'The full recovery block was ' + input.length + ' characters, over the size Claude Code passes to you, so it was condensed to what matters most.',
+  'The full block holds your whole identity (.instar/AGENT.md), your memory (.instar/MEMORY.md) and the context dispatch table.',
+  // The last line before the wishes.
   saved ? 'READ THE FULL BLOCK NOW with the Read tool before continuing: ' + dest : 'The full block could not be saved; read .instar/AGENT.md and .instar/MEMORY.md now with the Read tool.',
-  'It holds your whole identity (.instar/AGENT.md), your memory (.instar/MEMORY.md) and the context dispatch table.',
-  '--- END RECOVERY BLOCK CONDENSED ---',
-  '=== END IDENTITY RECOVERY ===',
 ].join('\n');
+const END = '--- END RECOVERY BLOCK CONDENSED ---\n=== END IDENTITY RECOVERY ===\n';
 // The marker always first, so the canary and a 2 KB preview both still carry it.
 if (pk) {
-  // The packet replaces the conversation context; identity and memory heads share what is left.
-  const tg = found.tg ? head(found.tg, 700) : '';
-  const rem = limit - MARKER.length - pk.text.length - tg.length - pref.length - pointer.length - 18;
-  const identN = Math.min(1200, Math.max(0, Math.floor(rem * 0.7)));
-  const memN = Math.min(600, Math.max(0, rem - identN));
-  const tail = [tg, pref, found.ident && identN >= 150 ? head(found.ident, identN) : '', found.mem && memN >= 150 ? head(found.mem, memN) : ''].filter(Boolean);
-  let o = [MARKER, pk.text, ...tail].join('\n') + '\n' + pointer + '\n';
-  // Never cut the packet: shed the heads instead.
-  while (o.length > limit && tail.length) { tail.pop(); o = [MARKER, pk.text, ...tail].join('\n') + '\n' + pointer + '\n'; }
-  process.stdout.write(o);
+  // The packet replaces the conversation context and is never cut. The wishes get what the fixed parts leave.
+  const fixed = [found.tg ? head(found.tg, 700) : '', found.ident ? short(found.ident, 300) : ''].filter(Boolean);
+  const build = (pref) => [MARKER, pk.text, ...fixed, pointer, pref, END].filter(Boolean).join('\n');
+  while (build('').length > limit && fixed.length) fixed.pop();
+  process.stdout.write(build(both(limit - build('').length - 1)));
   process.exit(0);
 }
 const parts = [MARKER];
-const fixed = [found.tg ? head(found.tg, 700) : '', pref, found.ident ? head(found.ident, 1200) : '', found.mem ? head(found.mem, 600) : ''].filter(Boolean);
-const used = MARKER.length + fixed.reduce((a, t) => a + t.length + 1, 0) + pointer.length + 8;
-const convBudget = Math.max(600, limit - used);
+// Beside a conversation the wishes also get the room the longer identity and memory heads had before, so the conversation keeps its share.
+const fixed = [found.tg ? head(found.tg, 700) : '', found.ident ? short(found.ident, 300) : ''].filter(Boolean);
+const tail = [...fixed, pointer, both(found.conv ? 2700 : 4000), END].filter(Boolean).join('\n');
+const convBudget = Math.max(600, limit - MARKER.length - tail.length - 2);
 if (found.conv) parts.push(headTail(found.conv, 600, convBudget));
 else if (!found.ident && !found.mem) {
   // An unrecognised block: keep its head (minus the marker if it led) within the budget.
   const rest = input.startsWith(MARKER) ? input.slice(MARKER.length) : input;
   parts.push(head(rest.trim(), convBudget));
 }
-parts.push(...fixed);
-let out = parts.join('\n') + '\n' + pointer + '\n';
-if (out.length > limit) {
+let out = [...parts, tail].join('\n');
+if (out.length > limit && found.conv) {
   // Shrink the conversation share, never the marker or the pointer.
-  const over = out.length - limit;
-  const i = found.conv ? 1 : -1;
-  if (i > 0) parts[i] = headTail(found.conv, 600, Math.max(400, convBudget - over - 120));
-  out = parts.join('\n') + '\n' + pointer + '\n';
-  if (out.length > limit) out = MARKER + '\n' + out.slice(MARKER.length + 1, limit - pointer.length - 2) + '\n' + pointer + '\n';
+  parts[1] = headTail(found.conv, 600, Math.max(400, convBudget - (out.length - limit) - 120));
+  out = [...parts, tail].join('\n');
 }
 process.stdout.write(out);
 `;

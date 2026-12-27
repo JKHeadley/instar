@@ -124,6 +124,21 @@ describe('identity + dual-registry coupling (§4)', () => {
   });
 });
 
+describe('the conversation of a wish', () => {
+  it('goes to another machine and back into an entry; absent or unreadable means general', () => {
+    const ctx = {} as Parameters<typeof prefRecordStoreSchema.validate>[1];
+    const sent = (topicId?: unknown) => {
+      const data = buildPrefRecordData({ entry: { ...entry(), ...(topicId !== undefined ? { topicId } : {}) } as PreferenceEntry, hlc: hlc(5, 0, 'A'), op: 'put', origin: 'A' });
+      const kept = prefRecordStoreSchema.validate(data, ctx)!;
+      return prefEntryFromOriginRecord({ ...prefEntryToOriginRecord(entry(), 'A'), data: kept }) as PreferenceEntry & { topicId?: number };
+    };
+    expect(sent(7).topicId).toBe(7);
+    expect('topicId' in sent()).toBe(false);
+    expect('topicId' in sent('seven')).toBe(false);
+    expect(prefRecordStoreSchema.knownFields).toContain('topicId');
+  });
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 describe('pref-record store schema (§4 strict typed validation)', () => {
   function validate(data: Record<string, unknown>) {
@@ -261,6 +276,18 @@ describe('THE LOAD-BEARING advisory reconciliation (§15.1) — both variants on
     expect(out.count).toBe(2);
     expect(out.block).toContain('plainer');
     expect(out.block).toContain('be terse');
+  });
+
+  it('the wishes of the machines together follow the same order when the conversation is known', () => {
+    const one = (key: string, origin: string, topicId: number, day: string): [string, ReturnType<typeof readUnion>] => [key, readUnion(key, [{
+      origin,
+      envelope: { recordKey: key, hlc: hlc(10, 0, origin), op: 'put', origin },
+      data: { learning: `from ${key}`, confidence: 0.5, dedupeCount: 1, provenance: 'correction-loop', recordedAt: `2026-03-${day}T00:00:00.000Z`, topicId },
+    } as OriginRecord], 'high')];
+    const union = new Map([one('elsewhere', 'A', 9, '05'), one('here', 'B', 7, '02')]);
+    const order = (near?: ReadonlySet<number>) => [...buildUnionSessionContext(union, 4000, near).block.matchAll(/^  - from (\w+)/gm)].map((m) => m[1]);
+    expect(order(new Set([7]))).toEqual(['here', 'elsewhere']);
+    expect(order()).toEqual(['elsewhere', 'here']);
   });
 
   it('a RESOLVED single value injects exactly that one hint', () => {

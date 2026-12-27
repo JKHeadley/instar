@@ -6,6 +6,7 @@
  * only for "lasting" a second model is asked about the original AND the stored sentence. Everything this file cannot
  * read or is not sure of answers "no", and "no" means the recurrence gate as before.
  */
+import { createHash } from 'node:crypto';
 import { matchesPolicyRelaxation } from './CorrectionLoopDriver.js';
 import { scrubSecrets } from './scrubSecrets.js';
 
@@ -24,6 +25,18 @@ export interface FirstMention {
   topicId: number | null;
   messageId: number | null;
   at: string;
+  /**
+   * Only olderWishes.ts writes this: the original was found in the log and is the owner's own message. Digests of
+   * exactly the two texts that were judged; another stored sentence makes it void.
+   */
+  verified?: { stored: string; original: string };
+}
+
+export const textDigest = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** The original of this note was shown, and the note still holds the sentence that was judged. */
+export function hasVerifiedOriginal(note: { learning: string; firstMention?: FirstMention }): boolean {
+  return note.firstMention?.verified !== undefined && note.firstMention.verified.stored === textDigest(note.learning);
 }
 
 /** The second question. Resolves to the raw answer and the model that really gave it. */
@@ -101,7 +114,9 @@ export async function judgeFirstMention(
   const original = scrubSecrets(input.original).trim();
   if (!original || original.length > MAX_ORIGINAL) return no('message-too-long');
   if (input.stored.length > MAX_STORED) return no('sentence-too-long');
-  if (input.end || namesAnEnd(original) || namesAnEnd(input.stored)) return no('names-an-end');
+  // An end word in the stored sentence alone may be a condition that comes back each time ("folded until the reader
+  // opens it"). The second model tells it from a real end, which it refuses.
+  if (input.end || namesAnEnd(original)) return no('names-an-end');
   // A sentence that loosens a rule must never take the place, and the count, of the one that holds it.
   if (matchesPolicyRelaxation(input.stored)) return no('loosens-a-rule');
   let answer: Awaited<ReturnType<FirstMentionJudge>>;

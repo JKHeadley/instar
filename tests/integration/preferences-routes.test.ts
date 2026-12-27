@@ -15,7 +15,8 @@
  *   - serves ONLY learning + metadata (no raw extras like dedupeKey leak)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -100,6 +101,63 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
       const got = await new Promise<number>((r) => { exec(gate, { env, timeout: 20_000 }, (e) => r(e ? 1 : 0)); });
       expect(got).toBe(code);
     } finally { await new Promise((r) => server.close(r)); }
+  });
+
+  it('sentences the operator wrote stand above the learned ones, proven first; another owner, another person or no row: nothing', async () => {
+    const text = 'Good morning. Always tell me first what changed in the garden.';
+    const sentence = text.slice(14);
+    const ctx = ctxFor(stateDir, true);
+    let owner = 42;
+    ctx.telegram = { getLearningOwner: () => owner } as never;
+    const app = express();
+    app.use(authMiddleware(AUTH_TOKEN));
+    app.use('/', createRoutes(ctx));
+    const block = async (scope = 'owner') => (await request(app).get('/preferences/session-context').set({ ...auth(), ...(scope ? { 'X-Instar-Memory-Scope': scope } : {}) })).body as { present: boolean; block: string };
+    expect(await block()).toMatchObject({ present: false, block: '' });
+
+    fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'telegram-messages.jsonl'), `${JSON.stringify({ messageId: 3, topicId: 7, text, fromUser: true, telegramUserId: 42, timestamp: '2026-03-02T10:00:00.000Z' })}\n`);
+    const rows = path.join(stateDir, 'state', 'own-sentences.json');
+    fs.writeFileSync(rows, JSON.stringify([{ id: 'a', topicId: 7, messageId: 3, beginCodepoint: 14, endExclusive: text.length, originalSha256: createHash('sha256').update(text).digest('hex') }]));
+    new PreferencesManager(stateDir).recordPreference({ learning: 'Label every bag.', dedupeKey: 'user-preference:label', confidence: 0.9 });
+    await vi.waitFor(async () => { expect((await block()).block).toContain(`  - "${sentence}" (2026-03-02, message 3 in conversation 7)`); }, { timeout: 10_000 });
+    const both = (await block()).block;
+    expect(both.indexOf('</operator-own-sentences>')).toBeLessThan(both.indexOf('<auto-learned-preference'));
+    expect(both).toContain('Label every bag.');
+    // Two people: the session of the other one, a shared place, or a session that does not say whose it is.
+    for (const scope of ['person-fern', 'place-shed', 'none', 'something', 'open', '']) {
+      const other = (await block(scope)).block;
+      expect(other, scope).not.toContain('operator-own-sentences');
+      expect(other, scope).toContain('Label every bag.');
+    }
+    expect((await block('system')).block).toContain(sentence);
+    for (const [status, shown] of [[{ enabled: true, multiPerson: false }, true], [{ enabled: true, multiPerson: true }, false], [{ enabled: false, multiPerson: false }, false]] as const) {
+      (ctx.sessionManager as unknown as Record<string, unknown>).memoryPrivacyStatus = () => status;
+      for (const scope of ['', 'open']) expect((await block(scope)).block.includes(sentence)).toBe(shown);
+    }
+    owner = 43;
+    expect((await block()).block).not.toContain('garden');
+    owner = 42;
+    fs.writeFileSync(rows, '[]');
+    expect((await block()).block).not.toContain('operator-own-sentences');
+  });
+
+  it('the wishes said in the conversation that starts, to the Chief of Staff and in general stand first; without a conversation only the date counts', async () => {
+    const prefs = new PreferencesManager(stateDir);
+    const at = (day: number) => `2026-03-0${day}T10:00:00.000Z`; // long ago: not one of the last 14 days
+    prefs.recordPreference({ learning: 'Said elsewhere.', dedupeKey: 'k:1', recordedAt: at(5), topicId: 9 });
+    prefs.recordPreference({ learning: 'Said here.', dedupeKey: 'k:2', recordedAt: at(4), topicId: 7 });
+    prefs.recordPreference({ learning: 'Said to the Chief.', dedupeKey: 'k:3', recordedAt: at(3), topicId: 1 });
+    prefs.recordPreference({ learning: 'Said in general.', dedupeKey: 'k:4', recordedAt: at(2) });
+    const ctx = ctxFor(stateDir, true);
+    (ctx.state as unknown as { get: (key: string) => unknown }).get = (key) => (key === 'chief-of-staff-topic' ? 1 : null);
+    const app = express();
+    app.use(authMiddleware(AUTH_TOKEN));
+    app.use('/', createRoutes(ctx));
+    const said = async (topic?: string) => [...String((await request(app).get('/preferences/session-context').set({ ...auth(), ...(topic === undefined ? {} : { 'X-Instar-Topic': topic }) })).body.block).matchAll(/^  - Said ([a-zA-Z ]+)\./gm)].map((m) => m[1]);
+    expect(await said('7')).toEqual(['here', 'to the Chief', 'in general', 'elsewhere']);
+    expect(await said('9')).toEqual(['elsewhere', 'to the Chief', 'in general', 'here']);
+    for (const none of [undefined, 'x', '0', '-7']) expect(await said(none)).toEqual(['elsewhere', 'here', 'to the Chief', 'in general']);
   });
 
   it('200 with { present: false } when enabled but no preferences exist', async () => {

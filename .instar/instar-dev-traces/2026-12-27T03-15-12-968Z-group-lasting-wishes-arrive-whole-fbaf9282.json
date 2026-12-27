@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-lasting-wishes-arrive-whole",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T03:15:12.968Z",
+  "artifactPath": "upgrades/side-effects/group-lasting-wishes-arrive-whole.md",
+  "artifactSha256": "00e19b1f2d31c8d60a3eb3f7d010770dfa42dfd0c35bacaab0455ee92faa3fb4",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/PreferencesManager.ts",
+    "src/core/PreferencesReplicatedStore.ts",
+    "src/core/ownSentences.ts",
+    "src/monitoring/CorrectionAnalyzer.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/monitoring/correctionFirstMention.ts",
+    "src/monitoring/olderWishes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/correction-learning-lifecycle.test.ts",
+    "tests/e2e/session-hooks-full-run-injections.test.ts",
+    "tests/integration/preferences-routes.test.ts",
+    "tests/unit/PreferencesManager.test.ts",
+    "tests/unit/PreferencesReplicatedStore.test.ts",
+    "tests/unit/correction-first-mention.test.ts",
+    "tests/unit/older-wishes.test.ts",
+    "tests/unit/own-sentences.test.ts",
+    "tests/unit/recovery-output-fit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 4 gaps in one text; one timer looks at old notes, a few at a time, and ends its work when none is left. No authority and no route is added.",
+  "eli16Path": "upgrades/side-effects/lasting-wishes-arrive-whole.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lasting-wishes-arrive-whole.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0a1c507dae9665d6c646a2b9c226ed505c7d93450c70809d47abeed5b579951d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T03:15:14.123Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

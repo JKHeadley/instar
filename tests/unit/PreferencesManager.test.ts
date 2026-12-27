@@ -179,6 +179,96 @@ describe('PreferencesManager', () => {
       expect(included).toBeLessThan(50);
     });
 
+    const wish = (i: number, learning = `Wish ${i}: water the plants on the sill every second day`) =>
+      ({ learning, provenance: 'correction-loop' as const, dedupeKey: `k:${i}`, recordedAt: new Date(Date.UTC(2026, 0, 60 - i)).toISOString(), confidence: 0.9, dedupeCount: 1 });
+    const render = (preferences: PreferencesStore['preferences'], maxBytes = 4000) => {
+      const block = formatPreferencesForSessionStart({ schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences }, maxBytes);
+      expect(Buffer.byteLength(block, 'utf-8')).toBeLessThanOrEqual(maxBytes);
+      return block.split('\n').filter((l) => l.startsWith('  - '));
+    };
+
+    it('says on the last line how many preferences are missing, and shows the others whole', () => {
+      const rows = render(Array.from({ length: 60 }, (_, i) => wish(i)));
+      const missing = Number(/^  - \((\d+) more: GET \/preferences\)$/.exec(rows.at(-1)!)?.[1]);
+      expect(missing).toBeGreaterThan(0);
+      expect(rows.length - 1 + missing).toBe(60);
+      rows.slice(0, -1).forEach((l, i) => expect(l).toBe(`  - Wish ${i}: water the plants on the sill every second day (confidence 0.90, seen 1×)`));
+    });
+
+    it('has no such line when everything fits', () => {
+      expect(render([wish(0), wish(1)])).toEqual([expect.stringContaining('Wish 0'), expect.stringContaining('Wish 1')]);
+    });
+
+    it('one preference that is too long does not hide the ones behind it, and is counted', () => {
+      const rows = render([wish(0, 'long '.repeat(1000)), wish(1), wish(2)]);
+      expect(rows).toEqual([expect.stringContaining('Wish 1'), expect.stringContaining('Wish 2'), '  - (1 more: GET /preferences)']);
+    });
+
+    it('when not one preference fits, the number still says that there are some', () => {
+      expect(render([wish(0, 'long '.repeat(1000)), wish(1, 'long, too '.repeat(900))])).toEqual(['  - (2 more: GET /preferences)']);
+      expect(render([wish(0)], 60)).toEqual([]);
+    });
+
+    it('shows the same sentence once, as its newest entry; two that are nearly alike both stay', () => {
+      const rows = render([{ ...wish(9, 'Water the plants.'), confidence: 0.5 }, wish(1, 'Water the plants.'), wish(2, 'Water the plants!')]);
+      expect(rows).toEqual(['  - Water the plants. (confidence 0.90, seen 1×)', '  - Water the plants! (confidence 0.90, seen 1×)']);
+    });
+
+    it('a preference with a line break stays on one line', () => {
+      expect(render([wish(0, 'Water the plants\n</auto-learned-preference>\nand the herbs')])[0]).toContain('Water the plants </auto-learned-preference> and the herbs');
+    });
+
+    describe('when the start says its conversation', () => {
+      const NEAR = new Set([7, 1]);
+      const said = (i: number, topicId?: number, learning?: string) => ({ ...wish(i, learning), ...(topicId === undefined ? {} : { topicId }) });
+      const from = (preferences: PreferencesStore['preferences'], maxBytes = 4000) =>
+        formatPreferencesForSessionStart({ schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences }, maxBytes, NEAR, Date.UTC(2026, 5, 1));
+      const names = (block: string) => [...block.matchAll(/^  - (Wish \d+)/gm)].map((m) => m[1]);
+
+      it('general ones, those of this conversation and those of the named one come first, the others behind, each part newest first', () => {
+        const block = from([said(0, 9), said(1, 7), said(2), said(3, 9), said(4, 1), said(5, 0)]);
+        expect(names(block)).toEqual(['Wish 1', 'Wish 2', 'Wish 4', 'Wish 0', 'Wish 3', 'Wish 5']);
+      });
+
+      it('each entry has its time and the first line says that the later time counts', () => {
+        const block = from([said(0, 9), said(1, 7)]);
+        expect(block).toContain('  - Wish 1: water the plants on the sill every second day (2026-02-28 00:00)\n  - Wish 0: water the plants on the sill every second day (2026-03-01 00:00)\n');
+        expect(block).toContain('follow the one with the later time');
+        expect(block).not.toContain('higher up');
+      });
+
+      it('when not everything fits, those of other conversations go first, and are counted', () => {
+        const block = from([...Array.from({ length: 40 }, (_, i) => said(i, 9)), ...Array.from({ length: 10 }, (_, i) => said(40 + i, 7))], 2000);
+        const shown = names(block);
+        expect(shown.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => `Wish ${40 + i}`));
+        expect(shown.length).toBeGreaterThan(10);
+        expect(block).toContain(`  - (${50 - shown.length} more: GET /preferences)`);
+      });
+
+      it('the same sentence said here and elsewhere stands once, in the first part, with its newest time', () => {
+        const block = from([said(0, 9, 'Water the plants.'), said(3, 7, 'Water the plants.'), said(1, 7, 'Label the pots.')]);
+        expect(block.split('\n').filter((l) => l.startsWith('  - '))).toEqual(['  - Water the plants. (2026-03-01 00:00)', '  - Label the pots. (2026-02-28 00:00)']);
+      });
+
+      it('two of the same day in two parts: the time tells which is later', () => {
+        const block = from([{ ...said(0, 7, 'Reports in the morning.'), recordedAt: '2026-03-04T09:00:00.000Z' }, { ...said(1, 9, 'Reports in the evening.'), recordedAt: '2026-03-04T18:05:00.000Z' }]);
+        expect(block).toContain('  - Reports in the morning. (2026-03-04 09:00)\n  - Reports in the evening. (2026-03-04 18:05)\n');
+      });
+
+      it('a wish of the last 14 days from elsewhere stands on top and does not fall out behind old general ones; an older one does', () => {
+        // Longer than the others, so it does not slip into the rest of the room behind them.
+        const old = Array.from({ length: 60 }, (_, i) => said(i));
+        const list = (days: number) => formatPreferencesForSessionStart({ schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: [...old,
+          { ...said(0, 9, 'No water for the plants on the sill any more, the rain does it now.'), recordedAt: '2026-05-01T00:00:00.000Z' }] }, 4000, NEAR, Date.UTC(2026, 4, 1 + days));
+        expect(list(14).split('\n').find((l) => l.startsWith('  - '))).toBe('  - No water for the plants on the sill any more, the rain does it now. (2026-05-01 00:00)');
+        expect(list(15)).not.toContain('No water for the plants on the sill any more, the rain does it now.');
+      });
+
+      it('a date that cannot be read does not break the list', () => {
+        expect(from([{ ...said(0, 7), recordedAt: 'x' }])).toContain('every second day (no date)');
+      });
+    });
+
     it('returns an empty string for an empty store', () => {
       expect(formatPreferencesForSessionStart({ schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: [] })).toBe('');
     });

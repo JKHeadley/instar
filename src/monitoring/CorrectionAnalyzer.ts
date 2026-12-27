@@ -25,6 +25,7 @@
  */
 import { CorrectionLedger, type CorrectionRecord } from './CorrectionLedger.js';
 import { LEARNING_DETERMINISTIC_THRESHOLD } from './HumanAsDetectorLog.js';
+import { hasVerifiedOriginal } from './correctionFirstMention.js';
 import { matchesPolicyRelaxation } from './CorrectionLoopDriver.js';
 import type { GroupingReport, JevCorrectionGrouper, SameMeaning } from '../core/JevCorrectionGrouping.js';
 
@@ -245,7 +246,9 @@ export class CorrectionAnalyzer {
         // replaced keeps its count, so the recurrence gate may be crossed already; it is still stored at once.
         if (this.gates.firstMention && !clusterRecords.some((member) => matchesPolicyRelaxation(member.learning))) {
           const last = clusterRecords.reduce((a, b) => (b.detectedAt >= a.detectedAt ? b : a));
-          if (last.firstMention?.qualifies === true && last.deterministicWeight >= threshold) {
+          // The weight says that the message looked like a wish. For an older note the message itself was looked up and
+          // both models read it, so a note from before the present weights is not held back by its number.
+          if (last.firstMention?.qualifies === true && (last.deterministicWeight >= threshold || hasVerifiedOriginal(last))) {
             judged = last;
             if (!crosses) reason = 'preference judged lasting at its first mention';
             crosses = true;

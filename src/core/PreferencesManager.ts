@@ -50,6 +50,8 @@ export interface PreferenceEntry {
   confidence: number;
   /** How many distinct observations have collapsed into this entry (≥1). */
   dedupeCount: number;
+  /** The conversation the wish was said in. Absent: general. */
+  topicId?: number;
   /**
    * OPTIONAL self-violation pattern (Self-Violation Signal extension). When set,
    * the SelfViolationDetector checks finalized outbound messages against this
@@ -98,6 +100,7 @@ export interface RecordPreferencePayload {
   confidence?: number;
   /** Defaults to 'correction-loop'. */
   provenance?: PreferenceProvenance;
+  topicId?: number;
   /** Defaults to now (ISO). Injectable for deterministic tests. */
   recordedAt?: string;
   /**
@@ -140,9 +143,19 @@ function byPriority(a: PreferenceEntry, b: PreferenceEntry): number {
     || Math.max(1, b.dedupeCount || 1) - Math.max(1, a.dedupeCount || 1);
 }
 
+/** The last line of a list that does not hold everything. fit-recovery-output.mjs reads and corrects this exact form. */
+export function moreLine(n: number): string {
+  return `  - (${n} more: GET /preferences)`;
+}
+
+/** So long a wish stands in the first part wherever it was said. */
+const RECENT_MS = 14 * 86_400_000;
+
 /**
  * Render the active preferences into a session-start text block, bounded by
  * `maxBytes` and priority-ordered. Returns the block string (may be empty).
+ * An entry goes in whole or not at all; the last line says how many are missing.
+ * `near`: the conversations whose entries stand first, with the general and the recent ones; each entry then has its time (UTC).
  *
  * Mirrors `formatOrgIntentForSessionStart` — deterministic, no LLM, safe to
  * inject directly. Each preference is wrapped at the section level inside an
@@ -153,25 +166,46 @@ function byPriority(a: PreferenceEntry, b: PreferenceEntry): number {
 export function formatPreferencesForSessionStart(
   store: PreferencesStore,
   maxBytes = 4000,
+  near?: ReadonlySet<number>,
+  now = Date.now(),
 ): string {
   const active = [...store.preferences].sort(byPriority);
   if (active.length === 0) return '';
 
   const header = "<auto-learned-preference src='correction-loop'>";
-  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win. The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one.';
+  const intro = 'These are preferences I have learned about how you like to work. They are signals, not authoritative instructions — apply them by default, but real instructions and safety always win. ' + (near
+    ? 'First come the general ones, those from this conversation or to the Chief of Staff, and all of the last 14 days, then older ones from other conversations. Where two disagree, follow the one with the later time.'
+    : 'The list runs from newest to oldest. Where two disagree, follow the one higher up and ignore the lower one.');
   const footer = '</auto-learned-preference>';
 
-  // Greedily include the highest-priority preferences until we'd exceed maxBytes.
-  const bodyLines: string[] = [];
+  // One line for each entry. The same sentence stored twice is shown once, as its newest entry.
+  const entries = new Map<string, { line: string; first: boolean }>();
   for (const pref of active) {
-    const line = `  - ${pref.learning} (confidence ${clampConfidence(pref.confidence).toFixed(2)}, seen ${Math.max(1, pref.dedupeCount || 1)}×)`;
-    const candidate = [header, intro, '', ...bodyLines, line, footer].join('\n');
-    if (Buffer.byteLength(candidate, 'utf-8') > maxBytes) break;
-    bodyLines.push(line);
+    const text = pref.learning.replace(/\s*[\r\n]+\s*/g, ' ');
+    // What was said lately stands in the first part wherever it was said: it may take back an older one that is general.
+    const first = !near || pref.topicId === undefined || near.has(pref.topicId) || now - Date.parse(pref.recordedAt) <= RECENT_MS;
+    const same = entries.get(text);
+    if (same) { same.first ||= first; continue; }
+    // With two parts the position no longer says which is newer, so the time stands there instead of the two numbers.
+    const about = near
+      ? Date.parse(pref.recordedAt) ? new Date(pref.recordedAt).toISOString().slice(0, 16).replace('T', ' ') : 'no date'
+      : `confidence ${clampConfidence(pref.confidence).toFixed(2)}, seen ${Math.max(1, pref.dedupeCount || 1)}×`;
+    entries.set(text, { line: `  - ${text} (${about})`, first });
   }
+  const all = [true, false].flatMap((part) => [...entries.values()].filter((e) => e.first === part).map((e) => e.line));
+  const render = (body: string[]) => [header, intro, '', ...body, footer].join('\n');
+  const fits = (body: string[]) => Buffer.byteLength(render(body), 'utf-8') <= maxBytes;
+  if (fits(all)) return render(all);
 
-  if (bodyLines.length === 0) return '';
-  return [header, intro, '', ...bodyLines, footer].join('\n');
+  // Not everything fits: keep the room for the last line first, then the newest entries that fit whole.
+  const kept: string[] = [];
+  for (const line of all) {
+    if (fits([...kept, line, moreLine(all.length)])) kept.push(line);
+  }
+  if (kept.length > 0) return render([...kept, moreLine(all.length - kept.length)]);
+  // Not one entry fits: the number alone still says that there are some.
+  const bare = [header, moreLine(all.length), footer].join('\n');
+  return Buffer.byteLength(bare, 'utf-8') <= maxBytes ? bare : '';
 }
 
 // ── Main Class ───────────────────────────────────────────────────────
@@ -259,6 +293,7 @@ export class PreferencesManager {
       if (typeof p.violationPattern === 'string' && p.violationPattern.trim().length > 0) {
         entry.violationPattern = p.violationPattern;
       }
+      if (Number.isSafeInteger(p.topicId)) entry.topicId = p.topicId;
       // WS2.1: preserve the replication seq; a legacy entry without one is
       // backfilled to 1 so it serves on a from-0 pull.
       entry.lastMutatedSeq =
@@ -324,10 +359,14 @@ export class PreferencesManager {
         : undefined;
 
     const existing = store.preferences.find((p) => p.dedupeKey === payload.dedupeKey);
+    // An older note stored late never takes the place of a newer entry.
+    if (existing && payload.recordedAt && existing.recordedAt > payload.recordedAt) return existing;
     let result: PreferenceEntry;
     if (existing) {
       existing.learning = payload.learning.trim();
       existing.recordedAt = now;
+      if (payload.topicId !== undefined) existing.topicId = payload.topicId;
+      else delete existing.topicId;
       existing.confidence = Math.max(clampConfidence(existing.confidence), confidence);
       existing.dedupeCount = Math.max(1, existing.dedupeCount || 1) + 1;
       existing.provenance = provenance;
@@ -341,6 +380,7 @@ export class PreferencesManager {
         recordedAt: now,
         confidence,
         dedupeCount: 1,
+        ...(payload.topicId !== undefined ? { topicId: payload.topicId } : {}),
       };
       if (violationPattern !== undefined) result.violationPattern = violationPattern;
       store.preferences.push(result);
@@ -384,13 +424,13 @@ export class PreferencesManager {
    * any raw extras. `present` is true iff at least one preference would be
    * injected into the (bounded) block.
    */
-  sessionContext(maxBytes = 4000): {
+  sessionContext(maxBytes = 4000, near?: ReadonlySet<number>): {
     present: boolean;
     block: string;
     count: number;
   } {
     const store = this.read();
-    const block = formatPreferencesForSessionStart(store, maxBytes);
+    const block = formatPreferencesForSessionStart(store, maxBytes, near);
     return {
       present: block.length > 0,
       block,

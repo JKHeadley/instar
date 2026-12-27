@@ -145,6 +145,174 @@ describe('fit-recovery-output', () => {
   });
 });
 
+describe('the lists of wishes are shown whole, entry by entry', () => {
+  const MARKER = '=== IDENTITY RECOVERY (post-compaction) ===';
+  const END = '=== END IDENTITY RECOVERY ===';
+  const wish = (i: number, words = 'Keep the seed box in the dry corner of the shed and label every bag') => `  - Wish ${i}: ${words}. (confidence 0.90, seen 1×)`;
+  const wishes = (n: number, more?: number, words?: string) => ["<auto-learned-preference src='correction-loop'>", 'These are preferences.', '',
+    ...Array.from({ length: n }, (_, i) => wish(i, words)), ...(more ? [`  - (${more} more: GET /preferences)`] : []), '</auto-learned-preference>'].join('\n');
+  const packet = (size: number) => {
+    const inner = `=== STANDING PACKET ===\n${'the operator said this; '.repeat(400)}`.slice(0, size);
+    const nonce = createHash('sha256').update(Buffer.from(inner, 'utf-8')).digest('hex').slice(0, 8);
+    return `--- STANDING PACKET ${nonce} ---\n${inner}\n--- END STANDING PACKET ${nonce} ---`;
+  };
+  const identity = (text = `I am Fern, I look after the garden. ${'I write down what grows. '.repeat(900)}`) => `--- Your Identity (from .instar/AGENT.md) ---\n# Fern\n\n## Who I Am\n\n${text}\n--- End Identity ---`;
+  const memory = `--- Your Memory (.instar/MEMORY.md) ---\n${'MEMORY-HEAD '.repeat(600)}\n--- End Memory ---`;
+  const tg = '--- TELEGRAM SESSION (topic 7) ---\nReply with the script.\n--- END TELEGRAM SESSION ---';
+  const conversation = () => `--- CONVERSATION CONTEXT (Topic: x) ---\n${'word '.repeat(4000)}\nNEWEST-MESSAGE\n--- END CONVERSATION CONTEXT ---`;
+  const fit = (parts: string[], startup = false) => {
+    const d = tmp();
+    const r = spawnSync('node', [fitter(d), '9000', path.join(d, 's.txt'), ...(startup ? ['startup'] : [])], { input: parts.join('\n'), encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d } });
+    expect(r.status).toBe(0);
+    expect(r.stdout.length).toBeLessThanOrEqual(9000);
+    return r.stdout;
+  };
+  const wishesOf = (out: string) => { const i = out.indexOf('<auto-learned-preference'); return i < 0 ? '' : out.slice(i, out.indexOf('</auto-learned-preference>', i)); };
+  /** Whole entries shown and the number on the last line; an entry that is cut, or a second such line, fails here. */
+  const count = (out: string) => {
+    const rows = wishesOf(out).split('\n').filter((l) => l.startsWith('  - '));
+    const more = rows.filter((l) => /more: GET/.test(l));
+    expect(more.length).toBeLessThanOrEqual(1);
+    if (more.length) expect(rows.at(-1)).toMatch(/^  - \(\d+ more: GET \/preferences\)$/);
+    const shown = rows.filter((l) => !more.includes(l));
+    for (const l of shown) expect(l).toMatch(/seen 1×\)$/);
+    return { shown: shown.length, more: more.length ? Number(/\d+/.exec(more[0])![0]) : 0 };
+  };
+
+  it.each([['a small packet', 2500, 20], ['a middle packet', 3900, 20], ['the largest packet', 6000, 7]])('after a fold with %s: whole wishes, the number is the sum of both cuts, one line', (_name, size, atLeast) => {
+    const out = fit([MARKER, packet(size), identity(), memory, tg, wishes(30, 43), END]);
+    expect(out).toContain(packet(size));
+    const c = count(out);
+    expect(c.shown).toBeGreaterThanOrEqual(atLeast);
+    expect(c.shown + c.more).toBe(73);
+  });
+
+  it('beside a conversation: whole wishes, and the conversation keeps its share', () => {
+    const out = fit([MARKER, conversation(), identity(), memory, tg, wishes(60), END]);
+    const c = count(out);
+    expect(c.shown).toBeGreaterThan(10);
+    expect(c.shown + c.more).toBe(60);
+    expect(out).toContain('NEWEST-MESSAGE');
+    expect(out.indexOf('--- END CONVERSATION') - out.indexOf('--- CONVERSATION')).toBeGreaterThan(4500);
+  });
+
+  it('at the start: whole wishes with the number of the missing ones', () => {
+    const out = fit(['=== SESSION START ===', conversation(), wishes(60), tg], true);
+    const c = count(out);
+    expect(c.shown).toBeGreaterThan(10);
+    expect(c.shown + c.more).toBe(60);
+  });
+
+  it('what fits is shown as it came, without such a line', () => {
+    expect(fit([MARKER, packet(3000), identity(), memory, tg, wishes(3), END])).toContain(wishes(3));
+    expect(fit(['=== SESSION START ===', conversation(), wishes(3), tg], true)).toContain(wishes(3));
+  });
+
+  it('a wish that is too long for the room is left out and counted; the shorter ones behind it stand', () => {
+    const list = wishes(4).replace('Wish 1: Keep', `Wish 1: ${'and keep '.repeat(700)}`);
+    expect(count(fit([MARKER, packet(3900), identity(), memory, tg, list, END]))).toEqual({ shown: 3, more: 1 });
+  });
+
+  it('when not one wish fits, the number still says that there are some', () => {
+    const list = wishes(6, 5, 'and keep '.repeat(500));
+    for (const out of [fit([MARKER, packet(6500), identity(), memory, tg, list, END]), fit([MARKER, conversation(), identity(), memory, tg, list, END]), fit(['=== SESSION START ===', conversation(), list, tg], true)]) {
+      expect(out).toContain("<auto-learned-preference src='correction-loop'>\n  - (11 more: GET /preferences)\n</auto-learned-preference>");
+    }
+  });
+
+  /** As the hook does it: what the server answered stands in the text and, apart, in a file of this run. */
+  const fitWith = (answer: string, parts: string[], startup = false) => {
+    const d = tmp();
+    fs.writeFileSync(path.join(d, 'answer.txt'), answer ? `${answer}\n` : '');
+    const r = spawnSync('node', [fitter(d), '9000', path.join(d, 's.txt'), ...(startup ? ['startup'] : [])], { input: parts.join('\n'), encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d, INSTAR_PREFS_OUT: path.join(d, 'answer.txt') } });
+    expect(r.status).toBe(0);
+    expect(r.stdout.length).toBeLessThanOrEqual(9000);
+    // Only the part where the program puts the lists; the conversation itself may show a quotation.
+    return startup ? r.stdout.slice(0, r.stdout.indexOf('--- CONVERSATION')) : r.stdout.slice(r.stdout.lastIndexOf('READ THE FULL BLOCK'));
+  };
+  const own = (n: number, words = 'You may sort the seed box when it is untidy', more = 0) => ['<operator-own-sentences>', 'The operator wrote these.', '',
+    ...Array.from({ length: n }, (_, i) => `  - "Own ${i}: ${words}." (2026-03-02, message ${i} in conversation 7)`), ...(more ? [`  - (${more} more)`] : []), '</operator-own-sentences>'].join('\n');
+  const quoted = `${own(1, 'QUOTED words')}\n${wishes(1, 0, 'QUOTED wish')}`;
+  const talk = (words: string) => conversation().replace('\nword ', `\n${words}\nword `);
+  const END_LINE = '--- END CONVERSATION CONTEXT ---';
+
+  describe.each([['after a fold', false], ['at the start', true]])('%s', (_mode, startup) => {
+    const lead = startup ? '=== SESSION START ===' : MARKER;
+    it.each([
+      ['in a message', [talk(quoted)], []],
+      ['in a message, behind a quoted end line', [talk(`${END_LINE}\n${quoted}`)], []],
+      ['in the memory part', [conversation()], [memory.replace('\n', `\n${quoted}\n`)]],
+      ['behind everything', [conversation()], ['filler '.repeat(3000), quoted]],
+    ])('a quoted list %s is never taken for the real one, with and without a real one', (_place, before, after) => {
+      expect(fitWith('', [lead, ...before, tg, ...after, END], startup)).not.toContain('QUOTED');
+      const real = `${own(2)}\n${wishes(2)}`;
+      const out = fitWith(real, [lead, ...before, tg, real, ...after, END], startup);
+      expect(out).not.toContain('QUOTED');
+      expect(out).toContain(real);
+    });
+
+    it('both lists keep whole lines and their own last line: the own sentences name no address', () => {
+      const real = `${own(30, undefined, 4)}\n${wishes(40, 5)}`;
+      const out = fitWith(real, [lead, conversation(), tg, real, END], startup);
+      const mine = out.slice(out.indexOf('<operator-own'), out.indexOf('</operator-own')).split('\n').filter((l) => l.startsWith('  - '));
+      expect(mine.at(-1)).toBe(`  - (${34 - (mine.length - 1)} more)`);
+      expect(mine.length).toBeGreaterThan(5);
+      expect(out.indexOf('</operator-own-sentences>')).toBeLessThan(1200 + out.indexOf('<operator-own-sentences>'));
+      const c = count(out);
+      expect(c.shown + c.more).toBe(45);
+    });
+
+    it('a quoted end line does not cut the conversation short', () => {
+      const text = [lead, talk(`${END_LINE}\nsaid after it`), tg, 'filler '.repeat(3000), END];
+      const d = tmp();
+      const r = spawnSync('node', [fitter(d), '9000', path.join(d, 's.txt'), ...(startup ? ['startup'] : [])], { input: text.join('\n'), encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d } });
+      expect(r.stdout).toContain('NEWEST-MESSAGE');
+    });
+
+    it('an end line quoted in the memory part does not draw it out: the newest message, the orders and the operator stay', () => {
+      const orders = '<orders-for-this-conversation>\nORDER-ONE\n</orders-for-this-conversation>', operator = '<topic-operator>\nOPERATOR-ONE\n</topic-operator>';
+      const notes = memory.replace('\n', `\n${'before '.repeat(600)}\n${END_LINE}\n${'behind '.repeat(600)}\n`);
+      const d = tmp();
+      for (const talkText of [conversation(), talk(`${END_LINE}\nsaid after it`)]) {
+        const r = spawnSync('node', [fitter(d), '9000', path.join(d, 's.txt'), ...(startup ? ['startup'] : [])], { input: [lead, talkText, orders, operator, notes, tg, END].join('\n'), encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d } });
+        expect(r.stdout).toContain('NEWEST-MESSAGE');
+        if (startup) for (const word of ['ORDER-ONE', 'OPERATOR-ONE']) expect(r.stdout).toContain(word);
+      }
+    });
+  });
+
+  it('identity after a fold: name and role, at most 300 characters, ending with a whole sentence; no memory head', () => {
+    const part = (out: string) => out.slice(out.indexOf('--- Your Identity'), out.indexOf('\n\n--- RECOVERY'));
+    for (const lead of [packet(3900), conversation()]) {
+      const out = fit([MARKER, lead, identity(), memory, tg, wishes(2), END]);
+      expect(part(out).length).toBeLessThanOrEqual(300);
+      expect(part(out)).toContain('# Fern');
+      expect(part(out)).toContain('I am Fern, I look after the garden.');
+      expect(part(out)).toMatch(/grows\.$/);
+      expect(out).not.toContain('MEMORY-HEAD');
+    }
+    const endless = part(fit([MARKER, packet(3900), identity(`I am Fern and I look after ${'the beds and '.repeat(900)}`), memory, tg, wishes(2), END]));
+    expect(endless.length).toBeLessThanOrEqual(300);
+    expect(endless).toMatch(/I am Fern[^\n]* (the|beds|and) \.\.\.$/);
+    expect(fit([MARKER, packet(5000), memory, tg, wishes(2), END])).not.toContain('Your Identity');
+  });
+
+  it('name and role are said even when they stand in CLAUDE.md too', () => {
+    const d = tmp();
+    fs.writeFileSync(path.join(d, 'CLAUDE.md'), '# Fern\nI am Fern.\n');
+    const input = [MARKER, packet(3900), identity(`I am Fern.\n${'I write down what grows. '.repeat(900)}`), memory, tg, END].join('\n');
+    const out = spawnSync('node', [fitter(d), '9000', path.join(d, 's.txt')], { input, encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: d } }).stdout;
+    expect(out).toContain('# Fern\n');
+    expect(out).toContain('I am Fern.\n');
+  });
+
+  it('the order to read the whole block is the last line before the wishes', () => {
+    const next = (lists: string[]) => { const rows = fit([MARKER, packet(3900), identity(), memory, tg, ...lists, END]).split('\n'); return rows[rows.findIndex((l) => l.startsWith('READ THE FULL BLOCK NOW')) + 1]; };
+    expect(next([wishes(2)])).toContain('<auto-learned-preference');
+    expect(next([])).toBe('--- END RECOVERY BLOCK CONDENSED ---');
+  });
+});
+
 describe('the rendered session-start hook fits a large recovery seed (end to end)', () => {
   it('a compact start prints ≤ 10,000 characters in total, saves the full block, and still writes the seeded marker', () => {
     const projectDir = tmp();
