@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-plain-worker-name",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T00:26:10.224Z",
+  "artifactPath": "upgrades/side-effects/group-plain-worker-name.md",
+  "artifactSha256": "e2f6fc9a8911fadfdeceecbc7f5a9b3df8846f380c20b17785523dc7e9dd55d9",
+  "coveredFiles": [
+    "tests/fixtures/test-runner-bound/tests/fixture-helpers.ts",
+    "tests/integration/test-runner-bound-meta.test.ts",
+    "tests/setup/plain-worker-title.cjs",
+    "tests/setup/test-runner-bound.config-eval.ts",
+    "tests/unit/test-runner-config-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small file in the test setup, loaded only in counted runs; no program code.",
+  "eli16Path": "upgrades/side-effects/plain-worker-name.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-plain-worker-name.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3e4dc3b4601628607691566a3cf9d62d373464b740f24c4736eb92a16f3f5446",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T00:26:10.540Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only the test setup and test files change; no action is added."
+  }
+}

@@ -11,15 +11,22 @@
  *                         (the K-roots serialization proof, §5 mass-admit regression).
  *  - FIXTURE_PROBE_DIR  → probe-N.test.ts files barrier-measure ACTUAL concurrent
  *                         worker count (the ≤4 clamp validations, §2.3/§2.5).
+ *  - FIXTURE_NAME_OUT   → the name the system shows for this worker, and the one it reads itself.
  *
  * NOT part of the shipped product — fixture test data only.
  */
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 /** Stamp this worker's first-seen time (called at module import of every fixture test). */
 export function stampWorker(): void {
+  const nameOut = process.env['FIXTURE_NAME_OUT'];
+  if (nameOut) {
+    const shown = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(process.pid)], { encoding: 'utf-8' }).trim();
+    fs.writeFileSync(nameOut, JSON.stringify({ shown, title: process.title, execArgv: process.execArgv }));
+  }
   const dir = process.env['FIXTURE_OUT_DIR'];
   if (!dir) return;
   try {
