@@ -15,9 +15,11 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { waitFor } from '../helpers/setup.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const which = spawnSync('which', ['tmux'], { encoding: 'utf-8' });
 const tmuxPath = which.status === 0 ? which.stdout.trim() : '';
+usePrivateTmuxServer(tmuxPath, 'tests/integration/reaper-live-tool-shell-real-tmux.test.ts');
 const tag = `${process.pid}-${Math.floor(process.hrtime()[1] % 100000)}`;
 const BUSY = `reaper-shell-busy-${tag}`;
 const BETWEEN = `reaper-shell-between-${tag}`;

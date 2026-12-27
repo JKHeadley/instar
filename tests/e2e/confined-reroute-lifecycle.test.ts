@@ -24,10 +24,12 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CONFINED_STARTUP_BUDGET_MS } from '../../src/core/confinedStartupDialogs.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'fake-claude-confined-tui.mjs');
 let tmux: string | null = null;
 try { tmux = execFileSync('which', ['tmux'], { encoding: 'utf8' }).trim() || null; } catch { tmux = null; }
+usePrivateTmuxServer(tmux, 'tests/e2e/confined-reroute-lifecycle.test.ts');
 
 /** The SessionManager config the way src/commands/server.ts threads it (subscriptionPathMode from intelligence.subscriptionPath). */
 function productionShapedConfig(projectDir: string, intelligence: { subscriptionPath?: { mode?: 'off' | 'auto' | 'force'; maxRerouted?: number } }): SessionManagerConfig {

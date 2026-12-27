@@ -211,7 +211,7 @@ export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm'
 export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
 /** How far another machine's clock may run ahead of ours before its times are refused. */
 export const ORDER_PEER_CLOCK_SKEW_MS = 5 * 60_000;
-const ORDER_ID_RE = /^ord_[0-9a-f]{20}$/;
+export const ORDER_ID_RE = /^ord_[0-9a-f]{20}$/;
 const TOKEN_RE = /^[A-Za-z0-9_.:@-]{1,200}$/;
 const MACHINE_RE = /^[A-Za-z0-9_-]{1,120}$/;
 const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -629,6 +629,9 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
   return out.join('\n');
 }
 
+/** The ways to close an order, the reply that carries the result first. */
+export const closeOrderLine = (orderId: string): string => `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
+
 /** The order message an assignee receives. Fixed template; never person-facing text. */
 export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
   const head = {
@@ -646,6 +649,6 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   if (block.doneCheck) parts.push(`Done check: ${fenceUntrusted('order.doneCheck', block.doneCheck)}`);
   if (block.sourceMessageId) parts.push(`It belongs to a letter you were sent: GET /messages/${block.sourceMessageId}.`);
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
-  parts.push(`Close it: POST /orders/${block.orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask the issuer to withdraw it.`);
+  parts.push(closeOrderLine(block.orderId));
   return parts.join('\n');
 }

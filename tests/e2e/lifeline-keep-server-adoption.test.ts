@@ -19,6 +19,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { TelegramLifeline } from '../../src/lifeline/TelegramLifeline.js';
 import { RestartOrchestrator } from '../../src/lifeline/RestartOrchestrator.js';
 import { ServerSupervisor } from '../../src/lifeline/ServerSupervisor.js';
+import { usePrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 /** The e2e lane runs on a machine with tmux (every session test needs it); a missing tmux is a loud failure, not a skip. */
 function tmuxPath(): string {
@@ -28,6 +29,7 @@ function tmuxPath(): string {
   try { return execFileSync('which', ['tmux'], { encoding: 'utf-8' }).trim(); } catch { throw new Error('tmux is required for this e2e test and was not found'); }
 }
 const TMUX = tmuxPath();
+usePrivateTmuxServer(TMUX, 'tests/e2e/lifeline-keep-server-adoption.test.ts');
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const f of cleanup.splice(0)) { try { f(); } catch { /* best-effort */ } } });
