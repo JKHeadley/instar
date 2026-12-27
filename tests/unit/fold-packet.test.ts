@@ -232,7 +232,7 @@ describe('verifyFoldPacket', () => {
   it('only header and end lines at their span positions are legitimate frames', () => {
     const t = topic(); realistic(t);
     const p = build(t);
-    const s = p.spans.find((x) => x.section === 'anchor')!;
+    const s = p.spans.find((x) => x.section === 'recent')!;
     const end = s.start + s.length + 1;
     expect(p.frameOffsets).toContain(end);
     // A frame line moved off its recorded position reads as forged.
@@ -242,8 +242,8 @@ describe('verifyFoldPacket', () => {
   it('tool bytes recorded inside a protected section are refused', () => {
     const t = topic(); realistic(t);
     const p = build(t);
-    const a = p.sections.find((s) => s.key === 'anchor')!;
-    const bad = { ...p, toolRegions: [{ entryId: 'e-9', section: 'anchor' as const, start: a.start + 5, length: 3 }] };
+    const a = p.sections.find((s) => s.key === 'recent')!;
+    const bad = { ...p, toolRegions: [{ entryId: 'e-9', section: 'recent' as const, start: a.start + 5, length: 3 }] };
     expect(verifyFoldPacket(bad, t.src).problems.map((x) => x.problem)).toContain('tool-bytes-in-protected');
   });
 

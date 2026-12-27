@@ -140,6 +140,8 @@ export interface PacketRowSource {
   topicName?(topicId: number): string | null;
   /** The agent's newest message in the topic (id and time), for the "is the operator's newest message answered" line. */
   lastAgentMessage?(topicId: number): { messageId: number; timestamp: string | null } | null;
+  /** Not read yet. */
+  purpose?(topicId: number): { line: string } | { problem: string } | null;
 }
 
 export interface AssembleOptions {

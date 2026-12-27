@@ -17,6 +17,7 @@ import type { ContextLayers } from './contextLayersBoot.js';
 import { CONTEXT_LAYERS_FEATURE_ID } from './contextLayersBoot.js';
 import { isSystemOrProxyMessage } from '../../messaging/shared/isSystemOrProxyMessage.js';
 import { StandingPacketStager, type PacketRowSource } from './standingPacket.js';
+import type { PurposeSources } from './purposeLine.js';
 import { topicRef } from '../../messaging/shared/topicRef.js';
 import { CLAUDE_CODE_FRAMEWORK } from '../../core/frameworkFacts.js';
 
@@ -62,6 +63,9 @@ export function wireStandingPacket(o: {
   /** Running sessions on this machine (SessionManager.listRunningSessions). */
   sessions: () => Array<{ id: string; telegramTopicId?: number | null; framework?: string }>;
   debounceMs?: number;
+  /** Not read yet. */
+  approvedPurpose?: PurposeSources['approved'];
+  timezone?: string;
 }): StandingPacketStager {
   const lastReported = new Map<string, number>();
   const stager = new StandingPacketStager({
