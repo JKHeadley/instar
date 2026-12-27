@@ -809,14 +809,17 @@ export class ThreadlineRouter {
   /**
    * The thread a local message belongs to, asked before anything is stored or recorded.
    * Same checks as handleInboundMessage, which repeats them when it delivers, because a
-   * thread can change hands in between. Changes no message and sends no notice.
+   * thread can change hands in between. Changes no message and sends no notice. `onRefused` is
+   * called when no session may take the message, so that the route can tell the sender.
    */
   async threadForLocalInbound(
     message: MessageEnvelope['message'],
     opts?: Pick<InboundOptions, 'inboundSenderFingerprint' | 'memoryPeerFingerprint' | 'localSignerFingerprint'>,
+    onRefused?: () => void,
   ): Promise<string | undefined> {
     if (!message.threadId || message.from.agent === this.config.localAgent) return message.threadId;
     const settled = await this.settleThread(message, undefined, opts);
+    if (settled.refusal?.notify) onRefused?.();
     // A refused sender adds nothing to the thread it named.
     return settled.refusal ? isolatedThreadId(message, message.threadId, opts) : settled.threadId;
   }

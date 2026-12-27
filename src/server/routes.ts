@@ -1014,7 +1014,7 @@ import { refuseUnsupportedFields } from './refuseUnsupportedFields.js';
 import { parseKnownRows, filterKnownRows } from './changeFeed.js';
 import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
-import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
+import { MESSAGE_DECLINED_TEXT, peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
@@ -50314,8 +50314,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // One thread for everything below: inbox, acknowledgement, record, waiting replies,
       // the reply check and delivery. (Test doubles of the router may lack the method.)
       const presentedThreadId = envelope.message.threadId;
+      let refusedAtDoor = false;
       if (presentedThreadId) {
-        envelope.message.threadId = await ctx.threadlineRouter?.threadForLocalInbound?.(envelope.message, inboundSender) ?? presentedThreadId;
+        envelope.message.threadId = await ctx.threadlineRouter?.threadForLocalInbound?.(envelope.message, inboundSender, () => { refusedAtDoor = true; }) ?? presentedThreadId;
       }
       const moved = envelope.message.threadId !== presentedThreadId;
       const accepted = await ctx.messageRouter.relay(envelope, 'agent');
@@ -50539,11 +50540,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // The actual reply still flows back via the reply-waiter mechanism
         // (resolved above), decoupled from this HTTP response.
         if (ctx.threadlineRouter) {
+          // A letter that no session may take is answered as not received, with one text for every
+          // reason. The sender's server shows this error to the session that sent it.
           res.json({
             ok: true,
-            accepted: true,
+            accepted: !refusedAtDoor,
             delivered: false,
-            threadline: { accepted: true, delivered: false, async: true },
+            threadline: refusedAtDoor
+              ? { handled: false, accepted: false, delivered: false, error: MESSAGE_DECLINED_TEXT }
+              : { accepted: true, delivered: false, async: true },
           });
           // Process asynchronously — the response is already sent.
           // handleInboundMessage is NOT dropped: it runs to completion in the

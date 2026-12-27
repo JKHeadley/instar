@@ -21,6 +21,7 @@ import { generateAgentToken, deleteAgentToken } from '../../../src/messaging/Age
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
 import { IdentityManager } from '../../../src/threadline/client/IdentityManager.js';
 import { ThreadlineRouter, type ThreadlineHandleResult } from '../../../src/threadline/ThreadlineRouter.js';
+import { decidePeerAdmission } from '../../../src/users/peerPlaceAdmission.js';
 import { createTempProject, createMockSessionManager } from '../../helpers/setup.js';
 import type { TempProject } from '../../helpers/setup.js';
 import type { InstarConfig } from '../../../src/core/types.js';
@@ -33,6 +34,8 @@ vi.mock('../../../src/core/AgentRegistry.js', async (orig) => {
 });
 
 const AUTH = 'handoff-e2e-auth';
+/** Written out here: what another agent reads is fixed, whatever the reason was. */
+const DECLINED = 'The receiving agent declined this message. Check that the agents are paired and allowed to communicate.';
 const REACHED: ThreadlineHandleResult = { handled: true, accepted: true, delivered: true, spawned: true };
 const HELD: ThreadlineHandleResult = { handled: true, accepted: true, delivered: false, queued: true };
 
@@ -40,6 +43,8 @@ interface Agent {
   name: string; project: TempProject; config: InstarConfig; server: AgentServer; store: MessageStore; router: MessageRouter;
   tracker: A2ADeliveryTracker; token: string; port: number; identity: LocalSender;
   handle: ReturnType<typeof vi.fn<(envelope: unknown) => Promise<ThreadlineHandleResult>>>;
+  /** What the server uses as its router; a case can put the real door in. */
+  door: Partial<ThreadlineRouter>;
 }
 
 async function start(name: string): Promise<Agent> {
@@ -63,14 +68,15 @@ async function start(name: string): Promise<Agent> {
   } as unknown as InstarConfig;
   const tracker = A2ADeliveryTracker.openMemory();
   const handle = vi.fn(async (_envelope: unknown): Promise<ThreadlineHandleResult> => REACHED);
+  const door = { handleInboundMessage: handle } as Partial<ThreadlineRouter>;
   const server = new AgentServer({
     config, sessionManager: createMockSessionManager() as never, state: project.state, messageRouter: router,
     handshakeManager: new HandshakeManager(project.stateDir, name), a2aDeliveryTracker: tracker,
-    threadlineRouter: { handleInboundMessage: handle } as never,
+    threadlineRouter: door as never,
   } as never);
   await server.start();
   const port = (server as unknown as { server: { address(): { port: number } } }).server.address().port;
-  return { name, project, config, server, store, router, tracker, token, port, identity, handle };
+  return { name, project, config, server, store, router, tracker, token, port, identity, handle, door };
 }
 
 async function stop(a: Agent | undefined): Promise<void> {
@@ -209,6 +215,26 @@ describe('handoff receipt between two agents on one machine', () => {
       expect(evaluate).not.toHaveBeenCalled();
       expect(asks.tracker.get(queued.messageId)).toMatchObject({ state: 'awaiting-ack', handedOffAt: null });
     });
+  });
+
+  it('a session that writes to an agent it is not paired with reads that its message was declined; once paired it is taken', async () => {
+    checks('enforced');
+    let source = 'setup-default';
+    const router = new ThreadlineRouter(
+      { getThread: async () => null } as never, {} as never,
+      { get: () => null, ownership: () => ({ owner: null }), claimOwner: (_id: string, fp: string) => ({ owner: fp }) } as never,
+      {} as never, { localAgent: works.name, localMachine: 'test-machine' },
+    );
+    router.setPeerPlacePolicy({
+      active: () => true, hasStoredMessages: async () => false,
+      admit: (fingerprint: string | null) => decidePeerAdmission({ multiPerson: true, fingerprint, trust: { source, level: 'verified' }, refuseAgentSessions: false, scopedSessionsReady: true }),
+    } as never);
+    works.door.threadForLocalInbound = router.threadForLocalInbound.bind(router);
+    try {
+      expect(await sends(asks, works)).toMatchObject({ accepted: false, delivered: false, deliveryOutcome: `error: ${DECLINED}` });
+      source = 'mutual-verified';
+      expect(await sends(asks, works)).toMatchObject({ accepted: true, deliveryOutcome: 'accepted for async processing' });
+    } finally { delete works.door.threadForLocalInbound; }
   });
 
   it('a sender of an older version gets nothing it did not ask for', async () => {
