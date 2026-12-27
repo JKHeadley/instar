@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-27T12:19:06.018Z",
+  "slug": "group-answers-to-the-asking-run-and-the-message-guide",
+  "headCommit": "bee0e53875356d581f168746d4f5fd8f8f6aa649",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 1290,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-standard-code-backreference.mjs",
+      "src/commands/server.ts",
+      "src/server/routes.ts",
+      "src/threadline/InboundMessageGate.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/TopicLinkageHandler.ts",
+      "src/threadline/heldForRun.ts",
+      "src/threadline/index.ts",
+      "src/threadline/topicRespawnHook.ts",
+      "src/threadline/ApprovalQueue.ts",
+      "src/threadline/AutonomyGate.ts",
+      "src/threadline/DigestCollector.ts"
+    ],
+    "addedLines": 358,
+    "deletedLines": 932
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "af5b5c1f3f7f48e717a438df87366fef7bfb43b0cf9875033b89657a8a8b6ab1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It touches how the answer of another agent reaches a run, so a session that did not write it reads the code. No authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T12-18-39-938Z-group-answers-to-the-asking-run-and-the-message-guide-4f300183.json",
+      "hash": "4be1e35255e1f97ffa85ca2e636fb310292f01f4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answers-to-the-asking-run-and-the-message-guide.md",
+      "hash": "85cae4d4f9c3cb325105e10e66c07a0a58ab375e",
+      "stagedHash": "85cae4d4f9c3cb325105e10e66c07a0a58ab375e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 325
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-standard-code-backreference.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "852f6e1b15d3e4cda27314dc28b5d0debf3d53b6",
+        "stagedBlob": "59259bc134f55f6f355a775a7c8766288662de79"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "b16eba1ddd70e1cf6da4f11a6a88c71551a04b5a",
+        "stagedBlob": "eef6b7518041ea2cdff08579d670539fd8b49d32"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "e0304ff2eee4e3fdb0a28771c88d5bcb1e6bb69e",
+        "stagedBlob": "121db1670232675d0e4a991098c4f5b6bb706cb9"
+      },
+      {
+        "path": "src/threadline/ApprovalQueue.ts",
+        "added": 0,
+        "deleted": 210,
+        "baseBlob": "f92afd9c7a3a7b6f0564629fef0cde7abe572b2a",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/AutonomyGate.ts",
+        "added": 0,
+        "deleted": 348,
+        "baseBlob": "199eee978db6391271499cbc3eec55023f00935c",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/DigestCollector.ts",
+        "added": 0,
+        "deleted": 201,
+        "baseBlob": "6420e3a3fba79f48d9a80f3cca78053007475fa0",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/threadline/InboundMessageGate.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "1f7540d3ac347e983124ae453de971e3351c60c4",
+        "stagedBlob": "4f1d48033e9e922a794865257b567600bd6bcc13"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 245,
+        "deleted": 148,
+        "baseBlob": "0c1c483c29806354841229e2cb08789e59ea8362",
+        "stagedBlob": "89f049d105e64b994d989ffc40cede706f9f4fa7"
+      },
+      {
+        "path": "src/threadline/TopicLinkageHandler.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "d37af3ece0ed364ad4c6a061e865525af98b52c7",
+        "stagedBlob": "26d372c10ff4c4a72789f1387acfd81a34a697e0"
+      },
+      {
+        "path": "src/threadline/heldForRun.ts",
+        "added": 79,
+        "deleted": 7,
+        "baseBlob": "435a52d8ae0bfecb88c618bc911f9ff92d2a5f7b",
+        "stagedBlob": "e9cc85d0aeb6eaf7bf892e3ce08c4eb80cc3677e"
+      },
+      {
+        "path": "src/threadline/index.ts",
+        "added": 0,
+        "deleted": 9,
+        "baseBlob": "fae867c47656ce56b8028d181521b5bc11524421",
+        "stagedBlob": "b757149c44e5744e9163ee525e9aaf2551e96b7f"
+      },
+      {
+        "path": "src/threadline/topicRespawnHook.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "107d837501f16758aecb3d4834d25a686b02908c",
+        "stagedBlob": "305aba89aaeb37b9c379b8345987d5ea9cb41d46"
+      }
+    ]
+  }
+}

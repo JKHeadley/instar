@@ -157,7 +157,6 @@ describe('ThreadlineRouter — Warm-Session A2A', () => {
       threadResumeMap as any,
       {} as any,
       routerConfig,
-      null,                 // autonomyGate
       messageDelivery as any,
       undefined,            // onLedgerEvent
       undefined,            // nowFn

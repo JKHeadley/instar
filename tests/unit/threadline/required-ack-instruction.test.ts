@@ -45,7 +45,6 @@ function router(spawn: { approved: boolean; queued?: boolean; reason?: string },
     resume as never,
     {} as never,
     { localAgent: 'me', localMachine: 'm' },
-    null,
     (delivery ?? null) as never,
   );
   return { r, evaluate };

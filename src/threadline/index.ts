@@ -13,15 +13,6 @@ export type { ThreadResumeEntry, ThreadState } from './ThreadResumeMap.js';
 export { ThreadlineRouter } from './ThreadlineRouter.js';
 export type { ThreadlineRouterConfig, ThreadlineHandleResult, RelayMessageContext } from './ThreadlineRouter.js';
 
-export { AutonomyGate } from './AutonomyGate.js';
-export type { GateDecision, GateResult, ThreadlineNotifier } from './AutonomyGate.js';
-
-export { ApprovalQueue } from './ApprovalQueue.js';
-export type { ApprovalQueueEntry } from './ApprovalQueue.js';
-
-export { DigestCollector } from './DigestCollector.js';
-export type { DigestEntry, DigestState } from './DigestCollector.js';
-
 export {
   generateIdentityKeyPair,
   generateEphemeralKeyPair,

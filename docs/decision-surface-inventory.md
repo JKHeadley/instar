@@ -89,8 +89,9 @@
 
 | Location | Decides | Style | Classification |
 |---|---|---|---|
-| `threadline/AutonomyGate.ts` — `evaluate()` | Deliver / notify-and-deliver / queue-for-approval / block per autonomy level | Deterministic (profile → decision table) | **Authority — OK** (explicit policy mapping, not judgment) |
 | `core/AutonomyProfileManager.ts` — `getProfile()` | Current autonomy level | Deterministic (config / MEMORY.md) | **Signal — OK** |
+
+For incoming relay messages, `InboundMessageGate` checks the sender's permission and trust before routing. The autonomy profile does not require approval for each message.
 
 ## 10. Idempotency & dedup
 

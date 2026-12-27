@@ -15,10 +15,6 @@ import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
 import type { ThreadResumeEntry } from '../../../src/threadline/ThreadResumeMap.js';
 import { ThreadlineRouter } from '../../../src/threadline/ThreadlineRouter.js';
 import type { ThreadlineRouterConfig } from '../../../src/threadline/ThreadlineRouter.js';
-import { AutonomyGate } from '../../../src/threadline/AutonomyGate.js';
-import type { ThreadlineNotifier } from '../../../src/threadline/AutonomyGate.js';
-import { ApprovalQueue } from '../../../src/threadline/ApprovalQueue.js';
-import { DigestCollector } from '../../../src/threadline/DigestCollector.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
 import { AgentTrustManager } from '../../../src/threadline/AgentTrustManager.js';
 import type { AgentTrustLevel, TrustChangeNotification } from '../../../src/threadline/AgentTrustManager.js';
@@ -82,13 +78,6 @@ function makeEnvelope(overrides: {
   };
 }
 
-/** Create a mock AutonomyProfileManager */
-function makeAutonomyManager(level: string = 'autonomous') {
-  return {
-    getProfile: vi.fn().mockReturnValue(level),
-  } as any;
-}
-
 /** Create a mock MessageRouter */
 function makeMockMessageRouter() {
   return {
@@ -120,15 +109,6 @@ function makeMockMessageStore() {
     getMessage: vi.fn().mockResolvedValue(null),
     listMessages: vi.fn().mockResolvedValue([]),
   } as any;
-}
-
-/** Create a mock notifier */
-function makeMockNotifier(): ThreadlineNotifier {
-  return {
-    notifyUser: vi.fn().mockResolvedValue(undefined),
-    requestApproval: vi.fn().mockResolvedValue(undefined),
-    sendDigest: vi.fn().mockResolvedValue(undefined),
-  };
 }
 
 /** Create a mock HTTP fetcher for AgentDiscovery */
@@ -478,18 +458,10 @@ describe('Threadline Integration Tests', () => {
   });
 
   // ================================================================
-  // Category 2: Router + Gate + Trust Integration
+  // Category 2: Router delivery
   // ================================================================
-  describe('Router + Gate + Trust Integration', () => {
-    it('autonomous mode: message delivered directly, session spawned', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const notifier = makeMockNotifier();
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, notifier, stateDir: tmpDir,
-      });
-
+  describe('Router delivery', () => {
+    it('message delivered directly, session spawned', async () => {
       const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
       const spawnManager = makeMockSpawnManager(true);
       const messageRouter = makeMockMessageRouter();
@@ -498,7 +470,6 @@ describe('Threadline Integration Tests', () => {
       const router = new ThreadlineRouter(
         messageRouter, spawnManager, threadResumeMap, messageStore,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
       );
 
       const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'remote-agent' });
@@ -509,205 +480,6 @@ describe('Threadline Integration Tests', () => {
       expect(result.delivered).toBe(true);
       expect(result.spawned).toBe(true);
       expect(result.error).toBeUndefined();
-    });
-
-    it('cautious mode: message queued for approval, not delivered until approved', async () => {
-      const autonomyManager = makeAutonomyManager('cautious');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const notifier = makeMockNotifier();
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, notifier, stateDir: tmpDir,
-      });
-
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const threadId = crypto.randomUUID();
-      const envelope = makeEnvelope({ threadId, fromAgent: 'remote-agent' });
-      const result = await router.handleInboundMessage(envelope);
-
-      expect(result.handled).toBe(true);
-      expect(result.accepted).toBe(true);
-      expect(result.delivered).toBe(false);
-      expect(result.queued).toBe(true);
-      expect(result.gateDecision).toBe('queue-for-approval');
-      expect(result.approvalId).toBeDefined();
-      expect(result.spawned).toBeUndefined();
-
-      // Verify message is in the approval queue
-      const pending = approvalQueue.getQueue('pending');
-      expect(pending).toHaveLength(1);
-      expect(pending[0].fromAgent).toBe('remote-agent');
-
-      // Approve it
-      const approved = approvalQueue.approve(result.approvalId!);
-      expect(approved).not.toBeNull();
-      expect(approved!.status).toBe('approved');
-    });
-
-    it('blocked agent: message rejected at gate, never reaches router spawn', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
-      // Block an agent
-      gate.blockAgent('evil-agent', 'Spam behavior');
-
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'evil-agent' });
-      const result = await router.handleInboundMessage(envelope);
-
-      expect(result.handled).toBe(false);
-      expect(result.accepted).toBe(false);
-      expect(result.delivered).toBe(false);
-      expect(result.gateDecision).toBe('block');
-      expect(result.error).toContain('Blocked');
-      expect(spawnManager.evaluate).not.toHaveBeenCalled();
-    });
-
-    it('supervised mode: message delivered with notification, session spawned', async () => {
-      const autonomyManager = makeAutonomyManager('supervised');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const notifier = makeMockNotifier();
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, notifier, stateDir: tmpDir,
-      });
-
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'remote-agent' });
-      const result = await router.handleInboundMessage(envelope);
-
-      expect(result.handled).toBe(true);
-      expect(result.accepted).toBe(true);
-      expect(result.delivered).toBe(true);
-      expect(result.spawned).toBe(true);
-      expect(notifier.notifyUser).toHaveBeenCalled();
-    });
-
-    it('collaborative mode: message delivered silently with digest collection', async () => {
-      const autonomyManager = makeAutonomyManager('collaborative');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const notifier = makeMockNotifier();
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, notifier, stateDir: tmpDir,
-      });
-
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'remote-agent' });
-      const result = await router.handleInboundMessage(envelope);
-
-      expect(result.handled).toBe(true);
-      expect(result.spawned).toBe(true);
-      // Should not notify
-      expect(notifier.notifyUser).not.toHaveBeenCalled();
-      // Should add to digest
-      expect(digestCollector.entryCount()).toBe(1);
-    });
-
-    it('paused agent: message queued for approval regardless of autonomy level', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
-      gate.pauseAgent('paused-agent', 'Manual pause');
-
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'paused-agent' });
-      const result = await router.handleInboundMessage(envelope);
-
-      expect(result.gateDecision).toBe('queue-for-approval');
-      expect(spawnManager.evaluate).not.toHaveBeenCalled();
-    });
-
-    it('unblocking an agent allows messages to flow through gate', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
-      gate.blockAgent('agent-x');
-
-      // Blocked
-      const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
-      const spawnManager = makeMockSpawnManager(true);
-      const messageRouter = makeMockMessageRouter();
-      const messageStore = makeMockMessageStore();
-
-      const router = new ThreadlineRouter(
-        messageRouter, spawnManager, threadResumeMap, messageStore,
-        { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
-      );
-
-      const envelope1 = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'agent-x' });
-      const result1 = await router.handleInboundMessage(envelope1);
-      expect(result1.gateDecision).toBe('block');
-
-      // Unblock
-      gate.unblockAgent('agent-x');
-
-      const envelope2 = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'agent-x' });
-      const result2 = await router.handleInboundMessage(envelope2);
-      expect(result2.spawned).toBe(true);
     });
 
     it('no threadId (first-contact): mints a threadId and handles the message', async () => {
@@ -749,13 +521,6 @@ describe('Threadline Integration Tests', () => {
     });
 
     it('spawn denial is propagated correctly through router', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
       const threadResumeMap = new ThreadResumeMap(tmpDir, '/test/project');
       const spawnManager = makeMockSpawnManager(false); // denied
       const messageRouter = makeMockMessageRouter();
@@ -764,7 +529,6 @@ describe('Threadline Integration Tests', () => {
       const router = new ThreadlineRouter(
         messageRouter, spawnManager, threadResumeMap, messageStore,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
       );
 
       const envelope = makeEnvelope({ threadId: crypto.randomUUID(), fromAgent: 'remote-agent' });
@@ -1613,131 +1377,6 @@ describe('Threadline Integration Tests', () => {
   // ================================================================
   // Additional Cross-Module Integration Tests
   // ================================================================
-  describe('Cross-Module: Approval Queue + Digest + Gate', () => {
-    it('approval queue entries expire based on TTL', () => {
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const envelope = makeEnvelope({
-        fromAgent: 'agent-x',
-        threadId: crypto.randomUUID(),
-        ttlMinutes: 1,
-      });
-
-      const id = approvalQueue.enqueue(envelope);
-      expect(approvalQueue.pendingCount()).toBe(1);
-
-      // Manually backdate the receivedAt to force expiry
-      const filePath = path.join(tmpDir, 'threadline', 'approval-queue.json');
-      const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      data.entries[0].receivedAt = new Date(Date.now() - 120_000).toISOString(); // 2 minutes ago
-      fs.writeFileSync(filePath, JSON.stringify(data));
-
-      const expired = approvalQueue.pruneExpired();
-      expect(expired).toContain(id);
-      expect(approvalQueue.pendingCount()).toBe(0);
-    });
-
-    it('digest collector groups entries by agent and generates readable summary', () => {
-      const digestCollector = new DigestCollector(tmpDir);
-
-      const envelope1 = makeEnvelope({ fromAgent: 'agent-a', subject: 'Task update', type: 'info' });
-      const envelope2 = makeEnvelope({ fromAgent: 'agent-b', subject: 'Query result', type: 'response' });
-      const envelope3 = makeEnvelope({ fromAgent: 'agent-a', subject: 'Status report', type: 'sync' });
-
-      digestCollector.addEntry(envelope1);
-      digestCollector.addEntry(envelope2);
-      digestCollector.addEntry(envelope3);
-
-      expect(digestCollector.entryCount()).toBe(3);
-
-      const digest = digestCollector.generateDigest();
-      expect(digest).not.toBeNull();
-      expect(digest).toContain('agent-a (2 messages)');
-      expect(digest).toContain('agent-b (1 messages)');
-      expect(digest).toContain('Task update');
-    });
-
-    it('digest markDigestSent clears entries and updates timestamp', () => {
-      const digestCollector = new DigestCollector(tmpDir);
-
-      digestCollector.addEntry(makeEnvelope({ fromAgent: 'agent-a' }));
-      digestCollector.addEntry(makeEnvelope({ fromAgent: 'agent-b' }));
-      expect(digestCollector.entryCount()).toBe(2);
-
-      digestCollector.markDigestSent();
-      expect(digestCollector.entryCount()).toBe(0);
-      expect(digestCollector.generateDigest()).toBeNull();
-    });
-
-    it('gate checkAndSendDigest sends when interval elapsed', async () => {
-      const autonomyManager = makeAutonomyManager('collaborative');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const notifier = makeMockNotifier();
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, notifier, stateDir: tmpDir,
-      });
-
-      // Add entries
-      digestCollector.addEntry(makeEnvelope({ fromAgent: 'agent-a' }));
-
-      // Set interval to 0 so it's always ready
-      digestCollector.setDigestInterval(0);
-
-      // Force lastDigestSentAt to be old enough
-      const filePath = path.join(tmpDir, 'threadline', 'digest.json');
-      const state = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      state.lastDigestSentAt = new Date(Date.now() - 120_000).toISOString();
-      fs.writeFileSync(filePath, JSON.stringify(state));
-
-      const sent = await gate.checkAndSendDigest();
-      expect(sent).toBe(true);
-      expect(notifier.sendDigest).toHaveBeenCalled();
-      expect(digestCollector.entryCount()).toBe(0);
-    });
-
-    it('getControlledAgents lists all paused and blocked agents', () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
-      gate.pauseAgent('paused-1', 'Testing');
-      gate.blockAgent('blocked-1', 'Spam');
-      gate.pauseAgent('paused-2');
-
-      const controlled = gate.getControlledAgents();
-      expect(controlled).toHaveLength(3);
-      expect(controlled.find(a => a.agent === 'blocked-1')?.status).toBe('blocked');
-      expect(controlled.find(a => a.agent === 'paused-1')?.status).toBe('paused');
-    });
-
-    it('resumeAgent removes pause and allows messages through', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
-      gate.pauseAgent('agent-x');
-
-      // Paused -> queued
-      const env1 = makeEnvelope({ fromAgent: 'agent-x', threadId: 'thread-1' });
-      const result1 = await gate.evaluate(env1);
-      expect(result1.decision).toBe('queue-for-approval');
-
-      // Resume
-      gate.resumeAgent('agent-x');
-
-      // Should now deliver
-      const env2 = makeEnvelope({ fromAgent: 'agent-x', threadId: 'thread-2' });
-      const result2 = await gate.evaluate(env2);
-      expect(result2.decision).toBe('deliver');
-    });
-  });
-
   describe('Cross-Module: Trust + Permission + Operations', () => {
     it('trust level determines allowed operations progressively', () => {
       const trustManager = new AgentTrustManager({ stateDir: tmpDir });
@@ -1913,13 +1552,6 @@ describe('Threadline Integration Tests', () => {
     });
 
     it('concurrent spawns for same thread are blocked', async () => {
-      const autonomyManager = makeAutonomyManager('autonomous');
-      const approvalQueue = new ApprovalQueue(tmpDir);
-      const digestCollector = new DigestCollector(tmpDir);
-      const gate = new AutonomyGate({
-        autonomyManager, approvalQueue, digestCollector, stateDir: tmpDir,
-      });
-
       const projectDir = path.join(tmpDir, 'project');
       fs.mkdirSync(projectDir, { recursive: true });
       const threadResumeMap = new ThreadResumeMap(tmpDir, projectDir);
@@ -1938,7 +1570,6 @@ describe('Threadline Integration Tests', () => {
       const router = new ThreadlineRouter(
         messageRouter, slowSpawnManager, threadResumeMap, messageStore,
         { localAgent: 'local-agent', localMachine: 'local-machine' },
-        gate,
       );
 
       const threadId = crypto.randomUUID();

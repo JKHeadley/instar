@@ -22,7 +22,6 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 // Core (Phases 1-3)
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
 import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
-import { AutonomyGate } from '../../../src/threadline/AutonomyGate.js';
 import {
   generateIdentityKeyPair,
   sign,

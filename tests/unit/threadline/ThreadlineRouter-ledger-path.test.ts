@@ -48,9 +48,9 @@ describe('ThreadlineRouter — ledger path discriminator', () => {
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/threadline/ThreadlineRouter-ledger-path.test.ts' }));
 
-  function make(extra: { gate?: unknown; delivery?: unknown } = {}) {
+  function make(extra: { delivery?: unknown } = {}) {
     return new ThreadlineRouter(msgRouter as never, spawn as never, resumeMap, store as never,
-      { localAgent: 'local-agent', localMachine: 'local-machine' }, (extra.gate ?? null) as never, (extra.delivery ?? null) as never);
+      { localAgent: 'local-agent', localMachine: 'local-machine' }, (extra.delivery ?? null) as never);
   }
 
   it('a headless spawn for a new thread is path cold, and the notice precedes the grounding framing', async () => {
@@ -75,13 +75,9 @@ describe('ThreadlineRouter — ledger path discriminator', () => {
     expect(outcomeFromRouterResult(r)).toEqual({ kind: 'handoff-failed' });
   });
 
-  it('autonomy queue-for-approval is path approval; block is refused', async () => {
-    const q = await make({ gate: { evaluate: vi.fn().mockResolvedValue({ decision: 'queue-for-approval', approvalId: 'a1' }) } })
-      .handleInboundMessage(makeEnvelope(crypto.randomUUID()), relayCtx);
-    expect(q.path).toBe('approval');
-    const b = await make({ gate: { evaluate: vi.fn().mockResolvedValue({ decision: 'block', reason: 'no' }) } })
-      .handleInboundMessage(makeEnvelope(crypto.randomUUID()), relayCtx);
-    expect(outcomeFromRouterResult(b)).toEqual({ kind: 'refused', code: 'autonomy-block' });
+  it('still understands legacy approval and refusal results in the ledger', () => {
+    expect(outcomeFromRouterResult({ path: 'approval' })).toEqual({ kind: 'handed-off', path: 'approval' });
+    expect(outcomeFromRouterResult({ gateDecision: 'block' })).toEqual({ kind: 'refused', code: 'autonomy-block' });
   });
 
   it('a live inject is path live with the notice outside the framing', async () => {

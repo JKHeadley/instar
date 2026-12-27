@@ -36,6 +36,8 @@ export interface TopicRespawnDeps {
   /** The session the topic registry names (never a name read from a thread record). */
   registeredSession: (topicId: number) => string | null;
   isSessionAlive: (sessionName: string) => boolean;
+  /** Such a session never reads what is typed into its window. */
+  isOneShotRun?: (sessionName: string) => boolean;
   /**
    * Confirmed paste into a live session: `true`/`submitted` only when it was
    * consumed; `queued-busy` when the session was mid-turn (provisional).
@@ -64,6 +66,7 @@ export function createThreadlineTopicRespawn(deps: TopicRespawnDeps) {
   const log = deps.log ?? ((line: string) => console.log(line));
 
   const injectLive = async (sessionName: string, text: string): Promise<TopicRespawnResult> => {
+    if (deps.isOneShotRun?.(sessionName) === true) return { delivered: false, reason: 'one-shot-run' };
     try {
       const o = normalizeLiveInject(await deps.injectConfirmed(sessionName, text));
       if (o.state === 'submitted') return { delivered: true, mode: 'live-inject', sessionName };

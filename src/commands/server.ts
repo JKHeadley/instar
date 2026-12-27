@@ -488,6 +488,7 @@ function liveInjectOutcomeFromObservation(r: InjectionConfirmation): LiveInjectO
   return { state: r.state };
 }
 import { createThreadlineTopicRespawn } from '../threadline/topicRespawnHook.js';
+import { oneShotRunsOf, runningOneShotId } from '../threadline/heldForRun.js';
 import { WarrantsReplyGate, evaluateAndRecordInbound } from '../threadline/WarrantsReplyGate.js';
 import { CollaborationSurfacer } from '../threadline/CollaborationSurfacer.js';
 import { PeerHomebaseRelay } from '../threadline/peerHomebaseRelay.js';
@@ -4556,6 +4557,7 @@ export function wireTelegramRouting(
       },
       registeredSession: (topicId) => telegram.getSessionForTopic(topicId),
       isSessionAlive: (name) => sessionManager.isSessionAlive(name),
+      isOneShotRun: (name) => runningOneShotId(sessionManager, name) !== null,
       injectConfirmed: async (name, text) => liveInjectOutcomeFromObservation(await sessionManager.injectPasteNotificationObserved(name, text)),
       leaseGate: (topicId) => g3ShouldSpawnLocally(topicId),
       classifyDeath: (name) => {
@@ -24084,7 +24086,6 @@ export async function startServer(options: StartOptions): Promise<void> {
     const threadlineRouter = new ThreadlineRouter(
       messageRouter, spawnManager, threadResumeMap, messageStore,
       { localAgent: config.projectName, localMachine: os.hostname() },
-      null, // autonomyGate
       messageDelivery, // PR-4: live-session injection path
       undefined, // onLedgerEvent (wired below via registerLedgerEmitters if present)
       undefined, // nowFn
@@ -24097,6 +24098,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     threadlineRouter.keepHeldMessages({
       stateDir: config.stateDir,
       isWindowGone: (name) => !sessionManager.isSessionAlive(name),
+      runs: oneShotRunsOf(sessionManager, state),
       onProblem: (problem) => DegradationReporter.getInstance().report({
         feature: 'Threadline.heldForRun',
         primary: 'Start a conversation again with the messages that waited for its run to end',

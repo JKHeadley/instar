@@ -80,7 +80,7 @@ describe('topic name beside id — threadline session text', () => {
     });
     const spawn = { evaluate: vi.fn(), handleDenial: vi.fn(), getStatus: vi.fn().mockReturnValue({ cooldowns: [], pendingRetries: 0 }), reset: vi.fn() };
     const router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawn as never, threadResumeMap, { getThread: vi.fn(), exists: vi.fn(), save: vi.fn() } as never,
-      { localAgent: 'scout', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'scout', localMachine: 'local' }, null as never);
     router.setTopicLinkageHandler(handler);
     const threadId = crypto.randomUUID();
     handler.captureOriginOnSend({ threadId, remoteAgent: PEER, originTopicId: ORIGIN });
@@ -95,7 +95,7 @@ describe('topic name beside id — threadline session text', () => {
   it('the spawn-prompt topic hint names the topic', () => {
     const spawn = { evaluate: vi.fn(), handleDenial: vi.fn(), getStatus: vi.fn().mockReturnValue({ cooldowns: [], pendingRetries: 0 }), reset: vi.fn() };
     const router = new ThreadlineRouter({ getThread: vi.fn() } as never, spawn as never, new ThreadResumeMap(stateDir, dir), { getThread: vi.fn(), exists: vi.fn(), save: vi.fn() } as never,
-      { localAgent: 'scout', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'scout', localMachine: 'local' }, null as never);
     router.setPeerUserTopicResolver(() => ({ topicId: HOMEBASE, via: 'homebase' }));
     const hint = (router as unknown as { userTopicHint: (t: string, r: string, c?: unknown) => string }).userTopicHint('t', PEER, relayCtx);
     expect(hint).toContain(`topic ${HOMEBASE} "🤝 echo"`);

@@ -51620,6 +51620,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         resolve: (reply: string) => {
           clearTimeout(timer);
           routeCtx.threadlineReplyWaiters.delete(threadId);
+          routeCtx.threadlineRouter?.forgetAsker?.(threadId);
           resolve(reply);
         },
         threadId,
@@ -51954,6 +51955,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           `[relay-send] captureOrigin failed for thread ${effThreadId}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    };
+
+    // A one-shot run that asks: the answer goes to that run. Remembered before the answer can come, and
+    // forgotten when the send fails, so that no later message finds it.
+    const askedOn = new Set<string>();
+    const rememberAsker = (effThreadId: string, peerFp: string | null | undefined): void => {
+      if (typeof originSessionName !== 'string' || !peerFp || forwardedFromMachine || resolvedOriginTopicId || askedOn.has(effThreadId)) return;
+      const forget = ctx.threadlineRouter?.rememberAsker?.(effThreadId, originSessionName.trim(), peerFp, message);
+      if (!forget) return;
+      askedOn.add(effThreadId);
+      res.once('finish', () => { if (answerResult.status >= 400) forget(); });
     };
 
     // Validate message size (64KB limit matching inbound)
@@ -52488,6 +52500,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 const postBody = JSON.stringify(envelope);
                 localPostPeerFp = resolvePeerFingerprint(localTarget) ?? '';
                 localPostOutcome = { kind: 'issued' };
+                rememberAsker(effectiveThreadId, localPostPeerFp);
                 let localResp: Response;
                 try {
                   localResp = await fetch(`http://localhost:${localTarget.port}/messages/relay-agent`, {
@@ -52897,6 +52910,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return answerResult;
       }
       const { messageId: relayMsgId, threadId: effectiveRelayThreadId } = sent;
+      rememberAsker(effectiveRelayThreadId, resolvedId);
       // A requested fork must have gone on the wire on the new thread. The relay
       // client honours an explicit thread, so a mismatch means a client that
       // ignored it. The message is already out, so every record below still

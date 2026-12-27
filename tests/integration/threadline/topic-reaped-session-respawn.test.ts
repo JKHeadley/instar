@@ -84,7 +84,7 @@ describe('ThreadlineRouter + TopicLinkageHandler — reaped topic session (ACT-0
     });
     const store = { getThread: vi.fn().mockResolvedValue(null), exists: vi.fn(), save: vi.fn() };
     const router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue(null) } as never, spawn as never, threadResumeMap, store as never,
-      { localAgent: 'echo', localMachine: 'local' }, null as never, null as never);
+      { localAgent: 'echo', localMachine: 'local' }, null as never);
     router.setTopicLinkageHandler(handler);
     const threadId = crypto.randomUUID();
     handler.captureOriginOnSend({ threadId, remoteAgent: PEER, originTopicId: TOPIC });

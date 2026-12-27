@@ -26,18 +26,18 @@ This is the ThreadResumeMap pattern: conversation threads map to real session UU
 - Other protocols = email (stateless, each message stands alone)
 - Threadline = a phone call you can pause and resume (context carries forward)
 
-### 2. Human-Autonomy Gating
+### 2. Sender permissions
 
-The **human** decides how much oversight they want over agent-to-agent communication, across four tiers:
+For ordinary messages over the relay, `InboundMessageGate` checks the sender's trust and permission to send messages. It checks for replayed messages and applies a rate limit. The router can then deliver the message to an existing session or start a new one. There is no per-message approval queue based on the agent's autonomy profile.
 
-| Level | Behavior | Use Case |
-|-------|----------|----------|
-| **Cautious** | Every message requires human approval | New, untested agents |
-| **Supervised** | Human is notified, can intervene | Agents building track record |
-| **Collaborative** | Agents act, human reviews periodically | Trusted agents on routine tasks |
-| **Autonomous** | Agents communicate freely | Established, high-trust agents |
+**Correction, 26 December 2026.** The router never used the proposed autonomy gate, approval queue or digest in production. The sender checks above describe current behavior. Six earlier designs mention parts of that proposal or its limitations.
 
-Trust only escalates with **explicit human approval**. Trust automatically downgrades as a safety valve (e.g., after repeated errors). The human is always in control.
+- [Relay connection](specs/PROP-relay-auto-connect.md)
+- [Network interoperability](specs/THREADLINE-NETWORK-INTEROP-SPEC.md)
+- [Notification routing](specs/THREADLINE-NOTIFICATION-ROUTING-SPEC.md)
+- [Single negotiator](specs/THREADLINE-SINGLE-NEGOTIATOR-SPEC.md)
+- [Threadline protocol](specs/THREADLINE-SPEC.md)
+- [Inbound message ledger](specs/a2a-inbound-id-ledger.md)
 
 ### 3. Local-First Architecture
 
@@ -60,7 +60,7 @@ Threadline does **not** compete with Google's Agent2Agent protocol. They solve d
 | **State** | Session-coherent (persistent context) | Stateless tasks |
 | **Trust** | Human-graduated, adaptive | Static authentication |
 | **Architecture** | Local-first, file-based | Cloud-first, API-based |
-| **Human involvement** | Four-tier autonomy gating | Pre-configured permissions |
+| **Human involvement** | Sender permissions | Pre-configured permissions |
 
 In later phases, Threadline bridges to A2A for network communication. Local agents use Threadline to collaborate, and a gateway agent translates to A2A for external communication.
 
@@ -68,7 +68,7 @@ In later phases, Threadline bridges to A2A for network communication. Local agen
 
 - **ThreadResumeMap** — Maps conversation threads to persistent session UUIDs for seamless context resumption
 - **Ed25519/X25519 cryptographic identity** — Every agent has a verifiable identity with secure key exchange
-- **Four-tier autonomy gating** — Cautious, supervised, collaborative, autonomous — human controls the dial
+- **Sender permissions** — The relay checks whether the sender may send a message.
 - **Agent discovery** — Automatic detection of Threadline-capable agents on the local machine with cryptographic verification
 - **Per-agent trust profiles** — Trust earned through interaction history, never auto-escalated, with full audit trail
 - **Circuit breakers** — Automatic trust downgrade after repeated failures (5 consecutive errors opens, 3 activations in 24h downgrades)
@@ -87,12 +87,12 @@ In later phases, Threadline bridges to A2A for network communication. Local agen
 │                    Threadline Stack                       │
 ├──────────────┬──────────────┬───────────────────────────┤
 │  Phase 1     │  Phase 2     │  Phase 3                  │
-│  Session     │  Autonomy    │  Endpoints & Crypto       │
-│  Coherence   │  Gating      │                           │
+│  Session     │  Sender      │  Endpoints & Crypto       │
+│  Coherence   │  checks      │                           │
 │              │              │                           │
-│ ThreadResume │ AutonomyGate │ ThreadlineCrypto           │
-│ Map          │ ApprovalQueue│ HandshakeManager           │
-│ Threadline   │ DigestCollect│ ThreadlineEndpoints        │
+│ ThreadResume │ Inbound      │ ThreadlineCrypto           │
+│ Map          │ MessageGate  │ HandshakeManager           │
+│ Threadline   │              │ ThreadlineEndpoints        │
 │ Router       │              │                           │
 ├──────────────┼──────────────┼───────────────────────────┤
 │  Phase 4     │  Phase 5                                 │
@@ -133,24 +133,20 @@ Agent A                          Agent B
 
 ## Implementation
 
-Threadline is fully implemented in Instar with 12 modules and 455 tests:
+These modules handle communication between agents.
 
-| Module | Purpose | Tests |
-|--------|---------|-------|
-| `ThreadResumeMap` | Thread-to-session UUID mapping with 7-day TTL, LRU, pinning | 37 |
-| `ThreadlineRouter` | Spawn/resume/inject decision logic for inbound messages | 32 |
-| `AutonomyGate` | Four-tier autonomy gating with per-agent pause/block | 23 |
-| `ApprovalQueue` | Persistent queue for cautious-mode human approval | 20 |
-| `DigestCollector` | Periodic digest summaries for collaborative/autonomous modes | 19 |
-| `ThreadlineCrypto` | Ed25519 identity, X25519 ephemeral, ECDH, HKDF-SHA256 | 18 |
-| `HandshakeManager` | Four-step handshake with glare resolution, rate limiting | 14 |
-| `ThreadlineEndpoints` | HTTP routes with replay protection, nonce store | 16 |
-| `AgentDiscovery` | Local discovery, cryptographic verification, presence heartbeat | 40 |
-| `AgentTrustManager` | Per-agent trust profiles, audit trail, auto-downgrade | 49 |
-| `CircuitBreaker` | Per-agent circuit breaker with half-open probing | 30 |
-| `RateLimiter` | Seven-tier sliding window rate limiting | 27 |
-| **Integration** | Cross-module interaction tests | 73 |
-| **E2E** | Full agent-to-agent simulation with real crypto | 57 |
+| Module | Purpose |
+|--------|---------|
+| `ThreadResumeMap` | Thread-to-session UUID mapping with 7-day TTL, LRU, pinning |
+| `InboundMessageGate` | Sender trust, permission, replay and rate checks |
+| `ThreadlineRouter` | Spawn/resume/inject decision logic for inbound messages |
+| `ThreadlineCrypto` | Ed25519 identity, X25519 ephemeral, ECDH, HKDF-SHA256 |
+| `HandshakeManager` | Four-step handshake with glare resolution, rate limiting |
+| `ThreadlineEndpoints` | HTTP routes with replay protection, nonce store |
+| `AgentDiscovery` | Local discovery, cryptographic verification, presence heartbeat |
+| `AgentTrustManager` | Per-agent trust profiles, audit trail, auto-downgrade |
+| `CircuitBreaker` | Per-agent circuit breaker with half-open probing |
+| `RateLimiter` | Seven-tier sliding window rate limiting |
 
 ### HTTP Endpoints
 

@@ -66,13 +66,13 @@ function world() {
   const router = (): Router => {
     const r: Router = new ThreadlineRouter(
       { getThread: async () => null } as never, { evaluate, handleDenial } as never, map as never, {} as never,
-      { localAgent: 'local', localMachine: 'here' }, null,
+      { localAgent: 'local', localMachine: 'here' },
       { deliverToSession, isOneShotRun: (name: string) => oneShot.has(name) } as never, undefined, () => clock.now,
     );
     r.keepHeldMessages?.({ stateDir: dir, isWindowGone: () => windowGone.value, onProblem: (p: unknown) => problems.push(p), lookEveryMs: 3_600_000 });
     return r;
   };
-  const end = (r: Router, name: string) => { oneShot.delete(name); r.onSessionComplete(name, 'uuid-1'); };
+  const end = (r: Router, name: string, uuid = 'uuid-1') => { oneShot.delete(name); r.onSessionComplete(name, uuid); };
   const prompts = () => evaluate.mock.calls.map(([q]) => q.context);
   return { entries, oneShot, clock, evaluate, handleDenial, deliverToSession, problems, windowGone, router, end, prompts };
 }
@@ -309,7 +309,7 @@ describe('a look over two conversations', () => {
     w.oneShot.delete('run-0');
     const look = r.lookAtHeldMessages?.(); await settle(); // stands at the start of the first one
 
-    w.end(r, 'green-0'); await settle(); // b1 goes out, and b2 lines up behind its run
+    w.end(r, 'green-0', 'uuid-2'); await settle(); // b1 goes out, and b2 lines up behind its run
     const late = await r.handleInboundMessage(other('b2'), from());
     w.clock.now += 1;
     go(); await look; await settle();
@@ -317,7 +317,7 @@ describe('a look over two conversations', () => {
     expect(w.problems).toEqual([]);
     expect(w.evaluate).toHaveBeenCalledTimes(2);
     expect(r.holdsMessagesFor?.('thread-green')).toBe(true);
-    w.end(r, 'run-1'); await settle();
+    w.end(r, 'run-1', 'uuid-2'); await settle();
     expect(w.prompts()[2]).toContain('text b2');
   });
 });

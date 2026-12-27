@@ -2,7 +2,7 @@
  * InboundMessageGate — Pre-filter for relay inbound messages.
  *
  * Gates on sender identity, trust level, rate limits, payload size, and replay.
- * Does NOT determine delivery mode — that's AutonomyGate's job.
+ * The router handles delivery after admission.
  *
  * Part of PROP-relay-auto-connect.
  */
@@ -268,7 +268,7 @@ export class InboundMessageGate {
 
   /**
    * Evaluate an inbound relay message.
-   * Returns 'pass' to route to ThreadlineRouter/AutonomyGate,
+   * Returns 'pass' to route to ThreadlineRouter,
    * or 'block' with reason.
    */
   async evaluate(message: ReceivedMessage): Promise<GateDecision> {
@@ -497,7 +497,7 @@ export class InboundMessageGate {
       this.seenMessageIds.set(messageId, Date.now());
     }
 
-    // 8. Pass to ThreadlineRouter -> AutonomyGate handles delivery mode
+    // 8. Pass to ThreadlineRouter for delivery
     this.metrics.passed++;
     console.log(`[inbound-gate] PASS from=${fingerprint.slice(0, 12)} trust=${trust} op=${opType}`);
     return { action: 'pass', message, trustLevel: trust };
