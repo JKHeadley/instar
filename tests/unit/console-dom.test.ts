@@ -220,12 +220,12 @@ describe('console shell (jsdom)', () => {
     const strip = doc.querySelector('#homeNeedsStrip')!;
     const rows = () => strip.querySelectorAll('.needs-row');
     const button = (words: RegExp) => [...strip.querySelectorAll('button')].find(b => words.test(b.textContent || ''));
-    expect(rows()).toHaveLength(3);
+    expect(rows()).toHaveLength(1); // Home keeps one open request; the others wait behind the button
     button(/Show all/)!.click();
     expect(rows()).toHaveLength(5);
     expect(strip.querySelector('.needs-groups')?.getAttribute('aria-label')).toBe('Requests that need you');
     button(/Show fewer/)!.click();
-    expect(rows()).toHaveLength(3);
+    expect(rows()).toHaveLength(1);
   });
 
   it('group pages link to their pages as ordinary links, with no iframe', async () => {
