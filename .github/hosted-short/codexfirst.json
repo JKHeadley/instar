@@ -1,0 +1,1 @@
+{"rows": [{"label": "codexfirst2G", "head": "f623ba5987d5de3668f07ed42b073a612e5bccf1", "base": "08507825b001844fa5b0c9c98ac179946322d767", "files": ["tests/unit/codex-first-rules.test.ts"]}, {"label": "codexfirst2R", "head": "5792313d92e09e9a1b9f2591232df96bd06b006a", "base": "08507825b001844fa5b0c9c98ac179946322d767", "files": ["tests/unit/codex-first-rules.test.ts"]}]}
