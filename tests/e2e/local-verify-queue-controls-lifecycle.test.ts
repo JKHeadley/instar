@@ -276,6 +276,6 @@ describe('local-verify queue controls lifecycle (production wiring)', () => {
     const unreadable = localVerifyAttentionItem('local-verify:operator-file-unreadable:2026-11-19T08:00:00.000Z', { note: 'No change is held and none is moved to the front now.' });
     expect(unreadable).toMatchObject({ mode: 'create', priority: 'HIGH', title: 'Local Verify: the list of held changes could not be read' });
     const moved = localVerifyAttentionItem('local-verify:operator-lease-moved:2026-11-19T08:00:00.000Z', { note: 'Held back from testing here: PR #7 (waiting; set by echo).' });
-    expect(moved).toMatchObject({ mode: 'create', priority: 'MEDIUM', title: 'Local Verify: held changes stayed on a machine that no longer runs the line' });
+    expect(moved).toMatchObject({ mode: 'create', priority: 'MEDIUM', title: 'Local Verify: held changes of a machine that no longer runs the line' });
   });
 });

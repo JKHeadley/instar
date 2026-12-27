@@ -926,7 +926,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     // Dual-latch gate (R9): rollback / emergency-pause / unreadable → no merge.
     const gate = this.deps.latches.isMergeAllowed();
     if (!gate.allowed) {
-      this.deps.audit({ kind: 'green-pr-automerge', event: 'tick-skipped-disabled', reason: gate.reason });
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'tick-skipped-disabled', reason: gate.reason, ...(gate.detail ? { detail: gate.detail } : {}) });
       this.deps.saveState(state);
       return { acted: false, reason: `disabled:${gate.reason}` };
     }
@@ -1534,7 +1534,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     if (this.haltedInProcess) return skip('disabled:halt-failed');
     const lateGate = this.deps.latches.isMergeAllowed();
     if (!lateGate.allowed) {
-      this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:halted-before-merge', pr: target.number, reason: lateGate.reason });
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:halted-before-merge', pr: target.number, reason: lateGate.reason, ...(lateGate.detail ? { detail: lateGate.detail } : {}) });
       return skip(`disabled:${lateGate.reason}`);
     }
     this.inFlight = true;

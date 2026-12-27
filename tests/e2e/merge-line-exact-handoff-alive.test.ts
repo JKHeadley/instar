@@ -2,7 +2,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import request from 'supertest'; import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { isAnalyzableGreenPrRepo } from '../../src/monitoring/greenPrAutomergeWiring.js';
+import { buildMergeLeadHandover, isAnalyzableGreenPrRepo } from '../../src/monitoring/greenPrAutomergeWiring.js';
 import { exactHandoffFixture } from '../helpers/merge-line-exact-handoff-fixture.js';
 const clean: Array<() => void> = []; afterEach(() => { for (const fn of clean.splice(0)) fn(); });
 it('production watcher start and rebuilt disk state retain exact lookup wiring and refuse a moved verified head', async () => {
@@ -61,5 +61,53 @@ describe('a machine without a source checkout that led at server start', () => {
     expect((await f.watcher.tick(HANDOFF)).acted).toBe(false);
     expect(asked).toBeGreaterThan(1);
     expect(f.attempts).toEqual([]);
+  });
+});
+
+// The machine that led before may have stopped merging. The real watcher, store and handover on real files:
+// only the lease and the other machine's journal rows are written by hand, as the journal's replication writes them.
+describe('a reserve that took the lead asks the last leader\'s record before it lands', () => {
+  const HANDOFF = { handoff: { pr: 3714, head: 'a'.repeat(40) } };
+  const row = (seq: number, at: number, latchKind: string, latchId: string, reason: string) => JSON.stringify({
+    seq, ts: new Date(at).toISOString(), kind: 'guard-latch', data: { latchKind, latchId, action: 'set', epoch: 7, seq, reason } });
+
+  async function takeOver(rows: string[] | null) {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lead-state-')));
+    const stateDir = path.join(home, '.instar'), peers = path.join(stateDir, 'state', 'coherence-journal', 'peers');
+    fs.mkdirSync(peers, { recursive: true });
+    if (rows) fs.writeFileSync(path.join(peers, 'm_studio.guard-latch.jsonl'), rows.map((r) => `${r}\n`).join(''));
+    let holder = 'm_studio';
+    let store: ReturnType<typeof exactHandoffFixture>['latches'] | null = null;
+    const handover = buildMergeLeadHandover({
+      peers: [{ machineId: 'm_tester', url: 'http://127.0.0.1:1' }], repoPath: home, stateDir, machineId: 'm_handoff',
+      lease: () => ({ holdsLease: () => holder === 'm_handoff', currentEpoch: () => (holder === 'm_handoff' ? 8 : 7), currentLease: () => ({ holder }) }),
+      store: () => store, service: () => null, watcher: () => null, auditPath: path.join(home, 'logs/green-pr-automerge.jsonl'),
+    })!;
+    handover.tick(); // as a helper it notes who leads
+    holder = 'm_handoff';
+    const f = exactHandoffFixture(home, { holds: () => holder === 'm_handoff' }, handover);
+    store = f.latches;
+    clean.push(() => { f.watcher.stop(); SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'lead-state' }); });
+    await request(f.app).post('/green-pr-automerge/tick'); // the first round only observes
+    return f;
+  }
+
+  it('not stopped there: the finished change lands', async () => {
+    const f = await takeOver([row(1, Date.now() - 60_000, 'lead-view', 'now', 'stops=0 holds=0')]);
+    expect(await f.watcher.tick(HANDOFF)).toEqual({ acted: true, reason: 'merged' });
+  });
+
+  it('stopped there: nothing lands here either', async () => {
+    const f = await takeOver([row(1, Date.now() - 90_000, 'rollback', 'm_studio:9', 'stop'), row(2, Date.now() - 60_000, 'lead-view', 'now', 'stops=1 holds=0')]);
+    expect(await f.watcher.tick(HANDOFF)).toEqual({ acted: false, reason: 'disabled:rollback' });
+    expect(f.attempts).toEqual([]);
+  });
+
+  it('no record: nothing lands, and the status says why', async () => {
+    const f = await takeOver(null);
+    expect(await f.watcher.tick(HANDOFF)).toEqual({ acted: false, reason: 'disabled:lead-state-unknown' });
+    expect(f.attempts).toEqual([]);
+    expect((await request(f.app).get('/green-pr-automerge')).body.gate).toMatchObject({
+      mergeAllowed: false, reason: 'lead-state-unknown', detail: 'no readable record of m_studio, which led before', lead: { takenFrom: 'm_studio', lastKnownAt: null } });
   });
 });

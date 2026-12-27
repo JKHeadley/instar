@@ -130,6 +130,19 @@ describe('green-pr-automerge routes (integration)', () => {
     expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(true);
   });
 
+  it('a machine that does not know the last leader\'s stops lands nothing until the PIN re-arms it', async () => {
+    let known = false;
+    const leadState = { verdict: () => (known ? null : 'no readable record of m_a, which led before'), accept: () => { known = true; }, status: () => ({ takenFrom: 'm_a' }) };
+    const store = new GuardLatchStore({ stateDir, machineId: 'm_b', leaseEpoch: () => 2, leadState });
+    const app = appWith(baseCtx(stateDir, { greenPrAutoMerger: fakeWatcher(stateDir, store), guardLatchStore: store }));
+    expect((await request(app).get('/green-pr-automerge')).body.gate).toMatchObject({
+      mergeAllowed: false, reason: 'lead-state-unknown', detail: 'no readable record of m_a, which led before', lead: { takenFrom: 'm_a' } });
+    expect((await request(app).post('/green-pr-automerge/enable').send({})).status).toBe(403);
+    expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(false);
+    expect((await request(app).post('/green-pr-automerge/enable').send({ pin: PIN })).status).toBe(200);
+    expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(true);
+  });
+
   it('a merge at a head the watcher did not arm closes the gate by itself (fleet rollback signal); the PIN re-enables', async () => {
     // As greenPrAutomergeWiring does (minus its check that the write was saved): haltMerging sets the real rollback latch.
     const watcher = fakeWatcher(stateDir, latches, [], [{ pr: 100, armedHead: 'armedSha' }, { pr: 101, armedHead: 'sha101' }], {

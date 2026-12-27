@@ -2524,6 +2524,23 @@
       }
     },
     {
+      "category": "local-verify-lead-handover",
+      "description": "Which machine led the test line before this one (src/monitoring/MergeLeadHandover.ts): the other machine last seen leading, when this machine took the lead from it and whether its last known stops of merging were known then, and the lease epochs of this machine's own leads. Written only when one of these changes. The stops and held changes themselves are in state/green-pr-automerge-latches.json and the guard-latch journal. Machine-local: it is this machine's own view of a change of lead.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/lead-handover.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 1,
+        "note": "One small object, replaced in place."
+      }
+    },
+    {
       "category": "local-verify-operator-queue",
       "description": "local-verify operator queue controls (docs/specs/local-verify-queue-controls.md): per pull-request number, the operator's hold (who, why, when, the expected release date, the queue entry or waiting-list place the hold took out, whether the change was asked for while held, the in-progress state of a release) and front mark (a rising number, who, why, the in-progress state of an admission), plus the changes admitted over the queue cap and whether the lease-loss notice was sent. Rewritten atomically on change; the previous good copy is kept beside it as operator-queue.json.prev and used when the file cannot be read. Read at boot and held in memory; admission, the start check and the peer hand-off read that copy. Machine-local: the queue it describes belongs to the machine holding the coordinator lease.",
       "scope": "machine-local",

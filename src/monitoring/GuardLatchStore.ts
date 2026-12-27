@@ -52,13 +52,24 @@ export interface GuardLatchEntry {
   ts?: string;
 }
 
-export type MergeGateReason = 'allowed' | 'rollback' | 'emergency-pause' | 'unreadable-peers';
+export type MergeGateReason = 'allowed' | 'rollback' | 'emergency-pause' | 'unreadable-peers' | 'lead-state-unknown';
 
 export interface MergeGateVerdict {
   allowed: boolean;
   reason: MergeGateReason;
   /** Active latch ids per blocking family (for the status surface / audit). */
   activeLatchIds: Record<string, string[]>;
+  /** Plain words, when the reason alone does not say enough. */
+  detail?: string;
+}
+
+/** What a machine that took the lead knows about the stops of the one before it (MergeLeadHandover). */
+export interface LeadStateGate {
+  /** Null = nothing speaks against landing; otherwise why this machine lands nothing yet. */
+  verdict(): string | null;
+  /** The operator re-armed this machine: the unknown state no longer holds it. */
+  accept(): void;
+  status(): Record<string, unknown>;
 }
 
 /** Latch family names. */
@@ -122,6 +133,8 @@ export interface GuardLatchStoreConfig {
    * Single-machine installs pass `() => []`.
    */
   readPeerEntries?: () => GuardLatchEntry[];
+  /** Asked before the latches; absent = no other machine can have led. */
+  leadState?: LeadStateGate;
   now?: () => Date;
   logger?: (msg: string) => void;
 }
@@ -132,6 +145,7 @@ export class GuardLatchStore {
   private readonly journal?: Pick<CoherenceJournal, 'emitGuardLatch'>;
   private readonly leaseEpoch: () => number;
   private readonly readPeerEntries: () => GuardLatchEntry[];
+  private readonly leadState?: LeadStateGate;
   private readonly now: () => Date;
   private readonly logger?: (msg: string) => void;
 
@@ -145,6 +159,7 @@ export class GuardLatchStore {
     this.journal = cfg.journal;
     this.leaseEpoch = cfg.leaseEpoch;
     this.readPeerEntries = cfg.readPeerEntries ?? (() => []);
+    this.leadState = cfg.leadState;
     this.now = cfg.now ?? (() => new Date());
     this.logger = cfg.logger;
     this.local = this.load();
@@ -177,13 +192,35 @@ export class GuardLatchStore {
   }
 
   /** Set/clear a FIXED-id marker (pool-armed): last-(epoch,seq)-wins, not absorbing. */
-  setMarker(latchKind: string, latchId: string, on: boolean, reason?: string): void {
+  setMarker(latchKind: string, latchId: string, on: boolean, reason?: string, epoch?: number): void {
     const seq = ++this.local.ownSeq;
-    this.record(latchKind, latchId, on ? 'set' : 'clear', seq, reason);
+    this.record(latchKind, latchId, on ? 'set' : 'clear', seq, reason, undefined, undefined, epoch);
   }
 
-  private record(latchKind: string, latchId: string, action: GuardLatchAction, seq: number, reason?: string, origin?: AgentStopOrigin, release?: AgentStopReleaseRecord): void {
-    const epoch = safeEpoch(this.leaseEpoch);
+  // ---- carried over from the machine that led before (MergeLeadHandover) ----
+
+  /** Write another machine's latch down as this machine's own transition, under its own id. */
+  adopt(latchKind: string, latchId: string, action: GuardLatchAction, reason?: string, epoch?: number): void {
+    this.record(latchKind, latchId, action, ++this.local.ownSeq, reason, undefined, undefined, epoch);
+  }
+
+  /** This machine's own latest transitions of a family. */
+  ownTransitions(latchKind: string): Array<{ latchId: string; action: GuardLatchAction; epoch: number }> {
+    return Object.entries(this.local.transitions[latchKind] ?? {}).map(([latchId, t]) => ({ latchId, action: t.action, epoch: t.epoch }));
+  }
+
+  /** Keep only the newest `keep` ended entries of a family whose ids are not reused for ever (held changes). */
+  forgetEnded(latchKind: string, keep: number): void {
+    const fam = this.local.transitions[latchKind] ?? {};
+    const ended = Object.entries(fam).filter(([, t]) => t.action === 'clear').sort((a, b) => b[1].seq - a[1].seq);
+    for (const [id] of ended.slice(keep)) delete fam[id];
+  }
+
+  /** The operator re-armed merging here (/enable): an unknown earlier state no longer holds this machine. */
+  acceptLeadState(): void { this.leadState?.accept(); }
+
+  private record(latchKind: string, latchId: string, action: GuardLatchAction, seq: number, reason?: string, origin?: AgentStopOrigin, release?: AgentStopReleaseRecord, ownEpoch?: number): void {
+    const epoch = ownEpoch ?? safeEpoch(this.leaseEpoch);
     const ts = this.now().toISOString();
     const fam = this.local.transitions[latchKind] ?? (this.local.transitions[latchKind] = {});
     const keptOrigin = action === 'clear' ? fam[latchId]?.origin : origin;
@@ -292,6 +329,9 @@ export class GuardLatchStore {
    * An unreadable peer view arrives DISABLED (absence of evidence ≠ armed).
    */
   isMergeAllowed(): MergeGateVerdict {
+    // First, because it also brings the earlier leader's stops into this store.
+    const unknown = this.leadState?.verdict() ?? null;
+    if (unknown !== null) return { allowed: false, reason: 'lead-state-unknown', activeLatchIds: {}, detail: unknown };
     let rollback: string[];
     let pause: string[];
     try {
@@ -338,7 +378,7 @@ export class GuardLatchStore {
   // ---- status -------------------------------------------------------------
 
   /** Snapshot for the status route + posture grading. Never throws. */
-  snapshot(): { rollback: string[]; rollbackStops: RollbackStopView[]; emergencyPause: string[]; poolArmed: boolean; mergeAllowed: boolean; reason: MergeGateReason } {
+  snapshot(): { rollback: string[]; rollbackStops: RollbackStopView[]; emergencyPause: string[]; poolArmed: boolean; mergeAllowed: boolean; reason: MergeGateReason; detail?: string; lead?: Record<string, unknown> } {
     const verdict = this.isMergeAllowed();
     let rollback: string[] = [];
     let pause: string[] = [];
@@ -353,6 +393,8 @@ export class GuardLatchStore {
       poolArmed: this.isPoolArmed(),
       mergeAllowed: verdict.allowed,
       reason: verdict.reason,
+      ...(verdict.detail ? { detail: verdict.detail } : {}),
+      ...(this.leadState ? { lead: this.leadState.status() } : {}),
     };
   }
 

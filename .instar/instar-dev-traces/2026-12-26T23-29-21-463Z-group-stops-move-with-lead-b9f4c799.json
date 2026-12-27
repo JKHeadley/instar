@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-stops-move-with-lead",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:29:21.463Z",
+  "artifactPath": "upgrades/side-effects/group-stops-move-with-lead.md",
+  "artifactSha256": "b0fc4150fb0f324cc487b9e5035dd65915a4779d685c87320e508a5ac85b15bb",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "src/commands/server.ts",
+    "src/data/awareness/local-verify-lead-without-checkout.md",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/GuardLatchStore.ts",
+    "src/monitoring/MergeLeadHandover.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/local-verify-queue-controls-lifecycle.test.ts",
+    "tests/e2e/merge-line-exact-handoff-alive.test.ts",
+    "tests/helpers/merge-line-exact-handoff-fixture.ts",
+    "tests/integration/green-pr-automerge-routes.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/localVerify/operatorHoldService.test.ts",
+    "tests/unit/merge-lead-handover.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The merge gate gets one more question before the two it has. It can only hold a merge back; what may merge otherwise stays unchanged.",
+  "eli16Path": "upgrades/side-effects/stops-move-with-lead.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stops-move-with-lead.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "05dd93d5fde6f18f28dfaaa72c20b780cd2b322e8c2e240283d371534289110b",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-26T23:29:22.677Z"
+  },
+  "classClosure": {
+    "defectClass": "claim-vs-evidence",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/merge-lead-handover.test.ts",
+      "howCaught": "The store said that a machine taking the lead reads the same stops, while the server gave it an empty reader. The cases run two machines with real stores whose journal rows are carried from one to the other, and the end-to-end cases ask the real merge watcher; they fail if the reading is not connected."
+    }
+  }
+}

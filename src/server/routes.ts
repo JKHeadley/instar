@@ -22152,6 +22152,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const named = Array.isArray(req.body?.latchIds) ? req.body.latchIds.filter((s: unknown): s is string => typeof s === 'string') : [];
     const ids = named.length > 0 ? named : ctx.guardLatchStore.activeLatchIds('rollback');
     ctx.guardLatchStore.clear('rollback', ids, 're-arm');
+    ctx.guardLatchStore.acceptLeadState();
     ctx.agentStopSurfacer?.onEnabled(ids);
     res.json({ ok: true, enabled: true, cleared: ids });
   });

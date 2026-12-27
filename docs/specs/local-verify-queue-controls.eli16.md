@@ -25,6 +25,8 @@ Every change to Instar waits in a queue to be tested on our two computers before
 
 **A hold cannot be forgotten silently.** Held changes are listed where the queue is shown, and a hold with a date ends on that date: the change is tested again, and whoever set the hold gets one message. A hold without a date is reminded once, after a day.
 
+**A hold moves along.** When another computer takes over running the line, it takes the held changes with it, from a record both computers share. "Do this next" does not move along.
+
 **Neither control cancels a running test.** That is the cost this change exists to avoid.
 
 **They are switched off until the operator of a line turns them on.**

@@ -31,7 +31,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { mayLeadTestLine, type LeadAtStart } from '../localVerify/leadEligibility.js';
+import { isInstarSourceCheckout, mayLeadTestLine, type LeadAtStart } from '../localVerify/leadEligibility.js';
 import {
   createAuthenticatedGhExec,
   createAuthenticatedGitHubCliRuntimeResolver,
@@ -39,7 +39,8 @@ import {
 } from '../core/githubRuntime.js';
 import { installedSafeMergePath } from '../core/installedSafeMerge.js';
 import { DegradationReporter } from './DegradationReporter.js';
-import { GuardLatchStore, type GuardLatchEntry } from './GuardLatchStore.js';
+import { GuardLatchStore, type GuardLatchEntry, type LeadStateGate } from './GuardLatchStore.js';
+import { MergeLeadHandover } from './MergeLeadHandover.js';
 import type { AgentStopFacts } from './agentStopRelease.js';
 import { GitHubReadJournal, journaledGhExec } from './githubReadJournal.js';
 import { DefaultMergeRunner } from './MergeRunner.js';
@@ -67,6 +68,7 @@ export const PROTECTED_PATH_PREFIXES = [
   'src/monitoring/GreenPrAutoMerger.ts',
   'src/monitoring/MergeRunner.ts',
   'src/monitoring/GuardLatchStore.ts',
+  'src/monitoring/MergeLeadHandover.ts',
   'src/monitoring/greenPrLogic.ts',
   'scripts/latest-run-per-check.mjs',
   'src/core/installedSafeMerge.ts',
@@ -276,6 +278,8 @@ export interface GreenPrWiringOpts {
   leaseEpoch: () => number;
   /** Merged peer guard-latch view (single-machine: () => []). */
   readPeerLatches?: () => GuardLatchEntry[];
+  /** What this machine knows about the stops of the machine that led before it. */
+  leadState?: LeadStateGate;
   /** Replication writer (optional). */
   journal?: { emitGuardLatch: (d: Record<string, unknown>) => void };
   /** Dedicated hub condition for incomplete discovery. */
@@ -305,6 +309,81 @@ export function resolveGreenPrAgentNamespace(
   return 'agent';
 }
 
+const LEAD_STATE_NOTICE = 'green-pr-automerge:lead-state-unknown';
+
+/** The slice of LocalVerifyService the handover uses; absent until that service is built. */
+export interface HandoverHolds {
+  operatorQueue(): { held: Array<{ pr: number; reason: string }> } | null;
+  operatorHold(a: { pr: number; by: string; reason: string }): Promise<{ ok: boolean }>;
+  operatorMergeMarker(pr: number): string | null;
+  operatorRelease(a: { pr: number; by: string; removeMarker?: () => Promise<boolean> }): Promise<{ ok: boolean; code?: string }>;
+}
+
+/**
+ * Stops and held changes move with the lead (MergeLeadHandover). Built on every machine of a line with
+ * test machines, also on one that only helps: it has to note who leads BEFORE it takes over. Null
+ * without test machines: then no other machine can have led.
+ */
+export function buildMergeLeadHandover(o: {
+  peers: unknown;
+  repoPath: string;
+  stateDir: string;
+  machineId: string;
+  lease: () => { holdsLease(): boolean; currentEpoch(): number; currentLease(): { holder: string } | null } | null;
+  store: () => GuardLatchStore | null;
+  service: () => HandoverHolds | null;
+  /** Takes the title mark a hold set here off GitHub; without it a hold with a mark is not ended. */
+  watcher: () => { removeHold(pr: number, marker: string): Promise<{ ok: boolean }> } | null;
+  auditPath: string;
+  /** The operator's notice list, and the address of a dashboard page; absent = no notice. */
+  attention?: () => Pick<NonNullable<GreenPrWiringOpts['listAttention']>, 'upsertAttentionItem' | 'clearAttentionCondition'> | null;
+  dashboardLink?: () => string | null;
+}): MergeLeadHandover | null {
+  if (!Array.isArray(o.peers) || o.peers.length === 0) return null;
+  return new MergeLeadHandover({
+    stateDir: o.stateDir,
+    machineId: o.machineId,
+    mustKnow: !isInstarSourceCheckout(o.repoPath),
+    leading: () => o.lease()?.holdsLease() ?? true,
+    epoch: () => o.lease()?.currentEpoch() ?? 0,
+    holder: () => o.lease()?.currentLease()?.holder ?? null,
+    store: o.store,
+    holdsRead: () => o.service() !== null,
+    holds: () => {
+      const svc = o.service();
+      if (!svc || svc.operatorQueue() === null) return null;
+      return {
+        list: () => svc.operatorQueue()?.held ?? [],
+        hold: async (pr, by, reason) => (await svc.operatorHold({ pr, by, reason })).ok,
+        release: async (pr, by) => {
+          // Only the machine that set the hold knows the mark it put into the title: this is the one moment it can go.
+          const marker = svc.operatorMergeMarker(pr);
+          const r = await svc.operatorRelease({ pr, by, ...(marker ? { removeMarker: async () => (await o.watcher()?.removeHold(pr, marker))?.ok === true } : {}) });
+          return r.ok || r.code === 'not-held';
+        },
+      };
+    },
+    tell: (why) => {
+      const to = o.attention?.();
+      if (!to) return;
+      try {
+        if (why === null) { to.clearAttentionCondition({ id: LEAD_STATE_NOTICE }, 'the state is known or merging was turned back on', { reconcile: true }); return; }
+        const link = o.dashboardLink?.();
+        void to.upsertAttentionItem({
+          id: LEAD_STATE_NOTICE, category: 'degradation', priority: 'HIGH', sourceContext: 'green-pr-automerge',
+          title: 'Finished changes wait for you',
+          summary: 'The computer that runs the tests failed and another one took over. It cannot tell whether merging had been stopped, so it merges nothing. Nothing is lost.\n'
+            + `If you did not stop merging, open ${link ? `${link} ` : 'Development in the dashboard '}and tap "Turn auto-merge back on" (it asks for your PIN). If the first computer comes back, this settles itself.`,
+        } as AttentionObservation).catch(() => { /* @silent-fallback-ok: the Needs-you row on the dashboard shows the same */ });
+      } catch { /* @silent-fallback-ok: the Needs-you row on the dashboard shows the same */ }
+    },
+    audit: (e) => {
+      try { fs.appendFileSync(o.auditPath, `${JSON.stringify({ ts: new Date().toISOString(), kind: 'green-pr-automerge', ...e })}\n`); }
+      catch { /* @silent-fallback-ok: the audit row is observability; the verdict does not depend on it */ }
+    },
+  });
+}
+
 /** Build the GuardLatchStore for this install. */
 export function buildGuardLatchStore(opts: GreenPrWiringOpts): GuardLatchStore {
   return new GuardLatchStore({
@@ -313,6 +392,7 @@ export function buildGuardLatchStore(opts: GreenPrWiringOpts): GuardLatchStore {
     journal: opts.journal as never,
     leaseEpoch: opts.leaseEpoch,
     readPeerEntries: opts.readPeerLatches,
+    leadState: opts.leadState,
     now: opts.now ? () => new Date(opts.now!()) : undefined,
     logger: opts.logger,
   });

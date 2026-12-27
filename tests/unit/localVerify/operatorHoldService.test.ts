@@ -12,6 +12,8 @@ import { QUEUE_PRIORITY, effectivePriority } from '../../../src/localVerify/Loca
 import { LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 import { OPERATOR_QUEUE_LIMITS } from '../../../src/localVerify/operatorQueue.js';
 import type { WaitingList } from '../../../src/localVerify/waitingList.js';
+import { GuardLatchStore } from '../../../src/monitoring/GuardLatchStore.js';
+import { buildMergeLeadHandover } from '../../../src/monitoring/greenPrAutomergeWiring.js';
 import { recordRestartRequest } from '../../../src/core/restartRequestAttribution.js';
 import { HOUR, MIN, T0, cleanupHarnessDirs, fillQueue, harness, headOf, sha, view } from '../../helpers/operatorQueueHarness.js';
 
@@ -936,5 +938,102 @@ describe('the waiting list keeps every saved demand until it is placed (#3937 re
     await c.svc.tick();
     expect(c.waitingFile().waiters.map((w) => w.pr)).toEqual([21]);
     expect(c.operatorFile().records[0].front).not.toHaveProperty('admitting');
+  });
+});
+
+describe('held changes of the machine that led before (MergeLeadHandover on the real service)', () => {
+  let epochNow = 8;
+  const wired = (h: ReturnType<typeof harness>, me: { leads: boolean }, removeHold: (pr: number, marker: string) => Promise<{ ok: boolean }> = async () => ({ ok: false })) => {
+    let store: GuardLatchStore | null = null;
+    const lead = buildMergeLeadHandover({
+      peers: [{ machineId: 'm_t', url: 'http://127.0.0.1:1' }], repoPath: h.stateDir, stateDir: h.stateDir, machineId: 'm1',
+      lease: () => ({ holdsLease: () => me.leads, currentEpoch: () => (me.leads ? epochNow : 7), currentLease: () => ({ holder: me.leads ? 'm1' : 'm_old' }) }),
+      store: () => store, service: () => h.svc, watcher: () => ({ removeHold }), auditPath: path.join(h.stateDir, 'audit.jsonl'),
+    })!;
+    store = new GuardLatchStore({ stateDir: h.stateDir, machineId: 'm1', leaseEpoch: () => epochNow, leadState: lead });
+    return { lead, store };
+  };
+  const rows = (h: ReturnType<typeof harness>, list: Array<[string, string, 'set' | 'clear', string]>, epoch = 7) => {
+    const dir = path.join(h.stateDir, 'state', 'coherence-journal', 'peers');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'm_old.guard-latch.jsonl'), list.map(([latchKind, latchId, action, reason], i) =>
+      `${JSON.stringify({ seq: i + 1, ts: new Date().toISOString(), kind: 'guard-latch', data: { latchKind, latchId, action, epoch, seq: i + 1, reason } })}\n`).join(''));
+  };
+
+  it('are held here before anything lands, and a release here is written for the machine that returns', async () => {
+    const h = harness({ prs: [1, 2] });
+    const me = { leads: false };
+    const { lead, store } = wired(h, me);
+    lead.tick();
+    rows(h, [['queue-hold', 'pr-1', 'set', 'waits for its reader'], ['lead-view', 'now', 'set', 'stops=0 holds=1']]);
+    me.leads = true;
+    expect(store.isMergeAllowed().allowed).toBe(false);
+    await h.flush();
+    expect(h.svc.isHeldByOperator(1)).toBe(true);
+    expect(h.svc.operatorQueue()!.held).toMatchObject([{ pr: 1, reason: 'waits for its reader', by: 'carried over from m_old' }]);
+    expect(store.isMergeAllowed().allowed).toBe(true);
+    expect(await h.svc.operatorRelease({ pr: 1, by: 'me' })).toMatchObject({ ok: true });
+    lead.tick();
+    expect(store.ownTransitions('queue-hold')).toMatchObject([{ latchId: 'pr-1', action: 'clear' }]);
+  });
+
+  it('released on the reserve: back here the hold ends only together with the title mark it set', async () => {
+    for (const works of [true, false]) {
+      const h = harness({ prs: [1] });
+      const me = { leads: true };
+      const asked: string[] = [];
+      const { lead, store } = wired(h, me, async (pr, marker) => { asked.push(`${pr} ${marker}`); return { ok: works }; });
+      lead.tick(); // this machine leads and holds #1, with its mark in the title
+      expect(await h.svc.operatorHold({ pr: 1, by: 'me', reason: 'x' })).toMatchObject({ ok: true });
+      expect(h.svc.operatorNoteMergeMarker(1, '[HOLD: x] ')).toBe(true);
+      lead.tick();
+      me.leads = false; lead.tick(); // the reserve leads
+      rows(h, [['queue-hold', 'pr-1', 'set', 'x'], ['queue-hold', 'pr-1', 'clear', ''], ['lead-view', 'now', 'set', 'stops=0 holds=0']], 9);
+      me.leads = true; epochNow = 10;
+      lead.tick(); await h.flush();
+      expect(asked).toEqual(['1 [HOLD: x] ']);
+      expect(h.svc.isHeldByOperator(1)).toBe(!works);
+      expect(store.ownTransitions('queue-hold')).toMatchObject([{ action: works ? 'clear' : 'set' }]);
+      epochNow = 8;
+    }
+  });
+
+  it('with the queue controls off here, a change held there blocks landing', () => {
+    const h = harness({ prs: [1], controls: false });
+    const me = { leads: false };
+    const { lead, store } = wired(h, me);
+    lead.tick();
+    rows(h, [['queue-hold', 'pr-1', 'set', 'x'], ['lead-view', 'now', 'set', 'stops=0 holds=1']]);
+    me.leads = true;
+    expect(store.isMergeAllowed().detail).toMatch(/queue controls are off/);
+  });
+
+  it('the one message names the page, its button and the way without the operator', () => {
+    const h = harness({ prs: [1] });
+    let holder = 'm_old'; const now = Date.now();
+    const items: Array<{ id: string; summary: string }> = [], cleared: string[] = [];
+    const lead = buildMergeLeadHandover({
+      peers: [{ machineId: 'm_t', url: 'http://127.0.0.1:1' }], repoPath: h.stateDir, stateDir: h.stateDir, machineId: 'm1',
+      lease: () => ({ holdsLease: () => holder === 'm1', currentEpoch: () => 8, currentLease: () => ({ holder }) }),
+      store: () => null, service: () => null, watcher: () => null, auditPath: path.join(h.stateDir, 'audit.jsonl'),
+      attention: () => ({ upsertAttentionItem: async (i: { id: string; summary: string }) => { items.push(i); }, clearAttentionCondition: (m: { id: string }) => { cleared.push(m.id); } }) as never,
+      dashboardLink: () => 'https://x.dev/dashboard#/work/development',
+    })!;
+    lead.tick(); holder = 'm1'; lead.verdict();
+    const real = vi.spyOn(Date, 'now').mockImplementation(() => now + 11 * MIN);
+    try { lead.verdict(); lead.verdict(); lead.accept(); lead.verdict(); } finally { real.mockRestore(); }
+    expect(items).toHaveLength(1);
+    expect(items[0].summary).toContain('open https://x.dev/dashboard#/work/development and tap "Turn auto-merge back on"');
+    expect(items[0].summary).toContain('If the first computer comes back, this settles itself.');
+    expect(cleared).toEqual([items[0].id]);
+  });
+
+  it('server.ts builds it on every machine of the line, gives it to the watcher and looks every half minute', () => {
+    const src = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf-8');
+    expect(src).toContain('leadState: mergeLead ?? undefined');
+    expect(src).toMatch(/if \(mergeLead\) setInterval\(\(\) => mergeLead\.tick\(\), 30_000\)/);
+    expect(src).toMatch(/mergeLeadHolds = svc;\n\s+mergeLead\?\.tick\(\);/);
+    // Outside the block that builds the watcher: a machine that only helps notes who leads before it takes over.
+    expect(src.indexOf('buildMergeLeadHandover({')).toBeLessThan(src.indexOf('const gpCfg = config.monitoring?.greenPrAutoMerge as Record<string, unknown> | undefined;', src.indexOf('let guardLatchStore')));
   });
 });

@@ -29074,6 +29074,18 @@ export async function startServer(options: StartOptions): Promise<void> {
     let greenPrAutoMerger: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger | null = null;
     let guardLatchStore: import('../monitoring/GuardLatchStore.js').GuardLatchStore | null = null;
     let agentStopSurfacer: import('../monitoring/agentStopRelease.js').AgentStopSurfacer | null = null;
+    let mergeLeadHolds: import('../monitoring/greenPrAutomergeWiring.js').HandoverHolds | null = null;
+    // Stops and held changes move with the lead of the test line, also onto a machine that only helps today.
+    const mergeLead = (config.monitoring as { localVerify?: { enabled?: unknown } } | undefined)?.localVerify?.enabled === true
+      ? (await import('../monitoring/greenPrAutomergeWiring.js')).buildMergeLeadHandover({
+          peers: testLineLead.peers, repoPath: process.cwd(), stateDir: config.stateDir,
+          machineId: coordinator.identity?.machineId ?? `m_host_${os.hostname()}`,
+          lease: () => leaseCoordinatorRef ?? null, store: () => guardLatchStore, service: () => mergeLeadHolds, watcher: () => greenPrAutoMerger,
+          auditPath: path.join(config.stateDir, '..', 'logs', 'green-pr-automerge.jsonl'),
+          attention: () => telegram ?? null, dashboardLink: () => tunnel?.getExternalUrl('/dashboard#/work/development') ?? null,
+        })
+      : null;
+    if (mergeLead) setInterval(() => mergeLead.tick(), 30_000).unref();
     {
       const gpCfg = config.monitoring?.greenPrAutoMerge as Record<string, unknown> | undefined;
       if (gpCfg?.enabled) {
@@ -29103,9 +29115,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             armTimeoutMs: Number(gpCfg.armTimeoutMs) || 60_000,
             holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
             leaseEpoch: () => (leaseCoordinatorRef ? leaseCoordinatorRef.currentEpoch() : 0),
-            // Single-machine: the durable local file is the authoritative gate.
-            // Multi-machine peer-latch merge is a follow-up read surface.
+            // The durable local file is the gate; the stops of a machine that led before are carried into it.
             readPeerLatches: () => [],
+            leadState: mergeLead ?? undefined,
             journal: coherenceJournal ? { emitGuardLatch: (d: Record<string, unknown>) => coherenceJournal!.emitGuardLatch(d as never) } : undefined,
             get listAttention() { return telegram ?? undefined; },
             postAttentionAggregate: async (lines: string[]) => {
@@ -29457,6 +29469,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (localVerifyService && !localVerifyService.isPeerOnly()) {
         const svc = localVerifyService;
         const rec = localVerifyStatus;
+        mergeLeadHolds = svc;
+        mergeLead?.tick();
         greenPrAutoMerger?.attachLocalVerify({
           effectiveFloor: () => (rec ? rec.effectiveFloor() : null),
           mainHealth: () => svc.mainHealth().state,
