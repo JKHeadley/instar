@@ -159,11 +159,13 @@ it.each([
 });
 
 const program = '/tools/outside.mjs';
+const macProgram = '/tools/mac.mjs';
 type Ask = { head: string; base: string; tree: string; node: string; home: string[]; files: Array<{ host: string; lane: string; files: string[] }> };
 type Answer = { run: string; tree: string; node: string; reports: Array<Record<string, unknown>> };
 
-/** `red`, `skips`: files that fail or leave a case out outside; `again`: those that fail here as well. `answer` changes what outside says; null: nothing. */
-async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null } = {}) {
+/** `red`, `skips`: files that fail or leave a case out outside; `again`: those that fail here as well. `answer` changes what outside says; null: nothing.
+ * `mac`: another Mac runs what needs one, and this changes what it says. */
+async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null; mac?: (a: Answer) => Answer | null } = {}) {
   const f = buildStalePreviewFixture({ sourceClone: 'none' });
   const write = (files: Record<string, string>, message: string) => {
     for (const [file, text] of Object.entries(files)) {
@@ -186,20 +188,22 @@ async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; 
   delete seams.reapLeftovers;
   delete seams.sampleHost;
   const asked: Ask[] = [];
+  const askedMac: Ask[] = [];
   const home: string[][] = [];
   const ran: string[] = [];
   const exec: typeof seams.exec = async (command, args, opts) => {
     ran.push(command);
     const end = (status: number) => ({ status, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid: null });
-    if (args[0] === program) {
+    if (args[0] === program || args[0] === macProgram) {
+      const onMac = args[0] === macProgram;
       expect(command).toBe(process.execPath);
       expect(opts.env.PATH).toBe('/usr/bin'); // never a program of the tested change
       const ask = JSON.parse(fs.readFileSync(args[1], 'utf8')) as Ask;
-      asked.push(ask);
-      const say = o.answer ?? ((a: Answer) => a);
+      (onMac ? askedMac : asked).push(ask);
+      const say = (onMac ? o.mac : o.answer) ?? ((a: Answer) => a);
       const answer = say({ run: 'run-7', tree: ask.tree, node: ask.node, reports: ask.files.map(({ host, lane, files }) => ({
-        host, lane, rootDir: '/outside', json: vitestJson('/outside', files, new Set(o.red), new Set(o.skips)),
-        exitCode: files.some(x => o.red?.includes(x)) ? 1 : 0, signal: null, seconds: 1, unhandledErrors: 0 })) });
+        host, lane, rootDir: '/outside', json: vitestJson('/outside', files, new Set(onMac ? o.again : o.red), new Set(onMac ? [] : o.skips)),
+        exitCode: files.some(x => (onMac ? o.again : o.red)?.includes(x)) ? 1 : 0, signal: null, seconds: 1, unhandledErrors: 0 })) });
       if (!answer) return end(1);
       fs.writeFileSync(args[2], JSON.stringify(answer));
       return end(0);
@@ -217,10 +221,10 @@ async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; 
   const input: VerifyRunInput = {
     repo: 'owner/repo', pr: 42, headSha, baseSha, baseRefName: 'main', agentHome: f.home, remoteUrl: f.remote, nodeVersion: process.version,
     policyHash: 'b'.repeat(64), verifierVersion: 'vh3:' + 'a'.repeat(32), machineId: 'studio', protectedList: [], baseEnv: { PATH: '/usr/bin' },
-    outside: program, isolation: { allowed: true, notCleanOnGreenMain: [] },
+    outside: program, ...(o.mac ? { outsideMac: macProgram } : {}), isolation: { allowed: true, notCleanOnGreenMain: [] },
   };
   const result = await runVerify(input, { ...seams, exec, foreignSuiteHolders: () => [], holdSuiteSlot: async () => null, unhandledErrorsReporter: () => '/reporter.js' });
-  return { result, logs, asked, ran, home, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
+  return { result, logs, asked, askedMac, ran, home, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
 }
 
 describe('the bulk of the tests runs outside', () => {
@@ -239,6 +243,29 @@ describe('the bulk of the tests runs outside', () => {
     expect(green.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { again: 1 } } });
     const red = await outside({ skips: [linuxUnit], again: [linuxUnit] });
     expect(red.result).toMatchObject({ kind: 'requeue', reason: 'outside-red' });
+  });
+
+  it('has another Mac run what needs one, and what was left out outside, when its program is named', async () => {
+    const said = (a: Answer) => a;
+    const green = await outside({ mac: said, skips: [linuxUnit] });
+    expect(green.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { run: 'run-7', files: 3, home: 2, again: 1 } } });
+    expect(green.askedMac.map(a => a.files.map(g => [g.host, ...g.files]))).toEqual([[['mac', macUnit], ['mac', macIntegration]], [['mac', linuxUnit]]]);
+    expect(green.askedMac[0]).toMatchObject({ head: green.headSha, base: green.baseSha, tree: green.tree, node: process.version });
+    expect(green.home).toEqual([]); // no test ran here
+    const red = await outside({ mac: said, again: [macUnit] });
+    expect(red.home).toEqual([[macUnit]]); // its second try is here
+    expect(red.result).toMatchObject({ kind: 'requeue', reason: 'outside-red' });
+  });
+
+  it.each<[string, (a: Answer) => Answer | null]>([
+    ['silence', () => null],
+    ['another tree', a => ({ ...a, tree: 'f'.repeat(40) })],
+    ['a report from a machine that is no Mac', a => ({ ...a, reports: a.reports.map(r => ({ ...r, host: 'linux' })) })],
+    ['a kind of test missing', a => ({ ...a, reports: a.reports.slice(1) })],
+    ['a report twice', a => ({ ...a, reports: [...a.reports, a.reports[0]] })],
+  ])('gives the change back when the other Mac answers with %s', async (_what, mac) => {
+    const { result } = await outside({ mac });
+    expect(result).toMatchObject({ kind: 'requeue', reason: 'outside-incomplete' });
   });
 
   it('gives a red file its second try here, and a red that stays is never a failure of the change', async () => {
