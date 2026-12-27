@@ -1797,6 +1797,8 @@ export class LocalVerifyService {
   private ownRunEndedAt = new Map<string, number>();
   /** The peers the last pass left out by their load, and why. */
   private leftOutByLoad: Record<string, string> = {};
+  /** Beside it: the signals each of these peers showed (null: unreadable), for the record only. */
+  private leftOutSignals: Record<string, string[] | null> = {};
   /** The change that just landed, until the pass right behind it has run. */
   private passBehindLanding: number | null = null;
   /** The release calculation made while the run it belongs to still tests: one, for exactly these commits. */
@@ -5703,6 +5705,7 @@ export class LocalVerifyService {
     const fitFn = this.peerFitFn;
     this.peerBusyAllowedNow.clear();
     this.leftOutByLoad = {};
+    this.leftOutSignals = {};
     if (!fitFn || peers.length === 0) return peers;
     const now = this.now();
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
@@ -5726,6 +5729,7 @@ export class LocalVerifyService {
         return;
       }
       this.leftOutByLoad[peer.machineId] = fit.reason;
+      this.leftOutSignals[peer.machineId] = fit.reading?.signals ?? null;
       const key = `${peer.machineId}:${fit.reason}`;
       const last = this.peerSkipAudited.get(key) ?? 0;
       if (now - last >= PEER_SKIP_AUDIT_MS) {
@@ -5741,11 +5745,12 @@ export class LocalVerifyService {
    * A "saturated" reading made only of processor signals, right after our own run on that peer ended, is that
    * run seen late: it reads as busy, so only an opted-in peer and only pull requests go on. An impaired machine,
    * any other signal, an unread one or an older run keeps the peer out; its own status is asked as always.
+   * The signals are those of the newest sample alone: none means that sample is calm again, so it goes on too.
    */
   private withoutOwnRun(peer: PeerTarget, fit: PeerFit, now: number): PeerFit {
     const signals = fit.reading?.signals;
     if (fit.eligible || fit.reason !== 'machine-saturated' || fit.reading?.verdict !== 'saturated'
-      || !signals?.length || !signals.every((name) => PROCESSOR_SIGNALS.has(name))
+      || !signals || !signals.every((name) => PROCESSOR_SIGNALS.has(name))
       || now - (this.ownRunEndedAt.get(peer.machineId) ?? Number.NEGATIVE_INFINITY) >= OWN_RUN_LOAD_MS) return fit;
     return { ...fit, reason: 'machine-busy-cpu' };
   }
@@ -5757,7 +5762,7 @@ export class LocalVerifyService {
     this.passBehindLanding = null;
     const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote).length;
     if (waiting === 0 || this.queue.some((e) => e.remote)) return;
-    this.audit({ event: 'landing-pass-offered-nothing', pr: landed, waiting, leftOut: this.leftOutByLoad,
+    this.audit({ event: 'landing-pass-offered-nothing', pr: landed, waiting, leftOut: this.leftOutByLoad, signals: this.leftOutSignals,
       peers: Object.fromEntries([...this.peerHealth].map(([id, h]) => [id, !h.status ? 'no-status' : h.status.slotBusy || h.status.inFlight ? 'busy' : 'free'])),
       held: !!(this.mergeHold || this.verifierHold || this.blockedBy), paused: this.notePause() });
   }

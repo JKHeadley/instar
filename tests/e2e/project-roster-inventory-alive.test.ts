@@ -92,8 +92,9 @@ describe('project roster inventory — production wiring', () => {
 
   it('the Work list shows a topic with an active project nobody tracks, once and without actions, and starts no tracking', async () => {
     const loop = loopWithOneProject(undefined, ['telegram:202@2026-01-15']);
-    // The message log's own answer for a topic, newest entry only.
-    const log = { getTopicName: () => null, latestTopicEntries: (ids: number[]) => new Map(ids.map((id) => [id, id === 202 ? { timestamp: new Date().toISOString() } : null])) };
+    // The message log's own answer for a topic, newest entry only. Nobody knows the name of 303.
+    const names: Record<string, string> = { [CK.slice('telegram:'.length)]: 'Compass room', 202: 'Lantern pier' };
+    const log = { getTopicName: (id: number) => names[id] ?? null, latestTopicEntries: (ids: number[]) => new Map(ids.map((id) => [id, id === 202 ? { timestamp: new Date().toISOString() } : null])) };
     const app = await boot(loop, async (tracker) => {
       for (const id of ['lights-web', 'lights-app']) {
         await tracker.create({ id, kind: 'project', title: 'Harbour Lights', description: 'Keep the harbour lit.', phases: [{ id: 'p', name: 'P' }] });
@@ -106,10 +107,14 @@ describe('project roster inventory — production wiring', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const rows = r.body.projects as Array<Record<string, unknown>>;
     expect(rows.map((p) => p.key).sort()).toEqual([CK, 'telegram:202', 'telegram:303']);
-    expect(rows.at(-1)).toMatchObject({ title: 'Kite Repair', goal: 'Mend the kite.', state: 'paused', stateWords: 'Paused since Jan 15' });
-    expect(rows.find((p) => p.key === CK)).toHaveProperty('actions');
+    expect(rows.at(-1)).toMatchObject({ title: 'Kite Repair', conversationName: null, goal: 'Mend the kite.', state: 'paused', stateWords: 'Paused since Jan 15' });
+    const tracked = rows.find((p) => p.key === CK)!;
+    expect(tracked).toHaveProperty('actions');
+    // The conversation goes by its own name; the project keeps its title beside it.
+    expect(tracked).toMatchObject({ conversationName: 'Compass room' });
+    expect(tracked.title).not.toBe('Compass room');
     const row = rows.find((p) => p.key === 'telegram:202')!;
-    expect(row).toMatchObject({ title: 'Harbour Lights', goal: 'Keep the harbour lit.', state: 'moving', stateWords: 'Moving · Restarted by you, Jan 15' });
+    expect(row).toMatchObject({ title: 'Lantern pier', conversationName: 'Lantern pier', goal: 'Keep the harbour lit.', state: 'moving', stateWords: 'Moving · Restarted by you, Jan 15' });
     expect(row).not.toHaveProperty('actions');
     expect(loop.projectsOverview()!.map((p) => p.conversationKey)).toEqual([CK]);
   });

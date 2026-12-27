@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-27T17:12:32.016Z",
+  "slug": "group-own-names-and-next-run",
+  "headCommit": "e69a4331fbe7870785804e30c31fcc5c44156115",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 129,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/topic-names.js",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts",
+      "src/server/conversationFallbackTitle.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 84
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "590aa697d9e3e35dec3fccf2e9290db7c082134cea2005dbc196548f9a910253",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of one condition in the test line and of what the dashboard shows; no new route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T17-12-09-122Z-group-own-names-and-next-run-06bbe4ce.json",
+      "hash": "b5b8a4b1184b8ceabaa7734e71b373b79949631c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-names-and-next-run.md",
+      "hash": "cef615bdac6c21eaccbfcad705660545ab0e54e5",
+      "stagedHash": "cef615bdac6c21eaccbfcad705660545ab0e54e5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 176
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 495
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 893
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "71b0c957abef7f3336507bbe9d5a59f56fc07459",
+        "stagedBlob": "517d9eedad60a6e43385f2d864c68a6819f64a90"
+      },
+      {
+        "path": "dashboard/console/topic-names.js",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "e8dd8b701a7b7972b58bccf5165488dc805711aa",
+        "stagedBlob": "5898bfc486f1120361b37ae45cbaf779d573750b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "4b6c3f9d914634261943af3c809b0c33079edfbb",
+        "stagedBlob": "81f4d5140f05f8f4829b0cb2821df5634128269c"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 19,
+        "baseBlob": "6d356efe98b3e09611e73fb59b733a24d9e99809",
+        "stagedBlob": "6969ad89436ec27e6a125ca361708824e8d37743"
+      },
+      {
+        "path": "src/server/conversationFallbackTitle.ts",
+        "added": 0,
+        "deleted": 35,
+        "baseBlob": "f9b6a4b6ad28ff077c56a50b0d4b35a4bbc8924a",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 9,
+        "baseBlob": "c48fe2d6c41044e75838c0081654683a88291daf",
+        "stagedBlob": "b7a95877228d77095a69cbc7b56eb5bde847c3d0"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 25,
+        "deleted": 10,
+        "baseBlob": "0a50c378afec926e232c2b32b8cf32b72f8f869f",
+        "stagedBlob": "3faeca5611dc4fb8d1b7f7bfeaef5934420c6388"
+      }
+    ]
+  }
+}

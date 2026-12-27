@@ -548,8 +548,11 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       return { ...c, fit, lands };
     }
 
-    it('sends the next change right behind the landing although the load report still shows the run that just ended', async () => {
-      const c = await onePeer();
+    it.each([
+      ['still shows the run that just ended', ['cpu-idle-low', 'load-high']],
+      ['reads saturated although its newest sample is calm again', []],
+    ])('sends the next change right behind the landing although the load report %s', async (_name, signals) => {
+      const c = await onePeer(saturated({ signals }));
       try {
         await c.lands();
         expect(c.peerRuns()).toEqual([1, 2]);
@@ -567,7 +570,7 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       try {
         await c.lands();
         expect(c.peerRuns()).toEqual([1]);
-        expect(c.events('landing-pass-offered-nothing')).toEqual([expect.objectContaining({ pr: 1, waiting: 1, leftOut: { peer1: 'machine-saturated' } })]);
+        expect(c.events('landing-pass-offered-nothing')).toEqual([expect.objectContaining({ pr: 1, waiting: 1, leftOut: { peer1: 'machine-saturated' }, signals: { peer1: saturated(over).reading.signals } })]);
       } finally { c.svc.shutdown(); }
     });
 

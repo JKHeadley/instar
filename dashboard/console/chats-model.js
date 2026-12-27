@@ -885,7 +885,7 @@ export function trackedProjects(data) {
     const raw = typeof p.conversationKey === 'string' && p.conversationKey ? p.conversationKey : typeof p.key === 'string' ? p.key : '';
     const ref = parseConversationRef(/^[a-z]+:/.test(raw) ? raw : `app:${raw}`);
     if (!ref) continue;
-    out.set(refString(ref), { key: typeof p.key === 'string' && p.key ? p.key : raw, title: typeof p.title === 'string' ? p.title : '', status: projectStatusOf(p) });
+    out.set(refString(ref), { conversationName: verifiedDisplayName(p.conversationName, ref.id), key: typeof p.key === 'string' && p.key ? p.key : raw, title: typeof p.title === 'string' ? p.title : '', status: projectStatusOf(p) });
   }
   return out;
 }
@@ -1093,12 +1093,17 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
   }
   for (const [key, project] of projects) {
     const ref = parseConversationRef(key);
-    const title = byKey.get(key)?.title || verifiedDisplayName(project.title, key) || 'Project conversation';
+    const loaded = byKey.get(key)?.title;
+    const title = (loaded === UNNAMED_TELEGRAM_CONVERSATION ? null : loaded)
+      || project.conversationName || UNNAMED_TELEGRAM_CONVERSATION;
+    if (loaded === UNNAMED_TELEGRAM_CONVERSATION && project.conversationName) {
+      byKey.set(key, { ...byKey.get(key), title });
+    }
     const group = { key: 'project/' + key, title };
     const effort = hierarchy?.get(key)?.key;
     if (effort) effortRoots.set(effort, effortRoots.has(effort) ? null : group);
     index.set(key, group);
-    links.set(group.key, { ...project, title, href: projectHref(project.key) });
+    links.set(group.key, { ...project, href: projectHref(project.key) });
     if (!byKey.has(key)) byKey.set(key, { key, ref, kind: ref.kind, kindLabel: KIND_LABEL[ref.kind],
       title, preview: 'Open conversation', unread: null, lastActivity: null, parent: null, summaryOnly: true });
   }

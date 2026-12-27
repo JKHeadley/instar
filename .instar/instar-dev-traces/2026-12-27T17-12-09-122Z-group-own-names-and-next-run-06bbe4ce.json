@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-own-names-and-next-run",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T17:12:09.122Z",
+  "artifactPath": "upgrades/side-effects/group-own-names-and-next-run.md",
+  "artifactSha256": "f3fec234109b5904b37fe9108bcbdcbd24440bae98f8128f4b2a5b55a52fa8ad",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/topic-names.js",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/server/AgentServer.ts",
+    "src/server/conversationFallbackTitle.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/integration/telegram-issue-topics-route.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/conversation-fallback-title.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of one condition in the test line and of what the dashboard shows; no new route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/own-names-and-next-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-names-and-next-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "590aa697d9e3e35dec3fccf2e9290db7c082134cea2005dbc196548f9a910253",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T17:12:10.160Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
