@@ -121,6 +121,8 @@ export interface RecordCorrectionInput {
   deterministicWeight: number;
   llmConfidence?: number;
   topicId?: number | null;
+  /** Number of the correcting message in its conversation; null when unknown, never guessed. */
+  messageId?: number | null;
   sessionId?: string | null;
   detectedAt?: string;
 }
@@ -214,6 +216,7 @@ const SCHEMA = [
      dedupe_key    TEXT NOT NULL,
      day_bucket    TEXT NOT NULL,
      topic_id      INTEGER,
+     message_id    INTEGER,
      session_id    TEXT,
      deterministic_weight INTEGER NOT NULL DEFAULT 0,
      detected_at   TEXT NOT NULL
@@ -307,6 +310,9 @@ export class CorrectionLedger {
       .all() as Array<{ name: string }>;
     if (!occurrenceColumns.some((column) => column.name === 'session_id')) {
       this.db.exec(`ALTER TABLE correction_occurrences ADD COLUMN session_id TEXT`);
+    }
+    if (!occurrenceColumns.some((column) => column.name === 'message_id')) {
+      this.db.exec(`ALTER TABLE correction_occurrences ADD COLUMN message_id INTEGER`);
     }
     const recordColumns = this.db
       .prepare(`PRAGMA table_info(correction_records)`)
@@ -402,13 +408,14 @@ export class CorrectionLedger {
         this.db
           .prepare(
             `INSERT INTO correction_occurrences
-               (dedupe_key, day_bucket, topic_id, session_id, deterministic_weight, detected_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
+               (dedupe_key, day_bucket, topic_id, message_id, session_id, deterministic_weight, detected_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             dedupeKey,
             dayBucket,
             input.topicId ?? null,
+            Number.isSafeInteger(input.messageId) ? input.messageId : null,
             input.sessionId ?? null,
             input.deterministicWeight,
             detectedAt,
@@ -494,6 +501,19 @@ export class CorrectionLedger {
     } catch (err) {
       this.onError('record', err);
       return null;
+    }
+  }
+
+  /** Where each kept occurrence of a correction was said, newest first. Numbers only; the words stay in the message store. */
+  messagesOf(dedupeKey: string): Array<{ topicId: number; messageId: number; detectedAt: string }> {
+    try {
+      return this.db.prepare(
+        `SELECT topic_id AS topicId, message_id AS messageId, detected_at AS detectedAt FROM correction_occurrences
+          WHERE dedupe_key = ? AND topic_id IS NOT NULL AND message_id IS NOT NULL ORDER BY id DESC`,
+      ).all(dedupeKey) as Array<{ topicId: number; messageId: number; detectedAt: string }>;
+    } catch (err) {
+      this.onError('messagesOf', err);
+      return []; // @silent-fallback-ok: reported above; the record is then shown without the words
     }
   }
 

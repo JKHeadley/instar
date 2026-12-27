@@ -474,6 +474,7 @@ export async function captureAndDistill(
       deterministicWeight: input.deterministicWeight,
       llmConfidence: envelope.llm_confidence,
       topicId: input.topicId,
+      messageId: input.messageId ?? null,
       sessionId: input.sessionId ?? null,
     });
     if (rec) {
@@ -599,6 +600,8 @@ export async function drainBacklog(
           deterministicWeight: entry.deterministicWeight,
           llmConfidence: envelope.llm_confidence,
           topicId: entry.topicId,
+          // A waiting capture ends at the correcting message, so that is its last user turn.
+          messageId: entry.turns.filter((turn) => turn.fromUser).at(-1)?.messageId ?? null,
           sessionId: entry.sessionId ?? null,
         });
         if (rec) {
