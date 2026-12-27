@@ -34,6 +34,11 @@ how likely a correction, how likely a preference, what the keyword check said,
 and whether the two agree. It records the message's number so someone can
 look it up later, but never the words.
 
+A complaint can take the form of a question. A request for one task does
+not establish a standing rule. The listener asks about that distinction
+in both orders. If the separate learning step times out, the existing
+waiting list gives it another chance within its usual limits.
+
 It changes nothing about what the learning feature records. It sends nothing
 to anyone. A summary page shows the totals: how often Jev flags something,
 how often the keyword check does, and how often they disagree.

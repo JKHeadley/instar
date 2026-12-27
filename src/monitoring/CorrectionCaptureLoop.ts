@@ -263,6 +263,7 @@ export function isCapacityThrow(err: unknown): boolean {
   const e = err as { name?: unknown; message?: unknown; circuitOpen?: unknown; isRateLimit?: unknown };
   if (e.circuitOpen === true) return true;
   if (e.isRateLimit === true) return true;
+  if (e.name === 'CodexExecJsonTimeoutError' || e.name === 'TimeoutError') return true;
   if (e.name === 'LlmAbortedError' || e.name === 'LlmCircuitOpenError') return true;
   const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
   if (!msg) return false;
@@ -423,9 +424,7 @@ export async function captureAndDistill(
     // Build the prompt (PRE-SCRUB happens inside buildDistillPrompt).
     const prompt = buildDistillPrompt(window);
 
-    // Distill through the sentinel's OWN LlmQueue. The queue THROWS on all three
-    // paths (daily-cap, reserve breach, LlmAbortedError) — catch ALL of them and
-    // drop silently, no retry, no backlog (spec §3.1).
+    // The queue preserves the original provider error when the router exhausts its alternatives.
     let response: string;
     try {
       response = await deps.distill(prompt);
