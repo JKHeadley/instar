@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-an-inbox-that-empties",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T21:21:58.862Z",
+  "artifactPath": "upgrades/side-effects/group-an-inbox-that-empties.md",
+  "artifactSha256": "ad18ab5e1d08949cc2dd27650281f738065140b73b2253696acdf328fac3fbfb",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/needs-strip.js",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/ConversationReadMarkers.ts",
+    "src/core/ConversationUnreadService.ts",
+    "src/data/awareness/needs-you-list.md",
+    "src/server/AgentServer.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/integration/inbox-reminder.test.ts",
+    "tests/integration/inbox-settle.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-needs-pages.test.ts",
+    "tests/unit/conversation-read-markers.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three additions to one page; the Inbox gains one request for putting finished work away and one for putting a question off, both only for the owner, and no setting.",
+  "eli16Path": "upgrades/side-effects/an-inbox-that-empties.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-an-inbox-that-empties.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3546b19137ae9ac299ebc0c38e5853e5c3cdca442c01068e46631339d4869d8b",
+    "excludedPaths": [],
+    "withheldPathCount": 33,
+    "checkedAt": "2026-12-27T21:22:01.507Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; the one new timer of the page removes a notice once."
+  }
+}

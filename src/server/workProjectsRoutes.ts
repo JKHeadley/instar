@@ -8,6 +8,7 @@
  * Read-only; no new store. A source that cannot be read is named in `couldNotCheck`, never shown as empty.
  * Owner only in 2a: a member's or guest's phone gets no project names (spec §4.4) and an empty answer.
  */
+import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
@@ -523,6 +524,9 @@ export function lastWorkOf(r: { data: Record<string, unknown> } | null, now: num
 }
 
 export interface ProjectsDeps {
+  inboxOwner?: (req: Request) => boolean;
+  verifiedClosings?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop['verifiedClosings'];
+  inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
   /** The Chief of Staff's projects: null when it is off on this agent; throws or returns null-from-loop when unreadable. */
   projects: () => CosProjectRow[] | null | 'failed';
   /** The registry's active topics (work-front-doors "Projects registry placement"); absent = none are added. */
@@ -571,15 +575,37 @@ export function projectRefusal(reason: string, extra: Record<string, unknown> = 
   return { status: r.status, body: { error: reason, detail: r.words, ...extra } };
 }
 
+// A closed card or an unread count cannot prove that the project's outcome was verified.
+export function settlementOptions(answer: Omit<ProjectsAnswer, 'viewer'>, store: ProjectsDeps['inboxMarkers'],
+  closed: ReturnType<NonNullable<ProjectsDeps['verifiedClosings']>>, blocked: Set<string>) {
+  if (!answer.complete || !store?.inboxReady()) return [];
+  const active = new Set(answer.projects.map(p => p.conversationKey));
+  return closed.flatMap(p => {
+    if (active.has(p.key) || blocked.has(p.key) || closed.filter(c => c.key === p.key).length !== 1) return [];
+    const ref = 'settled:' + createHash('sha256').update(JSON.stringify([p.key, p.binding, p.closing])).digest('hex');
+    const choice = store.inboxChoice(ref);
+    return [{ key: p.key, title: p.title, closedAt: p.closedAt, by: p.by, ref,
+      changedMs: choice?.changedMs ?? 0, throughMs: choice?.throughMs ?? null }];
+  });
+}
+
+function blockedProjects(board: ReturnType<ProjectsDeps['boardFor']>) {
+  return new Set(boardCards(board).cards.flatMap(c => c.projectKey && c.lane !== 'done' ? [c.projectKey] : []));
+}
+
 export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { invalidate: () => void; rowFor: (req: Request, key: string) => ProjectRow | null } {
   const now = () => (deps.now ? deps.now() : Date.now());
-  let last: { at: number; answer: Omit<ProjectsAnswer, 'viewer'> } | null = null;
+  let last: { at: number; closed?: ReturnType<NonNullable<ProjectsDeps['verifiedClosings']>>; blocked: Set<string>; answer: Omit<ProjectsAnswer, 'viewer'> } | null = null;
   const ctxNow = (): ProjectsContext => {
     let c: { here: boolean; gapMs: number; restartedOn?: Record<string, string> } = { here: false, gapMs: 14 * 60_000 };
     try { c = deps.checkContext?.() ?? c; } catch { /* @silent-fallback-ok: an unreadable context shows checks as not running here; the action routes answer for themselves */ }
     let timeZone: string | undefined;
     try { timeZone = deps.timeZone?.() || undefined; } catch { timeZone = undefined; } // @silent-fallback-ok: day words read in this machine's zone
     return { here: c.here, tickMs: c.gapMs, now: now(), ...(timeZone ? { timeZone } : {}), ...(c.restartedOn ? { restartedOn: c.restartedOn } : {}) };
+  };
+  const closings = () => {
+    try { return deps.verifiedClosings?.() ?? []; }
+    catch { return []; } // @silent-fallback-ok: unknown closings leave every conversation visible and refuse writes
   };
   const handle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
@@ -595,7 +621,8 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       try { cos = deps.projects(); } catch { cos = 'failed'; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
       let registry: RegistryTopics | undefined;
       try { registry = deps.registryTopics?.(); } catch { registry = { topics: [], couldNotCheck: [REGISTRY_UNREAD] }; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
-      const composed = composeProjects(cos, deps.boardFor(req), ctxNow(), registry);
+      const board = deps.boardFor(req);
+      const composed = composeProjects(cos, board, ctxNow(), registry);
       if (deps.appsFor) {
         for (const p of composed.projects) {
           if (!('actions' in p)) continue; // an app can be added only to a tracked project
@@ -621,10 +648,28 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
           if (work) p.lastWork = work;
         } catch { /* @silent-fallback-ok — the line is extra; a failed read leaves the row without it */ }
       }
-      last = { at: now(), answer: composed };
+      last = { at: now(), blocked: blockedProjects(board), answer: composed };
     }
-    res.json({ ...last.answer, viewer: { role } } satisfies ProjectsAnswer);
+    const choices = req.get('X-Instar-Inbox') === '1' && (res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req)) ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
+    res.json({ ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
+  router.post('/work/projects/settle', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (res.locals.dashboardScopedSession !== true && !deps.inboxOwner?.(req)) { res.status(403).json({ error: 'owner-dashboard-required', proof: 'sign-in' }); return; }
+    const store = deps.inboxMarkers;
+    if (!store?.inboxReady()) { res.status(503).json({ error: 'inbox-unavailable' }); return; }
+    const { ref, changedMs, throughMs } = req.body ?? {};
+    if (typeof ref !== 'string' || !ref.startsWith('settled:') || !Number.isSafeInteger(changedMs) ||
+        (throughMs !== null && !Number.isSafeInteger(throughMs))) { res.status(400).json({ error: 'invalid-settlement' }); return; }
+    const projects = deps.projects();
+    const board = deps.boardFor(req);
+    const current = settlementOptions(composeProjects(projects, board, ctxNow(), deps.registryTopics?.()), store, closings(), blockedProjects(board)).find(c => c.ref === ref);
+    if (!current || current.changedMs !== changedMs || (throughMs !== null && throughMs > Date.parse(current.closedAt))) { res.status(409).json({ error: 'result-changed' }); return; }
+    const result = store.changeInbox(ref, null, changedMs, throughMs ?? undefined);
+    if (result !== 'saved') { res.status(result === 'invalid' ? 400 : result === 'stale' ? 409 : 503).json({ error: result }); return; }
+    last = null;
+    res.json({ settlement: { ...current, changedMs: store.inboxChoice(ref)!.changedMs, throughMs } });
+  });
   router.get('/work/projects', handle);
   router.get('/mobile/work/projects', handle);
 
