@@ -1,6 +1,8 @@
+import { LocalUnlockProofs, type UnlockLocation } from './LocalUnlockProofs.js';
 import { createHash, randomBytes } from 'node:crypto';
 
 export interface DashboardOperatorSessionStoreOptions {
+  persistence?: UnlockLocation;
   now?: () => number;
   ttlMs?: number;
   maxSessions?: number;
@@ -11,6 +13,7 @@ export class DashboardOperatorSessionStore {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly maxSessions: number;
+  private readonly persistence?: LocalUnlockProofs;
   private readonly sessions = new Map<string, number>();
 
   constructor(options: DashboardOperatorSessionStoreOptions = {}) {
@@ -22,6 +25,10 @@ export class DashboardOperatorSessionStore {
     }
     if (!Number.isSafeInteger(this.maxSessions) || this.maxSessions < 1 || this.maxSessions > 1_024) {
       throw new Error('dashboard-operator-session-invalid-capacity');
+    }
+    if (options.persistence) this.persistence = new LocalUnlockProofs(options.persistence, 'dashboard-operator');
+    for (const row of this.persistence?.load(this.now(), this.ttlMs, this.maxSessions) ?? []) {
+      this.sessions.set(row.digest, row.expiresAtMs);
     }
   }
 
@@ -35,10 +42,12 @@ export class DashboardOperatorSessionStore {
     const token = randomBytes(32).toString('base64url');
     const expiresAtMs = this.now() + this.ttlMs;
     this.sessions.set(this.digest(token), expiresAtMs);
+    this.persistence?.save(Array.from(this.sessions, ([digest, expiresAtMs]) => ({ digest, expiresAtMs })));
     return { token, expiresAt: new Date(expiresAtMs).toISOString() };
   }
 
   verify(token: string | undefined): boolean {
+    if (this.persistence?.changedGeneration()) this.sessions.clear();
     if (!token || token.length > 256) return false;
     const key = this.digest(token);
     const expiresAt = this.sessions.get(key);
@@ -50,9 +59,10 @@ export class DashboardOperatorSessionStore {
     return true;
   }
 
-  clear(): void { this.sessions.clear(); }
+  clear(): void { this.sessions.clear(); this.persistence?.clear(); }
 
   private prune(): void {
+    if (this.persistence?.changedGeneration()) this.sessions.clear();
     const now = this.now();
     for (const [key, expiresAt] of this.sessions) {
       if (expiresAt <= now) this.sessions.delete(key);
