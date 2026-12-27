@@ -73,6 +73,7 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       const mk = (dir: string, enabled: boolean): InstarConfig => ({
         projectName: enabled ? 'corr-e2e-on' : 'corr-e2e-off',
         agentName: 'E2E', projectDir: dir, stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH,
+        dashboardPin: '424242',
         monitoring: { correctionLearning: { enabled }, failureCallouts: { enabled } },
       } as InstarConfig);
       onServer = new AgentServer({ config: mk(onDir, true), sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(onDir, '.instar')) });
@@ -104,6 +105,17 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       const off = await request(offServer.getApp()).patch(`/corrections/${created.body.id}/failure-case`).set(auth()).set('X-Instar-Request', '1')
         .send({ version: created.body.version, context: fixture.context });
       expect(off.status).toBe(503);
+    });
+    it('names the messages of a correction to the owner at the unlocked page, and not to the agent token alone', async () => {
+      const ledger = new CorrectionLedger({ dbPath: path.join(onDir, '.instar', 'correction-ledger.db'), machineId: 'e2e' });
+      const { id } = ledger.record({ kind: 'user-preference', learning: 'newest list', scrubbedSummary: 'wants the newest list', deterministicWeight: 3, topicId: 12, messageId: 34 })!;
+      ledger.close();
+      const app = onServer.getApp();
+      expect((await request(app).get(`/corrections/${id}`).set(auth())).body).not.toHaveProperty('said');
+      const unlock = await request(app).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+      const res = await request(app).get(`/corrections/${id}`).set({ ...auth(), 'X-Instar-Operator-Session': unlock.body.operatorSessionToken });
+      // This server holds no such message: the number stays, and no text is made up.
+      expect(res.body.said).toEqual([expect.objectContaining({ topicId: 12, messageId: 34, text: null })]);
     });
     it('returns 503 when disabled', async () => {
       const res = await request(offServer.getApp()).get('/corrections').set(auth());

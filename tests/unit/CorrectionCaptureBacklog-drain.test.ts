@@ -11,6 +11,9 @@
  *     When available, distills each entry → ledger, markDistilled on success,
  *     bumpAttempt on failure. Off-hot-path (returns a result; never throws).
  */
+import { IntelligenceRouter } from '../../src/core/IntelligenceRouter.js';
+import { CodexExecJsonTimeoutError } from '../../src/providers/adapters/openai-codex/transport/codexSpawn.js';
+import { mapExecError } from '../../src/providers/adapters/openai-codex/errors.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   captureAndDistill,
@@ -48,6 +51,34 @@ describe('captureAndDistill — capacity throw routes to the backlog', () => {
   let ledger: CorrectionLedger | null = null;
   let backlog: CorrectionCaptureBacklog | null = null;
   afterEach(() => { ledger?.close(); backlog?.close(); ledger = null; backlog = null; });
+
+  it('queues a Codex timeout after the router exhausts its alternate provider', async () => {
+    ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+    backlog = new CorrectionCaptureBacklog({ dbPath: ':memory:' });
+    const timeout = new CodexExecJsonTimeoutError(30_000, '');
+    const alternate = vi.fn(async () => { throw new Error('unavailable'); });
+    const router = new IntelligenceRouter({
+      defaultProvider: { evaluate: alternate }, defaultFramework: 'claude-code',
+      resolveConfig: () => ({ default: 'codex-cli', failureSwap: ['pi-cli'] }),
+      buildProvider: fw => fw === 'codex-cli' ? { evaluate: async () => { throw timeout; } } : { evaluate: alternate },
+      nonGatingFailureSwap: { enabled: true },
+    });
+    let caught: unknown;
+    const decision = await captureAndDistill({
+      ring: freshRing(), ledger, backlog,
+      distill: prompt => router.evaluate(prompt, { model: 'fast', attribution: { component: 'server:correction-learning' } })
+        .catch(error => { caught = error; throw error; }),
+    }, { topicId: 42, text: 'The list still shows yesterday.', fromUser: true, deterministicWeight: 3, isLearningSignal: true });
+    expect(alternate).toHaveBeenCalled();
+    expect(caught).toBe(timeout);
+    expect(decision).toBe('distill-backlogged');
+    expect(backlog.count()).toBe(1);
+  });
+
+  it('recognizes the adapter timeout and leaves programming errors out of the queue', () => {
+    expect(isCapacityThrow(mapExecError(Object.assign(new Error('command failed'), { killed: true })))).toBe(true);
+    expect(isCapacityThrow(new TypeError('invalid timeout argument'))).toBe(false);
+  });
 
   it('a CAPACITY distill throw enqueues the pre-scrubbed capture and returns distill-backlogged', async () => {
     ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
@@ -166,6 +197,38 @@ describe('drainBacklog — off-hot-path, breaker-gated retry', () => {
     expect(result.recorded).toBe(1);
     expect(backlog.count()).toBe(0);     // distilled → deleted
     expect(ledger.countRecords()).toBe(1);
+  });
+
+  it.each(['at once', 'from the waiting list'])('stores the number of the correcting message, %s', async (way) => {
+    ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+    backlog = new CorrectionCaptureBacklog({ dbPath: ':memory:' });
+    const stored = vi.spyOn(ledger, 'record');
+    const ring = freshRing();
+    const answer = async () => JSON.stringify({ learning: 'show the newest list', kind: 'user-preference', llm_confidence: 0.9, scrubbed_summary: 'newest list' });
+    const deps = { ring, ledger, backlog, distill: way === 'at once' ? answer : async () => { throw new LlmCircuitOpenError(1000); } };
+    const turn = { topicId: 7, deterministicWeight: 0, isLearningSignal: false };
+    await captureAndDistill(deps, { ...turn, messageId: 11, text: 'Please show me the list.', fromUser: true });
+    await captureAndDistill(deps, { ...turn, messageId: 12, text: 'Here it is.', fromUser: false });
+    await captureAndDistill(deps, { topicId: 7, messageId: 13, text: 'The list still shows yesterday.', fromUser: true, deterministicWeight: 3, isLearningSignal: true });
+    // Said after the correction: never the number that is stored.
+    await captureAndDistill(deps, { ...turn, messageId: 14, text: 'Thank you.', fromUser: true });
+    if (way !== 'at once') expect((await drainBacklog({ backlog, ledger, distill: answer, llmAvailable: () => true }, 5)).recorded).toBe(1);
+    expect(stored).toHaveBeenCalledTimes(1);
+    expect(stored.mock.calls[0]![0]).toMatchObject({ topicId: 7, messageId: 13 });
+  });
+
+  it('a waiting correction without a number gets none from an earlier message', async () => {
+    ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+    backlog = new CorrectionCaptureBacklog({ dbPath: ':memory:' });
+    const stored = vi.spyOn(ledger, 'record');
+    backlog.enqueue({ topicId: 7, deterministicWeight: 3, turns: [
+      { fromUser: true, text: 'Please show me the list.', at: 0, messageId: 11 },
+      { fromUser: true, text: 'The list still shows yesterday.', at: 0 },
+    ] });
+    await drainBacklog({ backlog, ledger, llmAvailable: () => true,
+      distill: async () => JSON.stringify({ learning: 'show the newest list', kind: 'user-preference', llm_confidence: 0.9, scrubbed_summary: 'newest list' }) }, 5);
+    expect(stored).toHaveBeenCalledTimes(1);
+    expect(stored.mock.calls[0]![0].messageId).toBeNull();
   });
 
   it('a failed drain distill bumps the attempt (entry retained until exhausted)', async () => {
