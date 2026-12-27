@@ -23,6 +23,7 @@ related:
 ---
 
 # Comprehensive Destructive-Tool Containment
+> Instar never called AgentConnector, so we removed it.
 
 ## Problem
 

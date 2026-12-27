@@ -1,4 +1,5 @@
 # Spec: Unified Setup Wizard — Multi-User, Multi-Machine
+> Instar never called AgentConnector, so we removed it.
 
 > **Status**: Draft (Rev 7 — UX & Agent Agency standard compliance)
 > **Author**: Dawn (with Justin)

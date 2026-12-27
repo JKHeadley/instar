@@ -1,4 +1,5 @@
 # Threadline Protocol Specification
+> Instar never called AgentConnector, so we removed it.
 
 > **Version**: 1.1.0-draft
 > **Status**: Draft — Post-Review Revision (Round 4)
