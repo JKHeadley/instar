@@ -130,6 +130,15 @@ describe('telegram-reply.sh — suppressed-duplicate honesty', () => {
     expect(res.stdout).toContain('an identical message was already delivered');
   });
 
+  it('says a report that was only filed was not delivered', async () => {
+    // The shape routes.ts answers with when quiet by default keeps an automated report.
+    const res = await runWithReplyBody('{"ok":true,"topicId":458,"recorded":true,"quietId":"q-1"}');
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('FILED, NOT DELIVERED');
+    expect(res.stdout).not.toMatch(/Sent \d+ chars/);
+  });
+
   it('still reports a genuine send as sent (no regression on the normal path)', async () => {
     const res = await runWithReplyBody('{"ok":true,"topicId":458}');
 

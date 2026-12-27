@@ -790,6 +790,12 @@ if [ "$HTTP_CODE" = "200" ]; then
     echo "NOT SENT — suppressed duplicate for topic $TOPIC_ID${DELIVERY_ID_DETAIL}; an identical message was already delivered to that topic recently"
     exit 1
   fi
+  # Quiet by default: the server accepted an automated report, put it in the notification feed
+  # and delivered nothing. Exit 0, because sending it again would only file it again.
+  if printf '%s' "$BODY" | python3 -c 'import sys,json; raise SystemExit(0 if json.load(sys.stdin).get("recorded") is True else 1)' 2>/dev/null; then
+    echo "FILED, NOT DELIVERED — topic $TOPIC_ID did not get this report. Quiet by default keeps automated reports in the notification feed. Report it as filed, and do not resend."
+    exit 0
+  fi
   # The message id and its link (when this chat has message links), so a later reminder can
   # link this message. The line still starts "Sent N chars to topic T" for existing parsers.
   SENT_DETAIL=$(printf '%s' "$BODY" | python3 -c 'import sys,json,re
