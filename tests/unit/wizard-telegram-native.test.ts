@@ -31,9 +31,14 @@ const DRIVER_SRC = path.resolve(
 );
 
 describe('Telegram-native wizard flow (v1.2.15)', () => {
-  const source = fs.readFileSync(DRIVER_SRC, 'utf-8');
+  const driver = fs.readFileSync(DRIVER_SRC, 'utf-8');
+  const source = fs.readFileSync(path.join(path.dirname(DRIVER_SRC), 'native-input.ts'), 'utf-8');
 
   it('no longer spawns codex exec for the Telegram setup action', () => {
+    expect(driver).toContain("import { askUser, runTelegramSetup } from './native-input.js'");
+    expect(driver).toContain('return await runTelegramSetup(options)');
+    expect(driver).not.toMatch(/'dangerously-bypass-approvals-and-sandbox'/);
+    expect(driver).not.toMatch(/^import \{[^}]*\bspawn\b/);
     // Pre-v1.2.15: runTelegramSetup built a `codex exec` argv with a
     // BotFather-walkthrough prompt and spawned it. v1.2.15: the
     // function body is instar-native readline + Telegram Bot API. No

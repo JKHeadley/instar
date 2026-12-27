@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-switched-off-jobs-ask-nothing",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T06:33:22.330Z",
+  "artifactPath": "upgrades/side-effects/group-switched-off-jobs-ask-nothing.md",
+  "artifactSha256": "9a9234a1343f6bcf30fcdbcecb552d863a38f0600ae4320ecb541e602846d0d7",
+  "coveredFiles": [
+    "scripts/document-decisions-live-proof.ts",
+    "src/commands/setup-wizard/codex-driver.ts",
+    "src/commands/setup-wizard/gemini-driver.ts",
+    "src/commands/setup-wizard/native-input.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/promotion-catch-up.test.ts",
+    "tests/unit/setup-gemini-driver.test.ts",
+    "tests/unit/wizard-telegram-native.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition before a notice is repeated, one copy of a setup step and three unused functions fewer; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/switched-off-jobs-ask-nothing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-switched-off-jobs-ask-nothing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "71cb52545dd2f68941821973cc750cc3cbad4410ab5c06be3a6de6dc0707d5f3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T06:33:22.867Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

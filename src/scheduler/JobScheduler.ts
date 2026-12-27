@@ -4877,15 +4877,15 @@ export class JobScheduler {
         const row = this.promotionCatchUpStore.latestUnresolved(job.slug);
         if (!row) continue;
         const jobState = this.state.getJobState(job.slug);
-        if (this.promotionCatchUpStore.hasUnresolved(job.slug,
+        // A job that is switched off has nothing to review: its notice closes and is not raised again.
+        if (job.enabled && this.promotionCatchUpStore.hasUnresolved(job.slug,
           jobState?.lastResult === 'success' ? jobState.lastRun ?? undefined : undefined)) {
           this.noticeMissedPromotionJob(job.slug, row.promotionId);
         } else {
+          const resolution = job.enabled ? 'Job completed successfully' : 'Job is switched off';
           this.state.delete(`promotion-catch-up-alert-${job.slug}`);
-          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${job.slug}` },
-            'Job completed successfully');
-          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${row.promotionId}-${job.slug}` },
-            'Job completed successfully');
+          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${job.slug}` }, resolution);
+          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${row.promotionId}-${job.slug}` }, resolution);
         }
       }
     } catch (error) { console.warn('[scheduler] Could not retry promotion catch-up notices:', error); }

@@ -49,7 +49,7 @@ describe('Gemini setup driver boundary', () => {
     expect(source).toMatch(/execFileSync\(\s*'npx'/);
     expect(source).toMatch(/'instar',\s*'init'/);
     expect(source).toMatch(/'--framework',\s*'gemini-cli'/);
-    expect(source).toMatch(/async function runTelegramSetup/);
-    expect(source).toMatch(/function writeTelegramConfig/);
+    expect(source).toContain("import { askUser, runTelegramSetup } from './native-input.js'");
+    expect(source).toContain('return await runTelegramSetup(options)');
   });
 });
