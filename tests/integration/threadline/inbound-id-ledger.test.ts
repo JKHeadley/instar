@@ -19,6 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
+import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
 import { createThreadlineRoutes } from '../../../src/threadline/ThreadlineEndpoints.js';
 import { sign, generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
@@ -47,6 +48,7 @@ describe('A. signed HTTP receive + health', () => {
   let aFp: string;
   let dirB: string;
   let ledger: InboundIdLedger;
+  let tracker: A2ADeliveryTracker;
   let daemon = false;
 
   beforeEach(() => {
@@ -71,11 +73,13 @@ describe('A. signed HTTP receive + health', () => {
     if (!('confirmPayload' in confirm)) throw new Error('handshake');
     b.handleConfirm(confirm.confirmPayload);
     ledger = InboundIdLedger.openMemory();
+    tracker = A2ADeliveryTracker.openMemory();
     daemon = false;
   }, 20000);
 
   afterEach(() => {
     ledger.close();
+    tracker.close();
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/threadline/inbound-id-ledger.test.ts' });
   });
 
@@ -88,7 +92,7 @@ describe('A. signed HTTP receive + health', () => {
       httpPeerTrust: { resolve: () => ({ level: 'trusted' as const, operation: 'message', allowed: true, hasProfile: true }) }, // sender is a granted peer (threadline-http-peer-trust)
       inboundIdLedger: () => (ledger.isOpen ? ledger : null),
       inboundIdLedgerDaemonDeferred: () => daemon,
-    }));
+    }, { a2aDeliveryTracker: tracker }));
     return x;
   }
 
@@ -107,6 +111,21 @@ describe('A. signed HTTP receive + health', () => {
   }
   const body = (id: string, extra: Record<string, unknown> = {}) => ({ message: { id, threadId: 'thread-1', from: { agent: 'agent-a' }, body: 'hi', ...extra } });
   const post = (x: express.Express, bd: unknown) => request(x).post('/threadline/messages/receive').set(signed(bd)).send(bd);
+
+  it('an accepted signed answer settles only its exact row across threads and still routes when no row exists', async () => {
+    tracker.recordSent({ messageId: 'older', peerFp: aFp, threadId: 'question-thread', sentAt: '2020-01-01T00:00:00.000Z' });
+    tracker.recordSent({ messageId: 'newer', peerFp: aFp, threadId: 'question-thread', sentAt: '2020-01-01T00:01:00.000Z' });
+    const router = { handleInboundMessage: vi.fn(async () => ({ handled: true, path: 'live' })) };
+    const x = app(router);
+    expect((await post(x, body('exact-answer', { inReplyTo: 'newer' }))).status).toBe(200);
+    await tick(); await tick();
+    expect(tracker.get('newer')?.state).toBe('acked');
+    expect(tracker.get('older')?.state).toBe('awaiting-ack');
+    expect((await post(x, body('unknown-answer', { inReplyTo: 'gone-row' }))).status).toBe(200);
+    await tick(); await tick();
+    expect(router.handleInboundMessage).toHaveBeenCalledTimes(2);
+    expect(tracker.get('older')?.state).toBe('awaiting-ack');
+  });
 
   it('keys on the signature-derived fingerprint and answers 409 while the original is in flight', async () => {
     let release: (v: unknown) => void = () => {};

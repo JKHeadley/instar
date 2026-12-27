@@ -242,7 +242,14 @@ export interface InboundIdRow {
   disposition: InboundDisposition;
   path: string | null;
   readmissions: number;
+  reply_ack_decided?: number;
+  reply_ack_peer?: string | null;
+  reply_ack_message_id?: string | null;
+  reply_ack_admitted_at?: string | null;
 }
+
+/** A durable choice in the existing admission record; never a second message store. */
+export interface ReplyAckSelection { peer: string; messageId: string; admittedAt: string }
 
 export function resolveInboundIdLedgerPath(stateDir: string, agentId: string): string {
   const safe = agentId.replace(/[^A-Za-z0-9._-]/g, '_') || 'default';
@@ -316,6 +323,12 @@ export interface InboundIdLedgerOptions {
   startTimers?: boolean;
 }
 
+/** Replays use only a prior committed choice; old rows with no choice settle nothing. */
+export function storedReplyAcknowledgement(row: InboundIdRow, peer = row.reply_ack_peer): ReplyAckSelection | null {
+  return row.reply_ack_decided && row.reply_ack_peer && row.reply_ack_peer === peer && row.reply_ack_message_id
+    ? { peer: row.reply_ack_peer, messageId: row.reply_ack_message_id, admittedAt: row.reply_ack_admitted_at ?? row.admitted_at } : null;
+}
+
 /**
  * A per-admission handle. The owning attempt records the outcome ONCE and calls
  * `finish()` in a `finally`; a superseded attempt finds a different token and
@@ -336,6 +349,25 @@ export class AdmissionTicket {
     readonly readmissions: number,
     readonly recorded: boolean,
   ) {}
+
+  private replyReplay = false;
+  get replyAcknowledgementReplay(): boolean { return this.readmissions > 0 || this.replyReplay; }
+
+  /** Commit one recording-only reply choice before any outgoing row can change. */
+  selectReplyAcknowledgement(peer: string, select: (cutoff: string) => string | null): ReplyAckSelection | null {
+    if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId || !this.attempt) return null;
+    return this.ledger.selectReplyAcknowledgement(this.senderKey, this.messageId, this.attempt, peer, cutoff => {
+      const messageId = select(cutoff);
+      return messageId ? { peer, messageId, admittedAt: cutoff } : null;
+    }, () => { this.replyReplay = true; });
+  }
+
+  /** Existing local checking-off rule: remember a thread choice, never prove a peer by name. */
+  selectLocalThreadAcknowledgement(select: (cutoff: string) => ReplyAckSelection | null): ReplyAckSelection | null {
+    if (!this.recorded || !this.ledger || !this.senderKey || !this.messageId || !this.attempt) return null;
+    return this.ledger.selectReplyAcknowledgement(this.senderKey, this.messageId, this.attempt, undefined, select,
+      () => { this.replyReplay = true; });
+  }
 
   /** True when this admission wrote a row (a no-op ticket records nothing). */
   get hasRow(): boolean { return this.recorded; }
@@ -450,6 +482,13 @@ export class InboundIdLedger {
   private constructor(db: BetterSqliteDatabase, dbPath: string, opts: InboundIdLedgerOptions) {
     this.db = db;
     this.path = dbPath;
+    // Additive columns: an older writer leaves the original admission record intact.
+    db.transaction(() => {
+      const columns = new Set((db.prepare('PRAGMA table_info(inbound_message_ids)').all() as Array<{ name: string }>).map(c => c.name));
+      for (const [name, type] of [['reply_ack_decided', 'INTEGER NOT NULL DEFAULT 0'], ['reply_ack_peer', 'TEXT'], ['reply_ack_message_id', 'TEXT'], ['reply_ack_admitted_at', 'TEXT']]) {
+        if (!columns.has(name)) db.exec(`ALTER TABLE inbound_message_ids ADD COLUMN ${name} ${type}`);
+      }
+    }).immediate();
     this.opts = opts;
     this.now = opts.now ?? Date.now;
     this.unregister = registerSqliteHandle(() => { try { this.db?.close(); } catch { /* already closed */ } });
@@ -618,6 +657,35 @@ export class InboundIdLedger {
   private keyOf(senderKey: string, messageId: string): string { return `${senderKey}\0${messageId}`; }
 
   // ── The commit point ────────────────────────────────────────────
+
+  /** The winning admission saves its selection (including none) before tracker mutation. */
+  selectReplyAcknowledgement(sender: string, id: string, attempt: string, peer: string | undefined,
+    select: (cutoff: string) => ReplyAckSelection | null, onReplay?: () => void): ReplyAckSelection | null {
+    const db = this.db;
+    if (!db) throw new Error('admission ledger unavailable for reply selection');
+    return db.transaction(() => {
+      const row = db.prepare('SELECT * FROM inbound_message_ids WHERE sender_key=? AND message_id=?')
+        .get(sender, id) as InboundIdRow | undefined;
+      if (!row || (peer !== undefined && fingerprintOfSenderKey(sender) !== peer)) return null;
+      if (row.reply_ack_decided) return storedReplyAcknowledgement(row, peer);
+      if (row.attempt !== attempt || row.disposition !== 'admitted') return null;
+      // Authenticated same-peer copies can enter under different existing namespaces.
+      // Share the first committed choice, including none, without changing admission.
+      const keys = crossNamespaceKeys(sender);
+      const equivalents = keys.length ? db.prepare(`SELECT * FROM inbound_message_ids WHERE sender_key IN (${keys.map(() => '?').join(',')})
+        AND message_id=? ORDER BY admitted_at`).all(...keys, id) as InboundIdRow[] : [];
+      if (equivalents.length || row.readmissions > 0) onReplay?.();
+      const prior = equivalents.find(r => r.reply_ack_decided);
+      const unknownPrior = equivalents.some(r => !r.reply_ack_decided);
+      const cutoff = prior?.reply_ack_admitted_at ?? prior?.admitted_at ?? row.admitted_at;
+      // An older row/readmission has no known original choice: never choose retroactively.
+      const selected = prior ? storedReplyAcknowledgement(prior) : row.readmissions === 0 && !unknownPrior ? select(cutoff) : null;
+      db.prepare(`UPDATE inbound_message_ids SET reply_ack_decided=1, reply_ack_peer=?, reply_ack_message_id=?, reply_ack_admitted_at=?
+        WHERE sender_key=? AND message_id=? AND attempt=? AND reply_ack_decided=0`)
+        .run(selected?.peer ?? prior?.reply_ack_peer ?? peer ?? null, selected?.messageId ?? null, cutoff, sender, id, attempt);
+      return selected && (peer === undefined || selected.peer === peer) ? selected : null;
+    }).immediate();
+  }
 
   /**
    * The admission commit: one synchronous transaction that re-reads the row and

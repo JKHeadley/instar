@@ -6,8 +6,8 @@
  *  - admitRelayInbound   — the relay-socket commit, incl. the bounded in-flight
  *                          wait (a drop on the socket could be a loss).
  *  - recordDuplicateAck  — the §2 ack obligations on a duplicate: the admitted
- *                          row's thread, bounded by its immutable admitted_at,
- *                          and NO liveness bump.
+ *                          row's committed choice and original cutoff,
+ *                          with NO re-selection or liveness bump.
  *  - annotatePeerHandoff — the annotate-only peer read for marked resends:
  *                          a peer's answer only words the notice.
  */
@@ -16,12 +16,13 @@ import {
   AdmissionTicket,
   buildResentNotice,
   isVerifiedNamespace,
+  storedReplyAcknowledgement,
+  fingerprintOfSenderKey,
   type InboundIdLedger,
   type InboundIdRow,
   type InboundIngress,
 } from './InboundIdLedger.js';
 import type { A2ADeliveryTracker } from './A2ADeliveryTracker.js';
-import { recordInboundAck } from './recordInboundAck.js';
 import { parseKindedAck } from './requiredAck.js';
 
 export type RelayAdmission =
@@ -86,15 +87,16 @@ export async function admitRelayInbound(
   return { action: 'deliver', ticket: noopTicket(), notice: plainNotice, needsPeerAnnotation: false };
 }
 
-/**
- * §2 implicit ack on a duplicate: `recordAckByThread` for the ADMITTED row's
- * thread (never the retry's), bounded to rows sent before the row's immutable
- * `admitted_at`; the peer-liveness bump is suppressed.
- */
+/** Apply only the admitted row's prior choice; old unknown choices settle nothing. */
 export function recordDuplicateAck(tracker: A2ADeliveryTracker | null | undefined, row: InboundIdRow): void {
-  if (!tracker || !row.thread_id) return;
-  // Through the shared funnel (recordInboundAck never throws).
-  recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: row.thread_id }, { livenessBump: false, notAfter: row.admitted_at });
+  if (!tracker) return;
+  try {
+    const choice = storedReplyAcknowledgement(row);
+    if (choice && fingerprintOfSenderKey(row.sender_key) === choice.peer) tracker.recordSelectedReplyAck(choice);
+  } catch (err) {
+    // @silent-fallback-ok: recording-only; a tracker failure must not change duplicate routing.
+    console.warn(`[recordDuplicateAck] non-fatal: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 // ── Annotate-only peer read (spec §4) ─────────────────────────────

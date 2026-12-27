@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ThreadlineClient } from '../../src/threadline/client/ThreadlineClient.js';
 
-interface Sent { threadId: string; messageId: string }
+interface Sent { threadId: string; messageId: string; payload?: string }
 
 describe('ThreadlineClient.sendAutoWithThread', () => {
   let client: ThreadlineClient;
@@ -53,4 +53,22 @@ describe('ThreadlineClient.sendAutoWithThread', () => {
     expect(sent[0].threadId).toBe('thread-explicit-1');
     expect(result.threadId).toBe('thread-explicit-1');
   });
+  it('preserves an exact reference in plaintext and in a retried answer', () => {
+    client.sendAutoWithThread('peer-without-keys', 'reply', 'work', undefined, true, 'question');
+    const body = JSON.parse(Buffer.from(sent[0].payload!, 'base64').toString('utf8'));
+    expect(body).toMatchObject({ text: 'reply', resend: true, inReplyTo: 'question' });
+  });
+
+  it('preserves an exact reference inside encrypted content', () => {
+    let content: unknown;
+    (client as unknown as { knownAgents: Map<string, unknown> }).knownAgents.set('peer-with-keys', { publicKey: 'pk', x25519PublicKey: 'xk' });
+    (client as unknown as Record<string, unknown>).encryptor = {
+      encrypt: (_pk: string, _xk: string, threadId: string, body: unknown) => {
+        content = body; return { threadId, messageId: 'encrypted-answer' };
+      },
+    };
+    client.sendAutoWithThread('peer-with-keys', 'reply', 'work', undefined, true, 'question');
+    expect(content).toMatchObject({ content: 'reply', resend: true, inReplyTo: 'question' });
+  });
+
 });

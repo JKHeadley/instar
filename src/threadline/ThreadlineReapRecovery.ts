@@ -8,7 +8,7 @@ import type { ThreadLogEntry } from './ThreadLog.js';
 import type { ThreadlineRouter } from './ThreadlineRouter.js';
 import { contentDigest } from './threadDigest.js';
 
-// canonical-migration-consumer: threadline-inbound-canonical-store@9
+// canonical-migration-consumer: threadline-inbound-canonical-store@10
 
 interface RecoverableInbound {
   id: string;

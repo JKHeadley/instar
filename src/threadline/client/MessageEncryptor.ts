@@ -25,6 +25,7 @@ const HKDF_INFO = 'threadline-relay-v1';
 import type { KindedAckWire } from '../requiredAck.js';
 
 export interface PlaintextMessage {
+  inReplyTo?: unknown;
   content: string;
   type?: string;
   metadata?: Record<string, unknown>;

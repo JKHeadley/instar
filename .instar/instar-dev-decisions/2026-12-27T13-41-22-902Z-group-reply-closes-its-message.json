@@ -1,0 +1,229 @@
+{
+  "ts": "2026-12-27T13:41:22.902Z",
+  "slug": "group-reply-closes-its-message",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 17,
+  "loc": 450,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/A2ARedeliverySentinel.ts",
+      "src/server/routes.ts",
+      "src/threadline/A2ADeliveryTracker.ts",
+      "src/threadline/InboundIdLedger.ts",
+      "src/threadline/ListenerSessionManager.ts",
+      "src/threadline/ThreadLog.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/ThreadlineEndpoints.ts",
+      "src/threadline/ThreadlineReapRecovery.ts",
+      "src/threadline/ThreadlineReplyValidation.ts",
+      "src/threadline/autoAck.ts",
+      "src/threadline/client/MessageEncryptor.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/inboundIdLedgerWiring.ts",
+      "src/threadline/recordInboundAck.ts",
+      "src/threadline/recordThreadMessage.ts"
+    ],
+    "addedLines": 343,
+    "deletedLines": 107
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4f9159e2520be9d5afcedbc8b41044186f9ae1635d0e6b2619c45f55887ca90",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A reversible correction within existing send, admission and delivery accounting paths, with no new permissions or activation setting and explicit identity and replay boundaries.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T13-40-48-239Z-group-reply-closes-its-message-22f9aedb.json",
+      "hash": "87ce1555ef7a8c14f297c07f28f70b9216cfeb55",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-reply-closes-its-message.md",
+      "hash": "ff90e14524bfb07ecb4b0cff3c698b3a3025b7b3",
+      "stagedHash": "ff90e14524bfb07ecb4b0cff3c698b3a3025b7b3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 230
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 225
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 553
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 114
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 526
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 323
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 130
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1299
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "507bfc1dcd6af88635275e8cf819afa85f6f54a5",
+        "stagedBlob": "9fe01f25f5969f5dfccfe0ebdcfdc457ec4e9d9a"
+      },
+      {
+        "path": "src/monitoring/A2ARedeliverySentinel.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "37bc26911012a6c67e69d142d2885ea8e436ab71",
+        "stagedBlob": "f2dd756883bbc568eb998c9ea3898c427db33ca5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 96,
+        "deleted": 47,
+        "baseBlob": "194ce14448d06224fe2e5bab70468d73c3ce740c",
+        "stagedBlob": "0fd06bf82599b3104e18a52f13603d684485d44a"
+      },
+      {
+        "path": "src/threadline/A2ADeliveryTracker.ts",
+        "added": 84,
+        "deleted": 0,
+        "baseBlob": "dda889fb75eac3d4462bbc44c0444cadaf33a051",
+        "stagedBlob": "a78dedccd4de27fc3fdf16b4473f55c2fe9323b2"
+      },
+      {
+        "path": "src/threadline/InboundIdLedger.ts",
+        "added": 68,
+        "deleted": 0,
+        "baseBlob": "1a7d1702789c8e10791f42cc5abd5ead0c74da37",
+        "stagedBlob": "8c70f9596aee327336e957738d2b89badd059ef1"
+      },
+      {
+        "path": "src/threadline/ListenerSessionManager.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "5d7c37ac9c80f1841895c71773b4a8dd4ce94187",
+        "stagedBlob": "74b1c0cc34b5fa03e94cc23121952bd6af82b0c8"
+      },
+      {
+        "path": "src/threadline/ThreadLog.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9636be518bee5611b84591a93d7f94fef8bf48e8",
+        "stagedBlob": "ca78e945fa99d5fb7223273a48d46f10586771e1"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ffa9110caa0601c046b8decc549eb8bbdc95c61f",
+        "stagedBlob": "1a87491caf7b95fb99cb7655ddf2fb9829ac6bb1"
+      },
+      {
+        "path": "src/threadline/ThreadlineEndpoints.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "9c18a37d7ab1b11bde8f999e834415fedc929109",
+        "stagedBlob": "2bf772225a3efb9ebce037a4302f3636cc544328"
+      },
+      {
+        "path": "src/threadline/ThreadlineReapRecovery.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bbc81866590d21369174c70d85464f4a111cb849",
+        "stagedBlob": "061d65de1d30d757a1364b0f81d7922b871b0f6c"
+      },
+      {
+        "path": "src/threadline/ThreadlineReplyValidation.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6a3e0ea6a51f22bdab008a98be40c93b33a6b69c",
+        "stagedBlob": "0ea87217f67372b3b0fdcc5995f44742a5b06d3a"
+      },
+      {
+        "path": "src/threadline/autoAck.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "1f78ca00a5298598c2bcb1806f878a599a600239",
+        "stagedBlob": "b0643d68ae1412879d015732b7aa0d20d1417eca"
+      },
+      {
+        "path": "src/threadline/client/MessageEncryptor.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b41704ffd42b4ea7642274a72077775fd5e08581",
+        "stagedBlob": "49db63a7ed983a925ec182af5b33aa197fea44d6"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "f8420dfad87b0acc60beb5b5b923879caf67b3aa",
+        "stagedBlob": "dd1763297187589f1347e87489a23f7e91c85994"
+      },
+      {
+        "path": "src/threadline/inboundIdLedgerWiring.ts",
+        "added": 13,
+        "deleted": 11,
+        "baseBlob": "500e3f5f305a89b30d1bb12c9e2a7fb795abae61",
+        "stagedBlob": "fd2466c09864e9e04fa04d71499969b5fdf17fc3"
+      },
+      {
+        "path": "src/threadline/recordInboundAck.ts",
+        "added": 34,
+        "deleted": 28,
+        "baseBlob": "595385a6f293362f7fc9934cee9f2d156bbaa5e5",
+        "stagedBlob": "a307a491b8bb704dc191b04cc75a6a2b30a4b615"
+      },
+      {
+        "path": "src/threadline/recordThreadMessage.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1a93efc0355b66218514d8c1920f600bc092ec45",
+        "stagedBlob": "d3cc4b73b7a9239c48184c1ff6720d7db030be65"
+      }
+    ]
+  }
+}

@@ -8,7 +8,19 @@
 
 import { describe, it, expect } from 'vitest';
 import { A2ADeliveryTracker } from '../../src/threadline/A2ADeliveryTracker.js';
-import { recordInboundAck } from '../../src/threadline/recordInboundAck.js';
+import { recordInboundAck as recordAcceptedInboundAck } from '../../src/threadline/recordInboundAck.js';
+import { InboundIdLedger } from '../../src/threadline/InboundIdLedger.js';
+
+function recordInboundAck(deps: Parameters<typeof recordAcceptedInboundAck>[0], message: Parameters<typeof recordAcceptedInboundAck>[1]) {
+  const ledger = InboundIdLedger.openMemory({ startTimers: false });
+  const admitted = ledger.admit({ senderKey: PEER, messageId: 'fixture-answer', threadId: message.threadId, ingress: 'relay' });
+  if (admitted.kind !== 'admitted') throw new Error('fixture admission failed');
+  try {
+    recordAcceptedInboundAck(deps, { ...message, authenticatedPeerFingerprint: PEER }, { admission: admitted.ticket });
+    admitted.ticket.recordNoReply();
+    admitted.ticket.finish();
+  } finally { ledger.close(); }
+}
 
 const PEER = '8c7928aa9f04fbda947172a2f9b2d81a';
 

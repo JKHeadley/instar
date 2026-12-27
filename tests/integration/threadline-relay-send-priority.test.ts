@@ -12,7 +12,7 @@
  * 'low'), defaults to 'medium' when omitted, and rejects invalid values
  * with 400.
  *
- * canonical-migration-validator: threadline-inbound-canonical-store@9
+ * canonical-migration-validator: threadline-inbound-canonical-store@10
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -42,6 +42,8 @@ const MODERN_THREAD = 'cfe01486-a896-4357-88a8-0251aacd2979';
 const MODERN_INBOUND = 'msg-modern-inbound';
 const WARM_THREAD = 'thread-warm-local';
 const PEER = 'aabbccddeeff00112233445566778899';
+const exactOriginal = { threadId: 'question-thread', from: PEER, id: 'exact-original', timestamp: '2030-01-01T00:00:00.000Z', senderAuthenticated: true };
+const foreignOriginal = { ...exactOriginal, id: 'foreign-original', from: 'b'.repeat(32) };
 const legacy = { threadId: WARM_THREAD, from: PEER, id: 'msg-legacy', timestamp: '2026-12-25T09:30:00.000Z' };
 const warmBinding = { sessionName: 'warm-session', remoteAgent: PEER };
 const activeReplyClaims = new Set<string>();
@@ -204,7 +206,7 @@ describe('/threadline/relay-send caller-supplied priority', () => {
       handshakeManager: null,
       threadlineRelayClient: stubRelayClient as any,
       listenerManager: {
-        readCanonicalInboxEntry: (id: string) => id === legacy.id ? legacy : null,
+        readCanonicalInboxEntry: (id: string) => id === legacy.id ? legacy : id === exactOriginal.id ? exactOriginal : id === foreignOriginal.id ? foreignOriginal : null,
         readLatestCanonicalInboxForThread: (id: string) => id === WARM_THREAD ? legacy : null,
         tryClaimReply,
         releaseReplyClaim,
@@ -359,6 +361,41 @@ describe('/threadline/relay-send caller-supplied priority', () => {
 
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: expect.stringMatching(/Invalid priority/i) });
+    expect(capturedEnvelopes).toHaveLength(0);
+  });
+
+  it('preserves an explicit reference on an independently authorized cross-thread local send', async () => {
+    capturedEnvelopes.length = 0;
+    const response = await fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'fictional cross-thread answer',
+        threadId: 'answer-thread', inReplyTo: exactOriginal.id, waitForReply: false }),
+    });
+    expect(response.status).toBe(200);
+    expect(capturedEnvelopes).toHaveLength(1);
+    expect((capturedEnvelopes[0] as { message: { inReplyTo: string; threadId: string } }).message)
+      .toMatchObject({ inReplyTo: exactOriginal.id, threadId: 'answer-thread' });
+  });
+
+  it.each(['missing-canonical-row', foreignOriginal.id])('a missing or wrong-peer canonical reference grants no cross-thread send (%s)', async reference => {
+    capturedEnvelopes.length = 0;
+    const response = await fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'fictional refused answer',
+        threadId: 'answer-thread', inReplyTo: reference, waitForReply: false }),
+    });
+    expect(response.status).toBe(400);
+    expect(capturedEnvelopes).toHaveLength(0);
+  });
+
+  it('a mixed cross-thread reference cannot replace the current warm inbound', async () => {
+    capturedEnvelopes.length = 0;
+    const response = await fetch(`${baseUrl}/threadline/relay-send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAgent: TEST_TARGET_NAME, message: 'fictional refused warm answer',
+        threadId: WARM_THREAD, originSessionName: 'warm-session', inReplyTo: exactOriginal.id }),
+    });
+    expect(response.status).toBe(400);
     expect(capturedEnvelopes).toHaveLength(0);
   });
 

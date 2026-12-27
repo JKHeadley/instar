@@ -93,7 +93,13 @@ export function createRelayAckNode(opts: {
           const msgType = typeof c === 'object' && c !== null ? c.type : undefined;
           const recordDelivery = () => recordInboundAck(
             { a2aDeliveryTracker: tracker },
-            { threadId: msg.threadId, senderFingerprint, senderName },
+            {
+              threadId: msg.threadId, senderFingerprint, senderName,
+              // As in server.ts: the sender the relay admitted, and the reference it supplied, if any.
+              authenticatedPeerFingerprint: decision.reason === 'probe' ? undefined : senderFingerprint,
+              ...(typeof c === 'object' && c !== null && Object.prototype.hasOwnProperty.call(c, 'inReplyTo') ? { inReplyTo: c.inReplyTo } : {}),
+            },
+            { admission: ticket },
           );
 
           let relayAck: RelayAckSettler | null = null;

@@ -50204,7 +50204,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!parseKindedAck(envelope.message?.body)) {
           recordInboundAck(
             { a2aDeliveryTracker: ctx.a2aDeliveryTracker, threadResumeMap: ctx.threadResumeMap ?? null },
-            { threadId: envelope.message?.threadId, senderFingerprint: ackSender ?? undefined, senderName: ackSender ?? null },
+            { threadId: envelope.message?.threadId, senderFingerprint: ackSender ?? undefined, senderName: ackSender ?? null,
+              authenticatedPeerFingerprint: signedSenderFp ?? undefined,
+              ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyTo") ? { inReplyTo: envelope.message.inReplyTo } : {}),
+            },
+            { admission: ledgerTicket, localVerificationOff: sigMode === 'off' },
           );
         }
         ledgerTicket?.recordNoReply();
@@ -50284,7 +50288,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             threadId: envelope.message?.threadId,
             senderFingerprint: senderAgent ?? undefined,
             senderName: senderAgent ?? null,
+            authenticatedPeerFingerprint: signedSenderFp ?? undefined,
+            ...(Object.prototype.hasOwnProperty.call(envelope.message ?? {}, "inReplyTo") ? { inReplyTo: envelope.message.inReplyTo } : {}),
           },
+          { admission: ledgerTicket, localVerificationOff: sigMode === 'off' },
         );
 
         // Robustness Phase 2 (D-B): append THIS inbound leg to the canonical log
@@ -51648,16 +51655,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // process and can't access the relay client directly, so it calls this
   // HTTP endpoint.
 
-  type ThreadlineSendResult = { status: number; body: Record<string, unknown> };
+  type ThreadlineSendResult = { status: number; body: Record<string, unknown>; referenceRefusal?: 'stale' | 'missing' };
   router.post('/threadline/relay-send', async (req, res) => {
     const answer = await sendThreadline(req, res);
     res.status(answer.status).json(answer.body);
   });
-  async function sendThreadline(req: ExpressRequest, res: Pick<ExpressResponse, "on" | "once" | "writableFinished" | "app">): Promise<ThreadlineSendResult> {
+  async function sendThreadline(req: Pick<ExpressRequest, 'body' | 'headers'>, res: Pick<ExpressResponse, 'on' | 'once' | 'writableFinished' | 'app'>, authorizationReference?: string): Promise<ThreadlineSendResult> {
     let answerResult: ThreadlineSendResult = { status: 500, body: { success: false, error: 'Send returned no result.' } };
     const resultDecorators: Array<(answer: ThreadlineSendResult) => ThreadlineSendResult> = [];
-    const respond = (body: Record<string, unknown>, status = 200): ThreadlineSendResult => {
-      answerResult = { status, body };
+    const respond = (body: Record<string, unknown>, status = 200, referenceRefusal?: 'stale' | 'missing'): ThreadlineSendResult => {
+      answerResult = { status, body, ...(referenceRefusal ? { referenceRefusal } : {}) };
       for (const decorate of [...resultDecorators].reverse()) answerResult = decorate(answerResult);
       return answerResult;
     };
@@ -51685,7 +51692,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const {
       targetAgent,
       message: rawMessage,
-      inReplyTo,
+      inReplyTo: suppliedReference,
       threadId,
       waitForReply,
       timeoutSeconds,
@@ -51694,6 +51701,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       purpose,
       priority,
     } = req.body;
+    const exactReplyReference = suppliedReference;
+    const inReplyTo = suppliedReference ?? authorizationReference;
     const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
     // Both transports enter this handler. Resolve again from local pairing records,
@@ -51765,16 +51774,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const forwardedResolvedFp = forwardedRequest && isForwardedFingerprint(req.body?.resolvedFp)
       ? (req.body.resolvedFp as string).toLowerCase() : null;
     if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return recipientChanged();
+    if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'inReplyTo') && !isValidMessageId(inReplyTo)) {
+      respond({ success: false, error: 'inReplyTo must be one nonempty printable message ID.' }, 400);
+      return answerResult;
+    }
+    let crossThreadReplyPeer: string | null = null;
+    const replyPeerMatches = (fingerprint: string | null | undefined): boolean => {
+      if (!crossThreadReplyPeer || fingerprint === crossThreadReplyPeer) return true;
+      respond({ success: false, error: 'inReplyTo belongs to a different authenticated peer.' }, 400);
+      return false;
+    };
     const replyClaimOwner = typeof originSessionName === 'string' && originSessionName
       ? originSessionName : `relay-send:${randomUUID()}`;
     const binding = typeof originSessionName === 'string' && typeof threadId === 'string'
       ? ctx.threadResumeMap?.get(threadId) : null;
-    if (binding && binding.sessionName === originSessionName && !matchesWarmReply(
+    const isWarmSend = !!binding && binding.sessionName === originSessionName;
+    if (isWarmSend && !matchesWarmReply(
       threadId, binding.peerFingerprint || (STANDING_FP_RE.test(binding.remoteAgent) ? binding.remoteAgent : undefined),
       inReplyTo, ctx.listenerManager?.readLatestCanonicalInboxForThread(threadId), ctx.threadLog,
       name => STANDING_FP_RE.test(name) ? null : resolvePeerFingerprintByName(ctx.config.stateDir, name),
     )) {
-      respond({ success: false, error: 'Warm Threadline replies require inReplyTo for the current inbound message.' }, 400);
+      respond({ success: false, error: 'Warm Threadline replies require inReplyTo for the current inbound message.' }, 400, 'stale');
       return answerResult;
     }
     if (typeof inReplyTo === 'string') {
@@ -51783,9 +51803,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         threadId,
         inReplyTo,
       )) {
-        const unverified = messageUnverified('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo });
-        respond({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' + (unverified ? ` ${unverified}` : '') }, 400);
-        return answerResult;
+        const original = ctx.listenerManager?.readCanonicalInboxEntry(inReplyTo);
+        // A warm send still needs its current inbound on its own thread. Only an
+        // independently authorized send may reference another thread of this peer.
+        if (!authorizationReference && !isWarmSend && original?.senderAuthenticated === true && STANDING_FP_RE.test(original.from)) {
+          crossThreadReplyPeer = original.from;
+        } else {
+          const unverified = messageUnverified('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo });
+          respond({ success: false, error: 'inReplyTo must name an authenticated inbound on this thread.' + (unverified ? ` ${unverified}` : '') }, 400, 'missing');
+          return answerResult;
+        }
       }
     }
     if (typeof inReplyTo === 'string' && ctx.listenerManager
@@ -52391,9 +52418,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // plaintext. It is judged here first (same refusal as before), then goes to the
         // relay leg below, through the pinned encrypted send.
         if (localTarget?.port && !isSelfTarget && isCredentialShareSend) {
+          if (!replyPeerMatches(resolvePeerFingerprint(localTarget))) return answerResult;
           if (refuseCredentialShareIfBlocked(resolvePeerFingerprint(localTarget) ?? '')) return answerResult;
         }
         if (localTarget?.port && !isSelfTarget && !isCredentialShareSend) {
+          if (!replyPeerMatches(resolvePeerFingerprint(localTarget))) return answerResult;
           if (chat?.fingerprint && resolvePeerFingerprint(localTarget) !== chat.fingerprint) return recipientChanged();
           // Check if the local agent is actually running
           try {
@@ -52463,6 +52492,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     subject: 'Relay message',
                     body: message,
                     threadId: effectiveThreadId,
+                    ...(exactReplyReference !== undefined ? { inReplyTo: exactReplyReference } : {}),
                     createdAt: now,
                   },
                   // Robustness Phase 2 (D-D): piggyback this end's threadSync so the
@@ -52588,7 +52618,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                         threadId: effectiveThreadId,
                         text: message,
                         messageId: msgId,
-                        inReplyTo: typeof inReplyTo === 'string' ? inReplyTo : undefined,
+                        inReplyTo: typeof exactReplyReference === 'string' ? exactReplyReference : undefined,
+                        ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
                         outcome,
                       });
                       if (typeof inReplyTo === 'string') ctx.listenerManager.releaseReplyClaim(inReplyTo, replyClaimOwner);
@@ -52729,6 +52760,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ? effectiveThreadId
           : (typeof threadId === 'string' && threadId ? threadId : routeDecidedWireThreadId);
         const recipientFp = chat?.fingerprint ?? nicknameResolvedFp;
+        if (!replyPeerMatches(recipientFp)) return answerResult;
         let outcome: ForwardOutcome;
         try {
           outcome = await fwdCtx.forward({
@@ -52778,7 +52810,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   threadId,
                   text: message,
                   messageId: msgId,
-                  inReplyTo,
+                  inReplyTo: exactReplyReference,
+                  ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
                   outcome: answer.settlementOutcome,
                 });
                 ctx.listenerManager.releaseReplyClaim(inReplyTo, replyClaimOwner);
@@ -52842,6 +52875,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return answerResult;
       }
 
+      if (!replyPeerMatches(resolvedId)) return answerResult;
       if (chat?.fingerprint && resolvedId.toLowerCase() !== chat.fingerprint) return recipientChanged();
 
       // §3.5 outbound credential-share chokepoint (relay-delivery path). Refuse a
@@ -52883,13 +52917,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         respond({ success: false, refused: true, reason: 'credential-requires-encrypted-path', error: 'Credential-share refused: credential-requires-encrypted-path.' }, 403);
         return answerResult;
       }
+      // A send without a reply reference keeps the exact call it always had.
+      const exactReplyArgs: [] | [string] = exactReplyReference === undefined ? [] : [exactReplyReference];
       let sent: { messageId: string; threadId: string };
       try {
         sent = pinnedForCredential
-          ? relayClient.sendCredentialToPinned(resolvedId, pinnedForCredential, credentialShareGateAllowed ? rawMessage : message, relayLegThreadId, msgId, relayLegResend || undefined)
+          ? relayClient.sendCredentialToPinned(resolvedId, pinnedForCredential, credentialShareGateAllowed ? rawMessage : message, relayLegThreadId, msgId, relayLegResend || undefined, ...exactReplyArgs)
           : relayLegResend
-            ? relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, true)
-            : relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId);
+            ? relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, true, ...exactReplyArgs)
+            : exactReplyReference === undefined
+              ? relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId)
+              : relayClient.sendAutoWithThread(resolvedId, message, relayLegThreadId, msgId, undefined, exactReplyReference);
       } catch (err) {
         // Encrypt-to-pinned (spec threadline-standalone-pairing D9): the peer must be sent
         // encrypted to its pinned key and that send failed. Nothing went on the wire and
@@ -53014,7 +53052,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             threadId: effectiveRelayThreadId,
             text: message,
             messageId: relayMsgId,
-            inReplyTo: typeof inReplyTo === 'string' ? inReplyTo : undefined,
+            inReplyTo: typeof exactReplyReference === 'string' ? exactReplyReference : undefined,
+                        ...(exactReplyReference === undefined && authorizationReference ? { authorizationReplyTo: authorizationReference } : {}),
             outcome: outboxOutcome,
           });
         } catch (err) {
@@ -53225,13 +53264,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
     if (text.trim()) {
-      // The reply answers the newest message the peer sent on this thread.
-      let inReplyTo: string | undefined;
-      try {
-        const thread = await ctx.messageRouter?.getThread(threadId);
-        const fromPeer = (thread?.messages ?? []).filter(env => env.message.from.agent !== ctx.config.projectName);
-        inReplyTo = fromPeer.length ? fromPeer[fromPeer.length - 1].message.id : undefined;
-      } catch { /* @silent-fallback-ok — inReplyTo is a courtesy; the send stands without it */ }
+      const hasExplicitReference = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'inReplyTo');
+      if (hasExplicitReference && !isValidMessageId(req.body.inReplyTo)) {
+        res.status(400).json({ sent: false, error: 'inReplyTo must be one nonempty printable message ID.' });
+        return;
+      }
+      // Omitted references may supply the existing current-message authorization,
+      // never an exact settlement claim. This private argument is not caller input.
+      let authorizationReference: string | undefined;
+      if (!hasExplicitReference) {
+        try {
+          const thread = await ctx.messageRouter?.getThread(threadId);
+          const fromPeer = (thread?.messages ?? []).filter(env => env.message.from.agent !== ctx.config.projectName);
+          authorizationReference = fromPeer.at(-1)?.message.id;
+        } catch (err) {
+          // @silent-fallback-ok: courtesy inference only; normal send authorization remains in force.
+          console.warn(`[session-reply] reference inference unavailable: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       // The routable address for this peer. A co-located agent is reached over the local route
       // by name, so when a known agent carries exactly this fingerprint, address it as
       // `name:fingerprint-prefix` (relay-send then matches that one entry); otherwise the bare
@@ -53246,30 +53296,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The same outbound path threadline_send uses: one signing, gating and routing funnel.
       let sendStatus = 502;
       let sendBody: Record<string, unknown> = {};
-      const sendOnce = async (withReplyTo: boolean) => {
-        const response = await fetch(`http://127.0.0.1:${ctx.config.port}/threadline/relay-send`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            targetAgent: target,
-            message: text,
-            threadId,
-            ...(withReplyTo && inReplyTo ? { inReplyTo } : {}),
-            ...(sessionName ? { originSessionName: sessionName } : {}),
-          }),
-          signal: AbortSignal.timeout(60_000),
-        });
-        sendStatus = response.status;
-        sendBody = await response.json().catch(() => ({})) as Record<string, unknown>;
-      };
       try {
-        await sendOnce(true);
-        // relay-send refuses an inReplyTo that is not an authenticated inbound on this thread, or
-        // one already being answered, BEFORE it sends anything; the reply then goes without it
-        // (inReplyTo is a courtesy). Any other refusal stands.
-        const replyToRefused = (sendStatus === 400 && /inReplyTo/.test(String(sendBody.error ?? '')))
-          || (sendStatus === 409 && /already in flight/.test(String(sendBody.error ?? '')));
-        if (inReplyTo && replyToRefused) await sendOnce(false);
+        const sendBodyInput = {
+          targetAgent: target, message: text, threadId,
+          ...(hasExplicitReference ? { inReplyTo: req.body.inReplyTo } : {}),
+          ...(sessionName ? { originSessionName: sessionName } : {}),
+        };
+        if (authorizationReference !== undefined) {
+          const result = await sendThreadline({ headers: {}, body: sendBodyInput }, res, authorizationReference);
+          sendStatus = result.status; sendBody = result.body;
+          if (!hasExplicitReference && result.status === 400
+            && (result.referenceRefusal === 'stale' || result.referenceRefusal === 'missing')) {
+            const retry = await sendThreadline({ headers: {}, body: sendBodyInput }, res);
+            sendStatus = retry.status; sendBody = retry.body;
+          }
+        } else {
+          const response = await fetch(`http://127.0.0.1:${ctx.config.port}/threadline/relay-send`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(sendBodyInput), signal: AbortSignal.timeout(60_000),
+          });
+          sendStatus = response.status;
+          sendBody = await response.json().catch(() => ({})) as Record<string, unknown>;
+        }
       } catch (err) {
         sendBody = { success: false, error: err instanceof Error ? err.message : String(err) };
       }
