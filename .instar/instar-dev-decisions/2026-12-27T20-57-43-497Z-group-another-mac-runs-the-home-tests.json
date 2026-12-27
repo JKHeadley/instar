@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-27T20:57:43.497Z",
+  "slug": "group-another-mac-runs-the-home-tests",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/outsideRun.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0559cd4f7cb8094e544f068804f1f97334de2b4854ef7aca99fcebce7cba7848",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new repeated action: a run asks the second program at most twice, inside the time limit the run already has, and is stopped with it."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four program files with about forty lines, one of them a move of existing lines into one place, and three test files with new cases.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T20-57-14-606Z-group-another-mac-runs-the-home-tests-0eec9ec3.json",
+      "hash": "b603a64d0a876fae6c8d7795bc99afc67b58be7d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-another-mac-runs-the-home-tests.md",
+      "hash": "46901242bb36f36e976d4d44a5bd352af2e83697",
+      "stagedHash": "46901242bb36f36e976d4d44a5bd352af2e83697"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 258
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 100
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 667
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "60c97cd01867d98279d0d6a414062d047118fc7d",
+        "stagedBlob": "e5457707f63f45fab6ddb3aff45a2b08b56e9d07"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 16,
+        "deleted": 11,
+        "baseBlob": "ee8e301b4e0b351ce10fc6e39beb36b0e058f7f7",
+        "stagedBlob": "2e55cccf8adcf09bd4a57e6291d886bb9e3c710f"
+      },
+      {
+        "path": "src/localVerify/outsideRun.ts",
+        "added": 19,
+        "deleted": 5,
+        "baseBlob": "1d3de50c39df6d87b2449698ab5df7afeb485161",
+        "stagedBlob": "d7d44f89cf069fe60b7b056cc5f59d6dc79f8b60"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "cc80952ae9dde1dc453dbd8674512e3276a51b6d",
+        "stagedBlob": "df87ad2b9b0945fd3f7e04efb3a70a03db6dbcd3"
+      }
+    ]
+  }
+}

@@ -65,18 +65,35 @@ export interface OutsideOptions {
   /** Starts the program and waits for its answer (raw JSON). */
   askOutside: (files: readonly SplitAssignment[]) => Promise<string>;
   runHome: (group: SplitAssignment) => Promise<SplitReport>;
+  /** The same for the files that need a Mac: another Mac runs them, all groups in one call. Absent: they run here. */
+  askMac?: (files: readonly SplitAssignment[]) => Promise<string>;
 }
 
 /**
  * Both parts, joined. Null: more than OUTSIDE_RED_MAX files are red. Throws on every doubt: silence, another tree or
  * Node version, a file missing, double or unknown. No process of either part runs any more when it returns or throws.
  */
-export async function runOutside({ inventory, tree, node, textOf, stop, askOutside, runHome }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
+export async function runOutside({ inventory, tree, node, textOf, stop, askOutside, runHome, askMac }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
   const assignments = rentalPartition(inventory, homeFiles(inventory, textOf));
   const away = assignments.filter((a) => a.host === 'linux');
   const outside = new Set(away.flatMap((a) => a.files));
+  const readAnswer = (raw: string, host: 'linux' | 'mac'): OutsideAnswer => {
+    const answer = JSON.parse(raw) as OutsideAnswer;
+    if (typeof answer?.run !== 'string' || !/^[\w./:-]{1,200}$/.test(answer.run) || !Array.isArray(answer.reports)
+      || answer.reports.some((r) => r?.host !== host)) throw new Error('Unusable answer from outside');
+    if (answer.tree !== tree || answer.node !== node) throw new Error('Outside tested another tree or Node version');
+    return answer;
+  };
   // One group at a time here, beside the server.
   const home = async (groups: readonly SplitAssignment[]): Promise<SplitReport[]> => {
+    if (askMac && groups.length) {
+      const { reports } = readAnswer(await askMac(groups), 'mac');
+      return groups.map(({ lane }) => {
+        const mine = reports.filter((r) => r.lane === lane);
+        if (mine.length !== 1 || reports.length !== groups.length) throw new Error('Not one report per kind of test from the other Mac');
+        return mine[0];
+      });
+    }
     const reports: SplitReport[] = [];
     for (const group of groups) { stop.signal.throwIfAborted(); reports.push(await runHome(group)); }
     return reports;
@@ -84,10 +101,7 @@ export async function runOutside({ inventory, tree, node, textOf, stop, askOutsi
   const both = [askOutside(away), home(assignments.filter((a) => a.host === 'mac'))] as const;
   const done = await Promise.allSettled(both.map((part) => (part as Promise<unknown>).catch((e) => { stop.abort(); throw e; })));
   for (const part of done) if (part.status === 'rejected') throw part.reason;
-  const answer = JSON.parse(await both[0]) as OutsideAnswer;
-  if (typeof answer?.run !== 'string' || !/^[\w./:-]{1,200}$/.test(answer.run) || !Array.isArray(answer.reports)
-    || answer.reports.some((r) => r?.host !== 'linux')) throw new Error('Unusable answer from outside');
-  if (answer.tree !== tree || answer.node !== node) throw new Error('Outside tested another tree or Node version');
+  const answer = readAnswer(await both[0], 'linux');
   const joined = joinSplitEvidence(inventory, assignments, [...await both[1], ...answer.reports]);
   const after = afterOutside(joined, outside);
   if (!after) return null;

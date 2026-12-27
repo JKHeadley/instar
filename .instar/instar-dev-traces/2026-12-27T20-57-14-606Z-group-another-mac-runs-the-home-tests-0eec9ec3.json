@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-another-mac-runs-the-home-tests",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:57:14.606Z",
+  "artifactPath": "upgrades/side-effects/group-another-mac-runs-the-home-tests.md",
+  "artifactSha256": "9a55e673941aaeadf16ccd2c50a3e58524a4f7ea9ea8c4752a2b701d53f53918",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/outsideRun.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/rentalSecondTry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four program files with about forty lines, one of them a move of existing lines into one place, and three test files with new cases.",
+  "eli16Path": "upgrades/side-effects/another-mac-runs-the-home-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-another-mac-runs-the-home-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0559cd4f7cb8094e544f068804f1f97334de2b4854ef7aca99fcebce7cba7848",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T20:57:15.186Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new repeated action: a run asks the second program at most twice, inside the time limit the run already has, and is stopped with it."
+  }
+}

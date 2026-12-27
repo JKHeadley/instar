@@ -764,6 +764,17 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       } finally { c.svc.shutdown(); }
     });
 
+    it.each<[string, unknown, string | undefined]>([
+      ['named', '/tools/mac.mjs', '/tools/mac.mjs'],
+      ['no absolute path', 'mac.mjs', undefined],
+    ])('the program for the other Mac goes along when it is %s', async (_name, value, expected) => {
+      const c = await outside({}, { secondLaneOutsideMac: value });
+      try {
+        const input = JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')) as Record<string, unknown>;
+        expect([input.outside, input.outsideMac]).toEqual([program, expected]);
+      } finally { c.svc.shutdown(); }
+    });
+
     it('its landing waits as well while an earlier one was not tested together with main yet', async () => {
       const c = await outside();
       try {
