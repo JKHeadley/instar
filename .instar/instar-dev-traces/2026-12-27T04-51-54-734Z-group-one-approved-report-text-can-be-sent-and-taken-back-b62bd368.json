@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-one-approved-report-text-can-be-sent-and-taken-back",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T04:51:54.734Z",
+  "artifactPath": "upgrades/side-effects/group-one-approved-report-text-can-be-sent-and-taken-back.md",
+  "artifactSha256": "86375f92ab99645a1708f56ffeef32f70034459901f42e43928c0aafe775066f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/canonicalFeedback.ts",
+    "src/threadline/ReportTextOutbox.ts",
+    "src/threadline/ThreadlineBootstrap.ts",
+    "tests/e2e/threadline/report-texts-sent-alive.test.ts",
+    "tests/unit/report-text-outbox.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It is the first code that can send the words of a report, so it stays without a caller and without a receiver until the question to the owner exists.",
+  "eli16Path": "upgrades/side-effects/one-approved-report-text-can-be-sent-and-taken-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-approved-report-text-can-be-sent-and-taken-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "18b8ce507283c1d0b3b7e36248cd663972aa7b1d21b997fe96979c7598347b6a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T04:51:55.105Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
