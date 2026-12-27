@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-27T18:08:18.400Z",
+  "slug": "group-inbox-numbers-and-two-headings",
+  "headCommit": "e69a4331fbe7870785804e30c31fcc5c44156115",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/console.js"
+    ],
+    "addedLines": 24,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "638f41f5ff06812e1a422ca83946e0623b8301ab4987910acc48268da1cce11a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of what the dashboard shows; no new route, setting, store or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T18-07-48-096Z-group-inbox-numbers-and-two-headings-b8090f67.json",
+      "hash": "8f0347a2e6e54b63f0f927d69a30fa125a3711a2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-inbox-numbers-and-two-headings.md",
+      "hash": "00467508c9c933067fa8b024961a7a86a84bf37a",
+      "stagedHash": "00467508c9c933067fa8b024961a7a86a84bf37a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 247
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 902
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1221
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 21,
+        "deleted": 5,
+        "baseBlob": "71b0c957abef7f3336507bbe9d5a59f56fc07459",
+        "stagedBlob": "3701c487743d60e512b0d8babfd121fe86d70ceb"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 1,
+        "deleted": 3,
+        "baseBlob": "0f75473f8f4e8576c5934f2db74f2ed01354d915",
+        "stagedBlob": "2ef94e8327e9ceb73b12d4817eda69855d777b9e"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c279ad5b69bb6df778823e81e4eea3490eb70fcb",
+        "stagedBlob": "e12d2c60a7ac34952e34faa96e5afcd3c8adbfc5"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5e83043a59fdd7642c15d3dde6007ad865fb3894",
+        "stagedBlob": "a20c5c7126e16abbd02963d18dececc1a34e5355"
+      }
+    ]
+  }
+}

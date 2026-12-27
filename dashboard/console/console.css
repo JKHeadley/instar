@@ -1662,6 +1662,7 @@ a.needs-row:hover { background: var(--surface-raised); }
 .main-column .main { padding-top: var(--s-4); }
 .agent-section-title { margin: var(--s-6) 0 var(--s-3); font-size: 18px; }
 .agent-section-title a { color: var(--text-strong); }
+.agent-section-title + .card-line { margin: calc(var(--s-1) - var(--s-3)) 0 var(--s-3); }
 /* The Agent page: names and icons only (work-front-doors §2.1) */
 .agent-page .t-desc { display: none; }
 .agent-page .tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }

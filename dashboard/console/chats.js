@@ -815,11 +815,9 @@ class ChatsPage {
         if (!grouped) kids.push(el('div', { class: 'chat-group-label', text: 'All conversations' }));
       }
       if (inbox) {
-        const sections = inboxSections(rest.filter(r => r.key !== this.pinnedKey), this.inboxProjects, this.pinnedKey);
+        const sections = inboxSections([...pinned, ...rest].filter(r => r.key !== this.pinnedKey), this.inboxProjects, this.pinnedKey, tree);
         const known = this.inboxProjects?.complete === true && Array.isArray(this.inboxProjects.projects);
         if (!known) kids.push(el('p', { class: 'card-line chat-muted', text: 'Project updates are incomplete. Loaded chats are in Recent.' }));
-        const pins = pinned.filter(r => r.key !== this.pinnedKey);
-        sections.other.unshift(...pins);
         const buttons = [];
         const expandedRows = [];
         for (const [key, name] of [['working', 'Working'], ['waiting', 'Waiting'], ['other', 'Recent']]) {

@@ -1049,8 +1049,8 @@ export function messagePieces(text) {
   return out;
 }
 
-/** Partition only loaded conversations. Never manufacture an owner request from activity. */
-export function inboxSections(rows, projects, chiefKey) {
+/** Count unique project conversations, including those beyond the loaded message page. */
+export function inboxSections(rows, projects, chiefKey, tree = null) {
   const activity = new Map();
   if (projects?.complete === true && Array.isArray(projects.projects)) {
     for (const p of projects.projects) {
@@ -1061,10 +1061,26 @@ export function inboxSections(rows, projects, chiefKey) {
     }
   }
   const result = { working: [], waiting: [], other: [] };
-  for (const row of rows) {
+  const chats = new Map(rows.map(row => [row.key, row]));
+  if (activity.size) {
+    // Reuse the page's filtered project rows and its chat naming rules.
+    const visible = tree?.visible ?? projectChatTree(rows, projects, null, chiefKey).visible;
+    for (const row of visible) {
+      if (row.summaryOnly && !chats.has(row.key)) chats.set(row.key, row);
+    }
+  }
+  for (const row of chats.values()) {
     const state = activity.get(row.key);
-    if (row.key === chiefKey || (state !== 'working' && state !== 'waiting')) result.other.push(row);
-    else result[state].push(row);
+    if (row.key === chiefKey || (state !== 'working' && state !== 'waiting')) {
+      if (!row.summaryOnly) result.other.push(row);
+    } else {
+      result[state].push(row.summaryOnly ? { ...row, preview: 'Open to see messages' } : row);
+    }
+  }
+  // Preserve the selected order for dated chats. Undated ones follow by title.
+  for (const group of [result.working, result.waiting]) {
+    group.sort((a, b) => a.lastActivity ? (b.lastActivity ? 0 : -1) : b.lastActivity ? 1 :
+      a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
   }
   return result;
 }
