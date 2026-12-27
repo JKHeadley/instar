@@ -1,0 +1,192 @@
+{
+  "ts": "2026-12-27T06:45:18.345Z",
+  "slug": "group-interrupted-work-is-told-once",
+  "headCommit": "1125e970d28c49e0465bffc932fcc5483b5b6568",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 835,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/notificationCategories.ts",
+      "src/messaging/notificationStampers.ts",
+      "src/messaging/reap-notice-delivery-id.ts",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/monitoring/ReapNoticeDrain.ts",
+      "src/monitoring/ReapNotifier.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/scaffold/templates.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 297,
+    "deletedLines": 538
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fe58ea0106c65e048b311bd3c541bd3804cf0d7be4497a381cb84c052c77e058",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One notice that was prepared and never sent now reaches its conversation, a machine without conversations is no longer named as missing, and one hand-started test is corrected; no authority or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T06-44-55-501Z-group-interrupted-work-is-told-once-382e30c8.json",
+      "hash": "cc76e38aebc8860abf9e2723628d47da88a5b6f1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-interrupted-work-is-told-once.md",
+      "hash": "85f8d6e6437f52a78358904ad7d0571a78a82ebd",
+      "stagedHash": "85f8d6e6437f52a78358904ad7d0571a78a82ebd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 214
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 147
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 39,
+        "deleted": 19,
+        "baseBlob": "e22215f353a9393b3e4b4eccb835d9f7e9d34d9f",
+        "stagedBlob": "3d7190df380e4902e7917203c01895cf9de877c5"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 3,
+        "deleted": 11,
+        "baseBlob": "dac4a9b0d5ccab9ad8a2cbfffeac3178929400eb",
+        "stagedBlob": "254c17f4d256db140f702b7530902cbe7d06ea95"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d8699a74ca07f99ca77dfea7019cc6ca7aeee503",
+        "stagedBlob": "80d9164176d07b5e90f54c1c8e1312e15ab69385"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 14,
+        "baseBlob": "39ab09db272d8e0878ae2a883549159f578503af",
+        "stagedBlob": "b29e3644f29f0a4bba6bb07c6351dfc2766b2db0"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "04100904d03ffd75e2626ca4a369c977edef1526",
+        "stagedBlob": "7933478f0da4e8bd95627440fcbc30742e946fb6"
+      },
+      {
+        "path": "src/messaging/notificationCategories.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "cb7dffecee2d200a18d536566b49603ff958d0f9",
+        "stagedBlob": "5b6d6daeea22a13084048dfde1f205df0c13255b"
+      },
+      {
+        "path": "src/messaging/notificationStampers.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "929ccca319875799c0302b7a56ec610547585c25",
+        "stagedBlob": "068013d1f5b9d290aa42c5e98f140a071a981d94"
+      },
+      {
+        "path": "src/messaging/reap-notice-delivery-id.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "18e0c382f1c36173f27b23381b332883da009c69",
+        "stagedBlob": "dcf8d936f03289407273bb5579dbc9dbd98ba70f"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStoreBackend.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "e684f4109c5e2f704fce7287a0560bff03475bdc",
+        "stagedBlob": "0ba16950152a1fe0ad18c78bc339a7b45363fc76"
+      },
+      {
+        "path": "src/monitoring/ReapNoticeDrain.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "2bb93e76dd76a1d94d6927f7af5a9e6b809dc3f8",
+        "stagedBlob": "b27119e5f3ceb4fabc3f52f4f271d905f065bb2b"
+      },
+      {
+        "path": "src/monitoring/ReapNotifier.ts",
+        "added": 144,
+        "deleted": 476,
+        "baseBlob": "e139085cad88115990cb81e5e7041107bf27b7cb",
+        "stagedBlob": "0e74aec6c1d3c9cc8a3e3b4e31658269f935c9ee"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4c8145d5503c1673e31f4cfd44e1cfdbb96a6545",
+        "stagedBlob": "d90dea4061d669d873fb7e765f781f4e652e5f36"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a7d2a76318af81d13a3cbb72e4e4f6a2e022df39",
+        "stagedBlob": "954b56a72f8c9d5b4cc95d3ffb270a77b600ba9a"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 41,
+        "deleted": 4,
+        "baseBlob": "857635c89219aed51c75496809d15e0ae7a9d3be",
+        "stagedBlob": "df55520b5df7a327c9f5b494b327113e4e70fb27"
+      }
+    ]
+  }
+}

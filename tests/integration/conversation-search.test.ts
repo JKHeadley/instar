@@ -398,7 +398,7 @@ describe('signed conversation reads between machines with different tokens', () 
     const endpoint = express();
     endpoint.use((req, res, next) => {
       requests.push(req.path);
-      if (off && req.path !== '/mesh/rpc') { res.status(503).json({ error: 'off' }); return; }
+      if (off && req.path !== '/mesh/rpc') { res.status(503).json({ error: 'native-conversations-off', detail: 'App conversations are turned off on this agent.' }); return; }
       next();
     });
     endpoint.use(peer.app);

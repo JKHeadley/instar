@@ -105,13 +105,13 @@ describe('session-lifecycle reap wiring (integration)', () => {
     log = new ReapLog(stateDir, () => 'm1');
     notices = [];
     notifier = new ReapNotifier(
-      { resolveTopic: () => null, lifelineTopic: () => 555, send: (topicId, text) => { notices.push({ topicId, text }); } },
-      { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100 },
+      { resolveTopic: () => 42, mainConversation: () => 555, send: (topicId, text) => { notices.push({ topicId, text }); } },
+      { enabled: true },
     );
 
-    manager.on('sessionReaped', (e: { session: Session; reason: string; disposition?: 'terminal' | 'recovery-bounce'; origin?: 'operator' | 'autonomous' }) => {
+    manager.on('sessionReaped', (e: { session: Session; reason: string; disposition?: 'terminal' | 'recovery-bounce'; origin?: 'operator' | 'autonomous'; midWork?: boolean }) => {
       log.recordReaped({ session: e.session.name, tmuxSession: e.session.tmuxSession, reason: e.reason, disposition: e.disposition, origin: e.origin });
-      notifier.onReaped({ session: e.session, reason: e.reason, disposition: e.disposition, origin: e.origin });
+      notifier.onReaped({ session: e.session, reason: e.reason, disposition: e.disposition, origin: e.origin, midWork: e.midWork });
     });
     manager.on('reapBlocked', (e: { session: Session; reason: string; skipped: string; origin?: 'operator' | 'autonomous' }) => {
       log.recordSkipped({ session: e.session.name, tmuxSession: e.session.tmuxSession, reason: e.reason, skipped: e.skipped, origin: e.origin });
@@ -172,13 +172,22 @@ describe('session-lifecycle reap wiring (integration)', () => {
     return result;
   };
 
-  it('autonomous terminal reap → logged "reaped" + exactly one user notice', async () => {
+  it('autonomous terminal reap of an idle session → logged, not told', async () => {
+    const s = await spawn('idle-a');
+    await manager.terminateSession(s.id, 'idle-zombie', { disposition: 'terminal', workEvidence: [] });
+    await notifier.flush();
+    expect(notices).toEqual([]);
+    expect(log.read().at(-1)).toMatchObject({ type: 'reaped', session: 'idle-a', disposition: 'terminal' });
+  });
+
+  it('autonomous terminal reap in the middle of work → logged "reaped" + exactly one user notice', async () => {
     const s = await spawn('job-a');
-    const r = await manager.terminateSession(s.id, 'idle-zombie', { disposition: 'terminal' });
+    const r = await manager.terminateSession(s.id, 'idle-zombie', { disposition: 'terminal', workEvidence: ['build-or-autonomous-active'] });
     expect(r.terminated).toBe(true);
     await notifier.flush();
     expect(notices).toHaveLength(1);
-    expect(notices[0].text).toContain('job-a');
+    expect(notices[0].text).toContain('I had to stop here before I was finished');
+    expect(notices[0].text).not.toContain('job-a');
     const entries = log.read();
     expect(entries.at(-1)).toMatchObject({ type: 'reaped', session: 'job-a', reason: 'idle-zombie', disposition: 'terminal' });
   });

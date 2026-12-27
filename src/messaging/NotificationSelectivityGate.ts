@@ -18,15 +18,18 @@ export interface SelectivityConfig {
 /**
  * Categories that push by default (docs/specs/no-data-loss-on-machine-death.md §6.2, D13): a disk
  * warning must reach a person, so it is exempt from quiet-by-default. An explicit owner choice to
- * quiet it (`push.categories['disk-steward']: false`) still stands.
+ * quiet it (`push.categories['disk-steward']: false`) still stands. So does work that was interrupted and
+ * does not start again by itself: ReapNotifier decides which closing that is, every other one stays quiet.
  */
-export const DEFAULT_PUSH_CATEGORIES: ReadonlySet<NotificationCategoryId> = new Set<NotificationCategoryId>(['disk-steward']);
+export const DEFAULT_PUSH_CATEGORIES: ReadonlySet<NotificationCategoryId> = new Set<NotificationCategoryId>(['disk-steward', 'interrupted-work']);
 
 /** Whether a category pushes under these settings: an explicit opt-in, or a default-push category the owner has not quieted. */
 export function categoryPushes(config: SelectivityConfig, category: NotificationCategoryId): boolean {
   const explicit = config.push?.categories?.[category];
   const legacy = config.legacy?.[category];
   if (explicit === true || legacy === true) return true;
+  // An owner who switched off notices about closed sessions switched these off too.
+  if (category === 'interrupted-work' && config.push?.categories?.['reap-notice'] === false) return false;
   return DEFAULT_PUSH_CATEGORIES.has(category) && explicit !== false && legacy !== false;
 }
 
@@ -79,8 +82,8 @@ export function isVerifiedJobEnvelope(value: unknown): boolean {
 export class NotificationSelectivityGate {
   public pushDestination: ((category: NotificationCategoryId) => { chatId: string; topicId: number } | null) | null = null;
   destination(envelope: OutboundEnvelope, addressedTopicId?: number): { chatId: string; topicId: number } | null {
-    // Delivery status belongs only in the topic that received the message.
-    if (envelope.category === 'telegram-inbound-status') return null;
+    // Delivery status belongs only in the topic that received the message, interrupted work only in its conversation.
+    if (envelope.category === 'telegram-inbound-status' || envelope.category === 'interrupted-work') return null;
     if (!this.isEnforcing() || isVerifiedReplyEnvelope(envelope) || PROTECTED_DELIVERY_CATEGORIES.has(envelope.category)) return null;
     // An opted-in job stays only in the topic the operator chose it in, never wherever it addressed.
     const config = this.config();

@@ -43,7 +43,7 @@ function makeNotifier(over?: { resolveTopic?: (t: string) => number | null }) {
   return new ReapNotifier(
     {
       resolveTopic: over?.resolveTopic ?? (() => 42),
-      lifelineTopic: () => 999,
+      mainConversation: () => 999,
       send: () => {},
       enqueueNotice: (input) =>
         store.enqueue({
@@ -55,9 +55,8 @@ function makeNotifier(over?: { resolveTopic?: (t: string) => number | null }) {
         }),
       recordNotify: (e) => reapLog.recordNotify(e),
       quietHoursEndAt: () => null,
-      summaryReleaseAt: (now) => now, // release immediately for the test
     },
-    { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5, drainEnabled: true },
+    { enabled: true, drainEnabled: true },
   );
 }
 
@@ -103,7 +102,7 @@ describe('reap → durable notify lifecycle (R1.3)', () => {
     const result = await drain.tick();
     expect(result.sent).toBe(1);
     expect(sent[0].topicId).toBe(42);
-    expect(sent[0].text).toContain('alpha');
+    expect(sent[0].text).toContain('I had to stop here before I was finished');
 
     notifies = reapLog.read().filter((e) => e.type === 'notify');
     expect(notifies.map((e) => e.outcome)).toEqual(['enqueued', 'sent']);
@@ -112,7 +111,7 @@ describe('reap → durable notify lifecycle (R1.3)', () => {
 
   it('enqueued → send-failed-escalated via a failing adapter; ONE aggregated item', async () => {
     const notifier = makeNotifier();
-    reap(notifier, 'beta');
+    reap(notifier, 'beta', true);
     await notifier.flush();
 
     const { drain, attention } = makeDrain(true, 2);
@@ -126,7 +125,7 @@ describe('reap → durable notify lifecycle (R1.3)', () => {
     const notifier = new ReapNotifier(
       {
         resolveTopic: () => 42,
-        lifelineTopic: () => 999,
+        mainConversation: () => 999,
         send: () => {},
         enqueueNotice: (input) =>
           store.enqueue({
@@ -138,11 +137,10 @@ describe('reap → durable notify lifecycle (R1.3)', () => {
           }),
         recordNotify: (e) => reapLog.recordNotify(e),
         quietHoursEndAt: (now) => now + 3600_000, // in quiet hours for 1h
-        summaryReleaseAt: (now) => now,
       },
-      { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5, drainEnabled: true },
+      { enabled: true, drainEnabled: true },
     );
-    reap(notifier, 'held-one');
+    reap(notifier, 'held-one', true);
     await notifier.flush();
 
     // Simulated restart purge with the 60-min cutoff: the held row survives.
@@ -249,10 +247,10 @@ describe('quota-shed simulation (R2.1/R2.2 end-to-end)', () => {
     expect(queued.map((e) => e.stableKey).sort()).toEqual(['topic:11', 'topic:12']);
     expect(queued[0].workEvidence).toContain('open-commitment');
 
-    // Notices: one durable row per affected topic + lifeline index.
+    // Notices: this notifier knows of no restart in line, so each conversation is told, and only those.
     const rows = store.selectClaimableReapNotices(new Date(Date.now() + 60_000).toISOString(), 100);
     const topics = rows.map((r) => r.topic_id).sort((a, b) => a - b);
-    expect(topics).toEqual([11, 12, 999]);
+    expect(topics).toEqual([11, 12]);
 
     // Reap-log: midWork stamped on both reaped entries.
     const reaped = reapLog.read().filter((e) => e.type === 'reaped');
@@ -262,13 +260,13 @@ describe('quota-shed simulation (R2.1/R2.2 end-to-end)', () => {
 });
 
 describe('burst invariants over the real store (P17/P19)', () => {
-  it('N reaps across M topics → ≤M topic rows + 1 lifeline, ≤cap immediate releases, zero new topics', async () => {
+  it('40 closings in 10 conversations → one durable row, in the main conversation', async () => {
     const M = 10;
     const N = 40;
     const notifier = new ReapNotifier(
       {
         resolveTopic: (t) => Number(t.split('-')[1]) % M, // 40 reaps over 10 topics
-        lifelineTopic: () => 999,
+        mainConversation: () => 999,
         send: () => {},
         enqueueNotice: (input) =>
           store.enqueue({
@@ -280,26 +278,17 @@ describe('burst invariants over the real store (P17/P19)', () => {
           }),
         recordNotify: (e) => reapLog.recordNotify(e),
         quietHoursEndAt: () => null,
-        summaryReleaseAt: (now) => now + 10 * 60_000,
-        resumeQueuedFor: () => true,
       },
-      { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5, drainEnabled: true },
+      { enabled: true, drainEnabled: true },
     );
     for (let i = 0; i < N; i++) reap(notifier, `s-${i}`, true);
     await notifier.flush();
 
     const all = store.selectClaimableReapNotices(new Date(Date.now() + 3600_000).toISOString(), 100);
-    expect(all.length).toBeLessThanOrEqual(M + 1); // ≤M topic messages + 1 lifeline
-    const distinctTopics = new Set(all.map((r) => r.topic_id));
-    expect(distinctTopics.size).toBeLessThanOrEqual(M + 1); // zero NEW topics — only existing ids
-    const nowIso = new Date(Date.now() + 1000).toISOString();
-    const immediate = store.selectClaimableReapNotices(nowIso, 100);
-    expect(immediate.length).toBeLessThanOrEqual(5); // maxImmediatePerFlush
-
-    // Global release throttle (R1.5): one drain pass sends ≤ perPassSendCap.
+    expect(all.map((r) => r.topic_id)).toEqual([999]);
     const { drain, sent } = makeDrain(false);
     await drain.tick();
-    expect(sent.length).toBeLessThanOrEqual(15);
+    expect(sent.map((x) => x.topicId)).toEqual([999]);
   });
 
   it('K entries vs a permanently-rejecting spawn target → bounded attempts, breaker opens, ONE aggregated item id, zero per-entry items', async () => {

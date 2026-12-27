@@ -9,11 +9,11 @@ parent-principle: "Close the Loop"
 supervision: "ResumeQueueDrainer: tier1 (observe-only during soak; promotion criterion stated in 'Supervision'). ReapNoticeDrain: tier0 (deterministic template delivery, declared bounds)."
 lessons-engaged:
   - "P2 Signal-vs-Authority — engaged: the drainer's deterministic gates are spawn *eligibility* checks (quota, cap, pressure), all pre-existing authorities; the Tier 1 LLM check is observe-only during soak and advisory-and-audited after promotion, never a silent blocker. Hard-invariant validators on dequeued entries use the documented brittle-blocker exemption. Reap notices are system-template sends via the adapter (not /telegram/reply), so the tone gate and whoami check are structurally not on this path — declared, not assumed."
-  - "P3 Migration Parity — engaged: ConfigDefaults registration for reapNotify.perTopic + maxImmediatePerFlush; drainEnabled and all resumeQueue keys deliberately code-defaulted (NOT in ConfigDefaults) so later flips of shipped defaults actually take effect; new marker-keyed CLAUDE.md block + framework-shadow markers list; NO pending-relay schema change (the hold reuses the existing next_attempt_at column and the origin tag rides the delivery_id PK prefix, precisely so rollback keeps honoring holds)."
+  - "P3 Migration Parity — engaged: reapNotify.enabled alone is registered in ConfigDefaults; drainEnabled and all resumeQueue keys deliberately code-defaulted (NOT in ConfigDefaults) so later flips of shipped defaults actually take effect; new marker-keyed CLAUDE.md block + framework-shadow markers list; NO pending-relay schema change (the hold reuses the existing next_attempt_at column and the origin tag rides the delivery_id PK prefix, precisely so rollback keeps honoring holds)."
   - "P4 Testing Integrity — engaged: all three tiers specified, including the feature-alive E2E, wiring-integrity tests, and the held-row-across-restart test."
   - "P7 LLM-Supervised Execution — engaged: ResumeQueueDrainer declared Tier 1 (observe-only during the dev soak, promoted to advisory-defer only on demonstrated true catches); ReapNoticeDrain declared Tier 0 with the explicit deterministic-template justification; see 'Supervision'."
   - "P14 Distrust Temporary Success — engaged: resurrection-cap exhaustion is surfaced as the most diagnostic event the feature produces, never a silent stop; the soak must assert a true-positive midWork stamp from a quota-shed kill; the restore-purge fix is tested across a restart."
-  - "P17 Bounded Notification Surface — engaged: per-topic notices bounded by affected existing topics; ALL attention-item emissions aggregate into one rolling deduped item; burst-invariant test extended to the attention path; per-flush IMMEDIATE cap."
+  - "P17 Bounded Notification Surface — engaged: at most three separate notices in one window, else one message; ALL attention-item emissions aggregate into one rolling deduped item; burst-invariant test extended to the attention path."
   - "P18 Observation Needs Structure — engaged: killer-supplied work evidence; notify outcomes cover EVERY terminal state of the actual delivery machine including enqueue failure; every drainer decision transition audited."
   - "P19 No Unbounded Loops — engaged: drainer-level circuit breaker + per-entry attempts/backoff/TTL + resurrection ledger keyed on STABLE identity (topicId ?? jobSlug — tmux names regenerate per spawn) + sustained-failure test with declared bounds."
   - "L7 Verify Runtime State — engaged twice over: round 1 caught the spec asserting a durable delivery path that didn't exist; round 2 caught the replacement leaning on a drain engine that is default-OFF fleet-wide and a restore-purge with a documented data-loss incident. The design now ships its own always-on drain owner and the store-level purge fix."
@@ -36,6 +36,8 @@ cross-model-review: "codex-cli:gpt-5.5 + gemini-cli:gemini-2.5-pro (grok-tier un
 (1) reaped sessions should ALWAYS notify the user in the corresponding topic/channel;
 (2) sessions reaped mid-work should be tagged as such, and a persistent mechanism should
 look for opportunities to resume them (ordered queue, not all at once) once resources recover.
+Point (1) follows a later instruction: tell a person only what matters and keep the rest in the log. So a
+person is told about interrupted work that does not come back by itself; every other closing is in the log.
 
 **Grounding incident:** 2026-06-11 machine overload — 7 always-on agent stacks drove a 16-core
 box to load 20+; quota-shed and age-limit reaps killed working sessions. The reap-log recorded
@@ -124,26 +126,26 @@ killer supplied the values — unknown names are dropped, not stored.
 
 ## Requirements
 
-**R1 — Every non-silent reap produces a durable per-topic notice attempt; a delivery
+**R1 — Interrupted work that does not come back by itself produces a durable notice attempt; a delivery
 failure is loudly recorded, never silent.** (The guarantee boundary: durable enqueue +
 retried delivery + recorded outcome while the store is healthy; store unavailability
 degrades to one direct send attempt + a loud degradation record — see R1.3. Never bypasses
 quiet hours.)
-- R1.1 Per-topic delivery even in bursts: every topic that lost a session gets a notice in
-  *that topic*; the lifeline gets unbound sessions + (when >1 topic affected) a one-line
-  cross-topic index. Never creates new topics. One exception: an unbound session reaped
-  as `sentinel-complete` that was not mid-work and has no queued resume is a normal job
-  finish, not an interruption. It gets no lifeline notice; its `reaped` row in the
-  reap-log is its record. (Added 2026-11-01: this spec never considered a job ending
-  normally, and a job on a 5-minute schedule produced a lifeline notice every few
-  minutes. A mid-work or resume-queued completion, any other unbound reason, and every
-  topic-bound reap still notify as above.) In a storm larger than the detail buffer,
-  every affected topic still gets at least a correct count (affected-set tracked separately
-  from per-event detail).
-- R1.2 The notice states the reason in plain English (reason-slug → plain-English map;
-  unknown slugs get a generic sentence with the slug parenthesized), whether the session was
-  mid-work, and — only when the resume queue is LIVE (not dry-run) — that a resume is queued.
-  No raw curl/API pointers in any user-facing body (notices AND attention items).
+- R1.1 Who is told: only work that was stopped before it was finished and has no restart in line. One
+  notice in the conversation it concerns. More than three within ten minutes become ONE message in the
+  agent's main conversation, naming and linking each. A Slack conversation is told through the notification
+  gateway. Work without a conversation has no name a person knows: it is recorded and reported where agents
+  look, never to a person. Never creates new topics.
+  Every other closing (idle, finished, already dead, a scheduled job, a run that goes on by itself, a
+  restart in line) is recorded as `quiet-recorded` when it happens and never put in line, so it stays quiet
+  whether Quiet by Default acts or only watches.
+  When the ten minutes end, and again right before a notice is sent, a conversation is left out and recorded
+  as quiet if its work goes on: it has a live session on this machine again, or another machine owns it. Only
+  what is left counts towards the more-than-three. A failed read leads to the notice. The one message about
+  several conversations is not asked about again after it was written.
+- R1.2 The notice states the reason in plain English (reason-slug → plain-English map; an unknown slug is
+  left out), that the work does not start again by itself, and how to pick it up. No session name, no slug,
+  no raw curl/API pointers in any user-facing body (notices AND attention items).
 - R1.3 Durable delivery contract (owned by this feature — see Part A): notices are rows in
   `PendingRelayStore`, with a release hold implemented via the EXISTING `next_attempt_at`
   column (claim query already honors it; a rolled-back binary keeps honoring holds; no
@@ -176,14 +178,12 @@ quiet hours.)
   the drain owner, not polled. Enqueue failure (store probe-failed/disabled) falls back to
   ONE direct immediate send attempt, recorded `enqueue-failed` with the send result, and
   raises the aggregated degradation surface — the guarantee degrades loudly, never silently.
-- R1.4 Intentional silences remain and are recorded as such: `recovery-bounce` and
-  `origin:'operator'`. Everything else notifies.
-- R1.5 Flood bounds: messages per flush ≤ affected existing topics; at most
-  `maxImmediatePerFlush` (default 5) notices get an immediate release in one flush — the rest
-  fall back to SUMMARY-window release (still durable, still per-topic). The drain's per-pass
-  send cap (15 per 30s tick, ~30/min) is the GLOBAL release throttle: a worst-case 500-topic
-  storm enqueues 500 durable rows but sends them over ~17 minutes, under Telegram's rate
-  limits, while the store holds the backlog — durable AND rate-acceptable.
+- R1.4 `recovery-bounce` and `origin:'operator'` leave no notify record at all; the other silences of R1.1 do.
+- R1.5 Delivery under Quiet by Default: the category `interrupted-work` is delivered unless the owner quiets
+  it, or quieted `reap-notice` ("Session housekeeping"), which itself stays quiet. It is never moved to
+  another conversation. The drain's per-pass send cap (15 per 30s tick) is the release throttle. The
+  start-up import of older outbox rows leaves the `reap-notify:` rows to this drain; rows from before R1.1
+  took this form are closed unsent.
 - R1.6 **In-scope store fix:** the restore-purge cutoff becomes
   `max(attempted_at, next_attempt_at)` (a row held for the future is not stale), with a
   held-row-across-restart unit test. This fixes the documented 2026-06-05 loss class for ALL
@@ -376,20 +376,17 @@ fixed-template escalation" precedent; its loop brakes are the store-backed backo
 
 ## Design
 
-### Part A — ReapNotifier v2 (per-topic coalescing on an owned durable path)
+### Part A — ReapNotifier (interrupted work, on an owned durable path)
 
-1. Buffer: keep the bounded per-event detail buffer (drop-oldest), ADD an affected-set
-   `Map<topicId, {count, mostSevere, midWorkCount}>` (hard cap 500 topics + overflow
-   counter). R1.1 holds in any storm size.
-2. On flush, group detail per topic; topics whose detail dropped get a count-only notice.
-3. Each affected topic gets ONE message: sessions (or count), plain-English reason(s),
-   mid-work tag, queued-resume line only when live. Lifeline gets unbound (minus routine
-   completions, R1.1) + cross-topic index.
+1. Each closing is decided when it happens (R1.1). The listener offers the session to the resume queue first,
+   so "a restart is in line" is final at that moment.
+2. The window keeps one reason per conversation. It ends ten
+   minutes after its first entry, or at a planned stop of the server.
+3. Up to three notices go to their conversations; more become one message in the main conversation.
 4. Delivery rows (the contract, per R1.3): `{ delivery_id: 'reap-notify:<noticeId>',
    topicId, body, next_attempt_at: releaseAt, attempts }` in PendingRelayStore (the prefix
    IS the origin tag and the PK gives dedupe). Release:
-   SUMMARY → batcher-window/quiet-hours-end; IMMEDIATE → now, or quiet-hours end (never wakes
-   the user; a queued resume means the system is already handling it). ReapNoticeDrain
+   now, or quiet-hours end (never wakes the user). ReapNoticeDrain
    (always-on, ships with Part A): claims due `reap-notify` rows, direct adapter send,
    bounded retries with backoff (reusing the store's attempts/next_attempt_at), terminal
    escalation into the aggregated attention surface; DFS configured to exclude
@@ -400,7 +397,6 @@ fixed-template escalation" precedent; its loop brakes are the store-backed backo
    note: a downgraded binary coerces `notify` records to phantom `reaped` rows on read
    (cosmetic; the JSONL is untouched); held relay rows keep their hold on rollback because
    the hold IS `next_attempt_at`.
-6. Per-flush IMMEDIATE cap per R1.5.
 
 ### Part B — killer-stamped evidence + ResumeQueue
 
@@ -419,13 +415,10 @@ Failing entry → `invalidated:corrupt-entry`, audited.
 ```jsonc
 "reapNotify": {
   "enabled": true,             // existing
-  "coalesceWindowMs": 60000,   // existing
-  "perTopic": true,            // NEW — v2 grouping; false = legacy single-buffer behavior
-  "maxImmediatePerFlush": 5,   // NEW — registered in ConfigDefaults
   "drainEnabled": true         // NEW — CODE-defaulted (not in ConfigDefaults, same pattern
                                // as resumeQueue.*): surgical rollback for JUST the durable
                                // drain — false reverts delivery to the legacy direct send
-                               // (grouping unaffected; R1's durability claim lapses, stated)
+                               // (R1's durability claim lapses, stated)
 },
 "resumeQueue": {
   // Classified in DARK_GATE_EXCLUSIONS (NOT DEV_GATED_FEATURES — that registry's admission
@@ -449,7 +442,7 @@ Failing entry → `invalidated:corrupt-entry`, audited.
 ```
 
 Ship posture: Part A (incl. ReapNoticeDrain + the R1.6 purge fix) default-ON for the fleet —
-a correctness fix to an already-default-on notifier; `perTopic:false` is the rollback lever.
+a correctness fix to an already-default-on notifier; `enabled:false` is the rollback lever.
 Part B ships enabled+dryRun (observe-only) fleet-wide, live on the dev agent via local
 config; fleet flip = change the shipped code default after the soak. THE SOAK MUST ASSERT
 the core signal is real: at least one quota-shed kill of a genuinely-working session
@@ -457,8 +450,7 @@ producing a `midWork:true` entry (P14 — otherwise the soak validates the blind
 
 ### Migration parity
 
-- `ConfigDefaults.ts`: add `monitoring.reapNotify.perTopic` + `maxImmediatePerFlush` (nested
-  merge adds missing keys; `reapNotify` exists at :168). `resumeQueue.*` deliberately NOT
+- `ConfigDefaults.ts`: `monitoring.reapNotify` holds `enabled` alone. `resumeQueue.*` deliberately NOT
   added (see Config). NO pending-relay schema migration (hold = existing column).
 - CLAUDE.md template (`generateClaudeMd()`): update the Reap-Log section — notify records,
   mid-work tag, resume queue surface + proactive triggers. Ship via a NEW marker-keyed
@@ -511,16 +503,15 @@ producing a `midWork:true` entry (P14 — otherwise the soak validates the blind
   produces topic notice + queue entry + drainer resume under relaxed gates, cwd round-trip
   asserted through the NEW spawn-path parameter (wiring integrity: pressure gauge, spawn
   gate, relay store, LlmQueue deps real and delegating).
-- **Burst invariants (P17/P19):** N reaps across M topics → ≤M topic messages + 1 lifeline,
-  ≤maxImmediatePerFlush immediate releases, zero new topics; K entries failing against a
+- **Burst invariants (P17/P19):** N interruptions across M topics → at most three messages, or
+  one in the main conversation, zero new topics; K entries failing against a
   permanently-rejecting spawn target → attempts and per-attempt cost under declared bounds,
   breaker opens, exactly ONE aggregated attention item, zero per-entry items.
 
 ## Decisions (resolved 2026-06-11 per operator standing directive — design forks resolved
 autonomously with the author's lean, reported after; amended through convergence rounds)
 
-1. **Burst tier:** mid-work-with-queued-resume notices release IMMEDIATE outside quiet hours,
-   quiet-hours-end inside them; all other notices use SUMMARY-window release. Capped per R1.5.
+1. **Release:** a notice is released at the end of its window, inside quiet hours at their end.
 2. **Part B fleet posture:** DARK_GATE_EXCLUSIONS classification; enabled+dryRun code-default
    fleet-wide; dev agent flips dryRun locally; fleet flip = shipped-default change after a
    soak that demonstrates a true-positive midWork stamp (P14).

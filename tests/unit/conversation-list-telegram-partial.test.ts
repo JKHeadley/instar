@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { localConversationListPage, type MobileConversationRouteDeps } from '../../src/server/mobileConversationRoutes.js';
+import { conversationPeerFailure, localConversationListPage, type MobileConversationRouteDeps } from '../../src/server/mobileConversationRoutes.js';
 
 // While the Telegram preview index is still building, the Telegram source marks its rows
 // partial: every topic is still listed, but the page says it is incomplete, so a reader such as
@@ -29,4 +29,11 @@ describe('conversation list with previews still being indexed', () => {
     expect(page.rows).toHaveLength(2);
     expect(page.partial).toBe(false);
   });
+});
+
+it('distinguishes a refused signed read from a sleeping or unreachable peer without exposing details', () => {
+  expect(conversationPeerFailure(new Error('signed pool read refused: claim-unauthorized'))).toBe('read-refused');
+  expect(conversationPeerFailure(new Error('signed pool read refused: path-not-allowed'))).toBe('read-refused');
+  expect(conversationPeerFailure(new Error('signed pool read refused: malformed answer'))).toBe('signed-read-failed');
+  expect(conversationPeerFailure(new Error('connection failed'))).toBe('unreachable');
 });

@@ -9,6 +9,8 @@ import { TelegramOriginService, describeRequestShape, describeTelegramRefusal } 
 import type { OriginServiceStore } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
 import { compileOriginWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
 import { PendingRelayStore } from '../../../src/messaging/pending-relay-store.js';
+import { buildReapNotifyDeliveryId } from '../../../src/messaging/reap-notice-delivery-id.js';
+import { ReapNoticeDrain } from '../../../src/monitoring/ReapNoticeDrain.js';
 import { OriginCapacityUnavailable } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 import { fixtureOriginContentDedup } from '../../helpers/originContentDedup.js';
 import { isBootBeaconBody } from '../../../src/messaging/telegram-origin/OriginLegacy.js';
@@ -453,6 +455,23 @@ describe('origin service durable delivery', () => {
       expect(h.network).toHaveBeenCalledOnce();
       expect(await h.store.recoverableAdmissions()).toEqual([]);
       expect(queue.selectClaimable(new Date().toISOString())).toEqual([]);
+    } finally { queue.close(); }
+  });
+  it('a notice about interrupted work survives the import and is sent once by its own drain', async () => {
+    const h = await harness(), queue = PendingRelayStore.open('echo', h.stateDir);
+    try {
+      const notice = buildReapNotifyDeliveryId('m1-0-w42');
+      queue.enqueue({ delivery_id: notice, topic_id: 42, text_hash: 'n1', text: 'Work was stopped' });
+      queue.enqueue({ delivery_id: 'other-legacy', topic_id: 42, text_hash: 'n2', text: 'Another row', http_code: 0 });
+      // Every other waiting legacy row is still taken over.
+      const taken = await h.store.legacyCandidates();
+      expect(taken.map(row => row.deliveryId)).toEqual(['other-legacy']);
+      for (const snapshot of taken) await h.store.importLegacy({ snapshot, admission: h.service.prepareImportedLegacy(snapshot, 'bot-1', '-100123').admission });
+      const sent: number[] = [];
+      const drain = new ReapNoticeDrain({ store: queue, sendToTopic: async (topicId) => { sent.push(topicId); }, recordNotify: () => {}, bootId: 'boot-1' });
+      await drain.tick(); await drain.tick();
+      expect(sent).toEqual([42]);
+      expect(queue.findByDeliveryId(notice)).toMatchObject({ entry_kind: 'legacy', state: 'delivered-recovered' });
     } finally { queue.close(); }
   });
   it('a reply refused by the boot beacon (server still starting) is replayable; any other 503 stays uncertain', async () => {

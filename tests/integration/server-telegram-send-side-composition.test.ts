@@ -194,7 +194,7 @@ describe('server Telegram send-side composition', () => {
 
 it('separates quota/reap choices through actual batching and derives push only from delivery', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-batcher-compose-'));
-  const gate = new NotificationSelectivityGate(root, 'test', () => ({ enabled: true, dryRun: false, push: { categories: { 'spend-alert': true } } }));
+  const gate = new NotificationSelectivityGate(root, 'test', () => ({ enabled: true, dryRun: false, push: { categories: { 'spend-alert': true, 'interrupted-work': false } } }));
   const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001' }, root); adapter.selectivity = gate;
   const batcher = new NotificationBatcher(); const delivered = vi.fn(); batcher.onDelivered = delivered;
   const network = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, result: { message_id: 123 } }) }); vi.stubGlobal('fetch', network);
@@ -204,7 +204,7 @@ it('separates quota/reap choices through actual batching and derives push only f
     await batcher.flush('DIGEST');
     expect(network).toHaveBeenCalledOnce(); expect(delivered).toHaveBeenCalledOnce();
     expect(batcher.getQueueSize()).toEqual({ summary: 0, digest: 0 }); expect(batcher.getStats().totalFlushed).toBe(1);
-    expect(gate.store.list().map(row => row.category).sort()).toEqual(['reap-notice', 'spend-alert']);
+    expect(gate.store.list().map(row => row.category).sort()).toEqual(['interrupted-work', 'spend-alert']);
     await batcher.flush('DIGEST'); expect(network).toHaveBeenCalledOnce();
   } finally { batcher.stop(); await gate.close(); await adapter.stop(); vi.unstubAllGlobals(); SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'quiet batcher composition fixture' }); }
 });

@@ -175,9 +175,20 @@ describe('native app conversations — production wiring', () => {
   });
 
   it('is off on a fleet agent: the routes answer 503', async () => {
-    const { server } = await boot(false);
+    const { server, stateDir } = await boot(false);
     expect(server.appConversations).toBeNull();
     const res = await request(server.getApp()).get('/mobile/conversations').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
     expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ error: 'native-conversations-off', emptyLocalList: true });
+    // Switching off after earlier use must not erase a machine from coverage.
+    for (const name of ['slack-messages.jsonl', 'agent-telegram', 'app-conversations']) {
+      const entry = path.join(stateDir, name);
+      if (name.endsWith('.jsonl')) fs.writeFileSync(entry, '{}');
+      else fs.mkdirSync(entry, { recursive: true });
+      const prior = await request(server.getApp()).get('/mobile/conversations').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+      expect(prior.status).toBe(503);
+      expect(prior.body).not.toHaveProperty('emptyLocalList');
+      fs.renameSync(entry, path.join(stateDir, 'fixture-' + name));
+    }
   });
 });

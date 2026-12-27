@@ -1,8 +1,8 @@
 # Per-Topic Reap Notification + Mid-Work Resume Queue — Plain-English Overview
 
-> The one-line version: when the system has to kill one of my working sessions, you always
-> get told in the conversation it belonged to, and if it died mid-task it goes into an
-> ordered queue that brings it back automatically once the machine has recovered.
+> The one-line version: when the system has to stop one of my sessions in the middle of a task,
+> the session goes into an ordered queue that brings it back once the machine has recovered; if
+> it will not come back by itself, you are told once in the conversation it belonged to.
 
 ## The problem in one breath
 
@@ -10,8 +10,9 @@ On June 11 the machine got overloaded and the system started killing sessions to
 itself. Two things went wrong from your side: you were barely told (one summary message in
 a system channel, nothing in the actual conversations that lost their sessions), and the
 sessions that were killed in the middle of real work just stayed dead until you happened to
-message them. You asked for two fixes: always notify the right conversation, and bring
-mid-work sessions back automatically, in order, once there's room.
+message them. You asked for two fixes: notify the right conversation, and bring mid-work
+sessions back automatically, in order, once there's room. Later you asked that only what matters
+is sent and the rest stays in the log; the notices follow that.
 
 ## What already exists
 
@@ -28,8 +29,8 @@ mid-work sessions back automatically, in order, once there's room.
 
 ## What this adds
 
-The biggest change: every conversation that loses a session gets its own notice, in plain
-English, delivered through a durable path that retries on failure and records whether it
+The biggest change: work that was stopped before it was finished and will not come back by
+itself gets one notice in its conversation, in plain English, delivered through a durable path that retries on failure and records whether it
 actually got to you — "did the user get told?" becomes a fact the system can look up, not a
 hope. Second: kills now get stamped with whether the session was mid-work (measured by the
 component doing the killing, at the moment it decides — review caught that measuring it any
@@ -42,8 +43,8 @@ loudly (never silently) when something's wrong.
 
 ## The safeguards
 
-**Can't flood you.** Notices are bounded by the number of affected conversations, urgent
-ones are capped per burst, and all "the queue is struggling" alerts collapse into ONE
+**Can't flood you.** Idle, finished and restarted sessions are only written into the log. More
+than three notices within ten minutes become one message in the main conversation, and all "the queue is struggling" alerts collapse into ONE
 rolling status item instead of one per entry.
 
 **Can't loop forever.** A session that gets killed, revived, and killed again hits a
@@ -59,7 +60,7 @@ always-on delivery loop and fixes the deletion bug for everyone.
 
 ## What ships when
 
-Part A (per-topic notices + durable delivery) ships ON for everyone — it's a correctness
+Part A (the notices + durable delivery) ships ON for everyone — it's a correctness
 fix. Part B (the resume queue) ships in observe-only mode fleet-wide and goes live on me
 (the dev agent) first; the fleet flip happens only after a soak that proves the mid-work
 detection actually fires on real overload kills.

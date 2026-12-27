@@ -1,6 +1,6 @@
 ---
 title: Reap notices & the mid-work resume queue
-description: Reaps retain an auditable notice for each affected conversation, and sessions killed mid-work enter an ordered automatic resume queue.
+description: A person is told when work was stopped and does not start again by itself, and sessions killed mid-work enter an ordered automatic resume queue.
 ---
 
 When an Instar machine comes under resource pressure, the session reaper sheds
@@ -11,15 +11,18 @@ work stayed dead until someone happened to message its topic. This feature
 closes both gaps. (Spec:
 `docs/specs/reap-notify-per-topic-and-midwork-resume-queue.md`.)
 
-## Per-topic reap notices
+## What a person is told
 
-`ReapNotifier` groups kills per affected topic: every conversation that lost a
-session gets one notice in that conversation — what was killed, the reason in
-plain English, whether it was mid-work, and whether a restart is queued. The
-lifeline topic receives only unbound sessions plus a cross-topic index, never
-the whole story. Mid-work notices with a queued resume release immediately
-(held through quiet hours); routine reaps batch into the existing summary
-cadence, capped per flush.
+`ReapNotifier` tells a person about one kind of closing: work that was stopped
+before it was finished and has no restart in line. The notice goes into the
+conversation it concerns and says why the work stopped and how to pick it up
+again. More than three of them within ten minutes become one message in the
+agent's main conversation. Interrupted work
+without a conversation is reported where agents look. Every other closing (idle, finished, already dead,
+a scheduled job, a run that goes on by itself, a restart in line, a conversation
+that another machine has taken over or that runs again by then) is recorded
+in the reap-log as `quiet-recorded` and never sent. During quiet hours a notice
+waits for their end.
 
 Delivery is durable: notices are enqueued as a dedicated lane in the
 PendingRelayStore and delivered by `ReapNoticeDrain`, a small always-on loop
@@ -30,13 +33,11 @@ and every outcome lands in the reap-log as an `enqueued` → `sent` /
 
 ## Quiet by Default delivery
 
-When [Quiet by Default](../quiet-notifications/) enforcement is enabled, reap
-and resume housekeeping is recorded in Notifications unless its category is
-opted into push. A quiet notice remains linked to the affected conversation.
-`ReapNoticeDrain` terminates its queue row as `quiet-recorded` and records that
-outcome in the reap log; it does not report `sent` or keep retrying. The notice
-and the automatic resume work remain durable. When enforcement is off, the
-per-topic delivery behavior above remains available.
+These notices have their own category, `interrupted-work`, which is delivered
+under [Quiet by Default](../quiet-notifications/) unless the owner quiets it. An
+owner who quieted `reap-notice` before keeps these quiet too. A quieted notice
+stays linked to the affected conversation in Notifications, and
+`ReapNoticeDrain` ends its queue row as `quiet-recorded`.
 
 ## One kill authority, one keep guard
 
@@ -101,6 +102,6 @@ Emergency stops reach the queue: "stop everything" pauses it (resumes are
 refused until an explicit unpause), and an explicit per-topic stop cancels
 that topic's queued entries.
 
-Configuration lives under `monitoring.reapNotify` (per-topic grouping, flush
-caps, the durable-drain lever) and `monitoring.resumeQueue` (enabled/dryRun,
+Configuration lives under `monitoring.reapNotify` (on or off, the
+durable-drain lever) and `monitoring.resumeQueue` (enabled/dryRun,
 attempts, TTL, resurrection caps, job opt-in) in `.instar/config.json`.

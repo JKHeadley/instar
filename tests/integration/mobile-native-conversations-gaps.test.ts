@@ -228,6 +228,22 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
     } finally { server.close(); }
   });
 
+  it('counts a disabled peer only with positive proof of an empty conversation list', async () => {
+    const peer = express();
+    let body: Record<string, unknown> = { error: 'native-conversations-off', emptyLocalList: true };
+    peer.get('/mobile/conversations', (_req, res) => res.status(503).json(body));
+    const server = await listen(peer);
+    try {
+      const e = await setup({ peerUrls: [urlOf(server)] });
+      const read = async () => (await signed(e, 'GET', '/mobile/conversations?scope=pool')).body;
+      expect(await read()).toMatchObject({ listCoverageComplete: true, pool: { failed: [] } });
+      body = { error: 'native-conversations-off' };
+      expect(await read()).toMatchObject({ listCoverageComplete: false, pool: { failed: [{ reason: 'off' }] } });
+      body = { error: 'service-unavailable', emptyLocalList: true };
+      expect(await read()).toMatchObject({ listCoverageComplete: false, pool: { failed: [{ reason: 'http-503' }] } });
+    } finally { server.close(); }
+  });
+
   it('browse with scope=pool merges by eventId; a peer-only row reads "unknown", never the peer\'s verdict', async () => {
     const e0 = await setup();
     const key = (await signed(e0, 'POST', '/mobile/conversations', { title: 'Plans', requestId: rid() })).body.conversationKey as string;

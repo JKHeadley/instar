@@ -470,19 +470,11 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       busyOrphanDetection: false,
       busyOrphanConfirmTicks: 5,
     },
-    // Reap-notification (UNIFIED-SESSION-LIFECYCLE §P3). Default ON — the single
-    // coalescing listener that surfaces "your session was shut down" so a reap is
-    // never silent (the disappearing-session incident). recovery-bounce + operator
-    // kills stay silent regardless; terminal reaps within the window collapse into
-    // one consolidated lifeline message.
+    // Reap-notification (UNIFIED-SESSION-LIFECYCLE §P3). Default ON — tells a person
+    // about work that was stopped before it was finished and does not start again by
+    // itself. Every other closing is only recorded in the reap-log.
     reapNotify: {
       enabled: true,
-      coalesceWindowMs: 60_000,
-      // v2 per-topic grouping (reap-notify spec R1.1) — every affected topic
-      // gets its own notice; false = legacy single-buffer rollback lever.
-      perTopic: true,
-      // Max notices released IMMEDIATE in one flush (R1.5).
-      maxImmediatePerFlush: 5,
       // NOTE deliberately ABSENT: reapNotify.drainEnabled and ALL
       // monitoring.resumeQueue.* keys are CODE-defaulted (reap-notify spec
       // §Config) — writing them here would freeze today's defaults into

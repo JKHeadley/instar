@@ -13,9 +13,9 @@
  *             REAL HostPressureSampler (valid tier), the notice store is a
  *             REAL SQLite file on disk.
  *   Phase 2 — a mid-work reap driven through the server.ts `sessionReaped`
- *             fan-out produces a durable per-topic notice row + a queue
- *             entry (visible over HTTP), and the ReapNoticeDrain delivers
- *             it (reap-log notify pair enqueued→sent).
+ *             fan-out produces a queue entry (visible over HTTP) and, its
+ *             restart being in line, no notice; the same closing without a
+ *             restart is told once by the ReapNoticeDrain (enqueued→sent).
  *   Phase 3 — the drainer resumes the entry under relaxed gates through the
  *             live HTTP manual-drain route: the spawn gate DELEGATES (a
  *             closed quota gate blocks the tick), the Tier-1 check runs
@@ -144,7 +144,7 @@ describe('Reap-notify + resume-queue E2E lifecycle (feature is alive)', () => {
     reapNotifier = new ReapNotifier(
       {
         resolveTopic: (tmuxSession) => topicByTmux.get(tmuxSession) ?? null,
-        lifelineTopic: () => LIFELINE,
+        mainConversation: () => LIFELINE,
         send: (topicId, text) => telegramSends.push({ topicId, text }),
         enqueueNotice: (input) =>
           store.enqueue({
@@ -156,10 +156,9 @@ describe('Reap-notify + resume-queue E2E lifecycle (feature is alive)', () => {
           }),
         recordNotify: (e) => reapLog.recordNotify(e),
         quietHoursEndAt: () => null,
-        summaryReleaseAt: (now) => now,
         resumeQueuedFor: (tmuxSession) => resumeQueue.hasLiveQueuedEntryFor(tmuxSession),
       },
-      { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5, drainEnabled: true },
+      { enabled: true, drainEnabled: true },
     );
 
     // ── ReapNoticeDrain — the always-on delivery loop ──
@@ -292,8 +291,8 @@ describe('Reap-notify + resume-queue E2E lifecycle (feature is alive)', () => {
     });
   });
 
-  describe('Phase 2: mid-work reap → durable topic notice + queue entry', () => {
-    it('the sessionReaped fan-out lands a queue entry (visible over HTTP) and a durable notice row', async () => {
+  describe('Phase 2: mid-work reap → restart in line, or one durable notice', () => {
+    it('the sessionReaped fan-out lands a queue entry (visible over HTTP), and a restart in line is not told', async () => {
       const reaped: Session = {
         id: 's-midwork', name: 'midwork-session', status: 'running', tmuxSession: 'tmux-midwork',
         startedAt: new Date().toISOString(), cwd: workDir,
@@ -321,25 +320,29 @@ describe('Reap-notify + resume-queue E2E lifecycle (feature is alive)', () => {
         cwd: workDir,
       });
 
-      // Durable notice row for the affected topic in the REAL store.
+      // No row in the REAL store: the work goes on by itself.
       const rows = store.selectClaimableReapNotices(new Date(Date.now() + 3600_000).toISOString(), 100);
-      expect(rows.map((r) => r.topic_id)).toContain(TOPIC);
+      expect(rows).toEqual([]);
 
-      // Reap-log: the reaped row is mid-work-stamped; the notify 'enqueued'
-      // half of the outcome pair is recorded.
+      // Reap-log: the reaped row is mid-work-stamped; the silence is on record.
       const entries = reapLog.read();
       const reapedRow = entries.find((e) => e.type === 'reaped');
       expect(reapedRow).toMatchObject({ midWork: true, workEvidence: ['build-or-autonomous-active'] });
       const notifies = entries.filter((e) => e.type === 'notify');
-      expect(notifies.map((e) => e.outcome)).toContain('enqueued');
+      expect(notifies.map((e) => [e.topicId, e.outcome])).toEqual([[TOPIC, 'quiet-recorded']]);
     });
 
-    it('the always-on drain delivers the notice (enqueued → sent pair)', async () => {
+    it('the same closing without a restart in line is told once (enqueued → sent pair)', async () => {
+      topicByTmux.set('tmux-stopped', TOPIC + 1);
+      fireSessionReaped({
+        session: { id: 's-stopped', name: 'stopped-session', status: 'running', tmuxSession: 'tmux-stopped', startedAt: new Date().toISOString() } as Session,
+        reason: 'watchdog-stuck', disposition: 'terminal', origin: 'autonomous', midWork: true, workEvidence: [],
+      });
+      await reapNotifier.flush();
       const result = await reapNoticeDrain.tick();
       expect(result.sent).toBeGreaterThanOrEqual(1);
-      const topicSend = telegramSends.find((s) => s.topicId === TOPIC);
-      expect(topicSend).toBeDefined();
-      expect(topicSend!.text).toContain('midwork-session');
+      expect(telegramSends.map((s) => s.topicId)).toEqual([TOPIC + 1]);
+      expect(telegramSends[0].text).toContain('I had to stop here before I was finished');
 
       const notifies = reapLog.read().filter((e) => e.type === 'notify');
       const outcomes = notifies.map((e) => e.outcome);
