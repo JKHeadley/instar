@@ -24585,6 +24585,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }),
         ...createPlatformProbes({
           tmuxPath,
+          home: config.projectDir,
         }),
       ];
       systemReviewer.registerAll(probes);
