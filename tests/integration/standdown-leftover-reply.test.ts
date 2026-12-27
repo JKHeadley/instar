@@ -11,6 +11,10 @@ import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { StandDownRegistry, readStandDownConfig } from '../../src/core/StandDownRegistry.js';
 import { CloseoutLivenessSnapshot } from '../../src/monitoring/closeoutLivenessSnapshot.js';
 import { relayOutbound } from '../../src/core/TelegramRelay.js';
+import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
+import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
+import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { temporaryState } from '../helpers/telegramOriginStore.js';
 import { appHarness, registerOriginRoutesHooks } from '../helpers/telegramOriginRoutesHarness.js';
 
@@ -197,6 +201,27 @@ describe('a session left behind, before the first stand-down entry', () => {
     expect(h.handOver).toHaveBeenCalledOnce();
     // The other machine says how far the message came and gives nothing of its text.
     expect(h.answers.slice(1)).toEqual([{ delivery: { phase: 'received', typed: false } }, { delivery: { phase: 'delivered', typed: true } }]);
+  });
+
+  it('the text is typed at once over there, where other reports wait for the next letter', async () => {
+    const h = await fixture();
+    await refused(h);
+    const store = new MessageStore(path.join(h.stateDir, 'messages-over-there'));
+    await store.initialize();
+    const texts: string[] = [];
+    const overThere = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false, isSessionGeneration: () => true,
+      sendKeys: (_to, text) => { texts.push(text); return true; },
+    }), {
+      localAgent: 'echo', localMachine: 'laptop', serverUrl: 'http://localhost:0', reportHoldMinutes: () => 60,
+      resolveSession: () => ({ kind: 'exact', via: 'exact', session: { id: 's1', name: 'topic-42', tmuxSession: 'echo-topic-42', status: 'running', startedAt: at(1) } }),
+    } as any);
+    const [from, to, type, priority, subject, body, options] = h.handOver.mock.calls[0] as unknown as Parameters<MessageRouter['send']>;
+    expect((await overThere.send(from, to, type, priority, subject, body, { report: options?.report })).phase).toBe('received');
+    expect((await overThere.send(from, to, type, priority, subject, body, options)).phase).toBe('delivered');
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain(REPLY);
+    await store.destroy();
   });
 
   it('a machine that does not pass the answers on asks the others; one that cannot be asked lets the reply out', async () => {
