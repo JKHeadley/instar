@@ -8,7 +8,7 @@
 //
 // In a line, all paths relative to the checkout, grouped by folder:
 //   modules  source files the test loaded (from the test runner's own list, and from Node for files loaded natively)
-//   files    files and folders that were opened or looked at      missing  looked for and not there
+//   files    other files and folders that were opened or looked at   missing  looked for and not there
 //   folders  folders that were listed                             trees    folders read with everything below them
 //   programs bare names of started programs                       always   why this record does not tell everything
 // Never written: contents, values, arguments, paths outside the checkout. node_modules is left out (the lock file
@@ -29,6 +29,9 @@ const CHILD = 'INSTAR_TEST_INPUTS_CHILD';
 const PRELOAD = `--require ${JSON.stringify(__filename)}`;
 /** Native add-ons that read nothing of the checkout by themselves. */
 const QUIET_ADDONS = new Set(['better_sqlite3.node']);
+/** The test runner's pool (tinypool) counts the processors with these in every process, before any test. They read nothing of the checkout. */
+const RUNNER_COMMANDS = new Set(['sysctl -n hw.physicalcpu_max',
+  'cat /proc/cpuinfo | grep "physical id" | sort |uniq | wc -l', 'cat /proc/cpuinfo | grep "core id" | sort | uniq | wc -l']);
 
 /** Set only in a Node program that a recorded process started: `<token>:<file to append to>`. */
 const fromParent = process.env[CHILD];
@@ -103,7 +106,12 @@ function start() {
   const asPath = (value) => (typeof value === 'string' ? value
     : Buffer.isBuffer(value) ? value.toString()
       : value?.protocol === 'file:' ? fileURLToPath(value) : null); // an open file, or a value fs refuses itself
+  const asked = { files: new Set(), folders: new Set(), trees: new Set() };
   function note(kind, value) {
+    if (typeof value === 'string' && value.startsWith('/')) { // the first answer counts; the same question again costs only this
+      if (asked[kind].has(value)) return;
+      asked[kind].add(value);
+    }
     const file = asPath(value);
     const rel = file === null ? null : inside(file);
     if (rel === null || seen[kind].has(rel) || seen.missing.has(rel)) return;
@@ -199,6 +207,7 @@ function start() {
     const wrapped = function (...args) {
       let token = null;
       const recorded = quietly(() => {
+        if (name === 'execSync' && RUNNER_COMMANDS.has(args[0])) return args;
         // (file, args?, options?); execSync and `shell: true` go through a shell.
         const at = name !== 'execSync' && (args[1] == null || Array.isArray(args[1])) ? 2 : 1;
         const options = args[at];
@@ -304,6 +313,7 @@ function start() {
       }
       const [tests, failed] = count(suite);
       const line = { v: 1, file, tests, failed, seconds: Math.round(process.uptime() * 100) / 100, always: [...seen.always].sort(), programs: [...seen.programs].sort() };
+      for (const name of seen.modules) seen.files.delete(name); // the comparer asks at least as much of a module
       for (const kind of ['modules', 'files', 'missing', 'folders', 'trees']) line[kind] = grouped(seen[kind]);
       const dir = progressFile ? path.join(outDir, path.basename(path.dirname(progressFile))) : outDir;
       mkdirSync(dir, { recursive: true });

@@ -86,7 +86,7 @@ describe('what a test file read', () => {
     // The program saw none of the recording: neither the option nor a variable.
     expect(stdout.split('\n')[0]).toBe('[null,[]]');
     expect(line).toMatchObject({ tests: 1, failed: 0, always: [], programs: ['node'] });
-    expect(line?.files.lib).toEqual(['callback.txt', 'child.cjs', 'child.txt', 'looked.txt', 'native.mjs', 'promise.txt', 'stream.txt', 'sync.txt', 'url.txt']);
+    expect(line?.files.lib).toEqual(['callback.txt', 'child.txt', 'looked.txt', 'promise.txt', 'stream.txt', 'sync.txt', 'url.txt']);
     expect(line?.missing).toEqual({ lib: ['child-not-there.txt', 'not-there-either.txt', 'not-there.txt'] });
     expect(line?.folders).toEqual({ '.': ['lib'] });
     expect(line?.trees).toEqual({ lib: ['deep'] });
@@ -98,6 +98,9 @@ describe('what a test file read', () => {
     expect(record("spawnSync('/bin/ls', ['-d', lib]); await once(execFile('/usr/bin/true'), 'exit');").line)
       .toMatchObject({ always: ['program:ls', 'program:true'], programs: ['ls', 'true'] });
     expect(record("execSync('true');").line?.always).toEqual(['program:sh']);
+    // Only the test runner's own count of the processors is left out, and only word for word.
+    expect(record("await import('tinypool');", (outDir) => { fs.mkdirSync(outDir); if (!fs.existsSync(path.join(checkout, 'node_modules'))) fs.symlinkSync(path.join(path.dirname(RECORD_INPUTS), '..', '..', 'node_modules'), path.join(checkout, 'node_modules')); }).line).toMatchObject({ always: [], programs: [] });
+    expect(record("try { execSync('sysctl -n hw.physicalcpu_max; true'); } catch {}").line?.always).toEqual(['program:sh']);
     expect(record("await once(new Worker('0', { eval: true }), 'exit');").line?.always).toEqual(['thread']);
     expect(record("await once(fork(lib + '/child.cjs', { stdio: 'ignore' }), 'exit');").line).toMatchObject({ always: [], missing: { lib: ['child-not-there.txt'] } });
     expect(record("spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { stdio: 'ignore' }).unref();").line?.always).toHaveLength(1);
