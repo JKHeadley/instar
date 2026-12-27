@@ -897,6 +897,18 @@ export class TopicMemory {
     return out;
   }
 
+  /** Local messages by a verified sender, oldest first. Imported rows carry no owner authority. */
+  getOwnerMessagesBetween(owner: number, since: string, before: string): TopicMessage[] {
+    if (!this.db) return [];
+    return this.db.prepare(`
+      SELECT message_id AS messageId, topic_id AS topicId, text, from_user AS fromUser,
+             timestamp, session_name AS sessionName, telegram_user_id AS telegramUserId, forwarded
+      FROM messages WHERE telegram_user_id = ? AND from_user = 1 AND forwarded = 0 AND origin IS NULL
+        AND timestamp >= ? AND timestamp < ?
+      ORDER BY timestamp, id
+    `).all(owner, since, before).map(mapRow);
+  }
+
   /**
    * Chronological, bounded source read used by goal-realignment reconciliation.
    * `complete:false` means the caller hit the hard bound and must not claim full
