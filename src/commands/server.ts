@@ -5817,7 +5817,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       );
       process.exit(1);
     }
-    installReleaseHandlers(singleInstanceLock);
+    const shutdownTakesOver = installReleaseHandlers(singleInstanceLock);
     bootReadiness().mark('instance-lock');
 
     // ── Boot health beacon (topic 21816 root cause #1 — Liveness Before Load) ──
@@ -41595,6 +41595,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    shutdownTakesOver(); // until here a signal ended the starting server at once
 
     // Last-resort SQLite cleanup — if the process crashes from an uncaught exception
     // (e.g., cloudflared crash cascade during sleep/wake), close databases to prevent

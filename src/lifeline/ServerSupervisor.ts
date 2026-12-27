@@ -290,6 +290,18 @@ export class ServerSupervisor extends EventEmitter {
   /** What the last /health probe saw (set by checkHealth). */
   private lastHealthProbe: 'healthy' | 'starting' | 'down' = 'down';
   private readonly graceCeilingMultiplier = 3;
+  // A start that hangs (27 December 2026: 7 minutes in one step, the process 95 % idle). A beacon
+  // that answers at once shows a free event loop, so nothing is being computed; when it also names
+  // the same step for five minutes, the start waits for something that does not come. A start that
+  // computes answers late or not at all, which begins the five minutes anew and leaves it the long
+  // bound above (the loop of June 2026). Once per episode: if the next start hangs as well, the
+  // long bound applies.
+  private readonly stuckStartMs = 5 * 60_000;
+  private readonly promptAnswerMs = 1000;
+  /** The step the last probe's "starting" answer named; null when it answered late, otherwise or not at all. */
+  private startingStep: string | null = null;
+  private sameStep: { step: string; since: number; lastAt: number } | null = null;
+  private stuckStartReplaced = false;
   private retryCooldownMs = 5 * 60_000; // 5 minutes cooldown after max retries exhausted
   private maxRetriesExhaustedAt = 0;
   private consecutiveFailures = 0; // Hysteresis: require 2 consecutive failures before marking unhealthy
@@ -1725,11 +1737,13 @@ export class ServerSupervisor extends EventEmitter {
             this.lastHealthy = Date.now();
             this.firstSpawnedAt = 0; // Fix C: episode resolved healthy — re-anchor next episode
             this.bootingSince = 0;
+            this.stuckStartReplaced = false;
             if (!this.isRunning) {
               this.isRunning = true;
               this.emit('serverUp');
             }
           }
+          this.replaceStuckStart(now);
         } catch { /* expected during boot — ignore */ }
         return;
       }
@@ -1751,6 +1765,7 @@ export class ServerSupervisor extends EventEmitter {
         // boot step blocks the beacon too, and its timed-out probes must not add up to a restart
         // of a healthy boot (second review, 2026-11-17). The ceiling stays the backstop: a boot
         // alternating starting and down is restarted once the ceiling passes.
+        if (this.replaceStuckStart(now)) return;
         if (probe === 'starting') {
           if (this.bootingSince === 0) this.bootingSince = now;
           const anchor = this.firstSpawnedAt > 0 ? Math.min(this.firstSpawnedAt, this.bootingSince) : this.bootingSince;
@@ -1787,6 +1802,7 @@ export class ServerSupervisor extends EventEmitter {
           this.consecutiveBindFailures = 0;
           this.firstSpawnedAt = 0; // Fix C: episode resolved healthy — re-anchor next episode
           this.bootingSince = 0; // listen early: the boot episode is over
+          this.stuckStartReplaced = false;
 
           // F-6: notify any pending Remediator restart-requested entries
           // that the planned restart has completed. Idempotent.
@@ -1841,6 +1857,8 @@ export class ServerSupervisor extends EventEmitter {
    * so every caller that reads 200 as "serving" stays right.
    */
   private async probeHealth(): Promise<'healthy' | 'starting' | 'down'> {
+    this.startingStep = null;
+    const askedAt = Date.now();
     try {
       const controller = new AbortController();
       // Use 8s timeout — 5s is too aggressive under high CPU load where even localhost
@@ -1852,7 +1870,11 @@ export class ServerSupervisor extends EventEmitter {
           signal: controller.signal,
         });
         if (response.ok) return 'healthy';
-        return response.status === 503 && response.headers.get(BOOT_STATE_HEADER) === 'starting' ? 'starting' : 'down';
+        if (response.status !== 503 || response.headers.get(BOOT_STATE_HEADER) !== 'starting') return 'down';
+        const answer = await response.text(); // bootReadiness (BootHealthBeacon); an answer without a step keeps the long bound
+        const [startedAt, phase] = ['startedAt', 'phase'].map((k) => new RegExp(`"${k}":\\s*"([^"]+)"`).exec(answer)?.[1]);
+        if (startedAt && phase && Date.now() - askedAt <= this.promptAnswerMs) this.startingStep = `${startedAt} ${phase}`;
+        return 'starting';
       } finally {
         clearTimeout(timer);
       }
@@ -1880,6 +1902,29 @@ export class ServerSupervisor extends EventEmitter {
       }
     }
     return false;
+  }
+
+  /**
+   * Replaces a start that hangs (see stuckStartMs), the way any failed server is replaced. True: this
+   * tick is dealt with. A planned restart keeps its own waiting time, so there it can take longer.
+   */
+  private replaceStuckStart(now: number): boolean {
+    const step = this.startingStep;
+    const same = this.sameStep;
+    // More than a minute without a probe (sleep, a stalled lifeline) proves nothing about the time between.
+    if (!step || !same || same.step !== step || now - same.lastAt > 60_000) {
+      this.sameStep = step ? { step, since: now, lastAt: now } : null;
+      return false;
+    }
+    same.lastAt = now;
+    if (this.stuckStartReplaced || now - same.since < this.stuckStartMs) return false;
+    const attempts = this.restartAttempts;
+    this.handleUnhealthy();
+    if (this.restartAttempts !== attempts) {
+      this.stuckStartReplaced = true;
+      console.log(`[Supervisor] The start hangs: free to answer, but in the same step ("${step.split(' ')[1]}") for ${Math.round((now - same.since) / 60_000)} minutes. Replacing the server, once.`);
+    }
+    return true;
   }
 
   // ── Agent hard-sleep: sleep/wake request handling ─────────────────

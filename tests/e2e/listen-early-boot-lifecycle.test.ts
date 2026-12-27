@@ -20,6 +20,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { ServerSupervisor } from '../../src/lifeline/ServerSupervisor.js';
 import { BootHealthBeacon } from '../../src/server/BootHealthBeacon.js';
 import { bootReadiness, resetBootReadinessForTests, BOOT_STATE_HEADER } from '../../src/server/BootReadiness.js';
 import { recordRestartRequest } from '../../src/core/restartRequestAttribution.js';
@@ -83,6 +84,21 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     expect(peer.headers.get(BOOT_STATE_HEADER)).toBe('starting');
     expect(Number(peer.headers.get('retry-after'))).toBeGreaterThan(0);
     expect((await peer.json() as { error: string }).error).toBe('starting');
+  });
+
+  it('the supervisor reads the step from the open port and replaces a start that stays in it for five minutes', async () => {
+    const supervisor: any = new ServerSupervisor({ projectDir: tmpDir, projectName: 'listen-early-e2e', port });
+    supervisor.spawnedAt = Date.now();
+    supervisor.isServerSessionAlive = () => true;
+    supervisor.handleUnhealthy = () => { supervisor.restartAttempts++; };
+    await supervisor.runHealthTick();
+    expect(supervisor.sameStep?.step).toMatch(/ instance-lock$/);
+    supervisor.sameStep.since -= 4 * 60_000;
+    await supervisor.runHealthTick();
+    expect(supervisor.restartAttempts).toBe(0);
+    supervisor.sameStep.since -= 60_000;
+    await supervisor.runHealthTick();
+    expect(supervisor.restartAttempts).toBe(1);
   });
 
   it('after the handoff the real server answers on the same port with bootReadiness "ready"', async () => {
