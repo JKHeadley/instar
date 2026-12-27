@@ -42,6 +42,8 @@ vi.mock('../../../src/core/AgentRegistry.js', async (orig) => {
 
 const NAME = `one-thread-int-${process.pid}`;
 const AUTH = 'one-thread-int-auth';
+/** Written out here: what another agent reads is fixed, whatever the reason was. */
+const DECLINED = 'The receiving agent declined this message. Check that the agents are paired and allowed to communicate.';
 
 /** While the session of a thread runs, its record is found without a transcript. */
 class RunningSessions extends ThreadResumeMap {
@@ -65,6 +67,7 @@ describe('a local message has one thread — the real local route', () => {
   let alice: LocalSender;
   let bruno: LocalSender;
   let severalPeople = false;
+  let ruleWorks = true;
   let startWorks = true;
   const starts: Array<{ context: string }> = [];
   const waiters = new Map<string, unknown>();
@@ -108,7 +111,7 @@ describe('a local message has one thread — the real local route', () => {
       { localAgent: NAME, localMachine: 'test-machine' },
     );
     router.setPeerPlacePolicy({
-      active: () => severalPeople,
+      active: () => { if (!ruleWorks) throw new Error('made-up: the rule cannot be read'); return severalPeople; },
       admit: (fp: string | null) => (fp ? { kind: 'place', placeKey: `agent:${fp}`, fingerprint: fp } : { kind: 'refused', reason: 'no identity', cause: 'no-identity' }),
       linkedPeerReplies: () => 'deliver',
       topicAudienceKind: () => 'owner',
@@ -155,6 +158,7 @@ describe('a local message has one thread — the real local route', () => {
     flows.length = 0;
     waiters.clear();
     severalPeople = false;
+    ruleWorks = true;
     startWorks = true;
     config.threadline!.localRouteSignature = undefined; // signatures are read, unsigned messages pass
   });
@@ -304,5 +308,32 @@ describe('a local message has one thread — the real local route', () => {
     expect(starts).toHaveLength(1);
     expect(recorded(thread).map(e => e.messageId)).toEqual([first.id]);
     expect(await inboxOf(thread)).toEqual([first.id]);
+  });
+
+  it('a message that no session may take is answered as declined, each time it is sent, and a taken one as before', async () => {
+    severalPeople = true;
+    const refused = write(alice, crypto.randomUUID(), 'Please look at made-up item without proof and tell me?');
+    const declined = { accepted: false, delivered: false, threadline: { handled: false, accepted: false, delivered: false, error: DECLINED } };
+    expect((await post(refused, null)).body).toEqual({ ok: true, ...declined });
+    await vi.waitFor(async () => {
+      const again = { ...refused, transport: { ...refused.transport, nonce: `${crypto.randomUUID()}:again` } };
+      const res = await request(app).post('/messages/relay-agent').set('Authorization', `Bearer ${token}`).send(again);
+      expect(res.body).toMatchObject(declined);
+    }, { timeout: 15_000 });
+    expect(starts).toHaveLength(0);
+    config.threadline!.localRouteSignature = { dryRun: false };
+    const taken = await post(write(alice, crypto.randomUUID(), 'Please look at made-up item with proof and tell me?'), alice);
+    expect(taken.body).toEqual({ ok: true, accepted: true, delivered: false, threadline: { accepted: true, delivered: false, async: true } });
+    await vi.waitFor(() => expect(starts).toHaveLength(1), { timeout: 15_000 });
+  });
+
+  it('a wrong token and a rule that cannot be read keep their own answers', async () => {
+    severalPeople = true;
+    const envelope = write(alice, crypto.randomUUID(), 'Please look at made-up item and tell me?');
+    const stranger = await request(app).post('/messages/relay-agent').set('Authorization', 'Bearer made-up-token').send(envelope);
+    ruleWorks = false;
+    const broken = await request(app).post('/messages/relay-agent').set('Authorization', `Bearer ${token}`).send(envelope);
+    expect([stranger.status, broken.status]).toEqual([401, 500]);
+    for (const res of [stranger, broken]) expect(JSON.stringify(res.body)).not.toContain(DECLINED);
   });
 });
