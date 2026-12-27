@@ -218,6 +218,43 @@ describe('TopicLinkageHandler.tryRouteReplyToTopic', () => {
   beforeEach(() => { stateDir = tmp('linkage-in-'); });
   afterEach(() => cleanup(stateDir));
 
+  describe('the conversation was begun by a one-shot run (S1550)', () => {
+    const oneShot = (over: Partial<TopicLinkageDeps>) => makeDeps(stateDir, {
+      getSessionForTopic: vi.fn().mockReturnValue(null),
+      topicResumeMap: { get: () => 'earlier-session' } as never, // the topic can be woken
+      ...({ isOneShotRun: (name: string) => name === 'job-run-7' } as Partial<TopicLinkageDeps>),
+      ...over,
+    });
+    const reply = (deps: TopicLinkageDeps) => new TopicLinkageHandler(deps).tryRouteReplyToTopic({
+      envelope: buildEnvelope({ threadId: 't-run', from: 'ai-guy' }),
+      threadEntry: { remoteAgent: 'ai-guy', originTopicId: 9210, originSessionName: 'job-run-7' },
+    });
+
+    it('nothing is typed into the run; the session of the topic is woken instead', async () => {
+      const respawnTopicSession = vi.fn().mockResolvedValue({ delivered: true, mode: 'respawn-inject', sessionName: 'topic-session' });
+      const deps = oneShot({ respawnTopicSession });
+      const out = await reply(deps);
+      expect(deps.injectIntoSession).not.toHaveBeenCalled();
+      expect(respawnTopicSession).toHaveBeenCalledTimes(1);
+      expect(out).toMatchObject({ kind: 'routed', deliveryMode: 'respawn-inject', sessionName: 'topic-session' });
+    });
+
+    it('where the topic cannot be woken, the reply is shown in the topic and not called delivered', async () => {
+      const deps = oneShot({ respawnTopicSession: vi.fn().mockResolvedValue({ delivered: false, reason: 'refused' }) });
+      const out = await reply(deps);
+      expect(deps.injectIntoSession).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ kind: 'routed', deliveryMode: 'failure-visible' });
+      expect(deps.sendTelegramToTopic).toHaveBeenCalledTimes(1);
+    });
+
+    it('the interactive session of the topic still gets the reply typed in, as before', async () => {
+      const deps = oneShot({ getSessionForTopic: vi.fn().mockReturnValue('echo-topic-9210') });
+      await reply(deps);
+      expect(deps.injectIntoSession).toHaveBeenCalledTimes(1);
+      expect((deps.injectIntoSession as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe('echo-topic-9210');
+    });
+  });
+
   it('refuses to route inbound when sender does not match recorded relatedAgent (commitment-hijack guard)', async () => {
     const deps = makeDeps(stateDir);
     const handler = new TopicLinkageHandler(deps);

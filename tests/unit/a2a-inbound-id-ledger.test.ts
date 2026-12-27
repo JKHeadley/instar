@@ -62,11 +62,11 @@ function admitted(l: InboundIdLedger, senderKey: string, id: string, extra: Part
 }
 
 describe('normative data', () => {
-  it('lists five dispositions and eight hand-off paths, none durable today', () => {
+  it('lists five dispositions and nine hand-off paths, none durable today', () => {
     expect([...INBOUND_DISPOSITIONS].sort()).toEqual(['admitted', 'handed-off', 'handoff-failed', 'no-reply', 'refused']);
-    expect([...HANDOFF_PATHS].sort()).toEqual(['approval', 'cold', 'listener', 'live', 'pipe', 'store', 'topic', 'warm']);
+    expect([...HANDOFF_PATHS].sort()).toEqual(['approval', 'cold', 'held', 'listener', 'live', 'pipe', 'store', 'topic', 'warm']);
     for (const p of HANDOFF_PATHS) expect(OUTCOME_ALLOWLIST[p].durable).toBe(false);
-    expect([...ROUTER_HANDOFF_PATHS].sort()).toEqual(['approval', 'cold', 'live', 'topic', 'warm']);
+    expect([...ROUTER_HANDOFF_PATHS].sort()).toEqual(['approval', 'cold', 'held', 'live', 'topic', 'warm']);
   });
 
   it('only no-reply (and a durable hand-off) is terminal', () => {

@@ -69,6 +69,8 @@ export interface TopicLinkageDeps {
   injectIntoSession: (sessionName: string, text: string) => LiveInjectOutcome | Promise<LiveInjectOutcome>;
   /** Check if a tmux session is alive. */
   isSessionAlive: (sessionName: string) => boolean;
+  /** True for a one-shot run: it never reads what is typed into its window. */
+  isOneShotRun?: (sessionName: string) => boolean;
   /** Post a notification to a Telegram topic. */
   sendTelegramToTopic?:
     | ((topicId: number, text: string) => Promise<unknown>)
@@ -542,7 +544,10 @@ export class TopicLinkageHandler {
         remoteAgent: message.from.agent,
       });
 
-    const sessionName = liveSessionName ?? threadEntry.originSessionName ?? null;
+    // The remembered name may belong to a one-shot run. Nothing is typed into that; the topic's own
+    // session is woken instead, as for a session that has ended.
+    const originName = threadEntry.originSessionName ?? null;
+    const sessionName = liveSessionName ?? (originName && this.deps.isOneShotRun?.(originName) === true ? null : originName);
     let deliveryMode: TopicDeliveryMode = 'failure-visible';
     let pendingSettled: Promise<LiveInjectSettlement> | null = null;
     // a2a-required-acknowledgment D5: the session that actually has it. A respawn

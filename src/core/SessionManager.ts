@@ -1653,7 +1653,7 @@ export class SessionManager extends EventEmitter {
   private buildContextStore: SessionBuildContextStore | null = null;
   private pendingInjects!: PendingInjectStore;
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
-  private readonly queuedNotTyped = new Set<string>();
+  private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string }>();
   /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
   private readonly refusedBeforeTyping = new Set<string>();
   /** tmux session name → when noteCodexNeverStarted asked for its restarts since it last started. */
@@ -12519,6 +12519,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } catch {
       return { state: 'stuck' };
     }
+    // Accepted into the delivery queue instead of typed: there is no text at the prompt to look for,
+    // so its absence proves nothing. The queue's own row says when the text was typed.
+    const queuedRow = this.queuedNotTyped?.get(tmuxSession); // `?.`: narrow harnesses build this class without its fields
+    if (queuedRow) {
+      this.queuedNotTyped.delete(tmuxSession);
+      let rowWatch: Promise<InjectionSettlement> | null = null;
+      return { state: 'queued-busy', settle: () => (rowWatch ??= this.watchQueuedRow(queuedRow)) };
+    }
     const marker = SessionManager.extractInjectionMarker(injected);
     if (!marker) return { state: 'submitted' };
 
@@ -12600,6 +12608,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
       } catch {
         return 'stuck'; // an unreadable pane cannot prove a delivery
       }
+    }
+    return 'ceiling';
+  }
+
+  /** The late verdict for a message that waits in the delivery queue: typed, refused, or still waiting at the ceiling. */
+  private async watchQueuedRow(row: { conversationId: string; deliveryId: string }): Promise<InjectionSettlement> {
+    let elapsed = 0;
+    while (elapsed < SessionManager.QUEUED_INJECTION_WATCH_CEILING_MS) {
+      const step = elapsed < 60_000 ? 5_000 : 15_000;
+      await new Promise((r) => setTimeout(r, step));
+      elapsed += step;
+      const state = this.inboundDeliveryTransportState(row.conversationId, row.deliveryId);
+      if (state === 'dispatched' || state === 'consumed') return 'submitted';
+      if (state === null || state === 'dispatch-failed' || state === 'effect-unknown') return 'stuck';
     }
     return 'ceiling';
   }
@@ -13339,7 +13361,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             // row after the predecessor reaches a terminal response.
             this.refreshLifecycleCompatibilityProjection();
             handedOff(); // custody is the durable journal row now
-            this.queuedNotTyped.add(tmuxSession);
+            this.queuedNotTyped.set(tmuxSession, { conversationId, deliveryId: delivery.deliveryId });
             if (preRolloutBootstrap && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;
@@ -13359,7 +13381,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             // at dispatch time. Dispatching this one now could overtake the older one.
             this.refreshLifecycleCompatibilityProjection();
             handedOff();
-            this.queuedNotTyped.add(tmuxSession);
+            this.queuedNotTyped.set(tmuxSession, { conversationId, deliveryId: delivery.deliveryId });
             if (startUnderway && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;

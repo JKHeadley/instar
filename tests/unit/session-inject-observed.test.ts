@@ -48,6 +48,47 @@ function timeline(entries: Array<{ atMs: number; pane: string }>): () => string 
   };
 }
 
+describe('accepted into the delivery queue instead of typed (S1550)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Nothing stands at the prompt, because nothing was typed: the row in the queue is the only witness. */
+  function queued(state: () => string | null) {
+    const mgr = build(() => IDLE_CLEAR) as any;
+    mgr.queuedNotTyped = new Map([['echo-topic-1', { conversationId: 'topic:1', deliveryId: 'd1' }]]);
+    mgr.inboundDeliveryTransportState = vi.fn(state);
+    return mgr;
+  }
+  async function verdict(mgr: any, ms: number): Promise<[string, string | null]> {
+    const p = mgr.injectPasteNotificationObserved('echo-topic-1', 'reply');
+    await vi.advanceTimersByTimeAsync(1000);
+    const r = await p;
+    if (r.state !== 'queued-busy') return [r.state, null];
+    const late = r.settle();
+    await vi.advanceTimersByTimeAsync(ms);
+    return [r.state, await late];
+  }
+
+  it('is not "submitted" until the queue has typed it', async () => {
+    let state = 'prepared';
+    const mgr = queued(() => state);
+    setTimeout(() => { state = 'dispatched'; }, 30_000);
+    expect(await verdict(mgr, 40_000)).toEqual(['queued-busy', 'submitted']);
+    expect(mgr.inboundDeliveryTransportState).toHaveBeenCalledWith('topic:1', 'd1');
+  });
+
+  it('is "stuck" when the queue gave it up, and "ceiling" when it still waits after ten minutes', async () => {
+    expect(await verdict(queued(() => 'dispatch-failed'), 5_000)).toEqual(['queued-busy', 'stuck']);
+    expect(await verdict(queued(() => 'prepared'), 10 * 60_000)).toEqual(['queued-busy', 'ceiling']);
+  });
+
+  it('the mark of an earlier message is used up: the next one is judged by the prompt again', async () => {
+    const mgr = queued(() => 'dispatched');
+    await verdict(mgr, 5_000);
+    expect(await verdict(mgr, 0)).toEqual(['submitted', null]);
+  });
+});
+
 describe('injectPasteNotificationObserved — the three verdicts', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
