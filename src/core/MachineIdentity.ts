@@ -1129,6 +1129,18 @@ export class MachineIdentityManager {
 
 // ── Gitignore Management ─────────────────────────────────────────────
 
+/**
+ * Folders Instar fills with run-time files on every machine. Git sync never carries them (FileClassifier), so ignoring
+ * them loses nothing, and `git status` no longer goes through each file. Only for the project's .gitignore: the state
+ * folder's own repository keeps its own rules.
+ */
+export const RUNTIME_FOLDERS_GITIGNORE: readonly string[] = Object.freeze([
+  '.instar/messages/',
+  '.instar/backups/',
+  '.instar/episodes/',
+  '.instar/local/',
+]);
+
 const GITIGNORE_ENTRIES = [
   '# Machine secrets (NEVER commit)',
   '.instar/machine/signing-key.pem',
@@ -1156,6 +1168,8 @@ const GITIGNORE_ENTRIES = [
   IMPORTED_HISTORY_PROJECT_PATH,
   '# Threadline machine-local pairing observation + audit (this host only — never commit)',
   '.instar/state/machine-local/',
+  '# Run-time folders of this machine (git sync never carries them)',
+  ...RUNTIME_FOLDERS_GITIGNORE,
 ];
 
 // ── PEM Reconstruction ──────────────────────────────────────────────

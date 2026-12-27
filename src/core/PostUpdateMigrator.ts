@@ -223,7 +223,7 @@ import { ensureSlackReplyRelay, isSlackConfigured } from './SlackReplyRelayInsta
 import { ensureAppReplyRelay } from './AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from './ThreadlineReplyRelayInstaller.js';
 import { SubscriptionPool } from './SubscriptionPool.js';
-import { MachineIdentityManager } from './MachineIdentity.js';
+import { MachineIdentityManager, RUNTIME_FOLDERS_GITIGNORE } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
@@ -3797,6 +3797,7 @@ export class PostUpdateMigrator {
     this.migrateDeviceLimitProvenanceGitignore(result);
     this.migrateSkillLearningGitignore(result);
     this.migrateUsageLedgerGitignore(result);
+    this.migrateRuntimeFoldersGitignore(result);
     this.migrateImportedHistoryGitignore(result);
     this.migrateMachineLocalPolicyGitignore(result);
     this.migrateSubscriptionPoolToMachineLocal(result);
@@ -5200,6 +5201,13 @@ export class PostUpdateMigrator {
     if (fs.existsSync(instarGitignore)) {
       for (const entry of USAGE_LEDGER_GITIGNORE_STATE) this.addGitignoreEntry(instarGitignore, entry, result, '.instar/.gitignore');
     }
+  }
+
+  /** Run-time folders git sync never carries: into the project's .gitignore only, where one exists. Idempotent. */
+  private migrateRuntimeFoldersGitignore(result: MigrationResult): void {
+    const projectGitignore = path.join(this.config.projectDir, '.gitignore');
+    if (!fs.existsSync(projectGitignore)) return;
+    for (const entry of RUNTIME_FOLDERS_GITIGNORE) this.addGitignoreEntry(projectGitignore, entry, result, 'project .gitignore');
   }
 
   private migrateSkillLearningGitignore(result: MigrationResult): void {
