@@ -912,6 +912,60 @@ describe('Conversations page', () => {
     expect(titles()).toHaveLength(4);
   });
 
+  async function sinceVisit(machine: string, more = false, unreadCount = 2) {
+    const { idb } = await seeded();
+    const start = Date.now() - 600000;
+    const iso = (i: number) => new Date(start + i * 1000).toISOString();
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [
+        { id: 4, platform: 'telegram', machine, title: 'Trail', lastActivity: iso(2), hasUnread: true, unreadCount, unreadMore: more, readUpTo: { atMs: start, id: 'out:10' } },
+      ], nextCursor: null } };
+      if (c.url.startsWith('/telegram/topics/4/messages')) return { status: 200, body: { topicId: 4,
+        messages: ['Before', 'New boots', 'Trail map'].map((text, i) => ({ messageId: i + 10, text, timestamp: iso(i), fromUser: false })) } };
+    }, '#/work/chats?c=telegram%3A4', idb);
+    await vi.waitFor(() => expect(doc.querySelector<HTMLButtonElement>('.chat-first-new')?.disabled).toBe(false));
+    return doc;
+  }
+
+  it('keeps the unread count visible and identifies a lower bound', async () => {
+    const doc = await sinceVisit('m1', true);
+    expect(doc.querySelector('.chat-since')?.textContent).toContain('At least 2 new since your last visit');
+    expect(location.hash).toContain('telegram%3A4');
+  });
+
+  it('keeps a remote count and jumps to the first new message without consulting local summaries', async () => {
+    const doc = await sinceVisit('m2');
+    expect(doc.querySelector('.chat-since')?.textContent).toContain('2 new since your last visit');
+    doc.querySelector<HTMLButtonElement>('.chat-first-new')!.click();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-flash')?.textContent).toContain('New boots'));
+    expect(calls.some(c => c.url.startsWith('/topic/4/chunks'))).toBe(false);
+  });
+
+  it('uses a plain new message label for a zero lower bound', async () => {
+    const doc = await sinceVisit('m1', true, 0);
+    expect(doc.querySelector('.chat-since')?.textContent).toContain('New messages since your last visit');
+  });
+
+  it('never introduces a last visit banner after reporting an unlisted chat as read', async () => {
+    const { idb } = await seeded();
+    const opened = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [], nextCursor: null } };
+      if (c.url.startsWith('/telegram/topics/4/messages')) return { status: 200, body: { topicId: 4,
+        messages: [{ messageId: 11, timestamp: at(), text: 'Path open', fromUser: false }] } };
+      if (c.url === '/mobile/conversations/read') return { status: 200, body: { results: [{ ok: true }] } };
+    }, '#/work/chats?c=telegram%3A4', idb);
+    await vi.waitFor(() => expect(opened.page?.view?.historyReady).toBe(true));
+    Object.defineProperty(opened.doc, 'visibilityState', { configurable: true, value: 'visible' });
+    vi.spyOn(opened.doc, 'hasFocus').mockReturnValue(true);
+    await opened.page.maybeMarkRead(opened.page.view);
+    expect(calls.some(c => c.url === '/mobile/conversations/read')).toBe(true);
+    opened.page.applyList({ conversations: [{ id: 4, platform: 'telegram', title: 'Trail', unreadCount: 1,
+      readUpTo: { atMs: Date.now(), id: 'out:11' } }], nextCursor: null }, false);
+    expect(opened.doc.querySelector('.chat-since:not([hidden])')).toBeNull();
+  });
+
   it('a chat beyond the first page shows its own name and keeps the folded project question reachable', async () => {
     const { idb } = await seeded();
     const href = '#/work/chats?c=telegram%3A4';
