@@ -145,14 +145,14 @@ conversation store (live native conversations only), and the Slack rows the hist
    heavy-work admission hook uses) or the 1-minute load above 1.0 per core;
 2. checks the newest 100 messages of every source (a new message is searchable within a tick or two);
 3. continues one sweep page (400) per source, newest first through the older messages; when a sweep
-   reaches the oldest message it starts again from the newest, which picks up late-replicated messages
-   and edited text (the hash differs). App events never change, so a present app row is never re-read;
+   reaches the oldest message it rests for an hour, then starts again from the newest, which picks up
+   late-replicated messages and edited text (the hash differs). App events never change, so a present app row is never re-read;
 4. stops embedding at 48 messages or 600 ms of embedding time in the tick, whichever comes first,
-   yielding to the event loop between embeds; the sweep resumes after the last message it handled.
+   yielding to the event loop between embeds and every 25 messages looked at; the sweep resumes after the last message it handled.
 
 Cost, measured on the Mac Studio (2026-11-14, 200 real Telegram messages cut to 1200 characters, one ONNX
 thread, the existing `ONNX_SESSION_OPTIONS`): 9.3 ms of one core per message; a tick is at most ~450 ms
-of one core per 10 s, about 4.5% of ONE core while backfilling and nothing once caught up. Echo's 40.8k
+of one core per 10 s, about 4.5% of ONE core while backfilling and only the look-ups once caught up. Echo's 40.8k
 Telegram messages backfill in about 2.5 hours. A backfill sample through the real feeder, index and
 model (500 of Echo's newest Telegram messages, the load check bypassed to measure): 492 embedded and 8 too
 short in 11 ticks, ticks of 367 ms on average and 520 ms at most, 4.07 s of CPU in all (8.3 ms per

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-key-store-and-messages-asked-less-and-tests-keep-apart",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T13:33:21.950Z",
+  "artifactPath": "upgrades/side-effects/group-key-store-and-messages-asked-less-and-tests-keep-apart.md",
+  "artifactSha256": "ccd0547d64ba540859018a58c3540ab4868fe1790251c42603c45371e8cbdae3",
+  "coveredFiles": [
+    "src/core/AgentRegistryPaths.ts",
+    "src/core/SecretStore.ts",
+    "src/memory/ConversationEmbeddingIndex.ts",
+    "tests/integration/threadline-relay-send-priority.test.ts",
+    "tests/integration/threadline/relay-send-local-roundtrip.test.ts",
+    "tests/integration/threadline/threadline-relay-send-long-wait.test.ts",
+    "tests/unit/a2a-backup-routes.test.ts",
+    "tests/unit/agent-token-manager.test.ts",
+    "tests/unit/conversation-meaning-search.test.ts",
+    "tests/unit/secret-store-keychain-read-memo.test.ts",
+    "tests/unit/secret-store-linux-keyring-memo.test.ts",
+    "tests/unit/test-setup-own-agent-list.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three corrections without a new right, timer or route. The first changes how long an answer of the key store is remembered on Linux, so the security side read it too; the second lets a finished index rest; the third changes the common setup of the tests.",
+  "eli16Path": "upgrades/side-effects/key-store-and-messages-asked-less-and-tests-keep-apart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-key-store-and-messages-asked-less-and-tests-keep-apart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "851631a8d3a44a991fb169fc81b913d5fb003be0fa688b88221b1269932f3eff",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T13:33:22.757Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

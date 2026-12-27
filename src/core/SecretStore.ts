@@ -119,15 +119,17 @@ export interface EncryptedSecretPayload {
  * operation reading secrets in a loop can block the agent for a minute. A found key
  * and a genuine "not found" are remembered briefly in this process. A failure is
  * never remembered, because acting on a false "no key" could overwrite a real one,
- * and anything that might write re-reads the keychain first.
+ * and anything that might write re-reads the keychain first. Linux remembers for ten
+ * minutes, because one `secret-tool` lookup there stopped a busy server for about half a
+ * second; a key another process changes is seen that much later.
  */
-const KEYCHAIN_READ_TTL_MS = 60_000;
+const keychainReadTtlMs = (): number => (process.platform === 'linux' ? 600_000 : 60_000);
 const KEYCHAIN_NOT_FOUND_EXIT = 44;
 const keychainReads = new Map<string, { value: Buffer | null; at: number }>();
 let keychainReadSaidNotFound = false;
 export function readKeychainMemoized(service: string, account: string, read: () => Buffer | null): Buffer | null {
   const key = service + '\u0000' + account, now = Date.now(), known = keychainReads.get(key);
-  if (known && now - known.at >= 0 && now - known.at < KEYCHAIN_READ_TTL_MS) return known.value ? Buffer.from(known.value) : null;
+  if (known && now - known.at >= 0 && now - known.at < keychainReadTtlMs()) return known.value ? Buffer.from(known.value) : null;
   if (known) { known.value?.fill(0); keychainReads.delete(key); }
   keychainReadSaidNotFound = false;
   const value = read();
@@ -179,12 +181,12 @@ export class MasterKeyManager {
   getMasterKey(): Buffer {
     if (!this.forceFile) {
       const account = perAgentKeychainAccount(this.stateDir);
-      const own = this.tryRead(account);
-      if (own) return own;
-      // Everything below can write a key, so it must not act on a remembered answer.
+      // The key returned here encrypts a write, and everything below can write a key: ask afresh. A key
+      // found before stays valid when the fresh read fails, so that no new key replaces a good one.
+      const remembered = this.tryRead(account);
       forgetKeychainReads();
-      const fresh = this.tryRead(account);
-      if (fresh) return fresh;
+      const own = this.tryRead(account) ?? remembered;
+      if (own) return own;
       const legacy = this.tryRead(KEYCHAIN_ACCOUNT_LEGACY);
       if (legacy) {
         // Adoption: persist under the per-agent account so this agent's key

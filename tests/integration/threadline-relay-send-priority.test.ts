@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
+import { agentRegistryDir } from '../../src/core/AgentRegistryPaths.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { ThreadLog } from '../../src/threadline/ThreadLog.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -104,7 +105,7 @@ describe('/threadline/relay-send caller-supplied priority', () => {
     );
 
     // ── Agent token (so the route's getAgentToken returns non-null) ──
-    const tokenDir = path.join(os.homedir(), '.instar', 'agent-tokens');
+    const tokenDir = path.join(agentRegistryDir(), 'agent-tokens');
     fs.mkdirSync(tokenDir, { recursive: true });
     tokenFilePath = path.join(tokenDir, `${TEST_TARGET_NAME}.token`);
     fs.writeFileSync(tokenFilePath, randomBytes(32).toString('hex'), 'utf-8');

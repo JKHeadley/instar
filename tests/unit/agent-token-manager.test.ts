@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { agentRegistryDir } from '../../src/core/AgentRegistryPaths.js';
 import {
   generateAgentToken,
   getAgentToken,
@@ -29,7 +29,7 @@ import {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-const TOKEN_DIR = path.join(os.homedir(), '.instar', 'agent-tokens');
+const TOKEN_DIR = path.join(agentRegistryDir(), 'agent-tokens');
 
 /** Agents created during tests that need cleanup */
 let testAgents: string[] = [];
