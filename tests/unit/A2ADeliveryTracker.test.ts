@@ -56,36 +56,6 @@ describe('A2ADeliveryTracker — outbound lifecycle', () => {
     t = A2ADeliveryTracker.openMemory();
     expect(t.recordAck('nope')).toBe(false);
   });
-
-  it('recordAckByThread acks the oldest awaiting message on the thread', () => {
-    t = A2ADeliveryTracker.openMemory();
-    t.recordSent({ messageId: 'm1', peerFp: FP, threadId: 'th1', sentAt: '2026-06-06T10:00:00Z' });
-    t.recordSent({ messageId: 'm2', peerFp: FP, threadId: 'th1', sentAt: '2026-06-06T11:00:00Z' });
-    const acked = t.recordAckByThread('th1');
-    expect(acked).toBe('m1'); // oldest first
-    expect(t.get('m1')!.state).toBe('acked');
-    expect(t.get('m2')!.state).toBe('awaiting-ack');
-  });
-
-  it('recordAckByThread returns null when nothing awaits on that thread', () => {
-    t = A2ADeliveryTracker.openMemory();
-    expect(t.recordAckByThread('ghost')).toBeNull();
-  });
-
-  // Regression for the production wiring bug cross-perspective review caught:
-  // outbound is keyed by FINGERPRINT, but the inbound reply's sender identity is
-  // a NAME on the local transport (and a fingerprint on the relay transport).
-  // recordAckByThread must key on the THREAD alone so the ack fires regardless of
-  // how the replying peer identified themselves.
-  it('acks by thread even when the sender identity format differs from the send-time peerFp', () => {
-    t = A2ADeliveryTracker.openMemory();
-    // Sent keyed by the peer's full fingerprint…
-    t.recordSent({ messageId: 'm1', peerFp: '8c7928aa9f04fbda947172a2f9b2d81a', threadId: 'th-xyz' });
-    // …reply arrives identified by display NAME, but we ack purely by thread:
-    const acked = t.recordAckByThread('th-xyz');
-    expect(acked).toBe('m1');
-    expect(t.get('m1')!.state).toBe('acked');
-  });
 });
 
 describe('A2ADeliveryTracker — overdue / escalation work-list', () => {

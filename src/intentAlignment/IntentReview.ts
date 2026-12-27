@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import type { IntentStore } from './IntentStore.js';
-import { oldRequests, type IntentIntake } from './IntentIntake.js';
+import { oldRequests, wordsWithOurs, type IntentIntake } from './IntentIntake.js';
 import { IntentReads, prNumbersIn, SURFACE_IDS, SURFACE_ALLOWLIST, type SurfaceId } from './IntentReads.js';
 import {
   statePrompt, checkState, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
@@ -264,8 +264,8 @@ export class IntentReview {
       const rc = fold.receipts.find((r) => r.sourceKey === src.sourceKey); if (!rc) continue;
       const key = this.s.keys.get(rc.sourceKey);
       const ask = rc.asks.find((a) => (a.requestId ?? a.targetId) && [req.id, ...req.aliases].includes((a.requestId ?? a.targetId)!));
-      const v = key && ask?.sealed ? unseal<{ quotes: string[] }>(key, ask.sealed) : null;
-      if (v?.quotes) quotes.push(...v.quotes);
+      const v = key && ask?.sealed ? unseal<{ quotes: string[]; proposed?: string[] }>(key, ask.sealed) : null;
+      if (v?.quotes) quotes.push(...wordsWithOurs(v));
     }
     const replies: string[] = [];
     for (const p of req.promises) {

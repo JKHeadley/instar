@@ -257,8 +257,12 @@ describe('a thread-matched delivery ack and a held row', () => {
     tracker.recordSent({ messageId: 'old', peerFp: PEER, threadId: 'th', sentAt: '2026-11-04T18:00:00.000Z' });
     tracker.recordSent({ messageId: 'new', peerFp: PEER, threadId: 'th', sentAt: '2026-11-04T18:01:00.000Z' });
     tracker.recordHeld('old', 'unknown', 'restart', '2026-11-04T18:02:00.000Z');
-    expect(tracker.recordAckByThread('th')).toBe('new');
-    expect(tracker.recordAckByThread('th')).toBe('old');
+    const reply = () => tracker.recordUnrecordedReplyAck(PEER, 'th', undefined, false, '2026-11-04T18:03:00.000Z');
+    expect(reply()).toBe(true);
+    expect(tracker.get('new')!.state).toBe('acked');
+    expect(tracker.get('old')!.state).toBe('awaiting-ack');
+    expect(reply()).toBe(true);
+    expect(tracker.get('old')!.state).toBe('acked');
   });
 });
 

@@ -39,7 +39,7 @@ export interface ReceiptAsk {
   projectTag?: string | null;
   /** Resolved due time from the stated timing, in the requester's timezone; null when none was stated. */
   dueAt?: string | null;
-  /** Sealed { quotes, priorityWords, timing, reason }. */
+  /** Sealed { quotes, priorityWords, timing, reason } and, for a go-ahead, `proposed`: our own words it says yes to. */
   sealed?: SealedBlob;
   /** Count of priority words (an unsealed ranking fact; the words themselves stay sealed). */
   priorityWeight?: number;

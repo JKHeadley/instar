@@ -655,51 +655,6 @@ export class A2ADeliveryTracker {
   prunedTotal = 0;
   lastPruned = 0;
 
-  /**
-   * Implicit ack: a reply ON A THREAD is proof the peer processed our prior send
-   * on that thread. Acks the OLDEST awaiting message on the thread. Returns the
-   * messageId acked, or null.
-   *
-   * Keyed on threadId ALONE — deliberately NOT on peer fingerprint. The inbound
-   * sender identity differs by transport (a cross-machine relay carries the
-   * peer's FINGERPRINT in from.agent; a same-machine local delivery carries the
-   * peer's NAME), while the threadId is consistent on both sides of a
-   * conversation. Keying on the thread makes the ack robust to that asymmetry —
-   * the bug a same-model test suite missed but cross-perspective review caught:
-   * outbound rows are keyed by fingerprint, so a name-keyed ack never matched and
-   * the implicit ack never fired in production.
-   *
-   * Count-conservative, not per-message truth: if N messages await on the thread
-   * and one reply arrives, only the OLDEST flips to acked (the reply may actually
-   * be answering the newest, but acking the oldest never OVER-acks — the genuinely
-   * unanswered tail stays pending and can still go stale/escalate).
-   */
-  recordAckByThread(threadId: string, ackedAt?: string, opts?: { notAfter?: string }): string | null {
-    if (!threadId) return null;
-    // A row the peer has reported as held is not the one a thread-matched ack is about
-    // while another row is waiting (a2a-required-acknowledgment; seen in live proof).
-    // `notAfter` (inbound-id ledger §2): a DUPLICATE's implicit ack only covers
-    // rows sent before the original's immutable admitted_at — a resend never
-    // acks a message we sent after the original arrived.
-    const row = (opts?.notAfter
-      ? this.db
-          .prepare(
-            `SELECT message_id FROM a2a_delivery
-             WHERE thread_id = ? AND state IN ('awaiting-ack','escalated','unconfirmed') AND sent_at <= ?
-             ORDER BY held_state IS NOT NULL, sent_at ASC LIMIT 1`,
-          )
-          .get(threadId, opts.notAfter)
-      : this.db
-          .prepare(
-            `SELECT message_id FROM a2a_delivery
-             WHERE thread_id = ? AND state IN ('awaiting-ack','escalated','unconfirmed')
-             ORDER BY held_state IS NOT NULL, sent_at ASC LIMIT 1`,
-          )
-          .get(threadId)) as { message_id: string } | undefined;
-    if (!row) return null;
-    return this.recordAck(row.message_id, ackedAt) ? row.message_id : null;
-  }
-
   /** Bump a peer's inbound-liveness clock — call when we ACCEPT a message from them. */
   recordInboundFrom(peerFp: string, peerName: string | null, at?: string): void {
     if (!peerFp) return;

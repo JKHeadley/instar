@@ -59,6 +59,8 @@ export interface JudgedAsk {
   dueAt: string | null;
   projectTag: string | null;
   reason: string;
+  /** Only on a go-ahead: our own earlier words it says yes to (exact pieces of an agent line; empty when none was found). Never the person's words. */
+  proposed?: string[];
 }
 
 export function intakePrompt(i: IntakeInput): string {
@@ -72,11 +74,12 @@ export function intakePrompt(i: IntakeInput): string {
     '- confirmed-done(id): the person confirms an existing request is done',
     '- withdrawal(id): the person no longer wants an existing request',
     '- standing-rule: a lasting rule for how to behave from now on ("from now on...", "always...", "never...")',
-    '- answer-or-approval(id?): answers a question or approves something; id only if it concerns a candidate',
+    '- go-ahead: says yes to, or picks, something an agent line in EARLIER offered or asked leave to do, also with only the reply word the agent asked for, so that the agent now has work to do; a candidate that already asks for exactly that work is more-of(id) instead',
+    '- answer-or-approval(id?): gives a fact, a code or a sign-in, says the person is ready for, wants again or has done a step of their own, or chooses that all stays as it is; id only if it concerns a candidate',
     '- conversation: none of the above (use this explicitly; it is never assumed)',
     'In doubt between a repeat and a new request, choose new-request.',
-    'For each ask give: "quotes" (exact substrings of the message stating the outcome asked for), "priorityWords" (exact substrings expressing priority or urgency, may be empty), "timing" (exact substring stating when, or null), "dueAt" (that timing resolved to an ISO-8601 UTC instant using now and the time zone below, or null), "projectTag" (a short project name if obvious, else null), "reason" (one line).',
-    'Reply with JSON only: {"asks":[{"kind":"...","id":"... or null","quotes":[],"priorityWords":[],"timing":null,"dueAt":null,"projectTag":null,"reason":"..."}]}',
+    'For each ask give: "quotes" (exact substrings of the message stating the outcome asked for), "priorityWords" (exact substrings expressing priority or urgency, may be empty), "timing" (exact substring stating when, or null), "dueAt" (that timing resolved to an ISO-8601 UTC instant using now and the time zone below, or null), "projectTag" (a short project name if obvious, else null), "proposed" (only for go-ahead, else empty: exact substrings of that agent line, at most 200 characters each, that name the work, empty if no line there makes the offer; several only if the message leaves open which offer it means), "reason" (one line).',
+    'Reply with JSON only: {"asks":[{"kind":"...","id":"... or null","quotes":[],"priorityWords":[],"timing":null,"dueAt":null,"projectTag":null,"proposed":[],"reason":"..."}]}',
     `Now: ${i.nowIso}. Time zone: ${i.timeZone}.`,
     fence('CANDIDATES', i.candidates.length ? i.candidates.map((c) => `${c.id} [${c.state}] (${c.conversationKey}): ${c.summary}`).join('\n') : '(none)'),
     fence('EARLIER', `${i.omitted > 0 ? `(${i.omitted} earlier lines omitted)\n` : ''}${i.context.map((c) => `${c.who}: ${c.text}`).join('\n') || '(none)'}`),
@@ -87,13 +90,16 @@ export function intakePrompt(i: IntakeInput): string {
 export type IntakeFloor = { ok: true; asks: JudgedAsk[] } | { ok: false; reason: string };
 
 /** §3 floors: ids in the candidate set; quotes exact substrings; an explicit kind for every ask. */
-export function checkIntake(raw: Record<string, unknown> | null, text: string, candidateIds: ReadonlySet<string>, nowMs: number): IntakeFloor {
+export function checkIntake(raw: Record<string, unknown> | null, text: string, candidateIds: ReadonlySet<string>, nowMs: number, agentLines: readonly string[] = []): IntakeFloor {
   if (!raw || !Array.isArray(raw.asks) || raw.asks.length === 0 || raw.asks.length > 10) return { ok: false, reason: 'no-asks' };
   const asks: JudgedAsk[] = [];
   for (const a of raw.asks as unknown[]) {
     if (!a || typeof a !== 'object') return { ok: false, reason: 'bad-ask' };
     const x = a as Record<string, unknown>;
-    const kind = x.kind as AskKind;
+    // A go-ahead to work we offered is a request like any other. Its piece of our message must really stand there; one that does not is left out, the request stays.
+    const goAhead = x.kind === 'go-ahead';
+    const kind = (goAhead ? 'new-request' : x.kind) as AskKind;
+    const proposed = goAhead ? (strArr(x.proposed ?? [], 8) ?? []).map((p) => p.trim().slice(0, 200)).filter((p) => p && agentLines.some((l) => l.includes(p))).slice(0, 3) : [];
     if (!(ASK_KINDS as readonly string[]).includes(kind)) return { ok: false, reason: 'bad-kind' };
     const id = typeof x.id === 'string' && x.id && x.id !== 'null' ? x.id : null;
     if (TARGETED_KINDS.has(kind) && (!id || !candidateIds.has(id))) return { ok: false, reason: 'id-not-candidate' };
@@ -111,7 +117,7 @@ export function checkIntake(raw: Record<string, unknown> | null, text: string, c
     }
     const projectTag = typeof x.projectTag === 'string' && x.projectTag.trim() ? x.projectTag.trim().slice(0, 200) : null;
     const reason = typeof x.reason === 'string' ? x.reason.slice(0, 300) : '';
-    asks.push({ kind, targetId: TARGETED_KINDS.has(kind) || kind === 'answer-or-approval' ? id : null, quotes, priorityWords, timing, dueAt, projectTag, reason });
+    asks.push({ kind, targetId: TARGETED_KINDS.has(kind) || kind === 'answer-or-approval' ? id : null, quotes, priorityWords, timing, dueAt, projectTag, reason, ...(goAhead ? { proposed } : {}) });
   }
   return { ok: true, asks };
 }

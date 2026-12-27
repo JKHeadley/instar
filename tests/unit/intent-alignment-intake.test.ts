@@ -245,4 +245,33 @@ describe('intake', () => {
     off.accept(tg(1, 'Rename the Phones page'));
     expect(store.fold(false).receipts).toHaveLength(0);
   });
+
+  /** The person's go-ahead to our message, answered as the model does: it can only name an offer that it was shown. */
+  const goAhead = async (ourMessage: string, offers: string[]) => {
+    const before = judge;
+    judge = (p, t, c) => {
+      if (!c.startsWith('intent-intake') || message(p) !== 'Yes') return before(p, t, c);
+      const shown = /<<<EARLIER\n([\s\S]*?)\n>>>EARLIER/.exec(p)?.[1] ?? '';
+      const seen = offers.some((o) => shown.includes(o));
+      return JSON.stringify({ asks: [{ kind: seen ? 'go-ahead' : 'answer-or-approval', id: null, quotes: ['Yes'], proposed: offers }] });
+    };
+    intake.receipt(tg(1, 'Show the garden page. Soon please'));
+    await intake.queue.drain();
+    intake.receipt(tg(2, ourMessage, { fromUser: false, telegramUserId: undefined }));
+    intake.receipt(tg(3, 'Yes'));
+    await intake.queue.drain();
+    const f = store.fold(false);
+    const asked = [...f.requests.values()].filter((r) => r.sources.some((x) => x.sourceKey.endsWith(':3')));
+    return asked.map((r) => intake.summaryOf(r, f));
+  };
+
+  it('keeps a yes to work we offered as a request, also when the offer stands at the end of a long message', async () => {
+    const offer = 'may I water the tomatoes every evening?';
+    expect(await goAhead(`${'The garden page is ready. '.repeat(80)}**One question:** ${offer}`, [offer])).toEqual([`Yes / (the agent had offered: "${offer}")`]);
+  });
+
+  it('says so when a yes leaves open which offer it means, and never shows an offer we did not make', async () => {
+    const [a, b] = ['paint the fence green', 'move the bench'];
+    expect(await goAhead(`I could ${a} or ${b}.`, [a, b, 'sell the shed'])).toEqual([`Yes / (the agent had offered several things, and which one is meant is open: "${a}" or "${b}")`]);
+  });
 });

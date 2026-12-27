@@ -43,6 +43,18 @@ export interface IntakeSeams {
   enabled: () => boolean;
 }
 
+/** Our own message without its text marks, so that a piece the judge copies from it is found in it again. */
+const plain = (t: string): string => t.replace(/<\/?(?:b|i|u|s|code|pre|em|strong)>|\*\*|__|`/g, '');
+
+/** The words of an ask for a reader: the person's own, and behind them the piece of OUR message a go-ahead answers, always marked as ours. */
+export function wordsWithOurs(v: { quotes: string[]; proposed?: string[] }): string[] {
+  const p = v.proposed;
+  if (!p) return v.quotes;
+  const ours = !p.length ? 'a go-ahead to something the agent had offered; what it was is in the conversation'
+    : `${p.length > 1 ? 'the agent had offered several things, and which one is meant is open' : 'the agent had offered'}: "${p.join('" or "')}"`;
+  return [...v.quotes, `(${ours})`];
+}
+
 export function requestIdFor(sourceKey: string, index: number): string {
   return `ir-${crypto.createHash('sha256').update(`${sourceKey}#${index}`).digest('hex').slice(0, 20)}`;
 }
@@ -243,8 +255,8 @@ export class IntentIntake {
     const rc = first ? fold.receipts.find((r) => r.sourceKey === first.sourceKey) : null;
     const ask = rc?.asks.find((a) => a.requestId === req.id || a.targetId === req.id);
     const key = rc ? this.s.keys.get(rc.sourceKey) : null;
-    const v = key && ask?.sealed ? unseal<{ quotes: string[] }>(key, ask.sealed) : null;
-    return v?.quotes?.length ? v.quotes.join(' / ').slice(0, 400) : 'words unavailable';
+    const v = key && ask?.sealed ? unseal<{ quotes: string[]; proposed?: string[] }>(key, ask.sealed) : null;
+    return v?.quotes?.length ? wordsWithOurs(v).join(' / ').slice(0, 400) : 'words unavailable';
   }
 
   private contextFor(conversationKey: string, beforeIso: string, fold: ReturnType<IntentStore['fold']>, budgetChars = 4000): { lines: Array<{ who: 'person' | 'agent'; text: string }>; omitted: number } {
@@ -252,12 +264,14 @@ export class IntentIntake {
       ...fold.receipts.filter((r) => r.conversationKey === conversationKey && r.at < beforeIso).map((r) => ({ at: r.at, who: 'person' as const, sk: r.sourceKey, blob: r.sealedText })),
       ...fold.replies.filter((r) => r.conversationKey === conversationKey && r.at < beforeIso).map((r) => ({ at: r.at, who: 'agent' as const, sk: r.sourceKey, blob: r.sealedText })),
     ].sort((a, b) => (a.at < b.at ? 1 : -1));
-    const lines: Array<{ who: 'person' | 'agent'; text: string }> = []; let used = 0; let omitted = 0;
+    const lines: Array<{ who: 'person' | 'agent'; text: string }> = []; let used = 0; let omitted = 0; let ours = false;
     for (const r of rows) {
       const key = this.s.keys.get(r.sk); const t = key && r.blob ? unseal<string>(key, r.blob) : null;
       if (!t) { omitted++; continue; }
+      // Our last message stays whole: what it offers or asks usually stands at its end, and the person's message answers it.
+      if (r.who === 'agent' && !ours && lines.length < 12) { ours = true; lines.unshift({ who: 'agent', text: plain(t).slice(-budgetChars) }); used += Math.min(t.length, 1200); continue; }
       if (used + t.length > budgetChars || lines.length >= 12) { omitted++; continue; }
-      lines.unshift({ who: r.who, text: t.slice(0, 1200) }); used += t.length;
+      lines.unshift({ who: r.who, text: (r.who === 'agent' ? plain(t) : t).slice(0, 1200) }); used += t.length;
     }
     return { lines, omitted };
   }
@@ -279,7 +293,7 @@ export class IntentIntake {
       this.stats.deferredBudget++; this.s.log?.('intent-intake-deferred', { error: (e as Error)?.message });
       return;
     }
-    const checked = checkIntake(parseJsonObject(reply), text, new Set(candidates.map((c) => c.id)), this.now());
+    const checked = checkIntake(parseJsonObject(reply), text, new Set(candidates.map((c) => c.id)), this.now(), ctx.lines.filter((l) => l.who === 'agent').map((l) => l.text));
     const key = this.s.keys.get(sourceKey); if (!key) return;
     const latest = (this.s.store.fold(false).receipts.find((r) => r.sourceKey === sourceKey)) ?? rc;
     if (!checked.ok) {
@@ -311,7 +325,7 @@ export class IntentIntake {
       ...(a.kind === 'new-request' || a.kind === 'standing-rule' ? { requestId: requestIdFor(sourceKey, i) } : {}),
       ...(a.targetId ? { targetId: a.targetId } : {}),
       projectTag: a.projectTag, dueAt: a.dueAt, priorityWeight: a.priorityWords.length,
-      sealed: seal(key, { quotes: a.quotes, priorityWords: a.priorityWords, timing: a.timing, reason: a.reason }),
+      sealed: seal(key, { quotes: a.quotes, priorityWords: a.priorityWords, timing: a.timing, reason: a.reason, ...(a.proposed ? { proposed: a.proposed } : {}) }),
     }));
     this.s.store.put({ ...latest, status: 'judged', attempts: latest.attempts + 1, rejudged: frontier || latest.rejudged, asks });
     this.stats.judged++;

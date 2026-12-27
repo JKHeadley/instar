@@ -144,7 +144,8 @@ describe('A2ADeliveryTracker relay verdicts (§2 transition table)', () => {
     send(t, 'unknown', { sentAt: '2026-10-06T11:00:00.000Z' });
     t.recordRelayStatus({ messageId: 'refused', status: 'rejected', reasonCode: 'routing-refused', retryLater: false });
     t.recordRelayStatus({ messageId: 'unknown', status: 'unconfirmed', reasonCode: 'banned' });
-    expect(t.recordAckByThread('thread-1')).toBe('unknown');
+    expect(t.recordUnrecordedReplyAck(PEER, 'thread-1', undefined, false, '2026-10-06T12:00:00.000Z')).toBe(true);
+    expect(t.get('unknown')!.state).toBe('acked');
     expect(t.get('refused')!.state).toBe('failed');
     expect(t.recordAck('refused')).toBe(false);
   });
