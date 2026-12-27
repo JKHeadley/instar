@@ -161,7 +161,7 @@ function world(o: { gate?: boolean; rolloutLookup?: boolean } = {}): World {
   // executor's inject reserves through the S10 intake.
   const deps: CosProtocolDeps = {
     enabled: () => true, now: () => Date.now(), machineId: 'm1',
-    journal: { emit: cos.emit, awaitDurable: async () => {}, flush: () => {}, loadUnion: () => cos.entries.slice(), loadMomentumEvidence: () => cos.entries.slice() },
+    journal: { emit: cos.emit, awaitDurable: async () => {}, flush: () => {}, loadUnion: () => cos.entries.slice(), loadUnionComplete: () => cos.entries.slice(), loadMomentumEvidence: () => cos.entries.slice() },
     lease: { currentHolder: () => 'm1', freshRenewalWithin: () => true, ttlMs: 30_000, currentEpoch: () => 7, holdsLease: () => true },
     ownerOf: () => 'm1', sign: (c) => `sig(${c})`, verify: (c, s) => s === `sig(${c})`,
     runRegistry: { stateFor: () => 'none', findByIdempotencyKey: () => null },
