@@ -98,7 +98,7 @@ export interface ProjectRow {
   stateSince: string | null;
   /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
   waitFacet: ProjectWaitFacet | null;
-  /** Only positively identified background work can fold in the chat inbox. */
+  /** Only positively identified background work can fold in the chat inbox. Decided here alone; the page reads it. */
   chatActivity?: 'working' | 'waiting' | null;
   /** What the project's conversation last worked on, as its own summary says (a model wrote it: never the owner's words). */
   lastWork?: { text: string; at: string };
@@ -255,7 +255,7 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   const lastCheck = Date.parse(r.lastCheckAt);
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
-  const open = items.some((i) => i.state !== 'pass' && !i.checkedByYou && !measuredMet(i));
+  const open = items.some(stillOpen);
   if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
   return movingOrQuiet(since, ctx);
 }
@@ -266,6 +266,9 @@ const agentWaitWords = (w: { until: string; reason: string }, ctx: ProjectsConte
 const APP_REF = 'instar-app:';
 
 const measuredMet = (i: ProjectDoneItem): boolean => !!i.measured?.moved && i.measured.report?.met === true;
+/** The owner's own check, while the record says the agent finishes its part of that item first: not the owner's turn yet. */
+const agentsTurn = (r: CosProjectRow, i: ProjectDoneItem): boolean => r.agentWait?.itemId === i.id && !i.checkedByYou;
+const stillOpen = (i: ProjectDoneItem): boolean => i.state !== 'pass' && !i.checkedByYou && !measuredMet(i);
 const MEASURED_WORDS: Record<string, string> = { measuring: 'Agents are measuring it', overdue: 'Agents are measuring it; a report is late', 'evidence-met': 'Met, measured by agents' };
 
 function doneItemsOf(r: CosProjectRow, open: boolean): ProjectDoneItem[] {
@@ -310,13 +313,15 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   const checks = items.filter((i) => i.kind === 'check');
   const autoPass = checks.every((i) => i.state === 'pass');
   // Items still needing the owner's own check (an item with a shared id cannot be checked alone; Finish confirms it).
-  const unchecked = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && i.checkRef !== null && !i.measured?.moved);
+  const uncheckedAll = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && i.checkRef !== null && !i.measured?.moved);
+  const unchecked = uncheckedAll.filter((i) => !agentsTurn(r, i));
+  const ours = uncheckedAll.length > unchecked.length;
   const measuring = items.filter((i) => i.measured?.moved && !i.checkedByYou && !i.measured.report?.met);
   let waitingOnYou: ProjectRow['waitingOnYou'] = null;
   if (state === 'waiting-on-you') {
     const lead = checks.length ? 'Every automatic check passes. It' : 'There are no automatic checks; it';
     const why = autoPass && unchecked.length > 0 ? `${lead} needs you to check ${unchecked.length} item${unchecked.length === 1 ? '' : 's'}.`
-      : autoPass && items.some((i) => i.kind !== 'check') ? `${checks.length ? 'Every automatic check passes and you' : 'You'} checked the rest. Tap Finish to close it.`
+      : autoPass && !ours && items.some((i) => i.kind !== 'check') ? `${checks.length ? 'Every automatic check passes and you' : 'You'} checked the rest. Tap Finish to close it.`
         : latestReport?.text ?? 'The Chief of Staff marked it as waiting on you but did not say why.';
     waitingOnYou = { why, items: unchecked.map((i) => i.id) };
   }
@@ -326,7 +331,7 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   const checkNow = paused ? { allowed: false, why: 'It is paused.', notBefore: null } : done ? { allowed: false, why: 'It is finished.', notBefore: null }
     // notBefore applies only where checks run: elsewhere every tap is queued for the machine that runs them.
     : { allowed: true, why: null, notBefore: ctx.here && eligible !== null && eligible > ctx.now ? new Date(eligible).toISOString() : null };
-  const finishWhy = done ? 'It is finished.' : unchecked.length ? `${unchecked.length} item${unchecked.length === 1 ? '' : 's'} still need${unchecked.length === 1 ? 's' : ''} your check.` : measuring.length ? `Agents are still measuring ${measuring.length} item${measuring.length === 1 ? '' : 's'}.` : !autoPass ? 'Not every automatic check passes yet.' : !items.length ? 'It has no done list.' : null;
+  const finishWhy = done ? 'It is finished.' : unchecked.length ? `${unchecked.length} item${unchecked.length === 1 ? '' : 's'} still need${unchecked.length === 1 ? 's' : ''} your check.` : ours ? 'We must finish our part first. Your check comes after that.' : measuring.length ? `Agents are still measuring ${measuring.length} item${measuring.length === 1 ? '' : 's'}.` : !autoPass ? 'Not every automatic check passes yet.' : !items.length ? 'It has no done list.' : null;
   return {
     items,
     latestReport, waitingOnYou, stopped, bindingRef: r.bindingRef ?? null,
@@ -412,9 +417,12 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const cards = cardsOf(r.conversationKey);
     // A moving verdict can describe a hold, an owner decision or even measured completion.
     // Leave uncertain cases in the ordinary list. The existing owner strip owns all requests.
-    const waitingForYou = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved).length;
+    const yours = (i: ProjectDoneItem) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved && !agentsTurn(r, i);
+    const waitingForYou = items.filter(yours).length;
+    // A point the owner judges at the end asks nothing while other points are open. Left alone, it is the owner's turn.
+    const onlyYoursLeft = waitingForYou > 0 && !items.some((i) => !yours(i) && stillOpen(i));
     const canFold = state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
-      && !cards.cards.length && !waitingForYou;
+      && !byKey.get(r.conversationKey)?.some((c) => c.lane !== 'done') && !onlyYoursLeft;
     const chatActivity: ProjectRow['chatActivity'] = !canFold ? null
       : r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
       : active ? 'working' : null;

@@ -88,6 +88,9 @@ describe('project rows — production wiring', () => {
     const first = await bearer(request(app).post('/work/projects/check')).send({ key: CK });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     expect(first.body.project.latestReport.text).toBe('The PR is in review.');
+    // It works, and the owner's point comes after the open check: in the chat inbox it may fold under Working.
+    const moving = (await bearer(request(app).get('/work/projects'))).body.projects.find((x: { key: string }) => x.key === CK);
+    expect(moving).toMatchObject({ state: 'moving', chatActivity: 'working', done: { waitingForYou: 1 } });
     const second = await bearer(request(app).post('/work/projects/check')).send({ key: CK });
     expect(second.status).toBe(202);
 

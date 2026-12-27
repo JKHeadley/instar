@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -206,6 +206,37 @@ describe('Project Momentum wait facet on a row (s12 §1)', () => {
     expect(activity({ lastWaitFacet: 'owner' })).toBeNull();
     expect(activity({ lastVerdict: 'waiting-on-user' })).toBeNull();
     expect(activity({}, [{ id: 'wc_open', title: 'Check it', projectKey: proj().conversationKey }])).toBeNull();
+    expect(activity({ pausedBy: { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'Rest it for now.', messageRef: 'telegram:102965:1' } })).toBeNull();
+  });
+  it('a finished card and a point the owner judges at the end do not keep a working project in sight; a turn of the owner does', () => {
+    const key = proj().conversationKey;
+    const card = (lane: string) => board([{ id: `wc_${lane}`, title: 'Choose the lamp colour', projectKey: key }], lane);
+    const row = (over: Partial<CosProjectRow>, b = board([])) => composeProjects([proj({ doneDefinition: [], ...over })], b).projects[0] as ProjectRow;
+    expect(row({}, card('done')).chatActivity).toBe('working');
+    for (const lane of ['waiting-on-you', 'with-agent', 'waiting-on-others']) expect(row({}, card(lane)).chatActivity, lane).toBeNull();
+    const list = (check: 'pass' | 'unknown'): Partial<CosProjectRow> => ({
+      doneDefinition: [{ id: 'built', text: 'The lantern is built', kind: 'deterministic' }, { id: 'liked', text: 'The lantern feels right', kind: 'judgment', certify: 'owner-confirms' }],
+      doneItems: { built: check, liked: 'unknown' },
+    });
+    const busy = row(list('unknown'));
+    expect(busy).toMatchObject({ state: 'moving', chatActivity: 'working' }); expect(busy.done.waitingForYou).toBe(1);
+    // Only the owner's point is left: no request says so while the check still reads "moving", so the project stays in sight.
+    expect(row(list('pass'))).toMatchObject({ state: 'moving', waitingOnYou: null, chatActivity: null });
+    // The agent still owes its part of that very point: not the owner's turn, and the sentence beside Finish says so.
+    const wait = (itemId: string) => ({ agentWait: { itemId, until: '2099-01-05T18:00:00.000Z', reason: 'the glass is on its way' } });
+    const FINISH = 'We must finish our part first. Your check comes after that.';
+    const held = row({ ...list('pass'), ...wait('liked') });
+    expect(held).toMatchObject({ state: 'moving', chatActivity: 'waiting', done: { waitingForYou: 0 }, actions: { finish: { allowed: false, why: FINISH } } });
+    // The last check still says "waiting on you": it is never called checked, and Finish is not offered.
+    expect(row({ ...list('pass'), ...wait('liked'), lastVerdict: 'waiting-on-user' })).toMatchObject({ waitingOnYou: { why: expect.not.stringContaining('You checked the rest'), items: [] }, actions: { finish: { allowed: false } } });
+    // Once the owner checked it, the agent's note no longer holds it.
+    expect(row({ ...list('pass'), ...wait('liked'), ownerChecks: { liked: { at: '2026-11-16T08:00:00.000Z', who: 'owner' } } }).actions.finish).toEqual({ allowed: true, why: null });
+    // The agent's note stands on another point: this one is still the owner's.
+    const other = list('pass'); other.doneDefinition!.push({ id: 'hung', text: 'It hangs well', kind: 'judgment', certify: 'owner-confirms' });
+    expect(row({ ...other, ...wait('hung') })).toMatchObject({ chatActivity: 'waiting', done: { waitingForYou: 1 }, actions: { finish: { why: '1 item still needs your check.' } } });
+    // Every other point done and the owner asked: a real request.
+    const asked = row({ ...list('unknown'), lastVerdict: 'waiting-on-user' });
+    expect(asked.waitingOnYou).not.toBeNull(); expect(asked.chatActivity).toBeNull();
   });
   it('a moving check with a facet reads as the facet, never as progress', () => {
     const a = composeProjects([proj({ lastWaitFacet: 'all-held' })], board([]));

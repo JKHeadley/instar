@@ -1056,9 +1056,8 @@ export function inboxSections(rows, projects, chiefKey) {
     for (const p of projects.projects) {
       if (typeof p?.conversationKey !== 'string') continue;
       const key = UUID.test(p.conversationKey) ? 'app:' + p.conversationKey : p.conversationKey;
-      const safe = !activity.has(key) && p.state === 'moving' && !p.waitingOnYou && p.waitFacet !== 'owner'
-        && !p.done?.waitingForYou && !p.cards?.length && !p.moreCards;
-      activity.set(key, safe ? p.chatActivity : null);
+      // The server decided it from the whole project (workProjectsRoutes.ts, chatActivity); two rows for one chat decide nothing.
+      activity.set(key, activity.has(key) ? null : p.chatActivity);
     }
   }
   const result = { working: [], waiting: [], other: [] };

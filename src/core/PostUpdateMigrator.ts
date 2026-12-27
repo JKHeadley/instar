@@ -3433,6 +3433,13 @@ export const POOL_MOVE_NUDGE_CLAUDE_MD_LINE = `- **Why a message waited after a 
 
 export const POOL_READINESS_CLAUDE_MD_LINE = `- **Pool readiness:** can this agent move conversations between machines, or take over if a machine dies? \`GET /session-pool/readiness\` answers line by line per peer: contact, clock, capacity, no start failure seen, channels, follow-ups, plus this machine's takeover, ownership and duplicate check. Each is \`ok\`, \`failing\` or \`unknown\`. It only reports: ready means the known prerequisites look met, not that a real conversation has been placed. History is in \`logs/pool-readiness.jsonl\` on agents with 2 or more machines. Takeover reads \`failing\` on a machine using the git lease with no git remote, because it cannot take over yet. Takeover reads \`unknown\` with a no-lasting-connection reason on a new pair that has not proved a connection surviving a restart: the first machine stays in charge, the spare waits, and conversations do not move. Tell the owner plainly, and that the fix is both machines on one network or Tailscale, then pairing again. When the user asks "would my conversations work on the other machine?" or "what happens if this machine dies?" → read this before answering.`;
 
+/** The old standard list, each phrase in two halves: an agent that still has the list would end a session that reads this file. */
+const OLD_SCREEN_PHRASES = [
+  ['has been automatically', ' paused'],
+  ['Session', ' ended'],
+  ['Interrupted', ' by user'],
+].map((halves) => halves.join(''));
+
 /**
  * Insert the context-death anti-pattern block into a CLAUDE.md string (end of
  * "Critical Anti-Patterns", or a new section). Shared by the file migration and
@@ -21016,6 +21023,19 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     }
 
     let patched = false;
+
+    // The first versions gave every agent three screen phrases that end a session. A session that only
+    // read or wrote one of them could be ended in the middle of its work. A program that has really ended is
+    // noticed without them. Exactly that old list becomes empty; a list somebody changed stays as it is.
+    // Empty and not removed: an older version fills a missing list with the phrases again.
+    {
+      const sessions = config.sessions as { completionPatterns?: unknown } | undefined;
+      if (JSON.stringify(sessions?.completionPatterns) === JSON.stringify(OLD_SCREEN_PHRASES)) {
+        sessions!.completionPatterns = [];
+        patched = true;
+        result.upgraded.push('config.json: words on the screen no longer end a session (the old standard list is empty now)');
+      }
+    }
 
     // Memory privacy never restricts an agent by update. Record that as a choice, and
     // add only a missing value: an owner's opt-in stays, as do their people.

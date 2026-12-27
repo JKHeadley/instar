@@ -1204,11 +1204,7 @@ export function loadConfig(projectDir?: string): InstarConfig {
     maxSessions: fileConfig.sessions?.maxSessions ?? DEFAULT_MAX_SESSIONS,
     protectedSessions: fileConfig.sessions?.protectedSessions || [`${projectName}-server`],
     standingSessions: normalizeStandingSessions(fileConfig.sessions?.standingSessions),
-    completionPatterns: fileConfig.sessions?.completionPatterns || [
-      'has been automatically paused',
-      'Session ended',
-      'Interrupted by user',
-    ],
+    completionPatterns: fileConfig.sessions?.completionPatterns || [],
     authToken: fileConfig.authToken as string | undefined,
     port: (fileConfig.port as number | undefined) ?? 4040,
     // fb-7cb86d4b-1fd: session launch reads `anthropicApiKey`/`anthropicBaseUrl`. An install that
