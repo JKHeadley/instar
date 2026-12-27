@@ -80,12 +80,9 @@ sends nothing (`scrub-error`).
 One `choice` question, four options, asked in both option orders in the one
 call (order flips moved ~6% of answers in the circles research):
 
-- `correction` — the user says the agent got something wrong (a mistake, a
-  misunderstanding, a false claim, unwanted work, something to undo or redo);
-- `preference` — the user states a lasting preference or standing rule for how
-  the agent should work from now on, without saying the last reply was wrong;
-- `neither` — an ordinary request, question, answer, approval, thanks or
-  information;
+- `correction` — The user points out that something is not right with what the agent or its system did, does or failed to do: a mistake, a misunderstanding, unwanted or over-complicated work, needless delay or caution, a missing reply, something that does not work, or a wish that had to be repeated. A complaint put as a question counts too, for example "why did you ...", "why don't you ...", "why is it taking so long".
+- `preference` — The user sets a rule that is meant to hold from now on for all such work: what the agent must always or never do. Not a task, an approval, a setting or a wish for one thing, one machine, one conversation or one moment.
+- `neither` — A new request or task (also one that begins with "please make sure"), an idea, a plan, a question that only asks for facts or status, an answer, approval, permission, thanks or a piece of information; no criticism and no lasting rule.
 - `cannot_tell` — too short or unclear to tell.
 
 Jev is never asked to count anything.

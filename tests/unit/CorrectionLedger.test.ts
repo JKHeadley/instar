@@ -102,11 +102,16 @@ describe('CorrectionLedger', () => {
         const raw = new Database(dbPath);
         raw.exec(`DROP INDEX idx_corr_dedupe_session`);
         raw.exec(`ALTER TABLE correction_occurrences DROP COLUMN session_id`);
+        const columns = (db: InstanceType<typeof Database>) => (db.prepare(`PRAGMA table_info(correction_occurrences)`).all() as Array<{ name: string }>).map((c) => c.name);
+        if (columns(raw).includes('message_id')) raw.exec(`ALTER TABLE correction_occurrences DROP COLUMN message_id`);
         raw.exec(`DROP INDEX idx_corr_route_cluster`);
         raw.exec(`ALTER TABLE correction_records DROP COLUMN route_cluster_id`);
         raw.close();
 
         const migrated = new CorrectionLedger({ dbPath, machineId: 'test' });
+        const after = new Database(dbPath, { readonly: true });
+        expect(columns(after)).toContain('message_id');
+        after.close();
         expect(migrated.get(original.id)?.dedupeKey).toBe(original.dedupeKey);
         expect(migrated.get(original.id)?.routeClusterId).toBeUndefined();
         expect(migrated.distinctCounts(original.dedupeKey, 3).distinctSessions).toBe(1);
@@ -117,8 +122,12 @@ describe('CorrectionLedger', () => {
           deterministicWeight: 3,
           sessionId: 'new-session',
           detectedAt: '2026-05-02T10:00:00Z',
+          topicId: 12,
+          messageId: 34,
         });
         expect(migrated.distinctCounts(original.dedupeKey, 3).distinctSessions).toBe(2);
+        // The record made before the column existed has no number, and none is made up for it.
+        expect(migrated.messagesOf(original.dedupeKey)).toEqual([{ topicId: 12, messageId: 34, detectedAt: '2026-05-02T10:00:00Z' }]);
         migrated.close();
       } finally {
         SafeFsExecutor.safeRmSync(dir, {
