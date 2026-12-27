@@ -170,6 +170,8 @@ export interface DeliveryState {
    * of typing into `to.session` by name; cleared at the terminal outcome.
    */
   holderPending?: boolean;
+  /** No room to start its conversation yet: it waits, and its tries do not count, until there is room or its own time ends. */
+  waitsForPlace?: boolean;
   /** Durable holder-lane budget: a receiver restart never grants extra attempts. */
   holderRetryState?: { attempts: number; lastAttemptAt: number; firstAttemptAt?: number };
   /** relay-asof-holder-skew: the last refusal in plain words, for the sender's notice. */

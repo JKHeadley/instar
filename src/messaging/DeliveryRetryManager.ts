@@ -74,17 +74,22 @@ const LAYER1_MAX_WINDOW_MS = 4 * 60 * 60_000; // 4 hours
 export const LAYER2_RETRY_INTERVAL_MS = 30_000; // 30 seconds
 export const LAYER2_MAX_RETRIES = 10; // count ceiling
 export const LAYER2_RETRY_WINDOW_MS = HOLDER_RETRY_WINDOW_MS; // inherited five-minute work window
+/** How often a message that waits for room to start its conversation looks again. */
+export const PLACE_WAIT_INTERVAL_MS = 2 * 60_000;
 
 /**
  * relay-asof-holder-skew §2: the Layer-2 lane's one decision for a pass, as a pure
  * function so the self-action ratchet can drive it (src/testing/selfActionRegistry.ts,
  * `message-holder-redelivery`). `give-up` is taken once, then the envelope is a dead
  * letter and leaves the inbox; `wait` costs nothing; `attempt` is one redelivery.
+ * A message that waits for room is never given up here: its own time limit ends the wait.
  */
 export function layer2RetryDecision(
   state: { attempts: number; lastAttemptAt: number; firstAttemptAt?: number } | undefined,
   nowMs: number,
+  waitsForPlace = false,
 ): 'give-up' | 'wait' | 'attempt' {
+  if (waitsForPlace) return nowMs - (state?.lastAttemptAt ?? 0) < PLACE_WAIT_INTERVAL_MS ? 'wait' : 'attempt';
   const attempts = state?.attempts ?? 0;
   if (attempts >= LAYER2_MAX_RETRIES) return 'give-up';
   const durableLane = state?.firstAttemptAt !== undefined;
@@ -379,7 +384,7 @@ export class DeliveryRetryManager {
         if (phase !== 'read' && phase !== 'dead-lettered' && phase !== 'failed' && phase !== 'expired') {
           await this.store.deadLetter(messageId, 'TTL expired');
           expired++;
-          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, 'TTL expired');
+          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, envelope.delivery.waitsForPlace ? `there was no room until its time ran out: ${envelope.delivery.refusalDetail}` : 'TTL expired');
 
           // Escalate critical/alert to callback
           const priority = envelope.message.priority;
@@ -410,7 +415,11 @@ export class DeliveryRetryManager {
           ...(envelope.delivery.holderRetryState ?? this.retryState.get(messageId) ?? { attempts: 0, lastAttemptAt: 0 }),
         };
 
-        const decision = layer2RetryDecision(envelope.delivery.holderRetryState ? state : { attempts: state.attempts, lastAttemptAt: state.lastAttemptAt }, Date.now());
+        // The usual few minutes begin when there is room: until then no try counts.
+        const waits = envelope.delivery.holderPending === true && envelope.delivery.waitsForPlace === true;
+        if (waits) { state.attempts = 0; state.firstAttemptAt = Date.now(); }
+
+        const decision = layer2RetryDecision(envelope.delivery.holderRetryState ? state : { attempts: state.attempts, lastAttemptAt: state.lastAttemptAt }, Date.now(), waits);
         if (decision === 'give-up') {
           // Max retries exceeded — expire. The sender hears the last refusal in plain words.
           const detail = envelope.delivery.refusalDetail ?? envelope.delivery.failureReason;

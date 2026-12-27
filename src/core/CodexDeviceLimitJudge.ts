@@ -16,7 +16,8 @@
  *     required route, so a missing account fails the call instead of falling
  *     back to the default home. No account ⇒ referee unavailable.
  *   - Bounded: a machine-wide daily cap and a per-account sub-cap counting Jev
- *     and referee calls together, seeded from the log; a 24 h verdict cache for
+ *     and referee calls together, seeded from the log; a call that got no answer
+ *     does not count toward them; a 24 h verdict cache for
  *     repeat reads that can take no action; a single-flight queue per account
  *     with a machine-wide pending cap.
  *   - The log is content-free; the real wording lives only in the machine-local
@@ -229,8 +230,10 @@ export interface DeviceLimitLogRow {
   outcome?: string;
   decidedBy?: 'jev' | 'referee' | 'none';
   cached?: boolean;
-  /** Model calls this row spent (Jev + referee); the daily caps are seeded from it. */
+  /** Model calls this row spent (Jev + referee) and got an answer to; the daily caps are seeded from it. */
   calls?: number;
+  /** The UTC day each of those calls was made on; absent in older rows, which count for the day of `at`. */
+  callDays?: string[];
   reason?: string;
 }
 
@@ -453,13 +456,12 @@ export class CodexDeviceLimitJudge {
       }
     }
 
-    this.rollDay();
     if (!this.hasBudget(job.accountId)) {
       this.counters.capExhausted++;
       return this.finish(job, { ...undecided('cap-exhausted'), snippetHash }, { calls: 0 });
     }
 
-    let calls = 0;
+    const spentDays: string[] = []; // the UTC day of each call that counts
     const state = buildDeviceLimitState(job.source, snippet);
     // ── Jev ──
     if (!this.cachedKey && this.now() - this.keyReadAt >= KEY_REREAD_MS) this.refreshKey();
@@ -468,10 +470,11 @@ export class CodexDeviceLimitJudge {
     let jevRaw: unknown = null;
     let jevReason = 'no-key';
     if (this.cachedKey) {
-      this.spend(job.accountId); calls++;
+      spentDays.push(this.spend(job.accountId));
       const r = await this.askJev(state, cfg);
       jevRaw = r.raw;
       jevReason = r.reason;
+      if (r.reason === 'timeout' || r.reason === 'http-error') this.giveBack(job.accountId, spentDays);
       if (r.answer) {
         const esc = selectEscalations({ lockout: r.answer.p }, { auditRate: DEVICE_LIMIT_AUDIT_RATE, random: this.deps.random }).lockout;
         jev = { kind: 'answer', label: r.answer.label, p: r.answer.p, ...(esc ? { escalation: esc } : {}) };
@@ -483,7 +486,9 @@ export class CodexDeviceLimitJudge {
     let refereeReason: string | undefined;
     let refereeModel: string | undefined;
     const refereeConfigured = !!this.deps.referee && cfg.referee?.enabled !== false;
-    if (refereeWanted(jev)) {
+    // Jev out of time means a slow line: a second engine would wait on the same line. The next read asks again.
+    const outOfTime = jevReason === 'timeout';
+    if (!outOfTime && refereeWanted(jev)) {
       referee = 'unavailable';
       if (!refereeConfigured) refereeReason = 'referee-disabled';
       else if (!this.hasBudget(job.accountId)) refereeReason = 'cap-exhausted';
@@ -492,7 +497,7 @@ export class CodexDeviceLimitJudge {
         try { account = this.deps.pickRefereeAccount(job.accountId); } catch { account = null; /* @silent-fallback-ok — no pick ⇒ referee unavailable */ }
         if (!account || !account.configHome || account.accountId === job.accountId) refereeReason = 'no-referee-account';
         else {
-          this.spend(job.accountId); calls++;
+          spentDays.push(this.spend(job.accountId));
           const modelId = this.deps.refereeModelId ?? resolveCliModelFlag('fast');
           const t = cfg.referee?.timeoutMs;
           const timeoutMs = typeof t === 'number' && t > 0 ? Math.min(t, DEVICE_LIMIT_REFEREE_MAX_TIMEOUT_MS) : DEVICE_LIMIT_REFEREE_DEFAULT_TIMEOUT_MS;
@@ -507,7 +512,10 @@ export class CodexDeviceLimitJudge {
           });
           refereeModel = ref.model;
           if (ref.ok) referee = ref.answers[DEVICE_LIMIT_REFEREE_QUESTION.rule] ? 'true' : 'false';
-          else refereeReason = ref.reason;
+          else {
+            refereeReason = ref.reason;
+            if (ref.reason === 'timeout' || ref.reason === 'error') this.giveBack(job.accountId, spentDays);
+          }
         }
       }
     }
@@ -516,16 +524,16 @@ export class CodexDeviceLimitJudge {
     let reason: string | undefined;
     if (decision.contradiction) reason = 'contradiction';
     else if (decision.verdict === 'undecided') {
-      reason = jev.kind === 'unavailable' && referee === 'unavailable' ? 'judge-unavailable' : 'no-decider';
+      reason = outOfTime ? 'no-answer-in-time' : jev.kind === 'unavailable' && referee === 'unavailable' ? 'judge-unavailable' : 'no-decider';
       if (refereeReason === 'cap-exhausted') { reason = 'cap-exhausted'; this.counters.capExhausted++; }
     }
 
     // Outage: both unavailable for reasons other than the cap. "No key and no
     // usable referee" is the documented not-configured state (§9: the judge then
     // returns undecided and the tripwire takes no action), not an outage.
-    const bothDown = jev.kind === 'unavailable' && referee === 'unavailable' && refereeReason !== 'cap-exhausted';
+    const bothDown = jev.kind === 'unavailable' && (outOfTime || referee === 'unavailable') && refereeReason !== 'cap-exhausted';
     const notConfigured = !jevConfigured && (refereeReason === 'referee-disabled' || refereeReason === 'no-referee-account');
-    if (bothDown && !notConfigured) this.noteOutage(jevReason, refereeReason ?? 'unknown');
+    if (bothDown && !notConfigured) this.noteOutage(jevReason, outOfTime ? 'not asked' : refereeReason ?? 'unknown');
     else if (jev.kind === 'answer' || referee === 'true' || referee === 'false') this.outageOpen = false;
 
     const judgement: DeviceLimitJudgement = {
@@ -545,7 +553,7 @@ export class CodexDeviceLimitJudge {
       referee: { reading: referee, ...(refereeReason ? { reason: refereeReason } : {}), ...(refereeModel ? { model: refereeModel } : {}) },
       verdict: judgement.verdict, deciders: judgement.deciders, decidedBy: judgement.decidedBy,
     });
-    return this.finish(job, judgement, { calls });
+    return this.finish(job, judgement, { calls: spentDays.length, callDays: spentDays });
   }
 
   private async askJev(state: string, cfg: JevCodexDeviceLimitConfig): Promise<{ answer: { label: DeviceLimitLabel; p: number } | null; raw: unknown; reason: string }> {
@@ -572,7 +580,8 @@ export class CodexDeviceLimitJudge {
         model?: string;
         usage?: { input_tokens?: number };
         answers?: Record<string, { choice?: unknown; probabilities?: Record<string, unknown> }>;
-      };
+      } | null;
+      if (!json || typeof json !== 'object') return { answer: null, raw: null, reason: 'no-answers' };
       modelServed = typeof json.model === 'string' ? json.model : undefined;
       tokensIn = json.usage?.input_tokens;
       if (modelServed !== DEVICE_LIMIT_MODEL) return { answer: null, raw: null, reason: 'model-mismatch' };
@@ -582,7 +591,9 @@ export class CodexDeviceLimitJudge {
       outcome = answer.label === 'device_limit' ? 'fired' : 'noop';
       return { answer, raw, reason: 'ok' };
     } catch (err) {
-      return { answer: null, raw: null, reason: (err as Error)?.name === 'AbortError' ? 'timeout' : 'http-error' };
+      const name = (err as Error)?.name;
+      // A reply that is not JSON is an answer without a verdict: it counts, and the referee is asked as usual.
+      return { answer: null, raw: null, reason: name === 'AbortError' ? 'timeout' : name === 'SyntaxError' ? 'no-answers' : 'http-error' };
     } finally {
       clearTimeout(timer);
       try {
@@ -630,24 +641,38 @@ export class CodexDeviceLimitJudge {
     this.dayCalls = 0;
     this.dayAccountCalls = new Map();
     for (const r of readLogRows(this.deps.logPath)) {
-      if (!r.at.startsWith(day) || typeof r.calls !== 'number' || r.calls <= 0) continue;
-      this.dayCalls += r.calls;
-      this.dayAccountCalls.set(r.accountId, (this.dayAccountCalls.get(r.accountId) ?? 0) + r.calls);
+      const calls = Array.isArray(r.callDays) ? r.callDays.filter((d) => d === day).length : r.at.startsWith(day) ? r.calls : 0;
+      if (typeof calls !== 'number' || calls <= 0) continue;
+      this.dayCalls += calls;
+      this.dayAccountCalls.set(r.accountId, (this.dayAccountCalls.get(r.accountId) ?? 0) + calls);
     }
   }
 
   private hasBudget(accountId: string): boolean {
+    this.rollDay();
     return this.dayCalls < this.machineCap() && (this.dayAccountCalls.get(accountId) ?? 0) < this.accountCap();
   }
 
-  private spend(accountId: string): void {
+  /** Call right after hasBudget(). Returns the UTC day the call counts for. */
+  private spend(accountId: string): string {
     this.dayCalls++;
     this.dayAccountCalls.set(accountId, (this.dayAccountCalls.get(accountId) ?? 0) + 1);
+    return this.day;
+  }
+
+  /**
+   * The last call got no answer: it does not count toward this limit, so a slow line does not use up the day
+   * before a real lockout is judged. After midnight the new day's count is left alone.
+   */
+  private giveBack(accountId: string, spentDays: string[]): void {
+    if (spentDays.pop() !== this.day) return;
+    this.dayCalls = Math.max(0, this.dayCalls - 1);
+    this.dayAccountCalls.set(accountId, Math.max(0, (this.dayAccountCalls.get(accountId) ?? 0) - 1));
   }
 
   // ── Records ─────────────────────────────────────────────────────────────────
 
-  private finish(job: DeviceLimitJob, j: DeviceLimitJudgement, extra: { calls: number; cached?: boolean }): DeviceLimitJudgement {
+  private finish(job: DeviceLimitJob, j: DeviceLimitJudgement, extra: { calls: number; callDays?: string[]; cached?: boolean }): DeviceLimitJudgement {
     this.counters.judged++;
     this.counters.verdicts[j.verdict]++;
     this.log(job, {
@@ -655,6 +680,7 @@ export class CodexDeviceLimitJudge {
       ...(j.snippetHash ? { snippetHash: j.snippetHash } : {}),
       ...(extra.cached ? { cached: true } : {}),
       calls: extra.calls,
+      ...(extra.callDays?.length ? { callDays: extra.callDays } : {}),
       ...(j.reason ? { reason: j.reason } : {}),
     });
     return j;

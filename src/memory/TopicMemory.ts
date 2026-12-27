@@ -1024,7 +1024,7 @@ export class TopicMemory {
     return r && Number.isSafeInteger(r.messageId) ? r.messageId : null;
   }
 
-  getUserCorpusRows(topicId: number, opts: { afterRowId?: number; limit?: number; messageId?: number } = {}): { rows: Array<{ rowId: number; message: TopicMessage }>; complete: boolean; maxRowId: number } {
+  getUserCorpusRows(topicId: number, opts: { afterRowId?: number; limit?: number; messageId?: number; newest?: boolean } = {}): { rows: Array<{ rowId: number; message: TopicMessage }>; complete: boolean; maxRowId: number } {
     if (!this.db) return { rows: [], complete: false, maxRowId: 0 };
     const bounded = Math.max(1, Math.min(Math.floor(opts.limit ?? 2_000), 10_000));
     const maxRowId = Number((this.db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE topic_id = ?').get(topicId) as { id: number } | undefined)?.id ?? 0);
@@ -1037,7 +1037,7 @@ export class TopicMemory {
              channel_message_id AS channelMessageId, origin
       FROM messages
       WHERE topic_id = ? AND id > ? AND (from_user = 1 OR origin IN ('relay', 'a2a'))${byMessage ? ' AND message_id = ?' : ''}
-      ORDER BY id ASC
+      ORDER BY id ${opts.newest ? 'DESC' : 'ASC'}
       LIMIT ?
     `).all(...[topicId, byMessage ? 0 : (opts.afterRowId ?? 0), ...(byMessage ? [opts.messageId] : []), bounded + 1]) as Array<Record<string, unknown>>;
     const rows = raw.slice(0, bounded).map((r) => {

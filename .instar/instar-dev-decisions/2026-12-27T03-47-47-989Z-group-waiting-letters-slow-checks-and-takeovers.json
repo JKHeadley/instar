@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-27T03:47:47.989Z",
+  "slug": "group-waiting-letters-slow-checks-and-takeovers",
+  "headCommit": "e023c5453ccb7fdf0bd92001c208623dd64967e8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 143,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CodexDeviceLimitJudge.ts",
+      "src/memory/TopicMemory.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/types.ts",
+      "src/messaging/wakeForMessage.ts",
+      "src/monitoring/contextLayers/contextLayersBoot.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/monitoring/contextLayers/userCorpus.ts"
+    ],
+    "addedLines": 106,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "79625282fa51ab42e824e1b89da0254a2e318c374f055a2d4d28ff8ed274d02c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T03-47-16-774Z-group-waiting-letters-slow-checks-and-takeovers-b305a5c9.json",
+      "hash": "0eb8b9944fa970087988fa601901f3e34d838831",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waiting-letters-slow-checks-and-takeovers.md",
+      "hash": "1e05c145e73e08b3dbfd2fa67b100b733ee23a9d",
+      "stagedHash": "1e05c145e73e08b3dbfd2fa67b100b733ee23a9d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 48
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 192
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CodexDeviceLimitJudge.ts",
+        "added": 45,
+        "deleted": 19,
+        "baseBlob": "ddf672d8b5e7347dcca05215f22b0c8e25149a9a",
+        "stagedBlob": "adea2080f3c63fca7e3dc01d3fd4eed42af558c2"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "bb816f17b6dbf39f2121e809c7dc7c6a9f467bb4",
+        "stagedBlob": "e26ebf25671853d926d6cc503a3238e570b8e871"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "1a539396ab3bb452881446802da4168264e88947",
+        "stagedBlob": "6a13898ec91ef5ee5f5e07cc820efc60f1d1f2f8"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "289db76f10bd4c2ce85f55ab8c290463b12b09ae",
+        "stagedBlob": "29c66efe06c3762b7b90da62fc3579b934854f56"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "01d7b936fb561671f438e4d6b619f796ed5710f8",
+        "stagedBlob": "5dfb377d837b69c64b000ca6e7a78448ebe3d542"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "0921e7f0e24b298a13fad1b265ad483b87bf4103",
+        "stagedBlob": "667e624ca7b290e6a5c5c912afb565b7908961aa"
+      },
+      {
+        "path": "src/monitoring/contextLayers/contextLayersBoot.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "c51284f1d16e3891142cfdeef15517f3d7c85fd3",
+        "stagedBlob": "e0620766e2ca67739e85f2a199bfcc8837fe842a"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "12a4ec6a73bf0916ab6826e5451efaee1eace270",
+        "stagedBlob": "a22d8b6813433a42a1fe20638bc3bfc8e2c82bd7"
+      },
+      {
+        "path": "src/monitoring/contextLayers/userCorpus.ts",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "0edda0443606f723dceb9113bc2af653fd836d96",
+        "stagedBlob": "458a02a0e32db7583b3eeccbd0d9a1c905947f8b"
+      }
+    ]
+  }
+}
