@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-given-up-message-can-be-read-by-its-id",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T04:02:43.642Z",
+  "artifactPath": "upgrades/side-effects/group-a-given-up-message-can-be-read-by-its-id.md",
+  "artifactSha256": "06cdee27613775950b0bb4661d775a2bbe02cdb082fc4f1ce7b39cf359384cf0",
+  "coveredFiles": [
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/SenderNotifier.ts",
+    "src/messaging/types.ts",
+    "tests/e2e/a-sender-hears-of-the-owners-stop.test.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/message-store.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A read-only fallback and the length of one text.",
+  "eli16Path": "upgrades/side-effects/a-given-up-message-can-be-read-by-its-id.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-given-up-message-can-be-read-by-its-id.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7ba4d09c62eb998d4b399ed8897a906bdccd5b48697214ae013fbc5bf6cdcd63",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T04:02:44.090Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

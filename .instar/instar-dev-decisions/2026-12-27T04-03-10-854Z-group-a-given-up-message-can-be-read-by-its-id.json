@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-27T04:03:10.854Z",
+  "slug": "group-a-given-up-message-can-be-read-by-its-id",
+  "headCommit": "0dc18fe220bc4a31abf2c6814a2b001479b9fd71",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/SenderNotifier.ts",
+      "src/messaging/types.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7ba4d09c62eb998d4b399ed8897a906bdccd5b48697214ae013fbc5bf6cdcd63",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A read-only fallback and the length of one text.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T04-02-43-642Z-group-a-given-up-message-can-be-read-by-its-id-5fef97e0.json",
+      "hash": "69cc5813d5852db27509ee0a814dea4e4a7f51ce",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-given-up-message-can-be-read-by-its-id.md",
+      "hash": "10c6e1917b5d5ff4b37719948c15d33663007b00",
+      "stagedHash": "10c6e1917b5d5ff4b37719948c15d33663007b00"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 56
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 70
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 85
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 96
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 93
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 149
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 61
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 643
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "289db76f10bd4c2ce85f55ab8c290463b12b09ae",
+        "stagedBlob": "9578056a2c48279cf70b88253fd56e5bbcba1997"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "203e68889f6932be2f4237af65e52132feb3be85",
+        "stagedBlob": "1f82e66684cebd05b0cd0c391f8919608230d59a"
+      },
+      {
+        "path": "src/messaging/SenderNotifier.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "bc79e9854a753cb5942339cc773d87dde600c480",
+        "stagedBlob": "71e8e5f9bf8614a2ab4f282c23204deb21cd2db1"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "01d7b936fb561671f438e4d6b619f796ed5710f8",
+        "stagedBlob": "29a7fad292064b79a8b1afc9d4ed789cb32a0067"
+      }
+    ]
+  }
+}

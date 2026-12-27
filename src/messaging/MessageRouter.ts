@@ -795,8 +795,9 @@ export class MessageRouter implements IMessageRouter {
 
   async getMessage(messageId: string): Promise<MessageEnvelope | null> {
     // An expired message whose life ended normally is archived, not gone: a session checking what
-    // happened to a message still finds it (and its phase) here.
-    return (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId) ?? null);
+    // happened to a message still finds it (and its phase) here. A given-up one too: the notice to
+    // its sender names this address for the full reason.
+    return (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId)) ?? (await this.store.getDeadLettered?.(messageId)) ?? null;
   }
 
   async getInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
