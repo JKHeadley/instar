@@ -11335,7 +11335,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               senderName: entry.senderName,
               senderUsername: entry.senderUsername,
               telegramUserId: entry.telegramUserId,
-              forwarded: entry.forwarded,
+              forwarded: entry.forwarded, replyToMessageId: entry.replyToMessageId,
               ...(entry.rowOrigin ? { origin: entry.rowOrigin } : {}),
             };
             // A real Telegram id goes through the key rule (§14); anything else
