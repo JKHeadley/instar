@@ -5,6 +5,10 @@ import path from 'node:path';
 import { NeverSilentStore } from '../../src/monitoring/neverSilent/NeverSilentStore.js';
 import { NeverSilentWatcher, askCallbackData, type NeverSilentConfig, type NeverSilentDeps, type NoticeUndelivered, type SessionFacts } from '../../src/monitoring/neverSilent/NeverSilentWatcher.js';
 import type { ConversationSilenceJudge, SilenceVerdict } from '../../src/monitoring/neverSilent/ConversationSilenceJudge.js';
+import type { TapAnswer } from '../../src/messaging/settledCard.js';
+
+/** The pop-up of a tap, whether or not its card is settled with it. */
+const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 
 let t = 1_000_000;
 const now = () => t;
@@ -157,16 +161,19 @@ describe('NeverSilentWatcher', () => {
     const data = h.sent[0]!.button!.data;
     const nonce = data.slice('ns:m:'.length);
     expect(data).toBe(askCallbackData(nonce));
-    expect(await h.w.handleAskTap(nonce, false)).toMatch(/Only the owner/);
+    expect(said(await h.w.handleAskTap(nonce, false))).toMatch(/Only the owner/);
     expect(h.moves).toHaveLength(0);
-    expect(await h.w.handleAskTap(nonce, true)).toMatch(/Moving this conversation to Codex/);
+    const tapped = await h.w.handleAskTap(nonce, true);
+    expect(said(tapped)).toMatch(/Moving this conversation to Codex/);
+    expect(typeof tapped === 'string' ? undefined : tapped.line).toBeUndefined(); // the button stays until the move is done
+    expect(typeof tapped === 'string' ? undefined : await tapped.later).toMatch(/^You said yes\. This conversation was moved to Codex/);
     await h.w.settle();
     expect(h.moves).toHaveLength(1);
     expect(h.moves[0]!.by).toBe('tap');
-    expect(await h.w.handleAskTap(nonce, true)).toMatch(/Already moving/);
+    expect(said(await h.w.handleAskTap(nonce, true))).toMatch(/Already moving/);
     await h.w.settle();
     expect(h.moves).toHaveLength(1);
-    expect(await h.w.handleAskTap('f'.repeat(24), true)).toMatch(/no longer active/);
+    expect(said(await h.w.handleAskTap('f'.repeat(24), true))).toMatch(/no longer active/);
   });
 
   it('a tap queued behind a sweep does not move a conversation that answered meanwhile', async () => {
@@ -187,11 +194,13 @@ describe('NeverSilentWatcher', () => {
     t += 10 * 60_000; // past the judge backoff, so the sweep really judges
     const sweep = h.w.tick();
     await new Promise((r) => setTimeout(r, 5));
-    expect(await h.w.handleAskTap(nonce, true)).toMatch(/Moving/);
+    const tapped = await h.w.handleAskTap(nonce, true);
+    expect(said(tapped)).toMatch(/Moving/);
     h.w.onReply('telegram', '7'); // the original engine answered while the tap waited
     release();
     await sweep;
     await h.w.settle();
+    expect(typeof tapped === 'string' ? undefined : await tapped.later).toBe('Not needed any more: this conversation answered by itself.');
     expect(h.moves).toHaveLength(0);
   });
 
@@ -203,7 +212,7 @@ describe('NeverSilentWatcher', () => {
     await h.w.tick();
     const nonce = h.sent[0]!.button!.data.slice(5);
     h.w.onReply('telegram', '7');
-    expect(await h.w.handleAskTap(nonce, true)).toMatch(/answered since/);
+    expect(said(await h.w.handleAskTap(nonce, true))).toMatch(/answered since/);
     expect(h.moves).toHaveLength(0);
   });
 

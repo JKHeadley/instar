@@ -39,7 +39,7 @@ function fixture({ entry = {}, status = {}, response = { ok: true, status: 200, 
     }),
     remove: vi.fn(async (_s: any, _a: any, _e: any, result: any) => { if (!row || _e.revision !== row.revision) return false; row = null; if (result?.messageId) accepted++; return true; }),
     resetAttempts: vi.fn(async (_s: any, _a: any, e: any) => { row = { ...row, revision: row.revision + 1, attempts: {} }; return copy(row); }),
-    legacyAllowed: vi.fn(async () => true), clearAll: vi.fn(async () => {}), part: vi.fn(async () => new Uint8Array([1])),
+    legacyAllowed: vi.fn(async () => true), part: vi.fn(async () => new Uint8Array([1])),
   };
   const runner = new OutboxRunner({ store, locks: { request: async (_name: any, _options: any, fn: any) => fn() },
     setTimer: (fn: any, ms: number) => { const token = { fn, ms }; timerCalls.push(token); return token; }, clearTimer: () => {} });
@@ -199,6 +199,83 @@ describe('durable browser send recovery decisions', () => {
     await f.runner.reconnect();
     expect(f.runner.entries).toEqual([]);
     expect(f.runner.record).toBeNull();
+  });
+
+  it('hides saved sends when the answered check does not confirm this browser, and shows them again after a confirmation', async () => {
+    const f = fixture({ entry: { phase: 'held', holdCode: 'unknown' } });
+    await f.runner.reconnect();
+    expect(f.runner.entries).toHaveLength(1);
+    const active = await f.runner.device.status();
+    for (const answer of [
+      { ok: true, data: { ...active.data, key: { state: 'unknown' } } },
+      { ok: true, data: { ...active.data, machineId: 'another-machine' } },
+      { error: 'status-401' }, { error: 'status-403' },
+    ]) {
+      f.runner.device.status.mockImplementation(async (keyHash: string | null) => keyHash ? answer : active);
+      await f.runner.reconnect();
+      expect(f.runner.entries).toEqual([]);
+      expect(f.runner.stored).toBe(1);
+      f.runner.device.status.mockResolvedValue(active);
+      await f.runner.reconnect();
+      expect(f.runner.entries).toHaveLength(1);
+    }
+    expect(f.requests).toHaveLength(0);
+    expect(f.store.remove).not.toHaveBeenCalled();
+  });
+  it.each(['status-401', 'status-403'])('hides saved sends when already the first check is denied (%s), and keeps them on a lost connection', async (error) => {
+    const f = fixture({ entry: { phase: 'held', holdCode: 'unknown' } });
+    await f.runner.reconnect();
+    f.runner.device.status.mockResolvedValue({ error: 'unreachable', networkError: true });
+    await f.runner.reconnect();
+    expect(f.runner.entries).toHaveLength(1);
+    f.runner.device.status.mockResolvedValue({ error });
+    await f.runner.reconnect();
+    expect(f.runner.entries).toEqual([]);
+    expect(f.store.remove).not.toHaveBeenCalled();
+  });
+  it('a confirmation of one browser identity never shows the saved sends of another', async () => {
+    const f = fixture({ entry: { phase: 'held', holdCode: 'unknown' } });
+    const other = { ...actor, machineId: 'm2', deviceId: 'browser-two', keyHash: 'b'.repeat(64) };
+    const rows: Record<string, any> = { m1: { ...f.entry(), text: 'row of the first' }, m2: { ...f.entry(), requestId: `${id}-2`, actor: other, text: 'row of the second' } };
+    f.store.list.mockImplementation(async (_s: any, record: any) => [copy(rows[record.machineId])]);
+    const active = await f.runner.device.status();
+    await f.runner.reconnect();
+    expect(f.runner.entries.map((e: any) => e.text)).toEqual(['row of the first']);
+    f.runner.device.load.mockImplementation(async (machineId: string) => machineId === 'm2' ? other : actor);
+    const unreachable = { error: 'unreachable', networkError: true };
+    f.runner.device.status.mockImplementation(async (keyHash: string | null) => keyHash ? unreachable : { ok: true, data: { ...active.data, machineId: 'm2' } });
+    await f.runner.reconnect();
+    expect(f.runner.entries).toEqual([]);
+    f.runner.device.status.mockResolvedValue({ ok: true, data: { ...active.data, machineId: 'm2' } });
+    await f.runner.reconnect();
+    expect(f.runner.entries.map((e: any) => e.text)).toEqual(['row of the second']);
+    expect(f.requests).toHaveLength(0);
+  });
+  it('without an answer keeps what this sign-in has shown and shows nothing before its first confirmation', async () => {
+    const unreachable = { error: 'unreachable', networkError: true };
+    const seen = fixture({ entry: { phase: 'held', holdCode: 'unknown' } });
+    await seen.runner.reconnect();
+    seen.runner.device.status.mockResolvedValue(unreachable);
+    await seen.runner.reconnect();
+    expect(seen.runner.entries).toHaveLength(1);
+
+    const fresh = fixture();
+    const active = await fresh.runner.device.status();
+    fresh.runner.device.status.mockImplementation(async (keyHash: string | null) => keyHash ? unreachable : active);
+    await fresh.runner.reconnect();
+    fresh.runner.device.status.mockResolvedValue(unreachable);
+    await fresh.runner.reconnect();
+    expect(fresh.runner.entries).toEqual([]);
+    expect(fresh.requests).toHaveLength(0);
+  });
+
+  it('shows a message saved before the first confirmation of this sign-in at once, also without a connection', async () => {
+    const f = fixture();
+    f.runner.device.status.mockResolvedValue({ error: 'unreachable', networkError: true });
+    await f.runner.submit({ record: actor, status: { outbox: { recoveryGeneration: '1', stopPhrases: ['stop'] } }, ref: 'app:3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b', text: 'written just now' });
+    await f.runner.reconnect();
+    expect(f.runner.entries.map((e: any) => e.text)).toEqual(['written just now']);
+    expect(f.requests).toHaveLength(0);
   });
 
   it('waits after a status-read cooldown without attempting an unconfirmed chunk PUT', async () => {

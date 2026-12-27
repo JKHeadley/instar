@@ -31,6 +31,7 @@
  * wrong-boot check).
  */
 
+import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,7 +159,7 @@ export class RestartNowController {
   }
 
   /** The owner's tap on a Restart now card (`mc:rn`, `mc:rnx`, `mc:rnc`). */
-  async onTap(tap: { data: string; fromIsOwner: boolean; fromUserId: number }): Promise<string> {
+  async onTap(tap: { data: string; fromIsOwner: boolean; fromUserId: number }): Promise<TapAnswer> {
     const m = /^mc:(rn|rnx|rnc):([0-9a-f]{24})$/.exec(tap.data);
     if (!m) return 'That button is no longer active.';
     if (!tap.fromIsOwner) return 'Only the owner can choose this.';
@@ -166,13 +167,15 @@ export class RestartNowController {
     if (action === 'rnc') return this.cancel(nonce, `telegram:${tap.fromUserId}`);
     const s = this.read();
     const offer = s.offers.find((o) => o.nonce === nonce);
-    if (!offer || offer.used || this.now() >= offer.expiresAt) return 'That card has expired. Ask me again if you still want the restart.';
-    if (action === 'rnx') { offer.used = true; this.write(s); return 'OK, not restarting.'; }
+    const expired = 'That card has expired. Ask me again if you still want the restart.';
+    if (!offer) return expired; // not known here is not the same as closed: the card keeps its buttons
+    if (offer.used || this.now() >= offer.expiresAt) return { text: expired };
+    if (action === 'rnx') { offer.used = true; this.write(s); return { text: 'OK, not restarting.', line: 'You said no to this restart.' }; }
     if (!this.deps.ingressArmed()) return 'I can\'t accept this tap safely yet (my message line hasn\'t proved itself since it started). Try again in a minute.';
     return this.start(offer, `telegram:${tap.fromUserId}`);
   }
 
-  private async start(offer: RestartNowOffer, by: string): Promise<string> {
+  private async start(offer: RestartNowOffer, by: string): Promise<TapAnswer> {
     const holds = await this.deps.readHolds().catch(() => null);
     const reason = await this.refusal(holds);
     if (reason) return reason;
@@ -204,20 +207,24 @@ export class RestartNowController {
       [{ text: 'Cancel', data: `mc:rnc:${offer.nonce}` }],
     ).catch(() => null);
     this.timer(() => this.step(), SHORT_DRAIN_MS);
-    return `Restarting at ${clock(restartAt)}.`;
+    return { text: `Restarting at ${clock(restartAt)}.`, line: `You said yes to a restart on ${new Date(restartAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })} at ${clock(restartAt)}.` };
   }
 
-  private async cancel(nonce: string, by: string): Promise<string> {
+  private async cancel(nonce: string, by: string): Promise<TapAnswer> {
     const s = this.read();
     const a = s.active;
-    if (!a || a.nonce !== nonce) return 'There is no restart counting down.';
+    if (!a || a.nonce !== nonce) {
+      const none = 'There is no restart counting down.';
+      // Only a countdown that started here is known to be over. Another machine's may still run, so its Cancel stays.
+      return s.offers.some((o) => o.nonce === nonce && o.used) ? { text: none, closed: 'The countdown for this restart is over, so it can no longer be cancelled here.' } : none;
+    }
     if (a.phase !== 'countdown') return 'Too late to cancel: the restart was already sent.';
     this.stop();
     this.deps.store.transitionEpisode({ episodeId: a.episodeId, generation: a.generation, state: 'aborted', by, reason: 'owner-cancelled' });
     s.active = null;
     this.write(s);
     await this.deps.noticeSessions('[machine-maintenance] The restart was cancelled. Carry on.').catch(() => 0);
-    return 'Cancelled. Nothing restarted.';
+    return { text: 'Cancelled. Nothing restarted.', line: 'You cancelled this restart.' };
   }
 
   /** Re-arms a countdown after a server restart. A countdown from an earlier boot is closed, never dispatched. */

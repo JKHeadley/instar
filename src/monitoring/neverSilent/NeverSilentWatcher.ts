@@ -12,6 +12,7 @@
  *
  * All I/O is injected. Never throws out of tick().
  */
+import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import { timedSync } from '../timedSync.js';
 import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass, PendingNotice, PendingNoticeRender, PushBatch, OutcomeRow } from './NeverSilentStore.js';
@@ -977,22 +978,24 @@ export class NeverSilentWatcher {
    * the conversation's lock while it judges), then makes the move under the lock. A move that
    * fails reopens the ask and tells the person in the conversation. Idempotent; never throws.
    */
-  async handleAskTap(nonce: string, fromIsOwner: boolean): Promise<string> {
+  async handleAskTap(nonce: string, fromIsOwner: boolean): Promise<TapAnswer> {
     if (!fromIsOwner) return 'Only the owner can move this conversation.';
     const inc = this.d.store.incidentByAskNonce(nonce);
     if (!inc || !inc.ask) return 'That button is no longer active.';
     if (inc.ask.state === 'tapped') return `Already moving it to ${engineName(inc.ask.target)}.`;
-    if (inc.ask.state !== 'open' || inc.closedAt) return 'Nothing to move: this conversation has answered since.';
+    const answeredItself = 'Not needed any more: this conversation answered by itself.';
+    if (inc.ask.state !== 'open' || inc.closedAt) return { text: 'Nothing to move: this conversation has answered since.', line: answeredItself };
     const target = inc.ask.target;
     if (!target) return 'That button is no longer active.';
     this.d.store.updateIncident(inc.id, { ask: { ...inc.ask, state: 'tapped', tappedAt: this.now() } });
     const k = `${inc.platform}:${inc.conversationKey}`;
-    this.pendingTaps.add(this.withLock(k, async () => {
+    // The card keeps its button until the move has succeeded: after a failed move it is the only way to ask again.
+    const later = this.withLock(k, async () => {
       const fresh = this.d.store.getIncident(inc.id) ?? inc;
       // The conversation may have answered while the tap waited for the lock: never move it then.
       if (fresh.closedAt || this.d.store.openFor(fresh.platform, fresh.conversationKey).length === 0) {
         this.d.store.updateIncident(inc.id, { ask: { ...(fresh.ask ?? inc.ask!), state: 'closed' } });
-        return;
+        return answeredItself;
       }
       const outcome = await this.moveConversation(fresh.platform, fresh.conversationKey, fresh, target, 'tap');
       if (outcome !== 'succeeded') {
@@ -1000,11 +1003,13 @@ export class NeverSilentWatcher {
         const text = `I couldn't move this conversation to ${engineName(target)} just now. It stays where it is and I'll tell you here when it's fixed.`;
         const sent = await this.deliverNotice(fresh.platform, fresh.conversationKey, text);
         if ('reason' in sent) this.log({ event: 'notice-undelivered', incident: inc.id, kind: 'move-failed', reason: sent.reason });
-        return;
+        return null;
       }
       this.d.store.updateIncident(inc.id, { action: 'fallback', outcome: 'succeeded' });
-    }).catch(() => undefined));
-    return `Moving this conversation to ${engineName(target)}. It will answer here shortly.`;
+      return `You said yes. This conversation was moved to ${engineName(target)}.`;
+    }).catch(() => null);
+    this.pendingTaps.add(later);
+    return { text: `Moving this conversation to ${engineName(target)}. It will answer here shortly.`, later };
   }
 
   private readonly pendingTaps = new Set<Promise<unknown>>();

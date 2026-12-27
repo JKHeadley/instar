@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { tappedCard } from '../messaging/settledCard.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
@@ -36507,7 +36508,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         id: callbackQueryId,
         data,
         from: { id: fromUserId, is_bot: false, first_name: 'user' },
-        message: messageId ? { message_id: messageId, chat: { id: chatId } } : undefined,
+        message: messageId ? { message_id: messageId, chat: { id: chatId }, ...tappedCard(req.body.card) } : undefined,
       };
 
       // Use the adapter's public method for processing forwarded callbacks

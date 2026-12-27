@@ -11039,7 +11039,9 @@ setTimeout(() => process.exit(0), 2000);
   /**
    * The agent's own name from `.instar/AGENT.md` ("**Name**: Luna" or a
    * "# Groky" title), so the core's "Who I Am" line names the agent rather
-   * than its folder. Null when absent or unrecognised.
+   * than its folder. Null when absent or unrecognised. A first title of more
+   * than 40 characters is a sentence, such as a rule put on top of the file,
+   * and no name.
    */
   private readAgentDisplayName(): string | null {
     let text: string;
@@ -11052,7 +11054,7 @@ setTimeout(() => process.exit(0), 2000);
     const field = /^\*\*Name\*\*:\s*(.+?)\s*$/m.exec(text);
     if (field) return field[1].slice(0, 80);
     const h1 = /^# (.+?)\s*$/m.exec(text);
-    if (h1 && !/^agent identity$/i.test(h1[1])) return h1[1].slice(0, 80);
+    if (h1 && h1[1].length <= 40 && !/^agent identity$/i.test(h1[1])) return h1[1];
     return null;
   }
 

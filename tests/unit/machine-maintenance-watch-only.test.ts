@@ -76,8 +76,9 @@ describe('machine maintenance acts only through the restart actuator', () => {
   });
 
   it('imports only from an allowlist, so a new reach into the system fails here', () => {
-    // topicRef is a pure, read-only formatter; it cannot actuate maintenance work.
-    const allowed = new Set(['node:fs', 'node:os', 'node:path', 'node:crypto', '../../core/hostSemaphoreCore.js', '../../core/SafeFsExecutor.js', '../../core/pollIntent.js', '../../messaging/shared/topicRef.js']);
+    // topicRef is a pure, read-only formatter; it cannot actuate maintenance work. settledCard gives the two controllers
+    // only the type of an answer to a button (`import type`), so nothing of it is there when they run.
+    const allowed = new Set(['node:fs', 'node:os', 'node:path', 'node:crypto', '../../core/hostSemaphoreCore.js', '../../core/SafeFsExecutor.js', '../../core/pollIntent.js', '../../messaging/shared/topicRef.js', '../../messaging/settledCard.js']);
     for (const f of files) {
       const source = code(f);
       for (const m of source.matchAll(/(?:from|import\()\s*['"]([^'"]+)['"]/g)) {

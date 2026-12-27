@@ -44,7 +44,7 @@ export async function renderPromises(main, ctx) {
   const page = buildPromisesPage(res, Date.now(), { expectedPeers: peers, peerIds, names, priority: wantPriority, topicNames: topicNameMap(topics) });
 
   if (!page.ok) {
-    const retrying = !res.ok && !['not signed in', 'switched off on this agent'].includes(res.reason);
+    const retrying = !res.ok && res.status !== 403 && !['not signed in', 'switched off on this agent'].includes(res.reason);
     setKids(main, pageHead({ eyebrow: 'Work · Promises', headline: retrying ? 'Still checking promises' : 'Promises',
       sub: retrying ? 'Trying again automatically while this page is open.' : '', tone: 'muted' }), cantTell(page.reason), legacyLink());
     return;

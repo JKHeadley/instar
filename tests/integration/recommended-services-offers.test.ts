@@ -18,6 +18,10 @@ import { OFFER_RESEND_AFTER_MS, registerRecommendedServiceRoutes, type OfferTapH
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable } from '../../src/recommended/catalog.js';
 import { readSetupStates } from '../../src/recommended/setupState.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
+import type { TapAnswer } from '../../src/messaging/settledCard.js';
+
+/** The pop-up of a tap, whether or not its card is settled with it. */
+const said = (a: TapAnswer): string => (typeof a === 'string' ? a : a.text);
 
 const tailscaleSignedIn = loadCapturedFixture('tailscale-status', 'status-full');
 
@@ -142,7 +146,7 @@ describe('recommended services: the first list', () => {
     const noJev = sent[0]!.buttons.find((b) => b.text === 'No to Jev (TypeSafe)')!.data.slice(5);
     const no = await request(app).post('/recommended-services/jev/no').set('X-Instar-Request', '1').send({ pin: '1', reason: 'cost' });
     expect(no.status).toBe(200);
-    expect(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: true })).toContain('used or has expired');
+    expect(said(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: true }))).toContain('used or has expired');
   });
 
   it('the switch, the reach, the owner and the first result each hold the list back; nothing is written', async () => {
@@ -203,20 +207,26 @@ describe('recommended services: the first list', () => {
     const noJev = buttons.find((b) => b.text === 'No to Jev (TypeSafe)')!.data.slice(5);
     const yesTailscale = buttons.find((b) => b.text === 'Yes to Tailscale')!.data.slice(5);
     expect(buttons.find((b) => b.text === 'Yes to Jev (TypeSafe)')).toBeUndefined();
-    expect(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: false })).toContain('No to Jev');
+    const answered = await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: false });
+    expect(said(answered)).toContain('No to Jev');
+    // The card keeps the other services' buttons and loses this one's.
+    expect(answered).toMatchObject({ line: 'Jev (TypeSafe): you said no.' });
+    const stays = typeof answered === 'string' ? undefined : answered.open;
+    expect(buttons.filter((b) => stays?.(b.data)).map((b) => b.text)).toEqual(buttons.filter((b) => !b.text.includes('Jev')).map((b) => b.text));
     expect(ledger.effective('jev')).toMatchObject({ choice: 'no', origin: 'first-offer', shutdown: 'none' });
-    expect(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: true })).toContain('used or has expired');
+    expect(said(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: true }))).toContain('used or has expired');
+    // Not known here: only the pop-up, so the card keeps its buttons.
     expect(await tapHandler!({ action: 'no', nonce: 'f'.repeat(32), fromIsOwner: true })).toContain('used or has expired');
     // The wrong action for a nonce is refused too.
-    expect(await tapHandler!({ action: 'no', nonce: yesTailscale, fromIsOwner: true })).toContain('used or has expired');
-    expect(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: false })).toBe('Only the owner can say yes.');
+    expect(said(await tapHandler!({ action: 'no', nonce: yesTailscale, fromIsOwner: true }))).toContain('used or has expired');
+    expect(said(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: false }))).toBe('Only the owner can say yes.');
     expect(ledger.effective('tailscale').choice).toBe('unset');
-    expect(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: true })).toContain('Yes to Tailscale');
+    expect(said(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: true }))).toContain('Yes to Tailscale');
     expect(ledger.effective('tailscale')).toMatchObject({ choice: 'yes', origin: 'first-offer' });
     expect(ledger.activeGrant('tailscale', 'm_a')?.principal).toBe('42');
     await new Promise((r) => setTimeout(r, 20));
     expect(started).toEqual(['tailscale']);
-    expect(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: true })).toContain('used or has expired');
+    expect(said(await tapHandler!({ action: 'yes', nonce: yesTailscale, fromIsOwner: true }))).toContain('used or has expired');
   });
 
   it('a yes through the page still works the same way after the list, and spends the list buttons for that service', async () => {
@@ -229,7 +239,7 @@ describe('recommended services: the first list', () => {
     const yes = await request(app).post('/recommended-services/bitwarden/confirm').set('X-Instar-Request', '1').send({ token: page.body.token, pin: '1', answer: 'yes' });
     expect(yes.status).toBe(200);
     expect(yes.body).toMatchObject({ choice: 'yes', origin: 'first-offer' });
-    expect(await tapHandler!({ action: 'no', nonce: noBitwarden, fromIsOwner: true })).toContain('used or has expired');
+    expect(said(await tapHandler!({ action: 'no', nonce: noBitwarden, fromIsOwner: true }))).toContain('used or has expired');
     expect(ledger.effective('bitwarden').choice).toBe('yes');
   });
 });

@@ -23,6 +23,7 @@
  * false` and the reply names the one step that needs a person, per the spec.
  */
 
+import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -113,7 +114,7 @@ export class EnrolmentController {
   }
 
   /** The owner's tap. `fromIsOwner` is the adapter's check; anything else is refused here. */
-  async onTap(tap: { data: string; fromIsOwner: boolean; fromUserId: number }): Promise<string> {
+  async onTap(tap: { data: string; fromIsOwner: boolean; fromUserId: number }): Promise<TapAnswer> {
     const m = /^mc:(enrol|dnm):([0-9a-f]{24})$/.exec(tap.data);
     if (!m) return 'That button is no longer active.';
     if (!tap.fromIsOwner) return 'Only the owner can choose this.';
@@ -121,20 +122,23 @@ export class EnrolmentController {
     const offers = this.readOffers();
     const offer = offers.find((o) => o.nonce === nonce);
     const machineId = this.deps.machineId();
-    if (!offer || offer.used || this.now() >= offer.expiresAt || offer.machineId !== machineId) return 'That offer has expired. I\'ll ask again if anything changes.';
+    const expired = 'That offer has expired. I\'ll ask again if anything changes.';
+    // Not known here (another machine's, or an unread file) is not the same as closed: the card keeps its buttons.
+    if (!offer || offer.machineId !== machineId) return expired;
+    if (offer.used || this.now() >= offer.expiresAt) return { text: expired };
     const markUsed = () => this.writeJson(this.offersPath, offers.map((o) => (o.nonce === nonce ? { ...o, used: true } : o)));
 
     if (action === 'dnm') {
       markUsed();
       this.writeJson(this.markerPath, { by: `telegram:${tap.fromUserId}`, at: this.now(), machineId });
       this.deps.log?.(`machine marked do-not-maintain by the owner (${machineId})`);
-      return 'Got it. I won\'t restart this machine, and won\'t ask again.';
+      return { text: 'Got it. I won\'t restart this machine, and won\'t ask again.', line: 'You said no to care for this machine.' };
     }
 
     if (!this.deps.ingressArmed()) return 'I can\'t accept this tap safely yet (my message line hasn\'t proved itself since it started). Try again in a minute.';
     const st = await this.deps.status();
     if (st.refusal) return st.refusal === 'other-user-active' ? 'Someone else is using this machine right now, so I can\'t enrol it yet.' : 'This machine can\'t be enrolled.';
-    if (st.enrolled) { markUsed(); return 'This machine is already enrolled.'; }
+    if (st.enrolled) { markUsed(); return { text: 'This machine is already enrolled.', line: 'This machine is already being cared for.' }; }
 
     const rule = await this.installRule();
     const record: EnrolmentRecord & { proofOfTap: string; readiness: string; acknowledgedAgents: string[] } = {
@@ -151,9 +155,10 @@ export class EnrolmentController {
     this.writeJson(this.recordPath, record);
     markUsed();
     this.deps.log?.(`machine enrolled by the owner: mode ${record.mode}, rule ${rule.ok ? 'installed' : `not installed (${rule.reason})`}`);
-    if (record.mode === 'proving') return 'Enrolled. The first restart is a proving one; I\'ll tell you before it happens and when it\'s back.';
-    if (!rule.ok && rule.reason === 'needs-admin') return 'Enrolled, but I need an administrator step on this machine before I can restart it. I\'ll remind you to restart it instead for now.';
-    return 'Enrolled. This machine can\'t come back by itself after a restart, so I\'ll remind you to restart it instead.';
+    if (record.mode === 'proving') return { text: 'Enrolled. The first restart is a proving one; I\'ll tell you before it happens and when it\'s back.', line: 'You said yes to care for this machine. Its first restart is a trial.' };
+    const line = 'You said yes to care for this machine. I remind you when it needs a restart.';
+    if (!rule.ok && rule.reason === 'needs-admin') return { text: 'Enrolled, but I need an administrator step on this machine before I can restart it. I\'ll remind you to restart it instead for now.', line };
+    return { text: 'Enrolled. This machine can\'t come back by itself after a restart, so I\'ll remind you to restart it instead.', line };
   }
 
   /**

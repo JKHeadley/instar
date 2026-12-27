@@ -277,4 +277,116 @@ describe('console routing lifecycle (jsdom)', () => {
     expect(doc.body.textContent).toContain('signed out in another tab');
   });
 
+  // ── what the server refuses, and what that means for saved sends ──
+  const storeCalls: string[] = [];
+  const fakeStore = () => {
+    storeCalls.length = 0;
+    vi.doMock('../../dashboard/console/chat-outbox.js', () => ({ getChatOutbox: () => ({
+      bindSession: async () => ({ epoch: 1 }), clearAll: async () => { storeCalls.push('clearAll'); }, clearScope: async () => { storeCalls.push('clearScope'); },
+    }) }));
+  };
+  const answerFrom = (status: number, body: unknown) => {
+    const before = globalThis.fetch;
+    (globalThis as Record<string, unknown>).fetch = async (url: string) => String(url).startsWith('/commitments')
+      ? { ok: false, status, json: async () => body, headers: new dom.window.Headers() } as unknown as Response : before(url);
+  };
+  afterEach(() => { vi.doUnmock('../../dashboard/console/chat-outbox.js'); });
+
+  it.each([[401, { error: 'Invalid or expired dashboard session' }], [403, { error: 'Invalid auth token' }]])('locks every tab on an ended sign-in (%i) and keeps the saved sends', async (status, body) => {
+    fakeStore();
+    const doc = await boot('#/work');
+    const old = doc.createElement('p'); old.textContent = 'old conversation plaintext'; doc.body.append(old);
+    answerFrom(status, body);
+    await go('#/work/promises');
+    expect(doc.querySelector('.pin-input')).not.toBeNull();
+    expect(doc.body.textContent).not.toContain('old conversation plaintext');
+    expect(doc.querySelector('.unlock-error')?.textContent).toBe('Your sign-in has ended. Unlock to continue.');
+    expect(doc.body.textContent).not.toContain('clearing');
+    expect(storeCalls).toEqual([]);
+    // Both are what makes the other tabs lock.
+    expect(dom.window.localStorage.getItem('instar_token')).toBeNull();
+    expect(dom.window.localStorage.getItem('instar_console_logout_fence')).toBeTruthy();
+  });
+
+  it('says that typed text is lost when the sign-in ends under it', async () => {
+    fakeStore();
+    const doc = await boot('#/work');
+    const before = globalThis.fetch;
+    let answer: () => void = () => {};
+    (globalThis as Record<string, unknown>).fetch = (url: string) => String(url).startsWith('/commitments')
+      ? new Promise((done) => { answer = () => done({ ok: false, status: 401, json: async () => ({}), headers: new dom.window.Headers() }); }) : before(url);
+    await go('#/work/promises');
+    const box = doc.createElement('textarea'); doc.querySelector('main#main')!.append(box);
+    box.value = 'a sentence nobody sent';
+    answer();
+    await settleVisit();
+    expect(doc.querySelector('.unlock-error')?.textContent).toBe('Your sign-in has ended. Unlock to continue. Text you had only typed is lost.');
+  });
+
+  it.each([{ error: 'step-up-required' }, { error: 'not-available-to-this-session' }, {}])('one refused read (%j) leaves the sign-in, the page and the saved sends alone', async (body) => {
+    fakeStore();
+    const doc = await boot('#/work');
+    answerFrom(403, body);
+    let asked = 0;
+    const refused = globalThis.fetch;
+    (globalThis as Record<string, unknown>).fetch = (url: string) => { if (String(url).startsWith('/commitments')) asked++; return refused(url); };
+    // go() opens a page twice: jsdom fires its own hashchange a moment after ours. Here the page opens once, so the reads can be counted.
+    dom.window.history.replaceState(null, '', '#/work/promises');
+    dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
+    await settleVisit();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked).toBe(1);
+    expect(doc.body.textContent).not.toContain('Trying again');
+    expect(doc.querySelector('.pin-input')).toBeNull();
+    expect(doc.querySelector('main#main')).not.toBeNull();
+    expect(storeCalls).toEqual([]);
+    expect(dom.window.localStorage.getItem('instar_token')).toBe('t');
+  });
+
+  it('a late refusal of an earlier sign-in does not end the next one, even with the same key', async () => {
+    fakeStore();
+    const doc = await boot('#/work');
+    const before = globalThis.fetch;
+    let late: (() => void) | undefined;
+    (globalThis as Record<string, unknown>).fetch = (url: string) => {
+      if (String(url).startsWith('/commitments') && !late) {
+        return new Promise((resolve) => { late = () => resolve({ ok: false, status: 401, json: async () => ({}), headers: new dom.window.Headers() } as unknown as Response); });
+      }
+      if (url === '/dashboard/unlock') return Promise.resolve({ ok: true, status: 200, json: async () => ({ token: 't' }), headers: new dom.window.Headers() } as unknown as Response);
+      return before(url);
+    };
+    await go('#/work/promises');
+    expect(late).toBeTypeOf('function');
+    dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'instar_token', oldValue: 't', newValue: null }));
+    await settleVisit();
+    doc.querySelector('form.unlock-card')!.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(doc.querySelector('main#main')).not.toBeNull();
+    late!();
+    await settleVisit();
+    expect(doc.querySelector('.pin-input')).toBeNull();
+    expect(dom.window.localStorage.getItem('instar_token')).toBe('t');
+    expect(storeCalls).toEqual([]);
+  });
+
+  // Another tab locked and unlocked again while this tab was waiting for its answer; its storage events have not arrived here.
+  it.each([['another key', 'newer-sign-in'], ['the same key', 't']])('a delayed 401 locks only this tab when another tab already has a newer sign-in with %s', async (_name, key) => {
+    fakeStore();
+    const doc = await boot('#/work');
+    const before = globalThis.fetch;
+    let late: (() => void) | undefined;
+    (globalThis as Record<string, unknown>).fetch = (url: string) => String(url).startsWith('/commitments')
+      ? new Promise((resolve) => { late = () => resolve({ ok: false, status: 401, json: async () => ({}), headers: new dom.window.Headers() } as unknown as Response); }) : before(url);
+    await go('#/work/promises');
+    expect(late).toBeTypeOf('function');
+    dom.window.localStorage.setItem('instar_console_logout_fence', 'fence-of-the-other-tab');
+    dom.window.localStorage.setItem('instar_token', key);
+    late!();
+    await settleVisit();
+    expect(doc.querySelector('.pin-input')).not.toBeNull();
+    expect(dom.window.localStorage.getItem('instar_token')).toBe(key);
+    expect(dom.window.localStorage.getItem('instar_console_logout_fence')).toBe('fence-of-the-other-tab');
+    expect(storeCalls).toEqual([]);
+  });
+
 });

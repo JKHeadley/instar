@@ -82,6 +82,6 @@ describe('the lifeline forward', () => {
     const l = Object.create(TelegramLifeline.prototype);
     Object.assign(l, { supervisor: { healthy: true }, projectConfig: { port: 1, authToken: '' }, addIngressSecretHeader: () => {}, observeStaleSecretHint: () => {}, apiCall: async () => ({}) });
     await l.forwardCallbackQuery({ id: 'q9', from: { id: 777, first_name: 'J', is_bot: false }, data: 'tj:a:ABC123', message: { message_id: 71, chat: { id: -100555, type: 'supergroup' }, message_thread_id: 42 } });
-    expect(bodies).toEqual([{ callbackQueryId: 'q9', data: 'tj:a:ABC123', fromUserId: 777, messageId: 71, chatId: -100555, fromIsBot: false, chatType: 'supergroup', topicId: 42 }]);
+    expect(bodies).toEqual([{ callbackQueryId: 'q9', data: 'tj:a:ABC123', fromUserId: 777, messageId: 71, chatId: -100555, fromIsBot: false, chatType: 'supergroup', topicId: 42, card: {} }]);
   });
 });
