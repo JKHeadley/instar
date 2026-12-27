@@ -197,7 +197,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, maxEscalations: 2 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, maxEscalations: 2 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -244,7 +244,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -286,7 +286,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, maxEscalations: 2 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, maxEscalations: 2 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -331,7 +331,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, maxEscalations: 2 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, maxEscalations: 2 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -377,7 +377,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, maxEscalations: 2 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, maxEscalations: 2 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -418,7 +418,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, cooldownMs: 60000 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, cooldownMs: 60000 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -456,7 +456,7 @@ describe('Stall Recovery E2E', () => {
       (env.intelligence.evaluate as ReturnType<typeof vi.fn>).mockReturnValueOnce(slowPromise);
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -495,7 +495,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -527,7 +527,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, maxEscalations: 1 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, maxEscalations: 1 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -563,7 +563,7 @@ describe('Stall Recovery E2E', () => {
       });
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, cooldownMs: 0 },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, cooldownMs: 0 },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -598,7 +598,7 @@ describe('Stall Recovery E2E', () => {
       (env.intelligence.evaluate as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('API down'));
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, useIntelligenceProvider: true },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, useIntelligenceProvider: true },
         intelligence: env.intelligence,
         state: project.state,
       });
@@ -628,7 +628,7 @@ describe('Stall Recovery E2E', () => {
       (env.intelligence.evaluate as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('API down'));
 
       const nurse = new StallTriageNurse(env.deps, {
-        config: { enabled: true, verifyDelayMs: 0, useIntelligenceProvider: true },
+        config: { enabled: true, verifyDelayMs: 0, postInterventionDelayMs: 0, useIntelligenceProvider: true },
         intelligence: env.intelligence,
         state: project.state,
       });

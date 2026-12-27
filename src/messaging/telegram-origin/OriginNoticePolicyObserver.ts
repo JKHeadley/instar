@@ -35,7 +35,7 @@ export class OriginNoticePolicyObserver {
   #succeededAt: number | null = null;
   readonly #configReader: OriginConfigReader;
   readonly #unsubscribe: () => void;
-  private constructor(readonly options: { stateDir: string; accountId: string; token?: string; now?: () => number; configReader?: OriginConfigReader }) {
+  private constructor(readonly options: { stateDir: string; accountId: string; token?: string; now?: () => number; configReader?: OriginConfigReader; readIntervalMs?: number }) {
     this.#configReader = options.configReader ?? new OriginConfigReader(options.stateDir);
     this.#unsubscribe = this.#configReader.onInvalidated(() => { this.#invalidate(); });
     this.#sourcePoller = new OriginSourcePoller([
@@ -43,7 +43,7 @@ export class OriginNoticePolicyObserver {
       path.join(options.stateDir, 'state', 'agent-attention-topic.json'),
     ], () => { this.#invalidate(); void this.refresh(); });
   }
-  static async open(options: { stateDir: string; accountId: string; token?: string; now?: () => number; configReader?: OriginConfigReader }): Promise<OriginNoticePolicyObserver> {
+  static async open(options: { stateDir: string; accountId: string; token?: string; now?: () => number; configReader?: OriginConfigReader; readIntervalMs?: number }): Promise<OriginNoticePolicyObserver> {
     const observer = new OriginNoticePolicyObserver(options);
     await observer.refresh(); observer.#schedule(); return observer;
   }
@@ -58,7 +58,7 @@ export class OriginNoticePolicyObserver {
   #invalidate(): void { this.#revision++; this.#snapshot = null; }
   #schedule(): void {
     if (this.#closed) return;
-    this.#timer = setTimeout(() => { this.#timer = null; void this.refresh().finally(() => this.#schedule()); }, 5000);
+    this.#timer = setTimeout(() => { this.#timer = null; void this.refresh().finally(() => this.#schedule()); }, this.options.readIntervalMs ?? 5000);
     this.#timer.unref();
   }
   refresh(): Promise<void> {
@@ -94,7 +94,7 @@ export class OriginNoticePolicyObserver {
       if (this.#closed || revision !== this.#revision) return;
       this.#succeededAt = now;
       this.#snapshot = { destination: { accountId: this.options.accountId, chatId: entry.config.chatId, topicId: String(hub) },
-        authorized: entry.enabled === true, optedOut: !enabled, clientPreferences: 'telegram-managed', observerHealthy: true,
+        authorized: entry.enabled === true, optedOut: enabled && !enabled, clientPreferences: 'telegram-managed', observerHealthy: true,
         observedAt: now, validUntil: now + 30_000, version: `${this.#boot}:${++this.#sequence}:${digest}` };
     } catch { this.#snapshot = null; }
     finally { if (timeout) clearTimeout(timeout); }

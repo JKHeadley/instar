@@ -64,6 +64,8 @@ export async function bootTelegramOrigin(options: {
   nativeModelCanary?: OriginNativeCanary;
   /** Test-only: shorter first-probe wait for both canaries (1..60000). Production never sets it; the 60s floor stays. */
   canaryStartupDelayMs?: number;
+  /** Test-only: shorter pause between two reads of configuration and notice destination. Production never sets it: 5 s. */
+  sourceReadIntervalMs?: number;
   token?: string;
   noticeOwner: boolean;
   /** The server runs store retention; a second process doing it only collides with
@@ -182,7 +184,7 @@ export async function bootTelegramOrigin(options: {
     return chatId;
   };
   const noticePolicyObserver = options.readAlertDestinationPolicy ? null : await OriginNoticePolicyObserver.open({
-    stateDir: config.stateDir, accountId: options.token?.split(':')[0] ?? 'unresolved-tokenless-source', token: options.token, configReader });
+    stateDir: config.stateDir, accountId: options.token?.split(':')[0] ?? 'unresolved-tokenless-source', token: options.token, configReader, readIntervalMs: options.sourceReadIntervalMs });
   const detectorCanary = new OriginDetectorCanary({ intervalMs: canaryIntervalMs, workerUrl: options.detectorCanaryWorkerUrl, configWorkerUrl: options.configWorkerUrl, startupDelayMs: options.canaryStartupDelayMs });
   const codexPath = resolveFrameworkBinaryPath({ framework: 'codex-cli', frameworkBinaryPaths: config.sessions?.frameworkBinaryPaths });
   const nativeModelCanary: OriginNativeCanary | undefined = options.nativeModelCanary ?? (codexPath ? async input => {
@@ -372,9 +374,9 @@ export async function bootTelegramOrigin(options: {
   // retention, or enrollment probes. The destination observer has its own loop.
   const refreshConfig = async () => {
     await refresh();
-    if (!closed) { configTimer = setTimeout(() => void refreshConfig(), 5000); configTimer.unref(); }
+    if (!closed) { configTimer = setTimeout(() => void refreshConfig(), options.sourceReadIntervalMs ?? 5000); configTimer.unref(); }
   };
-  configTimer = setTimeout(() => void refreshConfig(), 5000); configTimer.unref();
+  configTimer = setTimeout(() => void refreshConfig(), options.sourceReadIntervalMs ?? 5000); configTimer.unref();
   const tick = async () => {
     // Reserve a hub that appeared after boot, and re-arm only after a real
     // durable health transaction. This never reopens workers or redelivers work.

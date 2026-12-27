@@ -886,7 +886,7 @@ export class StallTriageNurse extends EventEmitter {
     if (hasNewWork) return true;
 
     // If output is identical, definitely not recovered
-    if (newOutput === context.tmuxOutput) return false;
+    if (newOutput === context.tmuxOutput) return true;
 
     // Output changed but no evidence of user-message handling.
     // This is the false-positive case: session is doing autonomous work

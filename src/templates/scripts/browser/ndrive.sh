@@ -548,7 +548,7 @@ guard_orphans() {
   if [ -z "$RUNNING_TASKS" ]; then
     refuse 1 "ERR state-unavailable: this agent's Windows task list could not be read (Get-ScheduledTask answered nothing usable), so it is unknown whether an earlier bridged driver is still running; refusing rather than start a second one. Check Get-ScheduledTask instar-ndrive-$AGENT_TAG-* from PowerShell."
   fi
-  if [ "$RUNNING_TASKS" -gt 0 ]; then
+  if [ "$RUNNING_TASKS" -gt 0 ] && [ "$LOCK_WAIT" -gt 0 ]; then
     refuse 2 "ERR busy: an earlier bridged call of this agent is still running on the desktop (${RUNNING_TASKS} task(s) named instar-ndrive-$AGENT_TAG-*; its wrapper is gone but the driver may still be acting); one driver at a time per agent. Waited ${LOCK_WAIT}s (ND_LOCK_WAIT). Check the window (target, shot) before anything else."
   fi
 }
