@@ -122,6 +122,7 @@ describe('skill-learning classifier pipeline (real TopicMemory + ledger + proven
     expect(calls[0].prompt).toContain('please run the CI health report'); // text was re-read from TopicMemory by source
     expect(ledger.pendingCount()).toBe(0);
     expect(ledger.keys()).toEqual([expect.objectContaining({ procedureKey: 'ci-health-report', requests: 2, verifiedRequests: 2 })]);
+    expect(ledger.readCount()).toBe(3); // the thanks was read too
     const classified = ledger.requestsForKey('ci-health-report');
     expect(classified.map((r) => r.source.messageId).sort()).toEqual(['1', '4']);
     expect(classified.every((r) => r.state === 'classified' && r.repeatable && r.paraphrase === 'Produce the weekly CI health report for the repo')).toBe(true);

@@ -15,6 +15,7 @@ import type { ReceivedMessage } from './client/ThreadlineClient.js';
 import { PAIR_VERIFY_OP, processPairVerifyReceipt } from './PairVerifyReceipt.js';
 import { ALL_PAIRING_OPS as INVITE_OPS, HANDSHAKE_OPS } from './pairingHandshake.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
+import { REPORT_TEXT_OPS } from './reportTextWire.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -54,6 +55,8 @@ export interface InboundGateConfig {
    * ops. Fire-and-forget; the engine validates everything (MAC, signatures, keys).
    */
   onInviteControl?: (op: string, fromFp: string, payload: Record<string, unknown>) => void;
+  /** Approved report texts: the sealed message, still closed. Absent: dropped here. */
+  onReportText?: (op: string, fromFp: string, sealed: unknown) => void;
 }
 
 export interface GateDecision {
@@ -302,9 +305,17 @@ export class InboundMessageGate {
     let opType = this.classifyOperation(message);
     const isProbe = PROBE_OPS.has(opType);
 
-    if (isProbe || opType === PAIR_VERIFY_OP || INVITE_OPS.has(opType)) {
+    if (isProbe || opType === PAIR_VERIFY_OP || INVITE_OPS.has(opType) || REPORT_TEXT_OPS.has(opType)) {
       const replay = this.isReplay(messageId, fingerprint);
       if (replay) return replay;
+    }
+
+    // 1-. Approved report texts and their receipts: never routed onward, whatever is switched on. The seal is checked
+    // by the receiver, not by a trust level: the sender may be an agent this one has never met.
+    if (REPORT_TEXT_OPS.has(opType)) {
+      if (messageId) this.seenMessageIds.set(messageId, Date.now());
+      this.config.onReportText?.(opType, fingerprint, (message.content as { content?: unknown }).content);
+      return { action: 'block', reason: opType, fingerprint, controlPlane: true };
     }
 
     // Resolve the verified-pairing config ONCE (read live so credentialShareEnforced

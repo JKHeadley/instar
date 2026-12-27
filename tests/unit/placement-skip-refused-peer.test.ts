@@ -5,12 +5,13 @@
  * authenticated reply's auth outcome; placement skips a refused peer with a plain
  * reason; one alert per refused peer, re-armed after recovery.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { poolPeerFetch } from '../../src/server/poolPeerFetch.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { poolPeerFetch, signedPoolRouteGet, installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { previewPlacement } from '../../src/core/heavyWorkPlacement.js';
 import { decideAgentSessionPlacement } from '../../src/core/agentSessionPlacement.js';
 import {
-  peerAuthRefusals, isAuthRefusal, PeerAuthRefusalRegistry, type PeerAuthAlertSink,
+  peerAuthRefusals, isAuthRefusal, PeerAuthRefusalRegistry, degradationAlertSink, PEER_AUTH_FEATURE_PREFIX, type PeerAuthAlertSink,
 } from '../../src/core/peerAuthRefusals.js';
 import type { MachineCapacity } from '../../src/core/types.js';
 
@@ -104,6 +105,87 @@ describe('one alert per refused peer, re-armed after recovery', () => {
     for (let i = 0; i < PeerAuthRefusalRegistry.MAX_PEERS + 10; i++) r.recordRefused(`m${i}`, 403, i);
     expect(r.get('m0')).toBeNull();
     expect(r.get(`m${PeerAuthRefusalRegistry.MAX_PEERS + 9}`)).not.toBeNull();
+  });
+});
+
+describe('the alert says only what does not work', () => {
+  const T0 = Date.parse('2026-12-26T18:00:00Z');
+  const FRESH = PeerAuthRefusalRegistry.SIGNED_READ_FRESH_MS;
+  /** A registry whose sink keeps the order of what a person would be told. */
+  const told = () => {
+    const log: string[] = [];
+    const reg = new PeerAuthRefusalRegistry({ raise: (id, _n, scope) => { log.push(`${id}:${scope}`); }, clear: (id) => { log.push(`${id}:over`); } });
+    return { reg, log };
+  };
+
+  it('a signed read after the refusal narrows the alert to actions, once, and the refusal stays for placement', () => {
+    const { reg, log } = told();
+    reg.recordRefused('mama', 403, T0);
+    reg.recordSignedRead('mama', T0 + 1_000);
+    reg.recordSignedRead('mama', T0 + 2_000);
+    reg.recordRefused('mama', 403, T0 + 3_000);
+    expect(log).toEqual(['mama:calls', 'mama:over', 'mama:actions']);
+    expect(reg.get('mama')).toMatchObject({ status: 403 });
+  });
+  it('a refusal while signed reads get through names the actions alone from the start', () => {
+    const { reg, log } = told();
+    reg.recordSignedRead('mama', T0);
+    reg.recordRefused('mama', 403, T0 + 1_000);
+    expect(log).toEqual(['mama:actions']);
+  });
+  it('an old signed success does not hide a new fault: just inside the limit it counts, past it the whole alert is back', () => {
+    const { reg, log } = told();
+    reg.recordSignedRead('mama', T0);
+    reg.recordRefused('mama', 403, T0 + FRESH);
+    expect(log).toEqual(['mama:actions']);
+    reg.recordRefused('mama', 403, T0 + FRESH + 1);
+    expect(log).toEqual(['mama:actions', 'mama:over', 'mama:calls']);
+  });
+  it('a refused signed read brings the whole alert back at once; one that only failed changes nothing', async () => {
+    let answer: { ok: boolean; status: number; result?: unknown; reason?: string } = { ok: true, status: 200, result: { ok: true, status: 200, body: '{}' } };
+    installPoolRouteGet(async () => answer);
+    const read = () => signedPoolRouteGet('mama', '/orders?scope=local&after=').catch(() => null);
+    const scopes: string[] = [];
+    peerAuthRefusals.setSinkForTesting({ raise: (_i, _n, scope) => { scopes.push(scope); }, clear: () => {} });
+    try {
+      peerAuthRefusals.recordRefused('mama', 403);
+      await read();
+      expect(scopes).toEqual(['calls', 'actions']);
+      answer = { ok: false, status: 504, reason: 'timeout' };
+      await read();
+      expect(scopes).toEqual(['calls', 'actions']);
+      // Every way the other machine says "not you" (MeshRpc.statusForReason).
+      for (const [status, reason] of [[403, 'claim-unauthorized'], [401, 'unknown-sender'], [401, 'signature-invalid'], [401, 'wrong-recipient']] as const) {
+        scopes.length = 0;
+        answer = { ok: false, status, reason };
+        await read();
+        expect([reason, ...scopes]).toEqual([reason, 'calls']);
+        answer = { ok: true, status: 200, result: { ok: true, status: 200, body: '{}' } };
+        await read();
+        expect([reason, ...scopes]).toEqual([reason, 'calls', 'actions']);
+      }
+    } finally { installPoolRouteGet(null); }
+  });
+  it('a machine nobody gets into keeps the whole alert: a refused signed read proves nothing', async () => {
+    installPoolRouteGet(async () => ({ ok: false, status: 403, reason: 'claim-unauthorized' }));
+    try {
+      await call(reply(403, { error: 'Invalid auth token' }), { ...authed, method: 'POST' });
+      await expect(signedPoolRouteGet('mama', '/orders?scope=local&after=')).rejects.toThrow('claim-unauthorized');
+      await call(reply(403, { error: 'Invalid auth token' }), { ...authed, method: 'POST' });
+      expect(sink.raised).toEqual(['mama']);
+      expect(sink.cleared).toEqual([]);
+    } finally { installPoolRouteGet(null); }
+  });
+  it('the sentence a person reads: actions only, and never that reads are missing', () => {
+    const reported: Array<{ feature: string; impact: string; reason: string }> = [];
+    const spy = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation((e) => { reported.push(e as never); });
+    try {
+      degradationAlertSink.raise('m_x', 'Desk PC', 'actions');
+      degradationAlertSink.raise('m_x', 'Desk PC', 'calls');
+    } finally { spy.mockRestore(); }
+    expect(reported.map((e) => e.feature)).toEqual([`${PEER_AUTH_FEATURE_PREFIX}m_x`, `${PEER_AUTH_FEATURE_PREFIX}m_x`]);
+    expect(reported[0].impact).toBe('Desk PC refused a call from this machine by the older sign-in method, so actions that rely on it may fail there; reading its state by signed call works');
+    expect(reported[1].impact).toContain('pool reads leave it out');
   });
 });
 

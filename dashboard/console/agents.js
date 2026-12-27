@@ -49,9 +49,9 @@ async function send(path, body, method = 'POST') {
 
 export async function renderAgents(main, ctx) {
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: EYEBROW }), el('h1', { class: 'page-title skeleton', text: 'Loading other agents' })));
-  const [health, pairingRes, invitesRes, peersRes, convRes, threadsRes, poolRes, topicsRes] = await Promise.all([
+  const [health, pairingRes, invitesRes, peersRes, convRes, threadsRes, poolRes, topicsRes, reportsRes] = await Promise.all([
     read('/threadline/health'), read('/threadline/pairing'), read('/threadline/pairing/invites'),
-    read('/threadline/peers/health?scope=pool', POOL_TIMEOUT_MS), read('/threadline/conversations?scope=mesh'), read('/threadline/observability/threads'), read('/pool'), read('/telegram/topics?scope=pool', POOL_TIMEOUT_MS),
+    read('/threadline/peers/health?scope=pool', POOL_TIMEOUT_MS), read('/threadline/conversations?scope=mesh'), read('/threadline/observability/threads'), read('/pool'), read('/telegram/topics?scope=pool', POOL_TIMEOUT_MS), read('/threadline/report-texts'),
   ]);
   const page = buildAgentsPage({ health, pairingRes, invitesRes, peersRes, convRes, threadsRes, poolRes, topicNames: topicNameMap(topicsRes) }, Date.now());
   const refresh = () => renderAgents(main, ctx);
@@ -82,6 +82,7 @@ export async function renderAgents(main, ctx) {
       page.pairing.openInvites.length ? section({ id: 'open-invites', title: 'Invites not used yet', collapsed: true, rows: page.pairing.openInvites.map((i) => ({ key: `inv:${i.iid}`, main: 'Unused invitation', sub: `works once · expires at ${localTime(i.exp)}`, invite: i })), onRow: (r) => openInvite(r.invite, deps) }) : null,
     ),
     page.pairing.state === 'elsewhere' ? note(page.pairing.holder ? `Pairing runs on ${page.pairing.holder.name}; open the console there to connect another agent.` : 'Pairing runs on another of my machines; connect another agent from there.') : page.connectClosed ? null : el('div', { class: 'page-primary' }, connect),
+    reportsRes.ok && reportsRes.data.show ? reportsBlock(page.agents) : null,
     footLink(),
   ));
   // The agent's "paste the invite on the dashboard" link (src/threadline/pairingDashboardLink.ts)
@@ -266,6 +267,35 @@ function openInvite(i, deps) {
     status.textContent = w.text; if (w.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); else cancel.disabled = false;
   });
   sheet({ title: 'Unused invitation' }, story([{ label: 'State', text: 'not used yet' }, { label: 'Expires', text: localTime(i.exp) }]), el('div', { class: 'sheet-actions' }, own, cancel), status, details(i, ['iid', 'state', 'exp', 'createdAt']));
+}
+
+// ── Reports other owners chose to send here (the words only after the PIN) ────
+function reportsBlock(agents) {
+  const status = el('p', { class: 'action-status', role: 'status' });
+  const open = el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Read reports received here' });
+  open.addEventListener('click', async () => {
+    const pin = await askPin({ title: 'Read these reports', explain: 'Enter your dashboard PIN to read reports their owners chose to share. I don’t save your PIN.', adapter: 'body' });
+    if (!pin) return;
+    status.textContent = 'Reading…';
+    const r = await send('/threadline/report-texts/read', pin);
+    pin.pin = '';
+    status.textContent = r.ok ? '' : r.data.error || 'That did not work.';
+    if (!r.ok) return;
+    const { texts, more, unreadable } = r.data;
+    const nameOf = (fp) => { const a = agents.find((x) => x.fp === fp); return a ? a.name : `Agent ${fp.slice(0, 8)}`; };
+    const list = () => sheet({ title: 'Reports received here' },
+      section({ id: 'reports', title: 'Newest first', rows: texts.map((t) => ({ key: `${t.from}.${t.reportId}`, main: t.title, sub: `${nameOf(t.from)} · ${new Date(t.receivedAt).toLocaleDateString()}`, t })), empty: 'No report has arrived.', onRow: ({ t }) => one(t) }),
+      more ? note('Only the newest 200 are shown.') : null,
+      unreadable ? note(unreadable === 1 ? 'One record could not be read.' : `${unreadable} records could not be read.`) : null,
+      note('Kept on this machine for 90 days, or until the owner takes a report back.'));
+    const back = () => el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Back to the list', onclick: list });
+    const one = (t) => sheet({ title: t.title },
+      el('p', { class: 'confirm-text report-words', text: t.text }),
+      story([{ label: 'From', text: nameOf(t.from) }, { label: 'Arrived', text: new Date(t.receivedAt).toLocaleString() }, { label: 'What its owner agreed to', text: t.use }, { label: 'May an AI read it', text: t.aiMayRead ? 'Yes' : 'No' }]),
+      details(t, ['from', 'reportId', 'type', 'instarVersion']), back());
+    list();
+  });
+  return el('div', { class: 'page-primary' }, open, status);
 }
 
 // ── One agent ────────────────────────────────────────────────────────────────

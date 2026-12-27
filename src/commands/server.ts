@@ -24760,6 +24760,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         relayUrl: config.threadline?.relayUrl,
         visibility: config.threadline?.visibility,
         capabilities: config.threadline?.capabilities,
+        receiveReportTexts: config.feedback?.receiveTexts === true,
         // Secure A2A Verified Pairing (spec §3.10). Live reader so credentialShareEnforced
         // takes effect without a restart. `enabled` rides the developmentAgent gate when
         // omitted (dev-live, dark-fleet); when off the inbound gate is a pass-through.

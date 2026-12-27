@@ -533,6 +533,11 @@ export class Ledger implements LedgerReader, LedgerWriter {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM requests WHERE state IN ('pending', 'needs-full')").get() as { n: number }).n;
   }
 
+  readCount(): number | undefined {
+    if (!this.db) return undefined;
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM requests WHERE state = 'classified'").get() as { n: number }).n;
+  }
+
   eventsForKey(procedureKey: string): EventRow[] {
     if (!this.db) return [];
     return (this.db.prepare('SELECT * FROM events WHERE procedure_key = ? ORDER BY at DESC').all(procedureKey) as Record<string, unknown>[]).map(eventFromRow);

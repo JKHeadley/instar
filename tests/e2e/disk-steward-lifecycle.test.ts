@@ -21,7 +21,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createDiskSteward } from '../../src/monitoring/diskSteward/wiring.js';
 import { CLEANERS, cleanupMarkDir, markCleanupOff, readCleanup } from '../../src/monitoring/diskSteward/cleanupMark.js';
 import { AgentWorktreeReclaimRunner } from '../../src/monitoring/agentWorktreeReclaimRunner.js';
-import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
+import { peerAuthRefusals } from '../../src/core/peerAuthRefusals.js';
 
 const AUTH = 'test-e2e-disk-steward';
 const DIST_MAIN = path.resolve(__dirname, '../../dist/monitoring/diskStewardMain.js');
@@ -148,6 +149,26 @@ describe('Disk Steward E2E lifecycle', () => {
       expect(acked.mock.calls).toEqual([['m_m5', 'm5-low', 'posted']]);
       expect(bearer).not.toHaveBeenCalled();
     } finally { peerTargets = () => []; signedAck = undefined; installPoolRouteGet(null); vi.unstubAllGlobals(); }
+  });
+
+  it('a machine that refuses the token but answers signed: health says actions there are refused, not that its state is missing', async () => {
+    peerAuthRefusals.resetForTesting(); // the case above has just read this machine by signed call
+    peerTargets = () => [{ machineId: 'm_m5', url: 'https://m5.dawn-tunnel.dev', kind: 'cloudflare', allowed: true, ropes: [] }];
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ machine: { id: 'm_m5', name: 'M5 Pro' }, measured: true }) } }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Invalid auth token' }, { status: 403 })));
+    const notices = async (): Promise<string[]> => {
+      const res = await request(server.getApp()).get('/health').set({ Authorization: `Bearer ${AUTH}` });
+      return (res.body.degradationSummary as string[]).filter((line) => line.includes('m_m5'));
+    };
+    try {
+      const refused = await poolPeerFetch(undefined, { machineId: 'm_m5', url: 'https://m5.dawn-tunnel.dev', kind: 'cloudflare' }, '/sessions/spawn',
+        { method: 'POST', headers: { Authorization: `Bearer ${AUTH}` } });
+      expect(refused.status).toBe(403);
+      expect(await notices()).toEqual([expect.stringContaining('pool reads leave it out')]);
+      const read = await request(server.getApp()).get('/disk-steward?scope=pool').set({ Authorization: `Bearer ${AUTH}` });
+      expect(read.body.peers[0]).toMatchObject({ machineId: 'm_m5', status: { measured: true } });
+      expect(await notices()).toEqual([expect.stringMatching(/refused a call from this machine by the older sign-in method.*reading its state by signed call works/)]);
+    } finally { peerTargets = () => []; peerAuthRefusals.recordAccepted('m_m5'); installPoolRouteGet(null); vi.unstubAllGlobals(); }
   });
 
   it('test-agent rung: a real prune child removes only the old Xcode-named build folder and the npm cache', () => {

@@ -138,6 +138,8 @@ export interface LedgerReader {
   /** Every key with ≥1 classified request, with counts. */
   keys(): Array<{ procedureKey: string; requests: number; verifiedRequests: number; lastAt: string }>;
   pendingCount(): number;
+  /** Judged requests the ledger still holds, also those judged not repeatable (`keys()` leaves them out). Undefined = it cannot be read now. */
+  readCount?(): number | undefined;
   /** Review events for a key (`improve` flips, reviewer requests), newest first. Slice 3 consumes. */
   eventsForKey(procedureKey: string): EventRow[];
 }
@@ -151,7 +153,8 @@ export interface SkillLearningStatus {
   machine: string;
   enabled: boolean;
   mode: SkillLearningMode;
-  counts: { requests: number; verified: number; keys: number; proposals: number; skills: number };
+  /** `read`: judged requests the ledger still holds; absent when it cannot be read. `requests`: only those of them that belong to something repeatable. */
+  counts: { read?: number; requests: number; verified: number; keys: number; proposals: number; skills: number };
   channels: { telegram: 'measured' | 'unmeasurable'; slack: 'support-only' | 'unmeasurable'; app: 'unmeasurable' };
   pendingBacklog: number;
   classifierFailures24h: number;
