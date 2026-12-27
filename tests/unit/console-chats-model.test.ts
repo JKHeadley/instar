@@ -719,6 +719,35 @@ it('does not let an older history response overwrite a newer reaction revision',
 });
 
 describe('conversation inbox', () => {
+  it('counts one working and three waiting projects beyond fifty newer chats and fills the row once', () => {
+    const newer = m.listRows({ conversations: Array.from({ length: 50 }, (_, i) => ({
+      platform: 'telegram', id: i + 1, title: 'Walk ' + i, lastActivity: '2026-10-05T12:00:00Z',
+    })) });
+    const projects = ['Bridge', 'Wharf', 'Canal', 'Lake'].map((title, i) => ({
+      conversationKey: 'telegram:' + (51 + i), title, conversationName: title, chatActivity: i ? 'waiting' : 'working',
+    }));
+    const data = { complete: true, projects };
+    const before = m.inboxSections(newer, data, null);
+    expect(before.working.map(r => r.key)).toEqual(['telegram:51']);
+    expect(before.waiting.map(r => r.title)).toEqual(['Canal', 'Lake', 'Wharf']);
+    expect(before.other).toEqual(newer);
+    const loaded = m.listRows({ conversations: [{ platform: 'telegram', id: 52, title: 'Wharf',
+      lastActivity: '2026-10-01T12:00:00Z', lastPreview: 'On the pier', unreadCount: 2 }] });
+    const after = m.inboxSections([...newer, ...loaded], data, null);
+    expect(after.waiting.map(r => r.title)).toEqual(['Wharf', 'Canal', 'Lake']);
+    expect(after.waiting[0]).toEqual(loaded[0]);
+  });
+
+  it('omits ambiguous and Chief projects and never invents recent chats from an incomplete list', () => {
+    const projects = ['telegram:8', 'telegram:8', 'telegram:9', UUID].map(conversationKey => ({
+      conversationKey, title: 'River', conversationName: 'River', chatActivity: 'working',
+    }));
+    const split = m.inboxSections([], { complete: true, projects }, 'telegram:9');
+    expect(split.working.map(r => r.key)).toEqual(['app:' + UUID]);
+    expect(split.other).toEqual([]);
+    expect(m.inboxSections([], { complete: false, projects }, null)).toEqual({ working: [], waiting: [], other: [] });
+  });
+
   it('folds only positive background signals and never counts a request from unread messages', () => {
     const rows = m.listRows({ conversations: Array.from({ length: 9 }, (_, i) => ({ platform: 'telegram', id: i+1, unreadCount: 3 })) });
     const projects = rows.map((r, i) => ({ conversationKey: r.key, state: 'moving', chatActivity: i === 2 ? 'waiting' : 'working' }));

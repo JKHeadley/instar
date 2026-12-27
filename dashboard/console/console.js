@@ -789,6 +789,7 @@ function groupParts(g, { asSection = false } = {}) {
         el('div', { class: 'eyebrow', text: g.label }),
         el('h1', { text: g.question }),
       ),
+    ...(asSection && ['work', 'capacity'].includes(g.id) ? [el('p', { class: 'card-line', text: g.question })] : []),
     // Under Agent, a page Fleet already lists, or a front door's own page, is not repeated in its section.
     el('div', { class: 'tiles' }, [...g.tabs.filter((t) => !asSection || !(FLEET_TILES.some((f) => f.id === t.id) || FRONT_DOOR_TABS.includes(t.id))).map((t) => (t.probe ? probedTile(t) : tile(t))), ...tileHosts]),
     ...extras.filter((n) => !tileHosts.includes(n)),

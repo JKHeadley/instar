@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-inbox-numbers-and-two-headings",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T18:07:48.096Z",
+  "artifactPath": "upgrades/side-effects/group-inbox-numbers-and-two-headings.md",
+  "artifactSha256": "c4ea278b6a46521e03c9564cf336f9885c188c16a2fe081697d8e97aaa8ba16d",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/console.js",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of what the dashboard shows; no new route, setting, store or right is added.",
+  "eli16Path": "upgrades/side-effects/inbox-numbers-and-two-headings.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-inbox-numbers-and-two-headings.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "638f41f5ff06812e1a422ca83946e0623b8301ab4987910acc48268da1cce11a",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T18:07:49.008Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

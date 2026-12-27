@@ -989,6 +989,27 @@ describe('Conversations page', () => {
     expect(dom.window.localStorage.getItem('instar_chats_list_view')).toBe('all');
   });
 
+  it('opens an unloaded project chat from Inbox without showing a time or unread badge', async () => {
+    const { idb } = await seeded();
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...LIST(), pinnedRows: [LIST().conversations[3]] } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
+        { conversationKey: 'telegram:4', chatActivity: 'waiting' },
+        { conversationKey: 'telegram:87', chatActivity: 'waiting', title: 'Brook', conversationName: 'Brook' },
+      ] } };
+    }, '#/work/chats', idb);
+    const inbox = () => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === 'Inbox');
+    await vi.waitFor(() => expect(inbox()?.hidden).toBe(false));
+    inbox()!.click();
+    doc.querySelector<HTMLButtonElement>('.chat-inbox-toggle[data-section="waiting"]')!.click();
+    const row = doc.querySelector<HTMLAnchorElement>('a.chat-row[href="#/work/chats?c=telegram%3A87"]');
+    expect(row?.querySelector('.chat-row-title')?.textContent).toBe('Brook');
+    expect(row?.querySelector('.chat-row-preview')?.textContent).toBe('Open to see messages');
+    expect(row?.querySelector('.chat-row-time, .chat-unread')).toBeNull();
+    expect([...doc.querySelectorAll('.chat-row-title')].map(n => n.textContent)).toEqual(['Chief of Staff', 'Deep', 'Brook']);
+  });
+
   it('a group linked to a tracked project shows the project mark, its status chip and, open, an "Open project" link; plain groups stay plain', async () => {
     const { idb } = await seeded();
     const effB = { kind: 'effort', id: 'eff-b' };

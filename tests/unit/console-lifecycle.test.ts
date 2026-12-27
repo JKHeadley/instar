@@ -172,6 +172,13 @@ describe('console routing lifecycle (jsdom)', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
   afterEach(() => { vi.useRealTimers(); });
 
+  it('explains Work and Capacity directly under their Agent headings', async () => {
+    const doc = await boot('#/agent');
+    expect(doc.querySelector('#agent-work + p')?.textContent).toBe('What is being done, and what was promised?');
+    expect(doc.querySelector('#agent-capacity + p')?.textContent).toBe('What do I run on, and what does it cost?');
+    expect(doc.querySelectorAll('.agent-section-title + p')).toHaveLength(2);
+  });
+
   it('leaves at most one 30 s refresh timer after many switches', async () => {
     await boot('#/home');
     for (let i = 0; i < 6; i++) {
