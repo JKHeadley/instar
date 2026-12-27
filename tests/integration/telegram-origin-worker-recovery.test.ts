@@ -31,7 +31,7 @@ async function harness(storageTimeouts: { requestTimeoutMs?: number; stallTimeou
   });
   vi.stubGlobal('fetch', network);
   const runtime = await TelegramOriginRuntime.open({
-    storage: { stateDir, agentId: 'echo', requestTimeoutMs: storageTimeouts.requestTimeoutMs ?? 200,
+    capacityQuietMs: 0, storage: { stateDir, agentId: 'echo', requestTimeoutMs: storageTimeouts.requestTimeoutMs ?? 200,
       stallTimeoutMs: storageTimeouts.stallTimeoutMs ?? 800,
       restart: { baseDelayMs: 50, maxDelayMs: 200, maxAttempts: 3, healthyWindowMs: 1 } },
     workerUrl: worker,

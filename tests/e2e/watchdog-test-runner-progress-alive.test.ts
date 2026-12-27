@@ -226,7 +226,7 @@ describe('E2E: a real test run past the floor is spared while it is still workin
     expect(fs.existsSync(pidFile), 'an orphaned burner never signals ready').toBe(false);
   });
 
-  function watchdog() {
+  function watchdog(stateName = 'state') {
     const sm = {
       listRunningSessions: vi.fn(() => [{ tmuxSession: 'echo-real-suite', framework: 'claude-code' }]),
       captureOutput: vi.fn(() => 'RUN  v2.1.9\n ✓ tests/unit/a.test.ts (12 tests)'),
@@ -235,7 +235,7 @@ describe('E2E: a real test run past the floor is spared while it is still workin
       isSessionAlive: vi.fn(() => true),
     };
     const wd = new SessionWatchdog({
-      stateDir: path.join(dir, 'state'),
+      stateDir: path.join(dir, stateName),
       sessions: { tmuxPath: 'tmux' },
       // The same shape server.ts passes, including the 30-minute ceiling that
       // makes every fail-closed path vote to interrupt past the floor.
@@ -314,53 +314,56 @@ describe('E2E: a real test run past the floor is spared while it is still workin
     expect(npmRow!.cpuMs, 'the production snapshot must carry a CPU reading').toBeTypeOf('number');
   }, 40_000);
 
-  it('does not judge or interrupt it, and says why, while its CPU time is climbing', async () => {
-    const { wd, judge, signal, realSnapshot } = watchdog();
-    const snapshot = agedSnapshot(realSnapshot);
-    await waitForSuite(snapshot);
+  describe('two polls a real sample gap apart', () => {
+    // Two watchdogs watch the same run through the same gap: one reads its real CPU time, the other
+    // reads each pid's CPU pinned to its first value (the shape of a run that is alive but doing
+    // nothing, which a test cannot produce from a real suite on demand). Nothing else is shared.
+    let working: ReturnType<typeof watchdog>;
+    let idle: ReturnType<typeof watchdog>;
     const logs: string[] = [];
-    const spy = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
-    try {
-      (wd as any).getChildProcesses = vi.fn(snapshot);
-      // Two polls a real interval apart: a process at full tilt accrues far
-      // more than the 1s of CPU the bound asks for.
-      await (wd as any).checkSession('echo-real-suite');
-      await delay(POLL_GAP_MS);
-      await (wd as any).checkSession('echo-real-suite');
-    } finally {
-      spy.mockRestore();
-    }
-    expect(judge, 'a working test run must never reach the stuck judge').not.toHaveBeenCalled();
-    expect(signal, 'a working test run must never be signalled').not.toHaveBeenCalled();
-    // Proof the sparing came from the MEASUREMENT, not merely from the floor:
-    // the floor is expired at 61 minutes, so this line can only appear when a
-    // real CPU delta was observed.
-    expect(logs.join('\n')).toMatch(/protected wait \(test-runner(?:-ancestor)?, still working\)/);
-  }, 90_000);
-
-  it('still interrupts — and now announces — a run whose CPU time has stopped moving', async () => {
-    const { wd, judge, signal, realSnapshot } = watchdog();
-    await waitForSuite(agedSnapshot(realSnapshot));
-    // Everything stays real except that each pid's CPU reading is pinned to
-    // its first value: the shape of a run that is alive but doing nothing,
-    // which a test cannot produce from a real suite on demand.
-    const frozen = new Map<number, number>();
-    (wd as any).getChildProcesses = vi.fn(agedSnapshot(realSnapshot, frozen));
     const seen: any[] = [];
-    wd.on('intervention', (e) => seen.push(e));
-    await (wd as any).checkSession('echo-real-suite');
-    await delay(POLL_GAP_MS);
-    await (wd as any).checkSession('echo-real-suite');
-    expect(judge, 'an idle run past the floor is still handed to the judge').toHaveBeenCalled();
-    expect(signal).toHaveBeenCalled();
-    expect(seen.length, 'the interruption must be recorded once').toBeGreaterThan(0);
-    const testRunEvent = seen.find((e) => e.stuckCommandKind);
-    expect(testRunEvent, 'the event must name this as a test run — the notice depends on it').toBeDefined();
-    const msg = formatWatchdogUserMessage(testRunEvent);
-    expect(msg, 'an interrupted test run must produce a user-facing line').not.toBeNull();
-    expect(msg).toMatch(/61 minutes/);
-    expect(msg).toMatch(/run again/i);
-  }, 90_000);
+
+    beforeAll(async () => {
+      working = watchdog('state-working');
+      idle = watchdog('state-idle');
+      const snapshot = agedSnapshot(working.realSnapshot);
+      await waitForSuite(snapshot);
+      (working.wd as any).getChildProcesses = vi.fn(snapshot);
+      (idle.wd as any).getChildProcesses = vi.fn(agedSnapshot(idle.realSnapshot, new Map<number, number>()));
+      idle.wd.on('intervention', (e) => seen.push(e));
+      const pollBoth = async () => {
+        // Only the working run's own lines are collected.
+        const spy = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
+        try { await (working.wd as any).checkSession('echo-real-suite'); } finally { spy.mockRestore(); }
+        await (idle.wd as any).checkSession('echo-real-suite');
+      };
+      // A process at full tilt accrues far more than the 1s of CPU the bound asks for in this gap.
+      await pollBoth();
+      await delay(POLL_GAP_MS);
+      await pollBoth();
+    }, 90_000);
+
+    it('does not judge or interrupt it, and says why, while its CPU time is climbing', () => {
+      expect(working.judge, 'a working test run must never reach the stuck judge').not.toHaveBeenCalled();
+      expect(working.signal, 'a working test run must never be signalled').not.toHaveBeenCalled();
+      // Proof the sparing came from the MEASUREMENT, not merely from the floor:
+      // the floor is expired at 61 minutes, so this line can only appear when a
+      // real CPU delta was observed.
+      expect(logs.join('\n')).toMatch(/protected wait \(test-runner(?:-ancestor)?, still working\)/);
+    });
+
+    it('still interrupts — and now announces — a run whose CPU time has stopped moving', () => {
+      expect(idle.judge, 'an idle run past the floor is still handed to the judge').toHaveBeenCalled();
+      expect(idle.signal).toHaveBeenCalled();
+      expect(seen.length, 'the interruption must be recorded once').toBeGreaterThan(0);
+      const testRunEvent = seen.find((e) => e.stuckCommandKind);
+      expect(testRunEvent, 'the event must name this as a test run — the notice depends on it').toBeDefined();
+      const msg = formatWatchdogUserMessage(testRunEvent);
+      expect(msg, 'an interrupted test run must produce a user-facing line').not.toBeNull();
+      expect(msg).toMatch(/61 minutes/);
+      expect(msg).toMatch(/run again/i);
+    });
+  });
 });
 
 it('spares the real HTTPS transport while a local git push runs its pre-push test hook', async () => {

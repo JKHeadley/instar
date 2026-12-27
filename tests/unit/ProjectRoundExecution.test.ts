@@ -18,7 +18,7 @@
  * skill on PATH.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,8 +61,19 @@ const someVerified = (verifiedIds: string[], regressedIds: string[]): MergedVeri
 function makeStateDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'pre-state-'));
 }
+let repoTemplate: string | undefined;
+afterAll(() => {
+  if (repoTemplate) SafeFsExecutor.safeRmSync(repoTemplate, { recursive: true, force: true, operation: 'tests/unit/ProjectRoundExecution.test.ts:template' });
+});
+/** A private copy, per case, of one repository built once: six git processes per file instead of per case. */
 function makeGitRepo(): string {
+  repoTemplate ??= buildGitRepo();
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-target-'));
+  fs.cpSync(repoTemplate, d, { recursive: true });
+  return d;
+}
+function buildGitRepo(): string {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-template-'));
   SafeGitExecutor.run(['init', '-q'], { cwd: d, operation: 'tests/unit/ProjectRoundExecution.test.ts:makeGitRepo' });
   // A commit is required before `git worktree add --detach` will succeed.
   SafeGitExecutor.run(['config', 'user.email', 'test@test'], { cwd: d, operation: 'cfg' });
@@ -209,6 +220,8 @@ describe('ProjectRoundExecution.runRound', () => {
       tracker, projectId: 'p-stale-lease', roundIndex: 0, targetRepoPath: targetRepo,
       initialWorkdir: targetRepo,
       launchProfile: { framework: 'codex-cli', model: 'gpt-6.2-sol', binaryPath },
+      // The launched child exits 23 at once; relaunching it would only sit out the 1 s and 2 s pauses.
+      ...(changed ? {} : { maxResumeAttempts: 1 }),
       verifyMergedItems: async (ids) => notLanded(ids),
     }, {
       stateDir,
@@ -665,27 +678,7 @@ describe('ProjectRoundExecution.runRound', () => {
     expect(r.mergedItemIds).toEqual(['i1']);
   });
 
-  it('worktree path is allocated for the first item', async () => {
-    await newProject(tracker, 'p-wt', ['i1'], targetRepo);
-    await runRound(
-      {
-        tracker,
-        projectId: 'p-wt',
-        roundIndex: 0,
-        targetRepoPath: targetRepo,
-        spawnCommand: 'bash',
-        spawnArgs: ['-c', 'exit 0'],
-        pollIntervalMs: 50,
-        sigtermGraceMs: 100,
-        verifyMergedItems: async (ids) => notLanded(ids),
-      },
-      { stateDir }
-    );
-    const wt = ProjectRoundWorktrees.pathFor({ targetRepoPath: targetRepo, projectId: 'p-wt', roundIndex: 0, itemId: 'i1' });
-    expect(fs.existsSync(wt)).toBe(true);
-  });
-
-  it('appends .worktrees/ to .git/info/exclude on first allocation', async () => {
+  it('allocates a worktree for the first item and appends .worktrees/ to .git/info/exclude', async () => {
     await newProject(tracker, 'p-ex', ['i1'], targetRepo);
     await runRound(
       {
@@ -701,6 +694,8 @@ describe('ProjectRoundExecution.runRound', () => {
       },
       { stateDir }
     );
+    const wt = ProjectRoundWorktrees.pathFor({ targetRepoPath: targetRepo, projectId: 'p-ex', roundIndex: 0, itemId: 'i1' });
+    expect(fs.existsSync(wt)).toBe(true);
     const exclude = fs.readFileSync(path.join(targetRepo, '.git', 'info', 'exclude'), 'utf-8');
     expect(exclude).toContain('.worktrees/');
   });
@@ -721,8 +716,8 @@ describe('ProjectRoundExecution.runRound', () => {
  * These tests use a genuinely nonexistent binary, so the ENOENT is REAL rather
  * than mocked — the same failure the server hit twice on 2026-07-30.
  *
- * DISCRIMINATION: tests 1-3 were run against the pre-change source and FAIL
- * there. Test 4 is a CONTROL — it passes on both revisions and is included to
+ * DISCRIMINATION: the first test's assertions were run against the pre-change source
+ * and FAIL there. The second test is a CONTROL — it passes on both revisions and is included to
  * prove the ordinary exit path is untouched, not as evidence for this change.
  */
 describe('ProjectRoundExecution.runRound — child that cannot start', () => {
@@ -742,7 +737,7 @@ describe('ProjectRoundExecution.runRound — child that cannot start', () => {
 
   const MISSING_BINARY = '/nonexistent/instar-test-definitely-not-a-real-binary';
 
-  it('DISCRIMINATING: an unstartable child resolves as a failed round instead of crashing the process', async () => {
+  it('DISCRIMINATING: an unstartable child resolves as a failed round that names the start failure and spends no resume attempt', async () => {
     await newProject(tracker, 'p-nospawn', ['i1'], targetRepo);
     const r = await runRound(
       {
@@ -762,48 +757,12 @@ describe('ProjectRoundExecution.runRound — child that cannot start', () => {
     expect(tracker.get('p-nospawn')?.rounds?.[0]?.lastChildExit).toMatchObject({
       code: null, signal: null, startFailed: true,
     });
-  });
-
-  it('DISCRIMINATING: the reason NAMES the start failure rather than reporting exhausted attempts', async () => {
-    await newProject(tracker, 'p-reason', ['i1'], targetRepo);
-    const r = await runRound(
-      {
-        tracker,
-        projectId: 'p-reason',
-        roundIndex: 0,
-        targetRepoPath: targetRepo,
-        spawnCommand: MISSING_BINARY,
-        spawnArgs: [],
-        pollIntervalMs: 50,
-        sigtermGraceMs: 100,
-        verifyMergedItems: async (ids) => notLanded(ids),
-      },
-      { stateDir }
-    );
     // The honest cause, not a proxy for it.
     expect(r.reason).toMatch(/could not start/i);
     expect(r.reason).toMatch(/ENOENT/);
     // "attempts exhausted" would be a TRUE-sounding but WRONG reason: the
     // problem is not that retries ran out, it is that the binary is not there.
     expect(r.reason).not.toMatch(/attempts exhausted/i);
-  });
-
-  it('DISCRIMINATING: a start failure does not burn the resume-attempt budget', async () => {
-    await newProject(tracker, 'p-noresume', ['i1'], targetRepo);
-    const r = await runRound(
-      {
-        tracker,
-        projectId: 'p-noresume',
-        roundIndex: 0,
-        targetRepoPath: targetRepo,
-        spawnCommand: MISSING_BINARY,
-        spawnArgs: [],
-        pollIntervalMs: 50,
-        sigtermGraceMs: 100,
-        verifyMergedItems: async (ids) => notLanded(ids),
-      },
-      { stateDir }
-    );
     // Relaunching a binary that does not exist cannot succeed, so spending the
     // budget on it only delays the honest answer and mislabels the cause.
     expect(r.resumeAttempts).toBe(0);
@@ -820,6 +779,7 @@ describe('ProjectRoundExecution.runRound — child that cannot start', () => {
         spawnCommand: 'bash',
         spawnArgs: ['-c', 'exit 3'],
         pollIntervalMs: 50,
+        maxResumeAttempts: 2, // one real 1 s pause and one relaunch; the default of 3 adds a 2 s pause
         sigtermGraceMs: 100,
         verifyMergedItems: async (ids) => notLanded(ids),
       },
@@ -827,6 +787,6 @@ describe('ProjectRoundExecution.runRound — child that cannot start', () => {
     );
     expect(r.outcome).toBe('failed');
     expect(r.reason).toMatch(/attempts exhausted/i);
-    expect(r.resumeAttempts).toBeGreaterThan(0);
+    expect(r.resumeAttempts).toBe(2);
   });
 });

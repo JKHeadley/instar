@@ -227,20 +227,24 @@ describe('Telegram origin signed mesh HTTP pipeline', () => {
     expect((await h.send({ ...base, operatorAssertion: h.auditAssertion(query) })).result).toMatchObject({ ok: false });
     expect(h.botNetwork).not.toHaveBeenCalled();
   });
-  it.each(['deadline', 'prepared-at', 'attempts', 'derivations'])('refuses unsigned %s changes before admission or send', async changed => {
+  it('refuses unsigned deadline, prepared-at, attempts and derivations changes before admission or send', async () => {
     const h = await boot();
-    const operation = await h.source.service.runWithSessionToken(h.credential, () => h.source.service.prepareBot({
-      method: 'sendMessage', accountId: '123', executionOwnerMachineId: 'owner',
-      params: { chat_id: '-100123', message_thread_id: 42, text: 'Original bounded intent' },
-    }));
-    if (changed === 'deadline') operation.admission.deadlineAt += 1000;
-    if (changed === 'prepared-at') { operation.admission.preparedAt += 1000; operation.admission.deadlineAt += 1000; }
-    if (changed === 'attempts') operation.admission.maxAttempts--;
-    if (changed === 'derivations') operation.admission.children[0].allowedDerivations = ['signature-renewal'];
-    const response = await h.send({ type: 'telegram-origin', protocol: ORIGIN_MESH_PROTOCOL, action: 'submit', operation });
-    expect(response.result).toMatchObject({ ok: false, reason: 'origin-plan-invalid' });
-    expect(h.botNetwork).not.toHaveBeenCalled();
-    expect((await h.owner.store.listOrigins()).records).toHaveLength(0);
+    // Each change is made to its own freshly signed operation. A refusal leaves nothing behind (checked after
+    // every one), so the four can share the two runtimes.
+    for (const changed of ['deadline', 'prepared-at', 'attempts', 'derivations']) {
+      const operation = await h.source.service.runWithSessionToken(h.credential, () => h.source.service.prepareBot({
+        method: 'sendMessage', accountId: '123', executionOwnerMachineId: 'owner',
+        params: { chat_id: '-100123', message_thread_id: 42, text: 'Original bounded intent' },
+      }));
+      if (changed === 'deadline') operation.admission.deadlineAt += 1000;
+      if (changed === 'prepared-at') { operation.admission.preparedAt += 1000; operation.admission.deadlineAt += 1000; }
+      if (changed === 'attempts') operation.admission.maxAttempts--;
+      if (changed === 'derivations') operation.admission.children[0].allowedDerivations = ['signature-renewal'];
+      const response = await h.send({ type: 'telegram-origin', protocol: ORIGIN_MESH_PROTOCOL, action: 'submit', operation });
+      expect(response.result, changed).toMatchObject({ ok: false, reason: 'origin-plan-invalid' });
+      expect(h.botNetwork, changed).not.toHaveBeenCalled();
+      expect((await h.owner.store.listOrigins()).records, changed).toHaveLength(0);
+    }
   });
   it('refuses execution on a successor owner instead of minting another queue claim for the old plan', async () => {
     const h = await boot();

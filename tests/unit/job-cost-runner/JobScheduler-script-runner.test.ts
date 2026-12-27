@@ -426,7 +426,8 @@ describe('trust at execution time', () => {
 
 describe('a server stop is not a job failure', () => {
   // The script waits for go.txt, so it is certainly still running when the stop is noted.
-  const WAIT = "import fs from 'node:fs'; while (!fs.existsSync('go.txt')) await new Promise((r) => setTimeout(r, 20));\n";
+  // It gives up after 30 s, so a case that fails first leaves no program behind.
+  const WAIT = "import fs from 'node:fs'; const end = Date.now() + 30_000; while (!fs.existsSync('go.txt') && Date.now() < end) await new Promise((r) => setTimeout(r, 20));\n";
 
   it('a script that fails after the stop is left pending and does not raise consecutiveFailures', async () => {
     project = createTempProject();
@@ -461,7 +462,8 @@ describe('a server stop is not a job failure', () => {
 });
 
 describe('overlap, cap, offset (F8)', () => {
-  const SLOW = "await new Promise((r) => setTimeout(r, 800)); console.log('JOB_RESULT ok slow')\n";
+  // Runs until the case writes go.txt, so it is certainly still in flight when the skip is checked.
+  const SLOW = "import fs from 'node:fs'; const end = Date.now() + 30_000; while (!fs.existsSync('go.txt') && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); console.log('JOB_RESULT ok slow')\n";
 
   it('a second trigger while the slug is in flight is skipped already-running', async () => {
     project = createTempProject();
@@ -471,6 +473,7 @@ describe('overlap, cap, offset (F8)', () => {
     s.start();
     expect(await s.triggerJob('probe', 'test')).toBe('triggered');
     expect(await s.triggerJob('probe', 'test')).toBe('skipped');
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
     await waitFor(() => project!.state.getJobState('probe')?.lastResult === 'success');
   });
 
@@ -483,6 +486,7 @@ describe('overlap, cap, offset (F8)', () => {
     for (const slug of ['a1', 'a2', 'a3']) expect(await s.triggerJob(slug, 'test')).toBe('triggered');
     expect(await s.triggerJob('a4', 'test')).toBe('skipped');
     expect((s as any).retryState.has('a4')).toBe(true);
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
     await waitFor(() => ['a1', 'a2', 'a3'].every((x) => project!.state.getJobState(x)?.lastResult === 'success'));
   });
 

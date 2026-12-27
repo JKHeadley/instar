@@ -27,7 +27,7 @@ async function appHarness() {
   const stateDir = temporaryState(), botToken = `123:${randomUUID()}`;
   let lifecycle: OriginSessionLifecycle | undefined;
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 27 } }))));
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir, agentId: 'echo' }, workerUrl: worker,
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir, agentId: 'echo' }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token: botToken, accountId: 'bot-1', chatId: '-100123' },
     isSessionLive: () => true, attachSessionLifecycle: l => { lifecycle = l; }, display: () => ({}),

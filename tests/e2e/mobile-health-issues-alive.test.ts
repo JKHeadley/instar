@@ -4,7 +4,7 @@
  * GET /mobile/health-issues answers 200 for that phone, built from this server's real /health over loopback
  * and the real DegradationReporter. /health keeps its shape: `degraded` stays, and this route only explains it.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,16 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { HEALTH_READ_CACHE_MS } from '../../src/server/mobileHealthRoutes.js';
+
+// The production mount, with one addition: its own `now` option, so the 5 s read cache runs out without waiting.
+const readClock = vi.hoisted(() => ({ aheadMs: 0 }));
+vi.mock('../../src/server/mobileHealthRoutes.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/server/mobileHealthRoutes.js')>();
+  const mountMobileHealthRoutes: typeof original.mountMobileHealthRoutes = (router, deps) =>
+    original.mountMobileHealthRoutes(router, { ...deps, now: () => Date.now() + readClock.aheadMs });
+  return { ...original, mountMobileHealthRoutes };
+});
+const letReadCacheExpire = (): void => { readClock.aheadMs += HEALTH_READ_CACHE_MS + 100; };
 
 const HOST = 'echo-health-issues-e2e.example.dev';
 const servers: AgentServer[] = [];
@@ -105,7 +115,7 @@ describe('owner health reading — production wiring', () => {
 
     // Wiring: an event through the real reporter reaches the phone, sorted by the table.
     reporter.report({ feature: 'GitSync.gitHygiene', primary: 'p', fallback: 'Using the last copy', reason: 'r', impact: 'A sync was late.' });
-    await new Promise((r) => setTimeout(r, HEALTH_READ_CACHE_MS + 100));
+    letReadCacheExpire();
     const r2 = await phone.send('GET', '/mobile/health-issues');
     expect(r2.status).toBe(200);
     const row = r2.body.issues.find((i: { id: string }) => i.id === 'GitSync.gitHygiene');
@@ -126,7 +136,7 @@ describe('owner health reading — production wiring', () => {
     // an event the table doesn't name, so nothing else in this run can be mistaken for it.
     const feature = 'E2eQuickAction.thing';
     reporter.report({ feature, primary: 'p', fallback: 'Using a backup', reason: 'r', impact: 'A thing was late.' });
-    await new Promise((r) => setTimeout(r, HEALTH_READ_CACHE_MS + 100));
+    letReadCacheExpire();
     const shown = await phone.send('GET', '/mobile/health-issues');
     expect(shown.body.issues.find((i: { id: string }) => i.id === feature)).toMatchObject({ impact: 'unclassified', choices: ['snooze', 'hide', 'ignore'] });
     const eventCount = async () => (await auth(request(app).get('/health/degradations'))).body.events.filter((e: { feature: string }) => e.feature === feature).length;
@@ -141,7 +151,7 @@ describe('owner health reading — production wiring', () => {
     expect((await phone.send('POST', '/mobile/health-issues/choices/undo', { key: feature })).status).toBe(200);
 
     // Ignore completely: the real reporter stops recording it, and the running /health stops counting it.
-    await new Promise((r) => setTimeout(r, HEALTH_READ_CACHE_MS + 100));
+    letReadCacheExpire();
     const before = (await request(app).get('/health')).body.degradations as number;
     const ignored = await phone.send('POST', '/mobile/health-issues/choices', { id: feature, keys: [feature], choice: 'ignore' });
     expect(ignored.status).toBe(200);

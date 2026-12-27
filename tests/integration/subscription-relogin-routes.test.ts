@@ -185,9 +185,21 @@ describe('/subscription-relogin routes', () => {
     let lateReads = 0;
     let fastReads = 0;
     const late = express();
+    // The first 5 s limit belongs to the first peer (machine-2). It runs out when that peer has received the
+    // read it never answers, instead of 5 s later. Every other limit is the real one.
+    const firstLimit = new AbortController();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      limits.push(ms);
+      return limits.length === 1 ? firstLimit.signal : realTimeout(ms);
+    });
     late.get('/subscription-relogin', (_req, res) => {
       lateReads += 1;
-      if (lateReads === 1) return; // First read never responds.
+      if (lateReads === 1) { // First read never responds.
+        firstLimit.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+        return;
+      }
       res.json({ enabled: true, episodes: [], config: { mode: 'approval' } });
     });
     const fast = express();
@@ -198,7 +210,13 @@ describe('/subscription-relogin routes', () => {
     const a = await listen(late); const b = await listen(fast);
     extraServers.push(a, b);
     peerUrls = [{ machineId: 'machine-2', url: a.url }, { machineId: 'machine-3', url: b.url }];
-    const list = await api('/subscription-relogin?scope=pool&retryTimeout=1');
+    let list: Awaited<ReturnType<typeof api>>;
+    try {
+      list = await api('/subscription-relogin?scope=pool&retryTimeout=1');
+    } finally {
+      timeout.mockRestore();
+    }
+    expect(limits).toEqual([5_000, 5_000, 8_000]);
     expect(list.body.pool.failed).toEqual([]);
     expect(list.body.pool.configs).toEqual(expect.arrayContaining([
       expect.objectContaining({ machineId: 'machine-2', mode: 'approval' }),

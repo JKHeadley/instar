@@ -275,14 +275,18 @@ describe('the hook script', () => {
     deny.close();
     const silent = await serve(null);
     fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ port: silent.port }));
+    const blocking = tmp();
+    fs.mkdirSync(path.join(blocking, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(blocking, '.instar', 'config.json'), JSON.stringify({ port: silent.port, orgPolicy: { actions: { mode: 'block', blockingApproved: true } } }));
+    // Each hook sits out its own 9 s deadline, so the two modes wait side by side, each in its own project.
     const t0 = Date.now();
-    const unanswered = JSON.parse((await runHook(project, silent, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput;
+    const [observed, blocked] = await Promise.all([project, blocking].map((dir) => runHook(dir, silent, { tool_name: 'Bash', tool_input: {} })));
+    const unanswered = JSON.parse(observed.stdout).hookSpecificOutput;
     expect(unanswered).toMatchObject({ additionalContext: expect.stringContaining("didn't answer") });
     expect(unanswered.additionalContext).toContain('so it was not checked');
     expect(unanswered.additionalContext).not.toContain('ask your person');
     expect(Date.now() - t0).toBeLessThan(11000);
-    fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ port: silent.port, orgPolicy: { actions: { mode: 'block', blockingApproved: true } } }));
-    expect(JSON.parse((await runHook(project, silent, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
     silent.close();
   }, 40000);
 

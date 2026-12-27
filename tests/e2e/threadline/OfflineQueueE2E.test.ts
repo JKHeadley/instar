@@ -6,11 +6,12 @@
  * queue limits, TTL expiry, and delivery notifications.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { RelayClient } from '../../../src/threadline/client/RelayClient.js';
 import { computeFingerprint, deriveX25519PublicKey } from '../../../src/threadline/client/MessageEncryptor.js';
 import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
+import { waitFor } from '../../helpers/setup.js';
 import type { MessageEnvelope, AckFrame, DeliveryExpiredFrame } from '../../../src/threadline/relay/types.js';
 
 describe('Offline Queue E2E', () => {
@@ -211,6 +212,12 @@ describe('Offline Queue E2E', () => {
   // ── TTL Expiry ────────────────────────────────────────────────────
 
   describe('TTL expiry', () => {
+    /** Expire as if the 5 s lifetime (plus a second) had passed; the queue reads only Date.now. */
+    const expireAfterTtl = (): MessageEnvelope[] => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6_000);
+      try { return server.offlineQueue.expireMessages(); } finally { clock.mockRestore(); }
+    };
+
     it('expired messages are not delivered on reconnect', async () => {
       const alice = makeClient(aliceIdentity, 'alice');
       await alice.connect();
@@ -222,11 +229,8 @@ describe('Offline Queue E2E', () => {
 
       expect(server.offlineQueue.getDepth(bobFingerprint)).toBe(1);
 
-      // Wait for TTL to expire (5 seconds default + margin)
-      await new Promise(r => setTimeout(r, 6000));
-
       // Manually expire (timer interval is 30s, too long for tests)
-      server.offlineQueue.expireMessages();
+      expireAfterTtl();
 
       // Bob connects — should NOT receive the expired message
       const bob = makeClient(bobIdentity, 'bob');
@@ -245,9 +249,7 @@ describe('Offline Queue E2E', () => {
     it('sender receives delivery_expired notification', async () => {
       const alice = makeClient(aliceIdentity, 'alice');
       const expiryNotifications: DeliveryExpiredFrame[] = [];
-
-      // Listen for delivery_expired frames on the raw socket
-      alice.on('delivery_expired', (frame: DeliveryExpiredFrame) => {
+      alice.on('delivery-expired', (frame: DeliveryExpiredFrame) => {
         expiryNotifications.push(frame);
       });
 
@@ -257,35 +259,22 @@ describe('Offline Queue E2E', () => {
       alice.sendMessage(makeEnvelope(aliceFingerprint, bobFingerprint, 'notify-expire'));
       await new Promise(r => setTimeout(r, 100));
 
-      // Wait for TTL
-      await new Promise(r => setTimeout(r, 6000));
+      const expired = expireAfterTtl();
+      expect(expired.map(env => env.messageId)).toEqual(['notify-expire']);
 
-      // Manually trigger expiry and notification
-      const expired = server.offlineQueue.expireMessages();
-      // Notifications are sent through the expiry callback wired in RelayServer
-      // We need to trigger the callback manually since we bypassed the timer
-      for (const env of expired) {
-        const senderSocket = server.connections.getSocket(env.from);
-        if (senderSocket) {
-          senderSocket.send(JSON.stringify({
-            type: 'delivery_expired',
-            messageId: env.messageId,
-            recipientId: env.to,
-            queuedAt: env.timestamp,
-          }));
-        }
-      }
-      await new Promise(r => setTimeout(r, 200));
+      // The queue's own 30 s timer hands expired messages to the callbacks RelayServer registered.
+      // Do that step by hand: the server's callback, its frame and the client's event are the real ones.
+      const { expiryCallbacks } = server.offlineQueue as unknown as { expiryCallbacks: Array<(expired: MessageEnvelope[]) => void> };
+      for (const callback of expiryCallbacks) callback(expired);
 
-      // Check if Alice received the notification (through raw message handler)
-      // Note: RelayClient may not have a specific handler for delivery_expired,
-      // so we verify the queue side instead
-      expect(expired.length).toBeGreaterThanOrEqual(1);
-      expect(expired[0].messageId).toBe('notify-expire');
+      await waitFor(() => expiryNotifications.length > 0);
+      expect(expiryNotifications).toEqual([
+        expect.objectContaining({ type: 'delivery_expired', messageId: 'notify-expire', recipientId: bobFingerprint }),
+      ]);
 
       alice.disconnect();
       await new Promise(r => setTimeout(r, 100));
-    }, 10_000);
+    });
   });
 
   // ── Health Endpoint ───────────────────────────────────────────────

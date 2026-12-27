@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseAgySelectedModel, runAgyOneShot } from '../../src/providers/adapters/antigravity-cli/transport/agyOneShot.js';
+import { AGY_ONESHOT_KILL_GRACE_MS, parseAgySelectedModel, runAgyOneShot } from '../../src/providers/adapters/antigravity-cli/transport/agyOneShot.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
 import { makeSignedInAgyHome, setFakeAgyControl, writeFakeAgy } from '../helpers/fakeAgy.js';
@@ -119,10 +119,21 @@ describe('runAgyOneShot', () => {
   });
 
   it('CONTROL: a silent run that IS using CPU is not classified at the probe (it waits for its timeout)', async () => {
-    const r = await run('hang', { launchProbeMs: 300, readCpuSeconds: async () => 5, timeoutSec: 1 });
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.kind).toBe('timeout');
+    // The outer kill comes 15 s after agy's own time limit. Only that one timer is cut short here (to 1 s,
+    // well past the 300 ms probe); the process, the probe and the kill stay real.
+    const killAfterMs = 1_000 + AGY_ONESHOT_KILL_GRACE_MS;
+    const realTimeout = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) =>
+      realTimeout(callback, delay === killAfterMs ? 1_000 : delay, ...args)) as typeof setTimeout);
+    try {
+      const r = await run('hang', { launchProbeMs: 300, readCpuSeconds: async () => 5, timeoutSec: 1 });
+      expect(timers.mock.calls.filter(([, delay]) => delay === killAfterMs)).toHaveLength(1);
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.kind).toBe('timeout');
+    } finally {
+      timers.mockRestore();
+    }
   }, 30_000);
 
   it('passes useG1Credits=false on every run (no paid credit overflow)', async () => {

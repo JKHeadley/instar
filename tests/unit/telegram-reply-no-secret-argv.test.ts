@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPT = path.resolve('src/templates/scripts/telegram-reply.sh');
 const REAL_PYTHON = execFileSync('/bin/sh', ['-c', 'command -v python3']).toString().trim();
@@ -117,7 +118,7 @@ function run(opts: RunOptions): Promise<RunResult> {
   // environment holds a canary (never the environment itself), stdin (the
   // header lines), the body from the @<descriptor> argument, then a canned
   // answer by URL.
-  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash
+  writeStandInScript(path.join(bin, 'curl'), `#!/bin/bash
 i=0; while ! mkdir '${log}'/call-$i 2>/dev/null; do i=$((i+1)); done; d='${log}'/call-$i
 printf '%s\\n' "$@" > "$d/argv"
 _e=$(env)
@@ -141,12 +142,12 @@ case "$url" in
   */telegram/reply/*) cat '${dir}/reply.json'; printf '\\n%s' '${opts.replyCode}' ;;
 esac
 exit 0
-`, { mode: 0o755 });
+`);
   // Pass-through python3 that records its argv.
-  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/bash
+  writeStandInScript(path.join(bin, 'python3'), `#!/bin/bash
 printf '%s\\n' "$@" >> '${log}/python-argv'
 exec '${REAL_PYTHON}' "$@"
-`, { mode: 0o755 });
+`);
 
   const script = opts.script ?? SCRIPT;
   const args = opts.trace ? ['-x', script, '967'] : [script, '967'];

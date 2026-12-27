@@ -1,11 +1,11 @@
 /**
- * Integration test — real tmux sessions with a mock claude script.
+ * Integration test — the monitor's sessionComplete event, with a real tmux session and a mock claude
+ * script. Spawning, output, reaping, killing and the session limit are in tests/e2e/session-management-e2e.test.ts.
  *
  * Requires tmux to be installed. Skips if not available.
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
-import { execSync } from 'node:child_process';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import {
@@ -47,8 +47,7 @@ describeMaybe('Session Lifecycle (integration)', () => {
     );
   });
 
-  // Each case owns its sessions. A slow or failed completion check must not
-  // consume the next case's capacity or change what its assertions exercise.
+  // A failed completion check must not leave its session behind.
   afterEach(() => {
     for (const session of project.state.listSessions({ status: 'running' })) {
       sm.killSession(session.id);
@@ -65,111 +64,6 @@ describeMaybe('Session Lifecycle (integration)', () => {
     }
   });
 
-  it('spawns a session and tracks it', async () => {
-    const session = await sm.spawnSession({
-      name: `${TMUX_PREFIX}basic`,
-      prompt: 'echo hello',
-    });
-
-    expect(session.status).toBe('running');
-    expect(session.tmuxSession).toContain(TMUX_PREFIX);
-
-    // Wait for tmux to report the session alive (no fixed sleep: it is late under load)
-    await waitFor(() => sm.isSessionAlive(session.tmuxSession), 10_000);
-
-    // Session should be alive
-    expect(sm.isSessionAlive(session.tmuxSession)).toBe(true);
-
-    // State should be persisted
-    const saved = project.state.getSession(session.id);
-    expect(saved).not.toBeNull();
-    expect(saved!.status).toBe('running');
-  });
-
-  it('captures output from session', async () => {
-    const session = await sm.spawnSession({
-      name: `${TMUX_PREFIX}output`,
-      prompt: 'echo hello',
-    });
-
-    await waitFor(() => (sm.captureOutput(session.tmuxSession) ?? '').includes('Mock Claude session started'), 10_000);
-
-    const output = sm.captureOutput(session.tmuxSession);
-    expect(output).not.toBeNull();
-    // Mock claude echoes its prompt
-    expect(output).toContain('Mock Claude session started');
-  });
-
-  it('detects completed sessions via reaping', async () => {
-    const session = await sm.spawnSession({
-      name: `${TMUX_PREFIX}complete`,
-      prompt: 'echo done',
-    });
-
-    // Mock claude exits after ~2s — wait for tmux session to disappear
-    await waitFor(
-      () => !sm.isSessionAlive(session.tmuxSession),
-      8000,
-    );
-
-    // Reap should detect and mark it completed
-    const reaped = sm.reapCompletedSessions();
-    // Session was already marked completed by listRunningSessions or monitor
-    const saved = project.state.getSession(session.id);
-    expect(saved!.status).toBe('completed');
-    expect(saved!.endedAt).toBeTruthy();
-  });
-
-  it('kills a session', async () => {
-    const session = await sm.spawnSession({
-      name: `${TMUX_PREFIX}kill`,
-      prompt: 'sleep 60', // Would run forever
-    });
-
-    await waitFor(() => sm.isSessionAlive(session.tmuxSession), 10_000);
-    expect(sm.isSessionAlive(session.tmuxSession)).toBe(true);
-
-    const killed = sm.killSession(session.id);
-    expect(killed).toBe(true);
-
-    // Wait for tmux to finish cleaning up
-    await waitFor(() => !sm.isSessionAlive(session.tmuxSession), 10_000);
-    expect(sm.isSessionAlive(session.tmuxSession)).toBe(false);
-
-    const saved = project.state.getSession(session.id);
-    expect(saved!.status).toBe('killed');
-  });
-
-  it('enforces max sessions', async () => {
-    // Use a separate project to avoid interference from other tests
-    const limitProject = createTempProject();
-    const limitSM = new SessionManager(
-      {
-        tmuxPath: tmuxPath!,
-        claudePath: mockClaudePath,
-        projectDir: limitProject.dir,
-        maxSessions: 1,
-        protectedSessions: [],
-        completionPatterns: [],
-      },
-      limitProject.state,
-    );
-
-    const s1 = await limitSM.spawnSession({
-      name: `${TMUX_PREFIX}limit1`,
-      prompt: 'sleep 30',
-    });
-
-    await expect(limitSM.spawnSession({
-      name: `${TMUX_PREFIX}limit2`,
-      prompt: 'sleep 30',
-    })).rejects.toThrow('Max sessions');
-
-    // Cleanup
-    limitSM.killSession(s1.id);
-    limitProject.cleanup();
-  });
-
   it('emits sessionComplete via monitoring', { timeout: 30000 }, async () => {
     const completedSessions: string[] = [];
     sm.on('sessionComplete', (session) => {
@@ -181,9 +75,12 @@ describeMaybe('Session Lifecycle (integration)', () => {
       prompt: 'echo test',
     });
 
+    // SessionManager leaves a session alone for its first 15 s. Once the program is really gone, move
+    // the recorded start back instead of waiting that out.
+    await waitFor(() => !sm.isSessionAlive(session.tmuxSession), 10_000);
+    project.state.saveSession({ ...project.state.getSession(session.id)!, startedAt: new Date(Date.now() - 16_000).toISOString() });
+
     // Start monitoring with fast interval
-    // Note: SessionManager has a 15s grace period before checking new sessions,
-    // so this test needs a timeout > 15s + monitoring interval + margin
     sm.startMonitoring(500);
 
     await waitFor(
