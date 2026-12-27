@@ -622,21 +622,20 @@ export function joinErrorWords(status, data, ownerName) {
 
 // ── the "Link this computer" page's words (Justin 2026-11-18: more explicit, easier to follow) ────
 // The button and screen words are the iPhone app's own (apps/instar-ios ComputerLinkEntry and
-// ComputerLinkSheet, build 112): People → "Link a computer", "Link for 30 days", then Face ID.
+// ComputerLinkSheet, build 150): Conversations → the computer icon ("Link a computer"), "Link for 30 days", then Face ID.
 // 30 days is the server's own cap (src/server/documentLinkRoutes.ts LINK_MAX_DAYS).
 export const LINK_WORDS = Object.freeze({
   title: 'Link this computer to your phone',
   lead: 'Linking lets this computer open your documents, read them and comment, for 30 days, without signing in again.',
-  limits: 'It only sees documents you can see. You can remove it from your phone at any time, under People → Linked computers.',
+  limits: 'It only sees documents you can see. You can remove it from your phone at any time, under Agent → People → Linked computers.',
   stepsTitle: 'On your iPhone',
   steps: Object.freeze([
-    Object.freeze({ text: 'Open Instar on your iPhone.' }),
-    Object.freeze({ text: 'Tap Agents, select this agent, then scroll down to ', button: 'People', after: '.' }),
-    Object.freeze({ text: 'Tap ', button: 'Link a computer', after: '.' }),
+    Object.freeze({ text: 'Open Instar on your iPhone. If you see ', button: 'Fleet', after: ', choose the agent for this document.' }),
+    Object.freeze({ text: 'Tap ', button: 'Conversations', after: ', then the computer icon at the top right.' }),
     Object.freeze({ text: 'Scan the code on this screen.' }),
-    Object.freeze({ text: 'Check that the code on your phone matches the one here, tap ', button: 'Link for 30 days', after: ', then confirm with Face ID.' }),
+    Object.freeze({ text: 'Check that both codes match, tap ', button: 'Link for 30 days', after: ', then confirm with Face ID.' }),
   ]),
-  fallback: 'No “Link a computer” in People yet? Update the app, or open any document in the app and tap “Open on a computer”.',
+  fallback: 'No computer icon? Tap “Agent”, then “People”, then “Link a computer”. Or open any document in the app and tap “Open on a computer”.',
   codeLabel: 'Check code',
   codeHint: 'Your phone shows this same code after it scans.',
   qrLabel: 'Code to scan with the Instar app',

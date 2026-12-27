@@ -16,6 +16,7 @@ review-completed-at: "2026-11-10T22:09:13.509Z"
 review-report: "docs/specs/reports/instar-document-viewer-convergence.md"
 cross-model-review: "codex-cli:gpt-6-astra"
 clean-door-anthropic-review: "claude-code:claude-fable-5-2"
+related-work-review-sha256: 00298b5a2639776a8eece1d462aaecfb70b47e3b6951dd750198def54e27de4f
 single-run-completable: true
 frontloaded-decisions: 14
 cheap-to-change-tags: 0
@@ -23,6 +24,115 @@ contested-then-cleared: 2
 ---
 
 # Instar Documents
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T05:18:10Z",
+  "paths": [
+    "src/server/documentLinkRoutes.ts",
+    "src/documents/originCheck.ts",
+    "src/core/TeamAccessEvents.ts",
+    "src/core/TeamComputers.ts",
+    "src/core/MobileDeviceKeys.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/AgentServer.ts",
+    "dashboard/docs/doc-page-model.js",
+    "site/src/lib/computer-link-fallback.html"
+  ],
+  "keywords": [
+    "linked computer",
+    "browser-bind",
+    "Link a computer"
+  ],
+  "semanticScope": "The owner links a computer for documents with the phone alone, the way a team member does.",
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The list of work projects was read by title; one names documents.",
+      "locator": "evidence:work-projects-read-20261226",
+      "matches": [
+        {
+          "ref": "evidence:work-projects-read-20261226",
+          "decision": "extend",
+          "reason": "The project for commentable documents owns this page and this link."
+        }
+      ],
+      "matchCount": 1
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep for the three terms above across docs/specs on main 1125e970.",
+      "locator": "repo:docs/specs",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/instar-document-viewer.md",
+          "decision": "extend",
+          "reason": "The governing approved design; section 3.6a gets the owner as item 7."
+        },
+        {
+          "ref": "repo:docs/specs/instar-document-viewer.app-contract.md",
+          "decision": "extend",
+          "reason": "The answer for an owner phone changes there from a refusal to the same answer as for a member."
+        },
+        {
+          "ref": "repo:docs/specs/member-browser-any-computer.md",
+          "decision": "set-aside",
+          "reason": "It lets a team member open documents from an invitation link without a phone. The owner path here starts at the phone."
+        }
+      ],
+      "matchCount": 3
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "The open pull requests were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5394",
+          "decision": "set-aside",
+          "reason": "It changes how letters between sessions carry a date and touches no document or device file."
+        }
+      ],
+      "matchCount": 1,
+      "limit": "Titles, not every changed line."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "The commits of the last 14 days that changed a listed file were read by title. The nearest ones are listed.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5351",
+          "decision": "reuse",
+          "reason": "It shows browsers and phones apart in the list of devices; Remove there also ends a linked computer."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5115",
+          "decision": "set-aside",
+          "reason": "It shows pictures inside a document and does not touch linking."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5110",
+          "decision": "set-aside",
+          "reason": "It changes the document list, not linking."
+        }
+      ],
+      "matchCount": 3,
+      "limit": "Titles, not every changed line."
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /projects on this agent holds no project.",
+      "locator": "evidence:projects-read-20261226",
+      "matches": [],
+      "matchCount": 0
+    }
+  }
+}
+```
 
 ## 1. Problem statement
 
@@ -186,7 +296,7 @@ require-trusted-types-for 'script'
 The page's scripts and styles are static files shipped with instar (`dashboard/docs/`), with `marked` served from the package, nothing from a CDN. Markdown is rendered by building DOM nodes directly from `marked`'s tokens (never an HTML string, never `innerHTML`): block and inline `html` tokens become escaped text, link schemes are checked with `new URL()` after entity decoding and kept only for `http:`, `https:` and `mailto:`, a picture the document carries in its own text (`data:image/png`, `jpeg`, `gif` or `webp`, base64) is shown above its caption, any other image address shows only its caption (no tracking pixels), and comment bodies and titles are always text nodes. No sanitizer is needed because no markup from a document is ever interpreted. The page sends `Referrer-Policy: no-referrer`, and outbound links carry `rel="noopener noreferrer"`, so a document's links can't leak its address or the tunnel's hostname.
 
 Who gets in:
-- **On a computer, anyone (owner, member or guest)** uses a **browser device**: the browser holds a non-extractable signing key and is one of that person's devices. The browser signs page writes under the `instar-docpage-v1` domain with operation-specific payloads (§3.6, as the app bridge does), signs its own `open` payload (bound to the document) to get a read cookie, and posts Send through the existing chat routes, which browsers may already use (`BROWSER_ROUTES`, `mobilePairingRoutes.ts:2173`, open to member tier at `:2235`). The owner's browsers use the existing approved-browser flow, except that a browser whose ledger activation is `dashboard-pin` can read but never write (anything that can read the PIN could have made it). Members' browsers are new; see **Member browser devices** below. Writes signed by a browser are labelled "from Mara's computer" to people and carry `originClient: 'browser'` for the agent.
+- **On a computer, anyone (owner, member or guest)** uses a **browser device**: the browser holds a non-extractable signing key and is one of that person's devices. The browser signs page writes under the `instar-docpage-v1` domain with operation-specific payloads (§3.6, as the app bridge does), signs its own `open` payload (bound to the document) to get a read cookie, and posts Send through the existing chat routes, which browsers may already use (`BROWSER_ROUTES`, `mobilePairingRoutes.ts:2173`, open to member tier at `:2235`). The owner links a computer for documents with the phone alone, the same way as a member (§3.6a item 7); a browser the owner set up for the whole dashboard keeps its existing approved-browser flow and opens documents too, except that a browser whose ledger activation is `dashboard-pin` can read but never write (anything that can read the PIN could have made it). Members' browsers are new; see **Linked browser devices** below. Writes signed by a browser are labelled "from Mara's computer" to people and carry `originClient: 'browser'` for the agent.
 - **People in the app**: `POST /mobile/docs/:id/open` (device-signed, §4.2) returns `{ url, code, expiresAt }`, where `url` is `/docs/<id>` on the answering machine's own tunnel origin. `open` is served by the machine the phone talks to. If that machine has no stable origin (no named tunnel; `stableOrigin` is null, `MobilePairing.ts:56`), the answer is `409 documents-need-a-named-tunnel` and the app says "Documents need a permanent address for your agent. Turn on a named tunnel in Settings." Tested with a phone paired only to a machine without a named tunnel.
 - `code` is single-use, 60 seconds, bound to `{ personKey, deviceId, docId }`. The app loads `url#code=<code>`; the page posts the fragment's code to `POST /docs/<id>/session` and removes the fragment. The server sets `instar_doc` (`HttpOnly; Secure; SameSite=Strict; Path=/docs/<id>`), valid 30 minutes, re-minted by the app. The cookie authorises only that document's page reads (`GET /docs/<id>`, `/data`, `/versions`, `/versions/:v`, `/compare`, `/links`); it is **read-only**, since every page write is device-signed (§3.6), and it never satisfies dashboard or bearer auth. Every response carrying document text also sends `X-Content-Type-Options: nosniff` and a JSON or HTML content type. Every request re-checks the current access state, so a revoked person loses access on the next request. A forwarded URL carries no access.
 - **Links and machines.** Links the agent posts in chat are `/docs/<id>` paths on the lease holder's tunnel; the app opens them through `open`. A browser on any machine authenticates by signing an `open` payload with its device key; every machine can verify it against the replicated binding (`phone-bind` for phones, `browser-bind` for browsers, §3.6a), so reads and writes work on any awake machine and nothing needs re-approval after a lease move. What stays machine-local is only the replay state for single-use codes and nonces, and each machine's cookies. A link naming a machine that is asleep is a stated limit of per-machine tunnels.
@@ -197,7 +307,7 @@ Who gets in:
 - **What the phone signs is a canonical, operation-specific payload** covering every field that gives the operation its meaning, plus a phone-minted `requestId`: `comment {docId, commentId, onVersion, anchorHash, bodyHash}`, `reply {docId, commentKey, replyId, bodyHash}`, `resolve|reopen {docId, commentKey}`, `edit {docId, commentKey, bodyHash}`, `reanchor {docId, commentKey, onVersion, anchorHash}`, `send {docId, batchId, commentKeysHash, primaryRow, messageRequestId}`. Text and lists appear only as hashes (`sha256(salt ‖ text)` per blob, where the salt lives only inside the blob and is never in the signed payload or the row, so after a purge the hash can't be checked against guesses; peers verify a blob by recomputing the hash from the blob's own salt and text; for a body split across blobs, `bodyHash` is the sha256 of the ordered list of the blobs' `payloadHash` values). `requestId` is unique per device, and used ids are recorded in the replicated rows themselves, so a pruned or restored machine (a new incarnation after merge-restore) still refuses a replay. The replicated row is derived **only** from that payload, its `eventId` is derived from `requestId`, and peers reject a row whose fields don't match its signed payload or whose `requestId` was already used. Tested with altered fields and with a replay under a new machine-generated event id.
 - **Peers reject any `person` row without a valid `signedOrigin`** from a phone or a browser device bound to that person (§3.6a). A bare cookie never writes.
 
-### 3.6a Member browser devices
+### 3.6a Linked browser devices
 
 1. **Linking.** On a computer the page shows a QR code carrying the browser's public-key fingerprint, the machine id, the host and a single-use nonce. The member's app scans it, shows the fingerprint and asks for Face ID, then calls a new device-signed route open to members and guests, `POST /mobile/browsers/link { browserPublicKey, nonce, machineId, host }` (added to `DEVICE_ALLOWLIST` and `TEAM_ROUTE_TIERS`). The phone sets the expiry itself (30 days); the QR never does. The server checks that the signing phone's person is the person being linked and that the nonce is fresh for this machine.
 2. **Record, scoped to documents.** The browser becomes a browser device record with `userId` = that person, `role: 'team'`, `scope: 'documents'`, `linkedByDeviceId`, and a new `approvedVia: 'person-phone'` (added to the `ApprovedVia` union, `originApprovedVia` and the migrator text), with a key-ledger activation row (`client: 'browser'`). A guest's linked browser gets `scope: 'documents-read'`: document reads only. A `scope: 'documents'` device is refused on every route except the `instar-docpage-v1` page writes and reads, and one chat send: the Send template for the opened document into that document's primary conversation (the server checks the body is exactly the template with that document's link). It never gets the member's other conversations, messages, media or conversation edits that `BROWSER_ROUTES` opens to member tier (`mobilePairingRoutes.ts:2173, 2235`). **Binding**: the person-to-browser binding row (`browser-bind`) carries the phone's whole signed `browser-link` request, so peers verify the chain phone → browser themselves and the browser binding is never weaker than the phone's; `bindTeamPhones` reads browser keys through `deviceKeyOf`.
@@ -205,6 +315,14 @@ Who gets in:
 4. **Allowance.** Each member may hold 3 linked browsers by default (home, work, laptop), with at most 4 links per member per hour, counted from the replicated `browser-bind` and ledger rows (so not multiplied per machine) and separate from the owner's pool (the browser count check, `MobileDeviceKeys.ts:528`, gains a role filter). Linking needs the existing browser switch (`mobilePairing.browser`, `mobileOwnerDeviceAdmission.ts:35`).
 5. **Stated limit.** The page that shows the QR code is served by the machine. A process running as the agent's user could show its own key instead, and a member who scans without checking the fingerprint would link it. That key could then write comments as the member on documents the member can see, and send the Send template, for up to 30 days, always labelled "from Mara's computer". It can't read the member's chats, share, move, or read anything the member can't. The phone's Face ID and fingerprint step is the check, and the People screen lists each linked computer with "Forget". Separately, inherited from team step 2b: anything holding the machine key can write machine-signed `phone-bind` rows, so a phone binding is only as strong as the machine; browser bindings add no weaker link because they carry the phone's own signature.
 6. **Remote code relay (stated limit, mitigated).** Anyone who can reach the tunnel can ask for a link code for their own browser key and send the QR to a member ("scan to open the doc"). The fingerprint check can't catch this, because the fingerprint on the attacker's own page matches. Mitigations: the server records, at code time, the requesting address (taken from `cf-connecting-ip` only when the request came through the tunnel) and a short browser description from its User-Agent, and returns them with the code's age to the phone, which shows them before Face ID ("A computer using Chrome on macOS asked 2 minutes ago") with the line "Only scan a code shown on a computer in front of you." Outstanding codes are capped at 3 per caller address, so one caller can't exhaust the shared pool. A member who approves anyway gives that computer the same bounded reach as item 5, and the People screen's "Forget" ends it.
+7. **The owner's own computer.** The owner's phone links a computer with the same code, the same button and the same answers as a member's phone; there is no second step on the computer and no team is needed. What differs is only whose computer it is:
+   - The record has `role: 'owner'`, no `userId`, `scope: 'documents'`, `approvedVia: 'person-phone'`. It reads and comments as the owner and may send the one Send template with the owner's own open comments. The authenticator refuses it everywhere else: no conversations, settings, dashboard, decisions, moves or deletions.
+   - Its `browser-bind` row is bound to a mark of its own (`OWNER_LINKED`), never to `owner` or `owner-browser`, and the same row binds the signing phone as `owner` when the log does not say so yet. Every machine accepts the link only while that phone is the owner's and unrevoked, its signature covers this key and expiry, and the link has not expired. This check comes before any ordinary owner binding of the same key. A machine without this version keeps the row, refuses the computer (its phone is bound to `owner`, not to the mark) and reads every later row as before.
+   - An agent that never shared anything has no team log yet; the link writes its first rows. An unreadable log is never written to: the phone is told to try again.
+   - It ends by Forget, by Remove in the device list, after 30 days, and when the linking phone is removed or is no longer the owner's. Each request of an open page checks this again. Comments written before the end stand on every machine (the `browser-unbind` row is their witness, §3.4).
+   - The phone confirms Face ID (or its passcode) locally and signs the request with its device key. The server verifies that signature; it does not see a separate Face ID proof. That is why this link opens documents and nothing more.
+   - The expiry is the one the phone signed, compared as a moment, not as text (the iPhone app writes no milliseconds). The server accepts up to one minute more than 30 days, for a phone whose clock runs ahead.
+   - Allowance: the same as for browsers the owner approves for the dashboard (`mobilePairing.browser.maxBrowsers`, 10, and `maxSetupsPerHour`, 6), counted separately from them and from the members' computers.
 
 **Phone layout** (≤ 640 wide): document full width. Selecting text shows a floating **Comment** pill above the selection, offset clear of the system copy menu. Inside the apps the page shows the same pill and sends the `selection` message of the app contract only when it is tapped, never by selecting alone. Tap → bottom sheet with the quoted passage and a text box. Commented passages have a soft highlight; tap one to open its thread. A bottom bar shows "3 open comments" and **Send comments to Echo** (the agent's name).
 

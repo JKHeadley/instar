@@ -390,4 +390,15 @@ describe('instar install --app-ticket', () => {
     fs.writeFileSync(path.join(stateDir, 'state', 'mobile-devices.json'), JSON.stringify({ devices: [{ id: 'p', status: 'active', publicKey: makeDevice().publicKey }] }));
     expect(appTicketRefusal(stateDir, makeDevice().publicKey)).toMatch(/already has an owner device/);
   });
+
+  it('a computer linked for documents only is no owner device: with the phone gone, the app can connect again', () => {
+    const e = setup();
+    new DeviceRegistry(e.dir).createLinkedBrowser({ browserPublicKey: makeDevice().publicKey, host: HOST, userId: null, scope: 'documents', linkedByDeviceId: 'gone', linkedByKeyHash: 'gone-key', linkExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), approvedAt: new Date().toISOString() });
+    expect(appTicketRefusal(e.dir, makeDevice().publicKey)).toBeNull();
+    const first = e.call(enrollBody(makeDevice(), writeLocalOwnerTicket(e.dir)));
+    expect(first.status).toBe(200);
+    // Replacing that app later is not held up by the linked computer either, and leaves it as it is.
+    expect(e.call(enrollBody(makeDevice(), writeLocalOwnerTicket(e.dir, Date.now(), [String(first.json.deviceId)]))).status).toBe(200);
+    expect(new DeviceRegistry(e.dir).list().filter((d) => d.scope === 'documents').map((d) => d.status)).toEqual(['active']);
+  });
 });

@@ -117,6 +117,13 @@ export function validateRequestEvent(raw: unknown): RequestEvent | null {
   }
 }
 
+/**
+ * Whose a computer is when the OWNER linked it from their own phone (instar-document-viewer §3.6a item 7).
+ * Its own mark, never `owner` or `owner-browser`: every reader then re-checks the phone's signature,
+ * the expiry and the phone, and a machine without this version refuses the link instead of trusting it.
+ */
+export const OWNER_LINKED = 'owner:linked-computer';
+
 /** The events of a signed body. One bad event voids the request: it is atomic. */
 export function parseSignedEvents(body: unknown): RequestEvent[] | null {
   const raw = (body as { events?: unknown } | null)?.events;

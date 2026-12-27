@@ -126,7 +126,7 @@ export function appTicketPlan(stateDir: string, publicKey: string, opts: { repla
   }
   const others = activations.filter((a) => a.approvedVia === 'local-install' && a.keyHash !== keyHash && !revoked.has(`${a.keyHash}|${a.deviceId}`));
   const registryFile = path.join(stateDir, 'state', 'mobile-devices.json');
-  let devices: Array<{ id?: string; status?: string; role?: string; localBinding?: { machineId?: unknown } }> = [];
+  let devices: Array<{ id?: string; status?: string; role?: string; scope?: string; localBinding?: { machineId?: unknown } }> = [];
   try {
     const raw = JSON.parse(fs.readFileSync(registryFile, 'utf-8')) as { devices?: unknown };
     if (!Array.isArray(raw.devices)) return { refusal: 'The agent\'s device list could not be read.' };
@@ -134,7 +134,7 @@ export function appTicketPlan(stateDir: string, publicKey: string, opts: { repla
   } catch (err) { // @silent-fallback-ok — no device list yet is an empty list; any other read error refuses
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return { refusal: 'The agent\'s device list could not be read.' };
   }
-  if (devices.some((d) => d.status === 'active' && (d.role === undefined || d.role === 'owner') && !d.localBinding)) {
+  if (devices.some((d) => d.status === 'active' && !d.scope && (d.role === undefined || d.role === 'owner') && !d.localBinding)) {
     return { refusal: 'This agent already has an owner device. Pair the app from that device.' };
   }
   if (!others.length) return { replaces: [] };

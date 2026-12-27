@@ -258,8 +258,8 @@ export interface DeviceRecord {
   /** Last accepted signed request on this machine, written at most once a minute. */
   lastSeenAt?: string;
   /**
-   * A member's linked computer (instar-document-viewer §3.6a): limited to documents (`documents`;
-   * `documents-read` for a guest), linked by that person's phone, and gone after `linkExpiresAt`.
+   * A linked computer (instar-document-viewer §3.6a), a member's or the owner's: limited to documents
+   * (`documents`; `documents-read` for a guest), linked by that person's phone, gone after `linkExpiresAt`.
    */
   scope?: 'documents' | 'documents-read';
   linkedByDeviceId?: string;
@@ -464,9 +464,9 @@ export class DeviceRegistry {
     return { ...raw, devices, wrongCodeTimes: Array.isArray(raw.wrongCodeTimes) ? raw.wrongCodeTimes.filter((n) => typeof n === 'number') : [] };
   }
 
-  /** Whether any active record counts as an owner device (absent role means owner). */
+  /** Whether any active record counts as an owner device (absent role means owner). A computer linked for documents only (`scope`) never does. */
   static hasActiveOwner(devices: DeviceRecord[]): boolean {
-    return devices.some((d) => d.status === 'active' && (d.role === undefined || d.role === 'owner'));
+    return devices.some((d) => d.status === 'active' && !d.scope && (d.role === undefined || d.role === 'owner'));
   }
 
   /**
@@ -711,7 +711,7 @@ export class DeviceRegistry {
    * documents-scoped, for that person. Refuses a key already held. The caller writes the ledger
    * activation first and the team binding after.
    */
-  createLinkedBrowser(row: { browserPublicKey: string; host: string; userId: string; scope: 'documents' | 'documents-read'; linkedByDeviceId: string; linkedByKeyHash: string; linkExpiresAt: string; approvedAt: string }): { ok: true; device: DeviceRecord } | { ok: false; reason: 'duplicate-key' } {
+  createLinkedBrowser(row: { browserPublicKey: string; host: string; /** null: the owner's own computer. */ userId: string | null; scope: 'documents' | 'documents-read'; linkedByDeviceId: string; linkedByKeyHash: string; linkExpiresAt: string; approvedAt: string }): { ok: true; device: DeviceRecord } | { ok: false; reason: 'duplicate-key' } {
     const f = this.normalize(this.read());
     if (f.devices.some((d) => keysOf(d).includes(row.browserPublicKey))) return { ok: false, reason: 'duplicate-key' };
     const device: DeviceRecord = {
@@ -719,7 +719,7 @@ export class DeviceRegistry {
       status: 'active', client: 'browser', browserPublicKey: row.browserPublicKey,
       fingerprint: deviceFingerprint(row.browserPublicKey), host: row.host,
       approvedAt: row.approvedAt, approvedVia: 'person-phone', approvedBy: row.linkedByDeviceId,
-      userId: row.userId, role: 'team', scope: row.scope, linkedByDeviceId: row.linkedByDeviceId, linkedByKeyHash: row.linkedByKeyHash, linkExpiresAt: row.linkExpiresAt,
+      ...(row.userId === null ? { role: 'owner' as const } : { userId: row.userId, role: 'team' as const }), scope: row.scope, linkedByDeviceId: row.linkedByDeviceId, linkedByKeyHash: row.linkedByKeyHash, linkExpiresAt: row.linkExpiresAt,
     };
     f.devices.unshift(device);
     this.write(f);

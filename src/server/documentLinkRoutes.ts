@@ -1,10 +1,10 @@
 /**
- * Instar Documents — linking a member's computer from their phone (spec §3.6a).
+ * Instar Documents — linking a person's computer from their phone, a member's or the owner's (spec §3.6a).
  *
  *   POST /docs/_link/nonce         (public, page)  a single-use 10-minute nonce bound to the browser's key
  *   POST /docs/_link/status        (public, page)  waiting | linked | expired, for the nonce in the body
- *   POST /mobile/browsers/link/lookup (member or guest phone) who asked for this code: browser, address, age
- *   POST /mobile/browsers/link     (member or guest phone, device-signed) link that browser to the person
+ *   POST /mobile/browsers/link/lookup (paired phone) who asked for this code: browser, address, age
+ *   POST /mobile/browsers/link     (paired phone, device-signed) link that browser to the phone's person
  *   GET  /mobile/browsers          (phone)  the person's linked computers
  *   POST /mobile/browsers/:id/forget (phone)  forget one
  *
@@ -12,6 +12,10 @@
  * guest), approved by the person's own phone (`approvedVia: 'person-phone'`), for at most 30 days.
  * Its binding (`browser-bind` in the team log) carries the phone's whole signed request, so every
  * machine re-checks phone → browser itself. Each person may hold 3 linked computers, 4 links an hour.
+ *
+ * The owner links the same way (§3.6a item 7): same code, same button, same answers, with no team and no
+ * second step on the computer. The owner's link carries its own mark (`OWNER_LINKED`), so it stays apart
+ * from team links and from browsers approved for the whole dashboard, and it opens documents only.
  *
  * Anyone who can reach the tunnel can ask for a code for their own key and send the QR to a member
  * (§3.6a item 6). So each code records who asked (the caller's address, a short browser description
@@ -23,12 +27,13 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import { Router, type Request, type Response } from 'express';
 import { deviceKeyHashOf } from '../core/AppRecordSignatures.js';
-import { canonicalString, deviceKeyOf, isStrictLowSDer, parseDevicePublicKey, type DeviceRecord } from '../core/MobileDeviceKeys.js';
-import type { MachineEvent } from '../core/TeamAccessEvents.js';
+import { admittedAtComputer, canonicalString, deviceKeyOf, isStrictLowSDer, parseDevicePublicKey, type DeviceRecord } from '../core/MobileDeviceKeys.js';
+import { OWNER_LINKED, type MachineEvent } from '../core/TeamAccessEvents.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
 import { isDocumentsEnabled } from './documentRoutes.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
-import { hasForwardingHeaders, isLoopbackHost } from './mobileBrowserDevices.js';
+import { browserLimits, hasForwardingHeaders, isLoopbackHost } from './mobileBrowserDevices.js';
+import type { InstarConfig } from '../core/types.js';
 import { computerStandingIn, computersOf, computerLimitsFor, type ComputerStanding } from '../core/TeamComputers.js';
 
 export const LINK_NONCE_TTL_MS = 10 * 60_000;
@@ -115,6 +120,27 @@ export function ownLoopbackHost(req: Request, host: string, port: unknown): bool
   return isLoopbackPeer(req.socket.remoteAddress) && !hasForwardingHeaders(req.headers as Record<string, unknown>);
 }
 
+/**
+ * Who a phone links computers for: the key its links are bound to, and what they may do. The owner's
+ * phone links the owner's own computers; a member's or guest's phone links that person's. Null for a
+ * phone with no standing here. A phone let in at the agent's own computer approves nothing yet.
+ */
+function linkerOf(svc: MobilePairingService, phone: DeviceRecord): { key: string; userId: string | null; scope: 'documents' | 'documents-read' } | null {
+  const p = svc.personOfDevice(phone);
+  if (!p.ok) return null;
+  if (p.role === 'owner') return admittedAtComputer(phone) ? null : { key: OWNER_LINKED, userId: null, scope: 'documents' };
+  if (p.role !== 'team' || !p.userId || !p.tier) return null;
+  return { key: p.userId, userId: p.userId, scope: p.tier === 'guest' ? 'documents-read' : 'documents' };
+}
+
+/** The owner's allowance: as many computers, and as many an hour, as browsers they may approve themselves. */
+function ownerComputerAllowance(svc: MobilePairingService, limits: { maxBrowsers: number; maxSetupsPerHour: number }, now: number): ReturnType<typeof computerAllowance> {
+  const state = svc.teamLog()?.state();
+  if (!state) return { ok: false, reason: 'too-many-requests' };
+  if (linksOf(svc, OWNER_LINKED, now).live.length >= limits.maxBrowsers) return { ok: false, reason: 'browser-link-limit' };
+  return computersOf(state, OWNER_LINKED, now).lastHour >= limits.maxSetupsPerHour ? { ok: false, reason: 'too-many-requests' } : { ok: true };
+}
+
 /** A person's links from the replicated team log: all of them (for the hourly count), and the live ones. */
 function linksOf(svc: MobilePairingService, personKey: string, now: number) {
   const all = [...(svc.teamLog()?.state().browserLinks.values() ?? [])].filter((l) => l.boundTo === personKey);
@@ -166,7 +192,7 @@ export function linkFingerprint(publicKey: string): string {
  * A linked computer as another machine sees it: its binding carries the phone's whole signed link
  * request. Valid only when the phone key the binding names (`linkedByKeyHash`, from the replicated
  * ledger) signed it, that key is bound to the same person and not revoked, the request names this key
- * and expiry, and it has not expired.
+ * and expiry, and it has not expired. For the owner's computer that phone must be bound as the owner's.
  */
 export function verifyBrowserLink(
   link: Extract<MachineEvent, { type: 'browser-bind' }>,
@@ -175,13 +201,16 @@ export function verifyBrowserLink(
   phoneRevoked: boolean,
   now: number,
 ): boolean {
-  if ((link as { unbound?: true }).unbound || !phone || phoneRevoked || phoneBoundTo !== link.boundTo || Date.parse(link.expiresAt) <= now) return false;
+  if ((link as { unbound?: true }).unbound || !phone || phoneRevoked || phoneBoundTo !== (link.boundTo === OWNER_LINKED ? 'owner' : link.boundTo) || Date.parse(link.expiresAt) <= now) return false;
   // Exactly the phone key that signed the link: never a newer (or other) key of that phone.
   if (phone.keyHash !== link.linkedByKeyHash || deviceKeyHashOf(phone.publicKey) !== link.linkedByKeyHash) return false;
   const raw = Buffer.from(link.signed.bodyB64, 'base64url');
   let body: { browserPublicKey?: unknown; expiresAt?: unknown };
   try { body = JSON.parse(raw.toString('utf8')); } catch { return false; } // @silent-fallback-ok — an unreadable request links nothing
-  if (typeof body.browserPublicKey !== 'string' || deviceKeyHashOf(body.browserPublicKey) !== link.keyHash || body.expiresAt !== link.expiresAt) return false;
+  if (typeof body.browserPublicKey !== 'string' || deviceKeyHashOf(body.browserPublicKey) !== link.keyHash) return false;
+  // The same moment, not the same spelling: the iPhone app signs an expiry without milliseconds, and rows
+  // written before this version hold it with them.
+  if (typeof body.expiresAt !== 'string' || Date.parse(body.expiresAt) !== Date.parse(link.expiresAt)) return false;
   const key = parseDevicePublicKey(phone.publicKey);
   if (!key) return false;
   let sig: Buffer;
@@ -232,6 +261,8 @@ export function linkStillValid(d: DeviceRecord, svc: MobilePairingService, now: 
   // The key that signed the link (a later rotation of the phone's key does not end it), and the phone's current one.
   if (svc.keyLedger?.isRevoked(d.linkedByKeyHash ?? deviceKeyHashOf(phone.publicKey), phone.id)) return false;
   if (svc.keyLedger?.isRevoked(deviceKeyHashOf(phone.publicKey), phone.id)) return false;
+  // The owner's computer: its phone must still be the owner's (§3.6a item 7).
+  if (d.role === 'owner') return linkerOf(svc, phone)?.key === OWNER_LINKED;
   return phone.userId === d.userId;
 }
 
@@ -338,12 +369,7 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const phone = svc && phoneId ? svc.devices.get(phoneId) : null;
     if (!svc || !phone) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
     if (!svc.browserOn()) { res.status(503).json({ error: 'browser-devices-off', detail: 'Linking a computer is turned off on this agent.' }); return; }
-    if (phone.role === undefined || phone.role === 'owner') {
-      res.status(403).json({ error: 'member-phone-required', detail: 'To link a computer as the owner, open the agent dashboard on this computer and follow its browser approval steps.' });
-      return;
-    }
-    const person = svc.personOfDevice(phone);
-    if (!person.ok || person.role !== 'team' || !person.userId || !person.tier) { res.status(403).json({ error: 'member-phone-required' }); return; }
+    if (!linkerOf(svc, phone)) { res.status(403).json({ error: 'member-phone-required' }); return; }
     const b = (req.body ?? {}) as { nonce?: unknown; browserPublicKey?: unknown };
     const n = typeof b.nonce === 'string' ? nonces.get(b.nonce) : undefined;
     if (!n || n.state !== 'waiting' || n.expiresAt <= now() || n.key !== b.browserPublicKey) { res.status(410).json({ error: 'link-code-expired', detail: 'This code has expired. Show a new code on the computer.' }); return; }
@@ -358,18 +384,17 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const phone = svc && phoneId ? svc.devices.get(phoneId) : null;
     if (!svc || !phone) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
     if (!svc.browserOn()) { res.status(503).json({ error: 'browser-devices-off', detail: 'Linking a computer is turned off on this agent.' }); return; }
-    if (phone.role === undefined || phone.role === 'owner') {
-      res.status(403).json({ error: 'member-phone-required', detail: 'To link a computer as the owner, open the agent dashboard on this computer and follow its browser approval steps.' });
-      return;
-    }
     const log = svc.teamLog();
     if (!log || !svc.keyLedger) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
-    if (log.healthState() !== 'ok') { res.status(503).json({ error: 'team-log-unavailable', detail: 'Try again in a minute.' }); return; }
-    const person = svc.personOfDevice(phone);
-    // The owner links computers through the console's own approved-browser flow (§3.6).
-    if (!person.ok || person.role !== 'team' || !person.userId || !person.tier) { res.status(403).json({ error: 'member-phone-required' }); return; }
-    const standing = svc.teamStanding(person.userId);
-    if (!standing) { res.status(403).json({ error: 'person-unknown' }); return; }
+    const linker = linkerOf(svc, phone);
+    const ownerLinks = linker?.key === OWNER_LINKED;
+    // An owner who never shared anything has no log yet: the link writes its first rows. An unreadable one is never written to.
+    if (log.healthState() !== 'ok' && !(ownerLinks && log.healthState() === 'absent')) {
+      res.status(503).json(ownerLinks ? { error: 'link-not-recorded', detail: 'The agent can\'t save a linked computer right now. Try again in a minute.' } : { error: 'team-log-unavailable', detail: 'Try again in a minute.' });
+      return;
+    }
+    if (!linker) { res.status(403).json({ error: 'member-phone-required' }); return; }
+    if (linker.userId !== null && !svc.teamStanding(linker.userId)) { res.status(403).json({ error: 'person-unknown' }); return; }
     const b = (req.body ?? {}) as { browserPublicKey?: unknown; nonce?: unknown; machineId?: unknown; host?: unknown; expiresAt?: unknown };
     const t = now();
     const n = typeof b.nonce === 'string' ? nonces.get(b.nonce) : undefined;
@@ -377,15 +402,19 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     // The host the computer is on is exactly the one this machine answered its nonce on.
     if (b.machineId !== deps.machineId() || typeof b.host !== 'string' || n.host !== b.host.toLowerCase()) { res.status(409).json({ error: 'wrong-machine' }); return; }
     const exp = typeof b.expiresAt === 'string' ? Date.parse(b.expiresAt) : NaN;
+    // One minute more than the 30 days: the phone reckons from its own clock.
     if (!Number.isFinite(exp) || exp <= t || exp > t + LINK_MAX_DAYS * 86_400_000 + 60_000) { res.status(400).json({ error: 'bad-expiry' }); return; }
+    // The row keeps the expiry as the phone signed it, so machines without this version accept the link too.
+    const signedExpiry = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/.test(b.expiresAt as string) ? b.expiresAt as string : new Date(exp).toISOString();
     const key = n.key;
     const keyHash = deviceKeyHashOf(key);
     // A key already bound anywhere (a phone, or a computer linked on another machine) is never re-linked.
     if (log.state().bindings.has(keyHash) || log.state().browserLinks.has(keyHash)) { res.status(409).json({ error: 'already-linked' }); return; }
     // Allowance, counted from the replicated links (forgotten ones still count for the hour).
     // Both kinds of computer count together, against the replicated limits (member-browser-any-computer §3.5).
-    const allowance = computerAllowance(svc, person.userId, t);
-    if (!allowance.ok && allowance.reason === 'browser-link-limit') { res.status(409).json({ error: 'browser-link-limit', detail: 'You already use as many computers as your team allows. Forget one in the app first.' }); return; }
+    const own = browserLimits(deps.config() as InstarConfig);
+    const allowance = ownerLinks ? ownerComputerAllowance(svc, own, t) : computerAllowance(svc, linker.key, t);
+    if (!allowance.ok && allowance.reason === 'browser-link-limit') { res.status(409).json({ error: 'browser-link-limit', detail: ownerLinks ? `You already have ${own.maxBrowsers} linked computers. Forget one in the app first.` : 'You already use as many computers as your team allows. Forget one in the app first.' }); return; }
     if (!allowance.ok) { res.status(429).json({ error: 'too-many-requests' }); return; }
     const raw = (req as Request & { rawBody?: Buffer }).rawBody;
     const signedHost = String((req as Request & { instarDeviceHost?: string }).instarDeviceHost ?? phone.host ?? '').toLowerCase();
@@ -393,17 +422,20 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const sig = String(req.headers['x-instar-device-sig'] ?? '');
     if (!raw || raw.length > 1500 || !sig || !timeMs) { res.status(400).json({ error: 'bad-request' }); return; }
     const at = new Date(t).toISOString();
-    const scope = person.tier === 'guest' ? 'documents-read' as const : 'documents' as const;
+    const scope = linker.scope;
     const phoneKey = deviceKeyOf(phone);
     if (!phoneKey) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
     const linkedByKeyHash = deviceKeyHashOf(phoneKey);
-    const created = svc.devices.createLinkedBrowser({ browserPublicKey: key, host: b.host.toLowerCase(), userId: person.userId, scope, linkedByDeviceId: phone.id, linkedByKeyHash, linkExpiresAt: new Date(exp).toISOString(), approvedAt: at });
+    const created = svc.devices.createLinkedBrowser({ browserPublicKey: key, host: b.host.toLowerCase(), userId: linker.userId, scope, linkedByDeviceId: phone.id, linkedByKeyHash, linkExpiresAt: new Date(exp).toISOString(), approvedAt: at });
     if (!created.ok) { res.status(409).json({ error: 'already-linked' }); return; }
     // The ledger activation (the replicated proof of the key), then the binding with the phone's
     // request. If either write fails, the computer is revoked again: never active without both.
     try {
       if (!svc.keyLedger.recordActivation(created.device, 'person-phone', at)) throw new Error('activation-not-written');
-      log.appendMachineEvents([{ type: 'browser-bind', keyHash, deviceId: created.device.id, boundTo: person.userId, linkedByDeviceId: phone.id, linkedByKeyHash, linkedAt: at, expiresAt: new Date(exp).toISOString(), scope, signed: { host: signedHost, timeMs, sig, bodyB64: raw.toString('base64url') } }]);
+      if (ownerLinks) log.ensureConfinedFile(); // the first row of a new log: an empty list, never a missing one
+      // Every machine must know the signing phone is the owner's before it can trust the link.
+      const phoneRow = ownerLinks && log.state().bindings.get(linkedByKeyHash) !== 'owner' ? [{ type: 'phone-bind' as const, keyHash: linkedByKeyHash, deviceId: phone.id, boundTo: 'owner' }] : [];
+      log.appendMachineEvents([...phoneRow, { type: 'browser-bind', keyHash, deviceId: created.device.id, boundTo: linker.key, linkedByDeviceId: phone.id, linkedByKeyHash, linkedAt: at, expiresAt: signedExpiry, scope, signed: { host: signedHost, timeMs, sig, bodyB64: raw.toString('base64url') } }]);
     } catch (err) {
       svc.reportTeamFault('Documents.linkRecord', err);
       // Undo in its own try: a failure here is reported, never a 500 (the registry revoke runs regardless).
@@ -421,11 +453,11 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const svc = deps.pairing();
     const phone = svc && phoneOf(req) ? svc.devices.get(phoneOf(req)!) : null;
     if (!svc || !phone) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
-    const person = svc.personOfDevice(phone);
-    if (!person.ok || !person.userId) { res.json({ browsers: [] }); return; }
+    const key = linkerOf(svc, phone)?.key;
+    if (!key) { res.json({ browsers: [] }); return; }
     // From the replicated links, so a computer linked on a machine that is asleep is still listed.
-    const { live } = linksOf(svc, person.userId, now());
-    const joined = joinedOf(svc, person.userId, now()).live.map((l) => {
+    const { live } = linksOf(svc, key, now());
+    const joined = joinedOf(svc, key, now()).live.map((l) => {
       const st = joinedComputerStanding(svc, l.keyHash, now());
       return { id: l.deviceId, host: l.host, fingerprint: linkFingerprint(l.browserPublicKey), linkedAt: l.linkedAt, expiresAt: st ? new Date(st.expiresAt).toISOString() : l.expiresAt, via: 'team-invite' as const };
     });
@@ -437,10 +469,10 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     const svc = deps.pairing();
     const phone = svc && phoneOf(req) ? svc.devices.get(phoneOf(req)!) : null;
     if (!svc || !phone) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
-    const person = svc.personOfDevice(phone);
+    const mine = linkerOf(svc, phone)?.key;
     // Only that person's own linked computer, found in the replicated links on any machine; else 404.
-    const link = person.ok && person.userId ? linksOf(svc, person.userId, now()).all.find((l) => l.deviceId === req.params.id && !l.unbound) : undefined;
-    const joined = !link && person.ok && person.userId ? joinedOf(svc, person.userId, now()).all.find((l) => l.deviceId === req.params.id && !l.unbound) : undefined;
+    const link = mine ? linksOf(svc, mine, now()).all.find((l) => l.deviceId === req.params.id && !l.unbound) : undefined;
+    const joined = !link && mine ? joinedOf(svc, mine, now()).all.find((l) => l.deviceId === req.params.id && !l.unbound) : undefined;
     const key = link ? linkedKeyOf(link) : joined ? joined.browserPublicKey : null;
     if ((!link && !joined) || !key) { res.status(404).json({ error: 'unknown-computer' }); return; }
     forgetLinkedBrowser(svc, { id: (link ?? joined)!.deviceId, browserPublicKey: key }, new Date(now()).toISOString());

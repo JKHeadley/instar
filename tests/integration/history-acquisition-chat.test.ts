@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import crypto from 'node:crypto';
 import { historyApp } from '../helpers/historyAcquisitionApp.js';
 import { makeZip } from '../helpers/exportZip.js';
+import { makeDevice } from '../helpers/mobileDevice.js';
 import { HistoryAcquisitionStore } from '../../src/import/HistoryAcquisition.js';
 import { AcquisitionArchives } from '../../src/import/archiveStaging.js';
 import { ImportedHistoryStore } from '../../src/import/ImportedHistoryStore.js';
@@ -127,6 +128,15 @@ it('keeps progress on the currently owned private conversation and deduplicates 
     shared.mockRestore();
     expect(surface.authorized({...chat,machine:'former-machine'})).toBe(false);
     expect(surface.authorized({...chat,owner:'profile:other'})).toBe(false);
+    // A phone that carries a named profile, then a computer linked from it for documents only: still one private reader.
+    const people = vi.spyOn(pairing,'people').mockReturnValue({getUser:(id:string) => id === 'mara' ? {id,name:'Mara',channels:[],permissions:['owner'],preferences:{}} : null} as never);
+    pairing.devices.setPerson(h.deviceId,{userId:'mara',role:'owner'});
+    expect(surface.authorized({...chat,owner:'profile:mara'})).toBe(true);
+    pairing.devices.createLinkedBrowser({browserPublicKey:makeDevice().publicKey,host:'studio.example',userId:null,scope:'documents',
+      linkedByDeviceId:h.deviceId,linkedByKeyHash:'phone-key',linkExpiresAt:new Date(Date.now() + 86_400_000).toISOString(),approvedAt:new Date().toISOString()});
+    expect(surface.authorized({...chat,owner:'profile:mara'})).toBe(true);
+    pairing.devices.setPerson(h.deviceId,{userId:null,role:'owner'});
+    people.mockRestore();
     vi.spyOn(app,'serves').mockReturnValue(false);
     expect(surface.authorized(chat)).toBe(false);
     expect(notified).toHaveBeenCalledTimes(1);

@@ -25,6 +25,7 @@ import { docpageSignatureValid, type DocpageOp } from './docpageAuth.js';
 import { canonicalString, isStrictLowSDer, parseDevicePublicKey } from '../core/MobileDeviceKeys.js';
 import type { DocRow, Vector } from './rows.js';
 import type { TeamAccessState } from '../core/TeamAccessLog.js';
+import { OWNER_LINKED } from '../core/TeamAccessEvents.js';
 import { DECIDE_APPROVALS } from './access.js';
 
 /**
@@ -85,6 +86,10 @@ function rowMatchesPayload(row: DocRow, p: Record<string, unknown>): boolean {
  * team-log position, so it can't be ordered against the row and the row stays refused. A row
  * accepted after the revoke row carries an `access` that includes it, so `at` already shows the
  * device gone and the row is refused on every machine.
+ *
+ * The owner's own linked computer (`personKey` = OWNER_LINKED) follows the same rule without a team:
+ * the owner is never a person on it, so only its `browser-unbind` witnesses its end, and the phone
+ * that signed the link must have been bound as the owner's.
  */
 export function deviceStoodAt(
   at: TeamAccessState, now: TeamAccessState,
@@ -93,8 +98,9 @@ export function deviceStoodAt(
   /** member-browser-any-computer §3.5: has this joined computer ended now (its end passed, by the folded rows)? */
   joinedEndedNow?: (keyHash: string) => boolean,
 ): boolean {
-  if (!at.on || !at.people.has(d.personKey) || at.bindings.get(d.keyHash) !== d.personKey) return false;
-  const removedSince = !now.people.has(d.personKey);
+  const owner = d.personKey === OWNER_LINKED;
+  if ((!owner && (!at.on || !at.people.has(d.personKey))) || at.bindings.get(d.keyHash) !== d.personKey) return false;
+  const removedSince = !owner && !now.people.has(d.personKey);
   if (d.client === 'phone') return !at.browserLinks.has(d.keyHash) && !at.computerLinks?.has(d.keyHash) && removedSince;
   // A joined computer stood when its binding was in force under that prefix; it is witnessed gone by a
   // removal, a Forget (unbind), or its end passing. Expiry writes no row, so the end is read from the
@@ -106,7 +112,7 @@ export function deviceStoodAt(
   }
   const link = at.browserLinks.get(d.keyHash);
   if (!link || link.unbound || link.deviceId !== d.deviceId || link.boundTo !== d.personKey) return false;
-  if (at.bindings.get(link.linkedByKeyHash) !== d.personKey || !linkSigned(link)) return false;
+  if (at.bindings.get(link.linkedByKeyHash) !== (owner ? 'owner' : d.personKey) || !linkSigned(link)) return false;
   return removedSince || !!now.browserLinks.get(d.keyHash)?.unbound;
 }
 
