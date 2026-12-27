@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-question-on-the-card-and-two-true-records",
+  "sessionId": "446af82e-82f9-467b-8edd-edb82c3bac81",
+  "timestamp": "2026-12-27T20:06:37.438Z",
+  "artifactPath": "upgrades/side-effects/group-question-on-the-card-and-two-true-records.md",
+  "artifactSha256": "2e11844ba6298caa3c83b97741cf58d8063f4c24fde8b51d2d93f6f3edfa9509",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/work.js",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/monitoring/QueuePaceAdapters.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/feature-metrics-account-id.test.ts",
+    "tests/unit/queue-pace-adapters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A question on a card, one optional column in a record and one condition in a count; no route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/question-on-the-card-and-two-true-records.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-question-on-the-card-and-two-true-records.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3ca7228dfbc70e9947b63723c3794e156e92f1eb0f685539817baf9d9fe11c2b",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T20:06:38.184Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

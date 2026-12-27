@@ -213,6 +213,20 @@ function myBoardSection(s, refresh) {
   return el('section', { class: 'list-section work-lane work-mine', id: `sec-mine-${s.reason}`, 'data-reason': s.reason }, head, body);
 }
 
+// Approval can be the primary action while the card also has a question.
+function questionLine(card, ranked, ask, title) {
+  const text = card.question?.text;
+  if (!text || text === ask || text === title) return null;
+  if (ranked.primary?.action !== 'answer' && !ranked.secondary.some(a => a.action === 'answer')) return null;
+  // Project closure already shows the ask above the choices and the consequences below.
+  if (closesProject(card) && ask && text.startsWith(ask)) return null;
+  return el('p', { class: 'wc-ask', text });
+}
+
+function approvalWithQuestion(ranked) {
+  return ranked.primary?.action === 'approve' && ranked.secondary.some(a => a.action === 'answer');
+}
+
 // A tile: its status, the title, one line saying what it asks, how long it has waited, and one main button.
 // Everything else (the other buttons, the details) is one tap away in the opened card.
 function cardRowNode(card, refresh, lead, { tagNotStarted = false } = {}) {
@@ -232,10 +246,12 @@ function cardRowNode(card, refresh, lead, { tagNotStarted = false } = {}) {
       chiefOfStaffCard(card) ? el('span', { class: 'wc-chip wc-chip-source', text: CHIEF_OF_STAFF_WORDS }) : null,
       tagNotStarted && notStartedTag(card) ? el('span', { class: 'wc-chip wc-chip-still work-not-started', text: notStartedTag(card) }) : null),
     title,
-    ask && ask !== r.main ? el('p', { class: 'wc-tile-ask', text: ask }) : null,
+    ask && ask !== r.main ? el('p', { class: ask === card.question?.text ? 'wc-ask' : 'wc-tile-ask', text: ask }) : null,
     r.outward ? el('p', { class: 'need-sub', text: card.outwardWords || OUTWARD_WORDS }) : null,
     r.notes.map((t) => el('p', { class: 'need-sub work-note', text: t })),
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
+    card.status === 'done' ? null : questionLine(card, ranked, ask, r.main),
+    approvalWithQuestion(ranked) ? el('button', { type: 'button', class: 'link-btn work-open-answer', text: 'Open card to answer', onclick: () => openCard(card, refresh) }) : null,
     el('div', { class: 'wc-tile-foot' },
       since ? el('span', { class: 'wc-since', text: since }) : el('span', { class: 'wc-since' }),
       neutralProjectAnswer(card) || closesProject(card) || yesOutcome(card) ? el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Open card', onclick: () => openCard(card, refresh) }) :
@@ -442,6 +458,9 @@ function openCard(card, refresh) {
   const neutral = neutralProjectAnswer(card);
   // Its buttons say it all, and a finished one needs no answer: no sentence about how to reply.
   const plain = closesProject(card) || closedByYes(card) || outcome;
+  const split = approvalWithQuestion(ranked);
+  const actions = [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean);
+  const approval = a => a.action === 'approve' || a.action === 'approve-kind';
   const decide = el('section', { class: `wc-decide${neutral || plain ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
     card.recommendation && !neutral && !plain ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
     card.recommendation && !plain ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
@@ -449,7 +468,10 @@ function openCard(card, refresh) {
     chiefOfStaffCard(card) && card.projectKey && card.status === 'waiting-on-person'
       ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
-    ranked.primary || ranked.secondary.length ? actionsNode(card, [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean), status, refresh) : null,
+    split ? actionsNode(card, actions.filter(approval), status, refresh) : null,
+    questionLine(card, ranked, brief.ask, card.title),
+    actionsNode(card, split ? actions.filter(a => a.action === 'answer') : actions, status, refresh),
+    split ? actionsNode(card, actions.filter(a => !approval(a) && a.action !== 'answer'), status, refresh) : null,
     stopAskingLine(card) ? el('p', { class: 'need-sub', text: stopAskingLine(card) }) : null,
     ranked.quiet.length ? actionsNode(card, ranked.quiet, status, refresh, { quiet: true }) : null,
     status);
