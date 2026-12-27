@@ -10645,8 +10645,13 @@ export class AgentServer {
         const hit = (options.sessionManager.listRunningSessions() as Array<{ tmuxSession: string; telegramTopicId?: number }>).find((x) => tg && x.telegramTopicId === Number(tg[1]));
         return hit?.tmuxSession ?? null;
       };
+      const ghExec = (await import('../core/githubRuntime.js')).createAuthenticatedGhExec({ stateDir: this.config.stateDir });
       rt.startUserIntentAlignment({
         config: cfg as never, liveConfig: live, machineId: selfId,
+        // GitHub's answer as it stands: a run without an answer throws, which the review counts as not read.
+        gh: async (args) => JSON.parse((await ghExec(args)).stdout) as unknown,
+        // The update check this server already makes; no question of its own.
+        latestRelease: options.updateChecker ? async () => options.updateChecker!.getLastCheck()?.latestVersion ?? null : undefined,
         telegram: telegram as never,
         telegramLogPath: () => telegram?.getLogPath() ?? null,
         slack: (options.slack ?? null) as never,

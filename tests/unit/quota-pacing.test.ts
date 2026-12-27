@@ -188,6 +188,48 @@ describe('cycles and segments', () => {
   });
 });
 
+describe('pace after an early weekly reset', () => {
+  // The provider moved the next reset by only a day, less than half a week.
+  function afterReset(hoursAgo: number, readings: number[]) {
+    const start = NOW - hoursAgo * HOUR_MS;
+    const reset = start + WEEK;
+    const before = series(start - 18 * HOUR_MS, start - HOUR_MS, HOUR_MS, () => 15, { reset: reset - 24 * HOUR_MS });
+    const after = readings.map((pct, i) => row({ at: start + i * hoursAgo * HOUR_MS / (readings.length - 1), pct, reset }));
+    return forecastWindow([...before, ...after], 'sevenDay', { now: NOW });
+  }
+
+  it('six hours after reset the short pace alone cannot supply a forecast', () => {
+    const f = afterReset(6, [0, 1, 2]);
+    expect(f.slopes.h6?.rows).toBe(3);
+    expect(f).toMatchObject({ used: 2, central: null, low: null, high: null, reason: 'not-enough-readings' });
+  });
+
+  it('seventeen hours after reset the daily pace excludes the previous week', () => {
+    const f = afterReset(17, [0, 4, 8]);
+    expect(f.slopes.h24?.rows).toBe(3);
+    expect(f.central).toBeCloseTo(8 * 168 / 17);
+  });
+
+  it('thirty hours after reset the whole segment excludes the previous week', () => {
+    const f = afterReset(30, [0, 2, 4, 6, 8, 10]);
+    expect(f.slopes.segment?.rows).toBe(6);
+    expect(f).toMatchObject({ central: 56, low: 56, high: 56 });
+  });
+
+  it('two readings since reset cannot borrow a third from the previous week', () => {
+    expect(afterReset(15, [0, 7])).toMatchObject({
+      used: 7, pace: null, central: null, low: null, high: null, reason: 'not-enough-readings',
+    });
+  });
+
+  it('a declining rate within the window cannot project less than current use', () => {
+    const rows = [10, 9, 8].map((pct, i) => row({ at: NOW - (2 - i) * 8 * HOUR_MS, pct }));
+    expect(forecastWindow(rows, 'sevenDay', { now: NOW })).toMatchObject({
+      used: 8, central: null, low: null, high: null, reason: 'not-enough-readings',
+    });
+  });
+});
+
 describe('slopes and projections', () => {
   it('slopes are null below their minimum rows or span, and each reports the span it used', () => {
     const pts = (n: number, stepH: number) => Array.from({ length: n }, (_, i) => ({ t: i * stepH * HOUR_MS, pct: i }));

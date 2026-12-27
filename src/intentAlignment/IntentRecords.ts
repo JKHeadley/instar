@@ -138,6 +138,7 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
       if (!counts || typeof counts !== 'object' || Object.keys(counts).length > 40 || !Object.values(counts).every((v) => isNum(v))) return null;
       if (!metrics || typeof metrics !== 'object' || Object.keys(metrics).length > 40 || !Object.values(metrics).every((v) => v === null || isNum(v, -1e12, 1e12))) return null;
       if (r.error !== undefined && !isStr(r.error, 400)) return null;
+      if (r.couldNotCheck !== undefined && !(Array.isArray(r.couldNotCheck) && r.couldNotCheck.length <= 10 && r.couldNotCheck.every((x) => isStr(x, 40)))) return null;
       return r as unknown as IntentRecord;
     }
     default:

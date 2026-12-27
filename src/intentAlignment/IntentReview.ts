@@ -122,14 +122,14 @@ export class IntentReview {
   }
 
   async run(kind: 'light' | 'full'): Promise<PassRecord> {
-    this.running = true;
+    this.running = true; this.s.reads.releasesUnread = !this.s.reads.canReadReleases;
     const at = new Date(this.now()).toISOString();
     try {
       const out = kind === 'full' ? await this.fullPass() : await this.lightPass();
       if (kind === 'full') this.lastFull = this.now(); else this.lastLight = this.now();
       if (this.failingSince !== null) this.s.log?.('intent-review-resumed', { kind });
       this.failingSince = null; this.paused = false;
-      const rec: PassRecord = { t: 'pass', kind, at, ok: true, summaryDocId: out.summary?.id ?? null, summaryUrl: out.summary?.url ?? null, counts: out.counts, metrics: out.metrics };
+      const rec: PassRecord = { t: 'pass', kind, at, ok: true, summaryDocId: out.summary?.id ?? null, summaryUrl: out.summary?.url ?? null, counts: out.counts, metrics: out.metrics, ...(this.s.reads.releasesUnread ? { couldNotCheck: ['releases'] } : {}) };
       this.s.store.put(rec);
       this.s.log?.('intent-review-pass', { kind, ok: true, ...out.counts });
       return rec;
@@ -335,6 +335,10 @@ export class IntentReview {
     const confirmed = !!req.confirmedAt && (!req.challengedAt || req.confirmedAt > req.challengedAt) && (!lastFurtherPromise || req.confirmedAt > lastFurtherPromise);
     if (confirmed) reads.push({ readId: 'person-confirmed', kind: 'outcome', measured: true, summary: 'the person confirmed it is done' });
 
+    // A read that answered before and fails now leaves the state as it is, unless the person has spoken since.
+    const lost = prev?.evidence.some((e) => e.measured && /^(release-)?pr\d+$/.test(e.readId) && !reads.some((r) => r.readId === e.readId && r.measured));
+    if (prev && lost && this.s.reads.releasesUnread && !confirmed && !req.withdrawnAt && !(req.challengedAt && req.challengedAt > prev.checkedAt)) { this.stats.carried++; return; }
+
     // Hashes: input (this request's own items) and outcome (outcome reads only, never ages, so movement never resets it).
     // A message is no change of anything asked for: it may answer a question, it never keeps a request from stalling.
     const outcomeReads = reads.filter((r) => r.kind === 'outcome' && r.measured && r.readId !== 'reply');
@@ -370,7 +374,9 @@ export class IntentReview {
     // A challenge holds the request stalled until a read of what he challenged changes after it (or his later confirmation).
     const challengeOpen = !!req.challengedAt && !confirmed;
     let challengeHoldHash: string | null = prev?.challengeHoldHash ?? null;
-    if (challengeOpen && (!prev || !prev.challengeHoldHash || req.challengedAt! > prev.checkedAt)) challengeHoldHash = outcomeHash ?? 'none';
+    // The first answer of GitHub about a pull request is no change of what he challenged: a hold that stood, stands on.
+    const firstRead = prev?.evidence.some((e) => !e.measured && /^(release-)?pr\d+$/.test(e.readId) && reads.some((r) => r.readId === e.readId && r.measured)) && prev.challengeHoldHash === (prev.outcomeHash ?? 'none');
+    if (challengeOpen && (!prev || !prev.challengeHoldHash || firstRead || req.challengedAt! > prev.checkedAt)) challengeHoldHash = outcomeHash ?? 'none';
     if (!challengeOpen) challengeHoldHash = null;
     const holdStands = challengeOpen && challengeHoldHash === (outcomeHash ?? 'none');
     // While the hold stands, nothing he challenged has changed: the judge may not call it done (§6).

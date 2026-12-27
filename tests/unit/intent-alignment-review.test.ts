@@ -19,7 +19,7 @@ const message = (p: string, label: string): string => new RegExp(`<<<${label}\\n
 const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f]+)/.exec(p)?.[1] ?? null;
 
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
-let stateAnswer: (p: string) => string; let compareStatus: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
+let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
 let summaries: string[]; let confinedRoom: boolean; let projectList: ProjectView[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
 
@@ -28,7 +28,7 @@ beforeEach(() => {
   now = Date.parse('2026-12-02T18:00:00.000Z');
   store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
   const keys = new SourceKeyStore(dir);
-  compareStatus = 'behind'; sent = []; accept = true; summaries = []; confinedRoom = false; projectList = [];
+  compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; projectList = [];
   ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
@@ -49,8 +49,8 @@ beforeEach(() => {
   intake = new IntentIntake({ store, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => confinedRoom, ask, defer: (fn) => fn(), enabled: () => true });
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
-    gh: async (args) => args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: 'MERGED', title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
-    latestRelease: async () => '1.3.2215', repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
+    gh: async (args) => githubDown ? JSON.parse('') : args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: prState, title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
+    latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
@@ -137,6 +137,29 @@ describe('IntentReview.evaluate', () => {
     expect(review.stats.fallbacks).toBeGreaterThan(0);
   });
 
+  it('GitHub silent or without a comparison: the state stays, the pass says so; a newer release alone is no news', async () => {
+    const id = await askAndMerge();
+    const state = () => store.fold(false).requests.get(id)!;
+    // "Not Found" instead of a comparison never says that the change is missing in the release.
+    compareStatus = '404';
+    stateAnswer = () => JSON.stringify({ state: 'landed-not-live', cite: [], expectedHours: 24, reason: 'merged' });
+    expect((await review.run('full')).couldNotCheck).toEqual(['releases']);
+    expect(state().evidence.find((e) => e.readId === 'release-pr4321')).toMatchObject({ measured: false });
+    compareStatus = 'ahead'; sent = []; cosLines = [];
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['release-pr4321'], expectedHours: 24, reason: 'live' });
+    expect(await review.run('full')).not.toHaveProperty('couldNotCheck');
+    expect(state().state).toBe('done');
+    expect([...sent, ...cosLines]).toEqual([]); // closing tells nobody
+    const asked = judged.length;
+    stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 24, reason: 'nothing to see' });
+    githubDown = true; now += 3_600_000;
+    expect((await review.run('full')).couldNotCheck).toEqual(['releases']);
+    githubDown = false; release = '1.3.2216'; now += 3_600_000;
+    await review.run('full');
+    expect(state().state).toBe('done');
+    expect(judged.length).toBe(asked);
+  });
+
   it('a challenge after done reopens the request at once', async () => {
     const id = await askAndMerge();
     compareStatus = 'ahead';
@@ -156,6 +179,26 @@ describe('IntentReview.evaluate', () => {
     expect(offered).toContain('open'); // the judge was asked
     expect(offered).not.toContain('done');
     expect(store.fold(false).requests.get(id)!.state).toBe('stalled');
+  });
+
+  it.each([['MERGED', 'stalled'], ['OPEN', 'done']])('after a challenge the first answer of GitHub closes nothing (pull request %s); a merge after it may', async (first, afterMerge) => {
+    githubDown = true; prState = first; compareStatus = 'ahead';
+    const id = await askAndMerge();
+    const state = () => store.fold(false).requests.get(id)!.state;
+    await review.run('full');
+    now += 2 * 3_600_000;
+    const rc = intake.receipt(row(3, 'The Devices page still says Phones'))!;
+    await intake.queue.drain();
+    store.put({ ...(store.fold(false).receipts.find((x) => x.sourceKey === rc.sourceKey)!), status: 'judged', rejudged: true, asks: [{ kind: 'challenges-done', targetId: id, projectTag: null, dueAt: null, priorityWeight: 0 }] });
+    now += 3_600_000;
+    await review.run('full');
+    stateAnswer = (p) => JSON.stringify(p.includes('release-pr4321') ? { state: 'done', cite: ['release-pr4321'], expectedHours: 24, reason: 'live' } : { state: 'open', cite: [], expectedHours: 24, reason: 'open' });
+    githubDown = false; now += 3_600_000;
+    await review.run('full');
+    expect(state()).toBe('stalled');
+    prState = 'MERGED'; now += 3_600_000;
+    await review.run('full');
+    expect(state()).toBe(afterMerge);
   });
 });
 
