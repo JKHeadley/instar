@@ -16,7 +16,7 @@ review-completed-at: "2026-11-10T22:09:13.509Z"
 review-report: "docs/specs/reports/instar-document-viewer-convergence.md"
 cross-model-review: "codex-cli:gpt-6-astra"
 clean-door-anthropic-review: "claude-code:claude-fable-5-2"
-related-work-review-sha256: a34ef4483449ae95ce8b4b740a22b900695a997d2126e2d5f3b5405b09c4e0c1
+related-work-review-sha256: e17d0ea68ca5a089017a70ec1615e7439931b5d67945a47595da876e876f015f
 single-run-completable: true
 frontloaded-decisions: 14
 cheap-to-change-tags: 0
@@ -354,6 +354,7 @@ An app that can show all the terms opens the three together with one Face ID; ev
 4. **The way back** is the dashboard address the computer came from, kept in the tab. Parameters whose name says they are a sign-in are taken out first, and only the agent's own `/dashboard` addresses count.
 5. **A key that works is never replaced.** Opened on a computer that is linked already, directly or from a tab left open, the page goes back to the dashboard. Only the one key whose link the agent has called over makes room for a new one. The same holds at the moment of writing, in one step with the look: a key that another tab linked meanwhile stays. If the browser's key store cannot be read, nothing is written.
 6. **No longer linked.** The page says so only when the agent refused the key of a computer that had opened the dashboard before, also when a document's page met that refusal first and already keeps a new key. No answer, another machine's answer or an old session do not say it.
+7. **An open page does not outlive its link.** While it is open, the page asks with the computer's own key whether the link still stands: every ten seconds, once a minute behind another tab, and at once when the tab comes to the front. If the link is over, every tab of this browser empties itself, the conversations too, and the sign-in page stands there. "This computer was removed" is said only when the agent answers that somebody removed it; the end of the 30 days, and every other end, keeps the words of item 6. No answer, "try again" or another machine's answer closes nothing. A computer that is switched off or offline cannot hear of the end: what stood on its screen stays there until it is online again, and opens nothing.
 
 **Phone layout** (≤ 640 wide): document full width. Selecting text shows a floating **Comment** pill above the selection, offset clear of the system copy menu. Inside the apps the page shows the same pill and sends the `selection` message of the app contract only when it is tapped, never by selecting alone. Tap → bottom sheet with the quoted passage and a text box. Commented passages have a soft highlight; tap one to open its thread. A bottom bar shows "3 open comments" and **Send comments to Echo** (the agent's name).
 

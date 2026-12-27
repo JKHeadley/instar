@@ -43,7 +43,7 @@ import { renderIdeas, ideasTile } from './ideas.js';
 import { renderWork } from './work.js';
 import { renderConversations, conversationsTile } from './conversations.js';
 import { paceCard } from './pace.js';
-import { isLinkedToken, keepLinkedSession, openSession, phoneOffer, takeOverLinked } from './linked-dashboard.js';
+import { WORDS as LINKED_WORDS, isLinkedToken, keepLinkedSession, openSession, phoneOffer, takeOverLinked } from './linked-dashboard.js';
 import { takeTicket, signInAtBoot, validToken } from './ticket-model.js';
 import { createLifecycle, splitHash } from './page-lifecycle.js';
 import { renderChats } from './chats.js';
@@ -244,7 +244,7 @@ window.addEventListener('pageshow', checkStoredSignIn);
 window.addEventListener('focus', checkStoredSignIn);
 
 /** The server no longer accepts this sign-in. Every tab locks; saved sends stay encrypted for this browser. */
-function signInEnded() {
+function signInEnded(removed = false) {
   try {
     // Another tab may have unlocked again already, even with the same key: then only this tab locks.
     if ((localStorage.getItem(TOKEN_KEY) || '') === token
@@ -254,13 +254,14 @@ function signInEnded() {
       localStorage.removeItem(TOKEN_KEY);
     }
   } catch { /* storage may be unavailable; this tab still locks */ }
+  if (removed) { signedOutElsewhere(LINKED_WORDS.removed); return; }
   const waiting = getConsoleOutbox()?.stored ? ' Messages you already sent from here are saved in this browser until they go out.' : '';
   const typed = hasDrafts() || [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
   signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`);
 }
 
 /** A sign-in that came from a link renews itself while this page is open. */
-function keepLinked() { keepLinkedSession(token, (t) => { token = t; }); }
+function keepLinked() { keepLinkedSession(token, (t) => { token = t; }, signInEnded); }
 
 async function renderUnlock(message) {
   document.body.replaceChildren();
@@ -316,7 +317,9 @@ async function renderUnlock(message) {
   // A computer the owner has linked opens with the phone instead; the PIN stays the other way in.
   // With a message this page was open until now: it stays, and says what is saved and what is lost.
   const offer = await phoneOffer({ className: 'btn-primary', stay: !!message, pinParts: () => [form.querySelector(':scope > p'), input, btn], opened: (t) => { token = t; keepLinked(); start(); } });
-  if (offer && form.isConnected) form.insertBefore(offer, form.querySelector('p'));
+  if (!offer || !form.isConnected) return;
+  if (offer.querySelector('[data-removed]')) err.textContent = ''; // the offer says it, with the way back
+  form.insertBefore(offer, form.querySelector('p'));
 }
 
 // ── shell ─────────────────────────────────────────────────────────────────

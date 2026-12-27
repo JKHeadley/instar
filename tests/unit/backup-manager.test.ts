@@ -15,7 +15,7 @@
  * - Snapshot ID validation (format + path traversal)
  * - getSnapshotPath throws on invalid ID
  * - Restore creates pre-restore backup
- * - Restore skips missing source files gracefully
+ * - Restore of the oldest snapshot, and of one with a missing file
  * - Restore throws on tampered manifest
  * - Restore throws on missing snapshot
  * - Empty state dir produces empty snapshot
@@ -23,11 +23,12 @@
  * - Custom config overrides defaults
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { BackupManager } from '../../src/core/BackupManager.js';
+import { restoreMarkerFile } from '../../src/core/restoreMarker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function createTempDir(): string {
@@ -416,7 +417,24 @@ describe('BackupManager', () => {
       expect(() => manager.restoreSnapshot(snapshot.id)).toThrow('Integrity check failed');
     });
 
-    it('skips missing source files gracefully during restore', () => {
+    it('brings back the oldest snapshot although newer ones fill the limit', () => {
+      vi.useFakeTimers({ toFake: ['Date'] }); // a snapshot is named by its second
+      onTestFinished(() => { vi.useRealTimers(); });
+      const many = new BackupManager(stateDir, { maxSnapshots: 20 });
+      const oldest = many.createSnapshot('manual').id;
+      for (let i = 1; i <= 4; i++) {
+        vi.setSystemTime(Date.now() + 60_000);
+        fs.writeFileSync(path.join(stateDir, 'MEMORY.md'), `# Newer ${i}`);
+        many.createSnapshot('manual');
+      }
+      vi.setSystemTime(Date.now() + 60_000);
+      const manager = new BackupManager(stateDir, { maxSnapshots: 2 });
+      manager.restoreSnapshot(oldest);
+      expect(fs.readFileSync(path.join(stateDir, 'MEMORY.md'), 'utf-8')).toBe('# Memory\nSome memories here.');
+      expect(manager.listSnapshots()).toHaveLength(3); // the two newest and the restored one
+    });
+
+    it('a snapshot with a missing file is refused before anything is written', () => {
       const manager = new BackupManager(stateDir);
       const snapshot = manager.createSnapshot('manual');
 
@@ -430,8 +448,11 @@ describe('BackupManager', () => {
       delete manifest.integrityHash;
       fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 
-      // Should not throw — just skips the missing file
-      expect(() => manager.restoreSnapshot(snapshot.id)).not.toThrow();
+      fs.writeFileSync(path.join(stateDir, 'AGENT.md'), '# Changed since');
+      expect(() => manager.restoreSnapshot(snapshot.id)).toThrow(/nothing was restored: 1 of \d+ files are missing, the first is MEMORY\.md/);
+      expect(fs.readFileSync(path.join(stateDir, 'AGENT.md'), 'utf-8')).toBe('# Changed since');
+      expect(manager.listSnapshots()).toHaveLength(1);
+      expect(fs.existsSync(restoreMarkerFile(stateDir))).toBe(false);
     });
 
     it('restores directory entries (relationships/)', () => {

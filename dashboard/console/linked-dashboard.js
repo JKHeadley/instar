@@ -11,6 +11,8 @@ export const LINK_PAGE = '/docs/_computer';
 /** This tab's note between the two pages: {back, ended?, refused?, pin?, done?}. Never a sign-in, never a code. */
 export const LINK_NOTE = 'instar_link';
 const RENEW_CHECK_MS = 10 * 60_000;
+const STILL_LINKED_MS = 10_000;                          // an open page asks whether its link still stands
+const STILL_LINKED_HIDDEN_MS = 60_000;
 const DOCS_DB = 'instar-docs';                           // written only by the document page
 const DOCS_STORE = 'device';
 
@@ -27,6 +29,8 @@ export const WORDS = Object.freeze({
   notApproved: 'This computer can no longer open the dashboard. Ask again with your phone, or enter your PIN.',
   unlinked: 'This computer is no longer linked to your phone. Link it again with your phone, or enter your PIN.',
   unlinkedPin: 'This computer is no longer linked to your phone. Enter your PIN.',
+  removed: 'This computer was removed. Link it again to continue.',
+  removedPin: 'This computer was removed. Enter your PIN.',
   elsewhere: 'Your agent runs on several computers. The one that knows this link does not answer right now. Try again later, or enter your PIN.',
   later: 'Your agent cannot check this computer right now. Try again in a minute, or enter your PIN.',
 });
@@ -119,7 +123,7 @@ export async function openSession(lost = '') {
     if (lost && now && now.token !== lost && read(TOKEN_KEY) === now.token) return { state: 'open', token: now.token };
     const a = await act('session');
     const state = sessionOutcome(a.status, a.data);
-    if (state !== 'open') return { state };
+    if (state !== 'open') return { state, ...(state === 'unlinked' && a.data.removed === true ? { removed: true } : {}) };
     // The mark first: another tab that sees the new sign-in must already know where it came from.
     try {
       localStorage.setItem(LINKED_KEY, JSON.stringify({ token: a.data.token, expiresAt: a.data.sessionExpiresAt }));
@@ -137,6 +141,8 @@ let kept = false;
  * Keeps a linked sign-in going while the page is open: renewed before it ends, and after a restart of
  * the agent the refused request is sent once more with a new session. Only a refusal by the agent (the
  * link or the approval is gone) reaches the page as a lost sign-in; "cannot check now" does not.
+ * It also asks by itself, so that what the page shows does not outlive the link: the conversations come with
+ * another key, and a hidden tab asks for nothing else. `lost(true)`: the agent says this computer was removed.
  */
 export function keepLinkedSession(token, changed, lost = () => {}) {
   onToken = changed;
@@ -153,7 +159,7 @@ export function keepLinkedSession(token, changed, lost = () => {}) {
     if (!known.has(used) || new URL(input, location.href).origin !== location.origin) return answer;
     const s = await openSession(used);
     if (s.state === 'later' || s.state === 'elsewhere') return new Response(JSON.stringify({ error: 'try-again', detail: WORDS[s.state] }), { status: 503, headers: { 'Content-Type': 'application/json' } });
-    if (s.state !== 'open') { onLost(); return answer; }
+    if (s.state !== 'open') { onLost(!!s.removed); return answer; }
     headers.set('Authorization', `Bearer ${s.token}`);
     return plainFetch(input, { ...init, headers });
   };
@@ -162,6 +168,24 @@ export function keepLinkedSession(token, changed, lost = () => {}) {
     if (!s || read(TOKEN_KEY) !== s.token || !known.has(s.token)) return;
     if (Date.parse(s.expiresAt) - Date.now() < 6 * 60 * 60_000) void openSession(s.token);
   }, RENEW_CHECK_MS);
+  const doc = globalThis.document;
+  let askedAt = Date.now();
+  let asking = false;
+  const mine = () => { const s = linkedSession(); return s && read(TOKEN_KEY) === s.token && known.has(s.token) ? s.token : ''; };
+  const stillLinked = async () => {
+    const used = mine();
+    if (asking || !used) return;
+    asking = true;
+    askedAt = Date.now();
+    try {
+      // Without a key to ask with, only the document page's own mark says that the link is over.
+      const a = await linkedComputer() ? await act('status', { requestId: '' }) : null;
+      const over = a ? sessionOutcome(a.status, a.data) === 'unlinked' : await keyReplaced();
+      if (over && mine() === used) onLost(!!a && a.data.removed === true);
+    } finally { asking = false; }
+  };
+  setInterval(() => { if (doc.visibilityState === 'visible' || Date.now() - askedAt >= STILL_LINKED_HIDDEN_MS) void stillLinked(); }, STILL_LINKED_MS);
+  doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible') void stillLinked(); });
 }
 
 /**
@@ -216,14 +240,14 @@ export function returnAddress(href) {
  * there). It stays here with a button after "Use your PIN instead", while a PIN is being typed, where the
  * tab cannot remember that choice, and with `stay`: a page somebody works in, whose sign-in ended just now. Null (the PIN alone) on a phone and where the agent cannot link a computer.
  */
-async function linkFirst({ className, pinParts, ended, stay, refused = '' }) {
+async function linkFirst({ className, pinParts, ended, removed, stay, refused = '' }) {
   const touch = (q) => !!globalThis.matchMedia && globalThis.matchMedia(q).matches;
   const onPhone = touch('(pointer: coarse)') && !touch('(hover: hover)');
   const ready = !onPhone && await plainFetch(LINK_PAGE, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
     .then((r) => r.ok && r.headers.get('X-Instar-Computer-Link') === '1').catch(() => false);
   if (!ready && !ended) return null;
   const go = () => {
-    if (!keepNote({ back: returnAddress(location.href), ...(ended ? { ended: true } : {}), ...(refused ? { refused } : {}) })) return false;
+    if (!keepNote({ back: returnAddress(location.href), ...(ended ? { ended: removed ? 'removed' : true } : {}), ...(refused ? { refused } : {}) })) return false;
     location.replace(LINK_PAGE);
     return true;
   };
@@ -232,7 +256,7 @@ async function linkFirst({ className, pinParts, ended, stay, refused = '' }) {
   const box = document.createElement('div');
   box.className = 'linked-open';
   box.style.marginBottom = '24px';
-  if (ended) { const p = document.createElement('p'); p.textContent = ready ? WORDS.unlinked : WORDS.unlinkedPin; p.setAttribute('role', 'status'); box.append(p); }
+  if (ended) { const p = document.createElement('p'); p.textContent = removed ? (ready ? WORDS.removed : WORDS.removedPin) : ready ? WORDS.unlinked : WORDS.unlinkedPin; p.setAttribute('role', 'status'); if (removed) p.dataset.removed = ''; box.append(p); }
   if (ready) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = className; b.textContent = WORDS.open;
@@ -258,7 +282,7 @@ export async function phoneOffer({ opened, className = '', pinParts = () => [], 
   const before = !!linkedSession();
   const first = await openSession();
   if (first.state === 'open') { opened(first.token); return null; }
-  if (first.state === 'unlinked') return linkFirst({ className, pinParts, stay, ended: before, refused: linkedNow.id });
+  if (first.state === 'unlinked') return linkFirst({ className, pinParts, stay, ended: before, removed: first.removed, refused: linkedNow.id });
   const box = document.createElement('div');
   box.className = 'linked-open';
   box.style.marginBottom = '24px';

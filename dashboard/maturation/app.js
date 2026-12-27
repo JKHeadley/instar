@@ -1,7 +1,7 @@
 // Standalone maturation board (docs/specs/maturation-board.md §7). Shares the
 // console's token (one PIN unlock covers both) and renders the same module.
 import { el, signInRefused } from '../console/ui.js';
-import { isLinkedToken, keepLinkedSession } from '../console/linked-dashboard.js';
+import { WORDS, isLinkedToken, keepLinkedSession } from '../console/linked-dashboard.js';
 import { renderMaturation } from '../console/maturation-board.js';
 
 const TOKEN_KEY = 'instar_token'; // shared with the console and the legacy dashboard
@@ -49,7 +49,7 @@ async function validToken(t) {
 
 function stored(name) { try { return localStorage.getItem(name); } catch { return null; } }
 
-function signOut() {
+function signOut(message = 'Your sign-in has ended. Unlock to continue.') {
   signIn++;
   clearInterval(timer);
   try {
@@ -60,7 +60,7 @@ function signOut() {
     }
   } catch { /* storage blocked */ }
   token = '';
-  renderUnlock('Your sign-in has ended. Unlock to continue.');
+  renderUnlock(message);
 }
 
 function renderUnlock(message) {
@@ -113,7 +113,7 @@ function start() {
   applyTheme();
   const seen = [stored(TOKEN_KEY), stored(LOGOUT_FENCE_KEY)];
   token = seen[0] || '';
-  if (isLinkedToken(token)) keepLinkedSession(token, (t) => { token = t; });
+  if (isLinkedToken(token)) keepLinkedSession(token, (t) => { token = t; }, (removed) => { if (token) signOut(removed ? WORDS.removedPin : undefined); });
   const valid = await validToken(token);
   // Signed out or in again elsewhere during the check: the answer is about a sign-in that is over.
   if (valid && stored(TOKEN_KEY) === token && (token === seen[0] || isLinkedToken(token)) && stored(LOGOUT_FENCE_KEY) === seen[1]) start(); else renderUnlock();
