@@ -245,7 +245,7 @@ export function renderReoffer(kind: string, row: CatalogRow, opts: { linkBase: s
     '',
     opts.linkBase
       ? `Yes: ${opts.linkBase}/dashboard/service-yes?service=${encodeURIComponent(row.id)} (your PIN)`
-      : 'Yes: open my dashboard and say yes on the Services row, with your PIN.',
+      : 'In your dashboard, open Settings, then What I’m allowed to do. Under Outside services, choose Yes or no and confirm with your PIN.',
     `If it's still no, there's nothing to do. Your answer stands, and this problem won't make me ask again for at least ${days} days.`,
   ];
   return lines.join('\n');

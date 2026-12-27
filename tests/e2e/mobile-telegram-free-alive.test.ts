@@ -10,12 +10,14 @@
  * Wiring integrity: the push service is the real one built on the production path; the app
  * conversation service's push hook delegates to it.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { markNewAgent, readDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
+import { wireReadMarkerStore } from '../../src/core/ConversationReadMarkersWiring.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
@@ -60,7 +62,9 @@ async function boot(telegram?: Record<string, unknown>) {
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   // No `telegram` option (the default): this agent has no Telegram.
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, ...(telegram ? { telegram: telegram as any } : {}) });
+  const readMarkers = wireReadMarkerStore({ stateDir, emitter: null, peerStreams: null, ownMachineId: null, report: () => undefined, removalEvidence: () => false });
+  readMarkers.markCatchUpSettled();
+  const server = new AgentServer({ config, readMarkers, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, ...(telegram ? { telegram: telegram as any } : {}) });
   servers.push(server);
   return { server, stateDir, spawned };
 }
@@ -159,6 +163,7 @@ describe('pairing and push without Telegram — production wiring', () => {
       transport: async (_env, _token, _headers, body) => { apns.push(JSON.parse(body)); return { status: 200 }; },
     });
 
+    markNewAgent(stateDir);
     // 5. Create a conversation, send a signed message, the session answers.
     const created = await send('POST', '/mobile/conversations', { title: 'Plans', requestId: `${Date.now()}-${crypto.randomUUID()}` });
     expect(created.status).toBe(200);
@@ -186,6 +191,30 @@ describe('pairing and push without Telegram — production wiring', () => {
     expect(hist.body.messages.map((x: { role: string }) => x.role)).toEqual(['operator', 'agent']);
     expect(hist.body.messages[0].originVerified).toBe('verified');
     expect(hist.body.messages[0].originApprovedVia).toBe('dashboard-pin');
+    // Only the signed owner display report for the bound reply counts.
+    const mark = { ref: 'app:' + key, id: reply.body.eventId, atMs: Date.parse(hist.body.messages[1].at) };
+    expect(readDeliveredFirstResult(stateDir)).toBeNull();
+    await auth(request(app).post('/mobile/conversations/read?reader=owner')).send({ marks: [mark] }).expect(200);
+    for (const id of ['missing', hist.body.messages[0].eventId]) {
+      await send('POST', '/mobile/conversations/read', { marks: [{ ...mark, id }] });
+      expect(readDeliveredFirstResult(stateDir)).toBeNull();
+    }
+    const shown = await send('POST', '/mobile/conversations/read', { marks: [mark] });
+    expect(shown.body.results[0].ok).toBe(true);
+    expect(readDeliveredFirstResult(stateDir)).toMatchObject({ carrier: 'app', conversationKey: key, messageId: reply.body.messageId });
+    const destinationModule = '../../src/server/appServiceOffers.js';
+    const { appOfferDestination } = await import(destinationModule);
+    const svc = server.appConversations!;
+    const destination = () => appOfferDestination(svc, mp);
+    const target = destination()!;
+    const receipt = target.send('The garden list is ready.', 'garden');
+    expect(receipt).toBeTruthy();
+    expect(destination()!.send('The garden list is ready.', 'garden')).toBe(receipt);
+    expect(svc.store.browseMessages(key, null, 10).messages.filter(m => m.messageId === receipt)).toHaveLength(1);
+    const grants = vi.spyOn(mp.grants, 'all').mockReturnValue({ guest: { ownerConversations: true } } as never);
+    expect(destination()).toBeNull();
+    expect(target.send('Another list', 'more')).toBeNull();
+    grants.mockRestore();
   });
 
   it('keeps the Telegram path when a Telegram adapter knows its owner (the production owner check)', async () => {
