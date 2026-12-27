@@ -59,7 +59,7 @@ import type {
 } from './SubscriptionLoginLedger.js';
 import type { CodexLiveRead } from '../providers/adapters/openai-codex/observability/codexLiveRateLimitReader.js';
 import type { CliLoginVerdict } from './CliLoginStatus.js';
-import type { SetupTokenReading } from './accountSetupToken.js';
+import type { SetupTokenReader, SetupTokenReading } from './accountSetupToken.js';
 import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import {
   readLatestCodexUsage,
@@ -190,7 +190,30 @@ export interface QuotaPollerConfig {
     needsReauth?: boolean;
   }>) => Set<string>;
   /** The level by the account's own long-lived token (accountSetupToken.ts); null when it has none here. */
-  setupTokenReader?: (accountId: string) => Promise<SetupTokenReading | null>;
+  setupTokenReader?: SetupTokenReader;
+  /** The account whose own token this session was started with; null when it started with the stored sign-in. */
+  ownTokenAccountOf?: (session: string) => string | null;
+}
+
+interface LoginExpiredInput { configHome: string; session: string; at?: number; onlyIfRefused?: boolean }
+
+interface LoginExpiredOptions {
+  /** How long to wait for a fresh-login probe (spec stale-process-login-expired D2). 0 = cached/joined only. */
+  awaitProbeMs?: number;
+  /** False for a caller that must never mark while a probe is pending (NeverSilent). */
+  markWhilePending?: boolean;
+}
+
+interface LoginExpiredAnswer {
+  accountId: string | null;
+  marked: boolean;
+  reason: 'marked' | 'already-held' | 'no-account' | 'credential-unreadable' | 'stale-process' | 'probe-pending' | 'not-refused';
+  /** The account's pool status after this call (null when no account owns the home). Absent: do not wait for it. */
+  accountStatus?: SubscriptionAccount['status'] | null;
+  /** The fresh-login probe's disposition for this credential (absent when no probe is attached). */
+  probe?: ProbeDisposition;
+  /** True when the login of the session answered a real call: the session, not the login, is stuck. */
+  staleProcess?: boolean;
 }
 
 /**
@@ -575,6 +598,7 @@ export class QuotaPoller {
   private readonly loginObservationSink?: QuotaPollerConfig['loginObservationSink'];
   private readonly loginAdmission?: QuotaPollerConfig['loginAdmission'];
   private readonly setupTokenReader?: QuotaPollerConfig['setupTokenReader'];
+  private readonly ownTokenAccountOf?: QuotaPollerConfig['ownTokenAccountOf'];
   private readonly identityCache = new Map<string, { at: number; value: Awaited<ReturnType<NonNullable<QuotaPollerConfig['resolveSlotIdentity']>>> }>();
   private readonly attributionByExpected = new Map<string, string>();
   private interval: ReturnType<typeof setInterval> | null = null;
@@ -609,6 +633,7 @@ export class QuotaPoller {
     this.loginObservationSink = config.loginObservationSink;
     this.loginAdmission = config.loginAdmission;
     this.setupTokenReader = config.setupTokenReader;
+    this.ownTokenAccountOf = config.ownTokenAccountOf;
   }
 
   private async identityForSlot(slot: string) {
@@ -784,6 +809,28 @@ export class QuotaPoller {
   }
 
   private markNeedsReauth(account: SubscriptionAccount, reason: SubscriptionLoginCauseClass): void {
+    const own = this.setupTokenReader?.forSession(account.id);
+    if (own?.answered) {
+      this.logger.warn(`[QuotaPoller] account ${account.id}: the stored sign-in is signed out (${reason}); its sessions start with its own token, so it stays usable`);
+      return;
+    }
+    if (own?.token) { void this.askTokenThenMark(account, reason); return; }
+    this.setNeedsReauth(account, reason);
+  }
+
+  /** A token that has not answered yet proves nothing: ask it once, and mark the account unless it answers. */
+  private async askTokenThenMark(account: SubscriptionAccount, reason: SubscriptionLoginCauseClass): Promise<void> {
+    if (this.askingToken.has(account.id)) return;
+    this.askingToken.add(account.id);
+    try { await this.setupTokenReader?.(account.id); }
+    catch { /* @silent-fallback-ok: no answer is no proof; the account is marked below */ }
+    finally { this.askingToken.delete(account.id); }
+    if (!this.setupTokenReader?.forSession(account.id)?.answered) this.setNeedsReauth(account, reason);
+  }
+
+  private readonly askingToken = new Set<string>();
+
+  private setNeedsReauth(account: SubscriptionAccount, reason: SubscriptionLoginCauseClass): void {
     this.loginChecks.set(account.id, 'signed-out');
     this.latestMarkCause.set(account.id, reason);
     // A final authentication refusal of the stored credential is evidence against any cached probe `ok`.
@@ -1286,9 +1333,9 @@ export class QuotaPoller {
   }
 
   /**
-   * The level of an account that has its own long-lived token, read BESIDE the stored sign-in. Sessions
-   * still start with the stored sign-in, so that reading alone says whether the account can be used:
-   * this one never changes the status, and its level is kept only when the stored sign-in gave none.
+   * The level of an account that has its own long-lived token, read BESIDE the stored sign-in; kept only
+   * when the stored sign-in gave none. It changes the status only of an account whose sessions start with
+   * this token: a real answer below every limit then says that the account can be used.
    */
   private async readWithSetupToken(account: SubscriptionAccount, stored: AccountQuotaSnapshot | null): Promise<void> {
     let own: SetupTokenReading | null = null;
@@ -1297,8 +1344,11 @@ export class QuotaPoller {
     if (own?.kind !== 'level') return;
     const levels = (s: AccountQuotaSnapshot | null) => `week ${s?.sevenDay?.utilizationPct ?? '?'} %, Fable ${s?.fable?.utilizationPct ?? '?'} %${s?.fiveHour ? `, five hours ${s.fiveHour.utilizationPct} %` : ''}`;
     this.logger.log(`[QuotaPoller] account ${account.id} by its own token: ${levels(own.snap)}; by the stored sign-in: ${stored ? levels(stored) : 'no reading'}`);
-    if (stored) return;
-    try { this.pool.update(account.id, { lastQuota: own.snap }); }
+    const status = this.pool.get(account.id)?.status;
+    const usable = this.setupTokenReader?.forSession(account.id)?.answered && (status === 'needs-reauth' || (status === 'rate-limited' && !stored))
+      && [own.snap.fiveHour, own.snap.sevenDay, own.snap.fable].every((w) => !w || w.utilizationPct < 100);
+    if (stored && !usable) return;
+    try { this.pool.update(account.id, { ...(stored ? {} : { lastQuota: own.snap }), ...(usable ? { status: 'active' as const } : {}) }); }
     catch { /* @silent-fallback-ok: the next poll writes it again */ }
   }
 
@@ -1650,22 +1700,28 @@ export class QuotaPoller {
    * Returns the pool account owning that home (null when none does) and whether this call moved
    * it to needs-reauth. Never throws.
    */
-  async observeCliLoginExpired(input: { configHome: string; session: string; at?: number; onlyIfRefused?: boolean }, opts: {
-    /** How long to wait for a fresh-login probe (spec stale-process-login-expired D2). 0 = cached/joined only. */
-    awaitProbeMs?: number;
-    /** False for a caller that must never mark while a probe is pending (NeverSilent). */
-    markWhilePending?: boolean;
-  } = {}): Promise<{
-    accountId: string | null;
-    marked: boolean;
-    reason: 'marked' | 'already-held' | 'no-account' | 'credential-unreadable' | 'stale-process' | 'probe-pending' | 'not-refused';
-    /** The account's pool status after this call (null when no account owns the home). */
-    accountStatus: SubscriptionAccount['status'] | null;
-    /** The fresh-login probe's disposition for this credential (absent when no probe is attached). */
-    probe?: ProbeDisposition;
-    /** True when the stored login answered a real call: the session, not the login, is stuck. */
-    staleProcess?: boolean;
-  }> {
+  async observeCliLoginExpired(input: LoginExpiredInput, opts: LoginExpiredOptions = {}): Promise<LoginExpiredAnswer> {
+    const accountId = this.ownTokenAccountOf?.(input.session);
+    if (!accountId || !this.setupTokenReader) return this.observeStoredLoginExpired(input, opts);
+    // The session runs on the account's own token, so the stored sign-in says nothing about it: ask the token.
+    if (this.setupTokenReader.forSession(accountId)?.token) {
+      const own = opts.awaitProbeMs ? await Promise.race([
+        this.setupTokenReader(accountId).catch(() => null), // @silent-fallback-ok: no answer = asked again later
+        new Promise<null>((resolve) => { setTimeout(() => resolve(null), opts.awaitProbeMs).unref?.(); }),
+      ]) : null;
+      const base = { accountId, marked: false, accountStatus: this.pool.get(accountId)?.status ?? null };
+      if (own?.kind === 'level' || (own?.kind === 'no-level' && own.reason === 'another-limit')) return { ...base, reason: 'stale-process', probe: 'ok', staleProcess: true };
+      if (own?.kind !== 'refused') return { ...base, reason: 'probe-pending', probe: 'pending' };
+    }
+    // The token is refused: a restart takes the stored sign-in of the same account, so that one decides now.
+    const stored = await this.observeStoredLoginExpired({ ...input, onlyIfRefused: false }, opts);
+    if (input.onlyIfRefused) stored.probe = 'refused';
+    // Nothing readable to restart with: the session may move without waiting for a second one to say so.
+    if (stored.reason === 'credential-unreadable') delete stored.accountStatus;
+    return stored;
+  }
+
+  private async observeStoredLoginExpired(input: LoginExpiredInput, opts: LoginExpiredOptions): Promise<LoginExpiredAnswer> {
     if (!input.onlyIfRefused) this.noteCliLoginExpired(input);
     const key = path.resolve(expandHome(input.configHome || ''));
     const owner = this.accountOfHome(key);
