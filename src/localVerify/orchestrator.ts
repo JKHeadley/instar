@@ -18,6 +18,8 @@
 
 import crypto from 'node:crypto';
 import { validateRentalAggregate } from './rentalEvidence.js';
+import { mayTestOutside, PLACE_LINES } from './landingApart.js';
+import { OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
 import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
 import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
@@ -379,6 +381,8 @@ export interface VerifyRunInput {
   train?: TrainPlan;
   /** Supplied only by the peer's own local booking, never from a remote command. */
   rental?: RentalRunInput;
+  /** Absolute path of the program that has the bulk of the tests run on borrowed Linux machines (outsideRun.ts). */
+  outside?: string;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -456,7 +460,7 @@ export type VerifyRunResult = (
     /** `main` verifies with per-file counts asked for: files that failed in their lane and failed again alone (at most 200). */
     confirmedFailed?: string[];
   }
-  | { kind: 'requeue'; reason: 'foreign-suite-at-start' | 'foreign-suite-wait-exceeded'; overlaps: Overlap[] }
+  | { kind: 'requeue'; reason: RequeueReason; overlaps: Overlap[] }
   | { kind: 'main-focus'; headSha: string; files: string[]; outcome: 'passed' | 'failed' | 'inconclusive' }
   | { kind: 'invalid'; errors: string[] }
 ) & {
@@ -584,8 +588,11 @@ class RunFailure extends Error {
   }
 }
 
+/** `outside-*`: a run outside did not end green. It is no result: the first lane tests the change. */
+export type RequeueReason = 'foreign-suite-at-start' | 'foreign-suite-wait-exceeded' | 'outside-needs-a-mac' | 'outside-incomplete' | 'outside-red';
+
 class Requeue extends Error {
-  constructor(public readonly reason: 'foreign-suite-at-start' | 'foreign-suite-wait-exceeded') {
+  constructor(public readonly reason: RequeueReason) {
     super(reason);
   }
 }
@@ -747,6 +754,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   const laneRuns: LaneRunInput[] = [];
   let rentalReceipt: RentalReceipt | undefined;
   let rentalCurrent: (() => boolean) | undefined;
+  let outsideNote: OutsideNote | undefined;
+  let sentOutside = false;
   const tempDirs: string[] = [];
   /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
   const rawReportFiles: string[] = [];
@@ -971,6 +980,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           : ['commit-tree', mergeTree, '-p', input.baseSha, '-p', input.headSha, '-m', VERIFY_COMMIT_MESSAGE],
         'commit-tree',
       )).trim();
+      if (input.outside && !await maySendOutside()) throw new Requeue('outside-needs-a-mac');
     }
 
     if (trainCurrent && !trainCurrent()) throw new RunError('train-input', 'pins changed before base measurement');
@@ -1316,6 +1326,42 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           throw new RunError('rental-incomplete', 'Could not verify both assigned portions of this run');
         }
         for (const run of laneRuns) await secondTry(run, secondTryUntil);
+      } else if (input.outside) {
+        sentOutside = true;
+        if (train || shortRunFiles || flow || input.kind === 'main') throw new Requeue('outside-needs-a-mac');
+        const program = input.outside;
+        const lines = budget(Math.max(...LANES.map(l => d.lanes[l.name])));
+        const until = seams.now() + lines.ms;
+        let result: Awaited<ReturnType<typeof runOutside>>;
+        try {
+          const tree = (await gitOk(['rev-parse', mergeCommit + '^{tree}'], 'outside')).trim();
+          result = await runOutside({
+            inventory, tree, node: input.nodeVersion, stop: stopLanes,
+            textOf: file => seams.fs.readFile(path.join(p.runDir, file)),
+            runHome: group => runLane(LANES.find(l => l.name === group.lane)!, group),
+            askOutside: async files => {
+              const ask = path.join(p.reportsDir, 'outside-ask.json');
+              const answer = path.join(p.reportsDir, 'outside-answer.json');
+              seams.fs.writeFile(ask, JSON.stringify({ repo: input.repo, head: input.headSha, base: input.baseSha, tree, node: input.nodeVersion, agentHome: input.agentHome, files,
+                home: inventory.files.map(f => f.path).filter(file => !files.some(g => g.files.includes(file))) }));
+              // Not the run's own environment: its PATH begins with programs of the tested change.
+              const r = await exec(process.execPath, [program, ask, answer], 'outside', budget(Math.min(OUTSIDE_MAX_MS, lines.ms)), input.baseEnv, stopLanes.signal);
+              if (r.status !== 0 || r.signal || r.aborted) throw new Error('No answer from outside');
+              return seams.fs.readFile(answer) ?? '';
+            },
+          });
+        } catch (e) {
+          seams.log({ event: 'outside-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
+          throw new Requeue('outside-incomplete');
+        }
+        if (result) {
+          laneRuns.push(...result.lanes);
+          outsideNote = result.note;
+          for (const run of laneRuns) await secondTry(run, until);
+        }
+        const red = laneRuns.flatMap(run => [...run.report!.files].filter(([, c]) => c.failed > 0).map(([file]) => file));
+        seams.log({ event: 'outside', ...result?.note, red: result ? red : 'more-than-three' });
+        if (!result || red.length || laneRuns.some(run => run.exitCode !== 0)) throw new Requeue('outside-red');
       } else {
         const settled = await Promise.allSettled(LANES.map((lane) => runLane(lane)));
         const firstError = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
@@ -1340,6 +1386,21 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       if (Object.keys(observed).length > 0) {
         try { seams.fs.writeFile(p.durationsPath, JSON.stringify(mergeDurations(durations, observed))); } catch { /* @silent-fallback-ok: a missed update only makes the next plan less balanced */ }
       }
+    }
+
+    /** The change itself, asked once more on the real files: what needs a Mac is not sent (landingApart.ts). It reads git only, so nothing is installed or built for a change that stays. */
+    async function maySendOutside(): Promise<boolean> {
+      try {
+        const span = input.baseSha + '...' + input.headSha;
+        const rows = parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', span], 'outside'));
+        const texts = new Map<string, string>();
+        for (const { status, path: file } of rows) {
+          if (file.startsWith('"')) return false; // a name git had to quote
+          if (/^(src|packages)\//.test(file)) texts.set(file, await gitOk(['diff', '--no-ext-diff', '--no-renames', '-U' + PLACE_LINES, span, '--', file], 'outside'));
+          else if (file.startsWith('tests/')) texts.set(file, status === 'D' ? '' : await gitOk(['show', mergeCommit + ':' + file], 'outside'));
+        }
+        return mayTestOutside(rows.map(r => r.path), file => texts.get(file) ?? null);
+      } catch { return false; } // @silent-fallback-ok — what cannot be read stays with the first machine; the give-back is logged
     }
 
     /** A joined lane gets an ordinary lane's second try: its failed files run alone here, under the same rule and budget. */
@@ -2038,6 +2099,13 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     }
   }
 
+  // Whatever went wrong on the way outside or after it, a changed checkout included, says nothing about the change.
+  if (sentOutside && outcome !== 'success') {
+    seams.log({ event: 'outside-incomplete', reason: errorStep ?? failureReason ?? 'unknown' });
+    await cleanup(false);
+    return { kind: 'requeue', reason: 'outside-incomplete', overlaps };
+  }
+
   collectEvidence(() => {
     for (const lane of LANES) {
       const run = laneRuns.find((r) => r.lane === lane.name);
@@ -2071,6 +2139,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     repo: input.repo, pr: input.pr, headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName,
     mergeTree, lanes, nodeVersion: input.nodeVersion, machineId: input.machineId,
     ...(rentalReceipt ? { rental: rentalReceipt } : {}),
+    ...(outsideNote ? { outside: outsideNote } : {}),
     startedAt: new Date(startedAtMs).toISOString(), finishedAt: new Date(seams.now()).toISOString(),
     outcome, ...flags, verifierVersion: input.verifierVersion, policyHash: input.policyHash,
     ...(shortRunFiles ? { shortRun: { files: shortRunFiles } } : {}),

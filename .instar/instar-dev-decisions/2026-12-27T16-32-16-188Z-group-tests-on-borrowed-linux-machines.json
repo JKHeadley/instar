@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-27T16:32:16.188Z",
+  "slug": "group-tests-on-borrowed-linux-machines",
+  "headCommit": "5a1c97eb245baf427ebca4ac2cee451795e21953",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 458,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/outside/github.mjs",
+      "scripts/outside/part.mjs",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/landingApart.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/outsideRun.ts",
+      "src/localVerify/record.ts",
+      "src/localVerify/routineMainDispatch.ts",
+      "src/localVerify/splitEvidence.ts"
+    ],
+    "addedLines": 439,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2883a2477e89605c277b67688fdd1b0056513cf7a254a6fcc775fce9f06a17ca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It lets results from other machines count towards a landing. So sessions that did not write it read the code, and one more reads the rights and the login.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T16-31-51-863Z-group-tests-on-borrowed-linux-machines-7971a093.json",
+      "hash": "7459aa06050764782468e5653be2bc5e1f69937c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-tests-on-borrowed-linux-machines.md",
+      "hash": "9a25f20ae2063e9b70ec77ced771cb777b84f0ed",
+      "stagedHash": "9a25f20ae2063e9b70ec77ced771cb777b84f0ed"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 112
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 195
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 117
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 161
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 249
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 166
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 131
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1116
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/outside/github.mjs",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ae0461c2af1f48d4f07f34dd5e13f3650ff75871"
+      },
+      {
+        "path": "scripts/outside/part.mjs",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf5a14fe69c41ffea2689cb57073450edcc31d1f"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 74,
+        "deleted": 15,
+        "baseBlob": "dd8d60d6137eb69277ebbfab1041fea8569eefb1",
+        "stagedBlob": "7f4d45e2cafe5ab09e17c8eba9edab972c9a9e6e"
+      },
+      {
+        "path": "src/localVerify/landingApart.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "8b533e1b8f16c934e16c319e6b1d65bab5adc05d",
+        "stagedBlob": "a715ed27d1b00c20af6a264a521a13e19f3fc2cd"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 71,
+        "deleted": 2,
+        "baseBlob": "6c05ff64d9c0fd86ee31cc5adcf415ed7a5210f1",
+        "stagedBlob": "c3285d0095fca5f94257e7f24f6847d28b8eb271"
+      },
+      {
+        "path": "src/localVerify/outsideRun.ts",
+        "added": 99,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1d3de50c39df6d87b2449698ab5df7afeb485161"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "c2f9281cfdd952d402e1297dd664d1de6d5b288c",
+        "stagedBlob": "77e82e4b32869e28bf06dd6fe5e1aed05c082ae4"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "93d0f7e99fac40cb6a9857ea88d0968af22000b4",
+        "stagedBlob": "cc80952ae9dde1dc453dbd8674512e3276a51b6d"
+      },
+      {
+        "path": "src/localVerify/splitEvidence.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cec2058ef69288b4b41c46ca57231e9d7ccb4673",
+        "stagedBlob": "634adc48643ccf3b69c9e448d66f911804400490"
+      }
+    ]
+  }
+}

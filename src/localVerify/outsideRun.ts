@@ -1,0 +1,99 @@
+/**
+ * A full run whose bulk is tested on borrowed Linux machines (docs/specs/local-verify-main-on-peer.md "Tests done
+ * outside"). This machine decides everything: which files stay here, whether the answer is complete, and what counts.
+ * An answer from outside can only help to say "green"; anything else gives the change back to the first lane.
+ *
+ */
+import { LANES, type Inventory } from './inventory.js';
+import type { FileCounts, LaneRunInput } from './laneReport.js';
+import { rentalPartition } from './rentalRunner.js';
+import { joinSplitEvidence, readReport, type SplitAssignment, type SplitReport } from './splitEvidence.js';
+
+/** A test that asks which system it runs on tests something else outside. */
+const ASKS_FOR_PLATFORM = /process\.platform|\bplatform\(\)/;
+/** More red files than this are not tried again here: the first lane decides about the change. */
+export const OUTSIDE_RED_MAX = 3;
+/** Longer than this nobody waits for the outside part. */
+export const OUTSIDE_MAX_MS = 25 * 60_000;
+
+/** The files that run here from the start. Throws when a test cannot be read: nothing is guessed. */
+export function homeFiles(inventory: Inventory, textOf: (path: string) => string | null): string[] {
+  return inventory.files.map((f) => f.path).filter((path) => {
+    const text = textOf(path);
+    if (text === null) throw new Error(`Unreadable test file: ${path}`);
+    return ASKS_FOR_PLATFORM.test(text);
+  });
+}
+
+/**
+ * After the join: `again` are the files that ran outside and left a case out there; they run once more here, whole.
+ * `red` are the failed files, wherever they ran. Null: too many are red, the change goes back.
+ */
+export function afterOutside(lanes: readonly LaneRunInput[], outside: ReadonlySet<string>): { again: string[]; red: string[] } | null {
+  const again: string[] = [];
+  const red: string[] = [];
+  for (const lane of lanes) {
+    for (const [path, counts] of lane.report!.files) {
+      if (counts.failed > 0) red.push(path);
+      else if (outside.has(path) && counts.skipped > 0) again.push(path);
+    }
+  }
+  return red.length > OUTSIDE_RED_MAX ? null : { again, red };
+}
+
+/** The result of a file that ran again here replaces the one from outside. Every file of `again` must have one, no other may. */
+export function withHomeResults(lanes: readonly LaneRunInput[], again: readonly string[], home: ReadonlyMap<string, FileCounts>): LaneRunInput[] {
+  if (home.size !== again.length || again.some((path) => !home.has(path))) throw new Error('The home run did not test exactly the files left out outside');
+  return lanes.map((lane) => {
+    const files = new Map([...lane.report!.files].map(([path, counts]) => [path, home.get(path) ?? counts] as const));
+    return { ...lane, report: { ...lane.report, files }, exitCode: [...files.values()].some((c) => c.failed > 0) ? 1 : lane.exitCode };
+  });
+}
+
+/** What the program outside must answer: its run, the tree and Node version it tested, and one report per kind of test. */
+export interface OutsideAnswer { run: string; tree: string; node: string; reports: SplitReport[] }
+/** For the log only: which run outside, how many files it tested, how many ran here from the start and how many ran again. */
+export interface OutsideNote { run: string; files: number; home: number; again: number }
+
+export interface OutsideOptions {
+  inventory: Inventory;
+  tree: string;
+  node: string;
+  textOf: (path: string) => string | null;
+  /** Ends every process of both parts. */
+  stop: AbortController;
+  /** Starts the program and waits for its answer (raw JSON). */
+  askOutside: (files: readonly SplitAssignment[]) => Promise<string>;
+  runHome: (group: SplitAssignment) => Promise<SplitReport>;
+}
+
+/**
+ * Both parts, joined. Null: more than OUTSIDE_RED_MAX files are red. Throws on every doubt: silence, another tree or
+ * Node version, a file missing, double or unknown. No process of either part runs any more when it returns or throws.
+ */
+export async function runOutside({ inventory, tree, node, textOf, stop, askOutside, runHome }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
+  const assignments = rentalPartition(inventory, homeFiles(inventory, textOf));
+  const away = assignments.filter((a) => a.host === 'linux');
+  const outside = new Set(away.flatMap((a) => a.files));
+  // One group at a time here, beside the server.
+  const home = async (groups: readonly SplitAssignment[]): Promise<SplitReport[]> => {
+    const reports: SplitReport[] = [];
+    for (const group of groups) { stop.signal.throwIfAborted(); reports.push(await runHome(group)); }
+    return reports;
+  };
+  const both = [askOutside(away), home(assignments.filter((a) => a.host === 'mac'))] as const;
+  const done = await Promise.allSettled(both.map((part) => (part as Promise<unknown>).catch((e) => { stop.abort(); throw e; })));
+  for (const part of done) if (part.status === 'rejected') throw part.reason;
+  const answer = JSON.parse(await both[0]) as OutsideAnswer;
+  if (typeof answer?.run !== 'string' || !/^[\w./:-]{1,200}$/.test(answer.run) || !Array.isArray(answer.reports)
+    || answer.reports.some((r) => r?.host !== 'linux')) throw new Error('Unusable answer from outside');
+  if (answer.tree !== tree || answer.node !== node) throw new Error('Outside tested another tree or Node version');
+  const joined = joinSplitEvidence(inventory, assignments, [...await both[1], ...answer.reports]);
+  const after = afterOutside(joined, outside);
+  if (!after) return null;
+  const again = new Set(after.again);
+  const groups = LANES.map(({ name: lane }) => ({ host: 'mac', lane, files: inventory.byLane[lane].filter((f) => again.has(f)) })).filter((g) => g.files.length);
+  const results = new Map<string, FileCounts>();
+  for (const [i, report] of (await home(groups)).entries()) for (const [file, counts] of readReport(report, groups[i].files)) results.set(file, counts);
+  return { lanes: withHomeResults(joined, after.again, results), note: { run: answer.run, files: outside.size, home: inventory.files.length - outside.size, again: again.size } };
+}

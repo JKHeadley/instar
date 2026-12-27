@@ -89,6 +89,8 @@ export function isValidRuleTestsEvidence(v: unknown, headSha: unknown, baseSha: 
 export interface LocalVerifyRecord {
   /** Compact Linux evidence inside the peer's signed record. Raw reports stay on the controller. */
   rental?: import('./rentalRunner.js').RentalReceipt;
+  /** The bulk of this run was tested on borrowed Linux machines, started and judged by this machine: only a green has it. */
+  outside?: import('./outsideRun.js').OutsideNote;
   smallPeerReceipt?: import('./smallPeerWatchdog.js').TrialReceipt;
   /** First observed on GitHub by the coordinator, in Unix milliseconds. Historical records can omit it. */
   firstObservedAt?: number;
@@ -440,6 +442,12 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
   if (x.rental !== undefined && (!isValidAttemptRef(x.attempt) || x.kind !== undefined
     || x.baseRefName !== 'main' || x.borrowed !== undefined || x.shortRun !== undefined
     || x.smallPeerReceipt !== undefined || !compactRentalReceipt(x.rental))) errors.push('rental');
+  if (x.outside !== undefined) {
+    const o = x.outside as unknown as Record<string, unknown> | null;
+    const whole = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+    if (!o || Object.keys(o).length !== 4 || typeof o.run !== 'string' || !o.run || o.run.length > 200 || ![o.files, o.home, o.again].every(whole)
+      || x.attempt !== undefined || x.kind !== undefined || x.outcome !== 'success') errors.push('outside');
+  }
   if (x.effectiveLimits !== undefined && !isValidEffectiveLimits(x.effectiveLimits)) errors.push('effectiveLimits');
   if (x.preflight !== undefined) {
     const p = x.preflight as Record<string, unknown> | null;

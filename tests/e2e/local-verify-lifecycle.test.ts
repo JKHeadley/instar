@@ -753,6 +753,12 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(on.laneShards()).toBeNull();
     values['monitoring.localVerify.laneShards'] = { integration: 1, e2e: 2 };
     expect(on.laneShards()).toEqual({ integration: 1, e2e: 2 });
+    const lane = svc as unknown as { outsideProgram?(): string | null };
+    expect(lane.outsideProgram?.()).toBeNull();
+    values['monitoring.localVerify.routineMainDispatch'] = { enabled: true, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true, secondLaneOutside: '/tools/outside.mjs' };
+    expect(lane.outsideProgram?.()).toBe('/tools/outside.mjs');
+    delete values['monitoring.localVerify.routineMainDispatch'];
+    expect(lane.outsideProgram?.()).toBeNull();
     expect(on.failFastOn()).toBe(true);
     expect(on.mainRedHoldOn()).toBe(true);
     values['monitoring.localVerify.failFast'] = false;

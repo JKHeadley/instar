@@ -1,0 +1,77 @@
+# The bulk of one change's tests, for the machine that verifies it (scripts/outside/github.mjs, src/localVerify/outsideRun.ts).
+# Started by hand only, always as it stands on main. It reports nothing to a pull request and is no required check:
+# whoever asked reads the parts and decides. It may only read, and it knows no secret.
+# From main come this file and the two tools that split and write down. Everything else is the joined change's own code:
+# the tmux setup, npm's install scripts, the build, the test configuration and the tests.
+name: Outside tests
+run-name: ${{ inputs.name }}
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: Random name of this run, required: true, type: string }
+      head: { description: Tested commit, required: true, type: string }
+      base: { description: Commit of main it is joined with, required: true, type: string }
+      tree: { description: The joined tree the asker worked out, required: true, type: string }
+      node: { description: Exact Node version, required: true, type: string }
+      home: { description: Test files that do not run here (JSON), required: true, type: string }
+permissions:
+  contents: read
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    env:
+      HEAD: ${{ inputs.head }}
+      BASE: ${{ inputs.base }}
+      TREE: ${{ inputs.tree }}
+      HOME_FILES: ${{ inputs.home }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the tools from main, then join the change with main
+        run: |
+          set -euo pipefail
+          for x in "$HEAD" "$BASE" "$TREE"; do [[ "$x" =~ ^[0-9a-f]{40}$ ]]; done
+          mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/out"
+          cp scripts/outside/part.mjs src/localVerify/unhandledErrorsReporter.ts "$RUNNER_TEMP/tools/"
+          git merge-base --is-ancestor "$BASE" origin/main
+          git fetch -q origin "$HEAD"
+          tree=$(git merge-tree --write-tree "$BASE" "$HEAD")
+          [ "$tree" = "$TREE" ]
+          export GIT_AUTHOR_NAME=outside GIT_AUTHOR_EMAIL=outside@invalid GIT_COMMITTER_NAME=outside GIT_COMMITTER_EMAIL=outside@invalid
+          git checkout -q --detach "$(git commit-tree "$tree" -p "$BASE" -p "$HEAD" -m outside)"
+          git branch -f main "$BASE"
+          git update-ref refs/remotes/origin/main "$BASE"
+          git ls-files tests > "$RUNNER_TEMP/out/files.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node }} # no cache: code of a change must not write what other runs of main read
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Test files of this part
+        env:
+          PART: ${{ matrix.part }}
+          AUDIT_CHANGE_KIND: pull_request
+          AUDIT_CHANGE_BASE_SHA: ${{ inputs.base }}
+          AUDIT_CHANGE_HEAD_SHA: ${{ inputs.head }}
+        run: node "$RUNNER_TEMP/tools/part.mjs" "$PART" 10 "$RUNNER_TEMP/tools" "$RUNNER_TEMP/out"
+      - name: No test changed the checkout
+        run: git diff --exit-code --stat HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/part.json
+          retention-days: 3
+          if-no-files-found: error

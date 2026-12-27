@@ -97,7 +97,7 @@ import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHoldi
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { MergeStartObserver, type ObserveWrite } from './mergeStartObserver.js';
-import { APART_PROOF, landingLeavesRunAlone, openSurvivorsMax } from './landingApart.js';
+import { APART_PROOF, landingLeavesRunAlone, mayTestOutside, openSurvivorsMax } from './landingApart.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
 import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -988,6 +988,9 @@ export function decideMergeHandoff(
 // ---- the queue's self-action decisions (pure; the service calls these, and the
 //      self-action registry drives the SAME functions under sustained pressure —
 //      tests/unit/self-action-convergence.test.ts) ----
+
+/** After silence outside nothing is sent there for so long. */
+const OUTSIDE_PAUSE_MS = 60 * 60_000;
 
 export type VerifyRetryAction = 're-run' | 'requeue' | 'stop';
 
@@ -3504,7 +3507,7 @@ export class LocalVerifyService {
     const carriedReceipt = credit.releaseCarried ?? null;
     const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== (carriedReceipt ? carriedReceipt.testedTree : credit.tree) ? 'mergeTree'
       : record.verifierVersion !== this.cfg.verifierVersion ? 'verifierVersion' : record.policyHash !== this.policyHash ? 'policyHash'
-        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed' : record.shortRun ? 'shortRun'
+        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed' : record.outside ? 'outside' : record.shortRun ? 'shortRun'
           : !hasCompleteGreenGatingLanes(record) ? 'gatingLanes' : record.flakyRetried?.length ? 'flakyRetried' : null;
     if (evidenceField) return reject('evidence-mismatch', { field: evidenceField });
 
@@ -3992,6 +3995,8 @@ export class LocalVerifyService {
     if (record.policyHash !== this.policyHash) return declineRecordCheck('policyHash', 'record-policy-mismatch', record.policyHash, this.policyHash);
     if (record.nodeVersion !== this.cfg.nodeVersion) return declineRecordCheck('nodeVersion', 'record-node-version-mismatch', record.nodeVersion, this.cfg.nodeVersion);
     if (record.borrowed) return declineRecordCheck('borrowed', 'record-borrowed', record.borrowed, false);
+    // Good for the landing of its change, never in place of this machine's own full run of main.
+    if (record.outside) return declineRecordCheck('outside', 'record-outside', record.outside.run, false);
     // A short run (tests and documents only) ran a selection, never the full lanes: it never stands in for main's own run.
     if (record.shortRun) return declineRecordCheck('shortRun', 'record-short-run', record.shortRun, false);
     if (!hasCompleteGreenGatingLanes(record)) {
@@ -7560,7 +7565,7 @@ export class LocalVerifyService {
       return remote.length === 1 && this.isTrainPair(entry,remote[0]) && !this.starting
         && (!this.inFlight || this.inFlight.entry.kind === 'main');
     if (!policy) return true;
-    if (policy.secondLaneMachineId || this.secondLaneGiven.size) {
+    if (policy.secondLaneMachineId || policy.secondLaneOutside || this.secondLaneGiven.size) {
       const machine = placement === 'local' ? this.cfg.machineId : peer;
       if (this.secondLaneTakes(entry, machine)) return true;
       // The preferred peer never waits for the second lane, nor for a run it still has after the setting is removed.
@@ -7583,7 +7588,7 @@ export class LocalVerifyService {
       && this.parallelStackMatches(entry, base, base.remote.attemptId);
   }
 
-  // ---- second lane (docs/specs/local-verify-main-on-peer.md "Second lane"): off unless secondLaneMachineId is set ----
+  // ---- second lane (docs/specs/local-verify-main-on-peer.md "Second lane"): off unless secondLaneMachineId or secondLaneOutside is set ----
 
   /** Finished greens of the second lane that wait for the gap between two runs of the first. In memory: requestOnce() finds them again. */
   private readonly secondLaneGreens = new Map<number, LocalVerifyRecord>();
@@ -7597,7 +7602,39 @@ export class LocalVerifyService {
   private readonly landingUntil = new WeakMap<LocalVerifyRecord, number>();
 
   private secondLane(): string | null {
-    return !this.pairs.active && this.mergeLineOn() ? this.readRoutineMainDispatch()?.secondLaneMachineId ?? null : null;
+    if (this.pairs.active || !this.mergeLineOn()) return null;
+    return this.outsideProgram() ? this.cfg.machineId : this.readRoutineMainDispatch()?.secondLaneMachineId ?? null;
+  }
+
+  /** The last outside runs, newest last: a red there that the first lane found green is a false one. */
+  private readonly outsideRuns: Array<{ pr: number; headSha: string; red: boolean; false?: true }> = [];
+  /** Until when nothing is sent outside: after silence out there, or too many false reds. In memory; a restart asks again. */
+  private outsidePausedUntil = 0;
+  /** The change was given outside once: its next run is the first lane's. By change and head. */
+  private readonly triedOutside = new Map<number, string>();
+  /** The program that starts the outside part, while the setting is on and no pause runs. This machine is the second lane then. */
+  private outsideProgram(): string | null {
+    return this.now() >= this.outsidePausedUntil ? this.readRoutineMainDispatch()?.secondLaneOutside ?? null : null;
+  }
+  private outsideWaiting(): number { return this.readRoutineMainDispatch()?.secondLaneOutsideWaiting ?? 2; }
+
+  /** What came of a run outside. Silence pauses the lane for an hour; more than two false reds in the last ten for a day. */
+  private noteOutside(entry: { pr: number; headSha: string }, reason: string | null): void {
+    if (reason === 'outside-incomplete') this.pauseOutside(OUTSIDE_PAUSE_MS, reason);
+    else if (reason === null || reason === 'outside-red') {
+      this.outsideRuns.push({ pr: entry.pr, headSha: entry.headSha, red: reason !== null });
+      if (this.outsideRuns.length > 10) this.outsideRuns.shift();
+    }
+  }
+  private noteFalseRed(record: LocalVerifyRecord): void {
+    const run = record.outcome === 'success' ? this.outsideRuns.find((r) => r.red && !r.false && r.pr === record.pr && r.headSha === record.headSha) : undefined;
+    if (!run) return;
+    run.false = true;
+    if (this.outsideRuns.filter((r) => r.false).length > 2) { this.outsideRuns.length = 0; this.pauseOutside(24 * OUTSIDE_PAUSE_MS, 'false-reds'); }
+  }
+  private pauseOutside(ms: number, reason: string): void {
+    this.outsidePausedUntil = this.now() + ms;
+    this.audit({ event: 'outside-paused', reason, untilMs: this.outsidePausedUntil });
   }
 
   private secondLaneIdle: string | null = null;
@@ -7606,19 +7643,21 @@ export class LocalVerifyService {
    *  A full disk, short memory or a busy machine has its own line. */
   private noteSecondLaneIdle(): void {
     const policy = this.readRoutineMainDispatch();
-    const second = policy?.secondLaneMachineId;
+    const outside = !!policy?.secondLaneOutside;
+    const second = outside ? this.cfg.machineId : policy?.secondLaneMachineId;
     const runs = this.ordinaryRuns(0);
     let reason: string | null = null;
     if (second && !runs.some((r) => r.machine === second)) {
       const now = this.now();
       const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote && !e.stack && !(e.notBefore && e.notBefore > now)
         && !this.operatorHeld(e.pr) && !this.markHolds(e));
-      if (this.pairs.active) reason = 'pair-credit-loaded';
+      if (outside && !this.outsideProgram()) reason = 'outside-paused';
+      else if (this.pairs.active) reason = 'pair-credit-loaded';
       else if (!this.mergeLineOn()) reason = 'merge-line-off';
       else if (!this.mainIsHealthy()) reason = 'main-not-healthy';
       else if (this.secondLaneGreens.size) reason = 'its-green-waits';
       else if (runs.length !== 1 || runs[0].machine !== policy?.preferredPeerMachineId) reason = 'no-single-run-on-the-first-machine';
-      else if (waiting.length < 3) reason = 'fewer-than-three-waiting';
+      else if (waiting.length < (outside ? this.outsideWaiting() : 3)) reason = outside ? 'too-few-waiting-for-outside' : 'fewer-than-three-waiting';
       else if (!waiting.some((e) => this.secondLaneTakes(e, second))) reason = 'no-independent-change';
     }
     if (reason && reason !== this.secondLaneIdle) this.audit({ event: 'second-lane-idle', reason, machineId: second });
@@ -7639,6 +7678,8 @@ export class LocalVerifyService {
    * change and from two of the waiting ones, wherever they stand: the preferred peer takes those first during this
    * longer run (besideSecondLane). With fewer than two it stays for the preferred peer, and so it does while a
    * change that must not be passed over is not apart from it. The landing asks again.
+   * Tested outside, it costs the first lane nothing and this machine little: one other waiting change is enough then, but the
+   * change itself must need no Mac, as far as its paths tell (the run reads the texts), and goes outside only once.
    */
   private secondLaneTakes(entry: QueueEntry, machine: string | undefined): boolean {
     const second = this.secondLane();
@@ -7649,7 +7690,9 @@ export class LocalVerifyService {
     const now = this.now();
     const waiting = this.queue.filter((e) => e !== entry && e.kind !== 'main' && !e.remote && !e.stack
       && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr) && !this.markHolds(e));
-    const takes = this.apart(entry, runs[0].entry) && waiting.filter((e) => this.apart(entry, e)).length >= 2
+    const outside = !!this.outsideProgram();
+    if (outside && (this.triedOutside.get(entry.pr) === entry.headSha || !mayTestOutside(entry.files))) return false;
+    const takes = this.apart(entry, runs[0].entry) && waiting.filter((e) => this.apart(entry, e)).length >= (outside ? this.outsideWaiting() - 1 : 2)
       && !waiting.some((e) => (this.inFrontOnPurpose(e) || this.passedOver.has(e)) && !this.apart(entry, e));
     if (takes) this.secondLaneGiven.set(entry.pr, `${entry.headSha}:${machine}`);
     return takes;
@@ -11280,7 +11323,7 @@ export class LocalVerifyService {
     };
     const limit = openSurvivorsMax(this.openSurvivorsSetting?.());
     let open: number[] | null = null;
-    if (!this.completePass(record)) return answer(false, 'not-a-complete-pass');
+    if (!this.completePass(record, true)) return answer(false, 'not-a-complete-pass');
     const apart = await this.landingsLeaveRunAlone(record, main);
     if (!apart) {
       // Releases alone are no landing to survive: the release proof decides that hand-off.
@@ -11398,8 +11441,9 @@ export class LocalVerifyService {
     } finally { this.settlingSurvivors = false; }
   }
 
-  private completePass(r: LocalVerifyRecord): boolean {
-    return r.outcome === 'success' && r.shortRun === undefined && !r.borrowed && isValidSha(r.mergeTree)
+  /** A run tested outside is good for the landing of its own change (`forItsLanding`), never as the run that ends another landing's wait. */
+  private completePass(r: LocalVerifyRecord, forItsLanding = false): boolean {
+    return r.outcome === 'success' && r.shortRun === undefined && !r.borrowed && (forItsLanding || !r.outside) && isValidSha(r.mergeTree)
       && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash
       && r.nodeVersion === this.cfg.nodeVersion && hasCompleteGreenGatingLanes(r);
   }
@@ -13286,7 +13330,12 @@ export class LocalVerifyService {
       delete entry.mainFailureFiles;
       this.voidMainCreditReceiptForMustRun(entry.headSha);
     }
+    // Its bulk is tested outside when the second lane is this machine by that setting, and only then.
+    const outside = entry.kind !== 'main' && !entry.stack && !entry.peerAttempt && !local && this.mainIsHealthy()
+      && this.triedOutside.get(entry.pr) !== entry.headSha && this.givenToSecondLane(entry, this.cfg.machineId) ? this.outsideProgram() : null;
+    if (outside) this.triedOutside.set(entry.pr, entry.headSha);
     const input: VerifyRunInput = {
+      ...(outside ? { outside } : {}),
       ...(entry.mainFailureFiles ? { mainFailureFiles: entry.mainFailureFiles } : {}),
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
       // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
@@ -13304,7 +13353,7 @@ export class LocalVerifyService {
       ...(entry.kind !== 'main' && this.failFastOn() ? { failFast: true } : {}),
       ...(entry.kind !== 'main' ? { preflightMode: replay || entry.preflightBypassRetry ? 'off' as const : this.preflightMode() } : {}),
       // Tests-and-documents short run: PR verifies only; the child decides whether the change qualifies.
-      ...(entry.kind !== 'main' && !local && !entry.peerConfirmationFull && this.shortRunOn() ? { shortRun: 'on' as const } : {}),
+      ...(entry.kind !== 'main' && !local && !entry.peerConfirmationFull && !outside && this.shortRunOn() ? { shortRun: 'on' as const } : {}),
       ...(entry.kind !== 'main' ? { preflightRediscoverable: entry.preflightRediscoverable === true } : {}),
       // Rule tests first: PR verifies only, never on a replay or a bypass retry (both are the authoritative full run).
       ...(() => { const m = entry.kind === 'main' || replay || entry.ruleTestsBypassRetry ? 'off' : this.ruleTestsFirstMode(); return m !== 'off' ? { ruleTestsFirst: m } : {}; })(),
@@ -13319,10 +13368,10 @@ export class LocalVerifyService {
       ...(entry.peerRental && entry.peerAttempt ? { rental: entry.peerRental } : {}),
       ...(entry.peerSlotId !== undefined && entry.peerAttempt ? { slotId: entry.peerSlotId, attemptId: entry.peerAttempt.id } : {}),
       // PR verifies with the setting on or alternate here: the first parts' inputs. Off ⇒ nothing is added.
-      ...(local ? {} : this.firstPartInput(entry)),
+      ...(local || outside ? {} : this.firstPartInput(entry)),
       // A verify of a waiting change with a borrowed helper configured here: how its child reaches the helper. Absent otherwise.
       ...(() => {
-        if (local || entry.kind === 'main') return {};
+        if (local || outside || entry.kind === 'main') return {};
         const b = this.borrowedCall('child-input', (x) => x.childInput(token), null);
         return b ? { borrowed: b } : {};
       })(),
@@ -13948,6 +13997,15 @@ export class LocalVerifyService {
     if (!f.runInput) {
       try { f.runInput = JSON.parse(fs.readFileSync(f.inputPath, 'utf8')) as VerifyRunInput; }
       catch { /* An incomplete observation discloses an unavailable run input after restart. */ }
+    }
+    if (f.runInput?.outside && !f.cancelled) {
+      // Nothing went out yet when another full run had this machine; a run taken over after a restart did go out.
+      if (result?.kind === 'requeue' && result.reason.startsWith('foreign-')) this.triedOutside.delete(f.entry.pr);
+      else this.triedOutside.set(f.entry.pr, f.entry.headSha);
+      // The switch counts when the answer arrives, too: removed or changed meanwhile, the first lane tests the change.
+      if (result?.kind === 'record' && result.record.outside && this.readRoutineMainDispatch()?.secondLaneOutside !== f.runInput.outside) result = { kind: 'requeue', reason: 'outside-needs-a-mac', overlaps: [] };
+      if (result?.kind === 'requeue') this.noteOutside(f.entry, result.reason);
+      else if (result?.kind === 'record' && result.record.outside) this.noteOutside(f.entry, null);
     }
     this.removeRunFiles(f);
     // The borrowed-helper side hears what the verify's lane flow reported once the record is handled (null: no record, no helper).
@@ -14835,6 +14893,7 @@ export class LocalVerifyService {
     }
     const asSigned = record;
     const v = validateRecord(record);
+    if (v.ok) this.noteFalseRed(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
       this.audit({ event: 'record-rejected', pr: record.pr, errors: v.ok ? ['repo'] : v.errors });
       return null;
