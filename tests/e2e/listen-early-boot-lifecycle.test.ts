@@ -12,7 +12,7 @@
  *     (unattributed) restart that ended the last process;
  *   - POST /server/restart is alive (202, not 404/503) and writes an attributed flag.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,6 +120,17 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     const persisted = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'boot-readiness.json'), 'utf8'));
     expect(persisted.v).toBe(1);
     expect(persisted.bootMs).toBeGreaterThan(0);
+  });
+
+  it('/health tells an authed caller which processor class the supervisor started the server with', async () => {
+    vi.stubEnv('INSTAR_SERVER_PROCESSOR_CLASS', 'ordinary');
+    try {
+      const authed = await fetch(url('/health'), { headers: { Authorization: `Bearer ${TOKEN}` } });
+      expect(await authed.json()).toMatchObject({ processorClass: 'ordinary' });
+      expect(await (await fetch(url('/health'))).json()).not.toHaveProperty('processorClass');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('POST /server/restart is alive on the real server and writes an attributed request', async () => {

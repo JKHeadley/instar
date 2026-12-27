@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-27T20:22:04.528Z",
+  "slug": "group-on-a-busy-mac-the-server-starts-as-an-application",
+  "headCommit": "ae61861386efb2ddb0ab33c47ec753af04683905",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 27,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/lifeline/ServerSupervisor.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc26fb7c09b55a50ce8afd3b7b66f7e391116c19554a0716754c61a6ee60f287",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none new. It runs when the lifeline starts the server, as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One word group in front of a start line, tried before each start, with the old line as the way out; stores nothing and is undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T20-21-35-901Z-group-on-a-busy-mac-the-server-starts-as-an-application-aff31746.json",
+      "hash": "afd931ceb7dccb4683a03dadec6cd4a0200b9474",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-on-a-busy-mac-the-server-starts-as-an-application.md",
+      "hash": "c53911cde179470aa20d6d89c95911a080e1841e",
+      "stagedHash": "c53911cde179470aa20d6d89c95911a080e1841e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 111
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 192
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 219
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 60
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 111
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 206
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 209
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 324
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "27b86659a2e3893ecf20c4469ac0d01fc303f556",
+        "stagedBlob": "565b9598869d50721926e84f832657267b4093b4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "daa3bcb4a840eeb7b35efd76606f8bcb53342adc",
+        "stagedBlob": "2f49c0d7a6fc835fa9bd9c2a7b106124e83916ad"
+      }
+    ]
+  }
+}

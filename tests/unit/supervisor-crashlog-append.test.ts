@@ -19,6 +19,7 @@ import path from 'node:path';
 
 import { ServerSupervisor } from '../../src/lifeline/ServerSupervisor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const execFileSyncMock = vi.hoisted(() => vi.fn(() => '' as unknown as Buffer));
 
@@ -110,5 +111,76 @@ describe('ServerSupervisor — server stderr crash log', () => {
     const s = makeSupervisor(dir);
     expect(s.spawnServer()).toBe(true);
     expect(capturedTmuxCommand(execFileSyncMock.mock.calls as unknown[][])).toContain('tee -a ');
+  });
+
+  // 2026-12-27: on a busy Mac the server's main thread waited for the processor instead of
+  // computing. launchd's ProcessType does not reach it, because it is started inside tmux.
+  describe('processor class at the start', () => {
+    const realPlatform = process.platform;
+    const on = (platform: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    const start = () => {
+      expect(makeSupervisor(dir).spawnServer()).toBe(true);
+      const calls = execFileSyncMock.mock.calls as unknown[][];
+      const tmux = calls.find((c) => (c[1] as string[])[0] === 'new-session')![1] as string[];
+      return { calls, command: capturedTmuxCommand(calls), stated: tmux.find((a) => a.startsWith('INSTAR_SERVER_PROCESSOR_CLASS=')) };
+    };
+
+    afterEach(() => {
+      on(realPlatform);
+      execFileSyncMock.mockImplementation(() => '' as unknown as Buffer);
+    });
+
+    it('starts the server as an application on macOS', () => {
+      on('darwin');
+      const { command, stated } = start();
+      expect(command).toMatch(/^\/usr\/sbin\/taskpolicy -a '[^']*node' /);
+      expect(stated).toBe('INSTAR_SERVER_PROCESSOR_CLASS=application');
+    });
+
+    it('starts the server as before, and says so, when macOS refuses', () => {
+      on('darwin');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      execFileSyncMock.mockImplementation(((file: string) => {
+        if (file === '/usr/sbin/taskpolicy') throw new Error('refused');
+        return '';
+      }) as never);
+      const { command, stated } = start();
+      expect(command).toMatch(/^'[^']*node' /);
+      expect(stated).toBe('INSTAR_SERVER_PROCESSOR_CLASS=ordinary');
+    });
+
+    it('asks nothing of the kind on Linux', () => {
+      on('linux');
+      const { calls, command } = start();
+      expect(command).toMatch(/^'[^']*node' /);
+      expect(calls.some((c) => c[0] === '/usr/sbin/taskpolicy')).toBe(false);
+    });
+
+    it.runIf(realPlatform === 'darwin')('the real start line raises the server on macOS, not what it starts, and leaves its command line as it was', async () => {
+      const { execFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      fs.mkdirSync(path.join(dir, 'bin'));
+      fs.symlinkSync(process.execPath, path.join(dir, 'bin', 'node'));
+      const script = path.join(dir, 'stand-in-server.cjs');
+      fs.writeFileSync(script, `
+        const { execFileSync } = require('node:child_process');
+        const ps = (field, id) => execFileSync('/bin/ps', ['-ww', '-o', field + '=', '-p', String(id)]).toString().trim();
+        const child = execFileSync('/bin/sh', ['-c', 'ps -o pri= -p $$']).toString().trim();
+        console.error('words on the error channel');
+        console.log(JSON.stringify({ own: +ps('pri', process.pid), child: +child, line: ps('args', process.pid), parent: ps('comm', process.ppid) }));
+      `);
+      const { command } = start();
+      // The supervisor's own line, run the way tmux runs it; only the program file is a stand-in.
+      const line = command.replace(/'[^']*' 'server'/, `'${script}' 'server'`);
+      const run = (cmd: string) => JSON.parse(execFileSync('bash', ['-c', cmd], { encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] }));
+      const raised = run(line);
+      const plain = run(line.replace('/usr/sbin/taskpolicy -a ', ''));
+      expect(raised.own).toBeGreaterThan(plain.own);
+      expect(raised.child).toBeLessThan(raised.own);
+      expect(raised.line).toBe(plain.line);
+      expect(raised.line).toBe(`${path.join(dir, 'bin', 'node')} ${script} server start --foreground --no-telegram`);
+      expect(raised.parent).not.toContain('taskpolicy');
+      // bash does not wait for the writer of the log.
+      await vi.waitFor(() => expect(fs.readFileSync(path.join(dir, 'logs', 'server-stderr.log'), 'utf8')).toContain('words on the error channel'), { timeout: waitDeadlineMs(10_000) });
+    }, 60_000);
   });
 });

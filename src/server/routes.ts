@@ -7848,6 +7848,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // previousRestart names who asked for the restart that ended the last process.
     bootReadiness().markReady();
     base.bootReadiness = bootReadiness().snapshot({ includePreviousRestart: isAuthed });
+    // Set by the supervisor at the start: 'ordinary' on macOS means the server queues with every build.
+    if (isAuthed && process.env.INSTAR_SERVER_PROCESSOR_CLASS) base.processorClass = process.env.INSTAR_SERVER_PROCESSOR_CLASS;
     // Media (mobile-native-chat-media §4.7): `?scope=pool` adds every machine's appMedia,
     // proxied on read (peers are asked for their plain /health); an unreachable machine is `failed`.
     mark('readiness');
