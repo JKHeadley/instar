@@ -14,7 +14,7 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { buildNeverSilent } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
+import { buildNeverSilent, neverSilentConfig, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
 import { setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 
@@ -26,7 +26,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/never-silent-routes.test.ts' });
 });
 
-function setup(referee: IntelligenceProvider | null) {
+function setup(referee: IntelligenceProvider | null, over: Partial<NeverSilentWiringInput> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'ns-int-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -57,6 +57,7 @@ function setup(referee: IntelligenceProvider | null) {
     sendTelegramNotice: async (_topic, text) => { sent.push(text); return String(sent.length); },
     sendSlackNotice: async () => null,
     now: () => t,
+    ...over,
   });
   setNeverSilentInstance({ store: ns.store, enabled: () => true });
   return { server, ns, sent, advance: (ms: number) => { t += ms; } };
@@ -65,7 +66,6 @@ function setup(referee: IntelligenceProvider | null) {
 const cases: Array<[string, IntelligenceProvider | null]> = [
   ['throws', { evaluate: async () => { throw new Error('down'); } } as unknown as IntelligenceProvider],
   ['returns undetermined (unparseable)', { evaluate: async () => 'no idea' } as unknown as IntelligenceProvider],
-  ['has no route at all', null],
 ];
 
 describe('never-silent HTTP pipeline', () => {
@@ -84,6 +84,77 @@ describe('never-silent HTTP pipeline', () => {
       expect(res.body.incidents[0].notices).toHaveLength(1);
     });
   }
+
+  describe('an agent with one account, no Jev key and no settings', () => {
+    const usual = (over: Partial<NeverSilentWiringInput> = {}) => {
+      const asked: string[] = [];
+      const moved: string[] = [];
+      let alive = true;
+      const h = setup(null, {
+        config: () => neverSilentConfig(undefined),
+        sessionFacts: () => ({ framework: 'claude-code', accountId: null, configHome: null, alive, startedAt: 1 }),
+        poolAccounts: () => [{ id: 'only', framework: 'claude-code', configHome: '/h/only', status: 'active' }],
+        refereeFor: (fw) => ({ evaluate: async () => { asked.push(fw); return '{"class":"engine-login","confidence":0.99,"actions":"none"}'; } }) as unknown as IntelligenceProvider,
+        swap: async () => { moved.push('account'); return { swapped: true }; },
+        writeFramework: async () => { moved.push('engine'); return true; },
+        ...over,
+      });
+      const until = async (minutes: number) => { for (let i = 0; i < minutes * 4; i++) { h.advance(15_000); await h.ns.watcher.tick(); } };
+      h.ns.observeLogged('telegram', '46', { messageId: '1', text: 'hi', fromUser: true });
+      return { ...h, asked, moved, until, end: () => { alive = false; } };
+    };
+
+    it('is told once per message, after ten minutes, what is known: the session is running', async () => {
+      const h = usual();
+      await h.until(9.75);
+      expect(h.sent).toEqual([]);
+      await h.until(35);
+      expect(h.sent).toEqual(["I haven't answered your last message yet. The session is still running."]);
+      expect(h.asked).toEqual([]); // its only account is never asked about itself
+      const res = await request(h.server.getApp()).get('/never-silent/incidents?open=1');
+      expect(res.body.incidents[0]).toMatchObject({ judgeRoute: 'nobody-asked', notices: [{ kind: 'waiting', revision: 'waiting|nobody-asked' }] });
+    });
+
+    it.each([0, 5, 9])('is told that the session stopped after minute %s, never that it is running', async (minute) => {
+      const h = usual();
+      await h.until(minute);
+      h.end();
+      await h.until(minute === 0 ? 3.5 : 1.5);
+      expect(h.sent).toEqual([expect.stringMatching(/the session stopped running/)]);
+      await h.until(20);
+      expect(h.sent).toHaveLength(1);
+    });
+
+    it('hears about a judged sign-in failure, and nothing is moved', async () => {
+      const h = usual({ poolAccounts: () => [{ id: 'other', framework: 'codex-cli', configHome: '/h/other', status: 'active' }] });
+      await h.until(3);
+      expect(h.asked).toEqual(['codex-cli']);
+      expect(h.sent).toEqual([expect.stringMatching(/sign-in this conversation uses ran out/)]);
+      expect(h.moved).toEqual([]);
+    });
+
+    it('has a second account at its limit: that one is not asked', async () => {
+      const h = usual({ poolAccounts: () => [{ id: 'other', framework: 'codex-cli', configHome: '/h/other', status: 'rate-limited' }] });
+      await h.until(9.75);
+      expect(h.asked).toEqual([]);
+      expect(h.sent).toEqual([]);
+    });
+  });
+
+  it('asks another engine before another account of the one that just gave no answer', async () => {
+    const asked: string[] = [];
+    const h = setup(null, {
+      poolAccounts: () => [
+        { id: 'c1', framework: 'codex-cli', configHome: '/h/c1', status: 'active' }, { id: 'c2', framework: 'codex-cli', configHome: '/h/c2', status: 'active' },
+        { id: 'b', framework: 'claude-code', configHome: '/h/b', status: 'active' }],
+      refereeFor: () => ({ evaluate: async (_p: string, o?: { accountOverride?: { accountId: string } }) => { asked.push(o!.accountOverride!.accountId); throw new Error('down'); } }) as unknown as IntelligenceProvider,
+    });
+    h.ns.observeLogged('telegram', '47', { messageId: '1', text: 'hi', fromUser: true });
+    h.advance(61_000);
+    await h.ns.watcher.tick();
+    expect(asked).toEqual(['c1', 'b']);
+    expect(h.sent).toHaveLength(1);
+  });
 
   it('a judge that never returns does not hold back the notice past its own bounded call', async () => {
     const hang = { evaluate: () => new Promise<string>(() => {}) } as unknown as IntelligenceProvider;
@@ -110,7 +181,7 @@ describe('never-silent HTTP pipeline', () => {
   it('serves the delivery summary and never the ask nonce (never-silent-notice-delivery §2.4)', async () => {
     const h = setup(null);
     h.ns.observeLogged('telegram', '45', { messageId: '1', text: 'hi', fromUser: true });
-    h.advance(61_000);
+    h.advance(600_000);
     await h.ns.watcher.tick();
     const inc = h.ns.store.snapshot().incidents[0]!;
     h.ns.store.updateIncident(inc.id, { ask: { nonce: 'f'.repeat(24), state: 'open', sentAt: 1, target: 'codex-cli' } });

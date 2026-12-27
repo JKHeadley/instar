@@ -117,6 +117,55 @@ describe('QuotaPoller + fresh-login probe (stale process)', () => {
     expect(pool.get('sa')!.status).toBe('active');
   });
 
+  describe('onlyIfRefused (D7: the wording was judged, not known)', () => {
+    const ask = (p: QuotaPoller, awaitProbeMs = 1000) => p.observeCliLoginExpired({ configHome: HOME, session: 'echo-topic-1', onlyIfRefused: true }, { awaitProbeMs });
+
+    it('refused marks the account', async () => {
+      verdict = 'refused';
+      const { p } = build();
+      expect(await p.storedLoginRefusal(HOME, true)).toBeNull(); // nothing known yet, and no call is started
+      expect(spawns).toBe(0);
+      const refusal = await p.storedLoginRefusal(HOME);
+      expect(refusal).toMatch(/^sa\|/);
+      expect(await p.storedLoginRefusal(HOME, true)).toBe(refusal);
+      expect(pool.get('sa')!.status).toBe('active'); // asking alone changes nothing
+      expect(await ask(p, 0)).toMatchObject({ marked: true, reason: 'marked', probe: 'refused' });
+      expect(spawns).toBe(1);
+    });
+
+    it.each(['ok', 'unavailable'] as const)('%s marks nothing and calls no session stale', async (v) => {
+      verdict = v;
+      const { p } = build();
+      expect(await p.storedLoginRefusal(HOME)).toBeNull();
+      const r = await ask(p);
+      expect(r).toMatchObject({ marked: false, reason: 'not-refused', accountStatus: 'active' });
+      expect(r.staleProcess).toBeUndefined();
+      expect(pool.get('sa')!.status).toBe('active');
+    });
+
+    it('a login renewed after the refusal is not marked', async () => {
+      verdict = 'refused';
+      const { p } = build();
+      expect(await p.storedLoginRefusal(HOME)).not.toBeNull();
+      token = 'sk-ant-oat-renewed'; verdict = 'ok';
+      expect(await p.storedLoginRefusal(HOME, true)).toBeNull();
+      expect(await ask(p)).toMatchObject({ marked: false, reason: 'not-refused' });
+    });
+
+    it('nothing is known without an account, a readable login or a check', async () => {
+      verdict = 'refused';
+      const { p } = build();
+      expect(await p.storedLoginRefusal('/home/x/.other')).toBeNull();
+      token = null;
+      expect(await p.storedLoginRefusal(HOME)).toBeNull();
+      token = 'sk-ant-oat-original';
+      p.setFreshProbe(null);
+      expect(await p.storedLoginRefusal(HOME)).toBeNull();
+      expect(await ask(p)).toMatchObject({ marked: false, reason: 'not-refused' });
+      expect(spawns).toBe(0);
+    });
+  });
+
   it('with the switch off, nothing is probed and today\'s behaviour applies', async () => {
     enabled = false;
     const { p } = build();

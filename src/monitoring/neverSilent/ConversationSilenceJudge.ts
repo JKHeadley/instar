@@ -124,6 +124,9 @@ export interface SilenceVerdict {
   calls: number;
 }
 
+/** The route of a verdict when no model could be asked at all: no Jev key and no other signed-in engine or account. */
+export const NOBODY_ASKED = 'nobody-asked';
+
 export interface RefereeRoute {
   name: string;
   provider: IntelligenceProvider;
@@ -133,9 +136,10 @@ export interface RefereeRoute {
 export interface ConversationSilenceJudgeDeps {
   readJevKey: () => string | null;
   fetchImpl?: typeof fetch;
-  /** A referee on an engine other than the stuck one, or null. Must never return the stuck framework+account. */
-  pickReferee: (stuck: { framework: string | null; accountId: string | null }) => RefereeRoute | null;
+  /** A referee on an engine other than the stuck one, or null. Must never return the stuck framework+account, nor `failed`. */
+  pickReferee: (stuck: { framework: string | null; accountId: string | null }, failed?: RefereeRoute) => RefereeRoute | null;
   jevTimeoutMs?: number;
+  /** For the referee as a whole: with a second one to ask, each gets half. */
   refereeTimeoutMs?: number;
   now?: () => number;
 }
@@ -206,20 +210,28 @@ export class ConversationSilenceJudge {
       return { silenceClass: jev.answer.label as SilenceClass, confidence: jev.answer.p, route: 'jev', evidence: `jev ${jev.answer.label} p=${jev.answer.p.toFixed(2)}`, truncated: pane.truncated, actionsSinceMessage: jev.actions, calls };
     }
 
-    const route = this.safePick(e);
+    let route = this.safePick(e);
     if (!route) {
-      return { silenceClass: 'undetermined', confidence: 0, route: 'none', evidence: `no independent referee; jev ${jev.reason}`, truncated: pane.truncated, actionsSinceMessage: 'unknown', calls };
+      return { silenceClass: 'undetermined', confidence: 0, route: jev.called ? 'none' : NOBODY_ASKED, evidence: `no independent referee; jev ${jev.reason}`, truncated: pane.truncated, actionsSinceMessage: 'unknown', calls };
     }
+    // One more try when the first referee gives no answer (its whole engine may be down), within the same time overall.
+    const second = this.safePick(e, route);
+    const timeoutMs = (this.deps.refereeTimeoutMs ?? 60_000) / (second ? 2 : 1);
     calls++;
-    const ref = await this.askReferee(route, state);
+    let ref = await this.askReferee(route, state, timeoutMs);
+    if (!ref && second) {
+      calls++;
+      route = second;
+      ref = await this.askReferee(route, state, timeoutMs);
+    }
     if (!ref) {
       return { silenceClass: 'undetermined', confidence: 0, route: route.name, evidence: `referee unavailable; jev ${jev.reason}`, truncated: pane.truncated, actionsSinceMessage: 'unknown', calls };
     }
     return { silenceClass: ref.silenceClass, confidence: ref.confidence, route: route.name, evidence: ref.reason || `referee ${ref.silenceClass}`, truncated: pane.truncated, actionsSinceMessage: ref.actions, calls };
   }
 
-  private safePick(e: SilenceEvidence): RefereeRoute | null {
-    try { return this.deps.pickReferee({ framework: e.framework, accountId: e.account?.id ?? null }); }
+  private safePick(e: SilenceEvidence, failed?: RefereeRoute): RefereeRoute | null {
+    try { return this.deps.pickReferee({ framework: e.framework, accountId: e.account?.id ?? null }, failed); }
     catch { return null; /* @silent-fallback-ok — no route ⇒ undetermined, which is told */ }
   }
 
@@ -260,13 +272,14 @@ export class ConversationSilenceJudge {
     }
   }
 
-  private async askReferee(route: RefereeRoute, state: string): Promise<ReturnType<typeof parseRefereeVerdict>> {
-    const timeoutMs = this.deps.refereeTimeoutMs ?? 60_000;
+  private async askReferee(route: RefereeRoute, state: string, timeoutMs: number): Promise<ReturnType<typeof parseRefereeVerdict>> {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = new AbortController();
     try {
       const call = route.provider.evaluate(buildRefereePrompt(state), {
         model: 'fast',
         timeoutMs,
+        signal: stop.signal,
         ...(route.accountOverride ? { accountOverride: route.accountOverride } : {}),
         attribution: { component: 'ConversationSilenceJudge', category: 'sentinel', deferrable: false } as IntelligenceOptions['attribution'],
       });
@@ -276,6 +289,7 @@ export class ConversationSilenceJudge {
     } catch {
       return null; // @silent-fallback-ok — a failed referee call is an undetermined verdict, which is told
     } finally {
+      stop.abort(); // a call that ran out of time never runs on beside the next one
       if (timer) clearTimeout(timer);
     }
   }

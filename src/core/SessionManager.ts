@@ -122,6 +122,7 @@ import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_L
 import { classifyIdleError } from './IdleErrorClassifier.js';
 import { classifyLoginExpired } from './LoginExpiredSignature.js';
 import { liveTail } from './paneTail.js';
+import { lastShortMessage, UNKNOWN_LOGIN_WORDING } from './LoginLineJudge.js';
 import { claudeAuthExecPrefix, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from './claudeChildAuth.js';
 import type { InteractiveLoginExpiredSignal } from './InteractiveLoginExpiredRecovery.js';
 import { InputGuard, type TopicBinding } from './InputGuard.js';
@@ -450,6 +451,13 @@ const INJECTION_MARKER_LEADING_NOISE = /^[\s━─═┃│▔▁-]+/u;
 /** A prepared row queued this long before its session started is from an earlier session and is closed, not typed (CMT-2795). */
 export const EARLIER_SESSION_ROW_GRACE_MS = 15 * 60 * 1000;
 export { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, CODEX_NEVER_STARTED_MAX_RESTARTS } from './codexNeverStartedPolicy.js';
+/** The two questions about a still screen in an unknown wording (stale-process-login-expired D7). */
+export interface LoginLineCheck {
+  saysSignedOut: (line: string) => Promise<boolean>;
+  /** Names the refused login (account and credential version) stored under this folder, or null when it is not refused or
+   *  not known. `currentOnly` starts no new test: it answers only from a refusal that still holds for what is stored now. */
+  storedLoginRefusal: (configHome: string, currentOnly?: boolean) => Promise<string | null>;
+}
 /** Interactive sessions: how often the live tail is checked for the expired-login frame
  *  (cheaper than every 5 s tick; well inside the ~1 minute recovery budget). */
 const INTERACTIVE_LOGIN_CHECK_INTERVAL_MS = 20_000;
@@ -1724,6 +1732,10 @@ export class SessionManager extends EventEmitter {
    *  frame, and when the current episode was last handed to the recovery sink (CMT-1008). */
   private readonly interactiveLoginLastCheckAt = new Map<string, number>();
   private readonly interactiveLoginReportedAt = new Map<string, number>();
+  /** Claude Code screens without a known login phrase (stale-process-login-expired D7): one still screen and what was said
+   *  about it. Any change of screen, session or account, and any known phrase, starts anew. No refusal is kept here. */
+  private readonly loginLineState = new Map<string, { screen: string; since: number; asked?: boolean; says?: boolean; checking?: boolean; checkedAt?: number }>();
+  private loginLineCheck: LoginLineCheck | null = null;
   /** Codex sessions: sign-in-trigger state per tmux session (codex-device-limit-tripwire §2 B). */
   private readonly codexSigninTrigger = new Map<string, { firstSeen: number; requestedAt?: number; matched?: string; quietUntil?: number }>();
   /** Signal sink for "this Codex session's live tail looked like a sign-in problem past the dwell".
@@ -3938,11 +3950,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /** Signal sink for "this session showed Claude Code's Login expired frame under this config
    *  home". Wired by server.ts to the QuotaPoller, which alone decides pool status. */
-  private loginExpiredSink: ((input: { configHome: string; session: string; messageLed?: boolean }) => void) | null = null;
+  private loginExpiredSink: ((input: { configHome: string; session: string; messageLed?: boolean; onlyIfRefused?: boolean }) => void) | null = null;
 
   /** `messageLed` (CMT-1008): the frame was the CLI's own `⏺` message line, not a tool result —
    *  only then may the sighting change pool state on its own. */
-  setLoginExpiredSink(fn: ((input: { configHome: string; session: string; messageLed?: boolean }) => void) | null): void {
+  setLoginExpiredSink(fn: ((input: { configHome: string; session: string; messageLed?: boolean; onlyIfRefused?: boolean }) => void) | null): void {
     this.loginExpiredSink = fn;
   }
 
@@ -3953,6 +3965,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   setInteractiveLoginExpiredSink(fn: ((input: InteractiveLoginExpiredSignal) => void | Promise<unknown>) | null): void {
     this.interactiveLoginExpiredSink = fn;
+  }
+
+  setLoginLineCheck(check: LoginLineCheck | null): void {
+    this.loginLineCheck = check;
   }
 
   /** Put a handler ahead of the sink. When it returns true the signal is handled and goes no further. */
@@ -4075,6 +4091,52 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *          `{ terminated: false, skipped }` describing why it was a no-op.
    */
   /**
+   * A dead login in a wording LoginExpiredSignature does not know (stale-process-login-expired D7).
+   * A Claude Code screen unchanged for LOGIN_EXPIRED_DWELL_MS whose last message is short is asked about ONCE; on a
+   * "yes" the stored login is tested. All of it runs beside the tick. `act` is called only when that login was
+   * refused, the session, its account, folder and screen are still the same with nothing running, and the refusal
+   * still holds for the credential stored at that moment. Otherwise nothing happens; the test is repeated
+   * after INTERACTIVE_LOGIN_REPORT_RETRY_MS while the screen stands.
+   */
+  private checkUnknownLoginWording(session: Session, pane: string, act: () => void | Promise<unknown>): void {
+    const check = this.loginLineCheck;
+    const key = session.tmuxSession;
+    if (!check || (session.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK) return;
+    if (key.startsWith('relogin-') || session.name.startsWith('relogin-')) return;
+    const line = lastShortMessage(pane);
+    if (!line) { this.loginLineState.delete(key); return; }
+    const screenOf = (s: Session, text: string) => createHash('sha256')
+      .update(JSON.stringify([s.id, s.startedAt, s.subscriptionAccountId ?? null, liveTail(text, 12)])).digest('hex');
+    const now = Date.now();
+    const screen = screenOf(session, pane);
+    const state = this.loginLineState.get(key);
+    if (!state || state.screen !== screen) { this.loginLineState.set(key, { screen, since: now }); return; }
+    if (now - state.since < LOGIN_EXPIRED_DWELL_MS || state.checking || state.says === false) return;
+    if (state.checkedAt !== undefined && now - state.checkedAt < INTERACTIVE_LOGIN_REPORT_RETRY_MS) return;
+    state.checking = true;
+    void (async () => {
+      if (await this.hasActiveProcessesMaybeAsync(key)) return;
+      if (!state.asked) {
+        state.asked = true;
+        state.says = await check.saysSignedOut(line);
+      }
+      const home = state.says ? this.configHomeForSession(key, { defaultWhenUnset: true }) : undefined;
+      const refusal = home ? await check.storedLoginRefusal(home) : null;
+      if (!home || !refusal) return;
+      if (await this.hasActiveProcessesMaybeAsync(key)) return;
+      const paneNow = (await this.captureOutputMaybeAsync(key, 40)) || '';
+      if (await check.storedLoginRefusal(home, true) !== refusal) return;
+      // Nothing is awaited between here and the act.
+      const current = this.state.getSession(session.id);
+      if (current?.status !== 'running' || this.loginLineState.get(key) !== state || screenOf(current, paneNow) !== screen) return;
+      if (this.configHomeForSession(key, { defaultWhenUnset: true }) !== home) return;
+      await act();
+    })().catch((err) => { /* @silent-fallback-ok: an unfinished check changes nothing and is tried again after the retry window */
+      console.warn(`[SessionManager] login check for "${session.name}" failed: ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(() => { state.checking = false; state.checkedAt = Date.now(); });
+  }
+
+  /**
    * Rerouted-branch helper: if the session's live tail has shown Claude Code's
    * dead-login frame for at least LOGIN_EXPIRED_DWELL_MS, terminate it (recorded
    * as killed, so its job reruns on its next trigger, where placement can pick a
@@ -4091,8 +4153,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const verdict = classifyLoginExpired(pane);
     if (!verdict.loginExpired) {
       this.loginExpiredFirstSeen.delete(session.tmuxSession);
+      this.checkUnknownLoginWording(session, pane, () => this.endAtDeadLogin(session, { messageLed: true, line: UNKNOWN_LOGIN_WORDING, onlyIfRefused: true }));
       return false;
     }
+    this.loginLineState.delete(session.tmuxSession);
     const now = Date.now();
     const firstSeen = this.loginExpiredFirstSeen.get(session.tmuxSession);
     if (firstSeen === undefined) {
@@ -4100,16 +4164,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return false;
     }
     if (now - firstSeen < LOGIN_EXPIRED_DWELL_MS) return false;
+    return this.endAtDeadLogin(session, { messageLed: verdict.messageLed === true, line: verdict.matchedLine });
+  }
+
+  private async endAtDeadLogin(session: Session, found: { messageLed: boolean; line?: string; onlyIfRefused?: boolean }): Promise<boolean> {
     // `defaultWhenUnset`: a session on the default login carries NO CLAUDE_CONFIG_DIR (the spawn
     // falls back to the process env), so an explicitly-unset var resolves to the default home here;
     // a tmux read FAILURE still yields undefined (never a guessed slot).
     const liveConfigHome = this.configHomeForSession(session.tmuxSession, { defaultWhenUnset: true });
     const configHome = liveConfigHome ?? 'the default login';
     if (liveConfigHome && this.loginExpiredSink) {
-      try { this.loginExpiredSink({ configHome: liveConfigHome, session: session.tmuxSession, messageLed: verdict.messageLed === true }); }
+      try { this.loginExpiredSink({ configHome: liveConfigHome, session: session.tmuxSession, messageLed: found.messageLed, ...(found.onlyIfRefused ? { onlyIfRefused: true } : {}) }); }
       catch { /* @silent-fallback-ok — a signal sink failure must never block ending the session */ }
     }
-    console.warn(`[SessionManager] Rerouted session "${session.name}" is stuck at an expired login (${configHome}): "${verdict.matchedLine}". Ending it so its slot is freed.`);
+    console.warn(`[SessionManager] Rerouted session "${session.name}" is stuck at an expired login (${configHome}): "${found.line}". Ending it so its slot is freed.`);
     // workEvidence: [] — the killer proved the session idle (a REPL at the login screen can do
     // nothing), so a live MCP child must not stamp it mid-work and queue a revival back onto
     // the same dead login.
@@ -4124,7 +4192,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         feature: 'SessionManager.monitorTick.reroutedLoginExpired',
         primary: 'rerouted-interactive session runs under a signed-in login and completes via its sentinel',
         fallback: 'ended as soon as its live tail showed an expired login, instead of holding its slot to the lifetime cap',
-        reason: `Session "${session.name}" launched under ${configHome}, which reports "${verdict.matchedLine}"`,
+        reason: `Session "${session.name}" launched under ${configHome}, which reports "${found.line}"`,
         impact: 'That run did no work; its job reruns on its next trigger. The login itself needs a fresh sign-in.',
       });
     }
@@ -4212,8 +4280,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!verdict.loginExpired || !verdict.messageLed) {
       this.loginExpiredFirstSeen.delete(key);
       this.interactiveLoginReportedAt.delete(key);
+      if (verdict.loginExpired) this.loginLineState.delete(key);
+      else this.checkUnknownLoginWording(session, pane, () => this.offerLoginRecovery(session, UNKNOWN_LOGIN_WORDING, true));
       return;
     }
+    this.loginLineState.delete(key);
     const firstSeen = this.loginExpiredFirstSeen.get(key);
     if (firstSeen === undefined) {
       this.loginExpiredFirstSeen.set(key, now);
@@ -4223,16 +4294,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const reportedAt = this.interactiveLoginReportedAt.get(key);
     if (reportedAt !== undefined && now - reportedAt < INTERACTIVE_LOGIN_REPORT_RETRY_MS) return;
     this.interactiveLoginReportedAt.set(key, now);
+    this.offerLoginRecovery(session, verdict.matchedLine ?? '', false);
+  }
+
+  private offerLoginRecovery(session: Session, line: string, onlyIfRefused: boolean): void {
+    if (!this.interactiveLoginExpiredSink) return;
+    const key = session.tmuxSession;
     const configHome = this.configHomeForSession(key, { defaultWhenUnset: true });
-    console.warn(`[SessionManager] Interactive session "${session.name}" is stuck at an expired login (${configHome ?? 'unknown login'}): "${verdict.matchedLine}". Handing it to login-expired recovery.`);
+    console.warn(`[SessionManager] Interactive session "${session.name}" is stuck at an expired login (${configHome ?? 'unknown login'}): "${line}". Handing it to login-expired recovery.`);
     try {
       const r = this.interactiveLoginExpiredSink({
         session: key,
         sessionName: session.name,
         configHome: configHome ?? null,
         accountId: session.subscriptionAccountId ?? null,
-        matchedLine: verdict.matchedLine ?? '',
+        matchedLine: line,
         protected: this.config.protectedSessions.includes(key),
+        ...(onlyIfRefused ? { onlyIfRefused: true } : {}),
       });
       if (r && typeof (r as Promise<unknown>).catch === 'function') {
         (r as Promise<unknown>).catch((err) => console.warn(`[SessionManager] login-expired recovery for "${session.name}" failed: ${err instanceof Error ? err.message : String(err)}`));
@@ -5103,9 +5181,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
           if (!live.has(key)) this.startupTails.delete(key);
         }
       }
-      if (this.loginExpiredFirstSeen.size > 0 || this.interactiveLoginLastCheckAt.size > 0 || this.interactiveLoginReportedAt.size > 0 || this.codexSigninTrigger.size > 0) {
+      if (this.loginExpiredFirstSeen.size > 0 || this.interactiveLoginLastCheckAt.size > 0 || this.interactiveLoginReportedAt.size > 0 || this.codexSigninTrigger.size > 0 || this.loginLineState.size > 0) {
         const live = new Set(running.map(s => s.tmuxSession));
-        for (const m of [this.loginExpiredFirstSeen, this.interactiveLoginLastCheckAt, this.interactiveLoginReportedAt, this.codexSigninTrigger]) {
+        for (const m of [this.loginExpiredFirstSeen, this.interactiveLoginLastCheckAt, this.interactiveLoginReportedAt, this.codexSigninTrigger, this.loginLineState]) {
           for (const key of m.keys()) {
             if (!live.has(key)) m.delete(key);
           }

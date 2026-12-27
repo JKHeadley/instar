@@ -25,6 +25,27 @@ export const NEVER_SILENT_SYSTEM_PRINCIPAL = 'system:never-silent';
  */
 export const NEVER_SILENT_RESTORED_PIN_PREFIX = 'system:never-silent:restored-pin:';
 
+/**
+ * The settings of an agent (`monitoring.neverSilent`), read live. Missing means: telling is on for every agent, only an
+ * explicit false switches it off; the two actions that change anything stay off until the agent's owner sets them.
+ */
+export function neverSilentConfig(raw: Record<string, unknown> | undefined): NeverSilentConfig {
+  const c = raw ?? {};
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d);
+  return {
+    enabled: c.enabled !== false,
+    judge: c.judge !== false,
+    actions: c.actions === true,
+    // Switch record: SEC-183 (an agent-signed waiting message re-driven by an engine move lost its
+    // "written by agent" label) is fixed: the obligation keeps the ingress label and the re-drive
+    // frames through path G. It no longer blocks turning this on, but waiting messages saved before
+    // the SEC-183 upgrade carry no label: let them close (or clear them) before switching it on.
+    frameworkFallback: c.frameworkFallback === true,
+    confidenceFloor: typeof c.confidenceFloor === 'number' ? c.confidenceFloor : 0.8,
+    noticeAfterMs: num(c.noticeAfterSeconds, 120) * 1000,
+  };
+}
+
 export interface PoolAccountLike {
   id: string;
   framework: string;
@@ -124,15 +145,19 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     return [...n.entries()].sort((x, y) => y[1] - x[1]).map(([fw]) => fw);
   };
 
-  const pickReferee = (stuck: { framework: string | null; accountId: string | null }): RefereeRoute | null => {
+  const pickReferee = (stuck: { framework: string | null; accountId: string | null }, failed?: RefereeRoute): RefereeRoute | null => {
     // Never the stuck framework+account. A different engine first (§3.2 rung 2), then a different
     // signed-in account on the same engine (rung 3).
     const engines = healthyEngines();
-    const ordered = [...engines.filter((fw) => fw !== stuck.framework), ...engines.filter((fw) => fw === stuck.framework)];
+    const didFail = (fw: string) => failed?.name.startsWith(`${fw}:`) === true;
+    const ordered = [...engines.filter((fw) => fw !== stuck.framework), ...engines.filter((fw) => fw === stuck.framework)]
+      .sort((a, b) => Number(didFail(a)) - Number(didFail(b))); // an engine that just gave no answer comes last
     for (const fw of ordered) {
+      // The session's own account is not known: no account on its engine is provably another one.
+      if (fw === stuck.framework && stuck.accountId === null) continue;
       const provider = input.refereeFor(fw);
       if (!provider) continue;
-      const acct = healthy(fw, fw === stuck.framework ? stuck.accountId : null)[0];
+      const acct = healthy(fw, fw === stuck.framework ? stuck.accountId : null).find((a) => `${fw}:${a.id}` !== failed?.name);
       if (acct) return { name: `${fw}:${acct.id}`, provider, accountOverride: { accountId: acct.id, configHome: acct.configHome } };
     }
     return null;

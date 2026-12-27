@@ -22,10 +22,11 @@
  */
 import crypto from 'node:crypto';
 import type { Request, Response, Router } from 'express';
-import { devicePersonOf } from './mobilePairingRoutes.js';
-import { scrubSecrets } from '../monitoring/scrubSecrets.js';
+import { ownerOrBearer, phoneText } from './mobileCapacityRoutes.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+
+export { ownerOrBearer, phoneText };
 
 export const MOBILE_OPS_SCHEMA_VERSION = 1;
 /** A job is late when its recorded next run is this far in the past and it is not running (console rule). */
@@ -50,34 +51,6 @@ const iso = (v: unknown): string | null => {
   const t = Date.parse(s);
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 };
-
-const SCRUB_MARGIN = 2048;
-
-/** Free text for the phone: secrets scrubbed, whitespace folded, length capped. */
-export function phoneText(v: unknown, max: number): string | null {
-  // Cut before scrubbing: a scrub pattern is quadratic on long text, and a peer's answer can be long.
-  // The margin keeps a secret that crosses the shown length whole enough to be caught.
-  const s = str(v)?.slice(0, max + SCRUB_MARGIN);
-  if (!s) return null;
-  const clean = scrubSecrets(s).replace(/\s+/g, ' ').trim();
-  if (!clean) return null;
-  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
-}
-
-// ── access ────────────────────────────────────────────────────────────────────
-
-type Principal = { kind: string };
-/**
- * The bearer token (checked explicitly by `bearerOk`, never inferred from a missing principal), or a
- * device whose person resolves to the owner. Everything else is refused.
- */
-export function ownerOrBearer(req: Request, bearerOk: (req: Request) => boolean): boolean {
-  const p = (req as unknown as { instarPrincipal?: Principal }).instarPrincipal;
-  if (!p || p.kind === 'token') return bearerOk(req);
-  if (p.kind !== 'device') return false;
-  const person = devicePersonOf(req);
-  return person !== null && person.role === 'owner';
-}
 
 // ── words ─────────────────────────────────────────────────────────────────────
 

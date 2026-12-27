@@ -16,7 +16,7 @@ import type { TapAnswer } from '../../messaging/settledCard.js';
 import crypto from 'node:crypto';
 import { timedSync } from '../timedSync.js';
 import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass, PendingNotice, PendingNoticeRender, PushBatch, OutcomeRow } from './NeverSilentStore.js';
-import type { ConversationSilenceJudge, SilenceVerdict } from './ConversationSilenceJudge.js';
+import { NOBODY_ASKED, type ConversationSilenceJudge, type SilenceVerdict } from './ConversationSilenceJudge.js';
 import { decideNeverSilentAction, renderNotice, ASK_BUTTON_TEXT, engineName, STALE_LOGIN_HOLD_MS, STALE_LOGIN_WAIT_REASON, type NeverSilentAction } from './NeverSilentPolicy.js';
 
 /** Shown when the waiting messages were signed by more than one agent (one label frames the whole re-drive). */
@@ -157,7 +157,7 @@ export const JUDGE_BACKOFF_MAX_MS = 10 * 60_000;
 /** A new silence this soon after a move back asks instead of moving again (the repair did not hold). */
 export const RESTORE_FLAP_WINDOW_MS = 6 * 60 * 60_000;
 
-/** "It's still being worked on" is told only this long after the message arrived; every other notice keeps its own deadline. */
+/** "It's still being worked on", or "still running" when nobody could be asked, is told only this long after the message arrived; every other notice keeps its own deadline. */
 export const WORKING_NOTICE_AFTER_MS = 10 * 60_000;
 /** A working session that is missing this long has stopped. A shorter gap is a restart or a move. */
 export const STOPPED_AFTER_MS = 60_000;
@@ -325,7 +325,8 @@ export class NeverSilentWatcher {
     this.d.store.updateIncident(incident.id, { action: decision.action, outcome, actedRevision: revision });
 
     if (cls === 'undetermined' || cls === 'other') {
-      await this.sendWaitingIfUncovered(platform, key, incident, open, cls);
+      if (verdict.route !== NOBODY_ASKED) await this.sendWaitingIfUncovered(platform, key, incident, open, cls);
+      else if (session?.alive) await this.sendWaitingIfUncovered(platform, key, incident, open, cls, NOBODY_ASKED);
       return;
     }
     await this.sendStatus(platform, key, incident, open, {
@@ -352,15 +353,15 @@ export class NeverSilentWatcher {
     // re-judged — but never sooner than the backoff allows, whatever changed on screen.
     const n = incident.judgeCount ?? 0;
     const wait = n === 0 ? 0 : Math.min(JUDGE_BACKOFF_BASE_MS * 2 ** (n - 1), JUDGE_BACKOFF_MAX_MS);
-    // A session that was working and is missing now: no model is asked. After a minute it has stopped; until then it may be restarting.
+    // A session that was working (or that nobody could be asked about) and is missing now: no model is asked. After a minute it has stopped; until then it may be restarting.
     const k = `${incident.platform}:${incident.conversationKey}`;
     if (session?.alive) this.missingSince.delete(k);
     else if (!this.missingSince.has(k)) this.missingSince.set(k, this.now());
-    const missing = incident.silenceClass === 'working-slow' && !session?.alive;
+    const missing = (incident.silenceClass === 'working-slow' || incident.judgeRoute === NOBODY_ASKED) && !session?.alive;
     const stopped = missing && this.now() - this.missingSince.get(k)! >= STOPPED_AFTER_MS;
     const inBackoff = missing ? !stopped
       : incident.silenceClass !== 'outbound-review' && !!incident.silenceClass && incident.lastJudgedAt !== undefined && this.now() - incident.lastJudgedAt < wait;
-    if (inBackoff || (incident.evidenceRevision === revision && incident.silenceClass && incident.silenceClass !== 'working-slow' && incident.silenceClass !== 'outbound-review')) {
+    if (inBackoff || (!stopped && incident.evidenceRevision === revision && incident.silenceClass && incident.silenceClass !== 'working-slow' && incident.silenceClass !== 'outbound-review')) {
       return { revision: incident.evidenceRevision ?? revision, v: {
         silenceClass: incident.silenceClass!, confidence: incident.confidence ?? 0, route: incident.judgeRoute ?? 'cached',
         evidence: incident.evidence ?? '', truncated: incident.cachedVerdict?.truncated ?? false,
@@ -472,17 +473,19 @@ export class NeverSilentWatcher {
     return 'succeeded';
   }
 
-  private async sendWaitingIfUncovered(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[], cls: SilenceClass, waitingReason?: 'restarting-sign-in'): Promise<void> {
+  private async sendWaitingIfUncovered(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[], cls: SilenceClass, waitingReason?: PendingNoticeRender['waitingReason']): Promise<void> {
     const uncovered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
     if (!uncovered.length) return;
     const render: PendingNoticeRender = { silenceClass: cls, ...(waitingReason ? { waitingReason } : {}) };
     // A waiting notice already in flight carries on through its record (its retry re-renders it).
     const fresh = this.d.store.getIncident(incident.id) ?? incident;
-    if (fresh.pending?.waiting) { this.updatePendingRender(fresh, 'waiting', `waiting|${cls}`, render); return; }
+    const slow = cls === 'working-slow' || waitingReason === NOBODY_ASKED;
+    const revision = `waiting|${waitingReason === NOBODY_ASKED ? waitingReason : cls}`;
+    if (fresh.pending?.waiting) { this.updatePendingRender(fresh, 'waiting', revision, render); return; }
     // Most answers of a working session arrive within ten minutes. Nothing is marked as told here, so the next sweep looks
     // again, and a session that stops before then is told about.
-    if (cls === 'working-slow' && uncovered.every((o) => this.now() - o.acceptedAt < WORKING_NOTICE_AFTER_MS)) return;
-    await this.firstSend(platform, key, fresh, 'waiting', `waiting|${cls}`, render);
+    if (slow && uncovered.every((o) => this.now() - o.acceptedAt < WORKING_NOTICE_AFTER_MS)) return;
+    await this.firstSend(platform, key, fresh, 'waiting', revision, render);
   }
 
   private async sendStatus(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[],

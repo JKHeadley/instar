@@ -1608,10 +1608,13 @@ export class QuotaPoller {
    * two-session rule in {@link pollAccount}: a locked keychain fails the CLI AND the read on a
    * login that is actually fine, and must never be flipped on one screen.
    *
+   * With `input.onlyIfRefused` (spec stale-process-login-expired D7: the wording was judged, not known)
+   * nothing is recorded or marked unless the stored login itself reads refused.
+   *
    * Returns the pool account owning that home (null when none does) and whether this call moved
    * it to needs-reauth. Never throws.
    */
-  async observeCliLoginExpired(input: { configHome: string; session: string; at?: number }, opts: {
+  async observeCliLoginExpired(input: { configHome: string; session: string; at?: number; onlyIfRefused?: boolean }, opts: {
     /** How long to wait for a fresh-login probe (spec stale-process-login-expired D2). 0 = cached/joined only. */
     awaitProbeMs?: number;
     /** False for a caller that must never mark while a probe is pending (NeverSilent). */
@@ -1619,7 +1622,7 @@ export class QuotaPoller {
   } = {}): Promise<{
     accountId: string | null;
     marked: boolean;
-    reason: 'marked' | 'already-held' | 'no-account' | 'credential-unreadable' | 'stale-process' | 'probe-pending';
+    reason: 'marked' | 'already-held' | 'no-account' | 'credential-unreadable' | 'stale-process' | 'probe-pending' | 'not-refused';
     /** The account's pool status after this call (null when no account owns the home). */
     accountStatus: SubscriptionAccount['status'] | null;
     /** The fresh-login probe's disposition for this credential (absent when no probe is attached). */
@@ -1627,16 +1630,9 @@ export class QuotaPoller {
     /** True when the stored login answered a real call: the session, not the login, is stuck. */
     staleProcess?: boolean;
   }> {
-    this.noteCliLoginExpired(input);
+    if (!input.onlyIfRefused) this.noteCliLoginExpired(input);
     const key = path.resolve(expandHome(input.configHome || ''));
-    let owner: SubscriptionAccount | null = null;
-    try {
-      for (const a of this.pool.list()) {
-        if (a.framework !== 'claude-code' || a.provider !== 'anthropic') continue;
-        const routed = this.accountForReads(a);
-        if (path.resolve(expandHome(routed.configHome)) === key) { owner = routed; break; }
-      }
-    } catch { owner = null; } // @silent-fallback-ok — an unreadable pool owns no account
+    const owner = this.accountOfHome(key);
     if (!owner) return { accountId: null, marked: false, reason: 'no-account', accountStatus: null };
     let token: TokenResolution;
     try { token = await this.tokenResolver(owner); }
@@ -1653,6 +1649,7 @@ export class QuotaPoller {
         probe = await this.freshProbe.evaluate(owner.id, { waitMs: Math.max(0, opts.awaitProbeMs ?? 0), start: true });
       } catch { probe = 'inconclusive'; } // @silent-fallback-ok: an unanswerable probe keeps today's conservative path
       const current = this.pool.get(owner.id) ?? owner;
+      if (input.onlyIfRefused && probe !== 'refused') return { accountId: owner.id, marked: false, reason: 'not-refused', accountStatus: current.status, probe };
       if (probe === 'ok' && (current.status === 'active'
         || (current.status === 'needs-reauth' && this.latestMarkCause.get(owner.id) === 'cli-login-expired-observed'))) {
         if (current.status === 'needs-reauth') this.releaseStaleHold(current, 'the stored login answered a real call');
@@ -1662,6 +1659,10 @@ export class QuotaPoller {
       if (probe === 'pending' && opts.markWhilePending === false) {
         return { accountId: owner.id, marked: false, reason: 'probe-pending', accountStatus: current.status, probe };
       }
+    }
+    if (input.onlyIfRefused) {
+      if (probe !== 'refused') return { accountId: owner.id, marked: false, reason: 'not-refused', accountStatus: owner.status };
+      this.noteCliLoginExpired(input);
     }
     const at = input.at ?? this.now();
     const prior = this.cliLoginExpiredHolds.get(owner.id);
@@ -1676,6 +1677,38 @@ export class QuotaPoller {
       corroboration: 'exchange-corroborated',
     });
     return { accountId: owner.id, marked: true, reason: 'marked', accountStatus: this.pool.get(owner.id)?.status ?? 'needs-reauth', ...(probe ? { probe } : {}) };
+  }
+
+  /** The pool account whose login lives in this (resolved) folder, or null. */
+  private accountOfHome(home: string): SubscriptionAccount | null {
+    try {
+      for (const a of this.pool.list()) {
+        if (a.framework !== 'claude-code' || a.provider !== 'anthropic') continue;
+        const routed = this.accountForReads(a);
+        if (path.resolve(expandHome(routed.configHome)) === home) return routed;
+      }
+    } catch { /* @silent-fallback-ok — an unreadable pool owns no account */ }
+    return null;
+  }
+
+  /**
+   * Is the login stored under this folder refused on a real call? (Spec stale-process-login-expired D7.)
+   * Names the refused login (account and credential version), so a caller can tell a renewed one from the one it
+   * asked about. Only asks: it records nothing and changes no account. Null also for "not known": no account, an
+   * unreadable credential, no check attached, or one that did not conclude. The check's own limits apply; with
+   * `currentOnly` no call is started and only a refusal that holds for the credential stored now counts.
+   */
+  async storedLoginRefusal(configHome: string, currentOnly = false): Promise<string | null> {
+    const owner = this.accountOfHome(path.resolve(expandHome(configHome)));
+    if (!owner || !this.freshProbe) return null;
+    let token: TokenResolution;
+    try { token = await this.tokenResolver(owner); }
+    catch { return null; } // @silent-fallback-ok — unreadable is not refused
+    if (typeof token !== 'string' || token.length === 0) return null;
+    const credential = credentialFingerprint(token);
+    this.lastFingerprint.set(owner.id, credential);
+    const verdict = await this.freshProbe.evaluate(owner.id, currentOnly ? { waitMs: 0, start: false } : { waitMs: 45_000, start: true });
+    return verdict === 'refused' ? `${owner.id}|${credential}` : null;
   }
 
   /** True while a pane-observed expired-login hold still applies to this credential. */

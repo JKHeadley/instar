@@ -17,7 +17,7 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { buildNeverSilent, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
+import { buildNeverSilent, neverSilentConfig, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
 import { observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 import type { TapAnswer } from '../../src/messaging/settledCard.js';
@@ -95,9 +95,23 @@ describe('never-silent conversations — production wiring', () => {
     expect(res.status).toBe(503);
   });
 
+  it.each([
+    ['no settings', undefined, 200],
+    ['other settings only', { noticeAfterSeconds: 300 }, 200],
+    ['an owner who switched it off', { enabled: false }, 503],
+  ] as const)('with %s: answered or refused as that says, and no action is on', async (_name, raw, status) => {
+    const { server, stateDir } = await boot();
+    const cfg = neverSilentConfig(raw);
+    expect(cfg).toMatchObject({ actions: false, frameworkFallback: false });
+    setNeverSilentInstance({ store: wiring(stateDir).ns.store, enabled: () => cfg.enabled });
+    expect((await request(server.getApp()).get('/never-silent/incidents')).status).toBe(status);
+    setNeverSilentInstance(null);
+  });
+
   it('server boot builds the feature and registers the instance, the tap handler and both message feeds', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf8');
     expect(src).toContain('buildNeverSilent({');
+    expect(src).toContain('const nsCfg = () => neverSilentConfig(liveConfig.get'); // no gate for development agents in front
     expect(src).toContain('setNeverSilentInstance({ store: neverSilent.store');
     expect(src).toContain('setNeverSilentAskHandler((tap) => neverSilent.handleTelegramTap(tap))');
     expect(src).toContain("neverSilent.observeLogged('telegram'");

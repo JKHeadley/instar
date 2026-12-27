@@ -37,6 +37,11 @@ describe('stale-process login expired — wired in server.ts', () => {
     expect(SERVER).toContain('{ awaitProbeMs: 0, markWhilePending: false }');
     expect(SERVER).toContain('inPlaceRefreshPossible: (tmux, accountId) => interactiveLoginExpiredRecovery.inPlaceRefreshPossible(tmux, accountId)');
   });
+  it('asks about an unknown wording, and tests the stored login through the poller (D7)', () => {
+    expect(SERVER).toContain('sessionManager.setLoginLineCheck({');
+    expect(SERVER).toContain('saysSignedOut: (line) => loginLineJudge.saysSignedOut(line)');
+    expect(SERVER).toContain('storedLoginRefusal: (configHome, currentOnly) => quotaPoller.storedLoginRefusal(configHome, currentOnly)');
+  });
   it('gives the recovery real, non-null hooks (refresh on its own account, identity, screen, ownership)', () => {
     for (const hook of ['staleProcessEnabled: freshLoginProbeEnabled', 'refreshInPlace: async (session)', 'sessionIdentity: (session)', 'stillShowsExpired: (session)', 'ownsConversation: (session)', 'noteContrary: (accountId)']) {
       expect(SERVER).toContain(hook);
