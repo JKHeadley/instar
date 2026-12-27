@@ -259,7 +259,7 @@ describe('PostUpdateMigrator.migrateFleetWatchdog', () => {
     expect(skipped).toContain('non-darwin');
   });
 
-  it('on darwin: writes script + plist to user paths on first run', () => {
+  it('on darwin: writes script + plist to user paths on first run; a second identical run is a no-op', () => {
     if (process.platform !== 'darwin') return; // darwin-only behavior
     const migrator = buildMigrator();
     // Stub out launchctl (the migrator catches and ignores failures, but a
@@ -286,13 +286,8 @@ describe('PostUpdateMigrator.migrateFleetWatchdog', () => {
     // The migrator's launchctl invocations may have failed in the sandbox,
     // but the migration result should at least not crash.
     expect(Array.isArray(result.upgraded)).toBe(true);
-  });
 
-  it('on darwin: second run with identical content is a no-op', () => {
-    if (process.platform !== 'darwin') return;
-    const migrator = buildMigrator();
-    migrator.migrate();
-    // Second run
+    // A second run with identical content is a no-op.
     const result2 = migrator.migrate();
     const skipped = result2.skipped.find(s => s.startsWith('fleet-watchdog'));
     expect(skipped).toBeDefined();

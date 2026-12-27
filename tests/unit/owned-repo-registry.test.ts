@@ -3,7 +3,7 @@
  * Real git repositories on a real disk: a fixture shaped like Echo's home, where `apps/` is untracked
  * and holds the Apple and Android app repositories with no remote (what was lost on 2026-11-20).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,9 +34,8 @@ function repo(dir: string, opts: { commitAt?: Date; file?: string } = {}) {
 beforeEach(() => { userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'instar-test-owned-repos-'))); });
 afterEach(() => { SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/unit/owned-repo-registry.test.ts' }); });
 
-/** A fixture shaped like Echo's home. */
-function echoLikeHome() {
-  const home = path.join(userHome, '.instar', 'agents', 'echo');
+/** The repositories of a fixture shaped like Echo's home, without the linked worktree (it stores absolute paths). */
+function buildEchoLikeHome(home: string) {
   const old = new Date(Date.now() - 3 * DAY);
   // A bare "remote" that is NOT on this machine is simulated by a remote-tracking ref named for a github URL.
   repo(home, { commitAt: old });
@@ -56,6 +55,19 @@ function echoLikeHome() {
   repo(path.join(home, 'ignored-area', 'kept'), { commitAt: old });
   // Regenerable directories are pruned.
   repo(path.join(home, 'node_modules', 'pkg'), { commitAt: old });
+}
+
+let templateRoot: string | undefined;
+afterAll(() => { if (templateRoot) SafeFsExecutor.safeRmSync(templateRoot, { recursive: true, force: true, operation: 'tests/unit/owned-repo-registry.test.ts' }); });
+
+/** A fixture shaped like Echo's home: the repositories are built once and copied for each case. */
+function echoLikeHome() {
+  if (!templateRoot) {
+    templateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-test-owned-repos-template-'));
+    buildEchoLikeHome(path.join(templateRoot, 'echo'));
+  }
+  const home = path.join(userHome, '.instar', 'agents', 'echo');
+  fs.cpSync(path.join(templateRoot, 'echo'), home, { recursive: true });
   // A linked worktree of the home repository is part of the home record, not a repository of its own.
   fs.mkdirSync(path.join(home, '.instar', 'worktrees'), { recursive: true });
   git(home, ['worktree', 'add', '-q', path.join(home, '.instar', 'worktrees', 'wt1'), '-b', 'wt-branch']);

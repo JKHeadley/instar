@@ -256,14 +256,14 @@ describe('lint-no-direct-destructive — shell verbs follow the SafeGitExecutor 
 
   it('flags every write-class verb in the table', async () => {
     const { GIT_VERB_CLASSES } = await import('../../src/core/SafeGitExecutor.js');
-    const missed: string[] = [];
-    for (const [verb, cls] of GIT_VERB_CLASSES) {
-      if (cls !== 'write') continue;
-      const file = path.join(sandbox, `w-${verb}.sh`);
-      writeFile(file, `#!/bin/sh\ngit ${verb} x\n`);
-      if (runLint(file).code !== 1) missed.push(verb);
-    }
-    expect(missed).toEqual([]);
+    const verbs = [...GIT_VERB_CLASSES].filter(([, cls]) => cls === 'write').map(([verb]) => verb);
+    expect(verbs.length).toBeGreaterThan(0);
+    const fileOf = (verb: string) => path.join(sandbox, `w-${verb}.sh`);
+    for (const verb of verbs) writeFile(fileOf(verb), `#!/bin/sh\ngit ${verb} x\n`);
+    // One run over all files: the lint names every violating file with its line.
+    const r = runLint(...verbs.map(fileOf));
+    expect(r.code).toBe(1);
+    expect(verbs.filter((verb) => !r.stderr.includes(`/w-${verb}.sh:2:`))).toEqual([]);
   });
 
   it('flags the write form and passes the read form of the shape verbs it checks', () => {

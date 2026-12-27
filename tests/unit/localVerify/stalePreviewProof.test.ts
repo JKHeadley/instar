@@ -8,14 +8,26 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
   STALE_PREVIEW_LIMITS, computeIndependentMerge, decideIndependentMerge, decideStalePreview, independentMergeBusy,
   type IndependentMergeResult, type PreviewView, type ScratchGitRunner, type StalePreviewFacts,
 } from '../../../src/localVerify/stalePreviewProof.js';
-import { buildStalePreviewFixture, cleanupStalePreviewFixtures } from '../../helpers/stalePreviewGitFixture.js';
+import { buildStalePreviewFixture, cleanupStalePreviewFixtures, type StalePreviewGitFixture } from '../../helpers/stalePreviewGitFixture.js';
 
-afterEach(() => cleanupStalePreviewFixtures());
+// The calculation only fetches from the fixture's remote, so each kind of fixture is built once.
+// Each case gets its own copy of the agent home, the only place the calculation may write.
+const built = new Map<string, StalePreviewGitFixture>();
+afterAll(() => cleanupStalePreviewFixtures());
+
+function fixtureFor(opts: NonNullable<Parameters<typeof buildStalePreviewFixture>[0]>): StalePreviewGitFixture {
+  const key = JSON.stringify(opts);
+  const shared = built.get(key) ?? buildStalePreviewFixture(opts);
+  built.set(key, shared);
+  const home = path.join(fs.mkdtempSync(path.join(shared.root, 'case-')), 'home');
+  fs.cpSync(shared.home, home, { recursive: true });
+  return { ...shared, home, verifyRoot: path.join(home, path.relative(shared.home, shared.verifyRoot)) };
+}
 
 const h = (c: string) => c.repeat(40);
 // The #4656 labels: pre-landing main, parent head, landing, dependent head, tested tree.
@@ -113,7 +125,7 @@ describe('computeIndependentMerge on real Git', () => {
   };
 
   it('#4656 squash landing: live main first, dependent second, Git\'s own merge base, yields the tested tree; nothing written to the verifier clone', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const source = path.join(f.verifyRoot, 'repo.git');
     const before = f.snapshot(source);
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.P });
@@ -124,19 +136,19 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('#4656 with a merge landing: the merge base is the parent head itself and the tree is the same', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.Lm, headSha: f.ids.C, ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: true, tree: f.trees.C, mergeBase: f.ids.P, mainParents: [f.ids.M0, f.ids.P], childHasBaseHead: true });
   });
 
   it('#4659 shape: a dependent two commits above the parent head merges clean to its own tree', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C2, ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: true, tree: f.trees.C2, childHasBaseHead: true });
   });
 
   it('Group 6s: the real merge base is the pre-landing main and the squash landing conflicts (never a simulated base)', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C6, ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: false, reason: 'conflict' });
     expect(decideIndependentMerge(r, { liveMainParents: [f.ids.M0], testedTree: f.trees.C, previewTree: f.trees.C }).kind).toBe('differs');
@@ -144,26 +156,26 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('a dependent that does not contain the pinned base head is reported (stale child)', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.C6 });
     expect(r).toMatchObject({ ok: true, childHasBaseHead: false });
   });
 
   it('a criss-cross history has two merge bases: ambiguous, no proof', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.X1, headSha: f.ids.Y1, ancestorSha: f.ids.A });
     expect(r).toMatchObject({ ok: false, reason: 'merge-base-ambiguous' });
   });
 
   it('peer objects missing everywhere: the fetch fails and gives no proof', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'main-only' });
+    const f = fixtureFor({ sourceClone: 'main-only' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: h('5'), ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: false, reason: 'fetch-failed' });
     expect(scratchLeft(f.verifyRoot)).toEqual([]);
   });
 
   it('a complete verifier clone that already holds both commits needs no fetch (and is still never written)', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'full' });
+    const f = fixtureFor({ sourceClone: 'full' });
     const source = path.join(f.verifyRoot, 'repo.git');
     const before = f.snapshot(source);
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: 'https://github.com/JKHeadley/instar.git', mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.P });
@@ -172,27 +184,27 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('no verifier clone at all: every object comes from the fetch', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: true, tree: f.trees.C, usedAlternates: false });
   });
 
   it('a shallow verifier clone is never used as input', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'shallow' });
+    const f = fixtureFor({ sourceClone: 'shallow' });
     expect(fs.existsSync(path.join(f.verifyRoot, 'repo.git', 'shallow'))).toBe(true);
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.P });
     expect(r).toMatchObject({ ok: true, tree: f.trees.C, usedAlternates: false });
   });
 
   it('a shallow source of objects (incomplete history) gives no proof', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none', shallowRemote: true });
+    const f = fixtureFor({ sourceClone: 'none', shallowRemote: true });
     const r = await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: f.ids.L, headSha: f.ids.C, ancestorSha: f.ids.P });
     expect(r.ok).toBe(false);
     expect(['shallow-history', 'fetch-failed', 'objects-unavailable', 'merge-base-unavailable']).toContain((r as { reason: string }).reason);
   });
 
   it('refuses invalid input and a verify root of the wrong shape without running Git', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const calls: string[][] = [];
     const git: ScratchGitRunner = async (args) => { calls.push(args); return { status: 0, stdout: '', stderr: '', timedOut: false }; };
     expect(await computeIndependentMerge({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, mainSha: 'x', headSha: f.ids.C, ancestorSha: f.ids.P }, { git }))
@@ -205,7 +217,7 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('is single-flight: a second call while one runs is refused busy', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const git: ScratchGitRunner = async (args) => { if (args[0] === 'init') await gate; return { status: 1, stdout: '', stderr: 'stop', timedOut: false }; };
@@ -218,7 +230,7 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('a step that times out gives no proof, and the whole calculation is bounded', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const budgets: number[] = [];
     const git: ScratchGitRunner = async (args, o) => {
       budgets.push(o.timeoutMs);
@@ -232,7 +244,7 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('an unexpected merge-tree output (an unsupported Git) gives no proof', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const git: ScratchGitRunner = async (args, o) => {
       if (args[0] === 'init') { fs.mkdirSync(o.gitDir, { recursive: true }); return { status: 0, stdout: '', stderr: '', timedOut: false }; }
       if (args[0] === 'rev-parse') return { status: 0, stdout: 'false\n', stderr: '', timedOut: false };
@@ -246,7 +258,7 @@ describe('computeIndependentMerge on real Git', () => {
   });
 
   it('removes its own crash leftovers older than the bound, and nothing else in its folder', async () => {
-    const f = buildStalePreviewFixture({ sourceClone: 'none' });
+    const f = fixtureFor({ sourceClone: 'none' });
     const dir = path.join(f.verifyRoot, 'stale-preview');
     fs.mkdirSync(path.join(dir, 'sp-0123456789abcdef.git'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'not-ours'), { recursive: true });

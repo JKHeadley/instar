@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import crypto from 'node:crypto';
 import {
   generateRecoveryPhrase,
@@ -11,6 +11,21 @@ import {
 import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
 
 describe('RecoveryPhrase', () => {
+  // The derivation is slow on purpose, so the four results the cases compare are made once.
+  type Keypair = ReturnType<typeof deriveRecoveryKeypair>;
+  let recovery: Keypair;
+  let samePhraseAndSalt: Keypair;
+  let otherSalt: Keypair;
+  let otherPhrase: Keypair;
+  beforeAll(() => {
+    const phrase = generateRecoveryPhrase();
+    const salt = generateRecoverySalt();
+    recovery = deriveRecoveryKeypair(phrase, salt);
+    samePhraseAndSalt = deriveRecoveryKeypair(phrase, salt);
+    otherSalt = deriveRecoveryKeypair(phrase, generateRecoverySalt());
+    otherPhrase = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
+  }, 120_000);
+
   describe('generateRecoveryPhrase', () => {
     it('generates a 24-word mnemonic', () => {
       const phrase = generateRecoveryPhrase();
@@ -52,9 +67,7 @@ describe('RecoveryPhrase', () => {
 
   describe('deriveRecoveryKeypair', () => {
     it('derives a valid Ed25519 keypair', () => {
-      const phrase = generateRecoveryPhrase();
-      const salt = generateRecoverySalt();
-      const kp = deriveRecoveryKeypair(phrase, salt);
+      const kp = recovery;
       expect(kp.publicKey).toBeInstanceOf(Buffer);
       expect(kp.privateKey).toBeInstanceOf(Buffer);
       expect(kp.publicKey.length).toBe(32);
@@ -62,35 +75,22 @@ describe('RecoveryPhrase', () => {
     });
 
     it('is deterministic for same mnemonic and salt', () => {
-      const phrase = generateRecoveryPhrase();
-      const salt = generateRecoverySalt();
-      const kp1 = deriveRecoveryKeypair(phrase, salt);
-      const kp2 = deriveRecoveryKeypair(phrase, salt);
-      expect(kp1.publicKey.equals(kp2.publicKey)).toBe(true);
-      expect(kp1.privateKey.equals(kp2.privateKey)).toBe(true);
+      expect(recovery.publicKey.equals(samePhraseAndSalt.publicKey)).toBe(true);
+      expect(recovery.privateKey.equals(samePhraseAndSalt.privateKey)).toBe(true);
     });
 
     it('produces different keys for different salts', () => {
-      const phrase = generateRecoveryPhrase();
-      const kp1 = deriveRecoveryKeypair(phrase, generateRecoverySalt());
-      const kp2 = deriveRecoveryKeypair(phrase, generateRecoverySalt());
-      expect(kp1.publicKey.equals(kp2.publicKey)).toBe(false);
+      expect(recovery.publicKey.equals(otherSalt.publicKey)).toBe(false);
     });
 
     it('produces different keys for different mnemonics', () => {
-      const salt = generateRecoverySalt();
-      const kp1 = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
-      const kp2 = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
-      expect(kp1.publicKey.equals(kp2.publicKey)).toBe(false);
+      expect(recovery.publicKey.equals(otherPhrase.publicKey)).toBe(false);
     });
   });
 
   describe('recovery commitment', () => {
     it('creates and verifies a commitment', () => {
       const primary = generateIdentityKeyPair();
-      const phrase = generateRecoveryPhrase();
-      const salt = generateRecoverySalt();
-      const recovery = deriveRecoveryKeypair(phrase, salt);
 
       const commitment = createRecoveryCommitment(recovery.publicKey, primary.privateKey);
       expect(typeof commitment).toBe('string');
@@ -102,9 +102,6 @@ describe('RecoveryPhrase', () => {
     it('fails verification with wrong primary key', () => {
       const primary = generateIdentityKeyPair();
       const otherPrimary = generateIdentityKeyPair();
-      const phrase = generateRecoveryPhrase();
-      const salt = generateRecoverySalt();
-      const recovery = deriveRecoveryKeypair(phrase, salt);
 
       const commitment = createRecoveryCommitment(recovery.publicKey, primary.privateKey);
       const valid = verifyRecoveryCommitment(recovery.publicKey, commitment, otherPrimary.publicKey);
@@ -113,13 +110,9 @@ describe('RecoveryPhrase', () => {
 
     it('fails verification with wrong recovery key', () => {
       const primary = generateIdentityKeyPair();
-      const phrase = generateRecoveryPhrase();
-      const salt = generateRecoverySalt();
-      const recovery = deriveRecoveryKeypair(phrase, salt);
-      const otherRecovery = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
 
       const commitment = createRecoveryCommitment(recovery.publicKey, primary.privateKey);
-      const valid = verifyRecoveryCommitment(otherRecovery.publicKey, commitment, primary.publicKey);
+      const valid = verifyRecoveryCommitment(otherPhrase.publicKey, commitment, primary.publicKey);
       expect(valid).toBe(false);
     });
   });

@@ -87,7 +87,15 @@ function recordAt(tmp: string, slackUserId: string, daysAgo: number, count: numb
  * Build an established owner baseline spread over ~50 calendar days (≤1/day) so it is
  * established by AGE and COUNT and is decay-stable: 30 morning reads + 20 deploys.
  */
+let establishedOwner: string | undefined;
 function seedEstablishedOwner(tmp: string): void {
+  // The first case records the history through the store; later cases start from a copy of its file.
+  const file = new RelationshipBehaviorStore(tmp).path;
+  if (establishedOwner !== undefined) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, establishedOwner);
+    return;
+  }
   // 30 reads across days 50..21, 20 deploys across days 20..1 — all ≤1/day (under the cap).
   for (let i = 0; i < 30; i++) {
     recordAt(tmp, 'U_OLIVIA', 50 - i, 1, { action: 'read', tier: 1, hour: 10, length: 30, urgent: false });
@@ -95,6 +103,7 @@ function seedEstablishedOwner(tmp: string): void {
   for (let i = 0; i < 20; i++) {
     recordAt(tmp, 'U_OLIVIA', 20 - i, 1, { action: 'prod-deploy', tier: 4, hour: 11, length: 35, urgent: false });
   }
+  establishedOwner = fs.readFileSync(file, 'utf8');
 }
 
 describe('RelationshipBehaviorStore', () => {

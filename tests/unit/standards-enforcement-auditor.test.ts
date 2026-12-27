@@ -218,9 +218,16 @@ describe('StandardsEnforcementAuditor — determinism + short-circuit', () => {
   });
 });
 
+/** The coverage of the live constitution over the real tree, computed once: it walks all of src/. */
+let live: ReturnType<typeof computeCoverage> | undefined;
+function liveCoverage(): ReturnType<typeof computeCoverage> {
+  live ??= computeCoverage({ registryPath: REAL_REGISTRY, projectDir: process.cwd() });
+  return live;
+}
+
 describe('StandardsEnforcementAuditor — real-registry canary', () => {
   it('classifies the live constitution with a known-enforced standard as ratchet + a sane enforced ratio', () => {
-    const report = computeCoverage({ registryPath: REAL_REGISTRY, projectDir: process.cwd() });
+    const report = liveCoverage();
     // The "No Silent Degradation to Brittle Fallback" standard names its
     // tests/unit/no-silent-llm-fallback.test.ts forward ratchet — must classify ratchet.
     const nsd = report.standards.find((s) => s.standard.includes('No Silent Degradation'));
@@ -242,7 +249,7 @@ describe('StandardsEnforcementAuditor — real-registry canary', () => {
     // CMT-1434: the standard must land as an ENFORCED gate, not prose. It names
     // scripts/instar-dev-precommit.js (the side-effects review gate) — a guard
     // that resolves on disk and classifies as gate-strength.
-    const report = computeCoverage({ registryPath: REAL_REGISTRY, projectDir: process.cwd() });
+    const report = liveCoverage();
     const osq = report.standards.find((s) => s.standard === 'Operator-Surface Quality');
     expect(osq, 'Operator-Surface Quality article').toBeTruthy();
     expect(osq!.enforcementKind).toBe('gate');
@@ -274,7 +281,7 @@ describe('StandardsEnforcementAuditor — real-registry canary', () => {
     // The live defect this closes: the audit read a 22-article COPY of the registry
     // while the source carried 81, and reported 0.0455 with nothing beside it saying
     // what it had divided by. Both figures are now inseparable from the ratio.
-    const full = computeCoverage({ registryPath: REAL_REGISTRY, projectDir: process.cwd() });
+    const full = liveCoverage();
     // 2026-07-25, two hours after shipping the boolean: `true` here was the defect.
     // The LIVE agent-home registry carries 22 of 81 articles and passes EVERY internal
     // check — 22 headings, 22 parsed, nothing dropped, anchors present, above the floor —
@@ -351,7 +358,7 @@ describe('StandardsEnforcementAuditor — real-registry canary', () => {
    * the BASIS the resolver reports, which is the thing that actually varies.
    */
   it('deriveAssessmentConfidence: every verdict, anchored to the resolver basis', () => {
-    const okRegistry = computeCoverage({ registryPath: REAL_REGISTRY, projectDir: process.cwd() }).summary.registry;
+    const okRegistry = liveCoverage().summary.registry;
 
     // nothing measured
     expect(deriveAssessmentConfidence(0, okRegistry).confidence).toBe('untrustworthy');

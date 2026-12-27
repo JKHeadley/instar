@@ -89,15 +89,12 @@ function argsForNeedle(source: string, needle: string): string[] {
 }
 
 describe('ParallelActivityIndex construction sites (wiring invariant)', () => {
-  const files = sourceFiles(SRC);
+  const sites = sourceFiles(SRC).flatMap((f) =>
+    constructionArgs(fs.readFileSync(f, 'utf8')).map((args) => ({ file: path.relative(SRC, f), args })));
 
   it('CONTROL: the sweep actually finds construction sites', () => {
-    const total = files.reduce(
-      (n, f) => n + constructionArgs(fs.readFileSync(f, 'utf8')).length,
-      0,
-    );
     // If this is 0 the invariant below is vacuous — a check that cannot fail.
-    expect(total).toBeGreaterThan(0);
+    expect(sites.length).toBeGreaterThan(0);
   });
 
   it('CONTROL: the extractor detects a site MISSING isRunning', () => {
@@ -128,12 +125,7 @@ describe('ParallelActivityIndex construction sites (wiring invariant)', () => {
   });
 
   it('every construction site in src/ supplies isRunning', () => {
-    const missing: string[] = [];
-    for (const f of files) {
-      for (const args of constructionArgs(fs.readFileSync(f, 'utf8'))) {
-        if (!/\bisRunning\b/.test(args)) missing.push(path.relative(SRC, f));
-      }
-    }
+    const missing = sites.filter((s) => !/\bisRunning\b/.test(s.args)).map((s) => s.file);
     expect(missing, `construction sites without isRunning: ${missing.join(', ')}`).toEqual([]);
   });
 });

@@ -100,7 +100,8 @@ describe('TelegramCallbackDedupe', () => {
 
     it('is bounded by count: the oldest is evicted, the newest kept', () => {
       let now = 1;
-      const d = new TelegramCallbackDedupe(stateDir, () => now++);
+      // In memory: the bound is applied in claim(), and a file would be rewritten thousands of times.
+      const d = new TelegramCallbackDedupe(null, () => now++);
       for (let i = 0; i < CALLBACK_DEDUPE_MAX + 50; i++) handle(d, `id-${i}`);
       expect(d.size).toBeLessThanOrEqual(CALLBACK_DEDUPE_MAX);
       expect(d.claim(`id-${CALLBACK_DEDUPE_MAX + 49}`)).toBe('duplicate');

@@ -264,17 +264,6 @@ describe('release-local push + ref refresh (real git)', () => {
     expect(res.reason).toContain('not on HEAD');
   });
 
-  it('is atomic: when the tag is refused, main is not updated either', () => {
-    // Someone already holds v1.0.1 on the remote, on a different commit.
-    g(other, 'tag', 'v1.0.1');
-    g(other, 'push', '-q', 'origin', 'v1.0.1');
-    const before = g(bare, 'rev-parse', 'main');
-    const res = pushReleaseAtomically({ run: runner(clone), remote: 'origin', version: '1.0.1' });
-    expect(res.ok).toBe(false);
-    expect(res.attempts).toBe(1);
-    expect(g(bare, 'rev-parse', 'main')).toBe(before);
-  });
-
   it('stale tracking ref + hook refusal: classified as a refusal at once (no rebase), not as "main moved"', () => {
     // An extra commit so the tracking ref can be made stale.
     fs.writeFileSync(path.join(other, 'c.txt'), 'c\n');
@@ -298,9 +287,13 @@ describe('release-local push + ref refresh (real git)', () => {
   it('names the race: the remote already has the tag on a commit that is NOT the release cut', () => {
     g(other, 'tag', 'v1.0.1');
     g(other, 'push', '-q', 'origin', 'v1.0.1');
+    const before = g(bare, 'rev-parse', 'main');
     const res = pushReleaseAtomically({ run: runner(clone), remote: 'origin', version: '1.0.1' });
     expect(res.ok).toBe(false);
+    expect(res.attempts).toBe(1);
     expect(res.code).toBe('tag-exists');
+    // The push is atomic: the refused tag leaves main where it was.
+    expect(g(bare, 'rev-parse', 'main')).toBe(before);
     expect(res.reason).toContain('already has tag v1.0.1');
     expect(res.reason).toContain('is NOT a release cut');
     expect(res.reason).toContain('publish.yml run, or an earlier --keep-tag-on-published run of this tool');
@@ -762,12 +755,19 @@ describe('--reconcile <version>: rebuild a published-but-never-landed cut from n
     fs.chmodSync(path.join(bin, 'npm'), 0o755);
   }
 
-  beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-reconcile-'));
-    bare = path.join(tmp, 'remote.git');
-    clone = path.join(tmp, 'clone');
-    bin = path.join(tmp, 'bin');
-    fs.mkdirSync(bin);
+  /** Point the shared names at the fixture folder `dir`. */
+  const use = (dir: string) => {
+    tmp = dir;
+    bare = path.join(dir, 'remote.git');
+    clone = path.join(dir, 'clone');
+    bin = path.join(dir, 'bin');
+  };
+
+  // The remote and the clone are built once and copied for each case.
+  let fixture: string;
+  beforeAll(() => {
+    fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-reconcile-fixture-'));
+    use(fixture);
     g(tmp, 'init', '--bare', '--initial-branch=main', bare);
     g(tmp, 'clone', '-q', bare, clone);
     for (const f of ['scripts/release-local.mjs', 'scripts/lib/release-local-steps.mjs', 'scripts/release-cut-diff.mjs']) {
@@ -786,6 +786,17 @@ describe('--reconcile <version>: rebuild a published-but-never-landed cut from n
     g(clone, 'add', '-A');
     g(clone, 'commit', '-qm', 'merge: a later fix');
     g(clone, 'push', '-q', 'origin', 'HEAD:main');
+  }, 60_000);
+
+  afterAll(() => {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    use(fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-reconcile-')));
+    fs.cpSync(fixture, tmp, { recursive: true });
+    g(clone, 'remote', 'set-url', 'origin', bare); // this case's own remote, not the fixture's
+    fs.mkdirSync(bin);
     fs.mkdirSync(path.join(tmp, 'tmpdir'));
     shim(); // also builds the published tarball
   });
@@ -958,11 +969,19 @@ describe('--push-only resumes a release that failed between publish and commit (
   const pkg = (v: string) => JSON.stringify({ name: 'instar', version: v, dependencies: { a: '^1.0.0' } }, null, 2) + '\n';
   const lock = (v: string) => JSON.stringify({ name: 'instar', version: v, lockfileVersion: 3, packages: { '': { name: 'instar', version: v } } }, null, 2) + '\n';
 
-  beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-resume-'));
-    bare = path.join(tmp, 'remote.git');
-    clone = path.join(tmp, 'clone');
-    bin = path.join(tmp, 'bin');
+  /** Point the shared names at the fixture folder `dir`. */
+  const use = (dir: string) => {
+    tmp = dir;
+    bare = path.join(dir, 'remote.git');
+    clone = path.join(dir, 'clone');
+    bin = path.join(dir, 'bin');
+  };
+
+  // The remote, the clone and the npm stand-in are built once and copied for each case.
+  let fixture: string;
+  beforeAll(() => {
+    fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-resume-fixture-'));
+    use(fixture);
     g(tmp, 'init', '--bare', '--initial-branch=main', bare);
     g(tmp, 'clone', '-q', bare, clone);
     for (const f of ['scripts/release-local.mjs', 'scripts/lib/release-local-steps.mjs', 'scripts/release-cut-diff.mjs']) {
@@ -979,6 +998,16 @@ describe('--push-only resumes a release that failed between publish and commit (
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nif [ "$1" = view ] && [ "$2" = "instar@1.0.1" ]; then echo 1.0.1; exit 0; fi\necho "npm error code E404" >&2; exit 1\n');
     fs.chmodSync(path.join(bin, 'npm'), 0o755);
+  }, 60_000);
+
+  afterAll(() => {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    use(fs.mkdtempSync(path.join(os.tmpdir(), 'release-local-resume-')));
+    fs.cpSync(fixture, tmp, { recursive: true });
+    g(clone, 'remote', 'set-url', 'origin', bare); // this case's own remote, not the fixture's
   });
 
   afterEach(() => {

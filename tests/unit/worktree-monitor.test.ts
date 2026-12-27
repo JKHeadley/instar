@@ -13,7 +13,7 @@
  * - Lifecycle: start/stop idempotent
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -126,9 +126,20 @@ describe('WorktreeMonitor', () => {
   let monitor: WorktreeMonitor;
   let alerts: string[];
 
+  // One repository without worktrees (so it holds no absolute paths), copied for each case.
+  let templateDir: string;
+  beforeAll(() => {
+    templateDir = createTempDir();
+    initGitRepo(templateDir);
+  });
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(templateDir, { recursive: true, force: true, operation: 'tests/unit/worktree-monitor.test.ts:template' });
+  });
+
   beforeEach(() => {
     tmpDir = createTempDir();
-    repoDir = initGitRepo(tmpDir);
+    repoDir = path.join(tmpDir, 'repo');
+    fs.cpSync(path.join(templateDir, 'repo'), repoDir, { recursive: true });
     stateDir = path.join(tmpDir, 'state');
     alerts = [];
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import crypto from 'node:crypto';
 import {
   encryptPrivateKey,
@@ -11,10 +11,13 @@ describe('KeyEncryption', () => {
   const testKey = crypto.randomBytes(32);
   const passphrase = 'test-passphrase-for-unit-tests';
 
+  // The key derivation is slow on purpose, so the cases that only read a ciphertext share one.
+  const salt = generateSalt();
+  let encrypted: string;
+  beforeAll(() => { encrypted = encryptPrivateKey(testKey, passphrase, salt); }, 120_000);
+
   describe('encrypt/decrypt roundtrip', () => {
     it('decrypts to the original key', () => {
-      const salt = generateSalt();
-      const encrypted = encryptPrivateKey(testKey, passphrase, salt);
       const decrypted = decryptPrivateKey(encrypted, passphrase, salt);
       expect(decrypted).toEqual(testKey);
     });
@@ -37,15 +40,11 @@ describe('KeyEncryption', () => {
 
   describe('wrong passphrase', () => {
     it('throws on wrong passphrase', () => {
-      const salt = generateSalt();
-      const encrypted = encryptPrivateKey(testKey, passphrase, salt);
       expect(() => decryptPrivateKey(encrypted, 'wrong-passphrase', salt))
         .toThrow('Decryption failed');
     });
 
     it('throws on wrong salt', () => {
-      const salt = generateSalt();
-      const encrypted = encryptPrivateKey(testKey, passphrase, salt);
       const wrongSalt = generateSalt();
       expect(() => decryptPrivateKey(encrypted, passphrase, wrongSalt))
         .toThrow('Decryption failed');
@@ -54,8 +53,6 @@ describe('KeyEncryption', () => {
 
   describe('output format', () => {
     it('produces a base64 string', () => {
-      const salt = generateSalt();
-      const encrypted = encryptPrivateKey(testKey, passphrase, salt);
       // Should be valid base64
       expect(() => Buffer.from(encrypted, 'base64')).not.toThrow();
       // Should decode to nonce(24) + ciphertext(32) + tag(16) = 72 bytes
@@ -64,10 +61,7 @@ describe('KeyEncryption', () => {
     });
 
     it('produces different ciphertext each time (random nonce)', () => {
-      const salt = generateSalt();
-      const enc1 = encryptPrivateKey(testKey, passphrase, salt);
-      const enc2 = encryptPrivateKey(testKey, passphrase, salt);
-      expect(enc1).not.toBe(enc2);
+      expect(encryptPrivateKey(testKey, passphrase, salt)).not.toBe(encrypted);
     });
   });
 
@@ -92,8 +86,6 @@ describe('KeyEncryption', () => {
     });
 
     it('rejects corrupted ciphertext', () => {
-      const salt = generateSalt();
-      const encrypted = encryptPrivateKey(testKey, passphrase, salt);
       const decoded = Buffer.from(encrypted, 'base64');
       // Flip a byte in the ciphertext
       decoded[30] ^= 0xff;

@@ -1185,11 +1185,15 @@ exec /bin/cat "$@"`);
 
     it('text/tree/shot outfiles must be local Windows paths without `..`, `.` segments, doubled separators or quotes (ERR bad-outfile)', () => {
       for (const o of ['\\\\wsl.localhost\\Ubuntu\\tmp\\out.txt', '/tmp/out.txt', 'out.txt', 'C:\\t\\..\\out.txt', 'C:\\t\\.\\out.txt', 'C:\\\\t\\out.txt', 'C:\\t\\o"ut.txt', 'C:\\Temp\\*.json', 'C:\\Temp\\a[1].json', 'C:\\Temp\\dir.\\o.txt', 'C:\\Temp\\out.txt.', 'C:\\Temp \\out.txt']) {
-        for (const cmd of ['text', 'tree', 'shot']) {
-          const r = nd([cmd, o]);
-          expect(r.status, `${cmd} ${o}`).toBe(64);
-          expect(r.stderr, `${cmd} ${o}`).toContain('ERR bad-outfile');
-        }
+        const r = nd(['text', o]);
+        expect(r.status, `text ${o}`).toBe(64);
+        expect(r.stderr, `text ${o}`).toContain('ERR bad-outfile');
+      }
+      // tree and shot go through the same check (one branch in the wrapper), so one bad path each.
+      for (const cmd of ['tree', 'shot']) {
+        const r = nd([cmd, 'C:\\t\\..\\out.txt']);
+        expect(r.status, cmd).toBe(64);
+        expect(r.stderr, cmd).toContain('ERR bad-outfile');
       }
       expect(nd(['text', 'C:\\Users\\Public\\nd test\\out.txt']).status).toBe(0);
       expect(nd(['shot', 'D:/shots/a.png']).status).toBe(0);

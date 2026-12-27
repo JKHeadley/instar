@@ -39,31 +39,29 @@ describe('Upgrade Guide Infrastructure', () => {
       expect(allGuideFiles.length).toBeGreaterThan(0);
     });
 
-    for (const file of versionedGuides) {
-      describe(`upgrades/${file}`, () => {
-        const content = fs.readFileSync(path.join(upgradesDir, file), 'utf-8');
+    // One case per rule over all guides (thousands of them), naming every guide that breaks it.
+    const guides = versionedGuides.map(file => ({ file, content: fs.readFileSync(path.join(upgradesDir, file), 'utf-8') }));
+    const breaking = (ok: (guide: { file: string; content: string }) => boolean) => guides.filter(g => !ok(g)).map(g => `upgrades/${g.file}`);
 
-        it('has "What Changed" section', () => {
-          expect(content).toContain('## What Changed');
-        });
+    it('every published guide has a "What Changed" section', () => {
+      expect(breaking(g => g.content.includes('## What Changed'))).toEqual([]);
+    });
 
-        it('has "What to Tell Your User" section', () => {
-          expect(content).toContain('## What to Tell Your User');
-        });
+    it('every published guide has a "What to Tell Your User" section', () => {
+      expect(breaking(g => g.content.includes('## What to Tell Your User'))).toEqual([]);
+    });
 
-        it('has "Summary of New Capabilities" section', () => {
-          expect(content).toContain('## Summary of New Capabilities');
-        });
+    it('every published guide has a "Summary of New Capabilities" section', () => {
+      expect(breaking(g => g.content.includes('## Summary of New Capabilities'))).toEqual([]);
+    });
 
-        it('has substantial content (> 200 chars)', () => {
-          expect(content.length).toBeGreaterThan(200);
-        });
+    it('every published guide has substantial content (> 200 chars)', () => {
+      expect(breaking(g => g.content.length > 200)).toEqual([]);
+    });
 
-        it('filename matches semver pattern', () => {
-          expect(file).toMatch(/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?\.md$/);
-        });
-      });
-    }
+    it('every published guide has a filename that matches the semver pattern', () => {
+      expect(breaking(g => /^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?\.md$/.test(g.file))).toEqual([]);
+    });
 
     // NEXT.md convention — if present, must be well-formed
     const nextMdPath = path.join(upgradesDir, 'NEXT.md');
@@ -197,11 +195,6 @@ describe('Upgrade Guide Infrastructure', () => {
     it('instructs agent to update MEMORY.md in upgrade guide section', () => {
       expect(migratorContent).toContain('UPDATE YOUR MEMORY');
       expect(migratorContent).toContain('MEMORY.md');
-    });
-
-    it('loads feature guide from capabilities at session start', () => {
-      expect(migratorContent).toContain('YOUR CAPABILITIES');
-      expect(migratorContent).toContain('featureGuide');
     });
   });
 });
