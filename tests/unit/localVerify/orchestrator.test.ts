@@ -21,7 +21,7 @@ import {
   type OrchestratorSeams, type VerifyRunInput, type VerifyRunResult, type GitResult, type ExecResult,
 } from '../../../src/localVerify/orchestrator.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
-import { realGit } from '../../../src/localVerify/orchestratorSeams.js';
+import { realExec, realGit } from '../../../src/localVerify/orchestratorSeams.js';
 import { BORROWED_CANARY, BORROWED_CANARY_FILES } from '../../../src/localVerify/borrowedCanary.js';
 import { LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 
@@ -244,9 +244,11 @@ function fake(o: FakeOpts = {}) {
       const key = stepKey(command, args);
       const dur = o.durations?.[key] ?? 1000;
       const r = (status: number | null): ExecResult => ({ status, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid });
-      if (dur > opts.deadlineMs) {
-        t += opts.deadlineMs;
-        return { ...r(null), signal: 'SIGTERM', deadlineKilled: true };
+      let spent = 0;
+      for (let more = opts.deadlineMs; dur - spent > more;) {
+        t += more; spent += more;
+        more = opts.moreTimeMs?.() ?? 0;
+        if (more <= 0) return { ...r(null), signal: 'SIGTERM', deadlineKilled: true };
       }
       t += dur;
       if (key === 'npm-ci') return r(o.npmCiStatus ?? 0);
@@ -2649,6 +2651,30 @@ describe('runVerify — a lane deadline (brainstorm 2026-11-12 E2)', () => {
     expect(ev).toMatchObject({ step: 'integration', finishedFiles: 41 });
     expect((ev as { running: Array<{ file: string }> }).running[0].file).toBe('tests/integration/slow.test.ts');
     expect(r.kind === 'record' && r.reasons[0]).toMatch(/still running: tests\/integration\/slow\.test\.ts \(\d+s\)/);
+  });
+  it.each([
+    ['still finishing files', 75, 0, 'success', undefined],
+    ['quiet for ten minutes', 75, 10, 'error', 'deadline:unit'],
+    ['still finishing files at the end of the whole run', 500, 0, 'error', 'deadline:unit'],
+  ] as const)('a lane past its limit is stopped when it hangs, not when it is slow: %s', async (_n, minutes, quietMin, outcome, errorStep) => {
+    const f = fake({ durations: { unit: minutes * MIN } });
+    const read = f.seams.fs.readFile;
+    const body = () => JSON.stringify({ v: 1, writtenAt: f.now() - quietMin * MIN, finishedFiles: 41, running: [] });
+    f.seams.fs.readFile = (p) => (p.endsWith('unit.progress.json') ? body() : read(p));
+    const size = f.seams.fs.size!;
+    f.seams.fs.size = (p) => (p.endsWith('unit.progress.json') ? body().length : size(p));
+    const r = await runVerify(input({ laneShards: { integration: 1, e2e: 1 } }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome, ...(errorStep ? { errorStep } : {}) });
+    const longer = f.logs.filter((l) => l.event === 'deadline-extended');
+    if (quietMin) expect(longer).toEqual([]);
+    else expect(longer.length).toBeGreaterThan(1);
+    // However long it moves, the run's own total ends it.
+    expect(longer.reduce((n, l) => n + (l.moreMs as number), 0)).toBeLessThanOrEqual(LOCAL_VERIFY_DEADLINES.totalActiveMs - LOCAL_VERIFY_DEADLINES.lanes.unit);
+  });
+  it('the real process goes on for as long as it is given more time, and is stopped at the first no', async () => {
+    const start = (answers: number[]) => realExec(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { cwd: process.cwd(), env: process.env, deadlineMs: 50, moreTimeMs: () => answers.shift() ?? 0 });
+    expect(await start([50, 20_000])).toMatchObject({ status: 0, deadlineKilled: false });
+    expect(await start([50])).toMatchObject({ status: null, deadlineKilled: true });
   });
   it('an oversized progress file is ignored (unknown)', async () => {
     const f = fake({ durations: { integration: LOCAL_VERIFY_DEADLINES.lanes.integration + 1 } });
