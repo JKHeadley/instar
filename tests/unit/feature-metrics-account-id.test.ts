@@ -135,3 +135,51 @@ describe('metrics row carries the serving account (CMT-2876)', () => {
     }
   });
 });
+
+describe('installed version on model calls', () => {
+  it('records the package version on new calls and leaves ordinary events alone', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-version-'));
+    const dbPath = path.join(dir, 'calls.db');
+    const ledger = new FeatureMetricsLedger({ dbPath });
+    try {
+      setFeatureMetricsRecorder(ledger);
+      const inner: IntelligenceProvider = { evaluate: async () => 'ok' };
+      await new CircuitBreakingIntelligenceProvider(inner, fakeBreaker()).evaluate('test', { attribution: { component: 'G' } });
+      ledger.record({ feature: 'G', outcome: 'error' });
+      ledger.record({ feature: 'G', kind: 'event', outcome: 'fired' });
+      const raw = new Database(dbPath, { readonly: true });
+      try {
+        const version = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+        expect(raw.prepare('SELECT instar_version FROM feature_metrics ORDER BY id').pluck().all()).toEqual([version, version, null]);
+      } finally { raw.close(); }
+    } finally {
+      ledger.close();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/feature-metrics-account-id.test.ts' });
+    }
+  });
+
+  it('adds the version once without dating old calls or breaking the old reader', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-version-old-'));
+    const dbPath = path.join(dir, 'old.db');
+    const old = new Database(dbPath);
+    try {
+      old.exec(`CREATE TABLE feature_metrics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, feature TEXT NOT NULL,
+        kind TEXT NOT NULL, outcome TEXT NOT NULL, tokens_in INTEGER, tokens_out INTEGER,
+        latency_ms INTEGER, model TEXT, waited INTEGER NOT NULL DEFAULT 0, wait_ms INTEGER, verdict_id TEXT, account_id TEXT);
+        INSERT INTO feature_metrics (ts, feature, kind, outcome) VALUES (1, 'old', 'llm', 'fired')`);
+      const reader = old.prepare('SELECT feature FROM feature_metrics ORDER BY id').pluck();
+      const first = new FeatureMetricsLedger({ dbPath });
+      first.record({ feature: 'new', outcome: 'fired' });
+      first.close();
+      const schema = old.pragma('schema_version', { simple: true });
+      new FeatureMetricsLedger({ dbPath }).close();
+      expect(old.pragma('schema_version', { simple: true })).toBe(schema);
+      expect(reader.all()).toEqual(['old', 'new']);
+      expect(old.prepare('SELECT instar_version FROM feature_metrics ORDER BY id').pluck().all()).toEqual([null, expect.any(String)]);
+    } finally {
+      old.close();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/feature-metrics-account-id.test.ts' });
+    }
+  });
+});

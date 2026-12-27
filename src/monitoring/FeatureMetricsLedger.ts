@@ -33,6 +33,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Database from 'better-sqlite3';
+import { getInstarVersion } from '../core/Config.js';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { isLlmErrorClass } from '../core/llmErrorClass.js';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
@@ -815,6 +816,8 @@ const ADDED_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: 'error_class', ddl: 'ALTER TABLE feature_metrics ADD COLUMN error_class TEXT' },
   // CMT-2876: which pool account served the call. Additive + nullable.
   { name: 'account_id', ddl: 'ALTER TABLE feature_metrics ADD COLUMN account_id TEXT' },
+  // The running package identifies shipped prompts. Never infer it for historical calls.
+  { name: 'instar_version', ddl: 'ALTER TABLE feature_metrics ADD COLUMN instar_version TEXT' },
 ];
 
 /** Batch ceiling for the retention prune (scal-F4): SQLite-portable bounded DELETE. */
@@ -882,6 +885,8 @@ export class FeatureMetricsLedger {
    * prepare would fail and the server would open without its metrics ledger.
    */
   private hasAccountIdColumn = false;
+  private readonly hasVersionColumn: boolean;
+  private readonly instarVersion: string | null;
   private rollupUpsertStmt: ReturnType<BetterSqliteDatabase['prepare']> | null = null;
   /** Quality substrate (§5.5): null = the substrate failed to prepare; writes no-op. */
   private decisionInsertStmt: ReturnType<BetterSqliteDatabase['prepare']> | null = null;
@@ -936,10 +941,13 @@ export class FeatureMetricsLedger {
     // Close-on-exit registry (SqliteRegistry.ts) — closed once at shutdown.
     registerSqliteHandle(() => { try { this.db?.close(); } catch { /* already closed */ } });
     this.hasAccountIdColumn = this.featureMetricsHasColumn('account_id');
+    this.hasVersionColumn = this.featureMetricsHasColumn('instar_version');
+    const version = getInstarVersion();
+    this.instarVersion = version && version !== '0.0.0' ? version : null;
     this.insertStmt = this.db.prepare(
       `INSERT INTO feature_metrics
-         (ts, feature, kind, outcome, tokens_in, tokens_out, tokens_cached, latency_ms, model, framework, door, call_id, waited, wait_ms, verdict_id, job_slug, machine_id, run_id, error_class${this.hasAccountIdColumn ? ', account_id' : ''})
-       VALUES (@ts, @feature, @kind, @outcome, @tokensIn, @tokensOut, @tokensCached, @latencyMs, @model, @framework, @door, @callId, @waited, @waitMs, @verdictId, @jobSlug, @machineId, @runId, @errorClass${this.hasAccountIdColumn ? ', @accountId' : ''})`,
+         (ts, feature, kind, outcome, tokens_in, tokens_out, tokens_cached, latency_ms, model, framework, door, call_id, waited, wait_ms, verdict_id, job_slug, machine_id, run_id, error_class${this.hasAccountIdColumn ? ', account_id' : ''}${this.hasVersionColumn ? ', instar_version' : ''})
+       VALUES (@ts, @feature, @kind, @outcome, @tokensIn, @tokensOut, @tokensCached, @latencyMs, @model, @framework, @door, @callId, @waited, @waitMs, @verdictId, @jobSlug, @machineId, @runId, @errorClass${this.hasAccountIdColumn ? ', @accountId' : ''}${this.hasVersionColumn ? ', @instarVersion' : ''})`,
     );
     if (this.maintainSpendRollup) {
       try {
@@ -1108,6 +1116,7 @@ export class FeatureMetricsLedger {
           ? (isLlmErrorClass(r.errorClass) ? r.errorClass : 'other')
           : null,
         ...(this.hasAccountIdColumn ? { accountId: clampLabel(r.accountId) } : {}),
+        ...(this.hasVersionColumn ? { instarVersion: kind === 'llm' ? this.instarVersion : null } : {}),
       });
     } catch {
       // Observability must never break the path it observes (Close the Loop:

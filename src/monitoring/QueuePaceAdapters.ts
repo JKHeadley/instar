@@ -143,7 +143,7 @@ export function readExecutorFacts(db: BetterSqliteDatabase | null, approverLatch
 // ── commitments (this machine's own CommitmentTracker) ───────────────────────
 
 export interface CommitmentLike {
-  id: string; status: string; createdAt: string; resolvedAt?: string; expiresAt?: string; originMachineId?: string;
+  id: string; status: string; createdAt: string; resolvedAt?: string; expiresAt?: string; originMachineId?: string; userRequest?: string;
 }
 
 const ACTIVE_COMMITMENT = new Set(['pending', 'verified', 'violated']);
@@ -154,7 +154,8 @@ const ACTIVE_COMMITMENT = new Set(['pending', 'verified', 'violated']);
  * terminal state without a resolvedAt is snapshot-derived. Replicated copies are never read.
  */
 export function commitmentsAdapter(tracker: { getAll(): CommitmentLike[] }, selfMachineId: string | null): QueueAdapter {
-  const mine = () => tracker.getAll().filter((c) => !selfMachineId || !c.originMachineId || c.originMachineId === selfMachineId);
+  // A machine that takes the lead writes its own copy of every order it does not hold (FollowThroughPass): a copy is no promise of its own.
+  const mine = () => tracker.getAll().filter((c) => (!selfMachineId || !c.originMachineId || c.originMachineId === selfMachineId) && !c.userRequest?.startsWith('Order adopted from '));
   return {
     queue: 'commitments',
     async read(cursor, now) {
