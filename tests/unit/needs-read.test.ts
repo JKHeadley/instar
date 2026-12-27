@@ -229,7 +229,7 @@ describe('needs read: the owner', () => {
       { ...base, id: 'scheduled', title: 'Scheduled launch', rounds: [{ ...base.rounds[0], autoAdvanceAt: iso(5) }] },
       { ...base, id: 'explicit', title: 'Choose the layout', needsUser: true, needsUserReason: 'Pick a layout' },
     ];
-    const result = await composer({ '/initiatives': { status: 200, body: { items, count: items.length } }, '/blockers': { status: 200, body: { entries: [], total: 0 } } }).owner();
+    const result = await composer({ '/initiatives': { status: 200, body: { items, count: items.length } }, '/blockers?view=worked&limit=500': { status: 200, body: { entries: [], total: 0 } } }).owner();
     const plans = result.items.filter(r => r.source === 'plans');
     expect(plans.map(r => r.title)).toEqual(expect.arrayContaining(['Scheduled launch', 'Choose the layout']));
     expect(plans).toHaveLength(2);
@@ -301,7 +301,7 @@ describe('needs read: the owner', () => {
   });
 
   it('plan tracking switched off is nothing waiting, not "could not check", even when blockers answer', async () => {
-    const a = await composer({ '/attention?scope=pool&status=OPEN': attention([]), '/commitments?scope=mesh': { status: 200, body: { commitments: [] } }, '/blockers': { status: 200, body: { entries: [], total: 0 } } }).owner();
+    const a = await composer({ '/attention?scope=pool&status=OPEN': attention([]), '/commitments?scope=mesh': { status: 200, body: { commitments: [] } }, '/blockers?view=worked&limit=500': { status: 200, body: { entries: [], total: 0 } } }).owner();
     expect(a.couldNotCheck).not.toContain('plans');
     expect(a.sources.find((s) => s.id === 'plans')?.state).not.toBe('failed');
   });

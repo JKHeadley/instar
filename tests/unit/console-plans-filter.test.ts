@@ -30,7 +30,7 @@ async function open(...items) {
     /** The page's own reading: the plans, and any other read that should answer differently. */
     read: async (plans, other = {}) => {
       const table = { '/initiatives': { ok: true, data: { items: plans } }, '/initiatives/digest': { ok: true, data: { items: [] } }, '/projects': { ok: true, data: { items: [] } },
-        '/blockers': { ok: true, data: { entries: [] } }, '/autonomous/throughput-floor': { ok: true, data: { runs: [] } }, ...other };
+        '/blockers?view=worked&limit=500': { ok: true, data: { entries: [] } }, '/autonomous/throughput-floor': { ok: true, data: { runs: [] } }, ...other };
       await renderPlans(main, { get: async (path) => table[path] || failed, post: async () => failed });
     },
     tap: (key) => main.querySelector(`[data-focus-key="chip:${key}"]`).click(),
@@ -95,7 +95,7 @@ describe('Plans: a chosen state that is gone', () => {
   it('it goes as well when only the reads beside the plan list fail', async () => {
     const p = await open(plan('A', 'paused'));
     p.tap('status:paused');
-    await p.read([plan('A', 'active')], { '/initiatives/digest': failed, '/projects': failed, '/blockers': failed });
+    await p.read([plan('A', 'active')], { '/initiatives/digest': failed, '/projects': failed, '/blockers?view=worked&limit=500': failed });
     expect(p.names('inFlight')).toEqual(['A']);
   });
 });
@@ -138,7 +138,7 @@ describe('Plans: a choice that stays', () => {
   it('only the reads beside the plan list fail', async () => {
     const p = await open(...two());
     p.tap('status:paused');
-    await p.read(two(), { '/initiatives/digest': failed, '/projects': failed, '/blockers': failed });
+    await p.read(two(), { '/initiatives/digest': failed, '/projects': failed, '/blockers?view=worked&limit=500': failed });
     expect(p.names('inFlight')).toEqual(['A']);
     expect(p.pressed()).toEqual(['chip:status:paused']);
   });

@@ -5,7 +5,7 @@
 // this round, confirms in a sheet that says what really happens.
 
 import {
-  buildPlansPage, roundsTrack, projectActions, resultWords, refusalWords, driftSentence, linkChips, stepList, blockerStory, reasonWord, statusWord, PROJECT_DETAIL_CAP, OPEN_STATUSES, planApprovalWords,
+  buildPlansPage, roundsTrack, projectActions, resultWords, refusalWords, driftSentence, linkChips, stepList, blockerStory, reasonWord, statusWord, PROJECT_DETAIL_CAP, OPEN_STATUSES, planApprovalWords, BLOCKERS_READ, untouchedRead, blockerRow, blockerCommand,
 } from './plans-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, sheetIsOpen, story, details, note, cantTell, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
@@ -24,7 +24,7 @@ export async function renderPlans(main, ctx) {
   const { get, post } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: EYEBROW }), el('h1', { class: 'page-title skeleton', text: 'Loading plans' })));
   const [initiatives, digest, projects, blockers, floor, pool, topics] = await Promise.all([
-    get('/initiatives'), get('/initiatives/digest'), get('/projects'), get('/blockers'), get('/autonomous/throughput-floor'), get('/pool'), get('/telegram/topics?scope=pool'),
+    get('/initiatives'), get('/initiatives/digest'), get('/projects'), get(BLOCKERS_READ), get('/autonomous/throughput-floor'), get('/pool'), get('/telegram/topics?scope=pool'),
   ]);
   // Rounds and pieces come from one read per open project, capped like the legacy tab.
   const open = projects.ok && Array.isArray(projects.data && projects.data.items) ? projects.data.items.filter((p) => p && OPEN_STATUSES.has(p.status)).slice(0, PROJECT_DETAIL_CAP) : [];
@@ -90,6 +90,7 @@ function paint() {
     el('div', { class: 'page-sections' },
       needs,
       way,
+      w.untouched ? untouchedSection(w.untouched, ctx.get, topicNames, open) : null,
       chipRow(page.chips, 'status'),
       flight,
       runsSec,
@@ -113,6 +114,40 @@ function legacyLink() {
   return el('p', { class: 'foot-note' }, el('a', { href: legacyHref('initiatives'), text: 'Open initiatives in the legacy dashboard' }), document.createTextNode(' · '), el('a', { href: legacyHref('projects'), text: 'projects' }), document.createTextNode(' · '), el('a', { href: legacyHref('blockers'), text: 'blockers' }));
 }
 
+/** The detector's flags nobody has looked at: one closed line with their true number, read fifty at a time once it is opened. */
+function untouchedSection(total, get, topicNames, onRow) {
+  // warning-path: row
+  const wrap = section({ id: 'untouched', title: 'Possible blockers', rows: [], collapsed: true, empty: 'Loading them', onRow });
+  const body = wrap.querySelector('.list-rows');
+  const line = body.querySelector('.empty-line');
+  wrap.querySelector('.list-count').textContent = total.toLocaleString('en-US');
+  const more = el('button', { class: 'link-btn show-more', type: 'button', text: 'Show 50 more', hidden: true });
+  body.append(more);
+  let read = 0; let busy = false;
+  const load = async () => {
+    if (busy) return;
+    busy = true;
+    const res = await get(untouchedRead(read));
+    busy = false;
+    const entries = res.ok && res.data && Array.isArray(res.data.entries) ? res.data.entries : null;
+    line.hidden = Boolean(entries);
+    if (!entries) {
+      // Reopening reads only while nothing is shown; later the button does it, so the line stands right above it.
+      line.textContent = read ? 'Couldn’t read more just now. Try again.' : 'Couldn’t read them just now. Close this and open it again.';
+      body.insertBefore(line, more);
+      more.hidden = read === 0;
+      return;
+    }
+    const part = section({ id: 'part', title: '', rows: entries.map((e) => blockerRow(e, Date.now(), topicNames)), limit: 50, onRow });
+    for (const row of part.querySelectorAll('button.row')) body.insertBefore(row, more);
+    read += entries.length;
+    more.hidden = entries.length === 0 || read >= Number(res.data.total);
+  };
+  more.addEventListener('click', load);
+  wrap.querySelector('.list-head').addEventListener('click', () => { if (read === 0 && !body.hidden) load(); });
+  return wrap;
+}
+
 function openRow(r, deps) {
   if (r.type === 'blocker') return openBlocker(r, deps);
   if (r.type === 'project') return openProject(r, deps);
@@ -131,7 +166,10 @@ function openBlocker(r) {
   const e = r.record;
   const body = [story(blockerStory(e, Date.now()))];
   if (e.state === 'access-requested') body.push(note('I asked you for access in the conversation where this came up; the request itself carries no link back to it.'));
-  body.push(details({ ...e, playbookPath: e.terminal && e.terminal.playbookPath }, [...BLOCKER_KEYS, 'playbookPath']));
+  const more = details({ ...e, playbookPath: e.terminal && e.terminal.playbookPath }, [...BLOCKER_KEYS, 'playbookPath']);
+  const command = blockerCommand(e);
+  if (command) more.querySelector('.raw-fields').append(el('dt', { text: 'Recorded command' }), el('dd', { text: command }));
+  body.push(more);
   sheet({ title: r.main.length > 70 ? r.main.slice(0, 68) + '…' : r.main }, ...body);
 }
 
