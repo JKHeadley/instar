@@ -161,7 +161,7 @@ describe('the request body and the server’s answer', () => {
 
 describe('passwords & keys in a DOM', () => {
   let dom: JSDOM;
-  afterEach(() => dom?.window.close());
+  afterEach(() => { vi.useRealTimers(); dom?.window.close(); });
 
   it('boots the shipped console: cards with live countdowns, key names only, a create with no PIN, and a confirmed cancel', async () => {
     const writes: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
@@ -170,6 +170,7 @@ describe('passwords & keys in a DOM', () => {
     Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
     dom.window.localStorage.setItem('instar_token', 't');
     const now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now }); // the date stands still: a slow machine must not use up a minute of the time left
     let pending = [pend({ createdAt: now - 4 * 60_000, expiresAt: now + 11 * 60_000 + 30_000 }), pend({ token: 'tok9', label: 'Old key', expiresAt: now - 3600_000, expired: true })];
     const table: Record<string, { status?: number; body: () => unknown }> = {
       '/sessions': { body: () => ({ sessions: [] }) },

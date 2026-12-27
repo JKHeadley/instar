@@ -795,6 +795,8 @@ describe('Conversations page', () => {
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent('slack:-126660833')}`, idb);
     await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
+    // Only the list says which machine holds the conversation, and it may arrive after the box to write in.
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row')).toBeTruthy(), { interval: 5 });
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     expect(box).toBeTruthy(); box.value = 'Keep my message for the original Slack holder';
     box.dispatchEvent(new dom.window.Event('input'));

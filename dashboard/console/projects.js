@@ -6,8 +6,8 @@
 // owner's PIN unlock; No thanks and Remove take the page's own sign-in. The agent's Bearer alone is refused.
 // SAFETY: every server value goes through textContent via el(); links are console hash routes only.
 
-import { el, askPin, operatorSession, forgetOperatorSession } from './ui.js';
-import { projectsView, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
+import { el, askPin, operatorSession, operatorSessionRemainingMs, forgetOperatorSession } from './ui.js';
+import { projectsView, milestonesView, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { requestId } from './conversation-write-continuity.js';
 
@@ -21,6 +21,11 @@ const foldOpen = { paused: false, finished: false };
 /** Ask for an update's answer per project, kept for a minute so a refresh does not wipe what the server said. */
 const asked = new Map();
 const ASK_KEEP_MS = 60_000;
+/** The owner's milestones per project, so a refresh does not make them jump; used only while the PIN unlock lasts. */
+const milestones = new Map();
+/** The box now drawn for each project: called when the unlock ends, by the lock or by its time. */
+const dateBoxes = new Map();
+let lockTimer = null, lockHeard = false;
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
@@ -59,6 +64,58 @@ function refusal(r) {
   if (d.error === 'owner-proof-required') return 'This needs your PIN unlock. Nothing changed.';
   if (d.error === 'project-apps-off') return 'Project apps are switched off on this agent.';
   return d.detail ? String(d.detail) : `That did not go through (${d.error || `answer ${r.status}`}). Nothing changed.`;
+}
+
+function unlockEnded() { milestones.clear(); for (const again of [...dateBoxes.values()]) again(); }
+function watchUnlock() {
+  if (!lockHeard) { lockHeard = true; window.addEventListener('instar-owner-locked', unlockEnded); }
+  clearTimeout(lockTimer);
+  if (operatorSession()) lockTimer = setTimeout(() => { if (operatorSession()) watchUnlock(); else unlockEnded(); }, operatorSessionRemainingMs() + 50);
+}
+
+/** Target and forecast of a project's open milestones, read when its row is opened. Nothing is drawn when there is nothing to show. */
+function milestonesBox(p) {
+  const box = el('div', { class: 'project-milestones' });
+  let turn = 0, byPin = false; // An answer counts only for the turn that asked; a lock or a closed row starts another.
+  const draw = (v) => {
+    if (!v) { box.replaceChildren(); return; }
+    const note = v.note ? el('p', { class: 'need-sub', text: v.note }) : null;
+    if (v.locked) {
+      const status = el('span', { class: 'need-sub', role: 'status' });
+      // Only this tap asks for the PIN, never the page by itself.
+      const b = el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Forecast: unlock to see', onclick: async () => {
+        const a = await askPin({ ...UNLOCK, explain: 'The forecasts are shown only to you, after a recent PIN unlock. It is kept in this page only until it expires.' });
+        if (a && a.session && !await load()) status.textContent = 'The forecasts could not be read. Try again in a minute.';
+      } });
+      box.replaceChildren(el('p', { class: 'project-checks' }, el('span', { class: 'need-sub', text: v.line }), b, status), ...(note ? [note] : []));
+      return;
+    }
+    box.replaceChildren(el('ul', { class: 'project-done', 'aria-label': 'Open milestones' }, v.rows.map((m) => el('li', {},
+      el('span', { text: m.title }),
+      el('div', { class: 'project-dates' },
+        el('span', { class: 'need-sub', text: m.target }),
+        m.text ? el('details', {}, el('summary', { class: 'link-btn', text: m.forecast }), el('p', { class: 'need-sub', text: m.text })) : el('span', { class: 'need-sub', text: m.forecast }))))), ...(note ? [note] : []));
+  };
+  /** True once the owner's view is drawn. */
+  const load = async () => {
+    const mine = ++turn, session = operatorSession();
+    if (session) { byPin = true; watchUnlock(); }
+    try {
+      const r = await fetch(`/work/projects/${encodeURIComponent(p.key)}/momentum`, { headers: { Authorization: `Bearer ${bearer()}`, ...(session ? { 'X-Instar-Operator-Session': session } : {}) }, cache: 'no-store' });
+      const v = r.ok ? milestonesView(await r.json()) : null;
+      if (mine !== turn || !box.isConnected || (session && session !== operatorSession())) return false;
+      if (v && !v.locked) milestones.set(p.key, v); else milestones.delete(p.key);
+      // A failed read leaves what stands there; off, or nothing to show, is today's page.
+      if (r.ok || r.status === 503) draw(v);
+      return !!v && !v.locked;
+    } catch { return false; }
+  };
+  /** Nothing of the owner's view stays, in the page or in memory. */
+  const forget = () => { turn += 1; byPin = false; milestones.delete(p.key); box.replaceChildren(); };
+  // The view of the short-lived dashboard sign-in does not hang on the PIN, so it stays.
+  dateBoxes.set(p.key, () => { if (!byPin) return; forget(); if (box.isConnected) void load(); });
+  if (operatorSession() && milestones.has(p.key)) { byPin = true; watchUnlock(); draw(milestones.get(p.key)); } else milestones.delete(p.key);
+  return { box, load, forget };
 }
 
 /** Open an app: report the tap (fire and forget, app ref only), then go to its page. */
@@ -160,6 +217,7 @@ function appsDetail(p, ctx) {
 
 function projectRow(p, ctx) {
   const v = p.apps;
+  const dates = milestonesBox(p);
   // Folded, a row is its state, its name and what it needs from you; counts, reasons and the report stand in the opened row.
   let details;
   const more = v.more ? el('button', { type: 'button', class: 'btn-quiet btn-inline project-open', text: 'More apps', onclick: (ev) => {
@@ -190,6 +248,7 @@ function projectRow(p, ctx) {
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,
       p.reportLine && p.reportLine !== p.waitingLine && p.reportLine !== p.stoppedLine ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
       p.goal ? el('p', { class: 'project-goal', text: p.goal }) : null,
+      dates.box,
       p.checksLine || p.checkNow ? checkNowRow(p) : null,
       p.phoneLine || p.finishWhy ? el('p', { class: 'need-sub project-phone', text: [p.phoneLine, p.finishWhy ? `Finish: ${p.finishWhy}` : null].filter(Boolean).join(' ') }) : null,
       v.has ? appsDetail(p, ctx) : null,
@@ -200,7 +259,12 @@ function projectRow(p, ctx) {
       p.cards.length ? el('ul', { class: 'project-cards', 'aria-label': 'Cards' }, p.cards.map(cardLine)) : el('p', { class: 'need-sub', text: 'No cards yet.' }),
       p.moreCards ? el('p', { class: 'need-sub', text: `${p.moreCards} more cards` }) : null,
       p.chatHref ? el('p', {}, el('a', { class: 'link-btn', href: p.chatHref, text: 'Open the project conversation' })) : null));
-  details.addEventListener('toggle', () => { if (details.open) openRows.add(p.key); else openRows.delete(p.key); });
+  let datesRead = false;
+  const readDates = () => {
+    if (!details.open) { datesRead = false; dates.forget(); } else if (!datesRead) { datesRead = true; void dates.load(); }
+  };
+  details.addEventListener('toggle', () => { if (details.open) openRows.add(p.key); else openRows.delete(p.key); readDates(); });
+  if (details.open) readDates(); // A row that was left open is drawn open, without a toggle.
   return details;
 }
 

@@ -31,6 +31,8 @@ export interface ProjectMomentumRouteDeps {
   syncOn: () => boolean;
   readUnion: () => MomentumUnionRead;
   bearerOk: (req: Request) => boolean;
+  /** The proof this server issued when the owner typed the dashboard PIN. Beside the bearer it makes this one read the owner's screen. */
+  ownerScreen?: (req: Request) => boolean;
   /** The wait-check service's last pass, or null when the service isn't running. */
   waitCheckStatus?: () => import('../core/MomentumWaitCheckService.js').MomentumWaitCheckStatus | null;
   /**
@@ -150,7 +152,8 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       return;
     }
     // A dashboard session (PIN-unlocked) is the owner's own screen: full view. The master bearer token is the agent: neutral.
-    const dashboardOwner = res.locals.dashboardScopedSession === true;
+    // Without the short-lived dashboard token the browser holds the plain bearer; then only the PIN proof tells the two apart.
+    const dashboardOwner = res.locals.dashboardScopedSession === true || (deps.bearerOk(req) && deps.ownerScreen?.(req) === true);
     const bearer = !dashboardOwner && deps.bearerOk(req);
     const role = dashboardOwner || bearer ? 'owner' : needsViewer(req, deps.bearerOk);
     if (!role) {

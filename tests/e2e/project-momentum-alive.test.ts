@@ -21,6 +21,7 @@ import { createConversationBindAuth } from '../../src/core/conversationBindToken
 import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
 
 const KEY = 'telegram:150870';
+const PIN = 'invented-pin';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
@@ -32,7 +33,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
   const config = {
-    projectName: 'momentum-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+    projectName: 'momentum-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', dashboardPin: PIN, developmentAgent: true,
     projectMomentum: { enabled },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
@@ -83,7 +84,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { app: server.getApp() as express.Express, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
+  return { app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
 }
 
 afterAll(async () => {
@@ -137,6 +138,25 @@ describe('Project Momentum — production wiring', () => {
     expect(out.status).toBe(409);
     expect(out.body.error).toBe('momentum-evidence-unknown');
     expect(entries.some((entry) => entry.data.recordType === 'stop-record')).toBe(false);
+  });
+
+  it('the PIN in the browser opens the forecasts without a short-lived dashboard token, until the PIN changes', async () => {
+    const { app, config } = boot(true);
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    // Without that feature the browser holds the ordinary token, which alone gives the agent's view.
+    expect([unlocked.status, unlocked.body.token]).toEqual([200, 'e2e-token']);
+    const read = async (proof?: string) => {
+      const r = await request(app).get(`/work/projects/${KEY}/momentum`).set({ ...auth, ...(proof === undefined ? {} : { 'X-Instar-Operator-Session': proof }) });
+      const n = r.body.momentum.nodes[0];
+      return [r.status, r.body.view, n.title, n.forecast];
+    };
+    const proof = unlocked.body.operatorSessionToken as string;
+    expect(await read(proof)).toEqual([200, 'full', 'Ship S7', 'tonight']);
+    for (const other of [undefined, '', 'an-invented-proof']) expect(await read(other)).toEqual([200, 'neutral', undefined, undefined]);
+    // No bearer, no way in: refused before the route, as for every other read.
+    expect((await request(app).get(`/work/projects/${KEY}/momentum`).set('X-Instar-Operator-Session', proof)).status).toBe(401);
+    config.dashboardPin = 'another-invented-pin';
+    expect(await read(proof)).toEqual([200, 'neutral', undefined, undefined]);
   });
 
   it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {

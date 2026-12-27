@@ -1782,6 +1782,8 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-checks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; }
 .projects-section .project-check-status:empty { display: none; }
 .projects-section .project-done .done-waiting .done-mark { color: var(--attn); }
+.projects-section .project-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
+.projects-section .project-dates p { margin: 6px 0; white-space: pre-line; }
 .project-measured { margin: 4px 0 8px; }
 .project-measured p { margin: 6px 0; }
 .project-measured .project-restore { display: inline-flex; margin: 4px 0 8px; text-decoration: none; }
