@@ -120,7 +120,8 @@ describe('Verified pairing v2 — production path is alive', () => {
   const call = async (s: Side, method: string, p: string, body?: unknown, headers: Record<string, string> = {}) => {
     const r = await fetch(`${s.url}${p}`, {
       method,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.auth}`, ...headers },
+      // A kept connection can be closed by the server just as the next question goes out, when the machine is busy (ECONNRESET).
+      headers: { Connection: 'close', 'Content-Type': 'application/json', Authorization: `Bearer ${s.auth}`, ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as Record<string, any> };
