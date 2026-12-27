@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-linking-steps-fit-and-links-are-seen",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T07:27:39.454Z",
+  "artifactPath": "upgrades/side-effects/group-linking-steps-fit-and-links-are-seen.md",
+  "artifactSha256": "c09aa3e3e45a2060bf8cfb7ab527c03aa7b4ab1b20be3524e3182df13159e9a1",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "site/src/lib/computer-link-fallback.html",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReads.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/unit/documents-link-words.test.ts",
+    "tests/unit/intent-alignment-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sentence on two pages, one corrected paper, and one more reading for an existing check; no authority, route, timer or setting is added.",
+  "eli16Path": "upgrades/side-effects/linking-steps-fit-and-links-are-seen.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-linking-steps-fit-and-links-are-seen.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce47fdfc272cb6705016bb1c426c2331b4fd1c968113dc6e3af55094ccdb552f",
+    "excludedPaths": [],
+    "withheldPathCount": 7,
+    "checkedAt": "2026-12-27T07:27:40.298Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

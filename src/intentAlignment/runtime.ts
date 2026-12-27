@@ -116,6 +116,7 @@ export interface RuntimeDeps {
   /** Write/update the owner-only summary document. */
   upsertDocument?: (docId: string | null, title: string, markdown: string) => Promise<{ id: string; url: string | null } | null>;
   documentsIn?: (conversationKey: string, sinceIso: string) => Array<{ id: string; title: string; createdAt: string }>;
+  documentTitle?: (id: string) => string | null;
   devicesOf?: (personKey: string) => Array<{ deviceId: string; appBuild: string | null }>;
   sessions: () => Array<{ name: string; tmuxSession: string; status: string; telegramTopicId?: number; slackChannelId?: string; memoryPlaceInput?: { memoryPlaceKey?: string } }>;
   /** The Chief of Staff's one-line decision path (a handoff to its session). */
@@ -212,7 +213,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     return { status: res.status, body };
   };
   const repo = cfg().repo ?? 'JKHeadley/instar';
-  const reads = new IntentReads({ getLocal, gh: d.gh, latestRelease: d.latestRelease, repo, devicesOf: d.devicesOf ?? (() => []), documentsIn: d.documentsIn ?? (() => []) }, now);
+  const reads = new IntentReads({ getLocal, gh: d.gh, latestRelease: d.latestRelease, repo, devicesOf: d.devicesOf ?? (() => []), documentsIn: d.documentsIn ?? (() => []), documentTitle: d.documentTitle ?? (() => null) }, now);
 
   // Cached snapshots refreshed before each pass (the review's seams are synchronous).
   let projects: ProjectView[] = []; let commitments: { rows: CommitmentView[]; fresh: boolean } = { rows: [], fresh: false };

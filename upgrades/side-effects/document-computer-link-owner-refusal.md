@@ -1,5 +1,9 @@
 # Computer link directions and owner refusal
 
+**Change class:** no-behaviour-change — the text of an older record is marked as replaced
+
+**Replaced.** The owner is no longer refused here: the owner links a computer with the same code and button as a team member (`docs/specs/instar-document-viewer.md` §3.6a item 7). The text that follows describes the earlier version.
+
 Tier 1. This is a reversible change to the display and order of an existing refusal. The device registry identifies the already authenticated phone. Both the explicit and legacy owner roles are refused before the member-only storage checks. Team phones still require current team standing and an intact signed record before linking. The backend continues to refuse unknown roles.
 
 - Over-block: The owner remained ineligible for this flow before the change. Team phones use the same checks as before.

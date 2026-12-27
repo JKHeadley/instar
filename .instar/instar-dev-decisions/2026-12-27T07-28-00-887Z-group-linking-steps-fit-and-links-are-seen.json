@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-27T07:28:00.887Z",
+  "slug": "group-linking-steps-fit-and-links-are-seen",
+  "headCommit": "de8f365b50cb3754ee583cf12831765246d6d6c5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 57,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page-model.js",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 43,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce47fdfc272cb6705016bb1c426c2331b4fd1c968113dc6e3af55094ccdb552f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One sentence on two pages, one corrected paper, and one more reading for an existing check; no authority, route, timer or setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T07-27-39-454Z-group-linking-steps-fit-and-links-are-seen-4430e8e2.json",
+      "hash": "587470ff67e0a3cd70cb244f1460f607dd1ed66f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-linking-steps-fit-and-links-are-seen.md",
+      "hash": "f795f4ffc3d8c998a338e6553b896fa4512556b5",
+      "stagedHash": "f795f4ffc3d8c998a338e6553b896fa4512556b5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 211
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 896
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 895
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "58808b8d46a960a5d9e7cf3bfaded06e0d0b954f",
+        "stagedBlob": "d92a0d1ab671b77e4d8a625083bb6ae75cf4995e"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "6073cd7d37fab423bea9859d6ad74ef216f1415a",
+        "stagedBlob": "ff6d0ff48c78229d4fb4ee7c123c6cd8910a6714"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "e564dcfe8431640adb4f0c73de7633c7bfde6bae",
+        "stagedBlob": "20f06795c532e49be0a60724ebeaa3836f2831d9"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 16,
+        "deleted": 8,
+        "baseBlob": "19f46c9e7f461db511df39632383337fb7a1477f",
+        "stagedBlob": "d61bd4c9065a01dde330c2cdbaad5bb935bd9001"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "71327c9a58f036db59366f010876f1af7ef894d4",
+        "stagedBlob": "73e7cc80828c54393ab05242190c6d0a235f3227"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "045cbce97a548ce0cd154fe5cd5026e9c0751daf",
+        "stagedBlob": "830d5cf5dc73be8127b8931894f075e7b307551d"
+      }
+    ]
+  }
+}

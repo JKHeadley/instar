@@ -31,6 +31,8 @@ export interface ReadSeams {
   devicesOf: (personKey: string) => Array<{ deviceId: string; appBuild: string | null }>;
   /** Documents whose primary conversation is this one, created since a time. */
   documentsIn: (conversationKey: string, sinceIso: string) => Array<{ id: string; title: string; createdAt: string }>;
+  /** The title of one of this agent's documents, wherever it is filed; null when there is none. */
+  documentTitle: (id: string) => string | null;
 }
 
 const sha = (v: unknown): string => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -106,11 +108,24 @@ export class IntentReads {
     return { readId: 'app-build', kind: 'outcome', measured: false, summary };
   }
 
-  /** Outcome: delivery records (documents) in the request's own conversation since it was made. */
-  deliveries(conversationKey: string, sinceIso: string): ReadResult {
+  /**
+   * Outcome: documents in the request's own conversation since it was made, filed there or linked in a reply there.
+   * A link may belong to other work, so it is shown to the judge but never keeps a request from stalling.
+   */
+  deliveries(conversationKey: string, sinceIso: string, linked: string[]): ReadResult {
     let docs: Array<{ id: string; title: string; createdAt: string }> = [];
     try { docs = this.s.documentsIn(conversationKey, sinceIso); } catch { return { readId: 'delivery', kind: 'outcome', measured: false, summary: 'could not read documents in this conversation' }; }
-    return { readId: 'delivery', kind: 'outcome', measured: true, summary: docs.length ? `documents delivered here since the request: ${docs.slice(0, 5).map((d) => `"${d.title.slice(0, 80)}"`).join(', ')}` : 'no document delivered in this conversation since the request', detail: `count=${docs.length}` };
+    const named = (titles: string[]) => titles.map((t) => `"${t.slice(0, 80)}"`).join(', ');
+    const elsewhere = linked.filter((id) => !docs.some((d) => d.id === id)).map((id) => this.s.documentTitle(id)).filter((t): t is string => t !== null);
+    const said = (n: number) => [
+      ...(docs.length ? [`documents delivered here since the request: ${named(docs.slice(0, 5).map((d) => d.title))}`] : []),
+      ...(elsewhere.length ? [`linked in a reply here since the request, may belong to other work: ${named(elsewhere.slice(0, n))}`] : []),
+    ].join('; ');
+    return {
+      readId: 'delivery', kind: 'outcome', measured: true, outcomeKey: `count=${docs.length}`,
+      summary: said(5) || 'no document delivered in this conversation since the request',
+      detail: elsewhere.length ? `count=${docs.length}; ${said(20)}` : `count=${docs.length}`,
+    };
   }
 
   /** Outcome: one allowlisted surface. Returns the read plus a hash of its deciding fields (minus ages). */
