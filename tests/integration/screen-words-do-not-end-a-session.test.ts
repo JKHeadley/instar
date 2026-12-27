@@ -39,6 +39,7 @@ describeMaybe('what ends a session on a real terminal', () => {
     // Shows what stands in "words", and ends with an error once "end" is there. Its pane then stays open.
     standIn = path.join(project.dir, 'stand-in.sh');
     writeStandInScript(standIn, `#!/bin/bash
+case "$1" in --version|--help) exit 1 ;; esac # the manager asks before a Codex start; no answer costs it 70 seconds
 echo "program is up"
 while [ ! -f "${project.dir}/end" ]; do
   if [ -f "${project.dir}/words" ] && [ -z "$shown" ]; then cat "${project.dir}/words"; shown=1; fi

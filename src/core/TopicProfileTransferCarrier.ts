@@ -19,9 +19,12 @@
  *    peer carrying all topics acquired from it; the durable retry is keyed
  *    per (peer, batch) with backoff — never N independent per-topic retries.
  *    Defaults-with-disclosure notices aggregate into one summary per landing.
- *  - **Fully async**: `onTopicAcquired` is fire-and-forget — the spawn NEVER
- *    waits (the strong form of the §5.3 ~1-2s budget); reconcile-on-pull-
- *    landing handles late arrival.
+ *  - **Bounded wait before a start**: `onTopicAcquired` is fire-and-forget; a
+ *    session start calls `settle`, which waits a few seconds and only while a
+ *    pull for that topic is pending. Without it a moved Codex conversation
+ *    started as Claude. A late landing applies at the next start.
+ *  - **Copy ahead** (`copyAhead`): a machine that is down cannot be asked, so
+ *    each machine keeps a copy of the settings of topics its peers own.
  *  - **Unreachable previous owner**: the pull is filed DURABLY
  *    (`state/topic-profile-pending-pulls.json`) before the first attempt, so
  *    a crash/restart never loses it; while it is pending, resolution keeps
@@ -193,6 +196,9 @@ export interface TopicProfileTransferCarrierDeps {
    * hook could not name the previous owner. Null = unknown → nothing to pull.
    */
   prevOwnerOf?: (topicKey: string) => string | null;
+  /** Topics another machine owns, and the peers to ask, for `copyAhead`. Undefined = no copies. */
+  copyAheadTopics?: () => string[];
+  copyAheadPeers?: () => string[];
   /** ONE batched transport attempt. May throw (treated as unreachable). */
   sendPull: (peerMachineId: string, topics: string[]) => Promise<SendPullOutcome>;
   /**
@@ -311,6 +317,55 @@ export class TopicProfileTransferCarrier {
         this.batchTimers.delete(peer);
       }
       await this.flushStagedPeer(peer);
+    }
+  }
+
+  /**
+   * A session for this topic is about to start: wait, bounded, for a pending
+   * pull. True = nothing is pending any more. A pull in backoff is not re-sent,
+   * so a dead previous owner costs one wait, not one per start.
+   */
+  async settle(topicKey: number | string, timeoutMs: number): Promise<boolean> {
+    const key = String(topicKey);
+    if (!this.hasPendingPull(key)) return true;
+    const work = (async () => {
+      for (const [peer, set] of [...this.staged]) if (set.has(key)) await this.flushStagedPeer(peer);
+      // An attempt already in flight was started without this topic: go once more after it.
+      const rec = this.loadLedger().find((r) => r.topics.includes(key));
+      if (rec) await this.attemptPeer(rec.peer);
+    })().catch((e) => {
+      this.d.logger?.(`topic-profile pull before start failed for ${key}: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+    clearTimeout(timer);
+    return !this.hasPendingPull(key);
+  }
+
+  /**
+   * Keep a copy of the settings of topics other machines own, so this machine
+   * knows them when the owner is down. The newer setting wins; a topic this
+   * machine owns, or one with a pending pull, is never touched. No notice.
+   */
+  async copyAhead(peers: string[] = this.d.copyAheadPeers?.() ?? []): Promise<void> {
+    for (const peer of peers) {
+      if (peer === this.d.selfMachineId || this.d.peerSupportsPull?.(peer) === false) continue;
+      const topics = this.d.copyAheadTopics?.() ?? [];
+      for (let i = 0; i < topics.length; i += MAX_TOPICS_PER_PULL) {
+        const outcome = await this.d.sendPull(peer, topics.slice(i, i + MAX_TOPICS_PER_PULL))
+          .catch((): SendPullOutcome => ({ kind: 'unreachable' }));
+        if (outcome.kind !== 'ok') break; // the next tick, or the peer coming back, asks again
+        for (const { topicKey, current } of outcome.entries) {
+          if (!current || typeof current.updatedAt !== 'string' || current.updatedAt > this.now().toISOString()) continue;
+          if (this.d.ownerOf(topicKey).owner === this.d.selfMachineId || this.hasPendingPull(topicKey)) continue;
+          const local = this.d.store.resolve(topicKey);
+          if (local && local.updatedAt >= current.updatedAt) continue;
+          const { delta } = await this.d.store.replaceEntry(
+            topicKey, { current }, { revalidate: { fallbackFramework: this.d.effectiveFramework() } },
+          );
+          if (delta) this.d.audit?.({ kind: 'copied-ahead', topic: topicKey, origin: `copy:${peer}` });
+        }
+      }
     }
   }
 

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-engine-kept-after-move",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T15:50:40.000Z",
+  "artifactPath": "upgrades/side-effects/group-engine-kept-after-move.md",
+  "artifactSha256": "0562e6f00c9cb1e1b80fac0f0975836bbbea89e48ae785daee226e553f9ed960",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/TopicProfileTransferCarrier.ts",
+    "tests/e2e/interrupted-move-resume-alive.test.ts",
+    "tests/integration/screen-words-do-not-end-a-session.test.ts",
+    "tests/unit/TopicProfileTransferCarrier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction of what a session start knows about its engine, with a wait that is bounded to five seconds and only while an answer is outstanding, and one test file; no new route, store or setting is added.",
+  "eli16Path": "upgrades/side-effects/engine-kept-after-move.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-engine-kept-after-move.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f4184058acff47b4de8f67dab2efc2c555a6c256ab68e9a3b885125695a4d301",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T15:50:40.374Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One request to the machines of the agent joins a timer that already runs every ten minutes, and a session start waits at most five seconds."
+  }
+}
