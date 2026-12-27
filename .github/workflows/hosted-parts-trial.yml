@@ -1,0 +1,75 @@
+# TRIAL, lives only on its own branch and is never merged. One landed commit, the whole test set in ten parts on
+# ten machines, one Node version. It reports nothing to a pull request and is no required check.
+name: Hosted parts trial
+on:
+  push:
+    branches: ['echo/hosted-parts-*']
+permissions:
+  contents: read
+env:
+  TESTED: 91ad83702a4ff06dd07625baed168b179d7676eb
+  PARTS: 10
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure tmux
+        run: bash .github/scripts/setup-ci-tmux.sh
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - name: Test files of this part
+        env:
+          AUDIT_CHANGE_KIND: push
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          for f in plan.mjs run.sh secs.json; do git show "$GITHUB_SHA:.github/hosted-parts/$f" > "$RUNNER_TEMP/tools/$f"; done
+          export AUDIT_CHANGE_HEAD_SHA=$TESTED AUDIT_CHANGE_BASE_SHA=$(git rev-parse "$TESTED^")
+          bash "$RUNNER_TEMP/tools/run.sh" ${{ matrix.part }} "$PARTS" "$RUNNER_TEMP/tools"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+  joined:
+    name: every file exactly once
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/parts
+      - run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          for f in plan.mjs join.mjs secs.json; do git show "$GITHUB_SHA:.github/hosted-parts/$f" > "$RUNNER_TEMP/tools/$f"; done
+          node "$RUNNER_TEMP/tools/join.mjs" "$PARTS" "$RUNNER_TEMP/parts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joined
+          path: joined.json
+          retention-days: 7
