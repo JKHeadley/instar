@@ -60,6 +60,17 @@ describe('lease takeover wiring in server.ts', () => {
     expect(server.slice(server.indexOf('const survivorMayHold = '), server.indexOf('const survivorMayHold = ') + 300)).toContain('!acquireHeldBack()');
     expect(server).toMatch(/new LeaseCoordinator\(\{[\s\S]{0,4000}acquireHeldBack,/);
   });
+  it('the coordinator asks what this machine lacks before a claim, from its own report and the last reports of the others', () => {
+    const start = server.indexOf('readierFirst: new ReadierFirst({');
+    expect(start).toBeGreaterThan(server.indexOf('new LeaseCoordinator({'));
+    const block = server.slice(start, server.indexOf('}, leaseMonoNow)', start));
+    expect(block).toContain('_ownTakeoverReport?.().lacks');
+    expect(block).toContain('readPeer(c, Date.now())');
+    expect(block).toContain('seamlessness.leaseTtlMs');
+    expect(server).toContain('_ownTakeoverReport = selfTakeover;');
+    expect(server).toContain('mayLead: () => coordinator.mayTakeLead,');
+    expect(server).toContain('leaseEligible: mayTakeLeadBack(cap, Date.now(), _ownTakeoverReport?.().lacks)');
+  });
   it('survivorMayHold needs a non-revoked peer and no effective preferred machine', () => {
     const start = server.indexOf('const survivorMayHold = ');
     const preferredStart = server.indexOf('const effectivePreferred = ');

@@ -1,101 +1,252 @@
 /**
- * Wiring-integrity unit test (TESTING-INTEGRITY-SPEC — "verify deps are not null,
- * not no-ops, and delegate to real implementations") for the increment-2 factory
- * makeSingleMachineFailoverGapDetector: fake managers → a real gap → the adapted
- * attention-item shape the real TelegramAdapter.createAttentionItem consumes.
+ * The failover-gap guard through its real wiring factory: heartbeat reports of invented machines in, attention
+ * items out. Every case runs the reading rule (takeoverReadiness), the detector and the item mapping together.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { makeSingleMachineFailoverGapDetector, type FailoverGapAttentionItemInput } from '../../src/monitoring/singleMachineFailoverGapWiring.js';
-import { SINGLE_MACHINE_FAILOVER_GAP_DEDUP_KEY } from '../../src/monitoring/SingleMachineFailoverGapDetector.js';
+import { NO_SECOND_MACHINE_ID } from '../../src/monitoring/SingleMachineFailoverGapDetector.js';
 
-describe('makeSingleMachineFailoverGapDetector (factory dep mapping)', () => {
-  it('maps a single-machine + active-work gap into the real attention-item shape', () => {
-    const raised: FailoverGapAttentionItemInput[] = [];
-    const detector = makeSingleMachineFailoverGapDetector({
-      enabled: () => true,
-      dryRun: () => false, // live → actually raises
-      // only self online → onlinePeerCount 0 → single-machine
-      getCapacities: () => [
-        { machineId: 'self', online: true },
-        { machineId: 'peer', online: false }, // offline peer → not counted
-      ],
-      selfMachineId: () => 'self',
-      multiMachineEnabled: () => true, // configured → 'peer-offline' mode
-      getActiveAutonomousRunCount: () => 2, // active work needing a failover target
-      createAttentionItem: (item) => { raised.push(item); },
-    });
+const T0 = Date.parse('2030-01-01T00:00:00Z');
+const MIN = 60_000;
+const READY = { mayLead: true, lacks: [] as string[], unsure: [] as string[] };
 
-    const r = detector.tick();
-    expect(r.gapDetected).toBe(true);
-    expect(r.mode).toBe('peer-offline');
-    expect(r.raised).toBe(true);
+function pool() {
+  const w = { t: T0, leads: true, own: READY as any, ownReads: 0, telegram: true, dryRun: false, unsent: false };
+  const machines = [{ machineId: 'm-self', nickname: 'Alpha', online: true }] as any[];
+  const items = new Map<string, FailoverGapAttentionItemInput & { status: string; closedBy?: string }>();
+  const opened: FailoverGapAttentionItemInput[] = [];
+  const detector = makeSingleMachineFailoverGapDetector({
+    enabled: () => true,
+    dryRun: () => w.dryRun,
+    leads: () => w.leads,
+    getCapacities: () => { w.ownReads += 1; return machines; },
+    selfMachineId: () => 'm-self',
+    ownReadiness: () => w.own,
+    attention: () => w.telegram ? {
+      unsent: () => w.unsent,
+      get: (id) => items.get(id),
+      open: (item) => { opened.push(item); items.set(item.id, { ...item, status: 'OPEN' }); },
+      close: (id) => { items.set(id, { ...items.get(id)!, status: 'DONE', closedBy: 'cause-cleared' }); },
+    } : null,
+  }, () => w.t);
+  const peer = (nickname: string, takeover: unknown, more: object = {}) => {
+    const m = { machineId: `m-${nickname}`, nickname, online: true, seamlessnessFlags: { takeover }, ...more } as any;
+    machines.push(m);
+    return m;
+  };
+  /** Ticks every 30 s; fresh reports unless a machine carries its own receipt time. */
+  const run = (minutes: number) => {
+    let last = detector.tick();
+    for (let i = 0; i < minutes * 2; i++) {
+      w.t += 30_000;
+      last = detector.tick();
+    }
+    return last;
+  };
+  const fresh = (m: any) => { Object.defineProperty(m, 'seamlessnessFlagsReceivedAt', { get: () => new Date(w.t).toISOString(), configurable: true }); return m; };
+  return { w, detector, opened, items, peer: (n: string, r: unknown, more?: object) => fresh(peer(n, r, more)), stale: peer, run };
+}
 
-    expect(raised).toHaveLength(1);
-    const item = raised[0];
-    // The load-bearing adaptation: dedupKey→id, body→summary, source→sourceContext,
-    // category 'monitoring', priority HIGH.
-    expect(item.id).toBe(SINGLE_MACHINE_FAILOVER_GAP_DEDUP_KEY);
-    expect(item.category).toBe('monitoring');
-    expect(item.priority).toBe('HIGH');
-    expect(item.sourceContext).toBe('single-machine-failover-gap');
-    expect(item.title).toBe('No failover target for active autonomous work');
-    expect(item.summary).toContain('2 autonomous runs'); // body carries the count
+describe('can another machine take over? (the whole guard)', () => {
+  it('three machines online, none may lead: one line after fifteen minutes, with each machine and its reason', () => {
+    const p = pool();
+    p.peer('Beta', { ...READY, mayLead: false });
+    p.peer('Gamma', { ...READY, lacks: ['telegram', 'model'] });
+    p.run(14);
+    expect(p.opened).toHaveLength(0);
+    p.run(60);
+    expect(p.opened).toHaveLength(1);
+    const item = p.opened[0];
+    expect(item).toMatchObject({ id: NO_SECOND_MACHINE_ID, category: 'monitoring', priority: 'HIGH', sourceContext: 'single-machine-failover-gap', title: 'No other computer could take over right now' });
+    expect(item.summary).toContain('Alpha answers you as usual.');
+    expect(item.summary).toContain('Beta cannot take over right now.');
+    expect(item.summary).toContain('Gamma has no key for Telegram, so it could not write to you. It cannot use an AI account right now.');
+    expect(p.detector.status().machines.map((m) => [m.name, m.ready, m.reasons])).toEqual([['Beta', 'no', ['may-not-lead']], ['Gamma', 'no', ['telegram', 'model']]]);
   });
 
-  it('online peer present → NOT single-machine → no gap, no attention raised', () => {
-    const raised: FailoverGapAttentionItemInput[] = [];
-    const detector = makeSingleMachineFailoverGapDetector({
-      enabled: () => true,
-      dryRun: () => false,
-      getCapacities: () => [
-        { machineId: 'self', online: true },
-        { machineId: 'peer', online: true }, // a live failover target
-      ],
-      selfMachineId: () => 'self',
-      multiMachineEnabled: () => true,
-      getActiveAutonomousRunCount: () => 3,
-      createAttentionItem: (item) => { raised.push(item); },
-    });
-
-    const r = detector.tick();
-    expect(r.gapDetected).toBe(false);
-    expect(raised).toHaveLength(0);
+  it('one ready machine is enough, whatever the others say; the line closes itself and a later gap speaks again', () => {
+    const p = pool();
+    const beta = p.peer('Beta', READY);
+    p.peer('Gamma', undefined);
+    p.run(60);
+    expect(p.opened).toHaveLength(0);
+    beta.online = false;
+    p.run(16);
+    expect(p.opened).toHaveLength(1);
+    expect(p.opened[0].summary).toContain('Beta does not answer. If it is switched off, please switch it on.');
+    beta.online = true;
+    p.run(1);
+    expect(p.items.get(NO_SECOND_MACHINE_ID)).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
+    beta.online = false;
+    p.run(16);
+    expect(p.opened).toHaveLength(2);
   });
 
-  it('dryRun on a real gap → computes the verdict but raises NOTHING', () => {
-    const raised: FailoverGapAttentionItemInput[] = [];
-    const detector = makeSingleMachineFailoverGapDetector({
-      enabled: () => true,
-      dryRun: () => true, // first rung — count would-raise, raise nothing
-      getCapacities: () => [{ machineId: 'self', online: true }],
-      selfMachineId: () => 'self',
-      multiMachineEnabled: () => false, // not-configured mode
-      getActiveAutonomousRunCount: () => 1,
-      createAttentionItem: (item) => { raised.push(item); },
-    });
-
-    const r = detector.tick();
-    expect(r.gapDetected).toBe(true);
-    expect(r.mode).toBe('not-configured');
-    expect(r.raised).toBe(false);
-    expect(raised).toHaveLength(0);
-    expect(detector.status().counters.wouldRaise).toBe(1);
+  it('a break shorter than fifteen minutes says nothing, and starts the count anew', () => {
+    const p = pool();
+    const beta = p.peer('Beta', READY);
+    beta.online = false; p.run(10);
+    beta.online = true; p.run(1);
+    beta.online = false; p.run(10);
+    expect(p.opened).toHaveLength(0);
   });
 
-  it('disabled gate → strict no-op (never reads managers, never raises)', () => {
-    let capacityReads = 0;
-    const detector = makeSingleMachineFailoverGapDetector({
-      enabled: () => false,
-      dryRun: () => false,
-      getCapacities: () => { capacityReads += 1; return []; },
-      selfMachineId: () => 'self',
-      multiMachineEnabled: () => true,
-      getActiveAutonomousRunCount: () => 5,
-      createAttentionItem: () => { throw new Error('must not raise while dark'); },
-    });
-
-    const r = detector.tick();
-    expect(r.ran).toBe(false);
-    expect(capacityReads).toBe(0);
+  it('an older version, a stale report and an odd one are unknown: "I cannot tell", never "nobody" and never ready', () => {
+    const p = pool();
+    p.peer('Beta', undefined);
+    p.stale('Gamma', READY, { seamlessnessFlagsReceivedAt: new Date(T0 - 6 * MIN).toISOString() });
+    p.peer('Delta', { mayLead: true, lacks: ['something-new'], unsure: [] });
+    p.peer('Epsilon', { ...READY, unsure: ['model'] });
+    p.run(16);
+    expect(p.detector.status().machines.map((m) => [m.ready, m.reasons])).toEqual([['unknown', ['no-report']], ['unknown', ['old-report']], ['unknown', ['no-report']], ['unknown', ['model']]]);
+    expect(p.opened.map((i) => i.title)).toEqual(['I cannot tell whether another computer could take over']);
+    expect(p.opened[0].summary).toContain('Beta runs an older version that does not say whether it could take over.');
+    expect(p.opened[0].summary).toContain('Epsilon could not check everything it needs to take over.');
   });
+
+  it('a missing owner record counts only where the leading machine has one', () => {
+    const p = pool();
+    p.peer('Beta', { ...READY, lacks: ['owner'] });
+    p.run(16);
+    expect(p.opened[0].summary).toContain('Beta has no record of who you are, so it could not answer you.');
+    p.w.own = { ...READY, lacks: ['owner'] };
+    p.run(1);
+    expect(p.detector.status().openGapMode).toBeNull();
+  });
+
+  it('a line the owner closed stays closed while the same gap lasts', () => {
+    const p = pool();
+    const beta = p.peer('Beta', { ...READY, mayLead: false });
+    p.run(16);
+    p.items.get(NO_SECOND_MACHINE_ID)!.status = 'DONE';
+    p.items.get(NO_SECOND_MACHINE_ID)!.closedBy = 'operator';
+    p.run(120);
+    expect(p.opened).toHaveLength(1);
+    beta.seamlessnessFlags.takeover = READY; p.run(1);
+    beta.seamlessnessFlags.takeover = { ...READY, mayLead: false }; p.run(16);
+    expect(p.opened).toHaveLength(2);
+  });
+
+  it('an agent with one machine hears it once and never again', () => {
+    const p = pool();
+    p.run(16);
+    expect(p.opened.map((i) => i.title)).toEqual(['I run on one computer only']);
+    const row = p.items.get(p.opened[0].id)!;
+    for (const closedBy of ['operator', 'cause-cleared']) {
+      row.status = 'DONE'; row.closedBy = closedBy;
+      p.run(60);
+    }
+    expect(p.opened).toHaveLength(1);
+    row.status = 'OPEN';
+    p.peer('Beta', READY);
+    p.run(1);
+    expect(row.id && p.items.get(row.id)!.status).toBe('DONE');
+  });
+
+  it('only the leading machine asks; one that stopped leading closes its own open line after fifteen minutes', () => {
+    const p = pool();
+    p.peer('Beta', { ...READY, mayLead: false });
+    p.run(16);
+    p.w.leads = false;
+    p.run(14);
+    expect(p.items.get(NO_SECOND_MACHINE_ID)!.status).toBe('OPEN');
+    const reads = p.w.ownReads;
+    p.run(2);
+    expect(p.items.get(NO_SECOND_MACHINE_ID)!.status).toBe('DONE');
+    expect(p.w.ownReads).toBe(reads);
+    expect(p.detector.status()).toMatchObject({ leads: false, machines: [], openGapMode: null });
+  });
+
+  it('in practice mode, and without an attention queue, it only shows what it sees', () => {
+    const p = pool();
+    p.peer('Beta', { ...READY, mayLead: false });
+    p.w.dryRun = true;
+    p.run(60);
+    expect(p.detector.status()).toMatchObject({ openGapMode: 'nobody', gapSince: new Date(T0).toISOString(), counters: { raises: 0, wouldRaise: 1 } });
+    p.w.dryRun = false; p.w.telegram = false;
+    p.run(5);
+    expect(p.detector.status().counters).toMatchObject({ raises: 0, errors: 0 });
+    expect(p.opened).toHaveLength(0);
+  });
+});
+
+describe('what a machine says about itself', () => {
+  it('names what is missing, and what it could not check apart from it', async () => {
+    const { ownTakeover } = await import('../../src/core/takeoverReadiness.js');
+    const all = { mayLead: () => true, telegram: () => true, owner: () => true, model: () => true };
+    expect(ownTakeover(all)).toEqual({ mayLead: true, lacks: [], unsure: [] });
+    expect(ownTakeover({ mayLead: () => false, telegram: () => false, owner: () => { throw new Error('unreadable'); }, model: () => undefined }))
+      .toEqual({ mayLead: false, lacks: ['telegram'], unsure: ['owner', 'model'] });
+  });
+});
+
+describe('the line reaches the owner', () => {
+  it('with quiet by default the real TelegramAdapter sends it once, and once more for a later gap', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gap-line-'));
+    const said: string[] = [];
+    const adapter = new TelegramAdapter({ token: 'fixture', chatId: '-100', pollIntervalMs: 100, getAttentionHubTopicId: () => 5151 }, dir);
+    vi.spyOn(adapter as any, 'apiCall').mockImplementation(async (method: any, params: any) => {
+      if (method === 'sendMessage') said.push(String(params.text));
+      return { ok: true, message_id: said.length + 1, message_thread_id: 5151 };
+    });
+    const gate = adapter.selectivity = new NotificationSelectivityGate(dir, 'm-self', () => ({ enabled: true, dryRun: false }));
+    try {
+      const p = pool();
+      p.peer('Beta', { ...READY, mayLead: false });
+      p.run(16);
+      const line = p.opened[0] as any;
+      await adapter.upsertAttentionItem(line);
+      await adapter.upsertAttentionItem(line);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('Beta cannot take over right now.');
+      expect(adapter.attentionDelivery(line.id)).toBe('sent');
+      await adapter.updateAttentionStatus(line.id, 'DONE', { silent: true, closedBy: 'cause-cleared' } as any);
+      await adapter.upsertAttentionItem(line);
+      expect(said).toHaveLength(2);
+    } finally {
+      await adapter.stop();
+      await gate.close?.();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/singleMachineFailoverGapWiring.test.ts:cleanup' });
+    }
+  });
+
+  it('a line still open under the earlier id is closed', () => {
+    const p = pool();
+    p.peer('Beta', READY);
+    p.items.set('single-machine-failover-gap', { id: 'single-machine-failover-gap', title: '', summary: '', category: 'monitoring', priority: 'HIGH', outage: true, status: 'OPEN' });
+    p.run(1);
+    expect(p.items.get('single-machine-failover-gap')).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
+  });
+
+  it('a leading machine that cannot answer itself does not say that it answers as usual', () => {
+    const p = pool();
+    p.w.own = { ...READY, lacks: ['owner'] };
+    p.peer('Beta', { ...READY, mayLead: false });
+    p.run(16);
+    expect(p.opened[0].summary).toContain('Alpha leads, but it has no record of who you are, so it could not answer you. If it stops,');
+  });
+
+  it('a line that the limit on notices held is tried again every fifteen minutes until it is out', () => {
+    const p = pool();
+    p.peer('Beta', { ...READY, mayLead: false });
+    p.w.unsent = true;
+    p.run(31);
+    expect(p.opened).toHaveLength(2);
+    p.w.unsent = false;
+    p.run(60);
+    expect(p.opened).toHaveLength(2);
+  });
+});
+
+it('without a quota record a signed-in account is enough; without one it cannot tell', async () => {
+  const { modelUsable } = await import('../../src/core/takeoverReadiness.js') as any;
+  expect(modelUsable).toBeTypeOf('function');
+  expect([modelUsable(undefined, true), modelUsable(undefined, undefined), modelUsable(undefined, false), modelUsable({ blocked: true }, true), modelUsable({ blocked: false }, undefined)])
+    .toEqual([true, undefined, undefined, false, true]);
 });
