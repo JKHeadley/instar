@@ -79,7 +79,7 @@ describe('PostUpdateMigrator — Mid-Work Resume Queue CLAUDE.md section', () =>
   it('a freshly added section already carries the routine-completion wording', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
     runClaudeMdMigration(newMigrator(projectDir));
-    expect(fs.readFileSync(claudeMdPath, 'utf-8')).toContain('which stays in the reap-log only');
+    expect(fs.readFileSync(claudeMdPath, 'utf-8')).toContain('Every other closing stays in the reap-log only');
   });
 
   it('adds the section when CLAUDE.md does not contain it', () => {
@@ -106,10 +106,8 @@ describe('PostUpdateMigrator — Mid-Work Resume Queue CLAUDE.md section', () =>
 describe('ConfigDefaults — reap-notify spec registration discipline', () => {
   const monitoring = (getMigrationDefaults('standalone') as { monitoring: Record<string, unknown> }).monitoring;
 
-  it('registers reapNotify.perTopic + maxImmediatePerFlush (nested-merge adds them on update)', () => {
-    const reapNotify = monitoring.reapNotify as Record<string, unknown>;
-    expect(reapNotify.perTopic).toBe(true);
-    expect(reapNotify.maxImmediatePerFlush).toBe(5);
+  it('registers reapNotify with its on/off switch alone', () => {
+    expect(monitoring.reapNotify).toEqual({ enabled: true });
   });
 
   it('deliberately does NOT register drainEnabled or any resumeQueue key (code-defaulted for the fleet flip)', () => {

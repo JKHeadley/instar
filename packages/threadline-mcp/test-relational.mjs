@@ -5,7 +5,7 @@
  * Tests:
  * 1. ContactStore: persistence, upsert, fuzzy lookup, trust progression
  * 2. HistoryStore: persistence, thread filtering, limits
- * 3. MCP Server tool registration (11 tools)
+ * 3. MCP Server tool registration
  * 4. Status with relationship stats
  * 5. Live relay round-trip: two agents message, verify contacts/history
  * 6. Contacts auto-populated from messaging
@@ -286,26 +286,18 @@ if (toolsResponse) {
   const toolNames = toolsResponse.result.tools.map(t => t.name);
   console.log(`  Tools found: ${toolNames.join(', ')}`);
 
-  // Original 7 tools
-  assert(toolNames.includes('threadline_send'), 'Has threadline_send tool');
-  assert(toolNames.includes('threadline_discover'), 'Has threadline_discover tool');
-  assert(toolNames.includes('threadline_inbox'), 'Has threadline_inbox tool');
-  assert(toolNames.includes('threadline_contacts'), 'Has threadline_contacts tool');
-  assert(toolNames.includes('threadline_history'), 'Has threadline_history tool');
-  assert(toolNames.includes('threadline_status'), 'Has threadline_status tool');
-  assert(toolNames.includes('threadline_forget'), 'Has threadline_forget tool');
-
-  // 4 new tools from DX review split
-  assert(toolNames.includes('threadline_profile_view'), 'Has threadline_profile_view tool');
-  assert(toolNames.includes('threadline_profile_set'), 'Has threadline_profile_set tool');
-  assert(toolNames.includes('threadline_notes_view'), 'Has threadline_notes_view tool');
-  assert(toolNames.includes('threadline_notes_set'), 'Has threadline_notes_set tool');
-  assert(toolNames.includes('threadline_registry_search'), 'Has threadline_registry_search tool');
-  assert(toolNames.includes('threadline_registry_update'), 'Has threadline_registry_update tool');
-  assert(toolNames.includes('threadline_registry_status'), 'Has threadline_registry_status tool');
-  assert(toolNames.includes('threadline_registry_get'), 'Has threadline_registry_get tool');
-
-  assert(toolNames.length === 15, `Exactly 15 tools (got ${toolNames.length})`);
+  const expectedTools = [
+    'threadline_send', 'threadline_discover', 'threadline_inbox',
+    'threadline_contacts', 'threadline_history', 'threadline_status', 'threadline_forget',
+    'threadline_profile_view', 'threadline_profile_set', 'threadline_notes_view', 'threadline_notes_set',
+    'threadline_registry_search', 'threadline_registry_update', 'threadline_registry_status', 'threadline_registry_get',
+    'threadline_pair_invite', 'threadline_pair_open', 'threadline_pair_finish',
+    'threadline_pair_status', 'threadline_pair_forget', 'threadline_pair_cancel',
+  ];
+  for (const name of expectedTools) {
+    assert(toolNames.includes(name), `Has ${name} tool`);
+  }
+  assert(toolNames.length === expectedTools.length, `Exactly ${expectedTools.length} tools (got ${toolNames.length})`);
 
   const contactsTool = toolsResponse.result.tools.find(t => t.name === 'threadline_contacts');
   assert(contactsTool.description.toLowerCase().includes('persist'), 'Contacts tool mentions persistence');

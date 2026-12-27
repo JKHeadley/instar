@@ -33,6 +33,24 @@ export const REAP_NOTIFY_DELIVERY_PREFIX_UPPER = 'reap-notify;';
  *  and the range predicate airtight (no separator collisions). */
 const NOTICE_ID_RE = /^[A-Za-z0-9._-]+$/;
 
+/**
+ * The notice id of a notice about interrupted work: `<time>-<seq>-w<topic>`. The `w` tells it from the
+ * ids of the older notices about every closed session, which ReapNoticeDrain closes unsent.
+ */
+export function buildInterruptedWorkNoticeId(nowMs: number, seq: number, topicId: number | null): string {
+  return `${nowMs.toString(36)}-${seq.toString(36)}-w${topicId ?? 'main'}`;
+}
+
+/** The conversation such a notice is about; null for the one message about several of them. */
+export function interruptedWorkTopic(noticeId: string): number | null {
+  const topic = /-w(-?\d+)$/.exec(noticeId)?.[1];
+  return topic === undefined ? null : Number(topic);
+}
+
+export function isInterruptedWorkNoticeId(noticeId: string): boolean {
+  return /-w(-?\d+|main)$/.test(noticeId);
+}
+
 /** Build a reap-notice delivery id. Throws on an id that would break the
  *  prefix contract (empty, or containing characters outside the clamp). */
 export function buildReapNotifyDeliveryId(noticeId: string): string {

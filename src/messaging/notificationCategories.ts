@@ -17,6 +17,7 @@ export const notificationCategories = [
   ['memory-limited-start', 'Limited session access'],
   ['owner-decision', 'Decisions only you can make'],
   ['promise-notice', 'Promises made to you'],
+  ['interrupted-work', 'Work that was interrupted'],
   // Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md §10): the daily review's summary. Feed by
   // default; pushed only after the owner turns the category on with proof. Held-decision cards do not use it.
   ['purpose-review', 'Daily purpose review'],
@@ -75,10 +76,10 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'advisory-escalation': 'advisory-escalation',
   'outbound-advisory': 'advisory-escalation',
   'resume-queue': 'resume-queue-notice',
-  'reap-notice-drain': 'reap-notice',
+  'reap-notice-drain': 'interrupted-work',
   'session-monitor': 'reap-notice',
   'quota-notifier': 'spend-alert',
-  'reap-notifier': 'reap-notice',
+  'reap-notifier': 'interrupted-work',
   'never-silent': 'never-silent-notice',
   'memory-limited-start': 'memory-limited-start',
   'purpose-review': 'purpose-review',

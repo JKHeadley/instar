@@ -63,25 +63,25 @@ function makeQueue() {
   return q;
 }
 
-// Wire a ReapNotifier exactly as server.ts does: the "restart is queued" copy
-// reads the CLAIMABILITY predicate.
+// Wire a ReapNotifier exactly as server.ts does: "a restart is in line" reads
+// the CLAIMABILITY predicate.
 function makeNotifier(rq: ResumeQueue) {
   const sends: Array<{ topicId: number; text: string }> = [];
   const n = new ReapNotifier(
     {
       resolveTopic: () => 42,
-      lifelineTopic: () => 999,
+      mainConversation: () => 999,
       send: (topicId, text) => { sends.push({ topicId, text }); },
-      // Finding (c): copy reads claimability (paused-aware), NOT ownership.
+      // Finding (c): claimability (paused-aware), NOT ownership.
       resumeQueuedFor: (tmuxSession) => rq.hasClaimableQueuedEntryFor(tmuxSession),
     },
-    { enabled: true, coalesceWindowMs: 1, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5 },
+    { enabled: true },
   );
   return { n, sends };
 }
 
-describe('(c) ReapNotifier "restart is queued" copy honors the paused queue', () => {
-  it('PAUSED queue → notice does NOT claim a restart; I2 ownership predicate stays TRUE', async () => {
+describe('(c) ReapNotifier counts only a restart that will really happen', () => {
+  it('PAUSED queue → the person is told, no restart is promised; I2 ownership predicate stays TRUE', async () => {
     const rq = makeQueue();
     rq.start();
     expect(rq.considerEnqueue(candidate()).enqueued).toBe(true);
@@ -91,15 +91,14 @@ describe('(c) ReapNotifier "restart is queued" copy honors the paused queue', ()
     n.onReaped({ session: sess('sess-int', 'tmux-int'), reason: 'quota-shed', disposition: 'terminal', midWork: true });
     await n.flush();
 
-    expect(sends.length).toBeGreaterThanOrEqual(1);
-    const text = sends.map(s => s.text).join('\n');
-    expect(text).not.toMatch(/restart.*queued/i);
+    expect(sends.map(s => s.topicId)).toEqual([42]);
+    expect(sends[0].text).toContain('I won\'t start again by myself');
 
     // I2 double-spawn guard predicate (server.ts:11980) — ownership survives the pause.
     expect(rq.hasLiveQueuedEntryFor('tmux-int')).toBe(true);
   });
 
-  it('UNPAUSED queue → an equivalent reap notice DOES claim a restart', async () => {
+  it('UNPAUSED queue → the restart is in line, so nothing is told', async () => {
     const rq = makeQueue();
     rq.start();
     expect(rq.considerEnqueue(candidate()).enqueued).toBe(true);
@@ -109,8 +108,7 @@ describe('(c) ReapNotifier "restart is queued" copy honors the paused queue', ()
     n.onReaped({ session: sess('sess-int', 'tmux-int'), reason: 'quota-shed', disposition: 'terminal', midWork: true });
     await n.flush();
 
-    const text = sends.map(s => s.text).join('\n');
-    expect(text).toMatch(/restart.*queued/i);
+    expect(sends).toEqual([]);
   });
 });
 

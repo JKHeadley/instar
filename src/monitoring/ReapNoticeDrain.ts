@@ -39,7 +39,8 @@ const stampNotification = notificationStamper('src/monitoring/ReapNoticeDrain.ts
 import type { QuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import type { SendResult } from '../messaging/TelegramAdapter.js';
 import type { PendingRelayRow, DeliveryState } from '../messaging/pending-relay-store.js';
-import { parseReapNotifyDeliveryId } from '../messaging/reap-notice-delivery-id.js';
+import { WORK_GOES_ON } from './ReapNotifier.js';
+import { interruptedWorkTopic, isInterruptedWorkNoticeId, parseReapNotifyDeliveryId } from '../messaging/reap-notice-delivery-id.js';
 import type { ReapNotifyOutcome } from './ReapLog.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
@@ -63,6 +64,8 @@ export interface ReapNoticeDrainDeps {
   store: ReapNoticeDrainStore;
   /** Direct adapter send to an EXISTING topic (never creates topics). */
   sendToTopic: (topicId: number, text: string) => Promise<void | QuietReceipt | SendResult>;
+  /** Asked again right before a send, because a notice may have waited through the night. */
+  workGoesOn?: (topicId: number) => boolean;
   /** Append a notify outcome record (reap-log pairs, R1.3). */
   recordNotify: (e: {
     noticeId: string;
@@ -180,6 +183,17 @@ export class ReapNoticeDrain {
         processed++;
 
         const noticeId = parseReapNotifyDeliveryId(row.delivery_id) ?? row.delivery_id;
+        if (!isInterruptedWorkNoticeId(noticeId)) {
+          // Put in line by an older version, which told every closed session: closed unsent, never late.
+          this.safeTransition(row.delivery_id, 'quiet-recorded', { claimed_by: null });
+          this.safeRecord({ noticeId, topicId: row.topic_id, outcome: 'quiet-recorded', detail: 'quiet on purpose: from before the update' });
+          continue;
+        }
+        if (this.workGoesOn(interruptedWorkTopic(noticeId))) {
+          this.safeTransition(row.delivery_id, 'quiet-recorded', { claimed_by: null });
+          this.safeRecord({ noticeId, topicId: row.topic_id, outcome: 'quiet-recorded', detail: `quiet on purpose: ${WORK_GOES_ON}` });
+          continue;
+        }
         const text = Buffer.isBuffer(row.text) ? row.text.toString('utf-8') : String(row.text ?? '');
         try {
           const sent = await withNotificationEnvelope(stampNotification(), async () => (this.deps)!.sendToTopic(row.topic_id, text));
@@ -252,6 +266,16 @@ export class ReapNoticeDrain {
     const lease = Date.parse(leaseUntilIso);
     if (Number.isNaN(lease)) return true;
     return lease < nowMs;
+  }
+
+  private workGoesOn(topicId: number | null): boolean {
+    if (topicId === null) return false;
+    try {
+      return this.deps.workGoesOn?.(topicId) ?? false;
+    } catch {
+      // @silent-fallback-ok — a failed read leads to the notice, never to silence.
+      return false;
+    }
   }
 
   private safeTransition(

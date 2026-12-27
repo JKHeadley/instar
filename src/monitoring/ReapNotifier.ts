@@ -1,54 +1,32 @@
 /**
- * ReapNotifier — the single coalescing listener for `sessionReaped`
- * (UNIFIED-SESSION-LIFECYCLE §P3; v2 per reap-notify spec R1.1–R1.5).
+ * ReapNotifier — tells a person about work that was stopped before it was finished
+ * and does not start again by itself. Nothing else a session closing does is told.
  *
- * `SessionManager.terminateSession` emits `sessionReaped` exactly once per kill
- * at the one chokepoint. This listener turns TERMINAL reaps of user-facing
- * sessions into "your session was shut down" notices so a session never
- * silently vanishes (the 2026-05-27 incident). It stays SILENT for:
- *   - `recovery-bounce` reaps (a kill-to-respawn is a bounce, not a disappearance),
- *   - `origin:'operator'` reaps (the user clicked kill — telling them is noise).
+ * `SessionManager.terminateSession` emits `sessionReaped` exactly once per kill at the one
+ * chokepoint; this is its single listener for notices. The decision is made HERE, before a
+ * notice is put in line, so it holds whether Quiet by Default acts, only watches or is off:
+ *   - recovery-bounce and operator kills: nothing (a bounce is no disappearance; the operator knows);
+ *   - idle, finished or already dead sessions, scheduled jobs, a run that goes on by itself, and
+ *     work whose restart is in line: recorded as `quiet-recorded` in the reap-log, never sent;
+ *   - a conversation whose work goes on when the window ends (it runs here again, or another
+ *     machine has it): the same;
+ *   - the rest: ONE notice in the conversation it concerns. When one window would bring more than
+ *     MAX_SEPARATE_NOTICES of them they become ONE message in the agent's main conversation.
+ *     Work without a conversation has no name a person knows, so agents look at it, not a person.
  *
- * v2 (perTopic: true, the shipped default):
- *   - Per-topic coalescing (R1.1): every topic that lost a session gets ONE
- *     notice in THAT topic; the lifeline gets unbound sessions (except a
- *     routine completion — see isRoutineCompletion) plus — when >1
- *     topic is affected — a one-line cross-topic index. Never creates topics.
- *   - Affected-set tracking is SEPARATE from the bounded detail buffer, so in
- *     a storm larger than the buffer every affected topic still gets at least
- *     a correct count (count-only notice when its detail was dropped).
- *   - Durable delivery (R1.3): notices become PendingRelayStore rows keyed
- *     `reap-notify:<noticeId>` with the release hold riding `next_attempt_at`;
- *     the always-on ReapNoticeDrain delivers them. Outcome records land in
- *     the reap-log as append-only pairs. Enqueue failure degrades LOUDLY to
- *     one direct send attempt, recorded `enqueue-failed`.
- *   - Release tiers (decision 1 + R1.5): a mid-work reap with a QUEUED resume
- *     releases IMMEDIATE outside quiet hours (quiet-hours end inside them —
- *     never wakes the user; a queued resume means the system is already
- *     handling it); everything else releases on the SUMMARY window. At most
- *     `maxImmediatePerFlush` immediate releases per flush.
- *   - Plain English (R1.2): reason slugs map to human sentences (unknown slug
- *     ⇒ generic sentence with the slug parenthesized); no curl/API pointers
- *     in any user-facing body.
- *
- * Legacy (perTopic: false — the rollback lever): byte-compatible with the
- * pre-v2 behavior (single buffer; burst ⇒ ONE consolidated lifeline message).
- *
- * Sanitization: session names follow user-controlled topic renames, so the
- * dynamic fields (name, reason) are wrapped as inline-code spans — the
- * downstream Telegram formatter renders code spans as literal, HTML-escaped
- * text, never markup. The notifier never emits raw markup around
- * user-controlled values.
+ * Durable delivery (reap-notify spec R1.3): a notice becomes a PendingRelayStore row keyed
+ * `reap-notify:<noticeId>`; the always-on ReapNoticeDrain delivers it and records the outcome.
+ * An enqueue failure degrades LOUDLY to one direct send, recorded `enqueue-failed`.
  */
 
 import type { Session } from '../core/types.js';
 import type { ReapNotifyOutcome } from './ReapLog.js';
-import { buildReapNotifyDeliveryId } from '../messaging/reap-notice-delivery-id.js';
+import { buildInterruptedWorkNoticeId, buildReapNotifyDeliveryId } from '../messaging/reap-notice-delivery-id.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
-import { topicRef } from '../messaging/shared/topicRef.js';
+import { topicNameFor, topicRef } from '../messaging/shared/topicRef.js';
 
 export interface ReapEvent {
-  session: Pick<Session, 'name' | 'tmuxSession'>;
+  session: Pick<Session, 'name' | 'tmuxSession'> & Partial<Pick<Session, 'jobSlug' | 'slackChannelId'>>;
   reason: string;
   disposition?: 'terminal' | 'recovery-bounce';
   origin?: 'operator' | 'autonomous';
@@ -56,44 +34,28 @@ export interface ReapEvent {
   midWork?: boolean;
   /** Clamped work-evidence names behind midWork. */
   workEvidence?: string[];
-  /** Notifier-stamped (NOT emitter-supplied): set at ingest when an `age-limit`
-   *  reap targets a session whose topic has an ACTIVE autonomous run — the recycle
-   *  is a continuation (the run respawns on its next turn), not a death. The
-   *  honest-recycle copy (honest-session-recycle-spec) keys on this instead of
-   *  the "reached its maximum allowed runtime" death template. */
-  autonomousRunActive?: boolean;
-  /** Notifier-stamped: seconds left on that autonomous run, read at reap time. */
-  runRemainingSeconds?: number;
 }
 
 export interface ReapNotifierDeps {
   /** Bound messaging topic for a session, or null if unbound. */
   resolveTopic: (tmuxSession: string) => number | null;
-  /** The always-on system/lifeline topic, or null if none is configured. */
-  lifelineTopic: () => number | null;
+  /** The agent's main conversation, or null if none is configured. */
+  mainConversation: () => number | null;
   /**
-   * Last-resort delivery for a notice that has no lifeline topic to go to.
-   * Wired to the server's notification gateway, which already reaches whichever
-   * platform the agent actually uses (Telegram topic AND/OR Slack attention
-   * channel) — unlike `lifelineTopic`, which is Telegram-shaped.
-   *
-   * Without it a Slack-only agent dropped every unbound-session and
-   * cross-topic notice it ever produced: the indra agent's own records show
-   * repeated `notify:no-topic` / "lifeline topic not configured" outcomes, so
-   * the one layer whose job is to say "your work was interrupted" was speaking
-   * into a channel that did not exist. Returns true when it delivered.
+   * Delivery for work in a Slack conversation, and when there is no main conversation: the server's
+   * notification gateway, which reaches whichever platform the agent actually uses.
+   * Returns true when it delivered.
    */
   fallbackNotify?: (text: string) => boolean;
-  /**
-   * Raise ONE visible item when a notice has nowhere at all to go. A notice
-   * recorded as undeliverable and then forgotten is the same silence the
-   * notifier exists to prevent — so the absence of a destination is itself
-   * reported, once, rather than per notice.
-   */
+  /** Raise ONE visible item when a notice has nowhere at all to go. */
   raiseNoDestination?: (detail: string) => void;
-  /** Legacy delivery (perTopic:false and drainEnabled:false modes). */
+  /** The address of a conversation, or null when it has none. */
+  linkFor?: (topicId: number) => string | null;
+  /** Interrupted work without a conversation: shown where agents look, never to a person. */
+  tellAgents?: (session: string, reason: string) => void;
+  /** Direct delivery (drainEnabled:false, and the one attempt after a failed enqueue). */
   send: (topicId: number, text: string) => void | Promise<void>;
-  /** Durable store enqueue (v2). Returns false on PK-dedupe no-op. */
+  /** Durable store enqueue. Returns false on PK-dedupe no-op. */
   enqueueNotice?: (input: {
     delivery_id: string;
     topic_id: number;
@@ -109,15 +71,12 @@ export interface ReapNotifierDeps {
   }) => void;
   /** Epoch ms when the current quiet-hours window ends; null = not in quiet hours. */
   quietHoursEndAt?: (nowMs: number) => number | null;
-  /** Epoch ms of the next SUMMARY-window release (≤30 min out — R1.5). */
-  summaryReleaseAt?: (nowMs: number) => number;
-  /** True when a resume-queue entry is QUEUED for this session AND the queue is
-   *  LIVE (not dry-run) — gates the "resume queued" line (R1.2). */
+  /** True when a restart is in line for this session AND the queue really starts sessions. */
   resumeQueuedFor?: (tmuxSession: string) => boolean;
-  /** Resolve whether `tmuxSession`'s topic has an ACTIVE autonomous run, and how
-   *  many seconds remain on it, read at reap time. Returns null when there is no
-   *  active run (or on any error — the safe direction is the legacy death copy,
-   *  never silence). Honest-recycle (honest-session-recycle-spec). */
+  /** True when the conversation has a live session here again, or another machine has it now. */
+  workGoesOn?: (topicId: number) => boolean;
+  /** The active autonomous run of `tmuxSession`'s topic, or null. Read only for `age-limit`
+   *  closings, where such a run goes on by itself (honest-session-recycle-spec). */
   autonomousRunActiveFor?: (tmuxSession: string) => { active: boolean; remainingSeconds?: number } | null;
   /** Loud degradation surface for enqueue failures (aggregated upstream). */
   reportDegradation?: (reason: string, impact: string) => void;
@@ -126,93 +85,33 @@ export interface ReapNotifierDeps {
 
 export interface ReapNotifierOptions {
   enabled: boolean;
-  coalesceWindowMs: number;
-  /** Max reaps retained for detail lists (counts stay exact regardless). */
-  maxBuffer: number;
-  /** v2 per-topic grouping (R1.1). false = legacy single-buffer behavior. */
-  perTopic: boolean;
-  /** Max notices released IMMEDIATE in one flush (R1.5). */
-  maxImmediatePerFlush: number;
-  /** Durable delivery via store + drain (R1.3). false = legacy direct send
-   *  (grouping unaffected; the durability guarantee lapses — stated rollback). */
+  /** Durable delivery via store + drain (R1.3). false = direct send, the durability guarantee lapses. */
   drainEnabled: boolean;
 }
 
-export const DEFAULT_REAP_NOTIFIER_OPTIONS: ReapNotifierOptions = {
-  enabled: true,
-  coalesceWindowMs: 60_000,
-  maxBuffer: 100,
-  perTopic: true,
-  maxImmediatePerFlush: 5,
-  drainEnabled: true,
-};
+export const DEFAULT_REAP_NOTIFIER_OPTIONS: ReapNotifierOptions = { enabled: true, drainEnabled: true };
 
-/** Hard cap on tracked affected topics per window (R1.1 storm bound). */
-const AFFECTED_SET_CAP = 500;
+/** Interruptions this close together are told together. */
+export const BUNDLE_WINDOW_MS = 10 * 60_000;
+/** More separate notices than this in one window become one message in the main conversation. */
+export const MAX_SEPARATE_NOTICES = 3;
+/** Conversations named in the one message; the rest are counted. */
+const MAX_NAMED = 10;
+export const WORK_GOES_ON = 'the work goes on, here or on another machine';
 
-/** Plain-English reason map (R1.2). Unknown slugs get the generic sentence. */
+/** Plain-English reasons. A reason without an entry is left out of the text: never a code. */
 const REASON_MAP: Record<string, string> = {
-  'quota-shed': 'usage limits were nearly exhausted, so running sessions were paused to switch accounts',
-  'reaped-idle': 'it had been idle for a long time and the machine needed the resources',
-  'age-limit': 'it reached its maximum allowed runtime',
-  'idle-zombie': 'it stopped responding and looked abandoned',
-  'orphan-reap': 'it was left over from an earlier run that already ended',
-  'watchdog-stuck': 'it was stuck and not responding',
-  'sentinel-complete': 'its work was detected as complete',
-  'rerouted-lifetime': 'its background task reached its time limit',
-  'boot-purge': 'it was already dead when the server restarted',
+  'quota-shed': 'I had nearly reached my usage limit',
+  'reaped-idle': 'nothing had moved here for a long time',
+  'age-limit': 'I had reached the longest time I may run in one go',
+  'rerouted-lifetime': 'I had reached the longest time I may run in one go',
+  'idle-zombie': 'I had got stuck',
+  'watchdog-stuck': 'I had got stuck',
 };
 
 export function plainEnglishReason(slug: string): string {
   const mapped = REASON_MAP[slug];
-  if (mapped) return mapped;
-  // Free-text reasons (e.g. "topic moved to <machine> — …") read acceptably
-  // as-is; slug-like unknowns get the generic sentence with the slug shown.
-  if (slug.includes(' ')) return slug;
-  return `it was shut down automatically (reason: ${slug})`;
-}
-
-/** Wrap a user-controlled value as a literal inline-code span (never markup). */
-function literal(value: string): string {
-  // Neutralize backticks so the code span can't be broken out of.
-  return '`' + String(value).replace(/`/g, "'") + '`';
-}
-
-/** Humanize a remaining-seconds count as "11h 42m" / "42m" / "" (when absent). */
-export function formatRunRemaining(seconds: number | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return '';
-  const total = Math.round(seconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  if (m > 0) return `${m}m`;
-  return 'under a minute';
-}
-
-/** Per-session detail clause — honest about an autonomous-run recycle (a
- *  continuation) vs a terminal reap. Used in the aggregate bullet lists. */
-function reapDetailClause(ev: ReapEvent): string {
-  if (ev.autonomousRunActive) {
-    const left = formatRunRemaining(ev.runRemainingSeconds);
-    return left
-      ? `recycled at its lifetime cap — its autonomous run has ${left} left`
-      : `recycled at its lifetime cap — its autonomous run is still active`;
-  }
-  return plainEnglishReason(ev.reason);
-}
-
-/** An unbound reap that is a normal finish: work detected complete, nothing
- *  in flight, no restart queued. Lifeline-silent (it stays in the reap-log). */
-export function isRoutineCompletion(ev: ReapEvent, resumeQueued: boolean): boolean {
-  return ev.reason === 'sentinel-complete' && !ev.midWork && !resumeQueued;
-}
-
-interface TopicAggregate {
-  count: number;
-  midWorkCount: number;
-  resumeQueuedCount: number;
-  /** Detail events for this topic still inside the bounded buffer. */
-  detail: ReapEvent[];
+  return mapped ? `, because ${mapped}` : '';
 }
 
 export class ReapNotifier {
@@ -220,12 +119,9 @@ export class ReapNotifier {
   private readonly opts: ReapNotifierOptions;
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
-  private buffer: ReapEvent[] = [];
-  private windowCount = 0;
-  /** v2 affected-set (R1.1) — tracked separately from the detail buffer. */
-  private affected = new Map<number, TopicAggregate>();
-  private affectedOverflow = 0;
-  private unbound: TopicAggregate = { count: 0, midWorkCount: 0, resumeQueuedCount: 0, detail: [] };
+  /** The open window: the latest reason per conversation, and the Slack conversations. */
+  private byTopic = new Map<number, string>();
+  private slack = new Set<string>();
   private noticeSeq = 0;
 
   constructor(deps: ReapNotifierDeps, opts?: Partial<ReapNotifierOptions>) {
@@ -237,272 +133,135 @@ export class ReapNotifier {
   /** The `sessionReaped` event handler. */
   onReaped(event: ReapEvent): void {
     if (!this.opts.enabled) return;
-    // Silent dispositions/origins (R1.4): a bounce is not a disappearance, and
-    // the user already knows about their own operator kill.
     if ((event.disposition ?? 'terminal') !== 'terminal') return;
     if (event.origin === 'operator') return;
 
-    // Honest-recycle stamp (honest-session-recycle-spec): an age-limit reap of a
-    // session whose topic has an ACTIVE autonomous run is a RECYCLE (the run
-    // respawns on its next turn), not a death. Read the run state NOW — it is
-    // accurate at reap time, whereas the SUMMARY release can be up to ~30 min
-    // later. We never SILENCE the notice (a genuinely-stopped run still surfaces
-    // loudly) — only tell the truth in its wording. Fail toward the legacy death
-    // copy (safe direction).
-    if (event.reason === 'age-limit') {
-      const recycle = this.safeAutonomousRunActive(event.session.tmuxSession);
-      if (recycle?.active) {
-        event = { ...event, autonomousRunActive: true, runRemainingSeconds: recycle.remainingSeconds };
-      }
+    const tmux = event.session.tmuxSession;
+    const topicId = this.read(() => this.deps.resolveTopic(tmux), null);
+    if (event.session.jobSlug) return this.recordQuiet(topicId, 'a scheduled job, it runs again at its next time');
+    if (event.reason === 'age-limit' && this.read(() => this.deps.autonomousRunActiveFor?.(tmux) ?? null, null)?.active) {
+      return this.recordQuiet(topicId, 'its run goes on by itself');
     }
+    if (!event.midWork) return this.recordQuiet(topicId, 'no work was interrupted');
 
-    this.windowCount++;
-    this.buffer.push(event);
-    const dropped = this.buffer.length > this.opts.maxBuffer ? this.buffer.shift() : undefined;
+    // The listener offers a session to the restart queue before it calls here, so the answer is final now.
+    // Asked later, a restart that has already happened would read as none.
+    if (this.read(() => this.deps.resumeQueuedFor?.(tmux) ?? false, false)) return this.recordQuiet(topicId, 'its restart is in line');
 
-    if (this.opts.perTopic) {
-      this.trackAffected(event);
-      // The dropped event's detail leaves the buffer but its topic's counts
-      // remain in the affected set (already incremented when it arrived).
-      if (dropped) this.dropDetail(dropped);
+    if (topicId != null) this.byTopic.set(topicId, event.reason);
+    else if (event.session.slackChannelId) this.slack.add(event.session.slackChannelId);
+    else {
+      this.deps.recordNotify?.({ noticeId: this.nextNoticeId(null), topicId, outcome: 'no-topic', detail: 'interrupted work without a conversation: for agents, not for a person' });
+      this.read(() => this.deps.tellAgents?.(event.session.name, event.reason), undefined);
+      return;
     }
-
     if (!this.timer) {
-      this.timer = setTimeout(() => { void this.flush(); }, this.opts.coalesceWindowMs);
+      this.timer = setTimeout(() => { void this.flush(); }, BUNDLE_WINDOW_MS);
       if (typeof this.timer.unref === 'function') this.timer.unref();
     }
   }
 
-  private trackAffected(event: ReapEvent): void {
-    const topicId = this.safeResolveTopic(event.session.tmuxSession);
-    const resumeQueued = this.safeResumeQueued(event.session.tmuxSession);
-    const bump = (agg: TopicAggregate) => {
-      agg.count++;
-      if (event.midWork) agg.midWorkCount++;
-      if (resumeQueued) agg.resumeQueuedCount++;
-      agg.detail.push(event);
-    };
-    if (topicId == null) {
-      // A conversation-less session (a job run) that ended because its work
-      // completed is routine, not an interruption: the `reaped` entry in the
-      // reap-log is its whole record (reap-notify spec R1.1, amended
-      // 2026-11-01 after a */5 job posted a Lifeline notice every few minutes).
-      if (isRoutineCompletion(event, resumeQueued)) return;
-      bump(this.unbound);
-      return;
-    }
-    const existing = this.affected.get(topicId);
-    if (existing) {
-      bump(existing);
-      return;
-    }
-    if (this.affected.size >= AFFECTED_SET_CAP) {
-      this.affectedOverflow++;
-      return;
-    }
-    const agg: TopicAggregate = { count: 0, midWorkCount: 0, resumeQueuedCount: 0, detail: [] };
-    bump(agg);
-    this.affected.set(topicId, agg);
-  }
-
-  /** Remove a buffer-evicted event from its topic's detail list (count stays). */
-  private dropDetail(event: ReapEvent): void {
-    const topicId = this.safeResolveTopic(event.session.tmuxSession);
-    const agg = topicId == null ? this.unbound : this.affected.get(topicId);
-    if (!agg) return;
-    const idx = agg.detail.indexOf(event);
-    if (idx >= 0) agg.detail.splice(idx, 1);
-  }
-
-  private safeResolveTopic(tmuxSession: string): number | null {
+  /** A failed read never silences a notice and never throws into the kill path. */
+  private read<T>(fn: () => T, otherwise: T): T {
     try {
-      return this.deps.resolveTopic(tmuxSession);
+      return fn();
     } catch {
-      // @silent-fallback-ok — null = "unbound": the session is routed to the
-      // lifeline index line instead; a notice is never dropped on this path.
-      return null;
+      // @silent-fallback-ok — the fallback value is the one that still leads to a notice.
+      return otherwise;
     }
   }
 
-  private safeAutonomousRunActive(tmuxSession: string): { active: boolean; remainingSeconds?: number } | null {
-    try {
-      return this.deps.autonomousRunActiveFor?.(tmuxSession) ?? null;
-    } catch {
-      // @silent-fallback-ok — fail toward the legacy "shut down" copy: a read
-      // error must never silence the notice, only forgo the gentler recycle
-      // wording. The session still gets its (terminal-worded) notice.
-      return null;
-    }
+  private recordQuiet(topicId: number | null, why: string): void {
+    this.deps.recordNotify?.({ noticeId: this.nextNoticeId(topicId), topicId, outcome: 'quiet-recorded', detail: `quiet on purpose: ${why}` });
   }
 
-  private safeResumeQueued(tmuxSession: string): boolean {
-    try {
-      return this.deps.resumeQueuedFor?.(tmuxSession) ?? false;
-    } catch {
-      // @silent-fallback-ok — cosmetic: only omits the "a restart is queued"
-      // line from the notice text; queueing itself is not affected.
-      return false;
-    }
-  }
-
-  /**
-   * Emit the coalesced notice(s) for the closed window and reset. Public so the
-   * lifecycle (and tests) can drive it deterministically.
-   */
+  /** Close the window and tell what is left. Public for the planned server stop and for tests. */
   async flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-
-    if (!this.opts.perTopic) {
-      await this.flushLegacy();
-      return;
+    const { byTopic, slack } = this;
+    this.byTopic = new Map();
+    this.slack = new Set();
+    for (const topicId of [...byTopic.keys()]) {
+      if (!this.read(() => this.deps.workGoesOn?.(topicId) ?? false, false)) continue;
+      byTopic.delete(topicId);
+      this.recordQuiet(topicId, WORK_GOES_ON);
     }
 
-    const affected = this.affected;
-    const unbound = this.unbound;
-    const overflow = this.affectedOverflow;
-    this.affected = new Map();
-    this.unbound = { count: 0, midWorkCount: 0, resumeQueuedCount: 0, detail: [] };
-    this.affectedOverflow = 0;
-    this.windowCount = 0;
-    this.buffer = [];
-    if (affected.size === 0 && unbound.count === 0) return;
-
-    // Release-tier selection (decision 1 + R1.5): topics with a mid-work reap
-    // AND a queued resume go IMMEDIATE, capped at maxImmediatePerFlush —
-    // most-severe first (resume-queued count, then mid-work count).
-    const entries = [...affected.entries()];
-    const immediateEligible = entries
-      .filter(([, agg]) => agg.midWorkCount > 0 && agg.resumeQueuedCount > 0)
-      .sort(([, a], [, b]) => b.resumeQueuedCount - a.resumeQueuedCount || b.midWorkCount - a.midWorkCount)
-      .slice(0, this.opts.maxImmediatePerFlush)
-      .map(([topicId]) => topicId);
-    const immediateSet = new Set(immediateEligible);
-
-    for (const [topicId, agg] of entries) {
-      const body = this.formatTopicNotice(agg);
-      await this.deliver(topicId, body, immediateSet.has(topicId) ? 'IMMEDIATE' : 'SUMMARY');
-    }
-
-    // Lifeline: unbound sessions + (when >1 topic affected) a cross-topic index.
-    const lifeline = this.deps.lifelineTopic();
-    const lifelineParts: string[] = [];
-    if (unbound.count > 0) {
-      lifelineParts.push(this.formatUnboundNotice(unbound));
-    }
-    if (affected.size > 1) {
-      lifelineParts.push(this.formatCrossTopicIndex(affected, overflow));
-    } else if (overflow > 0) {
-      lifelineParts.push(`(${overflow} additional affected topic${overflow === 1 ? '' : 's'} exceeded the tracking cap — every reap is still in the reap-log.)`);
-    }
-    if (lifelineParts.length > 0) {
-      if (lifeline == null) {
-        // No lifeline topic. Before this, that ended the story: the notice was
-        // recorded as `no-topic` and dropped, which on a Slack-only agent means
-        // EVERY such notice is dropped, forever, silently. Try the gateway that
-        // knows the agent's real platforms first.
-        const text = lifelineParts.join('\n\n');
-        let delivered = false;
-        try {
-          delivered = this.deps.fallbackNotify?.(text) ?? false;
-        } catch {
-          // @silent-fallback-ok: a failing fallback must not lose the record
-          // below, which is the whole audit trail for this notice.
-          delivered = false;
-        }
-        this.deps.recordNotify?.({
-          noticeId: this.nextNoticeId('lifeline'),
-          topicId: null,
-          outcome: delivered ? 'sent' : 'no-topic',
-          detail: delivered
-            ? 'no lifeline topic — delivered via the notification gateway'
-            : 'lifeline topic not configured and no fallback destination',
-        });
-        if (!delivered) {
-          // Loud in the log too: on an agent with no Telegram adapter at all the
-          // attention item below cannot be raised either, and a dropped notice
-          // that leaves no trace anywhere is the exact failure being fixed.
-          console.warn(
-            '[reap-notify] a session-interrupted notice had NO destination (no lifeline topic, no '
-            + 'fallback channel) — it was not delivered to anyone.',
-          );
-          try {
-            this.deps.raiseNoDestination?.(
-              'A session-interrupted notice had nowhere to go: this agent has no lifeline topic '
-              + 'and no reachable fallback channel, so notices about interrupted work are being dropped.',
-            );
-          } catch { /* @silent-fallback-ok: reporting the gap must never throw into the flush */ }
-        }
-      } else {
-        await this.deliver(lifeline, lifelineParts.join('\n\n'), 'SUMMARY');
+    if (byTopic.size > MAX_SEPARATE_NOTICES) {
+      await this.tellMainConversation(this.formatBundle([...byTopic.keys()]));
+    } else {
+      for (const [topicId, reason] of byTopic) {
+        await this.deliver(topicId, `I had to stop here before I was finished${plainEnglishReason(reason)}. I won't start again by myself. Write anything here and I'll carry on.`);
       }
     }
+    if (slack.size > 0) {
+      this.tellGateway(slack.size === 1
+        ? "I had to stop before I was finished in a Slack conversation. I won't start again there by myself. Write anything in it and I'll carry on there."
+        : this.stoppedIn(slack.size, 'Slack conversations'));
+    }
   }
 
-  /** Legacy (pre-v2) flush — byte-compatible single-buffer behavior. */
-  private async flushLegacy(): Promise<void> {
-    const count = this.windowCount;
-    const detail = this.buffer;
-    this.windowCount = 0;
-    this.buffer = [];
-    if (count === 0) return;
+  private stoppedIn(count: number, what: string): string {
+    return `I had to stop before I was finished in ${count} ${what}. I won't start again there by myself. Write anything in one of them and I'll carry on there.`;
+  }
 
-    if (count === 1) {
-      const ev = detail[0];
-      const topic = this.deps.resolveTopic(ev.session.tmuxSession) ?? this.deps.lifelineTopic();
-      if (topic == null) return; // unreachable channel — reap-log (P4) still has it
-      await this.deps.send(topic, this.formatSingleLegacy(ev));
+  private formatBundle(topicIds: number[]): string {
+    const lines = topicIds.slice(0, MAX_NAMED).map((id) => {
+      const name = topicNameFor(id);
+      const link = this.read(() => this.deps.linkFor?.(id) ?? null, null);
+      return `• ${name && link ? `[${name.replace(/[[\]]/g, '')}](${link})` : name ?? topicRef(id)}`;
+    });
+    if (topicIds.length > MAX_NAMED) lines.push(`• and ${topicIds.length - MAX_NAMED} more`);
+    return [this.stoppedIn(topicIds.length, 'conversations'), ...lines].join('\n');
+  }
+
+  private async tellMainConversation(text: string): Promise<void> {
+    const main = this.read(() => this.deps.mainConversation(), null);
+    if (main != null) {
+      await this.deliver(main, text, null);
       return;
     }
-
-    // Burst → ONE consolidated lifeline message stating the exact total count.
-    const topic = this.deps.lifelineTopic();
-    if (topic == null) return;
-    await this.deps.send(topic, this.formatBurstLegacy(count, detail));
+    this.tellGateway(text);
   }
 
-  // ── v2 delivery (R1.3) ───────────────────────────────────────────────
-
-  private nextNoticeId(scope: string | number): string {
-    // Charset-clamped for the delivery-id helper: [A-Za-z0-9._-]
-    return `${this.now().toString(36)}-${(this.noticeSeq++).toString(36)}-${scope}`;
-  }
-
-  private releaseAt(tier: 'IMMEDIATE' | 'SUMMARY'): number {
-    const now = this.now();
-    let quietEnd: number | null = null;
+  private tellGateway(text: string): void {
+    const delivered = this.read(() => this.deps.fallbackNotify?.(text) ?? false, false);
+    this.deps.recordNotify?.({
+      noticeId: this.nextNoticeId(null),
+      topicId: null,
+      outcome: delivered ? 'sent' : 'no-topic',
+      detail: delivered
+        ? 'delivered via the notification gateway'
+        : 'no fallback destination',
+    });
+    if (delivered) return;
+    // Loud in the log too: without a Telegram adapter the attention item cannot be raised either.
+    console.warn('[reap-notify] a notice about interrupted work had NO destination, it was not delivered to anyone.');
     try {
-      quietEnd = this.deps.quietHoursEndAt?.(now) ?? null;
-    } catch {
-      // @silent-fallback-ok — unreadable quiet-hours ⇒ no quiet hold: the
-      // notice releases SOONER, never later and never lost.
-      quietEnd = null;
-    }
-    if (tier === 'IMMEDIATE') {
-      // Never wakes the user: inside quiet hours an IMMEDIATE notice holds to
-      // the window's end (a queued resume means the system is already on it).
-      return quietEnd ?? now;
-    }
-    let summaryAt = now;
-    try {
-      summaryAt = this.deps.summaryReleaseAt?.(now) ?? now;
-    } catch {
-      summaryAt = now;
-    }
-    return Math.max(summaryAt, quietEnd ?? 0);
+      this.deps.raiseNoDestination?.(
+        'A notice about interrupted work had nowhere to go: this agent has no main conversation '
+        + 'and no reachable fallback channel, so such notices are being dropped.',
+      );
+    } catch { /* @silent-fallback-ok: reporting the gap must never throw into the flush */ }
   }
 
-  private async deliver(topicId: number, body: string, tier: 'IMMEDIATE' | 'SUMMARY'): Promise<void> {
-    const noticeId = this.nextNoticeId(`t${topicId}`);
+  private nextNoticeId(topicId: number | null): string {
+    return buildInterruptedWorkNoticeId(this.now(), this.noticeSeq++, topicId);
+  }
+
+  /** `about`: the one conversation the notice is about, null for several. The drain asks about it again before sending. */
+  private async deliver(topicId: number, body: string, about: number | null = topicId): Promise<void> {
     if (!this.opts.drainEnabled || !this.deps.enqueueNotice) {
-      // Legacy delivery lever (rollback): direct send, durability claim lapses.
       try {
         await this.deps.send(topicId, body);
       } catch {
-        // legacy path is fire-and-forget by definition
+        // @silent-fallback-ok — the stated rollback lever: a direct send without the durable record.
       }
       return;
     }
-    const releaseAtIso = new Date(this.releaseAt(tier)).toISOString();
+    const noticeId = this.nextNoticeId(about);
+    // Never wakes the person: inside quiet hours the notice waits for their end.
+    const releaseAtIso = new Date(this.read(() => this.deps.quietHoursEndAt?.(this.now()) ?? null, null) ?? this.now()).toISOString();
     let enqueued = false;
     let enqueueError = '';
     try {
@@ -516,15 +275,12 @@ export class ReapNotifier {
       // @silent-fallback-ok — not silent: the captured error drives the
       // enqueue-failed fallback below (direct send + recordNotify outcome +
       // DegradationReporter via reportDegradation).
-      enqueued = false;
       enqueueError = err instanceof Error ? err.message : String(err);
     }
     if (enqueued) {
-      this.deps.recordNotify?.({ noticeId, topicId, outcome: 'enqueued', detail: `release ${releaseAtIso} (${tier})` });
+      this.deps.recordNotify?.({ noticeId, topicId, outcome: 'enqueued', detail: `release ${releaseAtIso}` });
       return;
     }
-    // Enqueue failure (store probe-failed/disabled/threw): degrade LOUDLY to
-    // ONE direct immediate send attempt, recorded with the send result (R1.3).
     let sendResult = 'sent-direct';
     try {
       await this.deps.send(topicId, body);
@@ -543,95 +299,7 @@ export class ReapNotifier {
         `The durable-delivery guarantee degraded to one direct attempt (${sendResult}).`,
       );
     } catch {
-      // degradation reporting is best-effort
+      // @silent-fallback-ok — reporting the degradation is best-effort; the outcome is recorded above.
     }
-  }
-
-  // ── v2 formatting (R1.2 — plain English, no API pointers) ───────────
-
-  private formatTopicNotice(agg: TopicAggregate): string {
-    const lines: string[] = [];
-    if (agg.count === 1 && agg.detail.length === 1) {
-      const ev = agg.detail[0];
-      if (ev.autonomousRunActive) {
-        const left = formatRunRemaining(ev.runRemainingSeconds);
-        lines.push(
-          `🔄 Your session ${literal(ev.session.name)} was recycled at its per-session lifetime cap` +
-            (left ? ` — your autonomous run has ${left} left` : ` — your autonomous run is still active`) +
-            `, so no work was lost. I'll pick it back up on my next turn — send a message if I stay quiet.`,
-        );
-      } else {
-        lines.push(`🪦 Your session ${literal(ev.session.name)} was shut down — ${plainEnglishReason(ev.reason)}.`);
-      }
-      if (ev.midWork) {
-        lines.push(`It was in the middle of work when it was stopped.`);
-      }
-      if (this.safeResumeQueued(ev.session.tmuxSession)) {
-        lines.push(`A restart is queued: once the machine has recovered, I'll bring it back to pick the work up.`);
-      }
-      return lines.join('\n');
-    }
-    // Multiple reaps on one topic (or detail dropped in a storm): counts first.
-    const header = agg.detail.length > 0
-      ? `🪦 ${agg.count} of this topic's sessions were shut down:`
-      : `🪦 ${agg.count} of this topic's sessions were shut down (details were trimmed in a busy window — every shutdown is still recorded).`;
-    lines.push(header);
-    for (const ev of agg.detail.slice(-5)) {
-      lines.push(`• ${literal(ev.session.name)} — ${reapDetailClause(ev)}${ev.midWork ? ' (mid-work)' : ''}`);
-    }
-    if (agg.detail.length > 5) {
-      lines.push(`(showing the latest 5 of ${agg.detail.length})`);
-    }
-    if (agg.midWorkCount > 0) {
-      lines.push(`${agg.midWorkCount} ${agg.midWorkCount === 1 ? 'was' : 'were'} mid-work.`);
-    }
-    if (agg.resumeQueuedCount > 0) {
-      lines.push(`${agg.resumeQueuedCount} restart${agg.resumeQueuedCount === 1 ? ' is' : 's are'} queued for when the machine recovers.`);
-    }
-    return lines.join('\n');
-  }
-
-  private formatUnboundNotice(unbound: TopicAggregate): string {
-    const lines = [`🪦 ${unbound.count} background session${unbound.count === 1 ? ' was' : 's were'} shut down:`];
-    for (const ev of unbound.detail.slice(-5)) {
-      lines.push(`• ${literal(ev.session.name)} — ${reapDetailClause(ev)}${ev.midWork ? ' (mid-work)' : ''}`);
-    }
-    if (unbound.count > unbound.detail.length) {
-      lines.push(`(showing ${Math.min(5, unbound.detail.length)} of ${unbound.count})`);
-    }
-    return lines.join('\n');
-  }
-
-  private formatCrossTopicIndex(affected: Map<number, TopicAggregate>, overflow: number): string {
-    const total = [...affected.values()].reduce((n, a) => n + a.count, 0);
-    const parts = [...affected.entries()].slice(0, 20).map(([topicId, agg]) => `${topicRef(topicId)} (${agg.count})`);
-    const more = affected.size > 20 ? `, +${affected.size - 20} more topics` : '';
-    const overflowNote = overflow > 0 ? ` (+${overflow} past the tracking cap)` : '';
-    return `Index: ${total} session${total === 1 ? '' : 's'} across ${affected.size} topics${overflowNote} — ${parts.join(', ')}${more}. Each affected topic got its own notice.`;
-  }
-
-  // ── Legacy formatting (byte-compatible) ──────────────────────────────
-
-  private formatSingleLegacy(ev: ReapEvent): string {
-    if (ev.autonomousRunActive) {
-      const left = formatRunRemaining(ev.runRemainingSeconds);
-      return `🔄 Session ${literal(ev.session.name)} was recycled at its lifetime cap`
-        + (left ? ` — its autonomous run has ${left} left` : ` — its autonomous run is still active`)
-        + `; no work was lost — it resumes on its next turn.`;
-    }
-    return `🪦 Session ${literal(ev.session.name)} was shut down — ${literal(ev.reason)}. `
-      + `See the reap-log (\`GET /sessions/reap-log\`) for the full record.`;
-  }
-
-  private formatBurstLegacy(count: number, detail: ReapEvent[]): string {
-    const lines = detail.map((e) => `• ${literal(e.session.name)} — ${literal(e.reason)}`);
-    const shownNote = count > detail.length
-      ? `\n\n(showing the latest ${detail.length}; full list in the reap-log)`
-      : '';
-    return `🪦 ${count} session${count === 1 ? '' : 's'} shut down in the last `
-      + `${Math.round(this.opts.coalesceWindowMs / 1000)}s:\n\n`
-      + lines.join('\n')
-      + shownNote
-      + `\n\nFull record: \`GET /sessions/reap-log\`.`;
   }
 }

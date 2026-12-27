@@ -20,7 +20,7 @@ export const EMITTER_CATEGORIES = {
   "src/monitoring/BurnAlertDelivery.ts": "spend-alert",
   "src/monitoring/DiskStewardPoster.ts": "disk-steward",
   "src/monitoring/QuotaNotifier.ts": "spend-alert",
-  "src/monitoring/ReapNoticeDrain.ts": "reap-notice",
+  "src/monitoring/ReapNoticeDrain.ts": "interrupted-work",
   "src/monitoring/SessionMonitor.ts": "reap-notice",
   "src/monitoring/StallTriageNurse.ts": "uncategorized",
   "src/monitoring/TriageOrchestrator.ts": "uncategorized",
@@ -43,11 +43,11 @@ export const EMITTER_CATEGORIES = {
 export type NamedProducer = 'spend-alert-dispatcher' | 'quota-notifier' | 'reap-notifier' | 'promise-notice' | 'profile-confirmation';
 export const NAMED_EMITTERS: Partial<Record<keyof typeof EMITTER_CATEGORIES, Partial<Record<NamedProducer, NotificationCategoryId>>>> = {
   'src/server/AgentServer.ts': { 'spend-alert-dispatcher': 'spend-alert' },
-  'src/commands/server.ts': { 'reap-notifier': 'reap-notice' },
+  'src/commands/server.ts': { 'reap-notifier': 'interrupted-work' },
   // The commitment check-in / late-promise reminder: the agent's own promise to the person, in that
   // person's conversation (docs/specs/overdue-promise-follow-through.md §3.5).
   'src/server/routes.ts': { 'promise-notice': 'promise-notice', 'profile-confirmation': 'owner-decision' },
-  'src/messaging/telegramSendSideComposition.ts': { 'quota-notifier': 'spend-alert', 'reap-notifier': 'reap-notice' },
+  'src/messaging/telegramSendSideComposition.ts': { 'quota-notifier': 'spend-alert', 'reap-notifier': 'interrupted-work' },
 };
 export function notificationStamper(moduleId: keyof typeof EMITTER_CATEGORIES, producerId?: NamedProducer): () => OutboundEnvelope {
   const registered = producerId ? NAMED_EMITTERS[moduleId]?.[producerId] : EMITTER_CATEGORIES[moduleId];

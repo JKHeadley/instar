@@ -33,11 +33,10 @@ function makeWiredNotifier(topicForSession: Record<string, number>) {
   const n = new ReapNotifier(
     {
       resolveTopic: (tmux) => topicForSession[tmux] ?? null,
-      lifelineTopic: () => 999,
+      mainConversation: () => 999,
       send: () => {},
       enqueueNotice: (input) => { rows.push({ topic_id: input.topic_id, text: input.text }); return true; },
       recordNotify: () => {},
-      summaryReleaseAt: (now) => now + 10 * 60_000,
       // The production wiring (server.ts): topic → real run-window read.
       autonomousRunActiveFor: (tmux) => {
         const topic = topicForSession[tmux];
@@ -46,7 +45,7 @@ function makeWiredNotifier(topicForSession: Record<string, number>) {
       },
       now: () => new Date('2026-06-14T06:57:00Z').getTime(),
     },
-    { enabled: true, coalesceWindowMs: 60_000, maxBuffer: 100, perTopic: true, maxImmediatePerFlush: 5, drainEnabled: true },
+    { enabled: true, drainEnabled: true },
   );
   return { n, rows };
 }
@@ -64,26 +63,19 @@ afterEach(() => {
 });
 
 describe('Honest Session Recycle — real helper composed with real notifier', () => {
-  it('age-limit reap of a topic with a real in-flight run renders the honest recycle copy', async () => {
-    writeRun('13481', 86400, '2026-06-13T18:40:00Z'); // ~11h43m left at the frozen now
+  it('an age-limit closing of a topic with a real in-flight run is not told: the run goes on by itself', async () => {
+    writeRun('13481', 86400, '2026-06-13T18:40:00Z'); // hours left at the frozen now
     const { n, rows } = makeWiredNotifier({ 'echo-instar-exo': 13481 });
-    n.onReaped({ session: { name: 'instar-exo', tmuxSession: 'echo-instar-exo' }, reason: 'age-limit', disposition: 'terminal' });
+    n.onReaped({ session: { name: 'instar-exo', tmuxSession: 'echo-instar-exo' }, reason: 'age-limit', disposition: 'terminal', midWork: true });
     await n.flush();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].topic_id).toBe(13481);
-    expect(rows[0].text).toContain('🔄');
-    expect(rows[0].text).toContain('recycled');
-    expect(rows[0].text).toMatch(/11h 4\dm left/); // real computed remaining
-    expect(rows[0].text).not.toContain('maximum allowed runtime');
+    expect(rows).toEqual([]);
   });
 
-  it('age-limit reap of a topic with NO autonomous run file gets the terminal death copy', async () => {
-    // No run written for topic 555.
+  it('an age-limit closing in the middle of work with NO run file is told', async () => {
     const { n, rows } = makeWiredNotifier({ 'echo-bg': 555 });
-    n.onReaped({ session: { name: 'bg', tmuxSession: 'echo-bg' }, reason: 'age-limit', disposition: 'terminal' });
+    n.onReaped({ session: { name: 'bg', tmuxSession: 'echo-bg' }, reason: 'age-limit', disposition: 'terminal', midWork: true });
     await n.flush();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text).toContain('🪦');
-    expect(rows[0].text).toContain('maximum allowed runtime');
+    expect(rows.map((r) => r.topic_id)).toEqual([555]);
+    expect(rows[0].text).toContain('I had reached the longest time I may run in one go');
   });
 });

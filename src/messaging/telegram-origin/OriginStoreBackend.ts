@@ -9,6 +9,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
 import { PendingRelayStore } from '../pending-relay-store.js';
+import { REAP_NOTIFY_DELIVERY_PREFIX, REAP_NOTIFY_DELIVERY_PREFIX_UPPER } from '../reap-notice-delivery-id.js';
 import { isBootBeaconBody, legacyAttributionValid, snapshotLegacyOrigin } from './OriginLegacy.js';
 import { receiptMessageIds, suppressionReason } from './OriginOperationOutcome.js';
 import { readPolicyVerdict } from './OriginPolicyVerdict.js';
@@ -514,8 +515,11 @@ export class OriginStoreBackend {
       .run(input.diagnosis === undefined ? 'unavailable' : 'complete', Date.now(), input.diagnosis ?? null, input.originId).changes === 1;
   }
 
+  /** Every waiting legacy row except the `reap-notify:` lane: those rows belong to ReapNoticeDrain alone
+   * (the same split as PendingRelayStore.selectClaimable), and one taken here was closed unsent. */
   legacyCandidates(): OriginLegacySnapshot[] {
-    const rows = this.db.prepare("SELECT * FROM entries WHERE entry_kind='legacy' AND state IN ('queued','claimed','delivered-ambiguous') ORDER BY attempted_at LIMIT 100").all();
+    const rows = this.db.prepare(`SELECT * FROM entries WHERE entry_kind='legacy' AND state IN ('queued','claimed','delivered-ambiguous')
+      AND NOT (delivery_id >= ? AND delivery_id < ?) ORDER BY attempted_at LIMIT 100`).all(REAP_NOTIFY_DELIVERY_PREFIX, REAP_NOTIFY_DELIVERY_PREFIX_UPPER);
     return rows.map(row => snapshotLegacyOrigin(row as import('../pending-relay-store.js').PendingRelayRow));
   }
   /** Reclassify the existing queue row inside the admission transaction. No

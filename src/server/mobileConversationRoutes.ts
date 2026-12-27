@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
@@ -45,7 +46,7 @@ import { deviceKeyOf } from '../core/MobileDeviceKeys.js';
 import { Router, type Request, type Response } from 'express';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
+import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, isMobileNativeEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
 import { conversationOwnerFor, validConversationOwner, type ConversationOwner } from '../core/MobilePeople.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
 import { transcriptForDelivery } from '../core/AppConversationService.js';
@@ -67,7 +68,7 @@ import { getAppPoolMoves } from '../core/appConversationMove.js';
 import { cleanText } from '../core/MobilePairing.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { RouteContext } from './routes.js';
-import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch, signedReadUnauthorized } from './poolPeerFetch.js';
 import { deviceTextForRow } from '../core/appPlatformMedia.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
 import { ConversationUnreadService, type Reader, type UnreadFields } from '../core/ConversationUnreadService.js';
@@ -223,6 +224,27 @@ function strictIso(v: unknown): string | undefined {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }
 
+// An absent service alone says nothing about an old store. Attest only on a
+// machine with neither a configured source nor evidence of a previous one.
+export function emptyDisabledConversationList(deps: MobileConversationRouteDeps): boolean {
+  if (deps.service || isMobileNativeEnabled(deps.config) || deps.telegramTopics || deps.slackConversations
+    || !Array.isArray(deps.config.messaging) || deps.config.messaging.length || !deps.config.stateDir) return false;
+  try {
+    const names = readdirSync(deps.config.stateDir);
+    return !names.some(name => /^(app-conversations|telegram-messages|topic-session-registry|slack-messages|agent-telegram)([.-]|$)/i.test(name));
+  } catch { // @silent-fallback-ok — a failed inventory keeps the machine in the missing list
+    return false;
+  }
+}
+
+export function conversationPeerFailure(err: unknown): string {
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return 'deadline';
+  if (signedReadUnauthorized(err)) return 'read-refused';
+  if (err instanceof Error && err.message.startsWith('signed pool read refused:')) return 'signed-read-failed';
+  if (err instanceof SyntaxError) return 'invalid-response';
+  return 'unreachable';
+}
+
 const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
@@ -244,13 +266,23 @@ async function fetchPeers<T>(
         headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
       });
       if (r.status === 404) return;
-      if (!r.ok) { failed.push({ machineId: p.machineId, reason: r.status === 503 ? 'off' : `http-${r.status}` }); return; }
+      if (r.status === 503 && pathFor.startsWith('/mobile/conversations?')) {
+        const body = await r.text();
+        if (Buffer.byteLength(body) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
+        const details = JSON.parse(body || '{}');
+        if (details?.error === 'native-conversations-off') {
+          if (details.emptyLocalList === true) answered.add(p.machineId);
+          else failed.push({ machineId: p.machineId, reason: 'off' });
+          return;
+        }
+      }
+      if (!r.ok) { failed.push({ machineId: p.machineId, reason: r.status === 503 && !pathFor.startsWith('/mobile/conversations?') ? 'off' : `http-${r.status}` }); return; }
       const text = await r.text();
       if (Buffer.byteLength(text) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
       results.push(take(JSON.parse(text) as Record<string, unknown>, p.machineId));
       answered.add(p.machineId);
     } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
-      failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
+      failed.push({ machineId: p.machineId, reason: conversationPeerFailure(err) });
     }
   }));
   return { results, failed, answered, allAnswered: knownPeers.every((p) => answered.has(p.machineId)) };
@@ -698,6 +730,11 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
 
   router.get('/mobile/conversations', async (req: Request, res: Response) => {
     try {
+    if (!svc && req.query.scope === undefined && principalOf(req).kind === 'token' && emptyDisabledConversationList(deps)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({ error: 'native-conversations-off', emptyLocalList: true, detail: 'App conversations are turned off on this agent.' });
+      return;
+    }
     if (!readGate(req, res)) return;
     if (req.query.scope !== undefined && req.query.scope !== 'pool') { res.status(400).json({ error: 'invalid-scope' }); return; }
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));

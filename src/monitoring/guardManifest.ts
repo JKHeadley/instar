@@ -401,7 +401,7 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     process: 'server',
     expectRuntime: false,
     component: 'ReapNotify',
-    description: 'User-facing notice when a session is autonomously shut down.',
+    description: 'User-facing notice when work is stopped before it is finished and does not start again by itself.',
   },
   {
     key: 'monitoring.greenPrAutoMerge.enabled',

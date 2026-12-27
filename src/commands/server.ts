@@ -43,6 +43,7 @@ import { resolveFailureReplicationTransport, isFailureReplicationKindAllowed, fi
  * the boot-time TCC-protected path detection + /guards row (see the
  * TccProtectedPathGuard block beside the worktree detector).
  */
+import { CHIEF_OF_STAFF_TOPIC_STATE_KEY } from '../messaging/ChiefOfStaffTopic.js';
 import { configureClaudeChildAuth, configureClaudeReviewerLogin, sweepClaudeAuthEnvFiles } from '../core/claudeChildAuth.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
 import { holdSetupForSession } from '../recommended/setupState.js';
@@ -525,7 +526,7 @@ import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.
 import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
 import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 import { timedTick } from '../core/eventLoopSpans.js';
-import { projectConversationLink } from '../core/messageLinks.js';
+import { projectConversationLink, telegramTopicLink } from '../core/messageLinks.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -13468,6 +13469,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     // "restart is queued" copy (honest-session-state-surfaces Finding (c)): a
     // paused queue won't revive yet, so the claim is suppressed while paused.
     let resumeClaimableForSession: (tmuxSession: string) => boolean = () => false;
+    // Read when a notice is due: a conversation that runs here again, or that another machine has taken
+    // over, needs no notice. A throw or an unknown owner leads to the notice.
+    const interruptedWorkGoesOn = (topicId: number): boolean => {
+      const running = telegram?.getSessionForTopic(topicId);
+      if (running && sessionManager.isSessionAlive(running)) return true;
+      const owner = _ownershipReadForDrain?.(String(topicId));
+      return !!owner && !!_meshSelfId && owner.status === 'active' && owner.ownerMachineId !== _meshSelfId;
+    };
     const reapNotifier = new ReapNotifier(
       {
         resolveTopic: (tmuxSession) => {
@@ -13476,9 +13485,25 @@ export async function startServer(options: StartOptions): Promise<void> {
           const n = typeof t === 'number' ? t : Number(t);
           return Number.isFinite(n) ? n : null;
         },
-        lifelineTopic: () => telegram?.getLifelineTopicId() ?? null,
-        // Legacy + fallback transport → through the formatter/tone-gate
-        // (HTML-escaped, quiet-hours aware). The notifier already coalesces.
+        mainConversation: () => {
+          const chief = Number(state.get<number>(CHIEF_OF_STAFF_TOPIC_STATE_KEY));
+          return Number.isSafeInteger(chief) && chief > 1 ? chief : telegram?.getLifelineTopicId() ?? null;
+        },
+        linkFor: (topicId) => {
+          const link = telegram ? telegramTopicLink({ chatId: telegram.getChatId(), topicId }) : null;
+          return link?.ok ? link.url : null;
+        },
+        tellAgents: (session, reason) => {
+          DegradationReporter.getInstance().report({
+            feature: 'interrupted-background-work',
+            primary: 'work runs to its end, or the restart queue starts it again',
+            fallback: 'recorded for agents; no person is told, because it has no conversation',
+            reason: `session "${session}" was closed in the middle of work (${reason}) with no restart in line`,
+            impact: 'This background work stays unfinished until an agent picks it up.',
+          });
+        },
+        // Fallback transport → through the formatter/tone-gate (HTML-escaped,
+        // quiet-hours aware). The notifier already bundles.
         send: (topicId, text) => notify('SUMMARY', 'session-reap', text, topicId, { producerId: 'reap-notifier', author: unknownAutomationAuthor('reap-reason-author-unavailable') }),
         enqueueNotice: reapNoticeStore
           ? (input) => reapNoticeStore!.enqueue({
@@ -13489,7 +13514,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               next_attempt_at: input.next_attempt_at,
             })
           : undefined,
-        // Last resort when there is no lifeline topic. The gateway already
+        // For Slack conversations, and when there is no main conversation. The gateway already
         // reaches whichever platform this agent actually uses, so a Slack-only
         // agent stops dropping every unbound-session notice it produces
         // (indra, 2026-10-20: repeated no-topic outcomes, nothing delivered).
@@ -13510,7 +13535,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             void telegram?.createAttentionItem({
               id: 'reap-notice-no-destination',
               title: 'Notices about interrupted work have nowhere to go',
-              summary: 'no lifeline topic and no fallback channel',
+              summary: 'no main conversation and no fallback channel',
               description: detail,
               category: 'session',
               priority: 'HIGH',
@@ -13520,23 +13545,19 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         recordNotify: (e) => reapLog.recordNotify(e),
         quietHoursEndAt: (now) => notificationBatcher.quietHoursEndAt(now),
-        summaryReleaseAt: (now) => notificationBatcher.nextSummaryReleaseAt(now),
-        // Finding (c): the user-facing "restart is queued" copy reads the
-        // CLAIMABILITY predicate (false while paused), NOT the ownership one.
+        // Reads the CLAIMABILITY predicate (false while the queue is paused or only
+        // watches), NOT the ownership one: a restart nobody carries out is no restart.
         resumeQueuedFor: (tmuxSession) => resumeClaimableForSession(tmuxSession),
-        // Honest-recycle (honest-session-recycle-spec): tell ReapNotifier whether
-        // this session's topic has an ACTIVE autonomous run (and how long is left),
-        // so an age-limit RECYCLE of a still-active run reads as a continuation
-        // instead of a "reached its maximum allowed runtime" death. Read here at
-        // the wiring layer (which has the autonomous state) — SessionManager's kill
-        // chokepoint is untouched. Returns null ⇒ legacy death copy (safe default).
+        workGoesOn: interruptedWorkGoesOn,
+        // An active autonomous run outlives an age-limit closing (honest-session-recycle-spec):
+        // it goes on by itself, so there is nothing to tell. Null leads to a notice.
         autonomousRunActiveFor: (tmuxSession) => {
           try {
             const t = telegram?.getTopicForSession(tmuxSession);
             if (t == null) return null;
             return autonomousRunRemainingForTopic(config.stateDir, t);
           } catch {
-            // Fail toward the legacy death copy — never silence the notice.
+            // @silent-fallback-ok — null leads to a notice, never to silence.
             return null;
           }
         },
@@ -13554,9 +13575,6 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       {
         enabled: config.monitoring?.reapNotify?.enabled ?? true,
-        coalesceWindowMs: config.monitoring?.reapNotify?.coalesceWindowMs ?? 60_000,
-        perTopic: config.monitoring?.reapNotify?.perTopic ?? true,
-        maxImmediatePerFlush: config.monitoring?.reapNotify?.maxImmediatePerFlush ?? 5,
         drainEnabled: config.monitoring?.reapNotify?.drainEnabled ?? true,
       },
     );
@@ -13575,6 +13593,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           return withNotificationEnvelope(stampReapNotification(), async () => (telegram)!.sendToTopic(topicId, text));
         }),
         recordNotify: (e) => reapLog.recordNotify(e),
+        workGoesOn: interruptedWorkGoesOn,
         emitAttention: async (item) => {
           if (!telegram) return;
           await telegram.createAttentionItem({
@@ -41502,6 +41521,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       commitmentTracker.stop();
       commitmentSentinel?.stop();
       shutdownStep = 'notification-flush';
+      await reapNotifier.flush(); // An open window becomes durable rows; the next start delivers them
       await notificationBatcher.flushAll(); // Drain pending notifications before exit
       notificationBatcher.stop();
       retryManager.stop();

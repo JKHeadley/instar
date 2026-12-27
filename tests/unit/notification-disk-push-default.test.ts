@@ -22,9 +22,28 @@ function setup(config: SelectivityConfig) {
 }
 const disk = { origin: 'automated' as const, category: 'disk-steward' as const, sourceContext: 'src/monitoring/DiskStewardPoster.ts' };
 
+describe('interrupted work reaches its own conversation', () => {
+  const cut = { origin: 'automated' as const, category: 'interrupted-work' as const, sourceContext: 'src/commands/server.ts#reap-notifier' };
+  it('is delivered with no owner choice, and never moved to another conversation', () => {
+    const { gate } = setup({ enabled: true, dryRun: false });
+    gate.pushDestination = () => ({ chatId: '-1001', topicId: 5 });
+    expect(gate.decide(42, cut).decision).toBe('deliver-push');
+    expect(gate.destination(cut, 42)).toBeNull();
+    expect(gate.destination(disk, 42)).toEqual({ chatId: '-1001', topicId: 5 });
+  });
+  it.each(['interrupted-work', 'reap-notice'] as const)('an owner who switched off %s keeps it off', (category) => {
+    const { gate } = setup({ enabled: true, dryRun: false, push: { categories: { [category]: false } } });
+    expect(gate.decide(42, cut)).toMatchObject({ decision: 'record', reason: 'quiet-default' });
+  });
+  it('the other notices about sessions stay quiet', () => {
+    const { gate } = setup({ enabled: true, dryRun: false });
+    expect(gate.decide(42, { ...cut, category: 'reap-notice' })).toMatchObject({ decision: 'record', reason: 'quiet-default' });
+  });
+});
+
 describe('disk notices push by default', () => {
-  it('only the disk category is default-push', () => {
-    expect([...DEFAULT_PUSH_CATEGORIES]).toEqual(['disk-steward']);
+  it('only disk space and interrupted work are default-push', () => {
+    expect([...DEFAULT_PUSH_CATEGORIES]).toEqual(['disk-steward', 'interrupted-work']);
     expect(categoryPushes({}, 'disk-steward')).toBe(true);
     expect(categoryPushes({}, 'job-status')).toBe(false);
   });
