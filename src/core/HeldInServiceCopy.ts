@@ -11,7 +11,7 @@
  * restored from such a local copy.
  *
  * Authority: over its OWN folders only. It removes an older copy only when the creation record
- * owns it by device + inode + nonce + package digest, re-checked immediately before removal,
+ * owns it by directory, inode, nonce and package digest, re-checked immediately before removal,
  * and never a hand-made copy. The live install is only read. Every pass holds the restore
  * helper's own lock, so a copy, a retirement and a restore never overlap.
  */
@@ -70,7 +70,7 @@ export const HELD_COPY_ATTEMPTS = Object.freeze({
 });
 
 export interface CopyAttempts {
-  /** The build identity: version, package digest, live folder dev and ino. */
+  /** The build identity: version, package digest, live folder inode. */
   buildKey: string;
   count: number;
   /** Epoch ms of the last attempt. */
@@ -78,7 +78,7 @@ export interface CopyAttempts {
 }
 
 export function heldCopyBuildKey(b: { version: string; pkgSha: string; dev: string; ino: string }): string {
-  return `${b.version}|${b.pkgSha}|${b.dev}|${b.ino}`;
+  return `${b.version}|${b.pkgSha}|${b.ino}`;
 }
 
 /**
@@ -527,11 +527,11 @@ export class HeldInServiceCopy {
    * Remove one of our own temp folders, only when it is a real directory with the recorded identity.
    * The marker goes last: a removal that stops halfway leaves a folder the next pass still knows as ours.
    */
-  private async removeOwnTemp(p: PendingEntry, preserved: string[]): Promise<void> {
+  private async removeOwnTemp(p: PendingEntry, preserved: string[], resumed = false): Promise<void> {
     const dir = this.tempPath(p.kind, p.nonce);
     const st = await bigStat(dir);
     if (!st) return;
-    if (!st.isDirectory() || String(st.dev) !== p.dev || String(st.ino) !== p.ino || readMarkerSync(dir)?.nonce !== p.nonce) {
+    if (!st.isDirectory() || (resumed ? st.dev !== fs.statSync(this.stateDir, { bigint: true }).dev : String(st.dev) !== p.dev) || String(st.ino) !== p.ino || readMarkerSync(dir)?.nonce !== p.nonce) {
       preserved.push(path.basename(dir));
       return;
     }
@@ -541,16 +541,18 @@ export class HeldInServiceCopy {
     rm(dir);
   }
 
+  // The OS may renumber a volume at boot. Compare a saved copy to its parent on this boot.
+  // The live install must still keep its original device and inode throughout a pass.
   /** Bring the record in line with the disk before anything else. */
   private async reconcile(preserved: string[]): Promise<void> {
     const rec = this.readRecord();
     if (rec.pending?.kind === 'retiring') {
       // A pass died during a retirement. The copy entry is still in the record (it is dropped only
       // after removal); the retiring folder gets the FULL retire test again (directory, place,
-      // device and inode, marker nonce, package digest) before any recursive removal. Any doubt,
+      // current volume and inode, marker nonce, package digest) before any recursive removal. Any doubt,
       // or no entry to test against, preserves it.
       const p = rec.pending;
-      const entry = rec.copies.find((c) => c.nonce === p.nonce && c.dev === p.dev && c.ino === p.ino);
+      const entry = rec.copies.find((c) => c.nonce === p.nonce && c.ino === p.ino);
       const dir = this.tempPath('retiring', p.nonce);
       const why = entry ? this.ownedSync(entry, dir) : 'no-record-entry';
       if (why === 'missing') { /* already removed before the death */ } else if (why) {
@@ -562,7 +564,7 @@ export class HeldInServiceCopy {
       if (entry) rec.copies = rec.copies.filter((c) => c !== entry);
       rec.pending = null;
     } else if (rec.pending) {
-      await this.removeOwnTemp(rec.pending, preserved);
+      await this.removeOwnTemp(rec.pending, preserved, true);
       rec.pending = null;
     }
     const keep: HeldCopyEntry[] = [];
@@ -572,7 +574,7 @@ export class HeldInServiceCopy {
       if (name !== e.name) continue; // a forged name owns nothing
       const st = await bigStat(path.join(this.stateDir, name));
       if (!st) continue; // gone: no longer held, a fresh copy will be made
-      if (!st.isDirectory() || String(st.dev) !== e.dev || String(st.ino) !== e.ino
+      if (!st.isDirectory() || st.dev !== fs.statSync(this.stateDir, { bigint: true }).dev || String(st.ino) !== e.ino
         || readMarkerSync(path.join(this.stateDir, name))?.nonce !== e.nonce) { preserved.push(name); continue; }
       const dir = path.join(this.stateDir, name);
       if (!fs.existsSync(path.join(dir, '.gitignore')) && !this.ownedSync(e, dir)) {
@@ -647,8 +649,7 @@ export class HeldInServiceCopy {
         return { outcome: 'conflict', version: live.version, reason: `occupant-does-not-verify:${err instanceof PassStop ? err.reason : 'error'}` };
       }
       const rec = this.readRecord();
-      const own = rec.copies.find((c) => c.name === name && c.dev === String(finalSt.dev) && c.ino === String(finalSt.ino)
-        && readMarkerSync(final)?.nonce === c.nonce);
+      const own = rec.copies.find((c) => c.name === name && this.ownedSync(c, final) === null);
       const retired = await this.retireOlder(live, generation, name, preserved);
       return { outcome: own ? 'held' : 'held-not-product-made', version: live.version, bytes: liveManifest.bytes, ...(retired.length ? { retired } : {}) };
     }
@@ -759,7 +760,7 @@ export class HeldInServiceCopy {
     try { st = fs.lstatSync(dir, { bigint: true }); } catch (err) { return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'stat-failed'; } // @silent-fallback-ok: a stat error is a named reason and prevents removal in this pass; only ENOENT reads as missing
     if (!st.isDirectory()) return 'not-a-directory';
     if (path.dirname(dir) !== this.stateDir) return 'outside-state-dir';
-    if (String(st.dev) !== e.dev || String(st.ino) !== e.ino) return 'identity-differs';
+    if (st.dev !== fs.statSync(this.stateDir, { bigint: true }).dev || String(st.ino) !== e.ino) return 'identity-differs';
     if (readMarkerSync(dir)?.nonce !== e.nonce) return 'owner-marker-differs';
     try { if (sha256FileSync(path.join(dir, 'node_modules', 'instar', 'package.json')) !== e.pkgSha) return 'package-differs'; } catch { return 'package-unreadable'; } // @silent-fallback-ok: a named reason; every caller keeps the folder on any reason
     return null;

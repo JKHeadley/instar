@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { HeldInServiceCopy, OWNER_MARKER, heldCopyName, heldCopyAttemptDue, heldCopyAttemptSpent, HELD_COPY_ATTEMPTS, type HeldCopyDeps } from '../../src/core/HeldInServiceCopy.js';
+import { HeldInServiceCopy, OWNER_MARKER, heldCopyName, heldCopyBuildKey, heldCopyAttemptDue, heldCopyAttemptSpent, HELD_COPY_ATTEMPTS, type HeldCopyDeps } from '../../src/core/HeldInServiceCopy.js';
 import { buildSync } from 'esbuild';
 import { guardedSwap, readSwapGeneration, bumpSwapGeneration, withShadowSwapLock, ShadowSwapBusyError, ShadowSwapUnsafeError, SWAP_LOCK_NAME, SWAP_GENERATION_REL, INITIAL_GENERATION } from '../../src/core/shadowSwapLock.js';
 import { spawnSync } from 'node:child_process';
@@ -252,6 +252,25 @@ describe('replacing the older copy', () => {
     return h;
   }
 
+  it('recognises and retires our copy after a restart changes the disk number', async () => {
+    const version = '1.3.10-dev.1';
+    await madeAt(version);
+    const rec = record();
+    rec.copies[0].dev = String(BigInt(rec.copies[0].dev) + 1n);
+    writeRecord(rec);
+    expect((await make(() => version).pass()).outcome).toBe('held');
+    setVersion('1.3.11-dev.2');
+    const next = await make(() => '1.3.11-dev.2').pass();
+    expect(next.retired).toEqual([heldCopyName(version)]);
+    expect(names()).not.toContain(heldCopyName(version));
+  });
+
+  it('keeps the attempt budget when only the disk number changes', () => {
+    const build = { version: '1.3.10', pkgSha: 'a'.repeat(64), dev: '11', ino: '123' };
+    expect(heldCopyBuildKey({ ...build, dev: '12' })).toBe(heldCopyBuildKey(build));
+    expect(heldCopyBuildKey({ ...build, ino: '456' })).not.toBe(heldCopyBuildKey(build));
+  });
+
   it('after the new copy verifies, the older copy this module made is moved out of the helper prefix and removed', async () => {
     await madeAt('1.3.10-dev.1');
     guardedSwap(stateDir, () => undefined); // an update promotes the next build
@@ -382,7 +401,7 @@ describe('restart and repair', () => {
     fs.mkdirSync(staging);
     fs.writeFileSync(path.join(staging, OWNER_MARKER), JSON.stringify({ nonce, version: '1.3.10-dev.1' }));
     const st = fs.statSync(staging, { bigint: true });
-    writeRecord({ v: 1, copies: [], pending: { kind: 'staging', nonce, dev: String(st.dev), ino: String(st.ino) } });
+    writeRecord({ v: 1, copies: [], pending: { kind: 'staging', nonce, dev: String(st.dev + 1n), ino: String(st.ino) } });
     leaveKilledPassLock();
     const r = await make(() => '1.3.10-dev.1').pass();
     expect(r.outcome).toBe('made');
@@ -429,6 +448,9 @@ describe('restart and repair', () => {
 
     it('a retiring folder that passes the full retire test is removed and its entry dropped', async () => {
       const { retiring, entryName } = await interruptedRetire();
+      const rec = record();
+      rec.copies[0].dev = String(BigInt(rec.copies[0].dev) + 1n);
+      writeRecord(rec);
       expect((await make(() => '1.3.11-dev.2').pass()).outcome).toBe('made');
       expect(fs.existsSync(retiring)).toBe(false);
       expect(record().copies.map((c) => c.name)).not.toContain(entryName);
