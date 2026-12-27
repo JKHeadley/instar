@@ -797,7 +797,7 @@ const RULE_ORDER: GrowthRuleId[] = ['R1', 'R7', 'R6', 'R2', 'R4', 'R5', 'R3'];
 
 const RULE_HEADER: Record<GrowthRuleId, string> = {
   R1: '🔸 Ready to promote',
-  R2: '🔸 Incubation expired (unproven)',
+  R2: '🔸 Review date reached',
   R3: '🔸 Stalling — waiting on you / drifting',
   R4: '🔸 Spec patterns',
   R5: '🔸 Recurring corrections',

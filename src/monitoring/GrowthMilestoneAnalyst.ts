@@ -511,13 +511,13 @@ export class GrowthMilestoneAnalyst {
         });
       } else if (v.classification === 'expired-unproven' && s.rules.incubationExpired) {
         const provedNote = v.proved === 'unknown'
-          ? 'no evidence source is wired, so it cannot prove it ran'
+          ? 'use was not measured because no evidence source was connected'
           : `it has not reached ${s.proofOfLifeMinActivations} activation(s)`;
         findings.push({
           rule: 'R2',
           priority: 'normal',
           subjectId: init.id,
-          title: `${init.title} — incubation expired, unproven`,
+          title: `${init.title} — ${v.proved === 'unknown' ? 'use not measured' : 'incubation expired, unproven'}`,
           detail: `Sat in '${v.stage}' ${rounded}d (window ${windowDays}d) but ${provedNote}. Extend, fix, or kill?`,
           suggestedAction: 'extend-fix-kill',
           stage: v.stage,
@@ -806,14 +806,16 @@ export class GrowthMilestoneAnalyst {
         rule: 'R7',
         priority: 'normal',
         action: 'extend-fix-kill',
-        title: (n) => `${n} staged switch${n === 1 ? '' : 'es'} past its window with nothing to show`,
-        lead: 'The window closed and there is no evidence it ever ran. Extend with a date, fix the evidence, or retire it.',
+        title: (n) => `${n} staged switch${n === 1 ? '' : 'es'} past the review date`,
+        lead: 'The review date passed. Check the usage figures before deciding what to do.',
       },
     ];
 
     for (const c of classes) {
       const matching = entries.filter((e) => e.state === c.state);
       if (matching.length === 0) continue;
+      const missing = matching.filter((entry) => entry.proofOfLife === 'unknown').length;
+      const measurement = missing ? ` Use was not measured for ${missing} of ${matching.length}.` : '';
       const keys = matching.map((e) => e.guardKey).sort();
       const unowned = matching.filter((e) => e.owner === null).length;
       const loadBearingKeys = matching.filter((e) => e.loadBearing).map((e) => e.guardKey).sort();
@@ -841,7 +843,7 @@ export class GrowthMilestoneAnalyst {
         // travel in the structured `affected` field instead (consumed by the
         // dashboard and the read routes, never rendered into a message), and
         // the durable registry holds the per-flag detail.
-        detail: `${c.lead}${ownerNote}${lbNote} The full list is in your dashboard.`.trim(),
+        detail: `${c.lead}${measurement}${ownerNote}${lbNote} The full list is in your dashboard.`.trim(),
         suggestedAction: c.action,
         affected: keys,
         unowned,
@@ -890,7 +892,7 @@ export class GrowthMilestoneAnalyst {
     const calm = findings.length === 0;
     const summary = calm
       ? this.calmSummary(counts, nextWindowClosesInDays)
-      : this.activeSummary(counts);
+      : this.activeSummary(counts, rollout.filter(f => f.rule === 'R2' && f.proved === 'unknown').length);
 
     const digestContext = {
       findings: findings.length,
@@ -1003,12 +1005,14 @@ export class GrowthMilestoneAnalyst {
    * in the digest body; it simply no longer leads, and it is reported last so a
    * reader sees maturity first.
    */
-  private activeSummary(counts: GrowthDigestCounts): string {
+  private activeSummary(counts: GrowthDigestCounts, unmeasured: number): string {
     const parts: string[] = [];
     if (counts.promotionReady) parts.push(`${counts.promotionReady} ready to promote`);
     if (counts.darkWindowElapsed) parts.push(`${counts.darkWindowElapsed} staged switch(es) ready`);
     if (counts.darkLegacyUnproven) parts.push(`${counts.darkLegacyUnproven} dark before anyone was watching`);
-    if (counts.expiredUnproven) parts.push(`${counts.expiredUnproven} expired-unproven`);
+    if (unmeasured) parts.push(`use not measured for ${unmeasured}`);
+    const below = counts.expiredUnproven - unmeasured;
+    if (below) parts.push(`${below} below the usage target`);
     if (counts.darkExpiredUnproven) parts.push(`${counts.darkExpiredUnproven} staged switch(es) past window`);
     if (counts.darkUnowned) parts.push(`${counts.darkUnowned} without an owner`);
     if (counts.specPatterns) parts.push(`${counts.specPatterns} spec pattern(s)`);
