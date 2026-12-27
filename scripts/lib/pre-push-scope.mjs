@@ -283,6 +283,8 @@ export function changedFilesSince(baseRef, opts = {}) {
 const SHARED_SMOKE_INPUT = /^(?:src\/(?:commands\/server\.ts$|server\/routes(?:\.ts$|\/)|localVerify\/)|tests\/(?:setup\/|vitest-setup\.ts$)|vitest[^/]*\.config\.[cm]?[jt]s$|(?:package(?:-lock)?\.json|pnpm-lock\.yaml)$|packages\/[^/]+\/package\.json$)/;
 const SMOKE_TEST = /^tests\/(unit|integration|e2e)\/[a-zA-Z0-9_./-]+\.test\.ts$/;
 const DOC = /\.(?:md|mdx)$/;
+// Nothing imports these, so a search for related tests cannot find any. Programs there (.mjs, .js) do have importers.
+const HOST_DATA = /^\.github\/.*\.(?:ya?ml|json|sh)$/;
 
 export function classifySmokeInputs(changedFiles) {
   const directTests = [];
@@ -296,7 +298,7 @@ export function classifySmokeInputs(changedFiles) {
     directTests,
     deferredE2e,
     sharedInput: changedFiles.find(file => SHARED_SMOKE_INPUT.test(file)) ?? null,
-    hasSourceChange: changedFiles.some(file => !SMOKE_TEST.test(file) && !DOC.test(file)),
+    hasSourceChange: changedFiles.some(file => !SMOKE_TEST.test(file) && !DOC.test(file) && !HOST_DATA.test(file)),
   };
 }
 

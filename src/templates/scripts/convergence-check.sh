@@ -455,7 +455,8 @@ fi
 # never reuse it for rule 8 or any egress decision; it does not prove where a
 # message goes, only that no person-facing route is named in the command.
 # True when: the command targets /messages/send on localhost/127.0.0.1 at 4042
-# or the configured port, AND names no person-facing reply script or route
+# or the configured port (also a port filled in by printf or a variable), or hands
+# "POST /messages/send" to a local API helper that knows the address itself, AND names no person-facing reply script or route
 # anywhere (so a chained operator relay keeps the check).
 SETTLING_AGENT_SEND=""
 SETTLING_PORTS="4042"
@@ -469,7 +470,7 @@ except Exception:
     print("")' "$SETTLING_CFG" 2>/dev/null)
   [ -n "$SETTLING_CFG_PORT" ] && SETTLING_PORTS="4042|$SETTLING_CFG_PORT"
 fi
-if echo "$CONTENT" | grep -qE "https?://(localhost|127\.0\.0\.1):($SETTLING_PORTS)/messages/send([^a-zA-Z0-9_/-]|$)" \
+if echo "$CONTENT" | grep -qE "((^|[^a-zA-Z0-9.-])(localhost|127\.0\.0\.1):($SETTLING_PORTS|%s|\\\$\{?[A-Za-z_]+\}?)|(^|[^a-zA-Z0-9_])POST['\", ]+)/messages/send([^a-zA-Z0-9_/-]|$)" \
   && ! echo "$CONTENT" | grep -qiE "(telegram-reply|slack-reply|app-reply|whatsapp|imessage|send-email|sendmail|email-reply|/telegram/|/slack/|/app/|api\.telegram\.org|slack\.com/api|hooks\.slack\.com|/messages/relay-agent|/email/)"; then
   SETTLING_AGENT_SEND="yes"
 fi
