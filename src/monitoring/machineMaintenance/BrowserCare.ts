@@ -2,9 +2,9 @@
  * Browser and window care (docs/specs/machine-self-maintenance.md, Part B).
  *
  * The ledger of the normal-Chrome browsers this agent opened, and a 15-minute sweep
- * that decides, by the spec's rules, which of them are finished. On a development agent it
+ * that decides, by the spec's rules, which of them are finished. On every agent it
  * asks those to quit, once and never by force; `machineMaintenance.browserCare.dryRun: true`
- * puts it back to only noting. On every other agent it only notes (fleetScope.ts). This file cannot signal a process itself: the one ask is handed in
+ * puts it back to only noting. This file cannot signal a process itself: the one ask is handed in
  * by server.ts, and `tests/unit/machine-maintenance-watch-only.test.ts` holds that. Every
  * verdict is written to `logs/browser-care.jsonl`.
  *

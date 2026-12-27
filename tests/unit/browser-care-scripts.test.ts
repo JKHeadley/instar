@@ -123,6 +123,52 @@ describe('chrome-unsaved.sh page check, run in a real DOM', () => {
     expect(verdict('<div contenteditable="false">hello</div>')).toBe('Nno');
   });
 
+  it('text typed into a frame of the same site is found, also with the focus elsewhere', () => {
+    const framed = (typed: string) => verdict('<iframe></iframe>', (d) => {
+      const inner = (d.querySelector('iframe') as HTMLIFrameElement).contentDocument!;
+      inner.body.innerHTML = '<input>';
+      (inner.querySelector('input') as HTMLInputElement).value = typed;
+    });
+    expect(framed('typed')).toBe('Nyes');
+    expect(framed('')).toBe('Nno');
+  });
+
+  it('a frame of another site is unreadable, however small or hidden; only a known page without fields does not count', () => {
+    const foreign = (attributes = '', field = '') => verdict(`<input><iframe ${attributes}></iframe>`, (d) => {
+      Object.defineProperty(d.querySelector('iframe'), 'contentDocument', { value: null });
+      (d.querySelector('input') as HTMLInputElement).value = field;
+    });
+    expect(foreign('width="300" height="200"')).toBe('Nunreadable');
+    expect(foreign('width="300" height="200"', 'typed')).toBe('Nyes');
+    expect(foreign('style="visibility:hidden"')).toBe('Nunreadable');
+    // A filled form folded away to nothing still holds the text.
+    expect(foreign('width="0" height="0" style="display:none" src="https://pay.example/form"')).toBe('Nunreadable');
+    expect(foreign('style="display:none" src="https://accounts.google.com/RotateCookiesPage?origin=x"')).toBe('Nno');
+    expect(foreign('src="https://www.googletagmanager.com/ns.html?id=x"')).toBe('Nno');
+    expect(foreign('src="https://accounts.google.com/signin"')).toBe('Nunreadable');
+  });
+
+  it('text is found when the page moves the default along with it, and in an open page component', () => {
+    const write = (sel: string) => (d: Document) => {
+      const e = d.querySelector(sel) as HTMLInputElement | HTMLTextAreaElement;
+      e.value = 'typed'; e.defaultValue = 'typed';
+    };
+    expect(verdict('<input>', write('input'))).toBe('Nyes');
+    expect(verdict('<textarea></textarea>', write('textarea'))).toBe('Nyes');
+    expect(verdict('<div></div>', (d) => {
+      const root = (d.querySelector('div') as HTMLElement).attachShadow({ mode: 'open' });
+      root.innerHTML = '<input>';
+      (root.querySelector('input') as HTMLInputElement).value = 'typed';
+    })).toBe('Nyes');
+    expect(verdict('<input value="preset"><textarea>preset</textarea>')).toBe('Nno');
+    // The helper field of a page's own list box: out of reach for people, filled by the page.
+    expect(verdict('<input aria-hidden="true" tabindex="-1">', write('input'))).toBe('Nno');
+    expect(verdict('<input tabindex="-1">', write('input'))).toBe('Nyes');
+    expect(verdict('<input aria-hidden="true">', write('input'))).toBe('Nyes');
+    // A form with a field named "type" answers `.type` with that field, not with a word.
+    expect(verdict('<form><input name="type"></form>')).toBe('Nno');
+  });
+
   it('focus inside a frame is unreadable', () => {
     expect(verdict('<iframe></iframe>', (d) => { (d.querySelector('iframe') as HTMLIFrameElement).tabIndex = 0; (d.querySelector('iframe') as HTMLIFrameElement).focus(); })).toBe('Nunreadable');
   });

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-finished-browsers-and-short-answers-to-a-red-run",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T13:55:43.545Z",
+  "artifactPath": "upgrades/side-effects/group-finished-browsers-and-short-answers-to-a-red-run.md",
+  "artifactSha256": "64b4bbe5638c3b4484403a55ad2b19f4ab6045b7ed75b6210a582377ef6410a5",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/types.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/monitoring/machineMaintenance/BrowserCare.ts",
+    "src/monitoring/machineMaintenance/fleetScope.ts",
+    "src/templates/scripts/browser/chrome-unsaved.sh",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/unit/browser-care-scripts.test.ts",
+    "tests/unit/localVerify/hostRedOwnFiles.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts",
+    "tests/unit/machine-maintenance-watch-only.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections without a new timer or route. The first lets every agent do what one agent did already, only with browsers it opened itself, and makes the check before it stricter; the second keeps a small test run small.",
+  "eli16Path": "upgrades/side-effects/finished-browsers-and-short-answers-to-a-red-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-browsers-and-short-answers-to-a-red-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e2de4d05a8b92867914a117847f3c974c87f8bc46600cade5c00cf0132915e28",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T13:55:44.236Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-maintenance-browser-care.test.ts",
+      "howCaught": "A round checks at most five browsers, asks each one once and never forces it; a case turns red if that changes. One run for each red at GitHub is held by tests/unit/localVerify/hostRedOwnFiles.test.ts."
+    }
+  }
+}

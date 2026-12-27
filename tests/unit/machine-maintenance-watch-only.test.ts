@@ -150,8 +150,8 @@ describe('machine maintenance acts only through the restart actuator', () => {
     // to an entry of this agent's own browser ledger (S856).
     const browserQuit = "askToQuit: (pid) => { try { process.kill(pid, 'SIGTERM'); return true; } catch { return false; } },";
     expect(block.split(browserQuit)).toHaveLength(2);
-    // Only a development agent may close; on every other agent the sweep only notes.
-    expect(block).toContain("normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.ownerParts)");
+    // Every agent whose machine care runs may close its own; the off switch and a throwaway build no sweep.
+    expect(block).toContain("normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.watch)");
     const rest = block.replace(canaryEnd, '').replace(gentleResume, '').replace(browserQuit, '');
     expect(rest).not.toMatch(/process\.kill|\.kill\(/);
     expect(rest).not.toMatch(/\.(kill\w*|stop\w*|cancel\w*|enqueue|pause|refresh\w*|restart\w*|sendInput|injectMessage|shutdown)\(/);

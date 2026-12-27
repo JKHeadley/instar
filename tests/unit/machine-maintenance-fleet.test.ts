@@ -7,6 +7,7 @@
  * development-only list, the guard manifest and the ladder registry agree; and an
  * installed CLAUDE.md section is updated once to say "every agent".
  */
+import { normalizeBrowserCare } from '../../src/monitoring/machineMaintenance/BrowserCare.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -145,9 +146,15 @@ describe('machine maintenance on the fleet: production wiring uses these functio
     }
   });
 
+  it('an ordinary agent asks its own finished browsers to quit, unless its settings say dryRun', () => {
+    const plan = machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, throwaway: false });
+    expect(normalizeBrowserCare(undefined, plan.watch).dryRun).toBe(false);
+    expect(normalizeBrowserCare({ dryRun: true }, plan.watch).dryRun).toBe(true);
+  });
+
   it('controls are gated centrally and the browser sweep follows the master switch', () => {
     expect(block).toContain('controlsWritable: mmScope.machineCareControlsWritable({ enabled: mmEnabled, developmentAgent: config.developmentAgent }),');
-    expect(block).toContain("settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.ownerParts), mmEnabled),");
+    expect(block).toContain("settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined), mmPlan.watch), mmEnabled),");
   });
 
   it('the enrolment offer, Restart now, the actuator and the tap handler are built only when the registered plan says ownerParts', () => {
