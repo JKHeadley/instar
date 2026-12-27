@@ -10,6 +10,7 @@
 import { quotaForecastCard } from './quota-forecast.js';
 import { ACCOUNT_GROUPS, ACCOUNT_SORTS, accountLayoutPreferences, buildAccountsPage, frameworkName, layoutAccounts, resetWords } from './accounts-model.js';
 import { el, setKids, pageHead, askLink, sheet, closeSheet, story, details, note, cantTell, askPin, forgetOperatorSession, firstPaint, arrivalScroll, markNeed } from './ui.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName } from './display-identity.js';
 import { buildAutoRepair, configurePayload, resultWords, resultLines, confirmation } from './auto-repair-model.js';
@@ -466,11 +467,16 @@ async function autoRepairTap(mode, rows, visit, current = () => true) {
     : configurePayload(rows, tickedIds, mode);
   if (body.targets.length === 0) return;
   const title = finish ? 'Finish restarting' : mode === 'unattended' ? 'Turn on automatic sign-in repair' : 'Switch back to asking first';
-  const auth = await askPin({ title, explain: 'This needs a recent PIN unlock. It is kept in this page only until it expires.', adapter: 'session', isCurrent: visit.isCurrent });
-  if (!auth || !current()) return;
+  // Back to asking first makes a permission smaller, so the page's own sign-in is enough; the other two keep the PIN unlock.
+  const smaller = mode === 'approval';
+  const auth = smaller ? null : await askPin({ title, explain: 'This needs a recent PIN unlock. It is kept in this page only until it expires.', adapter: 'session', isCurrent: visit.isCurrent });
+  if ((!auth && !smaller) || !current()) return;
   const status = el('p', { class: 'action-status', role: 'status', text: 'Working…' });
-  const panel = visit.isCurrent() ? sheet({ title }, status) : null;
-  const r = await postJson('/subscription-relogin/configure-pool', body, { 'X-Instar-Operator-Session': auth.session });
+  let panel = visit.isCurrent() ? sheet({ title }, status) : null;
+  const r = smaller ? await sendPageAct('/subscription-relogin/configure-pool', body, { title, explain: 'Repairs ask you first again.', stillWanted: visit.isCurrent, ...PAGE_SIGN_IN })
+    : await postJson('/subscription-relogin/configure-pool', body, { 'X-Instar-Operator-Session': auth.session });
+  if (!r) return;
+  if (smaller && visit.isCurrent() && !panel?.isConnected) panel = sheet({ title }, status); // the PIN sheet took its place
   if (!visit.isCurrent() || !panel?.isConnected) return;
   if (r.status === 401) { forgetOperatorSession(); status.textContent = 'The unlock expired. Tap the button again and enter your PIN.'; return; }
   if (!r.ok || !r.data || !Array.isArray(r.data.results)) { status.textContent = (r.data && r.data.error) || `The server answered ${r.status}.`; return; }

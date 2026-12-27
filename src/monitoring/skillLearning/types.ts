@@ -304,6 +304,8 @@ export interface PendingSummary {
   pendingReason?: 'one-family' | 'rung-unproven' | 'same-family' | 'revert-refused' | 'restored';
   /** Slice 3B (`restored`): shown when the skill had been retired for harm — the operator sees why before confirming the restore. */
   harmReason?: string;
+  /** Restored, and no record says that it was NOT retired for harm: confirming it then keeps the PIN. */
+  harmUnknown?: true;
   /** sha256 of the canonical SKILL.md raw bytes at the time of the snapshot. */
   fileHash: string;
   createdAt: string;

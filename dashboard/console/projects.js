@@ -2,12 +2,13 @@
 // tracks, where it stands, its done list and its cards. One row per project; a row opens in place.
 // Project apps (docs/specs/project-apps.md §3.5): an attached app is one tap from the row's collapsed
 // line with its summary as a second line; the row's details hold the agent's suggestions (Attach /
-// No thanks), Add app, Remove, the recent answers and the pinned-link state. Attach, No thanks and
-// Remove need the owner's dashboard unlock (an operator session); the agent's Bearer alone is refused.
+// No thanks), Add app, Remove, the recent answers and the pinned-link state. Attach needs the
+// owner's PIN unlock; No thanks and Remove take the page's own sign-in. The agent's Bearer alone is refused.
 // SAFETY: every server value goes through textContent via el(); links are console hash routes only.
 
 import { el, askPin, operatorSession, forgetOperatorSession } from './ui.js';
 import { projectsView, appPath, appNavigation, checkAnswerWords } from './projects-model.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { requestId } from './conversation-write-continuity.js';
 
 const DONE_MARK = { pass: '✓', fail: '✗', unknown: '·', waiting: '○' };
@@ -31,9 +32,14 @@ async function post(path, body, session) {
   } catch { return { status: 0, data: {} }; }
 }
 
-const UNLOCK = { title: 'Your PIN', explain: 'Attaching or removing a project app needs a recent PIN unlock. It is kept in this page only until it expires.', adapter: 'session' };
+const UNLOCK = { title: 'Your PIN', explain: 'Attaching a project app needs a recent PIN unlock. It is kept in this page only until it expires.', adapter: 'session' };
 
-/** An owner tap: unlock first when there is no live operator session; a refused proof unlocks once more. */
+/** Taking an app away, or saying no to one, makes access smaller: the page's own sign-in is enough. */
+async function takeAway(path, body) {
+  return await sendPageAct(path, body, { title: 'Project app', explain: 'This only takes access away.', ...PAGE_SIGN_IN }) || { cancelled: true };
+}
+
+/** An owner tap that gives access: unlock first when there is no live operator session; a refused proof unlocks once more. */
 async function ownerPost(path, body) {
   let session = operatorSession();
   if (!session) { const a = await askPin(UNLOCK); if (!a || !a.session) return { cancelled: true }; session = a.session; }
@@ -102,7 +108,7 @@ function actButton(label, cls, run, ctx) {
 
 function appsDetail(p, ctx) {
   const v = p.apps;
-  const answer = (ref, ans) => ownerPost(appPath(p.key, ref, 'answer'), { answer: ans, requestId: requestId() });
+  const answer = (ref, ans) => (ans === 'detach' || ans === 'decline' ? takeAway : ownerPost)(appPath(p.key, ref, 'answer'), { answer: ans, requestId: requestId() });
   const pinAct = (ref, act) => post(appPath(p.key, ref, 'pin-retry'), { action: act }, operatorSession());
   const status = el('p', { class: 'need-sub project-apps-status', role: 'status' });
   const c = { ...ctx, say: (t) => { status.textContent = t; } };

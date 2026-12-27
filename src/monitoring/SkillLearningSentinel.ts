@@ -316,6 +316,11 @@ export interface VersionStoreLike {
 
 /** The display sidecar beside a `pending` canonical (`<stateDir>/skill-learning/pending/<name>.json`); slice 3A's reviewer/reverter write the same shape. */
 type PendingSidecar = PendingSidecarInput;
+/** Brought back from `retired/` and not confirmed since. */
+const restoredUnconfirmed = (m: Record<string, string>): boolean => {
+  const restored = m['instar-learned-restored'];
+  return !!restored && !((m[LEARNED_ACTIVATED_KEY] ?? '') > restored);
+};
 
 interface SentinelState {
   /** Post-sync epoch reconciliation (durable per machine): one consequence per `(name, on-disk fileHash)`, and the counts status() shows. */
@@ -1580,6 +1585,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
         ...(side?.reviewerFamily ? { reviewerFamily: side.reviewerFamily } : {}),
         pendingReason: side?.pendingReason ?? 'rung-unproven',
         ...((side as { harmReason?: string } | null)?.harmReason ? { harmReason: (side as { harmReason?: string }).harmReason } : {}),
+        ...(restoredUnconfirmed(c.doc.metadata) && (side as { harm?: boolean } | null)?.harm !== false && !(side as { harmReason?: string } | null)?.harmReason ? { harmUnknown: true as const } : {}),
         fileHash: c.fileHash, createdAt: c.doc.metadata['instar-learned-created'] ?? side?.createdAt ?? '', version: Number.isFinite(version) ? version : 1,
       });
     }
@@ -2045,7 +2051,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
         this.writePendingSidecar({
           name, key: c?.doc.metadata['instar-learned-key'] ?? '', description: r.description, paraphrases: [], reviewerFamily: r.reviewerFamily,
           pendingReason: r.pendingReason, createdAt: at, evidence: { sources: [], runIds: [] }, disagreement: null, arbiterOnly: false,
-          ...(r.harmReason ? { harmReason: r.harmReason } : {}),
+          ...(r.harmReason ? { harmReason: r.harmReason } : {}), ...(r.harm === undefined ? {} : { harm: r.harm }),
         } as unknown as PendingSidecar);
       } catch (err) { // @silent-fallback-ok — the restore landed (the canonical is pending on disk, listed by pendingSummaries without paraphrases); the sidecar failure is logged on the next line
         this.appendLog({ kind: 'restore-sidecar-failed', name, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });

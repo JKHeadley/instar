@@ -196,6 +196,17 @@ describe('why a project is not known', () => {
 
 
 describe('Project Momentum wait facet on a row (s12 §1)', () => {
+  it('marks background chats from evidence and excludes owner requests and cards', () => {
+    const activity = (over: Partial<CosProjectRow>, cards: Record<string, unknown>[] = []) =>
+      composeProjects([proj({ doneDefinition: [], ...over })], board(cards)).projects[0].chatActivity;
+    expect(activity({})).toBe('working');
+    expect(activity({ lastWaitFacet: 'all-held' })).toBe('waiting');
+    expect(activity({ lastWaitFacet: 'fix-in-progress' })).toBe('waiting');
+    expect(activity({ agentWait: { itemId: 'a', until: '2027-01-01T00:00:00Z', reason: 'Awaiting parts' } })).toBe('waiting');
+    expect(activity({ lastWaitFacet: 'owner' })).toBeNull();
+    expect(activity({ lastVerdict: 'waiting-on-user' })).toBeNull();
+    expect(activity({}, [{ id: 'wc_open', title: 'Check it', projectKey: proj().conversationKey }])).toBeNull();
+  });
   it('a moving check with a facet reads as the facet, never as progress', () => {
     const a = composeProjects([proj({ lastWaitFacet: 'all-held' })], board([]));
     expect(a.projects[0]).toMatchObject({ state: 'moving', stateWords: 'All steps waiting', waitFacet: 'all-held' });

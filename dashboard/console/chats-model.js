@@ -784,8 +784,8 @@ export function pinOutcomeWords(r) {
 // The hierarchy is read from the same records the Conversations page reads (conversations-model.js
 // listModel); this module only joins it to the list rows. Placement is never guessed from a title.
 export const LIST_VIEW_KEY = 'instar_chats_list_view';
-/** The remembered list view: 'grouped' or 'all'; anything else (or nothing) → 'grouped'. */
-export function listViewFrom(stored) { return stored === 'all' ? 'all' : 'grouped'; }
+/** The remembered list view: 'inbox', 'grouped' or 'all'; anything else (or nothing) → 'grouped'. */
+export function listViewFrom(stored) { return stored === 'inbox' || stored === 'all' ? stored : 'grouped'; }
 /** The most hierarchy pages one refresh reads (50 nodes each). */
 export const HIERARCHY_MAX_PAGES = 20;
 /**
@@ -1047,4 +1047,108 @@ export function messagePieces(text) {
   }
   flush();
   return out;
+}
+
+/** Partition only loaded conversations. Never manufacture an owner request from activity. */
+export function inboxSections(rows, projects, chiefKey) {
+  const activity = new Map();
+  if (projects?.complete === true && Array.isArray(projects.projects)) {
+    for (const p of projects.projects) {
+      if (typeof p?.conversationKey !== 'string') continue;
+      const key = UUID.test(p.conversationKey) ? 'app:' + p.conversationKey : p.conversationKey;
+      const safe = !activity.has(key) && p.state === 'moving' && !p.waitingOnYou && p.waitFacet !== 'owner'
+        && !p.done?.waitingForYou && !p.cards?.length && !p.moreCards;
+      activity.set(key, safe ? p.chatActivity : null);
+    }
+  }
+  const result = { working: [], waiting: [], other: [] };
+  for (const row of rows) {
+    const state = activity.get(row.key);
+    if (row.key === chiefKey || (state !== 'working' && state !== 'waiting')) result.other.push(row);
+    else result[state].push(row);
+  }
+  return result;
+}
+
+/** A project may precede its first loaded message page. Project membership is
+ * by conversation key, then by a real parent, then by a known graph group. */
+export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
+  const projects = trackedProjects(data) || new Map();
+  projects.delete(chiefKey);
+  const byKey = new Map(rows.map(r => [r.key, r]));
+  const index = new Map(hierarchy);
+  const effortRoots = new Map();
+  const links = new Map();
+  const cards = new Map();
+  for (const p of data?.projects || []) {
+    const id = p?.conversationKey || p?.key;
+    const root = UUID.test(id) ? 'app:' + id : id;
+    if (!projects.has(root) || !Array.isArray(p.cards)) continue;
+    for (const c of p.cards) {
+      if (typeof c?.id !== 'string') continue;
+      cards.set(c.id, cards.has(c.id) ? null : root);
+      const key = UUID.test(c.conversationKey) ? 'app:' + c.conversationKey : c.conversationKey;
+      const row = byKey.get(key);
+      if (row && key !== root && !row.parent && !projects.has(key)) byKey.set(key, { ...row, parent: root });
+    }
+  }
+  for (const [key, project] of projects) {
+    const ref = parseConversationRef(key);
+    const title = byKey.get(key)?.title || verifiedDisplayName(project.title, key) || 'Project conversation';
+    const group = { key: 'project/' + key, title };
+    const effort = hierarchy?.get(key)?.key;
+    if (effort) effortRoots.set(effort, effortRoots.has(effort) ? null : group);
+    index.set(key, group);
+    links.set(group.key, { ...project, title, href: projectHref(project.key) });
+    if (!byKey.has(key)) byKey.set(key, { key, ref, kind: ref.kind, kindLabel: KIND_LABEL[ref.kind],
+      title, preview: 'Open conversation', unread: null, lastActivity: null, parent: null, summaryOnly: true });
+  }
+  for (const row of byKey.values()) {
+    if (row.key === chiefKey || projects.has(row.key)) continue;
+    let root = row;
+    const visited = new Set();
+    while (root.parent && root.parent !== chiefKey && byKey.has(root.parent) && !visited.has(root.key)) {
+      visited.add(root.key);
+      root = byKey.get(root.parent);
+      if (projects.has(root.key)) break;
+    }
+    const effort = hierarchy?.get(row.key) || hierarchy?.get(root.key);
+    const group = projects.has(root.key) ? index.get(root.key) : effortRoots.get(effort?.key) || effort;
+    if (group) index.set(row.key, group);
+    else if (root !== row && !visited.has(root.key)) {
+      const family = { key: 'family/' + root.key, title: root.title };
+      index.set(root.key, family);
+      index.set(row.key, family);
+    }
+  }
+  const order = (a, b) => {
+    if (sort === 'name') return a.title.localeCompare(b.title);
+    if (sort === 'source' && a.kind !== b.kind) return a.kind.localeCompare(b.kind);
+    return (Date.parse(b.lastActivity) || 0) - (Date.parse(a.lastActivity) || 0);
+  };
+  const visible = [...byKey.values()].filter(r => r.key === chiefKey || !source || r.kind === source).sort(order);
+  return { visible, index, links, byKey, cards };
+}
+
+/** Only a link already offered by Needs you may reappear beside a project. */
+export function projectRequest(tree, chat, target) {
+  if (typeof chat !== 'string' || typeof target !== 'string' || !/^#\/work\/(chats|board)\?/.test(target)) return null;
+  let key;
+  if (chat.startsWith('#/work/chats?')) key = refString(refFromQuery(chat.split('?')[1]));
+  if (!key && target.startsWith('#/work/board?')) {
+    const params = new URLSearchParams(target.split('?')[1]);
+    const id = params.get('project');
+    key = params.has('card') ? tree.cards.get(params.get('card')) : UUID.test(id) ? 'app:' + id : id;
+  }
+  const group = tree.index.get(key);
+  if (!group || !tree.links.has(group.key)) return null;
+  const path = [group.title];
+  let parent = tree.byKey.get(key)?.parent;
+  const seen = new Set([key]);
+  while (parent && tree.index.get(parent)?.key === group.key && !seen.has(parent) && tree.byKey.has(parent)) {
+    seen.add(parent);
+    if (group.key !== 'project/' + parent) path.splice(1, 0, tree.byKey.get(parent).title);
+    parent = tree.byKey.get(parent).parent;
+  }
+  return { group: group.key, path: path.join(' › '), target };
 }

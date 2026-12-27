@@ -92,12 +92,28 @@ export class RenderedPlanStore {
     return plan;
   }
 
+  /** The fields of a live plan, without using it up: what the act really is, before the proof for it is chosen. */
+  peek(planId: string, nonce: string): Readonly<Record<string, unknown>> {
+    return structuredClone(this.live(planId, nonce).fields);
+  }
+
   /**
    * Validate + consume. `currentVersions` supplies the LIVE version of every
    * governed store; commit refuses on a mismatch of any store the plan pinned.
    * Returns the immutable snapshot fields — the SOLE commit input.
    */
   commit(planId: string, nonce: string, currentVersions: Record<string, number>): RenderedPlan {
+    const plan = this.live(planId, nonce);
+    for (const [store, pinned] of Object.entries(plan.versionsPinned)) {
+      if (currentVersions[store] !== pinned) {
+        throw new PlanCommitError('version-drift', `store '${store}' changed since the plan was rendered (pinned ${pinned}, is ${currentVersions[store]}) — re-rendered plan required`);
+      }
+    }
+    plan.consumed = true; // consume BEFORE returning — no replay even on a downstream failure
+    return plan;
+  }
+
+  private live(planId: string, nonce: string): RenderedPlan {
     const plan = this.plans.get(planId);
     if (!plan) throw new PlanCommitError('unknown-plan', 'no such plan — render one first');
     if (plan.consumed) throw new PlanCommitError('consumed', 'plan already committed (single-use nonce)');
@@ -107,12 +123,6 @@ export class RenderedPlanStore {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       throw new PlanCommitError('bad-nonce', 'nonce mismatch');
     }
-    for (const [store, pinned] of Object.entries(plan.versionsPinned)) {
-      if (currentVersions[store] !== pinned) {
-        throw new PlanCommitError('version-drift', `store '${store}' changed since the plan was rendered (pinned ${pinned}, is ${currentVersions[store]}) — re-rendered plan required`);
-      }
-    }
-    plan.consumed = true; // consume BEFORE returning — no replay even on a downstream failure
     return plan;
   }
 

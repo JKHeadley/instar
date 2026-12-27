@@ -113,6 +113,7 @@ function app(opts: { sentinel: SkillLearningSentinelLike | null; enabled?: boole
     pinAttemptStore: null,
     coordinator: opts.coordinator ?? undefined,
     skillLearningSentinel: () => opts.sentinel,
+    verifyEverydayCardProof: (value: string) => value === 'phone-1',
   } as never;
   const a = express();
   a.use(express.json());
@@ -215,6 +216,42 @@ describe('the lifecycle taps over the real routes, PIN gate and disk', () => {
     expect(confirm.status).toBe(200);
     expect(readIf(rendering(h, '.claude'))).toMatch(/^x-instar-stamp:/m);
     expect((await request(a).post('/skills/learned/never-retired/restore').set(auth).send({ pin: PIN })).status).toBe(404);
+  });
+
+  it('a restored skill is confirmed on the sign-in of the page only when its record says that it did no harm; without that record, or without its note, the PIN stays', async () => {
+    const ask = async (over: { harm: boolean; drop?: 'record' | 'note' }) => {
+      const h = home(); await liveSkill(h);
+      await h.retirer.retire(NAME, { kind: 'operator', reason: 'not used', harm: over.harm, by: 'operator' });
+      const gone = (...at: string[]) => SafeFsExecutor.safeRmSync(path.join(h.stateDir, 'skill-learning', ...at), { operation: 'tests/integration/skill-learning-retire.test.ts' });
+      if (over.drop === 'record') gone('retired', NAME, 'retired.json');
+      const a = app({ sentinel: h.sentinel });
+      expect((await request(a).post(`/skills/learned/${NAME}/restore`).set(auth).send({ pin: PIN })).status).toBe(200);
+      if (over.drop === 'note') gone('pending', `${NAME}.json`);
+      const r = await request(a).post(`/skills/learned/pending/${NAME}/confirm`).set(auth).send({});
+      return [r.status, r.body.proof, r.body.why ?? null];
+    };
+    expect(await ask({ harm: false })).toEqual([403, 'sign-in', null]);
+    expect(await ask({ harm: true })).toEqual([403, 'pin', 'harmed']);
+    expect(await ask({ harm: false, drop: 'record' })).toEqual([403, 'pin', 'harmed']);
+    expect(await ask({ harm: false, drop: 'note' })).toEqual([403, 'pin', 'harmed']);
+  });
+
+  it('restoring takes the sign-in of the phone only when the record says false; a record without that fact, or with anything else in it, keeps the PIN and the skill stays retired', async () => {
+    const phone = { ...auth, 'X-Instar-Everyday-Proof': 'phone-1', 'X-Instar-Request': '1' };
+    const ask = async (change: (record: Record<string, unknown>) => void) => {
+      const h = home(); await liveSkill(h);
+      await h.retirer.retire(NAME, { kind: 'operator', reason: 'not used', harm: false, by: 'operator' });
+      const at = path.join(h.stateDir, 'skill-learning', 'retired', NAME, 'retired.json');
+      const record = JSON.parse(fs.readFileSync(at, 'utf8')) as Record<string, unknown>; expect(record.harm).toBe(false);
+      change(record); fs.writeFileSync(at, JSON.stringify(record));
+      const r = await request(app({ sentinel: h.sentinel })).post(`/skills/learned/${NAME}/restore`).set(phone).send({});
+      return [r.status, r.body.proof ?? null, r.body.why ?? null, h.sentinel.status().retired.some((x) => x.name === NAME), readIf(retiredCanonical(h)) !== null];
+    };
+    expect(await ask((x) => { delete x.harm; })).toEqual([403, 'pin', 'harmed', true, true]);
+    expect(await ask((x) => { x.harm = null; })).toEqual([403, 'pin', 'harmed', true, true]);
+    expect(await ask((x) => { x.harm = 'no'; })).toEqual([403, 'pin', 'harmed', true, true]);
+    expect(await ask((x) => { x.harm = true; })).toEqual([403, 'pin', 'harmed', true, true]);
+    expect(await ask(() => undefined)).toEqual([200, null, null, false, false]);
   });
 
   it('retire-all: no/wrong/good PIN; good → every live skill retired, the audit row carries { actor, reArmReviewAt }, GET shows the hold; pending skills are left alone', async () => {

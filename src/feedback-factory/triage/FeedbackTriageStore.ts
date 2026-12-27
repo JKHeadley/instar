@@ -464,16 +464,27 @@ export class FeedbackTriageStore {
   /** Single-use consumption of a plan: the nonce must match, unexpired, unused. */
   consumePlan(planId: string, nonce: string): { action: string; payload: Record<string, unknown>; renderedText: string } {
     return this.db.transaction(() => {
-      const row = this.db.prepare('SELECT * FROM triage_plans WHERE plan_id=?').get(planId) as Record<string, unknown> | undefined;
-      if (!row) throw new DrainConflictError('plan not found');
-      if (row.used_at !== null) throw new DrainConflictError('plan already used');
-      if (Number(row.expires_at) < this.now()) throw new DrainConflictError('plan expired');
-      const candidate = Buffer.from(this.hashNonce(String(nonce ?? '')), 'hex');
-      const stored = Buffer.from(String(row.nonce_hash), 'hex');
-      if (candidate.length !== stored.length || !timingSafeEqual(candidate, stored)) throw new DrainConflictError('plan nonce does not match');
+      const row = this.livePlan(planId, nonce);
       this.db.prepare('UPDATE triage_plans SET used_at=? WHERE plan_id=?').run(this.now(), planId);
       return { action: String(row.action), payload: safeJson<Record<string, unknown>>(String(row.payload_json), {}), renderedText: String(row.rendered_text) };
     }).immediate();
+  }
+
+  /** What a live plan would do, without using it up: read before the proof for it is chosen. */
+  peekPlan(planId: string, nonce: string): { action: string; payload: Record<string, unknown> } {
+    const row = this.livePlan(planId, nonce);
+    return { action: String(row.action), payload: safeJson<Record<string, unknown>>(String(row.payload_json), {}) };
+  }
+
+  private livePlan(planId: string, nonce: string): Record<string, unknown> {
+    const row = this.db.prepare('SELECT * FROM triage_plans WHERE plan_id=?').get(planId) as Record<string, unknown> | undefined;
+    if (!row) throw new DrainConflictError('plan not found');
+    if (row.used_at !== null) throw new DrainConflictError('plan already used');
+    if (Number(row.expires_at) < this.now()) throw new DrainConflictError('plan expired');
+    const candidate = Buffer.from(this.hashNonce(String(nonce ?? '')), 'hex');
+    const stored = Buffer.from(String(row.nonce_hash), 'hex');
+    if (candidate.length !== stored.length || !timingSafeEqual(candidate, stored)) throw new DrainConflictError('plan nonce does not match');
+    return row;
   }
 
   private hashNonce(nonce: string): string { return createHmac('sha256', this.hmacKey).update(`triage-plan:${nonce}`).digest('hex'); }

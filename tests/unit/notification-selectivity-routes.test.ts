@@ -26,6 +26,7 @@ function setup() {
   mountNotificationRoutes(router, { config: { stateDir: root, multiMachine: { peerUrlAllowlist: ['http://127.0.0.1:9'] } }, telegram: { selectivity: gate, sendToTopic }, scheduler, resolvePeerUrls: () => peers,
     liveConfig: { get: (key: string, fallback: unknown) => values.get(key) ?? fallback },
     verifyDashboardOperatorSession: (proof: string | undefined) => proof === 'pin-proof',
+    verifyEverydayCardProof: (proof: string) => proof === 'phone-1',
   } as unknown as RouteContext, () => false);
   app.use(router);
   cleanup.push(async () => { await gate.close(); SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/notification-selectivity-routes.test.ts' }); });
@@ -51,6 +52,13 @@ describe('per-job push route', () => {
     expect(result.status).toBe(200); expect(result.body).toMatchObject({ ok: true, slug: 'instar2-checkin', enabled: true, topicId: null });
     expect(applyJob).toHaveBeenCalledWith('instar2-checkin', true, undefined);
     expect(values.get('notifications.selectivity.push.jobs.instar2-checkin')).toBe(true);
+  });
+  it('accepts the sign-in from the owner\'s phone, and refuses one that is gone', async () => {
+    const { app, applyJob } = setup(); const body = { enabled: true, confirmedBy: 'dashboard-pin' };
+    expect((await request(app).post(route).set('Authorization', 'Bearer t').set('X-Instar-Everyday-Proof', 'gone').send(body)).status).toBe(400);
+    expect(applyJob).not.toHaveBeenCalled();
+    expect((await request(app).post(route).set('Authorization', 'Bearer t').set('X-Instar-Everyday-Proof', 'phone-1').send(body)).status).toBe(200);
+    expect(applyJob).toHaveBeenCalledWith('instar2-checkin', true, undefined);
   });
   it('accepts a recent operator message, binds that topic and confirms in chat', async () => {
     const { app, gate, applyJob, sendToTopic } = setup(); gate.observeInbound(102965, 'm9', true);

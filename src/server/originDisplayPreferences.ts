@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Router, Request, Response } from 'express';
 import type { RouteContext } from './routes.js';
+import { createPageGate } from './everydayPages.js';
 import { topicDisplayRevision } from '../core/TopicProfileStore.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { resolveOriginDisplay } from '../messaging/telegram-origin/OriginPresentation.js';
@@ -17,8 +18,9 @@ const revision = (value: string) => createHash('sha256').update(value).digest('h
  * Read raw on-disk config: resolved runtime credentials must never be serialized.
  */
 export function mountOriginDisplayPreferences(router: Router, ctx: RouteContext): void {
+  const pageGate = createPageGate(ctx);
   const gate = (req: Request, res: Response) => {
-    if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) return true;
+    if (pageGate.signedIn(req, 'messages.footer')) return true;
     res.status(403).json({ error: 'operator-audit-scope-required' }); return false;
   };
   const read = () => {

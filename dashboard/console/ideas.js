@@ -1,7 +1,8 @@
 // Ecosystem ideas page (docs/specs/ecosystem-idea-pipeline.md §9). Advice only: it builds nothing.
-// Every value is written with textContent via el(). Decisions go through the PIN plan and commit.
+// Every value is written with textContent via el(). Decisions go through the server's plan and commit; the server says when one needs the PIN.
 
-import { el, pageHead, cantTell, askPin, note, setKids } from './ui.js';
+import { el, pageHead, cantTell, note, setKids } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 import { BANDS, ideasInBand, headline, funnelLine, admissionLine, classWords, projectLine, planRequest } from './ideas-model.js';
 
 let probeResult = null;
@@ -16,16 +17,30 @@ async function send(path, body) {
   } catch { return { status: 0, data: {} }; }
 }
 
-/** Render the server's own wording, then spend the PIN on exactly that. */
-async function decide(request, status, refresh) {
+/** The server plans it; an everyday answer goes through on the page's sign-in, anything that allows more shows the server's own wording with the PIN. */
+async function decide(request, status, refresh, card) {
+  if (!card || card.hasAttribute('data-interaction-open')) return; // one answer at a time
+  // Held while it runs: no second tap, and no refresh draws over it (ui.js refreshHeld).
+  const buttons = [...card.querySelectorAll('button')];
+  card.setAttribute('data-interaction-open', '');
+  for (const b of buttons) b.disabled = true;
+  try { return await answer(request, status, refresh); } finally {
+    card.removeAttribute('data-interaction-open');
+    if (!card.hasAttribute('data-answered')) for (const b of buttons) b.disabled = false;
+  }
+}
+const ANSWERED = { decline: 'Declined.', later: 'Put aside for later.' };
+async function answer(request, status, refresh) {
   status.textContent = 'Working…';
   const planned = await send('/ecosystem-ideas/plan', request);
   if (planned.status !== 200) { status.textContent = planned.data.detail || planned.data.error || 'That could not be prepared.'; return; }
-  const pin = await askPin({ title: 'Confirm', explain: planned.data.renderedText, isCurrent: () => status.isConnected });
-  if (!pin) { status.textContent = ''; return; }
-  const done = await send('/ecosystem-ideas/commit', { pin: pin.pin, planId: planned.data.planId, nonce: planned.data.nonce });
-  pin.pin = '';
-  status.textContent = done.status === 200 ? 'Done.' : (done.data.error || 'That did not go through.');
+  const here = () => status.isConnected;
+  if (!here()) return; // he went on to something else while it was being prepared
+  const done = await sendPageAct('/ecosystem-ideas/commit', { planId: planned.data.planId, nonce: planned.data.nonce },
+    { title: 'Confirm', explain: planned.data.renderedText, stillWanted: here, isCurrent: here });
+  if (!done) { status.textContent = ''; return; }
+  status.textContent = done.ok ? ANSWERED[request.action] || 'Done.' : (done.data.error || 'That did not go through.');
+  if (done.status === 200) status.closest('.need-card')?.setAttribute('data-answered', '');
   if (done.status === 200) setTimeout(() => { if (status.isConnected) refresh(); }, 600);
 }
 
@@ -33,7 +48,7 @@ function ideaCard(idea, refresh) {
   const status = el('p', { class: 'need-sub', role: 'status' });
   const button = (label, action, extra) => {
     const b = el('button', { class: `${action === 'start-spec' && (idea.band === 'now' || idea.band === 'plan') ? 'btn-primary' : 'btn-quiet'} btn-inline`, type: 'button', text: label });
-    b.addEventListener('click', () => decide(planRequest(action, idea, extra), status, refresh));
+    b.addEventListener('click', () => decide(planRequest(action, idea, extra), status, refresh, b.closest('.need-card')));
     return b;
   };
   const actions = idea.band === 'stopped' && idea.declined ? [] : [button('Start a spec', 'start-spec'), button('Decline', 'decline'), button('Later', 'later')];
@@ -91,7 +106,7 @@ export async function renderIdeas(main, api) {
   for (const p of s.proposals) {
     const status = el('p', { class: 'need-sub', role: 'status' });
     const add = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Add to the list' });
-    add.addEventListener('click', () => decide({ action: 'watchlist-add', repo: p.repo, reason: p.reason }, status, refresh));
+    add.addEventListener('click', () => decide({ action: 'watchlist-add', repo: p.repo, reason: p.reason }, status, refresh, add.closest('.need-card')));
     projectCards.append(el('div', { class: 'need-card' }, el('span', { class: 'need-title', text: `Suggested: ${p.repo}` }), el('p', { class: 'need-sub', text: p.reason }), add, status));
   }
   if (s.lastTickError) parts.push(note(`The last round had a problem: ${s.lastTickError}`));

@@ -1,30 +1,27 @@
 // Machine care page (docs/specs/machine-self-maintenance.md, Part F surfaces, CMT-1203).
 // One sentence per machine, and for THIS machine: Sign up, Skip once (or Undo skip), Change
-// window and Restart now. Skip and window need a recent PIN unlock; Sign up and Restart now
+// window and Restart now. Skip and window take the page's sign-in; Sign up and Restart now
 // only send the owner a Telegram card, and nothing happens until the owner taps it there.
 
 import { buildMachineCarePage, controlAnswer } from './machine-care-model.js';
-import { el, setKids, pageHead, note, cantTell, firstPaint, askPin, operatorSession, forgetOperatorSession, actionButton } from './ui.js';
+import { el, setKids, pageHead, note, cantTell, firstPaint, actionButton } from './ui.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 
 const EYEBROW = 'Capacity · Machine care';
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
-async function post(path, body, session) {
+async function post(path, body) {
   try {
-    const headers = { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', ...(session ? { 'X-Instar-Operator-Session': session } : {}) };
-    const r = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body || {}), cache: 'no-store' });
-    const data = await r.json().catch(() => ({}));
-    if (session && r.status === 401) forgetOperatorSession();
-    return { ok: r.ok, status: r.status, data };
+    const r = await fetch(path, { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store' });
+    return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
   } catch { return { ok: false, status: 0, data: { error: 'The server could not be reached.' } }; }
 }
 
-/** A control that needs the PIN unlock: asks once, then reuses it while it lasts. */
-async function withPin(title, run) {
-  const got = operatorSession() ? { session: operatorSession() } : await askPin({ title, explain: 'This needs your dashboard PIN.', adapter: 'session' });
-  if (!got || !got.session) return { ok: false, message: 'Not changed: no PIN entered.' };
-  return run(got.session);
+/** A control of this machine: it takes the page's sign-in and asks for one only when there is none. */
+async function control(title, action, path, body = {}) {
+  const r = await sendPageAct(path, body, { title, explain: 'This changes how this machine is looked after.', ...PAGE_SIGN_IN });
+  return r ? controlAnswer(action, r) : { ok: false, message: 'Nothing was changed.' };
 }
 
 function button(label, kind, onClick) {
@@ -48,21 +45,21 @@ export async function renderMachineCare(main, ctx) {
     const buttons = [];
     if (c && c.signUp) buttons.push(button('Sign up this machine', 'primary', async () => { status.textContent = 'Sending…'; show(controlAnswer('sign-up', await post('/machine-maintenance/enrol/offer'))); }));
     if (c && c.restartNow) buttons.push(button('Restart now', 'primary', async () => { status.textContent = 'Sending…'; show(controlAnswer('restart', await post('/machine-maintenance/restart-now/offer'))); }));
-    if (c && c.skip) buttons.push(button('Skip once', 'quiet', async () => show(await withPin('Skip once', async (s) => controlAnswer('skip', await post('/machine-maintenance/skip', {}, s))))));
-    if (c && c.unskip) buttons.push(button('Undo skip', 'quiet', async () => show(await withPin('Undo skip', async (s) => controlAnswer('unskip', await post('/machine-maintenance/unskip', {}, s))))));
+    if (c && c.skip) buttons.push(button('Skip once', 'quiet', async () => show(await control('Skip once', 'skip', '/machine-maintenance/skip'))));
+    if (c && c.unskip) buttons.push(button('Undo skip', 'quiet', async () => show(await control('Undo skip', 'unskip', '/machine-maintenance/unskip'))));
 
     const off = c && c.off ? actionButton({
       label: 'Turn off', kind: 'quiet',
       confirm: `Stop restarting ${row.name}? Nothing restarts it after this, including a countdown already running. You can sign it up again later.`,
-      run: () => withPin('Turn off machine care', async (s) => controlAnswer('off', await post('/machine-maintenance/remove', {}, s))),
+      run: () => control('Turn off machine care', 'off', '/machine-maintenance/remove'),
       done: () => setTimeout(again, 2500),
     }) : null;
     let windowBox = null;
     if (c && c.window) {
       const start = el('input', { class: 'reason-input', type: 'time', value: (row.window && row.window.start) || '03:00', 'aria-label': 'Window start' });
       const end = el('input', { class: 'reason-input', type: 'time', value: (row.window && row.window.end) || '06:00', 'aria-label': 'Window end' });
-      const save = button('Save window', 'quiet', async () => show(await withPin('Change window', async (s) => controlAnswer('window', await post('/machine-maintenance/window', { window: { start: start.value, end: end.value } }, s)))));
-      const reset = row.ownWindow ? button('Back to the usual window', 'quiet', async () => show(await withPin('Change window', async (s) => controlAnswer('window', await post('/machine-maintenance/window', { reset: true }, s))))) : null;
+      const save = button('Save window', 'quiet', async () => show(await control('Change window', 'window', '/machine-maintenance/window', { window: { start: start.value, end: end.value } })));
+      const reset = row.ownWindow ? button('Back to the usual window', 'quiet', async () => show(await control('Change window', 'window', '/machine-maintenance/window', { reset: true }))) : null;
       windowBox = el('details', { class: 'care-window' },
         el('summary', { text: 'Change window' }),
         el('p', { class: 'card-note', text: 'Restarts happen only between these times, at least 2 hours apart. It applies from the next night.' }),

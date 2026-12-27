@@ -295,7 +295,7 @@ export function applySubscriptionReloginOperatorConfig(input: {
  * Best effort: an audit write failure never changes the tap's outcome.
  */
 export function appendSubscriptionReloginIssueAudit(stateDir: string, entry: {
-  targetMachineId: string; action: string; mode?: string; mandateId?: string; ok: boolean; error?: string; now?: Date;
+  targetMachineId: string; action: string; mode?: string; mandateId?: string; ok: boolean; error?: string; now?: Date; byPin?: boolean;
 }): void {
   try {
     const auditPath = path.join(stateDir, 'logs', 'subscription-relogin-config.jsonl');
@@ -304,7 +304,7 @@ export function appendSubscriptionReloginIssueAudit(stateDir: string, entry: {
       at: (entry.now ?? new Date()).toISOString(),
       action: 'operator-configure-issued',
       via: 'configure-pool',
-      operatorUnlock: SUBSCRIPTION_RELOGIN_OPERATOR_UNLOCK,
+      ...(entry.byPin === false ? { signedIn: 'phone' } : { operatorUnlock: SUBSCRIPTION_RELOGIN_OPERATOR_UNLOCK }),
       targetMachineId: entry.targetMachineId,
       requested: entry.action,
       ...(entry.mode ? { mode: entry.mode } : {}),

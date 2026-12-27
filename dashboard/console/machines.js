@@ -4,7 +4,8 @@
 // the legacy tab until their PIN sheet is rebuilt (the plan's first cut).
 
 import { buildMachinesPage, ropesFor, healthOf, poolUsageOf, machineCarePool, desktopPermissionFixes, openBreakers, poolNames, ackResultWords, BREAKER_READ } from './machines-model.js';
-import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstPaint, askLink, askPin, forgetOperatorSession, markNeed } from './ui.js';
+import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstPaint, askLink, markNeed } from './ui.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 
 const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'dot unknown', unknown: 'dot unknown' };
@@ -97,16 +98,11 @@ function breakerCard(b, refresh) {
 }
 
 async function acknowledge(b, button, status, refresh) {
-  const auth = await askPin({ title: `Let repair resume on ${b.name}`, explain: `Automatic repair on ${b.name} starts again. A recent PIN unlock is needed; it is kept in this page only until it expires.`, adapter: 'session' });
-  if (!auth) return;
   button.disabled = true;
   status.textContent = 'Acknowledging…';
-  let code = 0;
-  try {
-    const res = await fetch(`/local-verify/out-of-line/${encodeURIComponent(b.machineId)}/ack`, { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1', 'X-Instar-Operator-Session': auth.session }, body: '{}', cache: 'no-store' });
-    code = res.status;
-  } catch { code = 0; } // @silent-fallback-ok — no answer is shown as plain words by ackResultWords(0)
-  if (code === 401 || code === 403) forgetOperatorSession();
+  const r = await sendPageAct(`/local-verify/out-of-line/${encodeURIComponent(b.machineId)}/ack`, {}, { title: `Let repair resume on ${b.name}`, explain: `Automatic repair on ${b.name} starts again.`, ...PAGE_SIGN_IN });
+  if (!r) { button.disabled = false; status.textContent = ''; return; }
+  const code = r.status;
   status.textContent = ackResultWords(code, b.name);
   if (code >= 200 && code < 300) setTimeout(refresh, 1200);
   else button.disabled = false;

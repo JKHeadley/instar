@@ -19,7 +19,7 @@ async function boot(handler, configure){
   call:vi.fn(async(method,path,opts)=>{calls.push({method,path,opts});return path.startsWith('/mobile/conversations?')?handler(path):{ok:false,status:404,data:{}};})};
  const module=await import('../../dashboard/console/browser-device.js');vi.spyOn(module,'createBrowserDevice').mockReturnValue(device);
  const {renderChats}=await import('../../dashboard/console/chats.js');
- const main=document.querySelector('main');page=renderChats(main,{get:async()=>({ok:false,status:404})});configure?.(page);
+ const main=document.querySelector('main');page=renderChats(main,{get:async path=>path==='/pool'?{ok:true,status:200,data:{machines:[{machineId:'m3',nickname:'Fixture Mac'}]}}:{ok:false,status:404}});configure?.(page);
  await vi.advanceTimersByTimeAsync(1);return {main,page,device};
 }
 afterEach(()=>{page?.dispose();dom?.window.close();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
@@ -76,7 +76,7 @@ describe('Interactive Conversations list read states',()=>{
   const {main}=await boot(()=>({ok:true,status:200,data:{conversations:[],nextCursor:null,pool:{failed:[{machineId:'m2',reason:'deadline'}]}}}));
   expect(main.textContent).not.toContain('No conversations yet');
   expect(main.textContent).toContain('machines that answered');
-  expect(main.textContent).toContain('did not answer');
+  expect(main.textContent).toContain('Could not check one machine.');
  });
  it('retries the failed next page without losing rows, pins or its cursor',async()=>{
   let fail=true;
@@ -218,14 +218,15 @@ it('refreshes the loaded window and uses its new continuation',async()=>{
 it('keeps rows and the cursor when the wider response is partial',async()=>{
   const {main,page}=await boot(path=>{
     if(path.includes('cursor=older')) return snapshot([previous,keep],'old-tail');
-    if(path.includes('limit=100')) return snapshot([row],null,[{machineId:'Fixture Mac'}]);
+    if(path.includes('limit=100')) return snapshot([row],null,[{machineId:'m3'}]);
     return snapshot([row],'older');
   });
   await openOlder(main);
   await page.loadList(false);
+  await vi.advanceTimersByTimeAsync(1);
   expect(main.textContent).toContain(previous.title);
   expect(main.textContent).toContain(keep.title);
-  expect(main.textContent).toContain('Fixture Mac');
+  expect(main.textContent).toContain('Could not check Fixture Mac.');
   expect(page.meta.nextCursor).toBe('old-tail');
 });
 it('refreshes at its own depth when another tab used a different limit',async()=>{

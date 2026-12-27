@@ -1,5 +1,5 @@
 // Owner-only opt-in rollup of already authorized agent pool summaries.
-import type { Router } from 'express';
+import type { Request, Router } from 'express';
 import { principalOf } from './mobilePairingRoutes.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 
@@ -76,7 +76,7 @@ function projectSummary(body: unknown, since: number, label: string): FleetRow {
 export function mountFleetUsageRoutes(router: Router, {
   verifyOperator, env = process.env, fetchSummary = fetch, now = Date.now,
 }: {
-  verifyOperator: (token: string | undefined) => boolean;
+  verifyOperator: (token: string | undefined, req: Request) => boolean;
   env?: NodeJS.ProcessEnv;
   fetchSummary?: typeof fetch;
   now?: () => number;
@@ -91,7 +91,7 @@ export function mountFleetUsageRoutes(router: Router, {
   router.get('/usage/fleet', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!enabled()) { res.status(503).json({ error: 'fleet-usage-off' }); return; }
-    if (principalOf(req).kind !== 'token' || !verifyOperator(req.get('X-Instar-Operator-Session'))) {
+    if (principalOf(req).kind !== 'token' || !verifyOperator(req.get('X-Instar-Operator-Session'), req)) {
       res.status(403).json({ error: 'operator-session-required' }); return;
     }
     let sources: FleetSource[];
@@ -116,7 +116,7 @@ export function mountFleetUsageRoutes(router: Router, {
     }
     reading ??= readFleet(sources).finally(() => { reading = null; });
     const result = await reading;
-    if (!verifyOperator(req.get('X-Instar-Operator-Session'))) {
+    if (!verifyOperator(req.get('X-Instar-Operator-Session'), req)) {
       res.status(403).json({ error: 'operator-session-required' }); return;
     }
     res.json(result);

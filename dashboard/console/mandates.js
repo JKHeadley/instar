@@ -10,6 +10,7 @@ import {
   FLOOR_ACTIONS, GRANT_DURATIONS, AUTHORITIES_TEMPLATE, humanAction, defaultExpiryLocal,
 } from './mandates-model.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, askPin, firstPaint, markNeed } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
 
@@ -103,20 +104,20 @@ function approvalCard(r, deps) {
 
 function declineSheet(r, cardStatus, deps) {
   const why = el('textarea', { class: 'reason-input', rows: '2', placeholder: 'Why you are declining (optional)', 'aria-label': 'Why you are declining (optional)' });
-  const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Decline with PIN' });
+  const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Decline' });
+  const status = el('p', { class: 'action-status', role: 'status' });
   go.addEventListener('click', async () => {
-    const pin = await askPin({ title: 'Decline this request', explain: 'Declining needs your PIN too — that is the server’s rule, so an agent can never answer for you. It goes in this one request and is not kept.', adapter: 'body' });
-    if (!pin) return;
-    const body = denyRequest(pin.pin, why.value).body; pin.pin = '';
-    const panel = sheet({ title: 'Declining…' }, el('p', { class: 'action-status', role: 'status', text: 'Working…' }));
-    const x = await send(`/authorization-requests/${encodeURIComponent(r.id)}/deny`, body);
-    body.pin = '';
+    const { pin: _none, ...body } = denyRequest('', why.value).body;
+    go.disabled = true; status.textContent = 'Working…';
+    const x = await sendPageAct(`/authorization-requests/${encodeURIComponent(r.id)}/deny`, body, { title: 'Decline this request', explain: 'An agent can never answer for you.', stillWanted: () => status.isConnected });
+    if (!x) { go.disabled = false; status.textContent = ''; return; }
+    const panel = sheet({ title: 'Decline this request' }, el('p', { class: 'action-status', role: 'status' }));
     const w = resultWords('deny', x.status, x.data);
     panel.querySelector('.action-status').textContent = w.text;
     cardStatus.textContent = w.text;
     if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 900);
   });
-  sheet({ title: 'Decline this request?' }, el('p', { class: 'confirm-text', text: r.headline }), why, el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go));
+  sheet({ title: 'Decline this request?' }, el('p', { class: 'confirm-text', text: r.headline }), why, el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go), status);
   setTimeout(() => why.focus(), 50);
 }
 
@@ -195,21 +196,22 @@ function revokeBlock(c, deps) {
   open.addEventListener('click', () => {
     const why = el('textarea', { class: 'reason-input', rows: '2', placeholder: 'Why (optional)', 'aria-label': 'Why (optional)' });
     const status = el('p', { class: 'action-status', role: 'status' });
-    const go = el('button', { class: 'btn-danger', type: 'button', text: 'Revoke with PIN', 'data-revoke-confirm': c.id });
+    const go = el('button', { class: 'btn-danger', type: 'button', text: 'Revoke', 'data-revoke-confirm': c.id });
     const cancel = el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => setKids(box, open) });
-    const n = c.grants.filter((g) => g.live).length;
+    // Everything that ends with it stands here by name, before the one tap that ends it.
+    const ends = [c.summary, ...c.grants.filter((g) => g.live).map((g) => g.text)];
     go.addEventListener('click', async () => {
-      const pin = await askPin({ title: 'Revoke this slip', explain: `Ends “${c.title}”${n ? ` and the ${n === 1 ? '1 grant' : `${n} grants`} it carries` : ''}, now. Can’t be undone. Your PIN goes in this one request and is not kept.`, adapter: 'body' });
-      if (!pin) return;
-      const body = revokeRequest(pin.pin, why.value); pin.pin = '';
-      const panel = sheet({ title: 'Revoking…' }, el('p', { class: 'action-status', role: 'status', text: 'Working…' }));
-      const x = await send(`/mandate/${encodeURIComponent(c.id)}/revoke`, body);
-      body.pin = '';
+      const { pin: _none, ...body } = revokeRequest('', why.value);
+      go.disabled = true; status.textContent = 'Working…';
+      const x = await sendPageAct(`/mandate/${encodeURIComponent(c.id)}/revoke`, body, { title: 'Revoke this slip', explain: `Ends “${c.title}” now. Can’t be undone.`, stillWanted: () => status.isConnected });
+      if (!x) { go.disabled = false; status.textContent = ''; return; }
+      const panel = sheet({ title: 'Revoke this slip' }, el('p', { class: 'action-status', role: 'status' }));
       const w = resultWords('revoke', x.status, x.data);
       panel.querySelector('.action-status').textContent = w.text;
       if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
     });
-    setKids(box, el('div', { class: 'confirm' }, el('p', { class: 'confirm-text', text: `Ends this slip${n ? ` and the ${n === 1 ? '1 grant' : `${n} grants`} it carries` : ''}, now. Can’t be undone.` }), why, el('div', { class: 'confirm-row' }, cancel, go), status));
+    setKids(box, el('div', { class: 'confirm' }, el('p', { class: 'confirm-text', text: 'Ends this slip now, with everything it allows. Can’t be undone.' }),
+      ends.length ? el('ul', { class: 'revoke-ends', 'aria-label': 'What ends' }, ends.map((text) => el('li', { text }))) : null, why, el('div', { class: 'confirm-row' }, cancel, go), status));
     why.focus();
   });
   box.append(open);

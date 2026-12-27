@@ -4,7 +4,10 @@ import { isNotificationCategory, isNotificationJobSlug } from './notificationCat
 import type { NotificationCategoryId } from './notificationCategories.js';
 interface IntentFields {
   enabled: boolean; version: string; issuer: string;
+  /** Where it was chosen. `dashboard-pin` names the dashboard page, not a typed PIN: see `signIn`. */
   confirmedBy: 'dashboard-pin' | 'operator-conversational-confirm'; confirmedAt: string;
+  /** On that page, when no PIN was typed: the sign-in came from the owner's phone. A field of its own, so an older machine still takes the choice. */
+  signIn?: 'phone';
 }
 /** A job intent has no `category` on purpose: an older peer must reject it, not read it as the whole job-status category. */
 export type NotificationPreferenceIntent = IntentFields & ({ category: NotificationCategoryId; job?: never; topicId?: never } | { job: string; topicId?: number; category?: never });
@@ -65,18 +68,18 @@ export class NotificationPreferences {
     if (counter > 9999999999) throw new Error('Notification preference logical clock exhausted');
     return `${new Date(time).toISOString()}:${String(counter).padStart(10, '0')}:${encodeURIComponent(self)}`;
   }
-  set(category: NotificationCategoryId, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy']): Promise<NotificationPreferenceIntent> {
-    return this.write({ category }, enabled, confirmedBy);
+  set(category: NotificationCategoryId, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy'], signIn?: 'phone'): Promise<NotificationPreferenceIntent> {
+    return this.write({ category }, enabled, confirmedBy, signIn);
   }
   /** `topicId` is where the operator said yes; the job's reports may land there and nowhere else off the hub. */
-  setJob(job: string, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy'], topicId?: number): Promise<NotificationPreferenceIntent> {
-    return this.write(topicId === undefined ? { job } : { job, topicId }, enabled, confirmedBy);
+  setJob(job: string, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy'], topicId?: number, signIn?: 'phone'): Promise<NotificationPreferenceIntent> {
+    return this.write(topicId === undefined ? { job } : { job, topicId }, enabled, confirmedBy, signIn);
   }
-  private write(target: { category: NotificationCategoryId } | { job: string; topicId?: number }, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy']): Promise<NotificationPreferenceIntent> {
+  private write(target: { category: NotificationCategoryId } | { job: string; topicId?: number }, enabled: boolean, confirmedBy: NotificationPreferenceIntent['confirmedBy'], signIn?: 'phone'): Promise<NotificationPreferenceIntent> {
     return this.enqueue(async () => {
       if ('job' in target && !this.options.applyJob) throw new Error('Job preference writer unavailable');
       const self = this.options.self();
-      const intent: NotificationPreferenceIntent = { ...target, enabled, confirmedBy, issuer: self,
+      const intent: NotificationPreferenceIntent = { ...target, enabled, confirmedBy, ...(signIn ? { signIn } : {}), issuer: self,
         version: this.nextVersion(self), confirmedAt: new Date().toISOString() };
       const key = intentKey(intent);
       this.desired[key] = intent;

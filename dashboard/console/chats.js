@@ -1,3 +1,5 @@
+import { chatRequestLinks } from './needs-strip.js';
+import { machineNames } from './home-model.js';
 // Conversations (docs/specs/dashboard-conversations-browser-device.md §4.8): the iPhone app's chats
 // in the dashboard — app conversations, Telegram topics and Slack conversations, newest first; the
 // open conversation as chat bubbles; send text, photos and files; new, rename, delete.
@@ -11,7 +13,8 @@
 // become a viewable blob:; everything else is a download.
 
 import { exactId, reactionState, forwardDestinations, replyPreview } from './chat-message-actions.js';
-import { el, setKids, sheet, closeSheet, askPin, forgetOperatorSession, operatorSession } from './ui.js';
+import { el, setKids, sheet, closeSheet, askPin, cardProofHeaders, forgetOperatorSession, operatorSession } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 import { conversationSession } from './conversation-session.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
@@ -24,7 +27,7 @@ import {
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
-  LIST_VIEW_KEY, listViewFrom, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
+  LIST_VIEW_KEY, listViewFrom, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
   effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
 } from './chats-model.js';
 
@@ -67,11 +70,16 @@ const now = () => Date.now();
 const PROJECTS_TTL_MS = 30000;
 let projectsCache = null; // { at, data } | { at, pending: Promise }
 function projectsForStrip() {
-  if (projectsCache && now() - projectsCache.at < PROJECTS_TTL_MS) return projectsCache.pending || Promise.resolve(projectsCache.data);
+  const fence = captureSignInFence();
+  if (projectsCache && signInFenceMatches(projectsCache.fence) && now() - projectsCache.at < PROJECTS_TTL_MS) return projectsCache.pending || Promise.resolve(projectsCache.data);
   const pending = fetch('/work/projects', { headers: { Authorization: `Bearer ${bearer()}` }, cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    .then((data) => { projectsCache = data ? { at: now(), data } : null; return data; });
-  projectsCache = { at: now(), pending };
+    .then((data) => {
+      if (projectsCache?.pending !== pending || !signInFenceMatches(fence)) return null;
+      projectsCache = data ? { at: now(), data, fence } : null;
+      return data;
+    });
+  projectsCache = { at: now(), pending, fence };
   return pending;
 }
 
@@ -103,6 +111,8 @@ class ChatsPage {
     this.rows = [];
     this.messageAttempts = new Map();
     this.meta = { nextCursor: null, failed: [] };
+    this.peerNames = {};
+    this.peerNamesAt = -Infinity;
     this.listRequest = null;
     this.listHasLoaded = false;
     this.listError = null;
@@ -128,6 +138,8 @@ class ChatsPage {
     this.groupMemberCounts = new Map(); // complete hierarchy membership, including rows beyond the loaded page
     this.listView = (() => { try { return listViewFrom(localStorage.getItem(LIST_VIEW_KEY)); } catch { return 'grouped'; } })();
     this.openGroups = new Set();
+    this.inboxOpen = new Set();
+    this.inboxProjects = null;
     this.projectsOpen = (() => {
       try {
         const raw = localStorage.getItem(PROJECTS_OPEN_KEY);
@@ -154,6 +166,8 @@ class ChatsPage {
     return c;
   }
   dispose() {
+    this.stopChatLinks?.();
+    this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
     this.live = false;
     if (this.view?.attachmentSheet) closeSheet();
     this.outboxUnsubscribe?.();
@@ -235,11 +249,12 @@ class ChatsPage {
   // ── Chief of Staff (chief-of-staff-topic.md §1.4/§5): what its projects need from the owner leads this page,
   // in place, with the same destination as the matching request. See needs-model.js.
   async loadChiefOfStaffNeeds() {
-    this.cosNeeds = [];
+    this.cosNeeds = []; this.checkInHours = null;
     try {
       const r = this.ctx && this.ctx.get ? await this.ctx.get('/chief-of-staff') : await this.call('GET', '/chief-of-staff');
       const rows = chiefOfStaffNeedRows(r, now());
       this.cosNeeds = Array.isArray(rows) ? rows : [];
+      this.checkInHours = r && r.ok && r.data && r.data.checkInHours > 0 ? Number(r.data.checkInHours) : null;
       this.cosName = r && r.ok && r.data && typeof r.data.displayName === 'string' ? r.data.displayName : 'Chief of Staff';
     } catch { this.cosNeeds = []; }
   }
@@ -273,20 +288,24 @@ class ChatsPage {
       el('div', { class: 'chat-list-actions' }, open, checkIn)));
     if (wantsCheckIn && lease && checkIn.isConnected) checkIn.focus();
   }
-  /** §4: the dashboard check-in — a PIN prompt, one POST, the PIN not kept. */
-  async checkInWithChiefOfStaff(button) {
-    const pin = await askPin({ title: `Check in with your ${this.cosName || 'Chief of Staff'}`, explain: 'This tells it you are still around, so it may keep restarting and closing work for the next few days. Your PIN is used for this one request and not kept.', adapter: 'body' });
-    if (!pin) return;
-    const token = (() => { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } })();
-    let r;
-    try {
-      const res = await fetch('/chief-of-staff/check-in', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1' }, body: JSON.stringify({ pin: pin.pin }) });
-      r = { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
-    } catch { r = { ok: false, status: 0, data: {} }; }
-    pin.pin = '';
-    const status = el('p', { class: 'action-status', role: 'status', text: r.ok ? 'Checked in. It stays awake for the next few days.' : r.status === 403 ? 'That PIN was not accepted.' : r.status === 503 ? 'The Chief of Staff is not switched on here.' : (r.data && r.data.error) || `The server answered ${r.status || 'nothing'}.` });
-    sheet({ title: 'Check in' }, status);
-    if (r.ok) { await this.loadChiefOfStaffNeeds(); this.refreshNeedCard(); }
+  /** §4: the dashboard check-in. Only a tap on a button that says for how long the work then goes on, never by itself. */
+  checkInWithChiefOfStaff(button) {
+    const name = this.cosName || 'Chief of Staff';
+    const h = this.checkInHours, days = h ? Math.round(h / 24) : 0;
+    const long = !h ? 'the next few days' : days >= 2 ? `the next ${days} days` : `the next ${h} hour${h === 1 ? '' : 's'}`;
+    const title = `Check in with your ${name}`;
+    const explain = `This tells it you are still around. It then keeps restarting and closing work within what it may do today, for ${long}.`;
+    const status = el('p', { class: 'action-status', role: 'status' });
+    const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: `I am still around: go on for ${long}` });
+    go.addEventListener('click', async () => {
+      go.disabled = true; status.textContent = 'Working…';
+      const r = await sendPageAct('/chief-of-staff/check-in', {}, { title, explain, stillWanted: () => status.isConnected });
+      if (!r) { go.disabled = false; status.textContent = ''; return; }
+      status.textContent = r.ok ? `Checked in. It goes on for ${long}.` : r.status === 503 ? 'The Chief of Staff is not switched on here.' : r.reason;
+      if (!status.isConnected) sheet({ title }, status); // the PIN sheet took its place
+      if (r.ok) { go.remove(); await this.loadChiefOfStaffNeeds(); this.refreshNeedCard(); } else go.disabled = false;
+    });
+    sheet({ title }, el('p', { class: 'confirm-text', text: explain }), el('div', { class: 'sheet-actions' }, go), status);
     if (button) button.disabled = false;
   }
 
@@ -455,10 +474,23 @@ class ChatsPage {
     this.listRetryEl.addEventListener('click', () => { if (this.listError) void this.loadList(this.listError.more); });
     this.failedEl = el('p', { class: 'card-line chat-muted', hidden: true });
     this.listPinNoteEl = el('p', { class: 'unlock-error chat-list-pin-note', role: 'alert', hidden: true });
-    // Grouped | All: shown only once the hierarchy has answered; the choice is remembered in this browser.
-    this.viewChips = { grouped: el('button', { class: 'chip', type: 'button', text: 'Grouped' }), all: el('button', { class: 'chip', type: 'button', text: 'All' }) };
+    // Inbox shares the existing request strip. Grouped still requires a hierarchy.
+    this.viewChips = { inbox: el('button', { class: 'chip', type: 'button', text: 'Inbox' }), grouped: el('button', { class: 'chip', type: 'button', text: 'Grouped' }), all: el('button', { class: 'chip', type: 'button', text: 'All' }) };
     for (const [view, chip] of Object.entries(this.viewChips)) chip.addEventListener('click', () => this.setListView(view));
-    this.viewToggleEl = el('div', { class: 'chat-view-toggle', role: 'group', 'aria-label': 'Show conversations', hidden: true }, this.viewChips.grouped, this.viewChips.all);
+    this.viewToggleEl = el('div', { class: 'chat-view-toggle', role: 'group', 'aria-label': 'Show conversations', hidden: true }, this.viewChips.inbox, this.viewChips.grouped, this.viewChips.all);
+    const choice = (label, options) => el('label', {}, label, el('select', {
+      'aria-label': label, onchange: () => this.paintList(),
+    }, options.map(([value, text]) => el('option', { value, text }))));
+    const sort = choice('Sort', [['recent', 'Newest first'], ['name', 'Name'], ['source', 'Source']]);
+    const source = choice('Source', [['', 'All sources'], ['telegram', 'Telegram'], ['slack', 'Slack'], ['app', 'Instar']]);
+    this.sortSelect = sort.querySelector('select');
+    this.sourceSelect = source.querySelector('select');
+    this.listFilters = el('div', { class: 'chat-filter-options', hidden: true }, sort, source);
+    this.stopChatLinks?.();
+    this.requestHost = document.getElementById('needsStrip');
+    const updateLinks = () => { if (this.live) this.paintList(); };
+    this.requestHost?.addEventListener('chat-requests', updateLinks);
+    this.stopChatLinks = () => this.requestHost?.removeEventListener('chat-requests', updateLinks);
     this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
     this.newBtn = newBtn;
@@ -474,8 +506,9 @@ class ChatsPage {
         this.needCard(),
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
-        el('div', { class: 'chat-list-actions' }, newBtn, forget),
-        this.pendingEl, this.viewToggleEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.listEl, this.moreBtn, this.failedEl),
+        this.viewToggleEl, this.listFilters,
+        el('div', { class: 'chat-list-actions' }, newBtn),
+        this.pendingEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.failedEl, this.listEl, this.moreBtn, el('div', { class: 'chat-browser-settings' }, forget)),
       this.viewEl);
     setKids(this.main, this.pageEl);
     this.startPolling();
@@ -487,7 +520,12 @@ class ChatsPage {
     this.listRequest?.controller?.abort();
     this.releaseLeadership();
     if (this.view) this.closeView();
+    this.stopChatLinks?.();
+    this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
+    this.chiefRow = null;
     this.pageEl = null;
+    this.inboxProjects = null;
+    this.inboxOpen.clear();
     this.listRequest = null;
     this.listError = null;
     this.listHasLoaded = false;
@@ -583,27 +621,42 @@ class ChatsPage {
   applyList(data, more, limit = LIST_PAGE_SIZE) {
     if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
     const meta = listMeta(data);
+    meta.partial = data.listCoverageComplete === false;
+    if (meta.failed.length && this.ctx.get && now() - this.peerNamesAt >= 60000) {
+      this.peerNamesAt = now();
+      const page = this.pageEl;
+      this.ctx.get('/pool').then(answer => {
+        if (!this.live || this.pageEl !== page || !signInFenceMatches(this.authFence)) return;
+        this.peerNames = machineNames(answer);
+        this.paintList();
+      });
+    }
     if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length)) {
       this.listError = { more, partial: true };
-      this.meta = { ...this.meta, failed: meta.failed };
+      this.meta = { ...this.meta, failed: meta.failed, partial: true };
       this.paintList();
       this.paintListReadState();
       return;
     }
     this.listHasLoaded = true; this.listError = null; this.listFeatureOff = false; this.listRevision++;
     const rows = listRows(data).map(row => row.messageActions ? { ...row, actionsReadAt: now() } : row);
-    if (!more) this.pinnedKey = (listPinned(data) || {}).key || null; // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
+    if (!more) { this.chiefRow = listPinned(data); this.pinnedKey = this.chiefRow?.key || null; } // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
     // Conversations this person pinned (conversation-list-pins): the first page carries them; null ⇒ the feature is off here.
     if (!more) this.listPins = listPinnedRows(data);
     if (more) this.listDepth += LIST_PAGE_SIZE;
     // For depths beyond the server's limit, keep the older rows and their cursor.
     const firstPageOnly = !more && limit < this.listDepth;
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : rows;
+    if (more || firstPageOnly) {
+      meta.partial ||= this.meta.partial;
+      meta.failed = [...new Map([...this.meta.failed, ...meta.failed].map(f => [f.machineId, f])).values()];
+    }
     this.meta = firstPageOnly ? { ...meta, nextCursor: this.meta.nextCursor } : meta;
     this.paintList();
     this.paintListReadState();
     if (this.view?.live) this.paintBubbles(this.view);
     if (!more) void this.loadHierarchy();
+    void this.loadInboxProjects();
   }
 
   /**
@@ -618,7 +671,7 @@ class ChatsPage {
     try {
       let r = await this.readHierarchy((path) => this.call('GET', `/mobile${path}`));
       if (!this.live || r.gone) return;
-      if (!r.ok && r.status === 403 && operatorSession()) r = await this.readHierarchy((path) => dashboardRead(path));
+      if (!r.ok && r.status === 403 && cardProofHeaders()) r = await this.readHierarchy((path) => dashboardRead(path));
       if (!this.live) return;
       this.hierarchyAt = now();
       if (r.ok) {
@@ -649,6 +702,15 @@ class ChatsPage {
     }
     return { ok: true, pages };
   }
+  async loadInboxProjects() {
+    const page = this.pageEl;
+    const revision = this.listRevision;
+    const projects = await projectsForStrip();
+    if (revision !== this.listRevision || !this.live || !page || this.pageEl !== page || !signInFenceMatches(this.authFence)) return;
+    if (this.inboxProjects === projects) return;
+    this.inboxProjects = projects;
+    this.paintList();
+  }
   setListView(view) {
     this.listView = listViewFrom(view);
     try { localStorage.setItem(LIST_VIEW_KEY, this.listView); } catch { /* blocked: the choice lasts for this page */ }
@@ -678,20 +740,45 @@ class ChatsPage {
         if (row.title !== UNNAMED_TELEGRAM_CONVERSATION) this.view.titleEl = null;
       }
     }
-    // Grouped | All: the toggle shows only when the hierarchy answered; without it the list is the full flat list.
-    const grouped = Boolean(this.hierarchy) && this.listView === 'grouped';
+    const inbox = this.listView === 'inbox';
+    const hasProjects = Array.isArray(this.inboxProjects?.projects) && this.inboxProjects.projects.some(p => p && typeof p === 'object' && 'chatActivity' in p);
+    const ready = Array.isArray(this.inboxProjects?.projects) && typeof this.inboxProjects.complete === 'boolean';
+    const grouped = (ready || Boolean(this.hierarchy)) && this.listView === 'grouped';
+    this.listFilters.hidden = !ready;
     if (this.viewToggleEl) {
-      this.viewToggleEl.hidden = !this.hierarchy;
-      for (const [view, chip] of Object.entries(this.viewChips)) chip.setAttribute('aria-pressed', String(view === (grouped ? 'grouped' : 'all')));
+      this.viewToggleEl.hidden = !this.hierarchy && !ready && !hasProjects && !inbox;
+      this.viewChips.grouped.textContent = ready ? 'Projects' : 'Grouped';
+      this.viewChips.grouped.hidden = !this.hierarchy && !ready;
+      this.viewChips.inbox.hidden = !ready && !hasProjects && !inbox;
+      for (const [view, chip] of Object.entries(this.viewChips)) chip.setAttribute('aria-pressed', String(view === (inbox ? 'inbox' : grouped ? 'grouped' : 'all')));
     }
-    if (!this.rows.length && !(this.listPins?.length)) {
+    if (!this.rows.length && !this.chiefRow && !(this.listPins?.length) && !(ready && this.inboxProjects.projects.length)) {
       const text = !this.listHasLoaded || this.listFeatureOff ? '' : this.meta.nextCursor ? 'No conversations on this page. More pages are available.'
         : this.meta.failed.length ? 'No conversations found on the machines that answered.' : 'No conversations yet. Use New conversation to start one.';
       setKids(this.listEl, text ? el('p', { class: 'card-line chat-muted', text }) : null);
     }
     else {
       const pinsOn = Array.isArray(this.listPins);
-      const { pinned, rest } = splitPinned(this.rows, pinsOn ? this.listPins : []);
+      const allRows = this.chiefRow && !this.rows.some(r => r.key === this.pinnedKey) ? [this.chiefRow, ...this.rows] : this.rows;
+      const split = splitPinned(allRows, pinsOn ? this.listPins : []);
+      const pinKeys = new Set(split.pinned.map(r => r.key));
+      const tree = ready ? projectChatTree([...split.pinned, ...split.rest], this.inboxProjects, this.hierarchy,
+        this.pinnedKey, this.sortSelect.value, this.sourceSelect.value) : null;
+      const structured = tree && grouped;
+      const { pinned, rest } = !tree ? split : structured ? { pinned: [], rest: tree.visible }
+        : splitPinned(tree.visible.filter(r => !r.summaryOnly), split.pinned.filter(p => tree.visible.some(r => r.key === p.key)));
+      const questions = new Map();
+      this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
+      if (tree) for (const { chat, target, first } of chatRequestLinks(this.requestHost)) {
+        const request = projectRequest(tree, chat, target);
+        if (!request) continue;
+        if (!questions.has(request.group)) questions.set(request.group, target);
+        const anchor = [...this.requestHost.querySelectorAll('a.needs-row-link')].find(a => a.getAttribute('href') === target);
+        const text = anchor?.querySelector('.needs-text') || (first && this.requestHost.querySelector('.needs-compact-first'));
+        if (text && !text.querySelector('.chat-request-path'))
+          text.prepend(el('span', { class: 'chat-request-path', text: request.path }));
+      }
+      const cue = g => questions.has(g.key) ? el('a', { class: 'chat-question-link', text: 'View question', href: questions.get(g.key) }) : null;
       const rowEl = (r, isPinned, project = null) => {
         const link = el('a', { class: `row chat-row${project ? ' chat-project-chat chat-depth-1' : ''}${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
@@ -701,24 +788,69 @@ class ChatsPage {
             r.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(r.lastActivity) }) : null,
             // The conversation on screen is being read (and reported read, which clears the count on the phone too): no badge for it.
             r.unread > 0 && r.key !== open ? el('span', { class: 'chat-unread', text: String(r.unread), 'aria-label': `${r.unread} unread` }) : null));
-        if (!pinsOn || !listPinRefOf(r)) return link;
+        if (!pinsOn || r.summaryOnly || !listPinRefOf(r)) return link;
         const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
         return el('div', { class: 'chat-row-wrap' }, link, btn);
       };
       const kids = [];
-      if (pinned.length) {
+      if (inbox) {
+        const lead = allRows.find(r => r.key === this.pinnedKey) || pinned.find(r => r.key === this.pinnedKey);
+        if (lead) kids.push(rowEl(lead, pinned.some(r => r.key === lead.key)));
+      }
+      if (!inbox && tree && !grouped && this.pinnedKey) {
+        const lead = tree.byKey.get(this.pinnedKey);
+        if (lead) kids.push(rowEl(lead, pinKeys.has(lead.key)));
+      }
+      if (!inbox && pinned.some(r => !tree || r.key !== this.pinnedKey)) {
         kids.push(el('div', { class: 'chat-group-label chat-pinned-group', text: 'Pinned' }));
-        for (const r of pinned) kids.push(rowEl(r, true));
+        for (const r of pinned) if (!tree || r.key !== this.pinnedKey) kids.push(rowEl(r, true));
         if (!grouped) kids.push(el('div', { class: 'chat-group-label', text: 'All conversations' }));
       }
-      if (grouped) {
-        const { lead, groups, ungrouped } = groupRows(rest, this.hierarchy, this.pinnedKey);
-        if (lead) kids.push(rowEl(lead, false));
+      if (inbox) {
+        const sections = inboxSections(rest.filter(r => r.key !== this.pinnedKey), this.inboxProjects, this.pinnedKey);
+        const known = this.inboxProjects?.complete === true && Array.isArray(this.inboxProjects.projects);
+        if (!known) kids.push(el('p', { class: 'card-line chat-muted', text: 'Project updates are incomplete. Loaded chats are in Recent.' }));
+        const pins = pinned.filter(r => r.key !== this.pinnedKey);
+        sections.other.unshift(...pins);
+        const buttons = [];
+        const expandedRows = [];
+        for (const [key, name] of [['working', 'Working'], ['waiting', 'Waiting'], ['other', 'Recent']]) {
+          if (!known && key !== 'other') continue;
+          const rows = sections[key];
+          if (rows.some(r => r.key === open || hashFor(r.ref) === focusedHref)) this.inboxOpen.add(key);
+          const unread = rows.reduce((n, row) => n + (row.unread || 0), 0);
+          const expanded = rows.length > 0 && this.inboxOpen.has(key);
+          buttons.push(el('button', {
+            class: 'chat-section-toggle chat-inbox-toggle', type: 'button', 'data-section': key,
+            'aria-expanded': String(expanded), 'aria-disabled': String(!rows.length),
+            onclick: () => {
+              if (!rows.length) return;
+              if (expanded) this.inboxOpen.delete(key); else this.inboxOpen.add(key);
+              this.paintList();
+            },
+          }, el('span', { text: name }), el('span', { text: String(rows.length) }),
+          !expanded && unread > 0 ? el('span', { class: 'chat-unread', text: String(unread), 'aria-label': `${unread} unread` }) : null,
+          el('span', { 'aria-hidden': 'true', text: expanded ? '⌄' : '›' })));
+          if (expanded && rows.length) {
+            expandedRows.push(el('div', { class: 'chat-group-label', text: name }));
+            for (const r of orderWithTree(rows)) expandedRows.push(rowEl(r, pinKeys.has(r.key)));
+          }
+        }
+        kids.push(el('div', { class: 'chat-inbox-sections' }, buttons), ...expandedRows);
+      } else if (grouped) {
+        const { lead, groups, ungrouped } = groupRows(rest, tree?.index || this.hierarchy, this.pinnedKey);
+        if (tree && !this.inboxProjects.complete) kids.push(el('p', { class: 'card-line', text: 'Some projects could not be checked.' }));
+        if (lead) kids.push(rowEl(lead, pinKeys.has(lead.key)));
         // Two sections, as on the iPhone: "Projects" (groups linked to a tracked project) and "Groups" (plain groups).
         // A group with no conversations is never shown; an empty section has no header.
-        const sections = groupSections(groups, this.groupProjects);
-        const singleton = (g) => this.groupMemberCounts.has(g.key) && this.groupMemberCounts.get(g.key) === 1;
+        const sections = groupSections(groups, tree?.links || this.groupProjects);
+        if (tree) for (const g of sections.projects) {
+          g.displayTitle = g.title;
+          // An open question takes precedence over the activity label so the next action stays clear.
+          if (questions.has(g.key)) g.project = { ...g.project, status: null };
+        }
+        const singleton = (g) => tree ? g.count === 1 && (this.groupMemberCounts.get(g.key) || 1) === 1 : this.groupMemberCounts.has(g.key) && this.groupMemberCounts.get(g.key) === 1;
         const groupEl = (g) => {
           const expanded = this.openGroups.has(g.key) || g.rows.some((r) => r.key === open);
           const project = g.project;
@@ -732,9 +864,12 @@ class ChatsPage {
             el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' }));
           head.addEventListener('click', () => this.toggleGroup(g.key));
           kids.push(head);
+          if (questions.has(g.key)) kids.push(cue(g));
           if (expanded) {
             if (project) kids.push(el('a', { class: 'link-btn chat-open-project', href: project.href, text: 'Open project' }));
-            for (const r of g.rows) kids.push(rowEl(r, false));
+            const members = (tree ? orderWithTree(g.rows) : g.rows).map(r => rowEl(r, pinKeys.has(r.key)));
+            if (tree) kids.push(el('div', { class: 'chat-group-children' }, ...members));
+            else kids.push(...members);
           }
         };
         const sectionWarning = (groups) => {
@@ -755,9 +890,12 @@ class ChatsPage {
           const projectUnread = sections.projects.reduce((n, g) => n + g.unread, 0);
           const projectsExpanded = this.projectsOpen;
           kids.push(sectionHead('projects', 'Projects', projectUnread, projectsExpanded, sectionWarning(sections.projects)));
-          const visible = projectsExpanded ? sections.projects : sections.projects.filter(g => g.rows.some(r => r.key === open));
+          const visible = projectsExpanded ? sections.projects : sections.projects.filter(g => g.rows.some(r => r.key === open) || questions.has(g.key));
           for (const g of visible) {
-            if (singleton(g)) kids.push(rowEl(g.rows[0], false, g.project));
+            if (singleton(g)) {
+              kids.push(rowEl(g.rows[0], pinKeys.has(g.rows[0].key), g.project));
+              if (questions.has(g.key)) kids.push(cue(g));
+            }
             else groupEl(g);
           }
         }
@@ -767,24 +905,30 @@ class ChatsPage {
           kids.push(sectionHead('groups', 'Groups', groupUnread, groupsExpanded, sectionWarning(sections.groups)));
           const visible = groupsExpanded ? sections.groups : sections.groups.filter(g => g.rows.some(r => r.key === open));
           for (const g of visible) {
-            if (singleton(g)) for (const r of g.rows) { const row = rowEl(r, false); row.classList.add('chat-singleton-chat'); kids.push(row); }
+            if (singleton(g)) for (const r of g.rows) { const row = rowEl(r, pinKeys.has(r.key)); row.classList.add('chat-singleton-chat'); kids.push(row); }
             else groupEl(g);
           }
         }
         if (ungrouped.length) {
           kids.push(el('div', { class: 'chat-group-label chat-ungrouped-label' },
-            el('span', { text: 'Not in a group yet' }),
+            el('span', { text: tree ? 'Other chats' : 'Not in a group yet' }),
             el('a', { class: 'chat-review-suggestions', href: '#/work/conversations?view=suggestions', text: 'Review suggestions' })));
-          for (const r of ungrouped) kids.push(rowEl(r, false));
+          for (const r of ungrouped) kids.push(rowEl(r, pinKeys.has(r.key)));
         }
-      } else for (const r of orderWithTree(rest, this.pinnedKey)) kids.push(rowEl(r, false));
+      } else for (const r of tree ? rest.filter(r => r.key !== this.pinnedKey) : orderWithTree(rest, this.pinnedKey)) kids.push(rowEl(r, false));
+      if (tree && this.sourceSelect.value && !tree.visible.some(r => r.key !== this.pinnedKey))
+        kids.push(el('p', { class: 'card-line', text: 'No other loaded chats match this source.' }));
       setKids(this.listEl, kids);
     }
     this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
     const failed = this.meta.failed || [];
-    this.failedEl.hidden = failed.length === 0;
-    const machines = failed.map((f) => f.machineId).join(', ');
-    this.failedEl.textContent = !machines ? '' : this.listError?.partial ? `Could not refresh conversations on ${machines}.` : `Not shown: conversations on ${machines} (that machine did not answer).`;
+    this.failedEl.hidden = !failed.length && !this.meta.partial;
+    const names = failed.map(f => this.peerNames[f.machineId]).filter(n => typeof n === 'string');
+    const missing = failed.length - names.length;
+    if (missing) names.push(missing === 1 ? (names.length ? 'one other machine' : 'one machine') : missing + ' machines');
+    this.failedEl.textContent = this.failedEl.hidden ? '' : names.length
+      ? `Some chats may be missing. Could not check ${names.join(', ')}.`
+      : 'Some chats may be missing. The list could not be checked in full.';
     if (focusedSection) {
       const section = this.listEl.querySelector(`.chat-section-toggle[data-section=\"${focusedSection}\"]`);
       if (section) { section.focus({ preventScroll: true }); return; }
@@ -2465,12 +2609,12 @@ class ChatsPage {
 }
 
 // ── small helpers ──
-/** A hierarchy read on the dashboard route with this page's PIN unlock (never asks for the PIN). */
+/** A hierarchy read on the dashboard route with this page's sign-in (never asks for one). */
 async function dashboardRead(path) {
-  const proof = operatorSession();
+  const proof = cardProofHeaders();
   if (!proof) return { ok: false, status: 403 };
   try {
-    const r = await fetch(path, { headers: { Authorization: `Bearer ${bearer()}`, 'X-Instar-Operator-Session': proof }, cache: 'no-store' });
+    const r = await fetch(path, { headers: { Authorization: `Bearer ${bearer()}`, ...proof }, cache: 'no-store' });
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
   } catch { return { ok: false, status: 0 }; }
 }

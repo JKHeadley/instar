@@ -10,12 +10,18 @@ import type {MobilePairingService} from './mobilePairingRoutes.js';
 import {mobileOwnerDeviceAdmission} from './mobileOwnerDeviceAdmission.js';
 
 export function createConversationGraphViewerResolver(options:{agentId:string;pairing:MobilePairingService|null;
- verifyDashboardOwner(token:string|undefined):boolean; mayPresent?(ref:NodeRef):boolean}) {
+ verifyDashboardOwner(token:string|undefined):boolean; mayPresent?(ref:NodeRef):boolean;
+ /** The owner's phone signed this page in: enough to look, never to change. Null when it did not. */
+ dashboardLook?(req:Request):{token:string;isCurrent():boolean}|null}) {
   const mayPresent=(ref:NodeRef)=>options.mayPresent?.(ref)??true;
   return (req:Request,surface:'dashboard'|'mobile'):GraphViewer|null=>{
     if(surface==='dashboard'){
       const token=req.get('X-Instar-Operator-Session');
-      if(!token||!options.verifyDashboardOwner(token))return null;
+      if(!token||!options.verifyDashboardOwner(token)){
+        const look=req.method==='GET'?options.dashboardLook?.(req):null;if(!look)return null;
+        return {principalKey:`owner:${options.agentId}`,grantVersion:canonicalHash({surface,look:look.token}),hasFullCorrectionScope:()=>false,
+          mayView:ref=>look.isCurrent()&&validateNodeRef(ref)!==null&&mayPresent(ref)};
+      }
       return {principalKey:`owner:${options.agentId}`,grantVersion:canonicalHash({surface,token}),
         hasFullCorrectionScope:()=>options.verifyDashboardOwner(token),
         mayView:ref=>options.verifyDashboardOwner(token)&&validateNodeRef(ref)!==null&&mayPresent(ref)};

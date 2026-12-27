@@ -22,7 +22,8 @@ export interface ProjectAppsRouteDeps {
   enabled: () => boolean;
   bearerOk: (req: Request) => boolean;
   /** The verified owner proof on this request, or null. */
-  ownerProof: (req: Request) => { via: AnswerVia; principal?: string } | null;
+  /** With `answer`, what the owner taps: taking an app away may rest on the page's sign-in. */
+  ownerProof: (req: Request, answer?: string) => { via: AnswerVia; principal?: string } | null;
   /** Clear the Work read cache so the next read shows the change. */
   invalidateWork: () => void;
   log: (entry: Record<string, unknown>) => void;
@@ -69,7 +70,7 @@ export function mountProjectAppsRoutes(router: Router, deps: ProjectAppsRouteDep
     const body = (req.body ?? {}) as { answer?: unknown; requestId?: unknown };
     const answer = String(body.answer ?? '');
     const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.requestId) ? body.requestId : undefined;
-    const owner = deps.ownerProof(req);
+    const owner = deps.ownerProof(req, answer);
     if (owner) { send(res, rt.answer(p.key, p.ref, answer, { by: 'owner', ...owner }, requestId)); return; }
     if (deps.bearerOk(req)) {
       if (answer !== 'withdraw') { res.status(403).json({ error: 'owner-proof-required', detail: 'Only the owner can attach, decline or remove an app. Unlock the dashboard and tap it there.' }); return; }

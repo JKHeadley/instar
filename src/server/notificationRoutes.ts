@@ -4,11 +4,13 @@ import { poolPeerFetch } from './poolPeerFetch.js';
 import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
 import type { Router } from 'express';
 import type { RouteContext } from './routes.js';
+import { createPageGate } from './everydayPages.js';
 import { PROTECTED_DELIVERY_CATEGORIES, isNotificationCategory, isNotificationJobSlug } from '../messaging/notificationCategories.js';
 import { verifiedReplyEnvelope } from '../messaging/NotificationSelectivityGate.js';
 
 /** Uses the existing authenticated router; preference writes additionally require operator proof. */
 export function mountNotificationRoutes(router: Router, ctx: RouteContext, verifyLifeline: (headers: Record<string, unknown>) => boolean): void {
+  const pageGate = createPageGate(ctx);
   router.post('/notifications/internal/classify', async (req, res) => {
     if (!verifyLifeline(req.headers)) { res.status(403).json({ error: 'Lifeline proof required' }); return; }
     const gate = ctx.telegram?.selectivity, runtime = ctx.telegramOrigin;
@@ -86,12 +88,12 @@ export function mountNotificationRoutes(router: Router, ctx: RouteContext, verif
     if (PROTECTED_DELIVERY_CATEGORIES.has(category)) { res.status(400).json({ error: 'Conversation replies and delivery notices are protected automatically; choose an automated report category' }); return; }
     const surface = req.body.confirmedBy;
     const topicId = Number(req.body.topicId), messageId = String(req.body.confirmingMessageId ?? '');
-    const pin = surface === 'dashboard-pin' && ctx.verifyDashboardOperatorSession?.(req.headers['x-instar-operator-session'] as string | undefined) === true;
+    const page = surface === 'dashboard-pin' && pageGate.signedInBy(req, 'notifications.choose');
     const conversational = surface === 'operator-conversational-confirm' && Number.isSafeInteger(topicId) && gate.confirmsOperator(topicId, messageId);
-    if (!pin && !conversational) { res.status(400).json({ error: 'Confirm this change with your dashboard PIN or a recent operator message' }); return; }
+    if (!page && !conversational) { res.status(400).json({ error: 'Confirm this change with your dashboard PIN or a recent operator message' }); return; }
     try {
       if (!gate.preferences) throw new Error('Preference writer unavailable');
-      await gate.preferences.set(category, req.body.enabled, surface);
+      await gate.preferences.set(category, req.body.enabled, surface, page === 'phone' ? page : undefined);
       void gate.preferences.drain();
       if (ctx.liveConfig && ctx.liveConfig.get(`notifications.selectivity.push.categories.${category}`, !req.body.enabled) !== req.body.enabled) throw new Error('Preference write did not persist');
       if (conversational) await ctx.telegram!.sendToTopic(topicId, `Done — routine ${category.replaceAll('-', ' ')} ${req.body.enabled ? 'will now be pushed' : 'will stay in the notification feed'}.`, { envelope: verifiedReplyEnvelope('notification-preference-confirm') });
@@ -105,10 +107,10 @@ export function mountNotificationRoutes(router: Router, ctx: RouteContext, verif
     if (!isNotificationJobSlug(slug) || typeof req.body?.enabled !== 'boolean') { res.status(400).json({ error: 'Choose a job and whether its reports should push' }); return; }
     const surface = req.body.confirmedBy;
     const topicId = Number(req.body.topicId), messageId = String(req.body.confirmingMessageId ?? '');
-    const pin = surface === 'dashboard-pin' && ctx.verifyDashboardOperatorSession?.(req.headers['x-instar-operator-session'] as string | undefined) === true;
+    const page = surface === 'dashboard-pin' && pageGate.signedInBy(req, 'notifications.choose');
     const conversational = surface === 'operator-conversational-confirm' && Number.isSafeInteger(topicId) && gate.confirmsOperator(topicId, messageId);
     // Proof comes before the job lookup, so an unconfirmed caller cannot list job names.
-    if (!pin && !conversational) { res.status(400).json({ error: 'Confirm this change with your dashboard PIN or a recent operator message' }); return; }
+    if (!page && !conversational) { res.status(400).json({ error: 'Confirm this change with your dashboard PIN or a recent operator message' }); return; }
     // A job written seconds ago is not in memory until the next refresh. Turning a job off
     // never needs it to exist: a deleted job's choice must stay removable.
     let name: string | undefined;
@@ -125,7 +127,7 @@ export function mountNotificationRoutes(router: Router, ctx: RouteContext, verif
       }
     } catch { res.status(503).json({ error: 'The job list could not be read. Please check it and retry.' }); return; }
     try {
-      await gate.preferences.setJob(slug, req.body.enabled, surface, conversational ? topicId : undefined);
+      await gate.preferences.setJob(slug, req.body.enabled, surface, conversational ? topicId : undefined, page === 'phone' ? page : undefined);
       void gate.preferences.drain();
       if (ctx.liveConfig && ctx.liveConfig.get(`notifications.selectivity.push.jobs.${slug}`, !req.body.enabled) !== req.body.enabled) throw new Error('Preference write did not persist');
       const categoryPush = gate.categoryPushEnabled('job-status'), enforcing = gate.isEnforcing();
