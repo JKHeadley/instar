@@ -286,12 +286,17 @@ export function steppedWindow(rows: readonly IntervalRow[], steps = 3): WindowSu
 
 // ── Verdict ──────────────────────────────────────────────────────────────────
 
-export type Verdict = 'falling-behind' | 'catching-up' | 'holding' | 'shrinking-by-exits' | 'unknown' | 'owner-not-serving';
+export type Verdict = 'falling-behind' | 'catching-up' | 'holding' | 'stands-still' | 'shrinking-by-exits' | 'unknown' | 'owner-not-serving';
 
 export interface VerdictResult { verdict: Verdict; reason?: 'coverage' | 'mixed-signal' | 'owner-not-serving' }
 
 export function coverageSufficient(w: WindowSummary): boolean {
   return w.coverage >= COVERAGE_MIN && w.last3Ok;
+}
+
+/** Work was open when a full week began, work is open now, and nothing was done in between. */
+function standsStill(w: WindowSummary): boolean {
+  return w.windowTo - w.windowFrom >= WINDOW_MS && (w.startOpen ?? 0) > 0 && (w.open ?? 0) > 0 && w.outflow === 0;
 }
 
 /** The disjoint verdict over a window (owner-not-serving is checked by the caller first, via `ownerServing`). */
@@ -302,7 +307,7 @@ export function classifyVerdict(w: WindowSummary, opts: { ownerServing?: boolean
   const d = w.deltaOpen;
   if (d > tol && w.inflow > w.outflow) return { verdict: 'falling-behind' };
   if (d < -tol && w.outflow > w.inflow) return { verdict: 'catching-up' };
-  if (Math.abs(d) <= tol) return { verdict: 'holding' };
+  if (Math.abs(d) <= tol) return { verdict: standsStill(w) ? 'stands-still' : 'holding' };
   if (d < -tol && w.outflow <= w.inflow) return { verdict: 'shrinking-by-exits' };
   return { verdict: 'unknown', reason: 'mixed-signal' };
 }

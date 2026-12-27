@@ -4,6 +4,7 @@
 // each page's own model, so Home and the page cannot disagree.
 
 import { buildShipping, stoppedLead, operatorTodos, sourceState, agentOwnedStop, fixesWithoutLink } from './development-model.js';
+import { hashFor, parseConversationRef, projectHref } from './chats-model.js';
 import { buildAccountsPage } from './accounts-model.js';
 import { pairingModel, waitingCards } from './agents-model.js';
 import { buildTrustRequests } from './allowed-model.js';
@@ -122,9 +123,9 @@ export function chiefOfStaffNeedRows(cos, now) {
   const d = cos.data;
   if (!d || typeof d !== 'object' || !d.lease || typeof d.lease !== 'object' || !Array.isArray(d.projects)) return UNREADABLE;
   const out = [];
-  const href = '#/work/chats';
-  // Each project row opens that project's own conversation; the lease rows open the Chief of Staff page.
-  const projectHref = (p) => (typeof p.conversationKey === 'string' && /^(app|telegram|slack):[A-Za-z0-9-]+$/.test(p.conversationKey) ? `#/work/chats?c=${encodeURIComponent(p.conversationKey)}` : href);
+  // A Chief without a Telegram topic still has the check-in control on Conversations.
+  const chief = parseConversationRef(d.conversationKey);
+  const href = chief ? hashFor(chief) : '#/work/chats?checkIn=1';
   // The server's short name (initiative title / conversation name / goal lead) when it sends one; else the same rule here.
   const title = (p) => (typeof p.title === 'string' && p.title.trim() ? cutAtWord(p.title, 60)
     : typeof p.goal === 'string' && p.goal.trim() ? shortProjectTitle(p.goal, 60) : 'A project');
@@ -132,15 +133,20 @@ export function chiefOfStaffNeedRows(cos, now) {
     if (!p || typeof p !== 'object') continue;
     // The owner paused it (spec cos-owner-pause-record §3.3): they already decided, so it asks nothing of them.
     if (p.pausedBy) continue;
-    if (p.breakerTripped) out.push(row(`cos:breaker:${p.conversationKey}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', projectHref(p)));
-    else if (p.parked) out.push(row(`cos:parked:${p.conversationKey}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', projectHref(p)));
-    else if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)),
+    const conversation = typeof p.conversationKey === 'string' ? p.conversationKey.trim() : '';
+    const key = typeof p.key === 'string' && p.key.trim() ? p.key : conversation;
+    const ref = parseConversationRef(conversation.includes(':') ? conversation : `app:${conversation}`);
+    const target = ref ? hashFor(ref) : key ? projectHref(key) : href;
+    const id = conversation || key;
+    if (p.breakerTripped) out.push(row(`cos:breaker:${id}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', target));
+    else if (p.parked) out.push(row(`cos:parked:${id}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', target));
+    else if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${id}`, `${title(p)} is waiting on you`, ref ? 'The project is waiting for your reply in its conversation.' : 'Open the project to review the request.', target),
       // The current wait's kind from the Chief of Staff's own record (needs-you-owner-source-adapters §6); data, never shown.
       ...(p.waitKind === 'confirm' || p.waitKind === 'answer' ? { waitKind: p.waitKind } : {}),
       ...(typeof p.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(p.waitEpisode) ? { waitEpisode: p.waitEpisode } : {}) });
   }
   if (d.projects.length) {
-    if (!d.lease.live) out.push(row('cos:paused', 'Your Chief of Staff is paused until you check in', 'Say anything in its conversation.', href));
+    if (!d.lease.live) out.push(row('cos:paused', 'Your Chief of Staff is paused until you check in', chief ? 'Say anything in its conversation.' : 'Choose Check in to resume.', href));
     else if (typeof d.lease.expiresAt === 'string') {
       const left = Date.parse(d.lease.expiresAt) - (typeof now === 'number' ? now : Date.now());
       if (Number.isFinite(left) && left > 0 && left <= 24 * 3600 * 1000) out.push(row('cos:expiring', 'Your Chief of Staff pauses within a day unless you check in', '', href));

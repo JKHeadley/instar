@@ -175,6 +175,21 @@ describe('verdicts (disjoint, 5% tolerance, min 1)', () => {
     expect(classifyVerdict(win({ startOpen: 2, deltaOpen: 1, inflow: 3, outflow: 2 })).verdict).toBe('holding');
     expect(classifyVerdict(win({ startOpen: 2, deltaOpen: 2, inflow: 4, outflow: 2 })).verdict).toBe('falling-behind');
   });
+  it('stands-still: open work and nothing done for a full week is never holding', () => {
+    expect(classifyVerdict(win({ deltaOpen: 0 })).verdict).toBe('stands-still');
+    expect(classifyVerdict(win({ deltaOpen: 3, inflow: 3, open: 103 })).verdict).toBe('stands-still'); // a little came in, still nothing done
+    const end = floorHour(T0);
+    const quiet = hourlyWindow(rows(end, 168, () => ({ openStart: 12, open: 12 })), end + 1);
+    expect(classifyVerdict(quiet).verdict).toBe('stands-still');
+  });
+  it('stands-still needs all of it: something done, nothing open, new work only, or a short window is still holding', () => {
+    expect(classifyVerdict(win({ outflow: 1, inflow: 1 })).verdict).toBe('holding');
+    expect(classifyVerdict(win({ startOpen: 0, open: 0 })).verdict).toBe('holding');
+    expect(classifyVerdict(win({ startOpen: 0, open: 1, inflow: 1, deltaOpen: 1 })).verdict).toBe('holding');
+    expect(classifyVerdict(win({ windowTo: 6 * DAY_MS, full: false })).verdict).toBe('holding');
+    expect(classifyVerdict(win({ deltaOpen: 50, inflow: 50, open: 150 })).verdict).toBe('falling-behind'); // growing stays the stronger word
+    expect(classifyVerdict(win({ deltaOpen: -10, exited: 10, open: 90 })).verdict).toBe('shrinking-by-exits');
+  });
   it('unknown below coverage', () => {
     expect(classifyVerdict(win({ coverage: 0.5, deltaOpen: 50, inflow: 60, outflow: 10 }))).toEqual({ verdict: 'unknown', reason: 'coverage' });
   });

@@ -38,6 +38,36 @@ describe('chiefOfStaffNeedRows', () => {
     expect(rows.map((r) => r.key)).toEqual(['need:cos:parked:telegram:1', 'need:cos:breaker:telegram:2', 'need:cos:waiting:telegram:3']);
     expect(rows[0].main).toContain('Ship the thing'); expect(rows[0].main).toContain('3 restarts');
   });
+  it('routes every project and check-in row to its own destination, including a bare app conversation', () => {
+    const id = '12345678-1234-4123-8123-123456789abc';
+    const projects = [
+      { conversationKey: 'telegram:51', breakerTripped: true },
+      { conversationKey: 'slack:-45', parked: true },
+      { conversationKey: id, lastVerdict: 'waiting-on-user' },
+    ];
+    for (const lease of [{ live: false }, { live: true, expiresAt: '2026-11-10T20:00:00Z' }]) {
+      const rows = chiefOfStaffNeedRows(ok({ conversationKey: 'telegram:99', projects, lease }), NOW);
+      expect(rows.map(r => r.action.href)).toEqual([
+        '#/work/chats?c=telegram%3A51', '#/work/chats?c=slack%3A-45',
+        `#/work/chats?c=app%3A${id}`, '#/work/chats?c=telegram%3A99',
+      ]);
+    }
+  });
+
+  it('opens the matching project when the chat cannot open, and the check-in control without a Chief chat', () => {
+    const projects = [
+      { key: 'review & ship', lastVerdict: 'waiting-on-user' },
+      { key: 'second', conversationKey: 'telegram:bad', parked: true },
+      { conversationKey: 'other:57', breakerTripped: true },
+    ];
+    const rows = chiefOfStaffNeedRows(ok({ lease: { live: false }, projects }), NOW);
+    expect(rows.map(r => r.action.href)).toEqual([
+      '#/work/board?project=review%20%26%20ship', '#/work/board?project=second',
+      '#/work/board?project=other%3A57', '#/work/chats?checkIn=1',
+    ]);
+    expect(rows[0].sub).not.toContain('in its conversation');
+  });
+
   it('a paused lease is one row; a lease expiring within a day is one row; no projects ⇒ no lease row', () => {
     const paused = chiefOfStaffNeedRows(ok({ lease: { live: false, expiresAt: null }, projects: [{ conversationKey: 'telegram:1', goal: 'g', lastVerdict: 'moving' }] }), NOW);
     expect(paused.map((r) => r.key)).toEqual(['need:cos:paused']);

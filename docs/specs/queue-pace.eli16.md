@@ -19,7 +19,8 @@ builder more often would have done nothing; the limit was a person, not the job.
    how many were finished, and how many are still open. From a week of that it says plainly whether
    the pile is catching up, holding steady, or falling behind, and how many days it would take to
    clear at the current pace. If it cannot read a pile reliably it says "unknown", never a made-up
-   zero.
+   zero. If work was waiting for a whole week and nothing was finished, it says that the pile is
+   standing still. That is never called steady.
 
 2. **The reason a pile is behind.** For a pile that is falling behind it names the limit: the worker
    itself is too slow; a fixed cap stopped it; the account's usage limit paused it; or the work is

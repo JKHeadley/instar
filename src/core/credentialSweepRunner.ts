@@ -50,7 +50,7 @@ export interface SweepStatus {
   running: boolean;
   breakerOpenUntil: string | null;
   lastPassAt: string | null;
-  firstPass: { done: boolean; bytesChecked: number; bytesTotal: number; heldByLoad: boolean; verdict: LoadVerdict };
+  firstPass: { done: boolean; bytesChecked: number; /** In files that are skipped because they are not text. */ bytesSkipped: number; bytesTotal: number; heldByLoad: boolean; verdict: LoadVerdict };
   oldestUncheckedAgeSeconds: number | null;
   roots: Record<string, RootStatus>;
   unmeasured: Array<{ file: string; rootClass: RootClass; reason: UnmeasuredReason }>;
@@ -78,6 +78,7 @@ export class CredentialSweepRunner {
   private lastPassAt: number | null = null;
   private firstPassBytesTotal = 0;
   private firstPassBytesChecked = 0;
+  private firstPassBytesSkipped = 0;
   private heldByLoad = false;
   private budgetWindow = { startedAt: 0, used: 0 };
   private readonly now: () => number;
@@ -182,7 +183,7 @@ export class CredentialSweepRunner {
     let budget = Math.min(PER_TICK_MAX_BYTES, Number.isFinite(perMinute) ? Math.max(0, perMinute - this.budgetWindow.used) : PER_TICK_MAX_BYTES);
 
     for (const r of ROOTS) this.roots[r]!.bytesPending = 0;
-    let totalBytes = 0; let checkedBytes = 0;
+    let totalBytes = 0; let checkedBytes = 0; let skippedBytes = 0;
     const seen = new Set<string>();
     const byRoot = new Map<RootClass, SweepTarget[]>();
     for (const t of targets) { if (!byRoot.has(t.rootClass)) byRoot.set(t.rootClass, []); byRoot.get(t.rootClass)!.push(t); }
@@ -234,7 +235,9 @@ export class CredentialSweepRunner {
         if (state && state !== prev) putState.run(t.path, JSON.stringify(state));
         const pendingHere = st ? bytesStillPending(state, st.size, st.mtimeMs) : 0;
         checkedBytes += st ? st.size - pendingHere : 0;
-        rs.bytesPending += pendingHere;
+        // The rest of a file that is not text is never cleaned: it is skipped, not waiting and not checked.
+        if (result.skipped === 'not-text') skippedBytes += pendingHere;
+        else rs.bytesPending += pendingHere;
         if (result.bytesRead > 0) await new Promise<void>((resolve) => setImmediate(resolve));
         else await yieldTurn();
       }
@@ -247,6 +250,7 @@ export class CredentialSweepRunner {
     this.heldByLoad = Number.isFinite(perMinute) && budget <= 0;
     this.firstPassBytesTotal = totalBytes;
     this.firstPassBytesChecked = checkedBytes;
+    this.firstPassBytesSkipped = skippedBytes;
   }
 
   private noteRoot(rootClass: RootClass, failed: boolean, now: number): void {
@@ -279,7 +283,7 @@ export class CredentialSweepRunner {
       running: this.timer !== null,
       breakerOpenUntil: this.breakerOpenUntil > this.now() ? new Date(this.breakerOpenUntil).toISOString() : null,
       lastPassAt: this.lastPassAt ? new Date(this.lastPassAt).toISOString() : null,
-      firstPass: { done: pending === 0 && this.lastPassAt !== null, bytesChecked: this.firstPassBytesChecked, bytesTotal: this.firstPassBytesTotal, heldByLoad: this.heldByLoad && pending > 0, verdict: this.safeVerdict() },
+      firstPass: { done: pending === 0 && this.lastPassAt !== null, bytesChecked: this.firstPassBytesChecked, bytesSkipped: this.firstPassBytesSkipped, bytesTotal: this.firstPassBytesTotal, heldByLoad: this.heldByLoad && pending > 0, verdict: this.safeVerdict() },
       oldestUncheckedAgeSeconds: pending > 0 && this.lastPassAt ? Math.round((this.now() - this.lastPassAt) / 1000) : null,
       roots: JSON.parse(JSON.stringify(this.roots)) as Record<string, RootStatus>,
       unmeasured: [...this.unmeasured.values()].slice(0, 200),

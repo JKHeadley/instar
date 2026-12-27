@@ -250,7 +250,7 @@ describe('schema 1 noise filter (§1)', () => {
     const on = (await request(gated(over)).get('/needs').expect(200)).body;
     const same = (b: { items: NeedItem[] }) => b.items.filter((i: NeedItem) => i.title === 'Your Chief of Staff is paused until you check in');
     // Today the two collapse into one row that takes the hidden lease row's link.
-    expect(same(off)).toEqual([expect.objectContaining({ action: { kind: 'href', href: '#/work/chats' } })]);
+    expect(same(off)).toEqual([expect.objectContaining({ action: { kind: 'href', href: '#/work/chats?checkIn=1' } })]);
     // Filtered, the kept attention ask survives with its OWN destination, never the hidden row's.
     expect(same(on)).toEqual([expect.objectContaining({ source: 'attention', action: { kind: 'attention' } })]);
   });

@@ -80,4 +80,38 @@ describe.each([
     expect(r.code).toBe(0);
     expect(r.stdout).not.toContain('GROUNDED');
   });
+
+  const ROUTE = 'the answer of POST /messages/send';
+  it.each([
+    ['a text written to a file', `cat > notes.md <<'E'\n${ROUTE}\nE\nls`],
+    ['a test file that names the route and its own path', `mkdir -p t && cat > t/a.test.ts <<'E'\nawait request(app).post('/telegram/reply/7'); // POST /telegram/reply, t/a.test.ts\nE`],
+    ['a python text that edits a file', `python3 -I - docs/ <<'E'\nopen('a.md','w').write('${ROUTE}')\nE\ngit diff --stat`],
+    ['a script written and run that only writes papers', `cat > make.py <<'E'\nopen('a.md','w').write('${ROUTE}')\nE\npython3 -I make.py`],
+  ])('FILE WRITING is no message: %s', (_name, command) => {
+    const r = runHook(hookPath, dir, command, 1);
+    expect(r).toMatchObject({ code: 0, stdout: '' });
+  });
+
+  it.each([
+    ['the reply script by path', '.instar/scripts/telegram-reply.sh 7 hello'],
+    ['the reply script by pipe', "cat <<'EOF' | .instar/scripts/telegram-reply.sh 7\nhello\nEOF"],
+    ['curl to the reply route', 'curl -s -X POST http://localhost:4040/telegram/reply/7 -d @a.json'],
+    ['curl to the letters between sessions', 'curl -s -X POST http://localhost:4040/messages/send -d @a.json'],
+    ['a send in a chain, before and after a file is written', `cat > a.md <<'E'\n${ROUTE}\nE\nls && curl -X POST http://localhost:4040/messages/send -d @b.json; date`],
+    ['a text piped into a send', "cat <<'E' | curl -X POST http://localhost:4040/messages/send -d @-\nhello\nE"],
+    ['a text written to a file and then sent', `cat > a.txt <<'E'\n${ROUTE}\nE\npython3 send.py a.txt`],
+    ['a shell script written and run', "cat > s.sh <<'E'\ncurl -X POST http://localhost:4040/messages/send -d @b.json\nE\nbash s.sh"],
+    ['a shell script written and run by a pattern', "cat > d/s.sh <<'E'\ncurl -X POST http://localhost:4040/messages/send -d @b.json\nE\nfor f in d/*; do bash $f; done"],
+    ['a shell script written and run by a pattern for one letter', "cat > s.sh <<'E'\ncurl -X POST http://localhost:4040/messages/send -d @b.json\nE\nbash s.s?"],
+    ['a javascript text that loads http', "cat > s.js <<'E'\nrequire('http').request({ method: 'POST', path: '/messages/send' }).end('{}');\nE\nnode s.js"],
+    ['a javascript text that imports http', "cat > s.mjs <<'E'\n(await import('node:http')).request({ method: 'POST', path: '/messages/send' }).end('{}');\nE\nnode s.mjs"],
+    ['a python text that imports http behind another name', "python3 - <<'E'\nimport json, http.client\nhttp.client.HTTPConnection('::1', 4040).request('POST', '/messages/send', '{}')\nE"],
+    ['a python text that takes the client from http', "python3 - <<'E'\nfrom http import client\nclient.HTTPConnection('::1', 4040).request('POST', '/messages/send', '{}')\nE"],
+    ['a python text that sends', "python3 - <<'E'\nimport urllib.request as u\nu.urlopen(u.Request('http://localhost:4040/messages/send', method='POST')) # POST /messages/send\nE"],
+    ['a python text that prints the message into a send', "python3 - <<'E' | .instar/scripts/telegram-reply.sh 7\nprint('hello')\nE"],
+    ['a text that is never closed', `cat > a.md <<'E'\n${ROUTE}`],
+    ['a text the shell fills in first', "cat > a.md <<E\n$(curl -X POST http://localhost:4040/messages/send -d @b.json)\nE"],
+  ])('A SEND is checked as before: %s', (_name, command) => {
+    expect(runHook(hookPath, dir, command, 1).code).toBe(2);
+  });
 });

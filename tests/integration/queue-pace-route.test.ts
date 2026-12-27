@@ -98,6 +98,7 @@ describe('GET /queue-pace', () => {
           coverage: { ratio: 0.9, last3Ok: true }, owner: 'serving', ok: true, lastIntervalTo: Date.now() - HOUR_MS },
         { id: 'not-a-queue', verdict: 'holding' },
         { id: 'commitments', verdict: 'drop-tables' },
+        { id: 'feedback.fix', verdict: 'stands-still', rawVerdict: 'stands-still', open: 12 },
       ], context: { feedbackReportsPerDay: 351 } });
     });
     const off = await peer((_req, res) => { res.status(503).json({ error: 'off' }); });
@@ -110,6 +111,7 @@ describe('GET /queue-pace', () => {
     expect(res.body.scope).toBe('pool');
     const evo = res.body.queues.find((x: { id: string }) => x.id === 'evolution');
     expect(evo).toMatchObject({ label: 'Self-improvement items', machine: 'Laptop', machineId: 'm_peer', verdict: 'falling-behind' });
+    expect(res.body.queues.find((x: { id: string }) => x.id === 'feedback.fix')).toMatchObject({ verdict: 'stands-still', rawVerdict: 'stands-still', open: 12 });
     expect(evo.outflowPerDay).toBe(1e9);
     expect(evo.bottleneck.matched).toEqual(['worker']);
     expect(evo.bottleneck.detail.length).toBeLessThanOrEqual(200);

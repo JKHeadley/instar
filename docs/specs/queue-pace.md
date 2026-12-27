@@ -135,6 +135,9 @@ review lands):
   - `falling-behind`: `Δopen` > 5% of the window's starting open (min 1) and `inflow > outflow`.
   - `catching-up`: `Δopen` < −5% of starting open (min 1) AND `outflow > inflow`.
   - `holding`: `|Δopen|` within that 5% tolerance.
+  - `stands-still`: within the same tolerance, but work was open when a window of at least 7 days
+    began, work is open now, and nothing was completed in between. Never called `holding`; it is
+    shown in the attention colour and clears no notice.
   - `shrinking-by-exits`: the backlog fell but `outflow ≤ inflow` (items left by other exits, not by
     being done). Shown plainly as "shrinking, but not by finishing work"; never counts as progress.
   - every remaining combination → `unknown` with reason `mixed-signal`.

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import Database from 'better-sqlite3';
 import {
   sweepFile, listSweepTargets, makeYielder, neverTouchIdentities, plainReplacement, reapplyIntent, encodedProjectName,
   firstPassBytesPerMinute, type PassDeps, type SweepTarget, type WriteIntent,
@@ -387,6 +388,147 @@ describe('SEC-164 1d: the runner', () => {
     expect(calls).toBe(before + 1);
     expect(r.status().breakerOpenUntil).toBeNull();
     r.stop();
+  });
+});
+
+describe('the cleaner of old logs leaves database files alone', () => {
+  const file = (name: string) => path.join(stateDir, 'logs', name);
+  /** A real, closed database whose rows hold a made-up key. */
+  function database(name: string): string {
+    const db = new Database(file(name));
+    db.exec('CREATE TABLE words (word TEXT)');
+    const add = db.prepare('INSERT INTO words VALUES (?)');
+    for (const w of ['lantern', gh, 'harbour']) add.run(w);
+    db.close();
+    return file(name);
+  }
+  function unfinished(f: string): WriteIntent {
+    const st = fs.statSync(f);
+    return {
+      path: f, dev: st.dev, ino: st.ino, offset: fs.readFileSync(f).indexOf(gh),
+      replacement: plainReplacement(Buffer.from(gh)).toString('base64'),
+      originalSha: crypto.createHash('sha256').update(gh).digest('hex'),
+    };
+  }
+
+  for (const name of ['words.db', 'words.sqlite', 'words.sqlite3', 'words.db-wal', 'words.db-shm', 'words.db-journal']) {
+    it(`a file named ${name} is skipped with a reason and stays as it was`, () => {
+      const f = file(name);
+      fs.writeFileSync(f, `lantern ${gh}\n`);
+      const before = fs.readFileSync(f);
+      const r = sweepFile(t(f), null, 'r', 'on', deps());
+      expect(r.result.skipped).toBe('not-text');
+      expect(r.result.masked).toBe(0);
+      expect(fs.readFileSync(f).equals(before)).toBe(true);
+    });
+  }
+
+  it('a database under a text name is skipped and still opens, and the text file beside it is cleaned', async () => {
+    const f = database('words.log');
+    const before = fs.readFileSync(f);
+    const text = file('plain.log');
+    fs.writeFileSync(text, `lantern ${gh}\n`);
+    const r = new CredentialSweepRunner({
+      projectDir, stateDir, mode: () => 'on', intervalSeconds: () => 15, loadVerdict: () => 'ok',
+      configHomes: () => [], codexHome: () => null, ownCredentials: () => null, shortCredentialCount: () => 0,
+      patternsSource: 'p1', report: () => {}, now: () => 1_000_000,
+    });
+    try {
+      await r.tick();
+      expect(fs.readFileSync(f).equals(before)).toBe(true);
+      expect(fs.readFileSync(text, 'utf8')).toBe(`lantern ${plainReplacement(Buffer.from(gh)).toString()}\n`);
+      const s = r.status();
+      expect(s.unmeasured.map((u) => u.reason)).toEqual(['not-text']);
+      expect(s.firstPass.done).toBe(true); // a skipped file is not waiting for anything
+      expect(s.firstPass.bytesSkipped).toBe(before.length);
+      expect(s.firstPass.bytesChecked).toBe(fs.statSync(text).size);
+    } finally { r.stop(); }
+    const db = new Database(f, { readonly: true });
+    try {
+      expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
+      expect(db.prepare('SELECT count(*) AS n FROM words').get()).toEqual({ n: 3 });
+    } finally { db.close(); }
+  });
+
+  it('a write left unfinished in a database is not completed after a restart, whatever its name', () => {
+    for (const name of ['words.db', 'words.log']) {
+      const f = database(name);
+      const before = fs.readFileSync(f);
+      expect(reapplyIntent(unfinished(f))).toBe(true); // nothing is left to do for it
+      expect(fs.readFileSync(f).equals(before)).toBe(true);
+      expect(sweepFile(t(f), null, 'r', 'on', deps()).result.skipped).toBe('not-text');
+    }
+  });
+
+  const binary = [0xff, 0xfe, 0x81, 0xc3, 0x28];
+
+  it('a binary file that is no database is skipped, at its start and behind a long piece of text', () => {
+    for (const lead of ['', 'lantern harbour\n'.repeat(1000)]) {
+      const f = file('picture.bin');
+      fs.writeFileSync(f, Buffer.concat([Buffer.from(lead), Buffer.from(binary), Buffer.from(` ${gh}\n`)]));
+      const before = fs.readFileSync(f);
+      const r = sweepFile(t(f), null, 'r', 'on', deps());
+      expect(r.result.skipped).toBe('not-text');
+      expect(fs.readFileSync(f).equals(before)).toBe(true);
+    }
+  });
+
+  it('a write left unfinished in a binary file is not completed', () => {
+    for (const [name, bytes] of [['picture.bin', binary], ['words.log', [0]]] as const) {
+      const f = file(name);
+      fs.writeFileSync(f, Buffer.concat([Buffer.from('lantern harbour\n'.repeat(1100)), Buffer.from(bytes), Buffer.from(` ${gh}\n`)]));
+      const before = fs.readFileSync(f);
+      expect(reapplyIntent(unfinished(f))).toBe(true);
+      expect(fs.readFileSync(f).equals(before)).toBe(true);
+    }
+  });
+
+  it('a file with a log name is skipped when a zero byte stands far behind its start', () => {
+    const f = file('words.log');
+    fs.writeFileSync(f, `${'lantern harbour\n'.repeat(1100)}\0 ${gh}\n`);
+    const before = fs.readFileSync(f);
+    expect(sweepFile(t(f), null, 'r', 'on', deps()).result.skipped).toBe('not-text');
+    expect(fs.readFileSync(f).equals(before)).toBe(true);
+  });
+
+  it('a JSON line longer than one piece is skipped with a zero byte in its later part', () => {
+    const f = file('words.jsonl');
+    fs.writeFileSync(f, `{"out":"${'a'.repeat(1_500_000)}\0 ${gh}"}\n`);
+    const before = fs.readFileSync(f);
+    expect(sweepFile(t(f), null, 'r', 'on', deps()).result.skipped).toBe('not-text');
+    expect(fs.readFileSync(f).equals(before)).toBe(true);
+  });
+
+  it('a JSON line longer than one piece is still cleaned when it is text', () => {
+    const f = file('words.jsonl');
+    const long = 'a'.repeat(1_500_000);
+    fs.writeFileSync(f, `{"out":"${long} ${gh}"}\n`);
+    const size = fs.statSync(f).size;
+    const r = sweepFile(t(f), null, 'r', 'on', deps());
+    expect(r.result.skipped).toBeUndefined();
+    expect(r.result.masked).toBe(1);
+    const after = fs.readFileSync(f, 'utf8');
+    expect(after).not.toContain(gh);
+    expect(after.length).toBe(size);
+    expect((JSON.parse(after) as { out: string }).out.startsWith(long)).toBe(true);
+  });
+
+  it('a text file without a log name is cleaned, also when a character is cut in two between two pieces', () => {
+    const f = file('answer.txt');
+    const long = '€'.repeat(400_000); // three bytes each: the cuts fall inside a character
+    fs.writeFileSync(f, `${long} ${gh}\n`);
+    const r = sweepFile(t(f), null, 'r', 'on', deps());
+    expect(r.result.skipped).toBeUndefined();
+    expect(fs.readFileSync(f, 'utf8')).toBe(`${long} ${plainReplacement(Buffer.from(gh)).toString()}\n`);
+  });
+
+  it('a write left unfinished in a text file is still completed', () => {
+    for (const name of ['plain.log', 'answer.txt']) {
+      const f = file(name);
+      fs.writeFileSync(f, `${'€'.repeat(4000)} ${gh}\n`);
+      expect(reapplyIntent(unfinished(f))).toBe(true);
+      expect(fs.readFileSync(f, 'utf8')).toBe(`${'€'.repeat(4000)} ${plainReplacement(Buffer.from(gh)).toString()}\n`);
+    }
   });
 });
 
