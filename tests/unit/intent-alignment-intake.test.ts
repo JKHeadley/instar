@@ -61,6 +61,41 @@ afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true,
 
 const tg = (messageId: number, text: string, over: Record<string, unknown> = {}) => fromTelegram({ messageId, topicId: 42, text, fromUser: true, timestamp: new Date(now + messageId * 1000).toISOString(), telegramUserId: OWNER_TG, forwarded: false, ...over } as never)!;
 
+describe('a machine goes away with questions only it had taken in', () => {
+  it('the next leading machine finds the unanswered one: not while the other may be alive, not an answered one, nor one that a living machine works on; a standby line answers nobody', async () => {
+    const { TakeoverQuestions, TAKEOVER_SETTLE_MS } = await import('../../src/intentAlignment/takeoverQuestions.js');
+    const copied: Array<{ origin: string; store: string; key: string; data: Record<string, unknown>; hlcPhysical: number }> = [];
+    let seq = 0;
+    const gone = new IntentStore({ stateDir: path.join(dir, 'gone'), machineId: 'm1', now: () => now, emit: (s, key, build) => {
+      copied.push({ origin: 'm1', store: s, key, data: build(undefined as never, 'm1') as unknown as Record<string, unknown>, hlcPhysical: ++seq }); return { outcome: 'emitted' };
+    } });
+    const intakeThere = new IntentIntake({ store: gone, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => false,
+      ask: async () => JSON.stringify({ asks: [{ kind: 'conversation', quotes: [] }] }), defer: (fn) => fn(), enabled: () => true });
+    intakeThere.accept(tg(1, 'Thanks, is the boat ready?', { topicId: 7 }));
+    await intakeThere.queue.drain();
+    intakeThere.accept(tg(2, 'Yes, it is.', { topicId: 7, fromUser: false }));
+    intakeThere.accept(tg(3, 'And the garden?', { topicId: 8 }));
+    intakeThere.accept(tg(4, '🔭 still working on it', { topicId: 8, fromUser: false }));
+
+    const here = new IntentStore({ stateDir: path.join(dir, 'here'), machineId: 'm2', now: () => now, loadReplicas: (s) => copied.filter((r) => r.store === s) });
+    const noted: string[] = [];
+    let leads = false, m1 = { machineId: 'm1', online: true, lastHeardAt: now };
+    let owner: { ownerMachineId: string; status: 'active'; timestamp: number } | null = null;
+    const questions = new TakeoverQuestions({ store: here, holdsLease: () => leads, machines: () => [m1, { machineId: 'm2', online: true, lastHeardAt: now }], ownerOf: () => owner, now: () => now,
+      note: (key, qs) => { noted.push(...qs.map((q) => `${key} ${q.nativeId}`)); } });
+    now += 60_000; questions.step();
+    leads = true; questions.step();
+    now += TAKEOVER_SETTLE_MS; questions.step();
+    expect(noted).toEqual([]);
+    m1 = { ...m1, online: false };
+    owner = { ownerMachineId: 'm2', status: 'active', timestamp: m1.lastHeardAt - 5_000 }; questions.step(); // m2 ran it all along
+    expect(noted).toEqual([]);
+    owner = { ownerMachineId: 'm1', status: 'active', timestamp: m1.lastHeardAt - 5_000 }; questions.step();
+    owner = { ownerMachineId: 'm2', status: 'active', timestamp: now }; questions.step(); // moved to m2 when m1 was gone
+    expect(noted).toEqual(['telegram:8 3', 'telegram:8 3']);
+  });
+});
+
 describe('identifySource', () => {
   it('telegram: only the owner id with forwarded === false is the owner; a forwarded or unmarked row is not', () => {
     expect(identifySource(tg(1, 'x').identifyRow, deps).person).toEqual({ personKey: 'owner-p', isOwner: true });
