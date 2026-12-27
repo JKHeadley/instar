@@ -1608,7 +1608,11 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 }
 
 /* Work board (work.js) */
-.work-page .work-lane { margin-top: var(--s-4); }
+.work-page .work-lane, .work-page .work-handover { margin-top: var(--s-4); }
+.work-handover-body { padding-bottom: var(--s-2); }
+.work-handover-body p { margin: var(--s-2) 0 0; }
+.handover-count { font-size: 20px; color: var(--text-strong); }
+.handover-warning { color: var(--attn); font-weight: 600; }
 .work-link-conflict { gap: var(--s-3); margin-bottom: var(--s-5); }
 .work-link-conflict p { margin: 0; }
 .work-link-conflict a { align-self: flex-start; max-width: 100%; height: auto; min-height: 44px; white-space: normal; text-align: left; }

@@ -561,7 +561,7 @@ export function buildIssuerDigest(input: {
   for (const { block, view } of input.orders) {
     if (block.issuer.conversationKey !== input.conversationKey || block.adoptedBy) continue;
     // A row an older version read out of a letter and nobody confirmed was never given as an order.
-    if (block.unconfirmed && !block.history.some((e) => e.kind === 'confirm')) continue;
+    if (neverGivenAsOrder(block)) continue;
     if (isOverdue(view, input.nowMs)) {
       d.overdue.push({
         orderId: block.orderId, assigneeKey: view.assigneeKey, dueAt: view.dueAt,
@@ -651,4 +651,48 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
   parts.push(closeOrderLine(block.orderId));
   return parts.join('\n');
+}
+
+function neverGivenAsOrder(block: OrderBlock): boolean {
+  return block.unconfirmed === true && !block.history.some(e => e.kind === 'confirm');
+}
+
+/** One sample per merged order, grouped by its original deadline. Replay chose the first close. */
+export function handedOverWork(orders: readonly { block: OrderBlock; view: OrderView }[], now: number) {
+  const delays: number[] = [];
+  const durations: number[] = [];
+  let excluded = 0;
+  let neverGiven = 0;
+  let noRecordedDelivery = 0;
+  const since = now - 7 * 86400000;
+  for (const { block, view } of orders) {
+    if (view.state === 'dismissed' || view.state === 'withdrawn') continue;
+    const due = Date.parse(block.dueAt);
+    if (!Number.isFinite(due)) { excluded++; continue; }
+    if (due < since || due > now) continue;
+    if (neverGivenAsOrder(block)) { neverGiven++; continue; }
+    if (view.closingEvent?.kind !== 'deliver') { noRecordedDelivery++; continue; }
+    const given = Date.parse(block.createdAt);
+    const delivered = Date.parse(view.closingEvent.at);
+    if (!Number.isFinite(given) || !Number.isFinite(delivered) || delivered < given || delivered > now) {
+      excluded++;
+      continue;
+    }
+    durations.push(delivered - given);
+    delays.push(delivered - due);
+  }
+  const count = durations.length;
+  const median = (sorted: number[]) => count
+    ? (sorted[Math.floor((count - 1) / 2)] + sorted[Math.floor(count / 2)]) / 2
+    : null;
+  durations.sort((a, b) => a - b);
+  delays.sort((a, b) => a - b);
+  return {
+    since: new Date(since).toISOString(), asOf: new Date(now).toISOString(),
+    total: count + noRecordedDelivery, count, noRecordedDelivery, neverGiven, excluded,
+    medianDelayMs: median(delays),
+    medianDurationMs: median(durations),
+    // Nearest rank. At least nine in ten took no longer than this.
+    p90DurationMs: count ? durations[Math.ceil(count * 0.9) - 1] : null,
+  };
 }

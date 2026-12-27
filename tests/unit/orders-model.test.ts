@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  ORDER_CONV_KEY_RE,
+  handedOverWork, ORDER_CONV_KEY_RE,
   deriveOrderId, normalizeConversationKey, replayOrder, mergeOrderCopies, isOverdue, isDueSoon,
   isUnconfirmedExpired, daysOverdue, buildIssuerDigest, renderIssuerDigest, renderAssigneeNotice,
   isEmptyDigest, fenceUntrusted, ORDER_UNCONFIRMED_TTL_MS,
@@ -237,3 +237,36 @@ describe('fenceUntrusted (SEC-202)', () => {
   });
 });
 
+
+describe('Handed-over work', () => {
+  const sample = (b: OrderBlock) => ({ block: b, view: replayOrder(b) });
+  const now = T0 + 24 * H;
+  it('counts one recorded delivery out of four given and leaves out unconfirmed letters even if closed', () => {
+    const rows = [
+      block({ history: [ev('deliver', T0 + 2 * H), ev('withdraw', T0 + 3 * H)] }),
+      block({ unconfirmed: true, history: [ev('expire-unconfirmed', T0 + 6 * H)] }),
+      block({ unconfirmed: true, history: [ev('deliver', T0 + H)] }),
+      block({ unconfirmed: true }),
+      block({ unconfirmed: true, history: [ev('confirm', T0 + H)] }),
+      block(), block(),
+      block({ history: [ev('dismiss', T0 + H)] }),
+      block({ history: [ev('withdraw', T0 + H), ev('deliver', T0 + 3 * H)] }),
+      block({ dueAt: iso(now - 168 * H - 1), history: [ev('deliver', T0)] }),
+      block({ dueAt: iso(now + 1) }),
+    ];
+    expect(handedOverWork(rows.map(sample), now)).toMatchObject({
+      total: 4, count: 1, noRecordedDelivery: 3, neverGiven: 3, medianDelayMs: -2 * H, medianDurationMs: 2 * H, p90DurationMs: 2 * H,
+    });
+  });
+  it('uses the original due time after moves, both time boundaries and the nearest rank', () => {
+    const delivered = Array.from({ length: 10 }, (_, i) => sample(block({ history: [
+      ev('reschedule', T0, { to: iso(now + H) }), ev('deliver', T0 + (i + 1) * H),
+    ] })));
+    const result = handedOverWork([...delivered, sample(block({ dueAt: iso(now - 168 * H) })), sample(block({ dueAt: iso(now) }))], now);
+    expect(result).toMatchObject({ total: 12, count: 10, medianDelayMs: 1.5 * H, medianDurationMs: 5.5 * H, p90DurationMs: 9 * H });
+  });
+  it('omits unusable dates and leaves timings empty without valid deliveries', () => {
+    expect(handedOverWork([sample(block({ dueAt: 'missing' })), sample(block({ history: [ev('deliver', T0 - H)] }))], now))
+      .toMatchObject({ total: 0, count: 0, excluded: 2, medianDelayMs: null, p90DurationMs: null });
+  });
+});
