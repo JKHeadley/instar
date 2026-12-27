@@ -4,183 +4,104 @@
  * - mention-only response filtering
  * - auto-join channel behavior
  * - @mention stripping from message text
+ *
+ * Drives the real SlackAdapter; only its calls to Slack are replaced.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SlackAdapter } from '../../src/messaging/slack/SlackAdapter.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-// Test the workspace mode default resolution logic directly
-// (extracted from SlackAdapter constructor logic)
-function resolveWorkspaceDefaults(config: {
+const BOT_ID = 'U0BOT123';
+const USER_ID = 'U0USER45';
+
+interface ModeConfig {
   workspaceMode?: 'dedicated' | 'shared';
   autoJoinChannels?: boolean;
   respondMode?: 'all' | 'mention-only';
-}) {
-  const mode = config.workspaceMode ?? 'dedicated';
-  const isDedicated = mode === 'dedicated';
-  const autoJoin = config.autoJoinChannels ?? isDedicated;
-  const respond = config.respondMode ?? (isDedicated ? 'all' : 'mention-only');
-  return { mode, autoJoin, respond };
+}
+
+let stateDir: string;
+
+beforeEach(() => {
+  stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slack-mode-'));
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/SlackWorkspaceMode.test.ts' });
+});
+
+function makeAdapter(config: ModeConfig): SlackAdapter {
+  return new SlackAdapter({ botToken: 'xoxb-test', appToken: 'xapp-test', authorizedUserIds: [USER_ID], ...config }, stateDir);
+}
+
+/** What the session gets when a person writes `text`; undefined when the adapter does not take the message. */
+async function received(text: string, opts: ModeConfig & { channelId?: string; botUserId?: string | null }): Promise<string | undefined> {
+  const { channelId = 'C123', botUserId = BOT_ID, ...config } = opts;
+  const adapter = makeAdapter(config);
+  const contents: string[] = [];
+  adapter.onMessage(async (message) => { contents.push(message.content); });
+  Object.assign(adapter, {
+    botUserId,
+    apiClient: { call: async () => ({ ok: true }) },
+    getUserInfo: async () => ({ id: USER_ID, name: 'Sam Sample' }),
+  });
+  await (adapter as unknown as { _handleMessage(event: Record<string, unknown>): Promise<void> })
+    ._handleMessage({ user: USER_ID, text, channel: channelId, ts: '1774829441.000001' });
+  expect(contents.length).toBeLessThanOrEqual(1);
+  return contents[0];
 }
 
 describe('Workspace Mode Defaults', () => {
-  it('dedicated mode: auto-join on, respond to all', () => {
-    const result = resolveWorkspaceDefaults({ workspaceMode: 'dedicated' });
-    expect(result.mode).toBe('dedicated');
-    expect(result.autoJoin).toBe(true);
-    expect(result.respond).toBe('all');
-  });
-
-  it('shared mode: no auto-join, mention-only', () => {
-    const result = resolveWorkspaceDefaults({ workspaceMode: 'shared' });
-    expect(result.mode).toBe('shared');
-    expect(result.autoJoin).toBe(false);
-    expect(result.respond).toBe('mention-only');
-  });
-
-  it('defaults to dedicated when not specified', () => {
-    const result = resolveWorkspaceDefaults({});
-    expect(result.mode).toBe('dedicated');
-    expect(result.autoJoin).toBe(true);
-    expect(result.respond).toBe('all');
-  });
-
-  it('explicit overrides beat mode defaults', () => {
-    // Shared mode but explicitly enable auto-join
-    const result = resolveWorkspaceDefaults({
-      workspaceMode: 'shared',
-      autoJoinChannels: true,
-      respondMode: 'all',
-    });
-    expect(result.mode).toBe('shared');
-    expect(result.autoJoin).toBe(true);
-    expect(result.respond).toBe('all');
-  });
-
-  it('dedicated mode with mention-only override', () => {
-    const result = resolveWorkspaceDefaults({
-      workspaceMode: 'dedicated',
-      respondMode: 'mention-only',
-    });
-    expect(result.mode).toBe('dedicated');
-    expect(result.autoJoin).toBe(true);
-    expect(result.respond).toBe('mention-only');
+  it.each<[string, ModeConfig, { mode: string; autoJoinChannels: boolean; respondMode: string }]>([
+    ['dedicated mode: auto-join on, respond to all', { workspaceMode: 'dedicated' }, { mode: 'dedicated', autoJoinChannels: true, respondMode: 'all' }],
+    ['shared mode: no auto-join, mention-only', { workspaceMode: 'shared' }, { mode: 'shared', autoJoinChannels: false, respondMode: 'mention-only' }],
+    ['defaults to dedicated when not specified', {}, { mode: 'dedicated', autoJoinChannels: true, respondMode: 'all' }],
+    ['explicit overrides beat shared mode defaults', { workspaceMode: 'shared', autoJoinChannels: true, respondMode: 'all' }, { mode: 'shared', autoJoinChannels: true, respondMode: 'all' }],
+    ['dedicated mode with mention-only override', { workspaceMode: 'dedicated', respondMode: 'mention-only' }, { mode: 'dedicated', autoJoinChannels: true, respondMode: 'mention-only' }],
+  ])('%s', (_name, config, expected) => {
+    expect(makeAdapter(config).getWorkspaceConfig()).toEqual(expected);
   });
 });
 
-describe('Bot Mention Detection', () => {
-  const BOT_USER_ID = 'U0ABC123';
-
-  function isBotMentioned(text: string, botUserId: string | null): boolean {
-    if (!botUserId) return false;
-    return text.includes(`<@${botUserId}>`);
-  }
-
-  function stripBotMention(text: string, botUserId: string | null): string {
-    if (!botUserId) return text;
-    return text.replace(new RegExp(`<@${botUserId}>\\s*`, 'g'), '').trim();
-  }
-
-  it('detects @mention in message', () => {
-    expect(isBotMentioned(`<@${BOT_USER_ID}> hello`, BOT_USER_ID)).toBe(true);
+describe('Bot mention stripping', () => {
+  it.each([
+    ['start of message', `<@${BOT_ID}> do something`, 'do something'],
+    ['middle of message', `hey <@${BOT_ID}> do something`, 'hey do something'],
+    ['every place it stands', `<@${BOT_ID}> and <@${BOT_ID}> again`, 'and again'],
+  ])('strips the @mention from the %s', async (_name, text, expected) => {
+    expect(await received(text, { respondMode: 'all' })).toBe(expected);
   });
 
-  it('detects @mention in middle of message', () => {
-    expect(isBotMentioned(`hey <@${BOT_USER_ID}> do something`, BOT_USER_ID)).toBe(true);
+  it('preserves the text when nothing in it mentions the bot', async () => {
+    expect(await received('<@U0OTHER99> just a message', { respondMode: 'all' })).toBe('<@U0OTHER99> just a message');
   });
 
-  it('does not match other users', () => {
-    expect(isBotMentioned('<@U0OTHER99> hello', BOT_USER_ID)).toBe(false);
-  });
-
-  it('does not match plain text', () => {
-    expect(isBotMentioned('hello world', BOT_USER_ID)).toBe(false);
-  });
-
-  it('returns false when botUserId is null', () => {
-    expect(isBotMentioned(`<@${BOT_USER_ID}> hello`, null)).toBe(false);
-  });
-
-  it('strips @mention from start of message', () => {
-    expect(stripBotMention(`<@${BOT_USER_ID}> do something`, BOT_USER_ID)).toBe('do something');
-  });
-
-  it('strips @mention from middle of message', () => {
-    expect(stripBotMention(`hey <@${BOT_USER_ID}> do something`, BOT_USER_ID)).toBe('hey do something');
-  });
-
-  it('strips multiple @mentions', () => {
-    expect(stripBotMention(`<@${BOT_USER_ID}> and <@${BOT_USER_ID}> again`, BOT_USER_ID)).toBe('and again');
-  });
-
-  it('preserves text when no mention', () => {
-    expect(stripBotMention('just a message', BOT_USER_ID)).toBe('just a message');
-  });
-
-  it('preserves text when botUserId is null', () => {
-    expect(stripBotMention(`<@${BOT_USER_ID}> hello`, null)).toBe(`<@${BOT_USER_ID}> hello`);
+  it('preserves the text while the bot id is unknown', async () => {
+    expect(await received(`<@${BOT_ID}> hello`, { respondMode: 'all', botUserId: null })).toBe(`<@${BOT_ID}> hello`);
   });
 });
 
 describe('Mention-Only Mode Message Routing', () => {
-  // Simulates the filtering logic in _handleMessage
-  function shouldProcess(opts: {
-    respondMode: 'all' | 'mention-only';
-    channelId: string;
-    text: string;
-    botUserId: string | null;
-  }): boolean {
-    const isDM = opts.channelId.startsWith('D');
-    if (opts.respondMode === 'mention-only' && !isDM) {
-      if (!opts.botUserId) return false;
-      return opts.text.includes(`<@${opts.botUserId}>`);
-    }
-    return true;
-  }
-
-  const BOT_ID = 'U0BOT123';
-
-  it('all mode: processes every message', () => {
-    expect(shouldProcess({
-      respondMode: 'all',
-      channelId: 'C123',
-      text: 'hello',
-      botUserId: BOT_ID,
-    })).toBe(true);
+  it('skips channel messages that do not mention the bot', async () => {
+    expect(await received('hello everyone', { respondMode: 'mention-only' })).toBeUndefined();
+    expect(await received('<@U0OTHER99> hello', { respondMode: 'mention-only' })).toBeUndefined();
   });
 
-  it('mention-only: skips messages without mention', () => {
-    expect(shouldProcess({
-      respondMode: 'mention-only',
-      channelId: 'C123',
-      text: 'hello everyone',
-      botUserId: BOT_ID,
-    })).toBe(false);
+  it('processes channel messages that mention the bot, also in the middle', async () => {
+    expect(await received(`please <@${BOT_ID}> help me`, { respondMode: 'mention-only' })).toBe('please help me');
   });
 
-  it('mention-only: processes messages with mention', () => {
-    expect(shouldProcess({
-      respondMode: 'mention-only',
-      channelId: 'C123',
-      text: `<@${BOT_ID}> help me`,
-      botUserId: BOT_ID,
-    })).toBe(true);
+  it('takes no channel message while the bot id is unknown', async () => {
+    expect(await received(`<@${BOT_ID}> hello`, { respondMode: 'mention-only', botUserId: null })).toBeUndefined();
   });
 
-  it('mention-only: always processes DMs', () => {
-    expect(shouldProcess({
-      respondMode: 'mention-only',
-      channelId: 'D123',
-      text: 'hello',
-      botUserId: BOT_ID,
-    })).toBe(true);
-  });
-
-  it('mention-only: DMs work even without bot ID', () => {
-    expect(shouldProcess({
-      respondMode: 'mention-only',
-      channelId: 'D123',
-      text: 'hello',
-      botUserId: null,
-    })).toBe(true);
+  it('always processes DMs, even without a bot id', async () => {
+    expect(await received('hello', { respondMode: 'mention-only', channelId: 'D123' })).toBe('hello');
+    expect(await received('hello', { respondMode: 'mention-only', channelId: 'D123', botUserId: null })).toBe('hello');
   });
 });

@@ -1,133 +1,123 @@
 /**
- * Tests for unanswered message detection logic used in:
+ * Tests for unanswered message detection in the hooks agents really run:
  * - compaction-recovery.sh (post-compaction context injection)
  * - telegram-topic-context.sh (per-message UserPromptSubmit hook)
  *
  * The core algorithm: walk through messages in order, tracking consecutive
  * user messages without agent responses. Whatever is left pending at the
  * end are the unanswered messages.
+ *
+ * Each case runs the hook PostUpdateMigrator installs, with a stand-in `curl`
+ * that answers with the case's conversation, and reads the block it prints.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
-// Pure function that mirrors the Python detection logic in the hooks.
-// This is the canonical implementation — hooks replicate it in Python/bash.
-function detectUnansweredMessages(
-  messages: Array<{ text: string; fromUser: boolean; timestamp?: string }>,
-): Array<{ text: string; fromUser: boolean; timestamp?: string }> {
-  let pendingUser: typeof messages = [];
-  for (const m of messages) {
-    const text = m.text?.trim();
-    if (!text) continue;
-    if (m.fromUser) {
-      pendingUser.push(m);
-    } else {
-      pendingUser = [];
-    }
-  }
-  return pendingUser;
+const TOPIC = 776;
+
+interface Message { text: string; fromUser: boolean; timestamp: string }
+
+/** A conversation, one message a minute. */
+function conversation(...lines: Array<['user' | 'agent', string]>): Message[] {
+  return lines.map(([who, text], i) => ({
+    text, fromUser: who === 'user', timestamp: `2026-03-07T01:${String(i).padStart(2, '0')}:00Z`,
+  }));
 }
 
 describe('Unanswered message detection', () => {
-  it('returns empty when agent responded to all messages', () => {
-    const msgs = [
-      { text: 'Hello', fromUser: true, timestamp: '2026-03-07T01:00' },
-      { text: 'Hi there!', fromUser: false, timestamp: '2026-03-07T01:01' },
-    ];
-    expect(detectUnansweredMessages(msgs)).toEqual([]);
+  let dir: string;
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unanswered-'));
+    const stateDir = path.join(dir, '.instar');
+    fs.mkdirSync(stateDir);
+    fs.mkdirSync(path.join(dir, 'bin'));
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'test-agent', port: 19999, authToken: 'test-token' }));
+    // Every other request fails, as on a server without that route.
+    writeStandInScript(path.join(dir, 'bin', 'curl'), [
+      '#!/bin/bash',
+      'case "$*" in',
+      '  */health*) printf 200 ;;',
+      `  */topic/${TOPIC}/prompt-context*) cat "${dir}/prompt-context.json"; printf '\\n200' ;;`,
+      `  */topic/context/${TOPIC}*) cat "${dir}/topic-context.json" ;;`,
+      '  *) exit 22 ;;',
+      'esac',
+      '',
+    ].join('\n'));
+    const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir, port: 19999, hasTelegram: true, projectName: 'test-agent' });
+    for (const hook of ['telegram-topic-context', 'compaction-recovery'] as const) {
+      fs.writeFileSync(path.join(dir, `${hook}.sh`), migrator.getHookContent(hook));
+    }
   });
 
-  it('detects single unanswered user message', () => {
-    const msgs = [
-      { text: 'Hello', fromUser: true, timestamp: '2026-03-07T01:00' },
-      { text: 'Hi there!', fromUser: false, timestamp: '2026-03-07T01:01' },
-      { text: 'Can you help me?', fromUser: true, timestamp: '2026-03-07T01:02' },
-    ];
-    const result = detectUnansweredMessages(msgs);
-    expect(result).toHaveLength(1);
-    expect(result[0].text).toBe('Can you help me?');
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/telegram-unanswered-detection.test.ts' });
   });
 
-  it('detects multiple consecutive unanswered messages', () => {
-    const msgs = [
-      { text: 'Done with implementation', fromUser: false, timestamp: '2026-03-07T01:00' },
-      { text: 'I think the scope is wrong', fromUser: true, timestamp: '2026-03-07T01:10' },
-      { text: 'Hello, please respond', fromUser: true, timestamp: '2026-03-07T01:20' },
-    ];
-    const result = detectUnansweredMessages(msgs);
-    expect(result).toHaveLength(2);
-    expect(result[0].text).toBe('I think the scope is wrong');
-    expect(result[1].text).toBe('Hello, please respond');
-  });
+  /** The hook's output, and the messages it reports as unanswered. */
+  function run(hook: string, messages: Message[]): { output: string; unanswered: string[] } {
+    fs.writeFileSync(path.join(dir, 'prompt-context.json'), JSON.stringify({ schema: 'prompt-context/1', mode: 'full', briefing: '', messages, unanswered: [] }));
+    fs.writeFileSync(path.join(dir, 'topic-context.json'), JSON.stringify({ totalMessages: messages.length, topicName: 'Test', summary: '', recentMessages: messages }));
+    const { stdout } = spawnSync('bash', [path.join(dir, `${hook}.sh`)], {
+      cwd: dir,
+      input: JSON.stringify({ prompt: `[telegram:${TOPIC}] Continue the work` }),
+      encoding: 'utf-8',
+      timeout: waitDeadlineMs(20_000),
+      env: {
+        ...process.env,
+        PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH ?? ''}`,
+        CLAUDE_PROJECT_DIR: dir,
+        INSTAR_AGENT_HOME: dir,
+        INSTAR_AUTH_TOKEN: 'test-token',
+        INSTAR_AGENT_ID: 'test-agent',
+        INSTAR_FRAMEWORK: 'claude-code',
+        INSTAR_SESSION_ID: '',
+        INSTAR_TELEGRAM_TOPIC: String(TOPIC),
+        CB_PACKET_OK: '',
+      },
+    });
+    const block = stdout.split(/^.*UNANSWERED MESSAGE\(S\) FROM USER.*\n/m)[1] ?? '';
+    const unanswered = block.split('\n\n')[0].split('\n').filter(Boolean).map(line => line.replace(/^ {2}\[[^\]]*\] "(.*)"$/, '$1'));
+    return { output: stdout, unanswered };
+  }
 
-  it('resets on agent response between user messages', () => {
-    const msgs = [
-      { text: 'First question', fromUser: true, timestamp: '2026-03-07T01:00' },
-      { text: 'Answer to first', fromUser: false, timestamp: '2026-03-07T01:01' },
-      { text: 'Second question', fromUser: true, timestamp: '2026-03-07T01:02' },
-      { text: 'Answer to second', fromUser: false, timestamp: '2026-03-07T01:03' },
-    ];
-    expect(detectUnansweredMessages(msgs)).toEqual([]);
-  });
+  describe.each(['telegram-topic-context', 'compaction-recovery'])('%s.sh', (hook) => {
+    it.each<[string, Message[], string[]]>([
+      ['nothing when the agent answered every message, also a run of several', conversation(
+        ['user', 'First question'], ['agent', 'Answer to first'],
+        ['user', 'Scope seems wrong'], ['user', 'Hello?'], ['agent', 'Let me fix the scope'],
+      ), []],
+      ['every message of the last run, not just the newest (the original bug scenario)', conversation(
+        ['user', 'Can you build the export?'], ['agent', 'Done, the export is built.'], ['agent', 'The build passes.'],
+        ['user', 'I meant the import, not the export'], ['user', 'Hello, please respond here'],
+      ), ['I meant the import, not the export', 'Hello, please respond here']],
+      ['the one message after the last answer', conversation(
+        ['user', 'First question'], ['agent', 'Answer to first'], ['user', 'And the second?'],
+      ), ['And the second?']],
+      ['all messages when the agent never answered', conversation(
+        ['user', 'First'], ['user', 'Second'], ['user', 'Third'],
+      ), ['First', 'Second', 'Third']],
+      ['no empty messages', conversation(
+        ['agent', 'Agent said something'], ['user', ''], ['user', '  '],
+      ), []],
+    ])('reports %s', (_name, messages, expected) => {
+      const { output, unanswered } = run(hook, messages);
+      expect(output).toContain(`${messages[0].fromUser ? 'User' : 'Agent'}: ${messages[0].text}`); // the history arrived
+      expect(unanswered).toEqual(expected);
+    });
 
-  it('skips empty messages', () => {
-    const msgs = [
-      { text: 'Agent said something', fromUser: false, timestamp: '2026-03-07T01:00' },
-      { text: '', fromUser: true, timestamp: '2026-03-07T01:01' },
-      { text: '  ', fromUser: true, timestamp: '2026-03-07T01:02' },
-    ];
-    expect(detectUnansweredMessages(msgs)).toEqual([]);
-  });
-
-  it('handles all-user messages', () => {
-    const msgs = [
-      { text: 'First', fromUser: true, timestamp: '2026-03-07T01:00' },
-      { text: 'Second', fromUser: true, timestamp: '2026-03-07T01:01' },
-      { text: 'Third', fromUser: true, timestamp: '2026-03-07T01:02' },
-    ];
-    const result = detectUnansweredMessages(msgs);
-    expect(result).toHaveLength(3);
-  });
-
-  it('handles all-agent messages', () => {
-    const msgs = [
-      { text: 'First', fromUser: false, timestamp: '2026-03-07T01:00' },
-      { text: 'Second', fromUser: false, timestamp: '2026-03-07T01:01' },
-    ];
-    expect(detectUnansweredMessages(msgs)).toEqual([]);
-  });
-
-  it('handles empty messages array', () => {
-    expect(detectUnansweredMessages([])).toEqual([]);
-  });
-
-  it('reproduces the original bug scenario', () => {
-    // This is the exact scenario from the Dawn incident:
-    // - Agent finished implementing (3 messages)
-    // - User sent clarification (unanswered)
-    // - User sent follow-up "please respond" (unanswered)
-    // - Agent responded with generic "Hey! What's up?" (incoherent)
-    const msgs = [
-      { text: 'Done! Coherence detection implemented.', fromUser: false, timestamp: '2026-03-07T01:13' },
-      { text: 'Done! Message Coherence Detection is implemented.', fromUser: false, timestamp: '2026-03-07T01:13' },
-      { text: 'Coherence detection is implemented and build passes.', fromUser: false, timestamp: '2026-03-07T01:13' },
-      { text: "I'm confused the chat planner is used for outside Dawn. I'm talking about inside Dawn through telegram", fromUser: true, timestamp: '2026-03-07T01:24' },
-      { text: 'Hello, please respond here', fromUser: true, timestamp: '2026-03-07T01:32' },
-    ];
-    const result = detectUnansweredMessages(msgs);
-    expect(result).toHaveLength(2);
-    expect(result[0].text).toContain("I'm confused");
-    expect(result[1].text).toBe('Hello, please respond here');
-  });
-
-  it('correctly handles agent response after unanswered messages clearing the queue', () => {
-    // After the bug scenario, if the agent responds, detection should clear
-    const msgs = [
-      { text: 'Some implementation done', fromUser: false, timestamp: '2026-03-07T01:13' },
-      { text: 'Scope seems wrong', fromUser: true, timestamp: '2026-03-07T01:24' },
-      { text: 'Hello?', fromUser: true, timestamp: '2026-03-07T01:32' },
-      { text: "You're right, let me fix the scope", fromUser: false, timestamp: '2026-03-07T01:33' },
-    ];
-    expect(detectUnansweredMessages(msgs)).toEqual([]);
+    it('reports nothing for a conversation without messages', () => {
+      const { output, unanswered } = run(hook, []);
+      expect(output).toContain(hook === 'compaction-recovery' ? 'IDENTITY RECOVERY' : 'CURRENT TIME'); // the hook ran
+      expect(unanswered).toEqual([]);
+    });
   });
 });
