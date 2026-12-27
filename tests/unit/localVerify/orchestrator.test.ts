@@ -1575,6 +1575,23 @@ describe('runVerify — retention of failed worktrees', () => {
     });
   });
 
+  it('a red run without a failed case names the file and the words of the error outside the tests', async () => {
+    const f = fake({ unhandled: { unit: 1 }, laneExit: { unit: 1 } });
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, options) => {
+      const result = await exec(command, args, options);
+      if (command.endsWith('vitest') && args.some(a => a.endsWith('/unit.json'))) f.files.set(`${options.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE!}.causes.json`, JSON.stringify({
+        v: 1, complete: true, fileCauses: [{ file: 'tests/unit/a.test.ts', cause: 'Unhandled Rejection: ReferenceError: document is not defined' }],
+      }));
+      return result;
+    };
+    const result = await runVerify(input(), f.seams);
+    if (result.kind !== 'record') throw new Error('expected a record');
+    expect(result.failures).toEqual([]);
+    expect(result.reasons[0]).toBe('lane-exit-nonzero:unit:1');
+    expect(result.reasons).toContain('error-outside-tests:tests/unit/a.test.ts: Unhandled Rejection: ReferenceError: document is not defined');
+  });
+
   // #3739 rebuild: an npm ci, build/lint or non-unit lane failure used to keep only "exit 1" or the
   // command name; its output tail now lands in the private failure artifact beside the kept run.
   const failureArtifact = (f: ReturnType<typeof fake>) => JSON.parse(f.files.get(path.join(P.runDir, '.local-verify-failures.json'))!);
