@@ -384,7 +384,7 @@ export class DeliveryRetryManager {
         if (phase !== 'read' && phase !== 'dead-lettered' && phase !== 'failed' && phase !== 'expired') {
           await this.store.deadLetter(messageId, 'TTL expired');
           expired++;
-          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, envelope.delivery.waitsForPlace ? `there was no room until its time ran out: ${envelope.delivery.refusalDetail}` : 'TTL expired');
+          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, envelope.delivery.waitsForPlace ? `${envelope.message.report ? 'the conversation did not run again before its time ran out' : 'there was no room until its time ran out'}: ${envelope.delivery.refusalDetail}` : 'TTL expired');
 
           // Escalate critical/alert to callback
           const priority = envelope.message.priority;
@@ -653,6 +653,7 @@ export class DeliveryRetryManager {
     if (!envelope.delivery.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)) {
       envelope.delivery.transitions.push({ from: 'delivered', to: 'queued', at, reason: UNREAD_RESEND_REASON });
       envelope.delivery.phase = 'queued';
+      delete envelope.delivery.holderRetryState; // minutes spent waiting for a session do not count against the resend
       await this.store.updateEnvelope(envelope);
       this.retryState.delete(messageId); // the resend goes on the next pass, not after a backoff
       return true;

@@ -170,7 +170,7 @@ export interface DeliveryState {
    * of typing into `to.session` by name; cleared at the terminal outcome.
    */
   holderPending?: boolean;
-  /** No room to start its conversation yet: it waits, and its tries do not count, until there is room or its own time ends. */
+  /** No room to start its conversation yet, or a report for a sleeping one: it waits, and its tries do not count, until there is room, the conversation runs, or its own time ends. */
   waitsForPlace?: boolean;
   /** Durable holder-lane budget: a receiver restart never grants extra attempts. */
   holderRetryState?: { attempts: number; lastAttemptAt: number; firstAttemptAt?: number };

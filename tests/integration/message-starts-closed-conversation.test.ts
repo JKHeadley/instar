@@ -31,6 +31,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   let sessions: WakeSession[], typed: Array<{ to: string; text: string }>, starts: Array<{ key: string; brief: string; since?: string }>, chief: string[];
   let clock: number, uptime: number, machineStart: number, wroteAt: number;
   let places: { max: number; running: number }, project: () => { paused: boolean; closed: boolean };
+  let listed: Record<string, number>;
   let startPath: boolean, comesUp: boolean, held: Promise<void> | undefined, stops: OperatorStopTimes;
   const wakes = () => path.join(dir, 'state', 'wakes.json');
   const stopFile = () => path.join(dir, 'state', 'stops.json');
@@ -40,7 +41,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   const serverStarts = () => {
     stops = new OperatorStopTimes(stopFile(), () => clock);
     waker = new MessageWaker({
-      file: wakes(), prefix: 'demo', sessions: () => sessions, now: () => clock,
+      file: wakes(), prefix: 'demo', sessions: () => sessions, now: () => clock, topicForListedName: (name) => listed[name] ?? null,
       machineStartMs: () => machineStart, serverUptimeMs: () => uptime,
       project: () => project(), lastStop: (t) => stops.lastStop(t), operatorWroteAt: () => wroteAt,
       places: () => places, tellChief: (t) => { chief.push(t); },
@@ -66,7 +67,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wake-'));
     clock = Date.now(); uptime = HOUR; machineStart = clock - 100 * HOUR; wroteAt = 0;
-    sessions = []; typed = []; starts = []; chief = []; startPath = true; comesUp = true; held = undefined;
+    listed = {}; sessions = []; typed = []; starts = []; chief = []; startPath = true; comesUp = true; held = undefined;
     places = { max: 40, running: 10 }; project = () => ({ paused: false, closed: false });
     running(undefined, 'demo-sender', clock - HOUR);
     store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
@@ -79,7 +80,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     serverStarts();
     router = new MessageRouter(store, delivery, {
       localAgent: 'demo', localMachine: 'here', serverUrl: 'http://localhost:0', isOwnSession: isUp,
-      resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions, prefix: 'demo', asOf, sessionNameForTopic: () => null, isStandingDown: () => false }),
+      resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions, prefix: 'demo', asOf, sessionNameForTopic: () => null, isStandingDown: () => false, topicForListedName: (name) => listed[name] ?? null }),
       waker: { noteSent: (e) => waker.noteSent(e), consider: (e) => waker.consider(e) },
     });
     retry = new DeliveryRetryManager(store, delivery, {
@@ -311,6 +312,65 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect(given[0]).toContain('there was no room until its time ran out');
       expect(given[0]).toContain('too few session places are free');
       expect(starts).toHaveLength(0);
+    });
+
+    it('a report waits for a sleeping conversation without starting it, and arrives when it runs again', async () => {
+      closed(603);
+      const first = await send('demo-part-603', { report: true });
+      const second = await send('demo-part-603', { report: true });
+      expect(first.notice).toContain('has not been delivered');
+      expect(first.notice).toContain('It waits and is delivered when the conversation runs again. Do not send it again.');
+      await passes(HOUR);
+      expect(await phase(first.messageId)).toBe('received');
+      expect(given).toEqual([]);
+      running(603, 'demo-other-3');
+      await passes(5 * MINUTE);
+      expect(typed.map((x) => x.to)).toEqual(['demo-other-3', 'demo-other-3']);
+      expect(await phase(second.messageId)).toBe('delivered');
+      expect(starts).toHaveLength(0);
+    });
+
+    it('a report ends at its own time limit, and the sender hears why', async () => {
+      closed(604);
+      const sent = await send('demo-part-604', { report: true });
+      const envelope = (await store.get(sent.messageId))!;
+      envelope.message.ttlMinutes = 30;
+      await store.updateEnvelope(envelope);
+      await passes(31 * MINUTE);
+      expect(given).toHaveLength(1);
+      expect(given[0]).toContain('the conversation did not run again before its time ran out');
+      expect(starts).toHaveLength(0);
+    });
+
+    it('a report waits for a conversation whose last session record is gone, and arrives when it runs again', async () => {
+      listed['demo-part-606'] = 606;
+      const sent = await send('demo-part-606', { report: true });
+      expect(sent.phase).toBe('received');
+      expect(sent.notice).toContain('when the conversation runs again');
+      await passes(HOUR);
+      running(606, 'demo-part-606');
+      await passes(MINUTE);
+      expect(typed.map((x) => x.to)).toEqual(['demo-part-606']);
+      expect(await phase(sent.messageId)).toBe('delivered');
+      expect(starts).toHaveLength(0);
+    });
+
+    it('an ordinary message for such a conversation starts nobody and waits the usual few minutes', async () => {
+      listed['demo-part-607'] = 607;
+      const sent = await send('demo-part-607');
+      expect(sent.phase).toBe('received');
+      await passes(8 * MINUTE);
+      expect(starts).toHaveLength(0);
+      expect(given).toHaveLength(1);
+      expect((await send('demo-stranger')).phase).toBe('failed');
+    });
+
+    it('a report for a role without a conversation is given up after the usual few minutes', async () => {
+      closed(605, { telegramTopicId: undefined });
+      const sent = await send('demo-part-605', { report: true });
+      expect(sent.notice).toContain('The server will retry for a few minutes and then give up');
+      await passes(8 * MINUTE);
+      expect(given).toHaveLength(1);
     });
 
     it.each([

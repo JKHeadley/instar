@@ -98,6 +98,17 @@ describe('delivered means read (rung 6 part B)', () => {
     expect(deadLetters).toEqual([]);
   });
 
+  it('resends a message that had waited for its session before it was typed', async () => {
+    const env = delivered();
+    env.delivery.holderRetryState = { attempts: 1, lastAttemptAt: Date.now() - READ_CHECK_AFTER_MS - 60_000, firstAttemptAt: Date.now() - READ_CHECK_AFTER_MS - 65_000 };
+    await store.save(env); readAnswer = false;
+    await manager.tick();
+    await manager.tick();
+    expect((await store.get(env.message.id))?.delivery.phase).toBe('delivered');
+    expect(typed).toBeGreaterThan(0);
+    expect(deadLetters).toEqual([]);
+  });
+
   it('fails and tells the sender when it is still not read 5 minutes after the resend', async () => {
     const env = delivered({ resent: true }); await store.save(env); readAnswer = false;
     await manager.tick();

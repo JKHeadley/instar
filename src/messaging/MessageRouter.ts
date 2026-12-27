@@ -675,7 +675,7 @@ export class MessageRouter implements IMessageRouter {
     } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
       result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
         + (delivery.waitsForPlace
-          ? 'It waits and is delivered as soon as there is room. Do not send it again.'
+          ? `It waits and is delivered ${envelope.message.report ? 'when the conversation runs again' : 'as soon as there is room'}. Do not send it again.`
           : 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.');
     } else if (isLocalAgent && delivery?.phase === 'failed'
       && addressFailure(delivery.failureReason)) {
