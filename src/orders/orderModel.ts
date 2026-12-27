@@ -577,8 +577,8 @@ export function buildIssuerDigest(input: {
       if (byIssuer || ev.actor.server) continue;
       // The assignee delivering or rescheduling its own order is its job, not news.
       if ((ev.kind === 'deliver' || ev.kind === 'reschedule') && ev.actor.conversationKey === view.assigneeKey) continue;
-      // Most assignees close without naming themselves: an unsigned delivery is theirs, not a stranger's.
-      if (ev.kind === 'deliver' && !ev.actor.conversationKey && !ev.actor.session) continue;
+      // Most calls carry no name: such an act is not known to be a stranger's.
+      if (!ev.actor.conversationKey && !ev.actor.session) continue;
       d.actedOnByOthers.push({
         orderId: block.orderId, expectedResult: block.expectedResult, kind: ev.kind,
         by: `${ev.actor.session ?? ev.actor.conversationKey ?? 'unknown'}${ev.actor.verified ? '' : ' (unverified)'}`,
