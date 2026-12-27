@@ -431,6 +431,8 @@ Conversations also resume on the next inbound message through `--resume`, as tod
 | Co-resident agents | Each agent in the plan's census answers `/health` |
 | Sessions | Count of `planned-restart` entries revived vs queued (reported; slow revival does not fail proof) |
 
+A lifeline, relay or tunnel that never worked since the boot before this restart is `not-applicable` after it: a machine that never had one can still prove that it came back. One that worked at any reading in that time stays expected, also when it was down at the last one. A record that does not say, or no record, excuses nothing.
+
 Each check has a bounded retry (5 attempts over 10 minutes). A check not passing gets its existing self-heal (server or lifeline supervisor restart, `POST /agent-identity/reload`, tunnel restart), one attempt each. A check still failing sets `proof-failed`. From **outside**, a pool peer that saw `plannedRestart` expects the machine's advert back by `until` (default 20 minutes). If it stays dark, that peer raises the item "Mac Studio did not come back after its restart." One-voice: the current lease holder raises it. This is the only check that works if the machine never returns.
 
 **Notices.** Plain, silent, through the existing `🩺 Agent Health` topic, sent by the maintainer only:

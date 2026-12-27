@@ -48,6 +48,12 @@ export interface Baseline {
   signedOutLogins: number | null;
   tunnelConfigured: boolean | null;
   relayConnected: boolean | null;
+  /**
+   * Which of these worked at any reading since this boot, also before the server alone started again. Once true it
+   * stays, so a short outage at the last reading excuses nothing. A reading that could not be taken changes nothing.
+   * Absent, also for one part: nothing is known, so nothing is excused.
+   */
+  workedThisBoot?: { lifeline: boolean; relay?: boolean; tunnel?: boolean };
   coResidentAgents: string[] | null;
 }
 
@@ -196,6 +202,13 @@ export class PostRestartProof {
       r.relay().catch(() => null),
       r.coResidentAgents().catch(() => null),
     ]);
+    const earlier = readJson<Baseline>(this.deps.baselinePath);
+    const sameBoot = !!earlier && Math.abs(earlier.bootAt - bootAt) <= SAME_BOOT_SLACK_MS;
+    const already = sameBoot ? earlier.workedThisBoot : undefined;
+    // The first reading after a server start comes before this server answers, so relay and tunnel are unread then.
+    const worked = (was: boolean | undefined, state: CheckState | undefined): boolean | undefined =>
+      was === true || state === 'pass' ? true : state === 'fail' ? false : was;
+    const lifelineAt = r.lifelineProofAt();
     const baseline: Baseline = {
       bootAt,
       at: now,
@@ -204,6 +217,11 @@ export class PostRestartProof {
       signedOutLogins: logins,
       tunnelConfigured: tunnel?.configured ?? null,
       relayConnected: relay?.connected ?? null,
+      workedThisBoot: {
+        lifeline: already?.lifeline === true || (lifelineAt !== null && lifelineAt >= bootAt),
+        relay: worked(already?.relay, relay?.state),
+        tunnel: worked(already?.tunnel, tunnel?.state),
+      },
       coResidentAgents: agents ? agents.filter((a) => a.healthy === true).map((a) => a.name).sort() : null,
     };
     writeJson(this.deps.baselinePath, baseline);
@@ -262,17 +280,20 @@ export function serverHealthFromResponse(
 /** Each proof row against the baseline. Pure apart from the readers. */
 export async function runChecks(r: ProofReaders, p: RestartProofRecord, before: Baseline | null): Promise<Partial<Record<ProofCheckName, CheckResult>>> {
   const safe = async <T>(fn: () => Promise<T>): Promise<T | null> => { try { return await fn(); } catch { return null; } };
+  // Only a record that says "never worked since the last boot" excuses a part; no record, or one that does not say, does not.
+  const orAbsentBefore = (c: CheckResult, worked: boolean | undefined): CheckResult =>
+    c.state === 'fail' && worked === false ? { ...c, state: 'not-applicable', reason: `${c.reason}-nor-before-restart` } : c;
   const out: Partial<Record<ProofCheckName, CheckResult>> = {};
   out.restarted = p.previousBootAt !== null && p.bootAt > p.previousBootAt + SAME_BOOT_SLACK_MS
     ? { state: 'pass', reason: 'os-boot-time-moved' }
     : { state: 'unknown', reason: 'no-earlier-boot-recorded' };
   out.server = (await safe(r.serverHealth)) ?? { state: 'unknown', reason: 'health-unread' };
   const proofAt = r.lifelineProofAt();
-  out.lifeline = proofAt !== null && proofAt >= p.bootAt
+  out.lifeline = orAbsentBefore(proofAt !== null && proofAt >= p.bootAt
     ? { state: 'pass', reason: 'lifeline-proved-this-boot' }
-    : { state: 'fail', reason: 'no-lifeline-proof-this-boot' };
-  out.relay = (await safe(r.relay)) ?? { state: 'unknown', reason: 'relay-unread' };
-  out.tunnel = (await safe(r.tunnel)) ?? { state: 'unknown', reason: 'tunnel-unread' };
+    : { state: 'fail', reason: 'no-lifeline-proof-this-boot' }, before?.workedThisBoot?.lifeline);
+  out.relay = orAbsentBefore((await safe(r.relay)) ?? { state: 'unknown', reason: 'relay-unread' }, before?.workedThisBoot?.relay);
+  out.tunnel = orAbsentBefore((await safe(r.tunnel)) ?? { state: 'unknown', reason: 'tunnel-unread' }, before?.workedThisBoot?.tunnel);
 
   const desktop = await safe(r.desktop);
   if (!desktop) out.desktop = { state: 'unknown', reason: 'desktop-unread' };

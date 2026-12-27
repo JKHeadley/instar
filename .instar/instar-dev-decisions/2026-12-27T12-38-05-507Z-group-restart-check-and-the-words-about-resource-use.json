@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-27T12:38:05.507Z",
+  "slug": "group-restart-check-and-the-words-about-resource-use",
+  "headCommit": "bee0e53875356d581f168746d4f5fd8f8f6aa649",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines.js",
+      "src/monitoring/machineMaintenance/PostRestartProof.ts",
+      "src/server/mobileCapacityRoutes.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16a7ea576338a9730303befeec3faa0df44e4dbed415c407ab513a03f3afcd8d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections without a new right, timer or route. The check after a restart decides whether a machine may restart by itself again, so it stays strict whenever its record does not say otherwise; the other change is words only.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T12-37-39-268Z-group-restart-check-and-the-words-about-resource-use-be70bda4.json",
+      "hash": "759a6009b9cfb5a2f0819cb5964de07d740b6670",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restart-check-and-the-words-about-resource-use.md",
+      "hash": "95f8964176af523fd5dac0b68309e0409f840461",
+      "stagedHash": "95f8964176af523fd5dac0b68309e0409f840461"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 191
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1215
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1637
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ecc45838029eb9b540e0c845926920d325d53bd2",
+        "stagedBlob": "55b426842cfff5e5ded335914f997ee8305cceb8"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/PostRestartProof.ts",
+        "added": 25,
+        "deleted": 4,
+        "baseBlob": "a71b9deadaa8b5fbe498d09a6918f587d037feb0",
+        "stagedBlob": "301bc567163a1514afdc781caf95bc0c94b0e1c2"
+      },
+      {
+        "path": "src/server/mobileCapacityRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5b9f4db6ec2f1048964c125c52bdf55b791dd1cc",
+        "stagedBlob": "a66fd69b46f76ee9b7593f07733c37157c3ae939"
+      }
+    ]
+  }
+}
