@@ -8,7 +8,9 @@ Now a run is kept when the two changes have no file in common and neither of the
 
 ## What could go wrong
 
-Two changes can sit in separate files and still break each other. That is why only one such untested pairing may be live at a time. The next full test runs on a version that already contains the pairing. It tests the two together, but like any test it can miss a fault. Until a complete test has passed over the pairing, every other run follows the old, strict rule.
+Two changes can sit in separate files and still break each other. That is why only one such untested pairing may be live at a time, unless a higher number is set (at most five). The number can be changed back at once, without installing anything. The next full test runs on a version that already contains the pairing. It tests the two together, but like any test it can miss a fault. Until a complete test has passed over the pairings that are live, every further run follows the old, strict rule. A list shows which changes are still waiting for that test, so that a program that installs new versions can wait too. A change leaves the list when it has been tested, or when it did not go live after all.
+
+Two changes that both add to the same collecting place, such as the update program or a list over the whole code, are also tested again, even when they touch different files there.
 
 ## What does not change
 

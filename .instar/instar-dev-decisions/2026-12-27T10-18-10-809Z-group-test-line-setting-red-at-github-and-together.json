@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-27T10:18:10.809Z",
+  "slug": "group-test-line-setting-red-at-github-and-together",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 500,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-open-survivors.md",
+      "src/data/awareness/main-red-at-github.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/hostMain.ts",
+      "src/localVerify/landingApart.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 463,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "334656ddec0b6e7dc119150a9eff4980b6e3fdd1f2cd59de2562ee0ff4c3b1a4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It touches what may land beside an untested landing, so the specification is changed with it; the installed number is the one of today, it is bounded and read live. A run of main may now start without being asked, once for each head. No route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T10-17-41-002Z-group-test-line-setting-red-at-github-and-together-11204fee.json",
+      "hash": "863f0f0010be7780e2d018d210dc9922282b4e79",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-test-line-setting-red-at-github-and-together.md",
+      "hash": "0c424c4ad87f3bc17eb4c3f549e279f3faf48e71",
+      "stagedHash": "0c424c4ad87f3bc17eb4c3f549e279f3faf48e71"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 22
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 242
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-open-survivors.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c3a728e0abe8af039db81d3a4efa769d156a7f8"
+      },
+      {
+        "path": "src/data/awareness/main-red-at-github.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "22f3807ea349456a7d64454749ee8fb7176c7adb"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 297,
+        "deleted": 28,
+        "baseBlob": "c22d9724deb3b28f12931f4ee1046c5970578c4b",
+        "stagedBlob": "26e0f10d0ae65e855966104c91f0340c01ae8656"
+      },
+      {
+        "path": "src/localVerify/hostMain.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2b58bb66357ede64fe819a8df65bdcca44d4c308"
+      },
+      {
+        "path": "src/localVerify/landingApart.ts",
+        "added": 24,
+        "deleted": 4,
+        "baseBlob": "1809fce10475847a54df339db70a39669279468a",
+        "stagedBlob": "8b533e1b8f16c934e16c319e6b1d65bab5adc05d"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "77c9677ca926d64a80bf34617b87b0907383723e",
+        "stagedBlob": "9ed7acc59f4e4ffe3b735ff0fd578e7df5176316"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "2ec4dcc2a12aa7c436cdfeca7dcc15d4bf5bbe1b",
+        "stagedBlob": "69c37b722a9a0a80b2d01685f6e2926c6eaacbb4"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "3cdc182ebdb0d337092017ded02b911a6100725a",
+        "stagedBlob": "ad3da5d14f69c1c576c0115e38b24300950e5fbf"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": "cb416c81f50de1af138bd9f40a12c3a9d817e393",
+        "stagedBlob": "0f543365fe67c9a376dfbe6cf54487fb46ab35b8"
+      }
+    ]
+  }
+}

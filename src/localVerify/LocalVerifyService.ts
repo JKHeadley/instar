@@ -44,7 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
-import { parseShortRunSetting } from './shortRun.js';
+import { parseShortRunSetting, qualifiesForShortRun } from './shortRun.js';
 import { localMainDue, parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS, FIRST_LANE_GREEN_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import { rollingProof, rollingWindow, rollingDecision } from './orderedRolling.js';
@@ -70,7 +70,7 @@ import { FailedFileDiagnosisPeerService } from './FailedFileDiagnosisPeerService
 import type { DiagnosisMode } from './failedFileDiagnosis.js';
 import type { DiagnosisPeerClient, DiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { MainCreditBudget } from './mainCreditBudget.js';
-import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, hasReleaseSubject, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
+import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, hasReleaseSubject, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot, type UntestedLanding } from './mainHealth.js';
 import { isMergeEligible } from '../../scripts/local-verify-floor.mjs';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash, type LocalVerifyDeadlines } from './policy.js';
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
@@ -97,7 +97,7 @@ import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHoldi
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { MergeStartObserver, type ObserveWrite } from './mergeStartObserver.js';
-import { landingLeavesRunAlone, OPEN_SURVIVORS_MAX } from './landingApart.js';
+import { APART_PROOF, landingLeavesRunAlone, openSurvivorsMax } from './landingApart.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
 import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -116,6 +116,7 @@ import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type 
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
 import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
+import { HOST_MAIN, hostRedKey, hostRedNotice, type HostMainRun, type HostRedAnswer, type HostRunFailures } from './hostMain.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
@@ -569,6 +570,12 @@ export interface LocalVerifyServiceSeams {
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   /** Dependency clearance only. The pinned PR landed at main or a proven ancestor of main. */
   mergedPrOnMain?(pr: number, main: string, headSha: string): Promise<boolean>;
+  /** What became of a pull request: still open, closed without a merge, or merged as `sha` on main. Null: unreadable. */
+  landingOf?(pr: number): Promise<{ state: 'open' | 'closed' } | { state: 'merged'; sha: string } | null>;
+  /** The newest finished CI run of `main` at GitHub ('none': no finished one). Null: unreadable. */
+  hostMainRun?(): Promise<HostMainRun | 'none' | null>;
+  /** The test files a red run names, and what else failed in it. Null: unreadable. */
+  hostRunFailures?(id: number): Promise<HostRunFailures | null>;
   /**
    * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
    * (second) in an isolated scratch repository (stalePreviewProof.computeIndependentMerge).
@@ -671,8 +678,12 @@ export interface QueueEntry {
    * In memory only: a persisted `main` entry is peer-reserved and never retargeted.
    */
   explicitRerun?: true;
+  /** A `main` entry queued to prove a landing: when it began to wait. Placed like an ordinary change (mainKeptForPeer). */
+  landingProof?: number;
   /** A local diagnostic pending before a possible full main rerun. Never sent to peers. */
   mainFailureFiles?: string[];
+  /** The files come from a red run at GitHub: checked on the newest main also before that is proven, and no clear answer starts no full run. */
+  hostRed?: true;
   /** Time spent paused for a pending update; subtracted from the starved clock. */
   pausedMs?: number;
   /** When `baseSha` was last read from the base branch (request, in-place update or pre-start refresh). */
@@ -1946,6 +1957,7 @@ export class LocalVerifyService {
         }
         seams.onMainHealthChange?.(snap, prev);
       },
+      untestedLandings: () => this.untestedLandings(),
       audit: (e) => this.audit(e),
     });
     this.health.load(); // the watermark decides from the start (boot() re-reads it)
@@ -4459,7 +4471,8 @@ export class LocalVerifyService {
   private finishMainFocus(entry: QueueEntry, outcome: 'passed' | 'failed' | 'inconclusive'): void {
     const headSha = entry.headSha;
     this.audit({ event: 'main-focus-result', headSha, files: entry.mainFailureFiles, outcome });
-    if (outcome === 'passed') return;
+    if (this.hostRed?.files.length && this.hostRed.files.every((f) => entry.mainFailureFiles?.includes(f))) void this.answerHostRed(outcome);
+    if (outcome === 'passed' || (entry.hostRed && outcome === 'inconclusive')) return;
     if (outcome === 'inconclusive') {
       try {
         this.seams.signal?.('local-verify:main-focus-inconclusive:' + headSha.slice(0, 12), {
@@ -4476,7 +4489,7 @@ export class LocalVerifyService {
    * `explicitRerun`, so a later retarget to an already-proven landing cannot credit it away.
    * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
    */
-  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun', focus?: string[], auditWhy: string = why, pump = true): void {
+  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun', focus?: string[], auditWhy: string = why, pump = true, hostRed = false, landingProof?: number): void {
     // A deliberate full check of the credited head voids its restart receipt, also when a run of
     // that head already in flight covers the request (that run is lost with the process).
     if (mustRun) this.voidMainCreditReceiptForMustRun(sha);
@@ -4506,6 +4519,7 @@ export class LocalVerifyService {
         const pending = this.queue[i];
         if (focus) {
           pending.mainFailureFiles = [...new Set([...pending.mainFailureFiles!, ...focus])];
+          if (!hostRed) delete pending.hostRed;
           return;
         }
         delete pending.mainFailureFiles;
@@ -4515,6 +4529,7 @@ export class LocalVerifyService {
       // another head, which the newer pending head covers) or a deliberate check of the pending head.
       if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) {
         this.queue[i].explicitRerun = true;
+        delete this.queue[i].landingProof; // a stricter wish joined it: placed like any other check of main
         // A rerun for an older head is covered by the pending head: that head's receipt goes too.
         this.voidMainCreditReceiptForMustRun(this.queue[i].headSha);
       }
@@ -4524,14 +4539,16 @@ export class LocalVerifyService {
     if (d.action === 'replace') {
       const old = this.queue[i];
       carried = old.explicitRerun === true; // the replaced entry's must-run intent moves to its replacement
+      if (!mustRun) landingProof = old.landingProof; // and so does where it may run, with the time it has waited
       this.queue.splice(i, 1); // a newer head replaces a pending one; a running one is never cancelled
       this.audit({ event: 'main-replaced', oldHead: old.headSha, newHead: sha });
     }
     this.queue.splice(confirming ? 0 : this.queue.length, 0, {
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
-      ...(focus && d.action === 'push' ? { mainFailureFiles: focus } : {}),
+      ...(focus && d.action === 'push' ? { mainFailureFiles: focus, ...(hostRed ? { hostRed: true as const } : {}) } : {}),
       ...(mustRun || carried ? { explicitRerun: true as const } : {}),
+      ...(landingProof !== undefined ? { landingProof } : {}),
     });
     // A must-run mark carried over from a replaced entry binds this head as well.
     if (carried) this.voidMainCreditReceiptForMustRun(sha);
@@ -5956,22 +5973,62 @@ export class LocalVerifyService {
    * main verify is queued or running, run the current head here. Once per (head, clock episode), only
    * while main is healthy or suspect for `unverified-too-long`, never past the error-retry cap. A red
    * head is left to the main-red flow.
+   *
+   * Second reason, by the same rules: a landing beside another one that no complete run has seen
+   * together with it, and that nothing else is about to run (landingToProve). Once per head.
    */
   private maybeEnqueueLocalCorroboration(): void {
     const t = this.trust();
     const head = this.mainObs.head;
-    if (t.notLocallyVerifiedAt === null || head === null) return;
+    if (head === null) return;
+    const since = t.notLocallyVerifiedAt;
     const age = this.mainRefreshAgeMs(t.durations) ?? 2 * 60 * 60 * 1000;
-    if (this.now() - t.notLocallyVerifiedAt <= Math.max(0, age)) return;
+    const byClock = since !== null && this.now() - since > Math.max(0, age) && this.corroborationFiredFor !== `${head}:${since}`;
+    const landing = byClock ? null : this.landingToProve(head);
+    if (!byClock && !landing) return;
     const snap = this.health.snapshot();
     if (!(snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.reason === 'unverified-too-long'))) return;
-    const key = `${head}:${t.notLocallyVerifiedAt}`;
-    if (this.corroborationFiredFor === key) return;
     if ((this.mainErrorRetries.get(head) ?? 0) > MAIN_VERIFY_LIMITS.errorRetries) return;
     if (this.queue.some((e) => e.kind === 'main') || this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main') return;
-    this.corroborationFiredFor = key;
-    this.audit({ event: 'main-local-corroboration', headSha: head, notLocallyVerifiedSinceMs: this.now() - t.notLocallyVerifiedAt });
+    if (landing) {
+      this.landingProofFiredFor = head;
+      this.audit({ event: 'main-landing-proof', headSha: head, pr: landing.pr, waitedMs: landing.waitedMs });
+      this.enqueueMain(head, 'head-changed', true, undefined, 'landing-proof', true, false, this.now());
+      return;
+    }
+    this.corroborationFiredFor = `${head}:${since}`;
+    this.audit({ event: 'main-local-corroboration', headSha: head, notLocallyVerifiedSinceMs: this.now() - since! });
     this.enqueueMain(head, 'head-changed', true, undefined, 'local-corroboration');
+  }
+
+  /** The head the landing proof last fired for, and the one an unreadable list was last written for. */
+  private landingProofFiredFor: string | null = null;
+  private landingProofUnreadFor: string | null = null;
+
+  /**
+   * The oldest landing on main that waits for a complete run over it, once it has waited long enough
+   * and no other run is about to be that proof: none that started after the landing, and, for ten
+   * minutes more, none that waits. A waiting change that may not start never holds main back for good.
+   * A short run proves nothing here. An unreadable list starts nothing and is written down.
+   */
+  private landingToProve(head: string): { pr: number; waitedMs: number } | null {
+    if (this.landingProofFiredFor === head) return null;
+    const list = this.untestedLandings();
+    if (!list) {
+      if (this.landingProofUnreadFor !== head) this.audit({ event: 'main-landing-proof-unreadable', headSha: head });
+      this.landingProofUnreadFor = head;
+      return null;
+    }
+    const landed = list.flatMap((l) => (l.mainSha && l.at ? [{ pr: l.pr, at: Date.parse(l.at) }] : [])).sort((a, b) => a.at - b.at)[0];
+    const waitedMs = landed ? this.now() - landed.at : 0;
+    if (!landed || waitedMs < APART_PROOF.afterMs) return null;
+    const complete = (e: QueueEntry) => e.kind !== 'main' && !e.stack && !(this.shortRunOn() && qualifiesForShortRun(e.files ? new Set(e.files) : null, false).ok);
+    const f = this.inFlight;
+    if (this.starting && complete(this.starting)) return null;
+    if (f && !f.cancelled && f.startedAt > landed.at && complete(f.entry)) return null;
+    if (this.queue.some((e) => e.remote && e.remote.sentAt > landed.at && complete(e))) return null;
+    if (waitedMs < APART_PROOF.pastWaitingMs && this.queue.some((e) => !e.remote && complete(e))) return null;
+    return { pr: landed.pr, waitedMs };
   }
 
   /**
@@ -7654,7 +7711,7 @@ export class LocalVerifyService {
     if (e.kind === 'main' && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 6 h bound alone.
-    if (e.kind === 'main' && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
+    if (e.kind === 'main' && !this.mainKeptForPeer(e) && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
     if (e.kind === 'main' && !this.peerMainAllowed()) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
     // The same active grace holds a routine main on either path. Rechecked at
@@ -9295,7 +9352,11 @@ export class LocalVerifyService {
     if (this.inFlight?.adopted) await this.checkAdoptedRun();
     if (this.verifierHold) this.recheckVerifierHold();
     this.checkStarved();
-    if (!this.cfg.peerOnly) this.checkTrustHolding();
+    if (!this.cfg.peerOnly) {
+      this.checkTrustHolding();
+      void this.settleSurvivors();
+      void this.checkHostMain();
+    }
     // SEC-113 D2.2: the older of the two clocks; peers can never move the second one.
     // An unknown age is at least as old as the moment it became unknown: that bound feeds the same unverified signal.
     const age = this.health.unverifiedAge();
@@ -10078,7 +10139,7 @@ export class LocalVerifyService {
     }
     if (entry.headSha !== fresh) {
       this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
-      delete entry.mainFailureFiles;
+      if (!entry.hostRed) delete entry.mainFailureFiles;
       entry.headSha = fresh;
       entry.baseSha = fresh;
       entry.errorRetries = 0;
@@ -10491,6 +10552,7 @@ export class LocalVerifyService {
 
   // Classify the work itself. Lack of a free peer slot never makes an ordinary change local.
   private reservedPeer(e: QueueEntry, hold: MainRedHoldDecision): string | null {
+    if (e.landingProof !== undefined) return this.mainKeptForPeer(e);
     if (e.kind === 'main' || e.stack || e.peerAttempt || e.preflightBypassRetry || e.ruleTestsBypassRetry
       || (e.remoteAttempts ?? 0) >= PEER_LIMITS.maxAttemptsPerEntry
       || (hold.active && hold.repairPrs.some(r => r.pr === e.pr))) return null;
@@ -10498,6 +10560,18 @@ export class LocalVerifyService {
     if (!policy?.reserveOrdinaryForPreferredPeer || !policy.preferredPeerMachineId) return null;
     if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash }))) return null;
     return policy.preferredPeerMachineId;
+  }
+
+  /**
+   * The preferred machine a landing's proof is kept for, as an ordinary change is. Not where main must run
+   * here (health, baseline, its own check due), and only for a while: a machine that is away never leaves it lying.
+   */
+  private mainKeptForPeer(e: QueueEntry): string | null {
+    if (e.landingProof === undefined || this.now() - e.landingProof >= APART_PROOF.pastWaitingMs
+      || (e.remoteAttempts ?? 0) >= PEER_LIMITS.maxAttemptsPerEntry || !this.mainOnPeersOn() || !this.health.isHealthy()
+      || this.mainBaselineRequired() || !this.peerMainAllowed()) return null;
+    const policy = this.readRoutineMainDispatch();
+    return policy?.reserveOrdinaryForPreferredPeer ? policy.preferredPeerMachineId : null;
   }
 
   private reservationWait: { peer: string; since: number; alerted: boolean } | null = null;
@@ -10511,7 +10585,7 @@ export class LocalVerifyService {
     const key = 'local-verify:preferred-peer-reservation';
     const hold = this.holdDecision();
     const waiting = peer && !this.stopped && !this.restoring && !this.blockedBy && !this.mergeHold
-      && !this.verifierHold && this.leaseState().holds && this.queue.find(e => !e.remote && e !== this.dispatching && e !== this.starting
+      && !this.verifierHold && this.leaseState().holds && this.queue.find(e => e.kind !== 'main' && !e.remote && e !== this.dispatching && e !== this.starting
       && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr)
       && !(hold.active && hold.heldPrs.some(h => h.pr === e.pr)) && this.reservedPeer(e, hold) === peer
       && !this.plannedGapHolds(e, peer));
@@ -11129,9 +11203,11 @@ export class LocalVerifyService {
    */
   private async survivesLandings(record: LocalVerifyRecord, main: string, lost: () => unknown): Promise<boolean | null> {
     const answer = (survives: boolean, reason: string): boolean => {
-      this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason });
+      this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason, limit, ...(open ? { open: open.length } : {}) });
       return survives;
     };
+    const limit = openSurvivorsMax(this.openSurvivorsSetting?.());
+    let open: number[] | null = null;
     if (!this.completePass(record)) return answer(false, 'not-a-complete-pass');
     const apart = await this.landingsLeaveRunAlone(record, main);
     if (!apart) {
@@ -11139,16 +11215,115 @@ export class LocalVerifyService {
       answer(false, apart === null ? 'unreadable' : 'not-apart');
       return apart === null ? null : false;
     }
-    const saved = this.trust().openSurvivors;
     const survivors = readOpenSurvivors(this.trust());
     if (!survivors) return answer(false, 'survivors-unreadable');
-    const open: number[] = [];
+    const untested: number[] = [];
     // The same change offered again is not a second survivor.
-    for (const pr of survivors) if (pr !== record.pr && !await this.survivorTested(pr)) open.push(pr);
-    if (open.length >= OPEN_SURVIVORS_MAX) return answer(false, 'earlier-survivor-untested');
-    if (lost() || this.trust().openSurvivors !== saved) return answer(false, 'changed-while-asking');
-    this.trust().openSurvivors = [...open, record.pr];
-    return this.saveTrust() ? answer(true, 'apart') : answer(false, 'not-saved');
+    for (const pr of survivors) if (pr !== record.pr && !await this.survivorTested(pr)) untested.push(pr);
+    open = untested;
+    if (untested.length >= limit) return answer(false, 'earlier-survivor-untested');
+    // One that left the list meanwhile (settleSurvivors) harms nothing; one that came was not asked about.
+    const live = readOpenSurvivors(this.trust());
+    if (lost() || !live || live.some((pr) => !survivors.includes(pr))) return answer(false, 'changed-while-asking');
+    if (!live.includes(record.pr)) this.survivorMayLandUntil.set(record.pr, 0);
+    return this.saveSurvivors([...untested.filter((pr) => live.includes(pr)), record.pr]) ? answer(true, 'apart') : answer(false, 'not-saved');
+  }
+
+  /** `monitoring.localVerify.openSurvivorsMax`, read at each decision. */
+  setOpenSurvivorsMax(fn: (() => unknown) | null): void { this.openSurvivorsSetting = fn; }
+  private openSurvivorsSetting: (() => unknown) | null = null;
+
+  /**
+   * Until when a survivor that is still an open pull request may yet land (ms). Absent: its hand-off
+   * was before this start, so as long after it (or, if its time is not known, from now) as a hand-off may take.
+   */
+  private readonly survivorMayLandUntil = new Map<number, number>();
+  private settlingSurvivors = false;
+
+  /** The list readers outside this process use (main-health.json). Null: it could not be read. */
+  private untestedLandings(): UntestedLanding[] | null {
+    // Also asked while the service is built: an unread state is read here, not kept.
+    const t = this.trustState ?? readPeerTrust(this.peerTrustPath);
+    const open = readOpenSurvivors(t);
+    return open && open.map((pr) => {
+      const l = t.survivorLandings?.[pr];
+      return { pr, mainSha: isValidSha(l?.mainSha) ? l.mainSha : null, at: l && Number.isFinite(l.at) ? new Date(l.at).toISOString() : null };
+    });
+  }
+
+  /** False unless both files were written: a reader must never see a list without an open landing. */
+  private saveSurvivors(open: number[], landed: ReadonlyMap<number, string> = new Map()): boolean {
+    const t = this.trust();
+    const known = t.survivorLandings ?? {};
+    t.openSurvivors = open;
+    t.survivorLandings = Object.fromEntries(open.map((pr) => [pr, { at: known[pr]?.at ?? this.now(), mainSha: landed.get(pr) ?? known[pr]?.mainSha ?? null }]));
+    return this.saveTrust() && this.health.noteUntestedLandings();
+  }
+
+  /** The merger's answer to a hand-off. After a plain no the change cannot land any more; anything else may still be under way. */
+  private noteSurvivorAnswer(pr: number, outcome: string, acted: boolean): void {
+    if (!readOpenSurvivors(this.trust())?.includes(pr)) return;
+    const no = !acted && (/^(?:refused:|status-|current-base-moved$)/.test(outcome) || (outcome.startsWith('handoff-not-eligible') && !outcome.endsWith(':held')));
+    this.survivorMayLandUntil.set(pr, no ? 0 : this.now() + MERGE_LINE.handoffMaxMs);
+    void this.settleSurvivors();
+  }
+
+  private survivorMayStillLand(pr: number): boolean {
+    let until = this.survivorMayLandUntil.get(pr);
+    if (until === undefined) {
+      until = (this.trust().survivorLandings?.[pr]?.at ?? this.now()) + MERGE_LINE.handoffMaxMs;
+      this.survivorMayLandUntil.set(pr, until);
+    }
+    return this.mergeHold?.pr === pr || this.now() < until;
+  }
+
+  /**
+   * Takes out every survivor that is settled: a complete pass ran on a main that holds it, it was closed
+   * without a merge, or its hand-off ended and it is still open. Unreadable stays. A list that could not be
+   * read starts anew once a complete pass ran on the very main that is live and no hand-off is under way.
+   */
+  private async settleSurvivors(): Promise<void> {
+    const open = readOpenSurvivors(this.trust());
+    if (this.settlingSurvivors || this.stopped || open?.length === 0) return;
+    this.settlingSurvivors = true;
+    try {
+      if (!open) {
+        const main = await this.seams.baseHead?.('main') ?? null;
+        if (main && this.lastCompletePass()?.baseSha === main && !this.mergeHold && !readOpenSurvivors(this.trust())) {
+          this.saveSurvivors([]);
+          this.audit({ event: 'landing-apart-list-renewed', main });
+        }
+        return;
+      }
+      const gone = new Map<number, 'tested' | 'closed' | 'not-landed'>();
+      const landed = new Map<number, string>();
+      for (const pr of open) {
+        // Its commit is known and no complete pass ended since it was handed over: nothing to ask GitHub.
+        const known = this.trust().survivorLandings?.[pr];
+        const pass = this.lastCompletePass();
+        if (known?.mainSha && !(pass && Date.parse(pass.finishedAt) > known.at)) continue;
+        const l = await this.seams.landingOf?.(pr).catch(() => null); // @silent-fallback-ok: unreadable stays open
+        if (l?.state === 'merged') {
+          landed.set(pr, l.sha);
+          if (await this.survivorTested(pr)) gone.set(pr, 'tested');
+        } else if (l?.state === 'closed') gone.set(pr, 'closed');
+        else if (l?.state === 'open') gone.set(pr, 'not-landed');
+      }
+      const live = readOpenSurvivors(this.trust());
+      if (!live) return;
+      // Asked again now: the change may have been handed over anew while GitHub was read.
+      const stays = live.filter((pr) => !gone.has(pr) || (gone.get(pr) === 'not-landed' && this.survivorMayStillLand(pr)));
+      const named = live.some((pr) => landed.has(pr) && this.trust().survivorLandings?.[pr]?.mainSha !== landed.get(pr));
+      if (stays.length === live.length && !named) return;
+      this.saveSurvivors(stays, landed);
+      for (const pr of live) {
+        if (stays.includes(pr)) continue;
+        this.survivorMayLandUntil.delete(pr);
+        this.audit({ event: 'landing-apart-settled', pr, why: gone.get(pr), open: stays.length });
+      }
+    } catch (e) { // @silent-fallback-ok: audited; every survivor stays open and the next round asks again
+      this.audit({ event: 'landing-apart-settle-error', detail: e instanceof Error ? e.message : String(e) });
+    } finally { this.settlingSurvivors = false; }
   }
 
   private completePass(r: LocalVerifyRecord): boolean {
@@ -11157,12 +11332,20 @@ export class LocalVerifyService {
       && r.nodeVersion === this.cfg.nodeVersion && hasCompleteGreenGatingLanes(r);
   }
 
-  /** The newest complete pass ran on a main that holds this pull request's landing commit, as GitHub records it. */
-  private async survivorTested(pr: number): Promise<boolean> {
-    let last: LocalVerifyRecord | null = null;
+  /** The newest complete pass of `main` itself; its records are in no index (completeMain). In memory: after a restart main is run again. */
+  private lastMainPass: LocalVerifyRecord | null = null;
+
+  private lastCompletePass(): LocalVerifyRecord | null {
+    let last = this.lastMainPass;
     for (const r of this.index.values()) {
       if (r.baseRefName === 'main' && this.completePass(r) && (!last || Date.parse(r.finishedAt) > Date.parse(last.finishedAt))) last = r;
     }
+    return last;
+  }
+
+  /** The newest complete pass ran on a main that holds this pull request's landing commit, as GitHub records it. */
+  private async survivorTested(pr: number): Promise<boolean> {
+    const last = this.lastCompletePass();
     const view = last && await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: unknown leaves the survivor open
     return !!last && !!view && await this.seams.mergedPrOnMain?.(pr, last.baseSha, view.headRefOid).catch(() => null) === true; // @silent-fallback-ok: as above
   }
@@ -12593,6 +12776,7 @@ export class LocalVerifyService {
     this.audit({ event: 'merge-handoff', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, baseIsCurrentMain, currentMainHead });
     let settled = false;
     const finish = (outcome: string, acted: boolean, detail?: string) => {
+      if (!settled || outcome !== 'timeout') this.noteSurvivorAnswer(record.pr, outcome, acted);
       if (acted || !settled) this.landingUntil.set(record, acted ? 0 : this.now() + FIRST_LANE_GREEN_MS);
       if (settled) {
         // The watcher answered after the hold timed out (a long in-flight wait plus its own merge).
@@ -13022,7 +13206,7 @@ export class LocalVerifyService {
     const resultPath = path.join(this.runsDir, `${token}.result.json`);
     const logFile = path.join(this.runsDir, `${token}.log`);
     if (entry.mainFailureFiles && (entry.kind !== 'main' || entry.peerAttempt || this.mainBaselineRequired()
-      || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== entry.headSha)) {
+      || !this.health.isHealthy() || (!entry.hostRed && this.health.snapshot().lastGreenHead !== entry.headSha))) {
       delete entry.mainFailureFiles;
       this.voidMainCreditReceiptForMustRun(entry.headSha);
     }
@@ -14095,6 +14279,10 @@ export class LocalVerifyService {
       detail = { ...detail, hold: this.holdLists(this.mainFailure) };
     }
     if (record.outcome !== 'error') this.noteMainHeadVerified(head);
+    if (this.completePass(record)) {
+      this.lastMainPass = record;
+      void this.settleSurvivors(); // now, while it is the newest: a change that ran on an older main may end next
+    }
     // SEC-113 D2.1: only this machine's own green becomes the isolation baseline; a peer green never does.
     if (record.outcome === 'success' && source === 'local') this.saveGreenMain(record);
     // Borrowed helpers' baseline results: a green `main` verify (this machine's, or a peer's signed one) with its per-file counts.
@@ -16290,6 +16478,87 @@ export class LocalVerifyService {
     if (!m || !send) return;
     void send(m).then((r) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: r.sent, phase: r.phase ?? null }),
       (e) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+  }
+
+  /** The newest red run of `main` at GitHub and this machine's answer to it. In memory: after a restart it is asked again, not told again. */
+  private hostRed: (HostRunFailures & { run: HostMainRun; since: number; answer: HostRedAnswer | null }) | null = null;
+  private hostMainReadAt = -Infinity;
+  private hostMainUnread = 0;
+  private readingHostMain = false;
+
+  /**
+   * Reads every five minutes how `main`'s run at GitHub ended. A red holds nothing by itself: the files it
+   * names must fail on this machine too, and then the usual full check, hold and message follow.
+   */
+  private async checkHostMain(): Promise<void> {
+    if (!this.seams.hostMainRun || this.readingHostMain || this.stopped) return;
+    this.readingHostMain = true;
+    try {
+      if (this.now() - this.hostMainReadAt >= HOST_MAIN.everyMs) {
+        this.hostMainReadAt = this.now();
+        const run = await this.seams.hostMainRun();
+        const failures = run && run !== 'none' && run.red && run.id !== this.hostRed?.run.id ? await this.seams.hostRunFailures?.(run.id) ?? null : undefined;
+        if (run === null || failures === null) {
+          if (++this.hostMainUnread === HOST_MAIN.unreadable) this.audit({ event: 'host-main-unreadable', what: run === null ? 'run' : 'failures', ...(run && run !== 'none' ? { run: run.id, headSha: run.sha } : {}) });
+        } else {
+          this.hostMainUnread = 0;
+          if (run !== 'none' && !run.red) this.noteHostGreen(run);
+          else if (run !== 'none' && failures) {
+            this.hostRed = { run, ...failures, since: this.now(), answer: null };
+            this.audit({ event: 'host-main-red', run: run.id, headSha: run.sha, files: failures.files, rest: failures.rest });
+          }
+        }
+      }
+      await this.askHostRed();
+    } catch (e) { // @silent-fallback-ok: audited; no answer is no green, and the next round asks again
+      this.audit({ event: 'host-main-error', detail: e instanceof Error ? e.message : String(e) });
+    } finally { this.readingHostMain = false; }
+  }
+
+  private noteHostGreen(run: HostMainRun): void {
+    this.hostRed = null;
+    const t = this.trust();
+    if (t.hostRedTold === undefined) return;
+    delete t.hostRedTold;
+    this.saveTrust();
+    this.tellOperator({ subject: `Main is green again at GitHub on ${run.sha.slice(0, 12)}`, body: `GitHub's run ${run.id} of main passed on commit ${run.sha.slice(0, 12)}.` });
+  }
+
+  /** Gets this machine's answer: from the complete pass of the newest main if there is one, else from a run of just these files. */
+  private async askHostRed(): Promise<void> {
+    const red = this.hostRed;
+    // 'failed' stays open: when the full check then passes, it was not this machine's red after all, and that is told.
+    if (!red || (red.answer !== null && red.answer !== 'not-started' && red.answer !== 'failed')) return;
+    if (!red.files.length) return this.answerHostRed('unreadable');
+    const health = this.health.snapshot();
+    const head = this.mainObs.head;
+    const running = this.inFlight?.entry.kind === 'main';
+    // A main check that runs, or a main already red here, gives the answer or the message itself.
+    if (health.redHead !== null || running) { red.since = this.now(); return; }
+    if (head && this.health.isHealthy() && health.lastGreenHead === head && !this.mainBaselineRequired()) return this.answerHostRed('passed');
+    if (red.answer === null && this.now() - red.since >= HOST_MAIN.startMs) await this.answerHostRed('not-started');
+    // One main check at a time waits in the line, behind what runs.
+    if (head && this.health.isHealthy() && !this.queue.some((e) => e.kind === 'main')) this.enqueueMain(head, 'head-changed', false, red.files, 'host-red', true, true);
+  }
+
+  private async answerHostRed(answer: HostRedAnswer): Promise<void> {
+    const red = this.hostRed;
+    if (!red || red.answer === answer) return;
+    red.answer = answer;
+    this.audit({ event: 'host-main-red-answer', run: red.run.id, headSha: red.run.sha, files: red.files, answer });
+    const key = hostRedKey(answer, red.files, red.rest);
+    const told = this.trust().hostRedTold;
+    if (answer === 'failed' || (told?.key === key && this.now() - told.at < HOST_MAIN.againMs)) return;
+    const head = this.mainObs.head;
+    let changedSince: string[] | null = [];
+    if (red.files.length && head !== red.run.sha) {
+      const paths = head ? await this.seams.changedPaths?.(red.run.sha, head).catch(() => null) : null; // @silent-fallback-ok: the message says it could not be read
+      changedSince = paths?.length ? red.files.filter((f) => paths.includes(f)) : null; // empty: too long to be whole
+    }
+    if (this.hostRed !== red || red.answer !== answer) return;
+    this.trust().hostRedTold = { key, at: this.now() };
+    this.saveTrust();
+    this.tellOperator(hostRedNotice({ ...red, answer, changedSince }));
   }
 
   private noteHold(d: Extract<MainRedHoldDecision, { active: true }>): void {

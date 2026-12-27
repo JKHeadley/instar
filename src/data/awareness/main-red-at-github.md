@@ -1,0 +1,4 @@
+---
+title: Main is red at GitHub but not here
+---
+GitHub runs the tests of `main` with other Node versions and on another system. Local Verify reads every five minutes how its newest finished run ended (cancelled runs have no answer). A red there holds nothing by itself: the test files it names must fail on this machine too, and then the usual full check, hold and message follow. If they pass here, the session that runs the line (`monitoring.localVerify.operatorSession`) gets one message with the commit and the files, again after a day while it stays red. "Not answered here yet" and "no clear answer" never mean green. In `logs/local-verify.jsonl`, `host-main-red` is what GitHub said and `host-main-red-answer` is what this machine said. **When to use** (PROACTIVE): somebody asks why `main` is red at GitHub although changes still land → read these two lines. A set that passes here usually needs a fix for another Node version or for load.
