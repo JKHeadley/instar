@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-honest-reports-and-a-patient-test",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T18:47:26.419Z",
+  "artifactPath": "upgrades/side-effects/group-honest-reports-and-a-patient-test.md",
+  "artifactSha256": "58c08f67f2cb065493320561ca7ebba95b181b69bfcf480e3371434c662d866a",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/e2e/job-failure-owner-alive.test.ts",
+    "tests/unit/telegram-reply-suppressed-duplicate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line in the output of a script and one longer wait in a test; no route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/honest-reports-and-a-patient-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-honest-reports-and-a-patient-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2d1672624085c3cdca0920d818eb6af7d3b6f0435d935dcc26a35cf73100ea71",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T18:47:26.711Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -13,6 +13,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import type { InstarConfig, JobDefinition } from '../../src/core/types.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 
 const cleanups: Array<() => unknown> = [];
@@ -57,7 +58,8 @@ async function boot(reached: boolean) {
   cleanups.push(() => listener.close());
   config.port = (listener.address() as { port: number }).port;
   const get = (url: string) => request(server.getApp()).get(url).set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'job-owner-e2e');
-  await vi.waitFor(async () => expect((await get('/health')).body.consecutiveJobFailures).toBe(6), { timeout: 10_000 });
+  // A read slower than 1 s is given up and tried again only 5 s later, so the wait has to span several samples.
+  await vi.waitFor(async () => expect((await get('/health')).body.consecutiveJobFailures).toBe(6), { timeout: waitDeadlineMs(10_000) });
   return { get, send };
 }
 
