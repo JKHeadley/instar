@@ -1,0 +1,36 @@
+# TRIAL, lives only on its own branch and is never merged. Compares the computing time of the same tests in two arrangements,
+# each comparison on one free machine. Holds no secret and reports nothing to a pull request.
+name: Hosted measurements
+on:
+  push:
+    branches: ['echo/hosted-measure-*']
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.what }}
+    runs-on: ${{ matrix.what == 'mac' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["mac", "recorder"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - run: if [ "$RUNNER_OS" = macOS ]; then command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux; sw_vers; else bash .github/scripts/setup-ci-tmux.sh; fi
+      - name: Measure
+        run: |
+          cp -R .github/hosted-measure "$RUNNER_TEMP/tools"
+          bash "$RUNNER_TEMP/tools/measure.sh" "${{ matrix.what }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measure-${{ matrix.what }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
