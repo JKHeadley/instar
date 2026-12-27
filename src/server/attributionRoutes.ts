@@ -111,6 +111,19 @@ export function createAttributionRoutes(runtime: () => AttributionRuntime | null
     res.json(await live.resolve(ref));
   }));
 
+  // For this agent's other machines only: what the owner wrote since, as this machine logged it.
+  router.get('/attribution/owner-words', safely(async (req, res) => {
+    const { since, scope } = req.query;
+    const round = Number(req.query.round ?? 0);
+    if (scope !== 'local' || typeof since !== 'string' || !Number.isFinite(Date.parse(since)) || !Number.isInteger(round) || round < 0 || round > 20) {
+      res.status(400).json({ error: 'scope=local and since are required' });
+      return;
+    }
+    const page = await runtime()!.ownerWordsForPeer(new Date(since).toISOString(), round);
+    if (!page) { res.status(503).json({ error: 'owner-unknown' }); return; }
+    res.set('Cache-Control', 'no-store').json(page);
+  }));
+
   router.get('/attribution/find', safely(async (req, res) => {
     const live = runtime()!;
     const { person, claim, date, topicId, scope } = req.query;

@@ -50,9 +50,9 @@ export class PeerFanout {
   }
 
   /** GETs a `scope=local` path from every peer. A peer past the limit is reported as not answering. */
-  async getAll(pathWithQuery: string): Promise<PeerJson[]> {
+  async getAll(pathWithQuery: string, deadlineMs?: number): Promise<PeerJson[]> {
     const peers = this.deps.peers();
-    const signal = AbortSignal.timeout(this.deps.deadlineMs ?? PEER_DEADLINE_MS);
+    const signal = AbortSignal.timeout(deadlineMs ?? this.deps.deadlineMs ?? PEER_DEADLINE_MS);
     const token = this.deps.authToken();
     const asked = peers.slice(0, MAX_PEERS).map(async (peer): Promise<PeerJson> => {
       if (!peerReadAllowed({ url: peer.url, kind: peer.kind as PeerEndpointKind }, pathWithQuery)) {

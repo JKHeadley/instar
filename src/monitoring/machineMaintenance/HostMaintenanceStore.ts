@@ -98,6 +98,8 @@ export interface EpisodeRow {
   rung?: 1 | 2;
   dispatch?: DispatchOutcome;
   reason?: string;
+  /** On the row that reserves a restart by itself: when it is planned, so every agent on this machine can tell its sessions. */
+  restartAt?: number;
 }
 
 export type LedgerRow = RestartLedgerRow | EpisodeRow;
@@ -402,7 +404,7 @@ export class HostMaintenanceStore {
    * brakes, then either opens a new episode or, for an operator request, takes over the
    * open one with a new generation. An automatic request never joins with authority.
    */
-  reserveEpisode(input: { kind: EpisodeKind; by: string; bootAt: number; ttlMs: number; proofFailed?: boolean; overrideRecentBoot?: boolean }):
+  reserveEpisode(input: { kind: EpisodeKind; by: string; bootAt: number; ttlMs: number; proofFailed?: boolean; overrideRecentBoot?: boolean; restartAt?: number }):
     | { ok: true; episodeId: string; generation: number; tookOver: boolean }
     | { ok: false; brake: BrakeId | 'lock-unavailable' } {
     const r = this.withLock(() => {
@@ -421,7 +423,7 @@ export class HostMaintenanceStore {
       const generation = open ? open.latest.generation + 1 : 1;
       this.appendLedger({
         type: 'episode', episodeId, generation, kind: input.kind, state: open?.latest.state === 'outcome-unknown' ? 'outcome-unknown' : 'reserved',
-        bootAt: input.bootAt, expiresAt: now + input.ttlMs, at: now, by: input.by,
+        bootAt: input.bootAt, expiresAt: now + input.ttlMs, at: now, by: input.by, ...(input.restartAt ? { restartAt: input.restartAt } : {}),
       });
       return { ok: true as const, episodeId, generation, tookOver: !!open };
     });
@@ -435,7 +437,7 @@ export class HostMaintenanceStore {
    * that no caller passes (S1, S2). Only then is the dispatch written as `unknown` and
    * `spawn()` called, still inside the lock, so a takeover serializes with dispatch.
    */
-  claimRung(input: { episodeId: string; generation: number; rung: 1 | 2; currentBootAt: number; by: string; fresh: () => string | null; spawn: () => void }): ClaimResult {
+  claimRung(input: { episodeId: string; generation: number; rung: 1 | 2; currentBootAt: number; by: string; fresh: (kind: EpisodeKind) => string | null; spawn: () => void }): ClaimResult {
     const r = this.withLock((): ClaimResult => {
       const now = this.now();
       const ep = episodesOf(this.readLedger() ?? []).get(input.episodeId);
@@ -451,7 +453,8 @@ export class HostMaintenanceStore {
         if (!r1) return { ok: false, reason: 'rung1-not-dispatched' };
       }
       const base = { type: 'episode' as const, episodeId: latest.episodeId, generation: latest.generation, kind: ep.first.kind, bootAt: latest.bootAt, expiresAt: latest.expiresAt, by: input.by };
-      const refusal = input.fresh();
+      // The kind of the CURRENT generation: the owner's tap may have taken over a restart that began by itself.
+      const refusal = input.fresh(ep.rows.find((x) => x.generation === latest.generation)?.kind ?? ep.first.kind);
       if (refusal) {
         // Before rung 1 nothing was asked of the OS: abort. Before rung 2, rung 1 may still land.
         this.appendLedger({ ...base, state: input.rung === 1 ? 'aborted' : 'outcome-unknown', at: now, rung: input.rung, reason: refusal });
@@ -536,6 +539,9 @@ export class HostMaintenanceStore {
   private writePlan(plan: DrainRecord): void {
     atomicWriteFileSync(this.planPath, JSON.stringify(plan, null, 2), { mode: 0o644, operation: 'HostMaintenanceStore.writePlan' });
   }
+
+  /** For the owner's yes and its withdrawal, which stand beside the ledger under the same lock. Null when it cannot be taken. */
+  underLock<T>(fn: () => T): T | null { return this.withLock(fn); }
 
   private withLock<T>(fn: () => T): T | null {
     fs.mkdirSync(this.dir, { recursive: true });

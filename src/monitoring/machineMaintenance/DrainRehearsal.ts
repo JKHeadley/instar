@@ -549,6 +549,21 @@ export class DrainRehearsal {
     return { ok: true, controls: next, effectiveWindow: withControls(this.deps.settings(), next).window };
   }
 
+  /**
+   * A planned restart is due and its time in tonight's window has come: `leadMs` before T-0,
+   * so the time to save ends at T-0. Not due, skipped by the owner or unread is false. Once the
+   * window has less than `needMs` left it waits for the next one.
+   */
+  dueWindow(leadMs: number, needMs: number): number | null {
+    const now = this.now();
+    const controls = this.readControls();
+    const cfg = withControls(this.deps.settings(), controls);
+    const window = windowFor(now, cfg.window);
+    const lastBootAt = this.signals?.lastBootAt ?? null;
+    return lastBootAt !== null && isDue(now, lastBootAt, cfg) && !isSkipped(now, controls)
+      && now >= window.restartAt - leadMs && now + needMs <= window.end ? window.restartAt : null;
+  }
+
   private forcedDue(now: number): boolean {
     const at = this.deps.forcedDueAt?.() ?? null;
     return at !== null && now >= at - 2 * 60 * MIN;

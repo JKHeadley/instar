@@ -88,6 +88,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   FeedbackReadinessArbiter: 'gate',
   FeedbackTriageArbiter: 'gate',
   EcosystemIdeaReview: 'reflector',
+  RestartGrantReader: 'sentinel', // reads whether the owner's own words allow this machine to restart by itself; it can only refuse
   MachineWedgeJudge: 'sentinel', // machine self-maintenance Part E: dry-run wedge proposal over structured probe readings
   FeedbackTriageSecondOpinion: 'gate',
   'subscription-relogin-supervisor': 'gate', // closed-action validator over provider browser state

@@ -72,6 +72,14 @@ owner to restart it. The Windows machine starts out in this reminder mode too, b
 brings its agent back after a Windows restart. A machine the agent does not own, like the shared M5 Pro, is refused. Other agents
 on the same machine take part in the same schedule and come back afterward.
 
+## One yes, then no more taps
+
+After the owner has said yes once for a machine, it may restart by itself when a restart is due or when it is stuck. The yes can be the tap on the machine's card or something the owner already wrote. Before every restart the agent looks up those words again and reads everything the owner has written since. If one message says stop, wait or leave it running, it does not restart. If a machine that may have received his messages cannot be read, it does not restart either, and says which one. When his words give no clear answer, he gets one card to tap for that restart, not one every day.
+
+It never does it while someone uses the machine, during an update, on a low battery, or when the machine would stop at a password. A planned one also waits until another machine is well enough to take over. Everyone working there gets ten minutes to save. Saying "stop" anywhere is enough to end it, and an old yes does not come back afterwards.
+
+This part first only writes down what it would have done. One thing it cannot do: see a message that was typed in the app and is still only on a machine that is asleep.
+
 ## What is still not solved
 
 The design's review ran out of its allowed rounds, and later outside reads followed, so it was never formally finished. Justin accepted the design with the change above. One more outside read checked this version and found three real problems: an owner's restart could slip past an update that started during the short pause; calling a restart off did not bring back everything already stopped; and a missing check came too late to delay the restart. All three are fixed here, and no reviewer has read those fixes yet.

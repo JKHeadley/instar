@@ -154,6 +154,8 @@ export interface WedgeMonitorDeps {
   nextWindowRestartAt: (now: number) => number;
   /** The judge (bounded, attributed, provenance-enrolled by the caller). Null: no provider here. */
   judge: ((evidence: WedgeJudgeEvidence) => Promise<JudgeAnswer>) | null;
+  /** The judge itself asked for a restart now. Never called for the fallback, nor right after another restart. */
+  restartByItself?: (reason: string) => void;
   /** The dry-run operator notice. Called only when its flag is on. */
   raiseNotice: ((input: WedgeNoticeInput) => Promise<WedgeNoticeOutcome>) | null;
   now?: () => number;
@@ -551,6 +553,7 @@ export class WedgeMonitor {
       forcedDueAt: this.durable.forcedDueAt, notice: condition.notice,
     };
     this.audit({ type: 'wedge-verdict', ...this.lastVerdict });
+    if (answer?.action === 'restart-now' && !capped) this.deps.restartByItself?.(answer.reason);
   }
 
   /**

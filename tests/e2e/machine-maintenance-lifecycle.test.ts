@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -28,6 +29,8 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { serverHealthFromResponse } from '../../src/monitoring/machineMaintenance/PostRestartProof.js';
 import { isPeerBooting } from '../../src/server/BootReadiness.js';
+import { RestartNowController, setActiveRestartNowController } from '../../src/monitoring/machineMaintenance/RestartNowController.js';
+import type { IntelligenceProvider } from '../../src/core/types.js';
 import { isMachineMaintenanceEnabled, machineCarePlan, registerMachineCare } from '../../src/monitoring/machineMaintenance/fleetScope.js';
 
 const AUTH = 'e2e-token';
@@ -123,6 +126,70 @@ describe('machine maintenance lifecycle', () => {
     fleetConfig.machineMaintenance = { enabled: false };
     expect((await request(fleetServer.getApp()).get('/machine-maintenance').set(auth)).body.enabled).toBe(false);
     fleet.stop();
+  });
+
+  it('restart by itself is alive: the owner\'s logged message is checked and read, a due restart is only written down, and taking it back stands', async () => {
+    const { setActiveAutomaticRestartRunner } = await import('../../src/monitoring/machineMaintenance/AutomaticRestartRunner.js');
+    const { wireAutomaticRestart } = await import('../../src/monitoring/automaticRestartWiring.js');
+    const owner = 7001;
+    const home = path.join(dir, 'agent', '.instar');
+    fs.mkdirSync(path.join(home, 'state'), { recursive: true });
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const row = (messageId: number, text: string, telegramUserId: number) => JSON.stringify({ messageId, topicId: 11, text, fromUser: true, timestamp: at, sessionName: 'e2e', senderName: 'Sam', telegramUserId, forwarded: false, provenance: 'user' }) + '\n';
+    const written: Array<[number, string, number]> = [[21, 'Yes, you may always restart the demo machine by yourself.', owner], [22, 'Yes, always.', 7002]];
+    fs.writeFileSync(path.join(home, 'telegram-messages.jsonl'), written.map((w) => row(...w)).join(''));
+    // As the intake leaves it: a person wrote each of these.
+    fs.writeFileSync(path.join(home, 'asp-classifications.jsonl'), written.map(([messageId, text]) => JSON.stringify({ messageId, topicId: 11, classification: 'human', bodyHash: createHash('sha256').update(text, 'utf8').digest('hex') }) + '\n').join(''));
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Sam' } }));
+    const intelligence = { evaluate: async (prompt: string) => (prompt.includes('List the numbers') ? '{"numbers":[]}' : '{"answer":"yes","reason":"allowed"}') } as unknown as IntelligenceProvider;
+    const real = new AgentServer({ config: { authToken: AUTH, projectName: 'e2e', projectDir: path.dirname(home), stateDir: home, port: 0, developmentAgent: true, monitoring: { promptGate: { ownerId: owner } } } as any, stateDir: home, intelligence, state: new StateManager(home), sessionManager: createMockSessionManager() } as any);
+    const store = new HostMaintenanceStore({ dir: path.join(dir, 'host') });
+    const commands: unknown[] = [];
+    const { runner } = wireAutomaticRestart({
+      hostDir: path.join(dir, 'host'), stateDir: home, logPath: path.join(dir, 'by-itself.jsonl'), agent: 'e2e', store,
+      modeSetting: () => undefined, machineId: () => 'm_demo', machineLabel: () => 'Demo Mac', ownerUid: () => owner,
+      attribution: () => real.getAttribution(), appStore: () => real.getAppConversationStore(), intelligence,
+      lead: () => ({ epoch: 1, holder: 'm_demo' }), leads: () => true, askPeers: async () => [],
+      registry: () => ({ version: 1, machines: { m_demo: { name: 'demo', status: 'active', role: 'awake', pairedAt: '', lastSeen: '' } } }), peerCanLead: () => false, peerName: (id) => id,
+      throwaway: () => false, ownUser: 'e2e', shared: () => false, otherUsers: async () => [], dueWindow: () => 1, bootAt: async () => null,
+      signals: async () => ({ lastBootAt: null, processes: ['/sbin/launchd'], inputIdleMs: 3 * 3_600_000, ttyUsers: [], ttyUsersRead: true, onBattery: false, batteryPercent: null, tmuxSessions: [] }),
+      readiness: async () => ({ platform: 'darwin', mode: 'unattended', checks: [], ownerStep: null, readAt: Date.now() }),
+      controller: () => controller, noticeSessions: async () => 0, removeRule: async () => ({ ok: true }), tellOwner: async () => null,
+    });
+    const controller: RestartNowController = new RestartNowController({
+      hostDir: path.join(dir, 'host'), agent: 'e2e', machineLabel: () => 'Demo Mac', store,
+      dispatch: async (input) => { commands.push(input); return { dispatched: false, reason: 'test-process' }; },
+      enrolled: async () => true, enabled: () => true, ingressArmed: () => true, readHolds: async () => [], readBootAt: async () => Date.now() - 8 * 24 * 3_600_000,
+      sendOwner: async () => 1, noticeSessions: async () => 0, setTimer: () => () => {},
+      automatic: { mode: () => 'dry-run', refusal: (k) => runner.refusal(k), proofFailed: () => false, landing: async () => false, tellFirst: () => false, record: (r) => runner.record(r) },
+    });
+    const api = request(real.getApp());
+    const say = (messages: unknown) => api.post('/machine-maintenance/by-itself/yes').set(auth).send({ messages });
+    const cite = (n: number) => `[source: telegram 11/${n} ${at.slice(0, 10)}]`;
+    await say([cite(21)]).expect(503);
+    setActiveAutomaticRestartRunner(runner);
+    setActiveRestartNowController(controller);
+    try {
+      await runner.tick();
+      expect((await api.get('/machine-maintenance').set(auth).expect(200)).body.byItself).toMatchObject({ mode: 'dry-run', yes: false });
+      await api.post('/machine-maintenance/by-itself/yes').send({ messages: [cite(21)] }).expect(401);
+      await say([]).expect(400);
+      // A message that is not there, and one somebody else wrote.
+      await say([cite(99)]).expect(409);
+      await say([cite(22)]).expect(409);
+      await say([cite(21)]).expect(200);
+      expect((await api.get('/machine-maintenance').set(auth).expect(200)).body.byItself).toMatchObject({ yes: true, basis: 'owner-messages' });
+      expect(await controller.startByItself({ kind: 'scheduled', reason: 'due' })).toEqual({ result: 'would-start' });
+      expect(fs.readFileSync(path.join(dir, 'by-itself.jsonl'), 'utf-8')).toMatch(/"event":"would-restart"/);
+      await api.post('/machine-maintenance/by-itself/withdraw').set(auth).expect(200);
+      expect((await api.get('/machine-maintenance').set(auth).expect(200)).body.byItself).toMatchObject({ yes: false });
+      // The same words, older than the withdrawal, give nothing back.
+      await say([cite(21)]).expect(409);
+      expect([commands, store.readLedger()]).toEqual([[], []]);
+    } finally {
+      setActiveAutomaticRestartRunner(null);
+      setActiveRestartNowController(null);
+    }
   });
 
   it('routes enrolment offers to the owner even without a lifeline topic', () => {

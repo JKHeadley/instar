@@ -177,6 +177,8 @@ export interface MachineSignals {
   /** Milliseconds since the last console input. Includes Instar's own driver input. */
   inputIdleMs: number | null;
   ttyUsers: Array<{ user: string; idleMs: number | null }>;
+  /** `who` answered. An empty list alone cannot tell nobody from not read. */
+  ttyUsersRead?: boolean;
   processes: string[] | null;
   onBattery: boolean | null;
   batteryPercent: number | null;
@@ -323,6 +325,7 @@ export async function readMachineSignals(run: ReadOnlyRunner = makeReadOnlyRunne
     lastBootAt: boot !== null ? parseBootTime(boot) : Math.round(Date.now() - os.uptime() * 1000),
     inputIdleMs: hid !== null ? parseHidIdleMs(hid) : null,
     ttyUsers: who !== null ? parseWhoIdle(who) : [],
+    ttyUsersRead: who !== null,
     processes: ps !== null ? ps.split('\n').map((l) => l.trim()).filter(Boolean) : null,
     onBattery: battery.onBattery,
     batteryPercent: battery.percent,

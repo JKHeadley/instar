@@ -4027,6 +4027,8 @@ export interface InstarConfig {
     maxEpisodeDelayMinutes?: number;
     /** tmux sessions that are not agent work: exact name, or a prefix ending in `*`. Default empty. */
     nonAgentTmuxSessions?: string[];
+    /** Restarts without a new tap after the owner's one yes for this machine: 'on', 'dry-run' (only written down) or 'off'. Default 'dry-run'. */
+    byItself?: 'on' | 'dry-run' | 'off';
     /** Browser care (Part B): on a development agent the sweep asks finished browsers it opened to quit; elsewhere it only notes them. */
     browserCare?: {
       enabled?: boolean;

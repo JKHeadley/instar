@@ -410,6 +410,13 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     fileLevel: 'git-sync-excluded',
     note: 'writes ~/.instar/host-maintenance/restart-now.<agent>.json for this physical machine; outside the agent home, never git-synced',
   } });
+  // The owner's yes to restarts by itself, and taking it back: records in ~/.instar/host-maintenance on THIS machine.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/machine-maintenance/by-itself/', domain: 'machine-local', story: {
+    logical: 'per-machine-path',
+    onSharedGitSyncedPath: false,
+    fileLevel: 'git-sync-excluded',
+    note: 'writes ~/.instar/host-maintenance/restart-grant.json or restart-withdrawn.json for this physical machine; outside the agent home, never git-synced',
+  } });
   // Off (Part F, CMT-1203): removes this machine's enrolment record and its reboot rule.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/machine-maintenance/remove', domain: 'machine-local', story: {
     logical: 'per-machine-path',
