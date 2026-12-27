@@ -1,13 +1,14 @@
 ---
-title: "Disk Steward — every machine watches its own free space, clears two kinds of tool cache, and warns early"
+title: "Disk Steward — every machine watches its own free space, clears what can be fetched again, and warns early"
 slug: "disk-steward"
 author: "echo"
-parent-principle: "Responsible Resource Usage; An Instar Agent Is Always a Multi-Machine Entity"
+parent-principle: "An Instar Agent Is Always a Multi-Machine Entity"
 eli16-overview: "disk-steward.eli16.md"
 status: "converged"
 approved: true
 approved-by: "Echo, under its standing grant to approve non-constitution specs (memory: only-constitution-changes-need-justin), for Justin's request of 2026-11-07 15:46 in topic 134088: \"There should be a dedicated job and topic for managing disk space on every machine. We should never get to this situation.\" Approved with the convergence caveat on record (round 6 findings fixed without a seventh round)."
 tier: 2
+related-work-review-sha256: 8a7e426b56a9203bda6ea603a95d5f2034c8f3f2d23ec7e99b7d667dd927e680
 origin: "Justin 2026-11-07 15:46 (topic 134088): \"There should be a dedicated job and topic for managing disk space on every machine. We should never get to this situation.\" Incident: the Mac Studio reached 46 GiB free of 926 (95% full) and the app refused an upload at the media disk floor. Feedback fb-5c298440-0a2, fb-eb2ddd57-97e, fb-a8e711c7-af7. The numeric thresholds are Echo's (the maintainer's) recommendation in the build brief, not Justin's words."
 review-convergence: "2026-11-08T01:21:03.964Z"
 review-iterations: 6
@@ -37,13 +38,172 @@ The 2.0 desk/preview pipeline's backup and trial retention was the largest contr
 
 This change is deliberately small. Two review rounds kept finding new failure modes in a broad cleaner (shared-cache coordination between agents on one Mac, lock retirement races, simulator and Homebrew data that is not truly regenerable), so it ships the parts that are safe by construction:
 
-1. **DiskSteward** — a monitor inside every agent server on every machine: measure, forecast, post plainly in a "Disk space (all machines)" topic naming the machine; and, behind its own switch, clear two tool caches (npm cache over 5 GiB, Xcode DerivedData older than 24 h) in a child process.
+1. **DiskSteward** — a monitor inside every agent server on every machine: measure, forecast, post plainly in a "Disk space (all machines)" topic naming the machine; and clear the npm cache over 5 GiB and leftovers of interrupted updates in a child process; Xcode DerivedData older than 24 h and the oldest superseded transcripts over 2 GiB (context-budget §9.7) are cleared there too, each behind its own switch.
 2. **Worktree reaper fix** — a linked `node_modules` and a root `dist/` that provably holds only build output no longer count as unsaved work, in both the cleanliness check and the archive step; a checkout that anything else links into, or that a running process uses, is kept. The reaper keeps its own switch and schedule.
 3. **Local Verify sweep** — each run, before it starts, removes registered, inactive run checkouts that are neither its own nor a kept failed run. If untracked test reports make git refuse, it uses the same guarded cleanup fallback as the run's normal cleanup.
 
 Explicitly not changed here:
 - Worktrees held by an old `.session.lock` stay kept. The lock records the server's pid and its heartbeat is never updated, so no reader can prove the session ended. The steward reports these worktrees and their size so the operator can see them. The lock fix is tracked as fb-f564e836-6ca.
 - Simulators and Homebrew are not pruned (deleting a simulator device deletes its app data; `brew cleanup` deletes old kegs a running process may use).
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-27T01:41:00Z",
+  "paths": [
+    "site/src/content/docs/features/disk-steward.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/diskStewardMain.ts",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskSteward/wiring.ts"
+  ],
+  "keywords": [
+    "disk cleanup switch",
+    "npm cache",
+    "Xcode build files",
+    "old transcripts"
+  ],
+  "semanticScope": "Which kinds the automatic disk cleanup clears on an agent where nobody chose anything.",
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on this agent, searched for the disk in title and id: three entries, one of them archived.",
+      "locator": "evidence:projects-read-20261227",
+      "matches": [
+        {
+          "ref": "disk-steward-project",
+          "decision": "extend",
+          "reason": "The owner of this feature; it chose the kinds and the names of the two switches."
+        },
+        {
+          "ref": "machine-stewardship",
+          "decision": "set-aside",
+          "reason": "It balances load and disks across machines; this change only sets what one agent clears by itself."
+        },
+        {
+          "ref": "disk-space-all-machines",
+          "decision": "set-aside",
+          "reason": "Archived; the disk steward took its work over."
+        }
+      ],
+      "matchCount": 3
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep for the npm cache, DerivedData and the transcript archive across docs/specs on main d4d15017.",
+      "locator": "repo:docs/specs",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/disk-steward.md",
+          "decision": "extend",
+          "reason": "The governing design; its switch, defaults, migration and maturation plan change here."
+        },
+        {
+          "ref": "repo:docs/specs/context-budget-layered-summaries.md",
+          "decision": "reuse",
+          "reason": "Its section 9.7 owns the transcript archive and what may never leave it. The rules stay; by itself the eviction now runs only where it ran before or where it is switched on."
+        },
+        {
+          "ref": "repo:docs/specs/caches-outside-install-folder.md",
+          "decision": "set-aside",
+          "reason": "It keeps other caches outside the program folder; the cleanup never touches them."
+        },
+        {
+          "ref": "repo:docs/specs/reaper-removal-out-of-process.md",
+          "decision": "set-aside",
+          "reason": "Removal of work copies has its own switch and is unchanged."
+        },
+        {
+          "ref": "repo:docs/specs/install-experience.md",
+          "decision": "set-aside",
+          "reason": "It names Xcode only as something an installation needs."
+        },
+        {
+          "ref": "repo:docs/specs/local-verify-borrowed-unit-slices.md",
+          "decision": "set-aside",
+          "reason": "It names the npm cache only as a folder a test run reads."
+        }
+      ],
+      "matchCount": 6
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All open pull requests were listed with their changed files; none touches a listed file.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matches": [],
+      "matchCount": 0
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Commits on main of the last 14 days that touch the disk steward or its design, read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5360",
+          "decision": "reuse",
+          "reason": "A cleanup asked for from another machine clears the two tool caches only; that stays."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5095",
+          "decision": "reuse",
+          "reason": "The cleanup keeps running when single runs free little; that stays."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4908",
+          "decision": "reuse",
+          "reason": "An update removes the cached downloads of old releases with its own code; that stays."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4894",
+          "decision": "reuse",
+          "reason": "An empty plan says nothing about the cleanup; that stays."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5353",
+          "decision": "set-aside",
+          "reason": "When a disk notice is sent."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5186",
+          "decision": "set-aside",
+          "reason": "How often a disk notice asks."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5153",
+          "decision": "set-aside",
+          "reason": "How machines read each other."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5051",
+          "decision": "set-aside",
+          "reason": "How machines read each other."
+        }
+      ],
+      "matchCount": 8,
+      "limit": "Titles, not every changed line."
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "evidence": "GET /initiatives was searched for the disk and caches in title and id; entries that came from a report were counted, not read.",
+      "locator": "evidence:initiatives-read-20261227",
+      "matches": [
+        {
+          "ref": "disk-steward-project",
+          "decision": "extend",
+          "reason": "The same owner as above."
+        }
+      ],
+      "matchCount": 1,
+      "limit": "Entries that came from a report were not opened."
+    }
+  }
+}
+```
 
 ## 3. DiskSteward
 
@@ -74,7 +234,7 @@ On a rise (level or `critical`), and at each repeat time (§3.5):
 2. Take one fresh sample. If the disk is now clear of the warn line (free ≥ `warnBelow` + 2% of total) and not `critical` by either branch (free above the floor margin and forecast ≥ 1 day or insufficient), the heal worked: log it, post nothing, and let the level leave normally.
 3. Otherwise mark a post due (§3.5), reporting what was cleared and what is left.
 
-Where pruning is off (the fleet default), step 1 is a plan-only dry run, and the post offers the cleanup.
+Where pruning is off, step 1 is a plan-only dry run, and the post offers the cleanup.
 
 Self-heal declaration (Standard B). `remediation-actions`: npm cache clean bound to the measured cache root; DerivedData entry removal. Both are idempotent (an absent item is a no-op) and remove only tool-owned caches, so compensation is regeneration by the tool. `max-attempts`: one prune per 6 h (one extra on entering `critical`). `max-wall-clock`: 10 min per category, 30 min per run, enforced by the server killing the child's process group. `backoff`: the 6 h prune interval; failed sends back off 15 min → 30 min → 1 h → 2 h → 4 h → 6 h. `dedupe-key`: `disk-steward:<machineId>:<episodeStart>:<stage>`. `breaker`: after three consecutive prunes each freeing < 1% of total the post says cleanup is not helping; pruning goes on, held by the 6 h interval and the post backoff (amended 2026-12-24: skipping it left 2 to 5 GB of npm cache in place on a disk that never returned to `ok`); a due post unsent after 24 h is dropped (logged) and the next cadence post replaces it. `max-notification-latency`: `45m` from the rising sample; the post is marked due then even if the child is still running. `audit-location`: `logs/disk-steward.jsonl` (metadata only). `class`: `warn` and `escalate` are `recoverable`; `critical` is `agent-cannot-operate` and notifies on the same cycle as the heal. On the fleet, where pruning is off until promoted (§7), the heal step is the dry run and the post carries the remediation (the offer to clear), because this agent holds no deletion authority there.
 
@@ -101,7 +261,7 @@ Biggest folders: .instar/lanes 151 GiB, .worktrees-deps 92 GiB (2.0 pipeline ret
 
 - Machine name: `MachineIdentity` nickname, else `name`, else hostname.
 - Folder and item names that come from a machine's measurement are posted only after cleaning: characters limited to letters, digits, `.`, `-`, `_` and `/`, at most 60 characters each, at most three per line, shown in code formatting. Everything else in the text is the holder's template and numbers.
-- Every line carries its next step. The offer "To clear N GiB now, reply \"clear disk on <machine>\"" appears only when the plan has reclaimable bytes in the two cache categories (on development agents the automatic run usually just took them). The worktree line names the reaper's state: on and when its next pass runs, or off and that the agent can switch it on when asked (a config change on that machine, made by the agent with its usual tools; no new route). Kept items say why and, for locks, that the fix is tracked.
+- Every line carries its next step. The offer "To clear N GiB now, reply \"clear disk on <machine>\"" appears only when the plan has reclaimable bytes in the two cache categories (where the cleanup is on, the automatic run usually just took them). The worktree line names the reaper's state: on and when its next pass runs, or off and that the agent can switch it on when asked (a config change on that machine, made by the agent with its usual tools; no new route). Kept items say why and, for locks, that the fix is tracked.
 - "Cleared" is the pre-measured size of the removed items; the observed statfs change is logged beside it. When `tmutil listlocalsnapshots /` lists snapshots, one line says freed space may take a while to show.
 - Worktree and test-run figures come from the child (§3.7), never from a live reaper evaluation on the server.
 
@@ -113,11 +273,11 @@ Biggest folders: .instar/lanes 151 GiB, .worktrees-deps 92 GiB (2.0 pipeline ret
 - Delivery is at least once: if the holder sends and stops before acknowledging, the next holder may send the same post again. A rare duplicate is accepted over a lost warning.
 - An agent without Telegram posts nothing; `GET /disk-steward` and the degradation report are its surfaces.
 
-**Path to act.** A reply "clear disk on <machine>" is handled by the topic's session calling `POST /disk-steward/prune` (§3.8). The manual run applies exactly the automatic category rules, so a requester gains no deletion authority beyond them; the run records the requesting session and topic.
+**Path to act.** A reply "clear disk on <machine>" is handled by the topic's session calling `POST /disk-steward/prune` (§3.8). The manual run applies the age, size and in-use rules of the automatic one. It clears the npm cache, Xcode build files and the leftovers of interrupted updates; old transcripts only where `prune.oldTranscripts` is `true`. A run asked for from another machine clears the npm cache and Xcode build files only. So a requester gains nothing that does not come back; the run records the requesting session and topic.
 
 ### 3.6 Prune (child process)
 
-**Switch.** `monitoring.diskSteward.prune.enabled`, `false` by default. The development-agent dark gate (`resolveDevAgentGate` / `devGatedFeatures`) is not used, because that registry excludes features that delete files; instead the switch is classified in `DARK_GATE_EXCLUSIONS` as destructive, and the update migration writes an explicit `true` on development agents that have no value set (before `applyDefaults` runs), so the rollout is the same and the value is visible and flippable in their config. `prune.dryRun` makes automatic runs plan-only. A manual request runs on any agent.
+**Switches.** `monitoring.diskSteward.prune.enabled`, `true` by default: automatic runs clear the npm cache and the leftovers of interrupted updates, both of which are fetched again when needed. Two kinds have their own switch, `false` by default: `prune.xcodeBuildFiles` (the next build is slow after it) and `prune.oldTranscripts` (they do not come back). Before `applyDefaults` runs, the update migration writes both as `true` wherever `prune.enabled` is `true` and they have no value, so an agent whose cleanup already runs keeps every kind. A new agent has all three values in its first settings, so no later update takes it for one that already cleared everything. A value that is set is never changed: an agent that carries `enabled: false`, by choice or from the earlier default, stays off. `prune.dryRun` makes automatic runs plan-only. `prune.oldTranscripts` holds for every run: automatic, requested or planned. `prune.xcodeBuildFiles` holds for automatic runs that delete, so with it off the notice no longer names the size of Xcode's build files; a plan does, because a requested run clears them. A manual request runs on any agent.
 
 **Process and deadline.** `node dist/monitoring/diskStewardMain.js --run-id <runId> --input-json <json>`, spawned detached (own process group) under `nice -n 10`. The server owns the deadline. Before spawning it writes `state/disk-steward/run.json` `{ runId, inputPath, deadline, resultPath }`, then adds `{ pid, pgid, startTime }` once spawned. A run is live while any member of its process group exists (`kill(-pgid, 0)`), not just its leader. At the deadline the server kills the whole group (TERM, then KILL after 10 s). At boot it reads `run.json`. A recorded group is acted on only after its identity is corroborated: some member's command line (`ps`) contains the run's unique `runId` argument. Corroborated and alive → re-armed for its deadline (killed at once if past). An intent without a pid → find a process whose command line carries that `runId` and treat its group the same way. Uncorroborated (a reused pid or pgid after a reboot) → never killed; the record is marked stale and a degradation recorded. A finished result is collected. No new run starts while a corroborated group is alive. If `run.json` cannot be written (a full disk), the child still starts; it carries its own backstop deadline (exits at twice the category budget plus 15 minutes). Known limit: if the child dies while an npm subprocess it started survives, that subprocess no longer carries the run id and is not killed; it ends on its own when npm finishes. Inside the child, removals use the async `SafeFsExecutor.safeRm` one entry at a time and check the category budget between entries; external commands run with `execFile` (no shell) and their own timeout. The child writes its audit row and result file itself, so a run is recorded even if the server restarts. One run per agent at a time (`run.json` + in-process lock).
 
@@ -163,11 +323,11 @@ When a post is due and the cache is older than 6 h, the child also measures, und
   "enabled": true, "sampleIntervalMs": 900000, "topicId": null,
   "warnPercent": 15, "warnMinGiB": 100, "escalatePercent": 10, "escalateMinGiB": 60,
   "forecastEscalateDays": 3,
-  "prune": { "dryRun": false, "minIntervalMs": 21600000, "npmCacheMaxGiB": 5 }
+  "prune": { "enabled": true, "xcodeBuildFiles": false, "oldTranscripts": false, "dryRun": false, "minIntervalMs": 21600000, "npmCacheMaxGiB": 5 }
 } }
 ```
 
-Defaults land through `ConfigDefaults.ts` / `applyDefaults`, which `PostUpdateMigrator` runs for every agent, so existing agents get the block on update without overwriting set values. `prune.enabled` defaults to `false`; the migration writes `true` on development agents (see §3.6).
+Defaults land through `ConfigDefaults.ts` / `applyDefaults`, which `PostUpdateMigrator` runs for every agent, so existing agents get the block on update without overwriting set values. `prune.enabled` defaults to `true`; the migration keeps every kind on where the cleanup already runs (see §3.6).
 
 ## 4. Worktree reaper fix
 
@@ -205,7 +365,7 @@ New `sweepOrphanVerifyRuns(seams, p)` in `src/localVerify/orchestrator.ts`, call
 
 - CLAUDE.md template (`generateClaudeMd()`), with an idempotent `migrateClaudeMd()` addition guarded by content sniffing, and the reference docs: a "Disk Steward" entry with `GET /disk-steward[?scope=pool]`, and the trigger "someone asks about disk space, or replies 'clear disk on <machine>' in the Disk space topic → resolve the machine id from `GET /disk-steward?scope=pool`, call `POST /disk-steward/prune`, then report what was freed"; and "the operator asks to turn on the worktree cleaner on a machine → set `monitoring.agentWorktreeReaper` to `{ enabled: true, dryRun: false }` in that machine's config, restart it, and report its first pass". A Registry First row: "How full is each machine's disk?" → `GET /disk-steward?scope=pool`.
 - The steward's prune, post and retry loops are registered in `SELF_ACTION_CONTROLLERS` (`src/testing/selfActionRegistry.ts`) with a class-closure declaration, and a convergence test bounds them under sustained pressure with the controller rebuilt from its state file mid-run.
-- Capabilities and guard registry: `monitoring.diskSteward.enabled` and `monitoring.diskSteward.prune.enabled`. `prune.enabled` is listed in `DARK_GATE_EXCLUSIONS` (category destructive: it deletes the npm cache and Xcode build files).
+- Capabilities and guard registry: `monitoring.diskSteward.enabled` and `monitoring.diskSteward.prune.enabled`.
 - Mixed versions: the holder renders and sends every post itself, so a standby on a newer version than the holder simply waits until the holder has the steward; an older holder never reads `duePost`.
 
 ## Maturation plan
@@ -213,10 +373,10 @@ New `sweepOrphanVerifyRuns(seams, p)` in `src/localVerify/orchestrator.ts`, call
 The watcher and posts (`monitoring.diskSteward.enabled`) ship on for every agent; they only measure and speak. The ladder below is for the deletion part, `monitoring.diskSteward.prune`.
 
 - **test-agent-live:** the e2e test boots a throwaway agent whose HOME holds a fake npm cache over the limit and Xcode DerivedData entries (old, fresh, odd-named, symlinked), runs a real prune child, and checks only the old, Xcode-named entries and the npm cache were removed, the audit row and result were written, and a post was rendered.
-- **dev-agent-live:** on for development agents through an explicit config value the update migration writes; Echo's Studio first, live, watched through `logs/disk-steward.jsonl` and the `fired`/`error` evidence rows.
-- **fleet:** stays off on the fleet; a later spec flips the default once the graduation criterion holds.
+- **dev-agent-live:** done: it was on for development agents first through an explicit config value, live, watched through `logs/disk-steward.jsonl` and the `fired`/`error` evidence rows.
+- **fleet:** on by default for the npm cache and update leftovers. Xcode build files and old transcripts stay off until somebody switches them on for that agent.
 - **graduation criterion:** 14 days of development-agent prune rows with at least 7 runs, zero prune errors, and zero safety-invariant violations (no removal outside the two roots, no removal while a build tool ran, checked from the audit rows).
-- **dark-window:** at most 28 days from merge to the fleet decision; if the criterion is not met by then, the reason and a new date are recorded on the tracking item, never left dark silently.
+- **dark-window:** closed; the fleet decision is the line above.
 - **ladder:** monitoring.diskSteward.prune
 
 ## Decision points touched
@@ -228,11 +388,11 @@ The watcher and posts (`monitoring.diskSteward.enabled`) ship on for every agent
 - Post cadence, gap and backoff — judgment-candidate: floor = a rise always marks a post due within 45 min and a critical post is never delayed; arbiter = the operator, who can read GET /disk-steward or ask in the topic.
 - Hysteresis (two samples, 2% margin on the whole predicate) — judgment-candidate: floor = entering a level takes one sample, so a real drop is never delayed; arbiter = the cadence above.
 - Auto-prune trigger (below the warn line only, every 6 h at most; after three runs freeing under 1% the post says so) — judgment-candidate: floor = never on an ok disk or on the forecast alone, bounded by the per-category budgets; arbiter = the operator through the switch and the manual route.
-- Prune categories (npm cache, DerivedData, nothing else) — invariant; basis: enumerable-domain; evidence: two tool-owned caches each regenerated by its tool (npm registry, Xcode build); any other path has no code path to deletion in the child.
+- Prune categories (npm cache, DerivedData, update leftovers, superseded transcripts, nothing else) — invariant; basis: enumerable-domain; evidence: three tool-owned kinds each regenerated by its tool (npm registry, next update, Xcode build), and transcripts only under the rules of context-budget §9.7; any other path has no code path to deletion in the child.
 - Category keep rules (busy or unreadable process list skips; DerivedData under 24 h kept; npm bound to the measured root; DerivedData realpath must stay under its folder) — invariant; basis: irreversible-consequence; evidence: deleting under a running build or outside the measured root cannot be undone.
 - Manual prune by any authenticated session — judgment-candidate: floor = the manual run applies exactly the automatic category rules; arbiter = the operator, whose reply the session acts on, recorded in the audit row.
 - Shared-cache lock across agents — judgment-candidate: floor = an overlap causes only redundant work, never extra deletion, since both runs apply the same rules to the same caches; arbiter = none needed beyond the lock's efficiency role.
-- Prune switch default (off for everyone; the migration writes an explicit on for development agents) — judgment-candidate: floor = fleet agents still get every post and the manual offer; arbiter = the operator through the switch; promotion follows the Maturation plan on machine-checkable audit evidence.
+- Prune switch defaults (on for what is fetched again; off for Xcode build files and transcripts) — judgment-candidate: floor = a set value is never changed, and the busy checks of each kind hold; arbiter = the operator through the switches.
 - Reaper regenerable classes and keeps (node_modules symlinks only; root dist only when every file maps back to compiled source; any checkout linked into from outside it, or named in a running command line, kept; an unknown link index keeps all) — invariant; basis: irreversible-consequence; evidence: each class is corroborated by the checkout's own files rather than its name, and every unknown case, every real node_modules directory and every in-use checkout is kept.
 - Local Verify sweep (non-forced git remove only, literal and realpath kept list, an unparseable list stops all sweeping) — invariant; basis: irreversible-consequence; evidence: git refuses to remove a dirty or locked checkout, so an edited former run is kept.
 - Pool view (an unreachable peer is shown with its error) — invariant; basis: enumerable-domain; evidence: a live read either answered or did not; nothing is cached to age.
@@ -244,7 +404,7 @@ The watcher and posts (`monitoring.diskSteward.enabled`) ship on for every agent
 - Multi-machine agents get the topic at boot; single-machine agents only on their first post. Echo uses topic 140571.
 - Thresholds capped at 30% / 20% of total on small disks.
 - The steward is a server-side monitor; standbys never send, the holder sends for them.
-- Pruning covers npm cache and DerivedData only; worktrees stay with the reaper's own switch; old-lock worktrees and simulators/Homebrew are reported or left alone.
+- By itself, pruning covers the npm cache and update leftovers; DerivedData and old transcripts have their own switch; worktrees stay with the reaper's own switch; old-lock worktrees and simulators/Homebrew are reported or left alone.
 - The path to act is a reply in the topic, carried out by the topic's session; posts are delivered at least once.
 - The manual route works on agents whose automatic switch is off.
 - The 2.0 desk/preview pipeline's retention is not changed here.
@@ -272,7 +432,7 @@ The watcher and posts (`monitoring.diskSteward.enabled`) ship on for every agent
 ## Rollback
 
 - Warnings: `monitoring.diskSteward.enabled: false` and restart. Sent posts stay in Telegram; the state file and audit log can be deleted.
-- Pruning: `prune.enabled: false`. What it removed is regenerated by npm and Xcode on next use.
+- Pruning: `prune.enabled: false`. Before going back to an earlier version, set it to `false` wherever `prune.oldTranscripts` is `false`: the earlier code does not know the two switches and would clear all four kinds. What it removed is fetched or built again on next use, except old transcripts, which only their own switch lets go.
 - Reaper and Local Verify changes: revert the PR. Removed worktrees had their content in main; removed verify checkouts were orphans git agreed were clean.
 
 ## Acceptance

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-downloads-cache-is-cleared-from-the-start",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T12:58:43.276Z",
+  "artifactPath": "upgrades/side-effects/group-downloads-cache-is-cleared-from-the-start.md",
+  "artifactSha256": "76419ae2d67b4528dcb18c52a718f3fc19d4627a19c9e68803ff3a1d3f84886d",
+  "coveredFiles": [
+    "site/src/content/docs/features/disk-steward.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskSteward/wiring.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "tests/unit/PostUpdateMigrator-diskSteward.test.ts",
+    "tests/unit/diskSteward-ownSwitches.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One default and two switches; no new code that removes anything, existing agents keep their state, undone by one setting.",
+  "eli16Path": "upgrades/side-effects/downloads-cache-is-cleared-from-the-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-downloads-cache-is-cleared-from-the-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de6815b136688c080e7c00c238da5f91b5d4da806700193a49949f3dbac579ae",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T12:58:43.958Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

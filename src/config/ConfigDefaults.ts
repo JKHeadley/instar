@@ -496,10 +496,11 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     },
     // DiskSteward (docs/specs/disk-steward.md) — every machine watches its own
     // free space and posts in the "Disk space (all machines)" topic when it gets
-    // low. Watching and posting are on for everyone. The cleanup of two tool
-    // caches (npm cache over 5 GiB, Xcode build files older than a day) deletes
-    // files, so it is OFF by default; the update migration turns it on only for
-    // development agents that have no value set.
+    // low. Watching and posting are on for everyone. The cleanup is on too, for
+    // what can always be fetched again: the npm cache over 5 GiB and leftovers of
+    // interrupted updates. Two kinds have their own switch and start off: Xcode
+    // build files, and old conversation transcripts, which do not come back. The
+    // update migration keeps all four on wherever the cleanup already runs.
     diskSteward: {
       enabled: true,
       sampleIntervalMs: 900_000,
@@ -509,7 +510,9 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       escalateMinGiB: 60,
       forecastEscalateDays: 3,
       prune: {
-        enabled: false,
+        enabled: true,
+        xcodeBuildFiles: false,
+        oldTranscripts: false,
         dryRun: false,
         minIntervalMs: 21_600_000,
         npmCacheMaxGiB: 5,
@@ -2569,10 +2572,14 @@ export const CODEX_CONTINUATION_MARK = 'codex-task-continuation-on';
  */
 export function withNewAgentFeatures<T extends object>(config: T): T {
   const settings = config as Record<string, unknown>;
-  const shipped = getInitDefaults('standalone') as { autonomousSessions: Record<string, unknown>; monitoring: Record<string, unknown> };
+  const shipped = getInitDefaults('standalone') as { autonomousSessions: Record<string, unknown>; monitoring: Record<string, unknown> & { diskSteward: Record<string, unknown> } };
   applyDefaults(settings, {
     autonomousSessions: { codexTaskContinuation: shipped.autonomousSessions.codexTaskContinuation },
-    monitoring: { correctionLearning: shipped.monitoring.correctionLearning },
+    monitoring: {
+      correctionLearning: shipped.monitoring.correctionLearning,
+      // On at once; with both own switches written "off", the update never takes this agent for one that already cleared everything.
+      diskSteward: { prune: shipped.monitoring.diskSteward.prune },
+    },
   });
   settings._instar_migrations = [`${CODEX_CONTINUATION_MARK}-${new Date().toISOString()}`];
   return config;

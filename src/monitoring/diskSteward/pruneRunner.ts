@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import type { PruneChildInput, PruneChildResult } from '../diskStewardMain.js';
+import type { CategoryId } from './pruneCategories.js';
 import { withSyncOp } from '../../core/InFlightSyncOpMarker.js';
 
 export interface RunRecord {
@@ -55,7 +56,7 @@ export class PruneRunner {
   private current: { record: RunRecord; done: Promise<PruneChildResult | null>; resolve: (r: PruneChildResult | null) => void; timers: Array<{ cancel(): void }> } | null = null;
 
   constructor(
-    private readonly cfg: { stateDir: string; agent: string; agentHome: string; mainScript: string; nodePath: string; npmCacheMaxGiB: () => number; auditPath: string; categoryBudgetMs?: number; runBudgetMs?: number },
+    private readonly cfg: { stateDir: string; agent: string; agentHome: string; mainScript: string; nodePath: string; npmCacheMaxGiB: () => number; autoSkip?: () => CategoryId[]; auditPath: string; categoryBudgetMs?: number; runBudgetMs?: number },
     private readonly seams: RunnerSeams = realRunnerSeams(),
   ) {}
 
@@ -76,6 +77,9 @@ export class PruneRunner {
     const input: PruneChildInput = {
       runId, agent: this.cfg.agent, agentHome: this.cfg.agentHome, trigger: req.trigger, requestedBy: req.requestedBy ?? null,
       cachesOnly: req.cachesOnly, dryRun: req.dryRun, npmCacheMaxGiB: this.cfg.npmCacheMaxGiB(), categoryBudgetMs: this.cfg.categoryBudgetMs ?? 10 * 60_000,
+      // Old transcripts do not come back, so their switch holds for every run. A run somebody asks for, and a plan
+      // (it offers such a run), take Xcode build files without their switch: those are built again.
+      skip: (this.cfg.autoSkip?.() ?? []).filter((c) => c === 'context-archive' || (req.trigger === 'auto' && !req.dryRun)),
       measure: req.measure, wholeDisk: req.wholeDisk ?? false, runDeadlineAt: record.deadline, resultPath: record.resultPath, auditPath: this.cfg.auditPath,
     };
     // Intent first: a crash between here and the spawn is resolvable at boot by the run id.

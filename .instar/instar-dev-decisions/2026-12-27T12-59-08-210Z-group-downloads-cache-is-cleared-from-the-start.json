@@ -1,0 +1,153 @@
+{
+  "ts": "2026-12-27T12:59:08.210Z",
+  "slug": "group-downloads-cache-is-cleared-from-the-start",
+  "headCommit": "0ad9073e7fe8e0f2558ea4cd2ac3e713d9ed283e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/diskSteward/pruneRunner.ts",
+      "src/monitoring/diskSteward/wiring.ts",
+      "src/monitoring/diskStewardMain.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de6815b136688c080e7c00c238da5f91b5d4da806700193a49949f3dbac579ae",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One default and two switches; no new code that removes anything, existing agents keep their state, undone by one setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T12-58-43-276Z-group-downloads-cache-is-cleared-from-the-start-4d5f835c.json",
+      "hash": "81d8e70e798bae3558440b5e769b13e16179c87c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-downloads-cache-is-cleared-from-the-start.md",
+      "hash": "37e61dc03b3750d5112e37baad3baf63c0e0ea46",
+      "stagedHash": "37e61dc03b3750d5112e37baad3baf63c0e0ea46"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 114
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 153
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 159
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 190
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 208
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 161
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 331
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 778
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 14,
+        "deleted": 7,
+        "baseBlob": "254c17f4d256db140f702b7530902cbe7d06ea95",
+        "stagedBlob": "a689cc4d8c3572e05f896b72745e2d54a646e863"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 33,
+        "deleted": 14,
+        "baseBlob": "b778e80f11ac616db4f646c60bdf2b66c2de5847",
+        "stagedBlob": "b945d5ec6101f127ec5a41a014ad61cc2d8613b6"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "0134f46a2eeda4e38b8aeae6b296f4d8f7174cb6",
+        "stagedBlob": "28deb0ece13cb408f0a0f70fb056e9ff86b4753b"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8534f2288589c5e573c2873ed30faf3710204560",
+        "stagedBlob": "494c62da4e9abf56dc14bdb8b62d73c3877322fd"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneRunner.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "313025ef9a73d6884dfdbf5923f8c375e4606185",
+        "stagedBlob": "80b054db68033d974fea5eefc8d10bfb06ef4cb9"
+      },
+      {
+        "path": "src/monitoring/diskSteward/wiring.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "c7ef29302bc998db1b83e264416d77534d657b76",
+        "stagedBlob": "b6aa6e0934662d8579fd90a1e3f06613b87cfed4"
+      },
+      {
+        "path": "src/monitoring/diskStewardMain.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "b13f5b610c0fcb30eccddd6ff4a57fde8f84552c",
+        "stagedBlob": "18e41b3804d798b6f569cd6ec1822ad22021b4a7"
+      }
+    ]
+  }
+}
