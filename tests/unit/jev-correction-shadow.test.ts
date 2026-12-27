@@ -107,8 +107,19 @@ describe('the question', () => {
     expect(Object.keys(q.kind.criteria)).toEqual(['correction', 'preference', 'neither', 'cannot_tell']);
     expect(Object.keys(q.kind_rev.criteria)).toEqual(['cannot_tell', 'neither', 'preference', 'correction']);
     expect(q.kind.type).toBe('choice');
-    expect(JSON.stringify(q)).not.toMatch(/how many|count/i);
+    expect(JSON.stringify(q)).not.toMatch(/how many|\bcount\b/i);
     expect(CORRECTION_CRITERIA.cannot_tell).toBeTruthy();
+  });
+
+  it('asks about complaints, enduring rules and one-time requests in both orders', () => {
+    const expected = {
+      correction: "The user points out that something is not right with what the agent or its system did, does or failed to do: a mistake, a misunderstanding, unwanted or over-complicated work, needless delay or caution, a missing reply, something that does not work, or a wish that had to be repeated. A complaint put as a question counts too, for example \"why did you ...\", \"why don't you ...\", \"why is it taking so long\".",
+      preference: "The user sets a rule that is meant to hold from now on for all such work: what the agent must always or never do. Not a task, an approval, a setting or a wish for one thing, one machine, one conversation or one moment.",
+      neither: "A new request or task (also one that begins with \"please make sure\"), an idea, a plan, a question that only asks for facts or status, an answer, approval, permission, thanks or a piece of information; no criticism and no lasting rule.",
+    };
+    const q = correctionQuestions();
+    expect(q.kind.criteria).toMatchObject(expected);
+    expect(q.kind_rev.criteria).toMatchObject(expected);
   });
 
   it('sends the pinned model, the questions and the scrubbed state with the key as a bearer token', async () => {
