@@ -97,6 +97,10 @@ describe('open correction cases of a machine with another token', () => {
     expect(queue.body.records.map((r: { id: string; machineId: string }) => [r.id, r.machineId])).toEqual([[open.id, 'origin']]);
     const detail = await request(reader.app).get(`/corrections/${open.id}?machineId=origin`).set(as);
     expect(detail.status).toBe(200); expect(detail.body.id).toBe(open.id);
+    // The other machine cannot check who is reading here: no words and no message numbers, whatever is sent along.
+    for (const m of [origin, reader]) m.ctx.verifyDashboardOperatorSession = () => true;
+    const asOwner = await request(reader.app).get(`/corrections/${open.id}?machineId=origin`).set(as).set('X-Instar-Operator-Session', 'unlocked');
+    expect(asOwner.status).toBe(200); expect(asOwner.body.said).toBeUndefined();
     expect((await request(reader.app).get(`/corrections/${open.id}/failure-episodes?machineId=origin&limit=1`).set(as)).body.episodes).toHaveLength(1);
     const reserved = await write('post', 'failure-investigation/claim', { reserve: true });
     expect(reserved.status).toBe(200); expect(reserved.body.admitted).toBe(true);
