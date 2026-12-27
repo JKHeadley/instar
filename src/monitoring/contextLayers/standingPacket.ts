@@ -808,7 +808,7 @@ export function readStandingPacketPointer(stateDir: string, topicKey: string): S
  */
 export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: StandingPacket, lastingMessages: readonly number[], restoredIsOperators: (topicId: number, messageId: number) => boolean = () => false, pages: number = LASTING_TEXT_PAGES): string[] {
   const shown = new Set(p.deliveredSpans.map((s) => s.messageId));
-  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts; … = left out, see the number) ===';
+  const head = '=== WHAT THE OPERATOR SAID TO LAST (his own words, newest first; the newer one counts; … = left out, see the number; [ ] = what he answered, in words of the agent) ===';
   // The pages reach the session in any order, so each names its place, and where the next one stands.
   const place = (page: number, of: number) => of < 2 ? '' : page < of ? `Page ${page} of ${of}; the older ones: .instar/state/context-layers/_standing/${lastingFile(p.topicKey, page + 1)}\n` : `Page ${page} of ${of}, the oldest ones.\n`;
   const tail = (n: number) => `${n > 0 ? `${n} more lasting message(s) of his are not shown here: search ${p.fullPacketPath} or the history before you decide what he settled.\n` : ''}=== END WHAT THE OPERATOR SAID TO LAST ===`;
@@ -829,8 +829,11 @@ export function renderLastingPages(store: LayerStore, rows: PacketRowSource, p: 
     const u = store.read(p.topicKey, 'u', entryKeyFor(m));
     // Only the text that was marked, and no pasted artifact: its words may be somebody else's.
     const his = row && u?.rows?.[0] && u.data.pastedArtifact !== true && rowRefMatches(u.rows[0], row.text) ? row.text : '';
-    const said = lastingWordsOf(store, p.topicKey, m, his) ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
-    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}: ${said}`;
+    const words = lastingWordsOf(store, p.topicKey, m, his);
+    const said = words ?? (his.length <= LASTING_WORDS_MAX_CHARS ? his.replace(/\s+/g, ' ').trim() : '');
+    // "Approved" alone says nothing: a message shown whole stands beside what it answers.
+    const answers = words === null && said ? stubFor(store, p.topicKey, m)?.text : undefined;
+    const line = `- #${m} ${(row?.timestamp ?? '').slice(0, 10)}${u?.data.label === 'recovered' ? ' (restored from an older record)' : ''}${u?.data.mayHoldPaste === true ? ' (may hold pasted text)' : ''}${answers ? ` ${answers}` : ''}: ${said}`;
     // Newest first and in order: a line that does not fit starts the next page.
     let page = filled.at(-1);
     if (said && (!page || page.used + line.length + 1 > room) && filled.length < pages) filled.push(page = { lines: [], used: 0 });

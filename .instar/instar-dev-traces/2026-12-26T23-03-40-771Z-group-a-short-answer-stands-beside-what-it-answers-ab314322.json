@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-short-answer-stands-beside-what-it-answers",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T23:03:40.771Z",
+  "artifactPath": "upgrades/side-effects/group-a-short-answer-stands-beside-what-it-answers.md",
+  "artifactSha256": "bf08ebacddfba25e06da932f22109e041c65d4cb2da7e0069eaf597a940674a4",
+  "coveredFiles": [
+    "src/core/TopicIntentExtractor.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two source files; one note beside a line and one sentence of a question. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/a-short-answer-stands-beside-what-it-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-short-answer-stands-beside-what-it-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "784f1e6ef4b1b45e93f33bbd178dca2b273b25bda6f9a1ceb3b6271cd88eaca6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T23:03:41.039Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt, schedule or call is added."
+  }
+}

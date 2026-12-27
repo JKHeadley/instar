@@ -355,6 +355,27 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(unshown(a, [])).toBe('');
   });
 
+  it('a short answer stands beside what it answers, in the agent\'s words; without a record of that, or with chosen words, it stands alone', () => {
+    const a = withLasting(12);
+    const add = (id: number, text: string, stub: Record<string, unknown> | null, mark: Record<string, unknown> = {}) => {
+      a.rows.set(id, { text, timestamp: '2026-09-01T00:00:00.000Z' });
+      const quoteSha256 = rowRefFor(id, text).sha256;
+      a.store.writeProtected(T, 'u', `m-${id}`, [rowRefFor(id, text)], meta(), { label: 'operator', authority: 'operator', rowId: id - 1_000, at: id });
+      a.store.writeDerived(T, 'u-lasting', `m-${id}`, { lasting: true, quoteSha256, ...mark }, meta());
+      if (stub) a.store.writeDerived(T, 'u-stub', `m-${id}`, { stub: '[answering: may the gardener open the gate at any time?]', kind: 'answer', refersTo: 7, quoteSha256, ...stub }, meta());
+    };
+    add(80, 'Approved', {});
+    add(81, 'Yes', null);
+    add(82, 'Share it.', { quoteSha256: 'of-another-text' });
+    add(83, 'Yes, always, but never at night.', {}, { words: [[5, 27]] });
+    const out = unshown(a, [80, 81, 82, 83]);
+    expect(out).toContain('- #80 2026-09-01 [answering: may the gardener open the gate at any time?]: Approved\n');
+    expect(out).toContain('- #81 2026-09-01: Yes\n');
+    expect(out).toContain('- #82 2026-09-01: Share it.\n');
+    expect(out).toMatch(/- #83 2026-09-01: …always/);
+    expect(out).toContain('[ ] = what he answered, in words of the agent');
+  });
+
   it('a session in a worktree reads the texts and the switch of the agent home', () => {
     const home = withLasting(12);
     const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'sph-tree-')); dirs.push(tree);
