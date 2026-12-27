@@ -1295,6 +1295,8 @@ export interface ComponentHealth {
  * Born from the "heuristics are pre-filters, not decision-makers" lesson.
  */
 export interface IntelligenceProvider {
+  /** Can honor an explicit single subscription attempt with no metered fallback. */
+  readonly singleSubscription?: boolean;
   /** Optional concrete implementation identity for callers that require an exact route. */
   frameworkId?: string;
   /**
@@ -1352,6 +1354,8 @@ export interface IntelligenceOptions {
   noLocalTools?: boolean;
   /** Audited decisions require one CLI model attempt per durable call row. */
   strictModelPin?: boolean;
+  /** Exactly one subscription attempt. Only an explicitly supporting provider may receive it. */
+  singleSubscription?: boolean;
   /** Execute this call only on the named CLI door and exact model, without router fallbacks. */
   requiredRoute?: { framework: 'codex-cli'; modelId: string };
   /**

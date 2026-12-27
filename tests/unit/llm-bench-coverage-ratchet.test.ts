@@ -38,6 +38,7 @@ const PENDING_BASELINE = [
   'DesignWorkClassifier', // frontier-design-review-standard §2 spawn classifier (2026-11-17); graded by its agreement with a design-model reading of sampled briefs at each rung
   // context-budget-layered-summaries §6.5 (Phase 1 S8, 2026-11-10): chunk/C2 summaries over an archived span;
   // graded by the Phase 2 fold probes until a bench task lands.
+  'InboxCatchUp',
   'ContextLayerChunk',
   // context-budget-layered-summaries §6 row H3 (Phase 1 S9, 2026-11-10): the long-term view from chunk/C2 summaries.
   'ContextLayerH3',
