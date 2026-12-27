@@ -413,11 +413,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
       projectDir,
       maxSessions: 10,
       protectedSessions: [`${projectName}-server`],
-      completionPatterns: [
-        'has been automatically paused',
-        'Session ended',
-        'Interrupted by user',
-      ],
+      completionPatterns: [],
     },
     scheduler: {
       jobsFile: path.join(stateDir, 'jobs.json'),
@@ -793,11 +789,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
       projectDir,
       maxSessions: 10,
       protectedSessions: [`${projectName}-server`],
-      completionPatterns: [
-        'has been automatically paused',
-        'Session ended',
-        'Interrupted by user',
-      ],
+      completionPatterns: [],
     },
     scheduler: {
       jobsFile: path.join(stateDir, 'jobs.json'),

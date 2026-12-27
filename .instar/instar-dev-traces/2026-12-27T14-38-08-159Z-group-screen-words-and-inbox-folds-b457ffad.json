@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-screen-words-and-inbox-folds",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T14:38:08.159Z",
+  "artifactPath": "upgrades/side-effects/group-screen-words-and-inbox-folds.md",
+  "artifactSha256": "89e59833ab800e5bb23b81c534e1165dcf84a2d1f4734a773ebff35053ab8320",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "dashboard/console/chats-model.js",
+    "src/commands/init.ts",
+    "src/commands/setup.ts",
+    "src/core/Config.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/work-door-project-rows-alive.test.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/integration/new-agent-empty-screen-phrases.test.ts",
+    "tests/integration/screen-words-do-not-end-a-session.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/old-screen-phrases-migration.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections without a new route, timer or setting.",
+  "eli16Path": "upgrades/side-effects/screen-words-and-inbox-folds.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-screen-words-and-inbox-folds.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c16c53cb20599fcbdf3b2fa0bf896fe33838c418ea4ef5bef16978b0f59fb9b",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-27T14:38:08.995Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

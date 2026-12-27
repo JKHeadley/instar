@@ -1,0 +1,129 @@
+{
+  "ts": "2026-12-27T14:38:30.500Z",
+  "slug": "group-screen-words-and-inbox-folds",
+  "headCommit": "554ccad3638437dbcf204757c7dedeffaedb3a79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 67,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "src/commands/init.ts",
+      "src/commands/setup.ts",
+      "src/core/Config.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c16c53cb20599fcbdf3b2fa0bf896fe33838c418ea4ef5bef16978b0f59fb9b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections without a new route, timer or setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T14-38-08-159Z-group-screen-words-and-inbox-folds-b457ffad.json",
+      "hash": "3e4f38314bcb0af8780926f0bf9b13a8c1b8cab8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-screen-words-and-inbox-folds.md",
+      "hash": "c22957bb9fc88fc45ddab8420448202817c36a6d",
+      "stagedHash": "c22957bb9fc88fc45ddab8420448202817c36a6d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 266
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1077
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1367
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "c9d243552a7115b0566b52cea0985109e2c865a2",
+        "stagedBlob": "71b0c957abef7f3336507bbe9d5a59f56fc07459"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 10,
+        "baseBlob": "df622a87ad8f67c0612241f5e563752d984811bd",
+        "stagedBlob": "69b93487d8d0f2889119f9b40ec756ce973d3a52"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ac4ce2e3004b130d612ff7e9f5612411c80fe230",
+        "stagedBlob": "09e4035ba53bc2e1b7c8711b395e2dfee08bb710"
+      },
+      {
+        "path": "src/core/Config.ts",
+        "added": 1,
+        "deleted": 5,
+        "baseBlob": "52fadd33e2eff354e2bcdbe05a53eec16021e825",
+        "stagedBlob": "807715e411e3080c88a744eea1664d6be6677986"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "e0c3a983dce4c6923f367c3a3a45c64010e70b73",
+        "stagedBlob": "46ee189728e222c1a0cd0d7cff5f2ffa7e767ce5"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "47c5825902d581d2c2de78fdba7bb7e990ad30d3",
+        "stagedBlob": "0a50c378afec926e232c2b32b8cf32b72f8f869f"
+      }
+    ]
+  }
+}

@@ -2504,7 +2504,7 @@ export async function runNonInteractiveSetup(opts: NonInteractiveOptions): Promi
       projectDir: agentDir,
       maxSessions: 10,
       protectedSessions: [`${agentName}-server`],
-      completionPatterns: ['has been automatically paused', 'Session ended', 'Interrupted by user'],
+      completionPatterns: [],
     },
     scheduler: { jobsFile: path.join(stateDir, 'jobs.json'), enabled: true, maxParallelJobs: 1 },
     users: [],

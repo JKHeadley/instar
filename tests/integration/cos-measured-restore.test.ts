@@ -460,6 +460,8 @@ describe('"waiting on us until": the agents must finish something before the own
     const t = await rig([det, b]);
     await t.step();
     for (const rows of Object.values(await t.allNeeds())) expect(rows).toHaveLength(1);
+    const his = { done: { waitingForYou: 1 }, actions: { finish: { allowed: false, why: '1 item still needs your check.' } } };
+    expect(row(t)).toMatchObject(his);
     const end = until(t, 10);
     expect((await say(t, { until: end, reason: 'The laptop has not been read yet' }).expect(201)).body).toMatchObject({ ok: true, until: end });
 
@@ -469,6 +471,8 @@ describe('"waiting on us until": the agents must finish something before the own
     expect(row(t)).toMatchObject({ state: 'moving', stateWords: 'Waiting on us until Jan 1: The laptop has not been read yet' });
     expect(row(t)).toMatchObject({ waitingOnYou: null, latestReport: { text: 'We must finish our part first; then I ask you.' } });
     expect(row(t).done.items.find((i) => i.id === 'b')).toMatchObject({ stateWords: 'We must finish our part first', checkedByYou: null });
+    // Not counted as the owner's turn meanwhile, and Finish stays closed with our reason.
+    expect(row(t)).toMatchObject({ chatActivity: 'waiting', done: { waitingForYou: 0 }, actions: { finish: { allowed: false, why: 'We must finish our part first. Your check comes after that.' } } });
 
     for (let d = 0; d < 9; d++) await t.step();
     expect((await t.allNeeds()).v1off).toEqual([]);
@@ -476,6 +480,7 @@ describe('"waiting on us until": the agents must finish something before the own
     for (const [client, rows] of Object.entries(await t.allNeeds())) expect(rows, client).toHaveLength(1);
     expect(t.savedCard()).toMatchObject({ open: true, waitKind: 'confirm' });
     expect(row(t).stateWords).not.toContain('Waiting on us');
+    expect(row(t)).toMatchObject({ ...his, chatActivity: null }); // past its day it hides nothing
   });
 
   it('at most 14 days, and each new entry needs its own reason; the same call again writes nothing', async () => {

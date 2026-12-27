@@ -722,10 +722,9 @@ describe('conversation inbox', () => {
   it('folds only positive background signals and never counts a request from unread messages', () => {
     const rows = m.listRows({ conversations: Array.from({ length: 9 }, (_, i) => ({ platform: 'telegram', id: i+1, unreadCount: 3 })) });
     const projects = rows.map((r, i) => ({ conversationKey: r.key, state: 'moving', chatActivity: i === 2 ? 'waiting' : 'working' }));
-    Object.assign(projects[3], { waitFacet: 'owner' });
-    Object.assign(projects[4], { cards: [{}] });
-    Object.assign(projects[5], { state: 'paused' });
-    Object.assign(projects[6], { done: { waitingForYou: 1 } });
+    // What keeps a project in the ordinary list is the server's own rule (work-projects-read.test.ts); here it says null.
+    for (const i of [3, 4, 5, 6]) Object.assign(projects[i], { chatActivity: null });
+    Object.assign(projects[1], { cards: [{ lane: 'done' }], done: { waitingForYou: 1 } });
     Object.assign(projects[7], { chatActivity: undefined });
     projects.push({ ...projects[8] });
     const data = { complete: true, projects };

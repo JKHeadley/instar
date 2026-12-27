@@ -1137,11 +1137,7 @@ mkdir -p .instar/state/sessions .instar/state/jobs .instar/logs
     "projectDir": "/path/to/project",
     "maxSessions": 10,
     "protectedSessions": ["my-project-server"],
-    "completionPatterns": [
-      "has been automatically paused",
-      "Session ended",
-      "Interrupted by user"
-    ]
+    "completionPatterns": []
   },
   "scheduler": {
     "jobsFile": "/path/to/project/.instar/jobs.json",
