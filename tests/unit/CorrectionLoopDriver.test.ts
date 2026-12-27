@@ -248,6 +248,10 @@ describe('CorrectionLoopDriver', () => {
       await driver.route();
       expect(d.addAction).toHaveBeenCalled();
       expect(d.createInitiative).toHaveBeenCalledTimes(1);
+      // The owner approves what the yes really does: a report on this machine.
+      for (const text of [d.createInitiative.mock.calls[0][0].description, d.addAction.mock.calls[0][0].description]) {
+        expect(text).toContain('stays on this machine');
+      }
       expect(d.feedbackLoopbackPost).not.toHaveBeenCalled();
     });
 

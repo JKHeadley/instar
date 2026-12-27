@@ -87,7 +87,7 @@ The immune system is the most layered part of the organism. It has innate immuni
 | **GitSyncManager** | Process | Blood flow. Debounced commits (30s), full sync cycles (30 min), multi-stage conflict resolution. |
 | **LiveConfig** | Process | Hormone distribution. Watches config.json every 5s, emits events on change so systems hot-reload. |
 | **git-sync** | Job (hourly) | Full reconciliation. Periodic deep sync with tiered model escalation for conflict resolution. |
-| **feedback-retry** | Job (6h) | Clot resolution. Retries forwarding feedback items that failed to reach upstream. |
+| **feedback-retry** | Job (6h) | Clot resolution. Tries again to send reports that may be sent and did not go out. |
 | **overseer-infrastructure** | Job (daily) | Circulation review. Checks sync success rates, link freshness, retry queues. |
 
 **How it flows:** LiveConfig distributes local changes → GitSyncManager commits and syncs → git-sync job ensures hourly reconciliation → feedback-retry clears blockages → overseer-infrastructure reviews circulation health.

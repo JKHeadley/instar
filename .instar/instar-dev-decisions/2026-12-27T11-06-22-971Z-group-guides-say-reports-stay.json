@@ -1,0 +1,192 @@
+{
+  "ts": "2026-12-27T11:06:22.971Z",
+  "slug": "group-guides-say-reports-stay",
+  "headCommit": "91c978b9f088c61d929f93a355b8b2b68837bab9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 195,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/instar-feedback/SKILL.md",
+      "src/cli.ts",
+      "src/commands/init.ts",
+      "src/core/FeatureDefinitions.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/feedbackReceipt.ts",
+      "src/data/awareness/feedback-receipt-lookup.md",
+      "src/data/reportsGuideLines.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 126,
+    "deletedLines": 69
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c7422dc93914159662436502368420da8d00339978ce654a53ea2d795f0ce9a4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The answer about earlier reports is one more sentence in the same replaced line. Texts, one small function for the receipt and one update step for whole untouched lines. No setting and no change in what is sent.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T11-06-00-565Z-group-guides-say-reports-stay-ca4336d4.json",
+      "hash": "78d9398168a1561f9c1df692e15384c266053861",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guides-say-reports-stay.md",
+      "hash": "a69ef8a3c5b61d8809969c82477bcdc33a21abf6",
+      "stagedHash": "a69ef8a3c5b61d8809969c82477bcdc33a21abf6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 53
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 119
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 216
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 158
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 126
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 109
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 134
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1415
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/instar-feedback/SKILL.md",
+        "added": 13,
+        "deleted": 27,
+        "baseBlob": "cb4f1d816b27b0c0c415c6354eaa39d1df24f183",
+        "stagedBlob": "91f0a7e8701cbcb77dac86f4753eb7de4b597e80"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "b824d31bcd4ee384cb3341f85038ed600cbbf238",
+        "stagedBlob": "6f1be9e055a877bd20cbad6dd0459f5150f9a328"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 11,
+        "deleted": 9,
+        "baseBlob": "1d8e7350f3007119e578e83dc6d54b82f47cd337",
+        "stagedBlob": "9c0ae297a140118ce9402b85796f19ffa9c689ed"
+      },
+      {
+        "path": "src/core/FeatureDefinitions.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "063deb38e70cd0213c692bfcf5bc314aa2c6d457",
+        "stagedBlob": "a1320f39ea6b849b47f1f2f09ba3fd9a37d935e6"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "0fbeaab2e87f4134446e4c49502d69513e06db80",
+        "stagedBlob": "81ce8603123c12679b9dccc618c0ecefffab54cf"
+      },
+      {
+        "path": "src/core/feedbackReceipt.ts",
+        "added": 13,
+        "deleted": 8,
+        "baseBlob": "2483f9bd89bc79573927271337654b90459fce5a",
+        "stagedBlob": "ea46ddaa137b7b7f651657440bca31b70f2a2f3b"
+      },
+      {
+        "path": "src/data/awareness/feedback-receipt-lookup.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "47e2419b53844461792a2e716f3517c8ac301ca3",
+        "stagedBlob": "83777dccf649068e75251afd368c331faccf3e5b"
+      },
+      {
+        "path": "src/data/reportsGuideLines.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8ecb911fd33868c29908950bbae135f9097265c1"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "ae13709a2071b4736a461dbe5a82f779ccaa62a1",
+        "stagedBlob": "2a82f68e1d5c4318eaa237e7fefd76932f86ca09"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 12,
+        "deleted": 10,
+        "baseBlob": "954b56a72f8c9d5b4cc95d3ffb270a77b600ba9a",
+        "stagedBlob": "08b17ba6f5b3936c24215893f25dfe974c34513b"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "812a42f9d4d957b39d7dcb35eb351d03ea12a515",
+        "stagedBlob": "34269f9ba41703862eb6594a307ba0216c4fdb1a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "10f12935598adf4878af100989456dfca9f730f0",
+        "stagedBlob": "73b8210efa96de28fd2fdce85bfc854eb29934bc"
+      }
+    ]
+  }
+}

@@ -980,7 +980,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'feedback',
     prefixes: ['/feedback'],
-    description: 'Feedback channel to upstream maintainers',
+    description: 'Reports about Instar (faults and wishes), kept on this machine',
     build: ({ ctx }) => ({ enabled: !!ctx.config.feedback?.enabled }),
   },
   {

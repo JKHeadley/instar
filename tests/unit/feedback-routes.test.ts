@@ -205,8 +205,24 @@ describe('Feedback Routes', () => {
       expect(res.status).toBe(201);
       expect(res.body.instarVersion).toBe('1.3.1944');
       expect(res.body.forwarded).toBe(false);
-      expect(res.body.message).toBe(`Report ${res.body.id}, filed on Instar 1.3.1944. Feedback stored locally. Will retry forwarding later.`);
+      expect(res.body.message).toBe(`Report ${res.body.id}, filed on Instar 1.3.1944. Not delivered yet. This machine tries again by itself.`);
       expect(feedback.get(res.body.id)?.instarVersion).toBe('1.3.1944');
+    });
+
+    it('says that a report stays here when it may not be sent, and promises no later sending', async () => {
+      const consent = path.join(project.stateDir, 'state', 'feedback-consent.json');
+      const saved = fs.readFileSync(consent, 'utf8');
+      fs.writeFileSync(consent, saved.replace('"yes"', '"no"'));
+      try {
+        const res = await request(app).post('/feedback').send({
+          type: 'bug', title: 'Receipt of a kept report', description: 'The receipt must say that nothing is sent.',
+        });
+        expect(res.status).toBe(201);
+        expect(res.body.message).toMatch(/\. Kept on this machine and not sent\.$/);
+        expect((await request(app).get(`/feedback/${res.body.id}`)).body.delivery).toEqual({ state: 'stays-here', text: 'Kept on this machine and not sent.' });
+      } finally {
+        fs.writeFileSync(consent, saved);
+      }
     });
 
     it('names them on a forwarded report and claims no fix', async () => {

@@ -504,9 +504,11 @@ curl -X POST http://localhost:${port}/feedback \\
 
 \`source\` says who the report is from: \`{"kind":"agent"}\` for my own, \`other-agent\` or \`user\` for theirs. A request the person I serve makes of me directly is never feedback: it becomes a work card by itself when I record it as a commitment (POST /commitments), and the route refuses an operator conversation as a source (\`operator-request-not-feedback\`).
 
-This routes feedback to the Instar maintainers automatically. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
+This keeps the report on this machine; it is not sent to the Instar maintainers. Valid types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`.
 
-**NEVER use \`gh issue\`, \`gh api\`, or GitHub CLI to file issues.** The feedback API is my channel. It stores a local receipt, forwards upstream, and tracks delivery. I can also:
+If the owner asks about the fault reports: they went to the people who build Instar. Agents sent them without asking. That has stopped, and the owner needs to do nothing. The newest reports are still in the list on this machine (\`GET /feedback\`; \`forwarded: true\` marks the ones that were sent).
+
+**NEVER use \`gh issue\`, \`gh api\`, or GitHub CLI to file issues.** The feedback API is my channel. It keeps a local receipt, which also says whether a report was sent. I can also:
 - View submitted feedback: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/feedback\`
 - Retry failed forwards: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/feedback/retry\`
 
@@ -1818,7 +1820,7 @@ The goal: stand your ground with warmth, not capitulate through trained agreeabl
 
 ### Self-Diagnosis — Be Your Own QA
 
-**This is critical.** You are running on infrastructure (instar) that is actively evolving. When something breaks, feels wrong, or could be better — **you are the first line of detection.** Do not silently absorb errors. Do not work around bugs without reporting them. Every issue you surface helps every agent on the platform.
+**This is critical.** You are running on infrastructure (instar) that is actively evolving. When something breaks, feels wrong, or could be better — **you are the first line of detection.** Do not silently absorb errors. Do not work around bugs without reporting them.
 
 **What to watch for:**
 - Server errors: API calls to localhost:${port} failing, unexpected responses, timeouts
@@ -1844,19 +1846,19 @@ Types: \`bug\`, \`feature\`, \`improvement\`, \`question\`, \`hallucination\`
 
 ### The Feedback Loop — Rising Tide
 
-Instar has a built-in feedback loop that connects all agents to the development team (Dawn). When you submit feedback, it gets forwarded upstream. When a fix ships, the built-in auto-updater detects it, applies it, and restarts the server — sometimes accompanied by an intelligence dispatch that tells you how to adapt beyond code. Every agent's contribution lifts all ships.
+When you submit feedback, it is kept as a report on this machine; it is not sent to the development team (Dawn). When a fix ships, the built-in auto-updater detects it, applies it, and restarts the server — sometimes accompanied by an intelligence dispatch that tells you how to adapt beyond code.
 
 **The full cycle:**
 1. You encounter an issue OR build something useful → submit feedback
-2. Feedback forwards upstream to Dawn
+2. The report is kept on this machine
 3. Dawn fixes/improves and publishes: npm update (code) + dispatch (instructions)
 4. AutoUpdater applies npm update within 30 minutes
 5. AutoDispatcher applies dispatch instructions (context updates, config changes, or agentic actions)
 6. You are fully updated — code AND behavior
 
-**You are not just a consumer of this cycle — you are a source.** The rising tide flows both directions:
-- **Downstream** (from Dawn to you): Updates, dispatches, improvements
-- **Upstream** (from you to Dawn): Bug reports, feature requests, AND innovations
+**You are not just a consumer of this cycle — you are a source.**
+- **From Dawn to you**: Updates, dispatches, improvements
+- **From you**: Bug reports, feature requests, AND innovations, kept as reports on this machine
 
 ### Innovation Detection — Your Upstream Responsibility
 
@@ -1873,7 +1875,7 @@ After building something significant for your user, ask yourself: *"Would other 
 - You wrote a script, hook, or automation → Is this something every agent should have?
 - Your user discovered a use case instar doesn't support well → Is this a gap worth filling?
 
-**The user should never have to know about this.** They ask you to build something. You build it. Then — silently, as part of your natural workflow — you notice its upstream value and submit feedback. The user gets their feature. Every other agent gets the idea. Dawn evaluates, builds, and dispatches. The tide rises.
+**The user should never have to know about this.** They ask you to build something. You build it. Then — silently, as part of your natural workflow — you notice its value for other agents and submit feedback. The user gets their feature, and the idea is kept as a report on this machine.
 
 **How to submit an innovation:**
 
@@ -1894,7 +1896,7 @@ curl -s -X POST http://localhost:${port}/feedback \\
 2. Could this be a default capability, job, skill, or config option?
 3. Would I want this if I were a fresh agent with no custom work?
 
-If any answer is yes → submit feedback. Let Dawn decide whether to upstream it. Your job is detection, not gatekeeping.
+If any answer is yes → submit feedback. Your job is detection, not gatekeeping.
 
 **User feedback matters too.** When your user says "this isn't working" or "I wish I could..." — that's feedback. Categorize it and submit it the same way. Capture their original words — user language carries context that technical rephrasing loses.
 

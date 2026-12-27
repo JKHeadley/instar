@@ -834,7 +834,7 @@ import { PromiseReview, PromiseReviewError, resolvePromiseReviewConfig, type Pro
 import type { SemanticMemory } from '../memory/SemanticMemory.js';
 import type { SessionActivitySentinel } from '../monitoring/SessionActivitySentinel.js';
 import { ProcessIntegrity } from '../core/ProcessIntegrity.js';
-import { buildFeedbackReceipt, normalizeReportNumber, type IntakeReport } from '../core/feedbackReceipt.js';
+import { buildFeedbackReceipt, deliveryLine, normalizeReportNumber, type IntakeReport } from '../core/feedbackReceipt.js';
 import { fixedInVersion } from '../core/reportFixes.js';
 import { isPositiveTopicId, markerFor, MAX_RELEASE_NOTE_CHARS, parseAgentStopClaim, type AgentStopOrigin, type ReleaseConditionVerdict } from '../monitoring/agentStopRelease.js';
 import type { StopClassRead } from '../monitoring/GuardLatchStore.js';
@@ -32785,6 +32785,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Feedback ────────────────────────────────────────────────────
 
   const feedbackLimiter = rateLimiter(60_000, 10);
+  const feedbackSendingOn = (): boolean => !!(ctx.config.feedback?.enabled && ctx.config.feedback.webhookUrl);
   router.post('/feedback', feedbackLimiter, async (req, res) => {
     if (!ctx.feedback) {
       res.status(503).json({ error: 'Feedback not configured' });
@@ -32869,7 +32870,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         forwarded: item.forwarded,
         message: item.forwarded
           ? `${receipt} Feedback submitted and forwarded upstream.`
-          : `${receipt} Feedback stored locally. Will retry forwarding later.`,
+          : `${receipt} ${deliveryLine({ forwarded: false, sendingOn: feedbackSendingOn(), allowed: ctx.feedback.canForward(item) }).text}`,
       });
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
@@ -32915,7 +32916,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         console.warn(`[feedback] release notes could not be read for a receipt: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: !!(ctx.config.feedback?.enabled && ctx.config.feedback.webhookUrl), fixedIn, running: integrity?.runningVersion ?? null });
+    const receipt = buildFeedbackReceipt(id, { local, intake, sendingOn: feedbackSendingOn(), allowed: !!local && ctx.feedback?.canForward(local) === true, fixedIn, running: integrity?.runningVersion ?? null });
     if (receipt) { res.json(receipt); return; }
     if (!intakeRead) {
       res.status(503).json({ error: 'intake-unreadable', message: 'It is not in this machine’s list, and the received reports could not be read. Try again in a moment.' });
