@@ -31,6 +31,8 @@ export interface HubItemLike {
   sourceContext?: string;
   /** Set by a caller whose item asks the user to decide or act. */
   needsUser?: boolean;
+  /** See AttentionItem.outage. */
+  outage?: boolean;
 }
 
 export interface HubDecision {
@@ -63,6 +65,19 @@ const NEEDS_USER_SOURCES: ReadonlyArray<{ source: string; idPrefix?: string; min
   { source: FLEET_WATCHDOG_SOURCE, idPrefix: 'fleet-watchdog-recovered-' },
 ];
 
+/**
+ * This server's own lines about an outage that nobody else can tell the person about. The whole id must match:
+ * another line of the same monitor stays an ordinary notice.
+ */
+const OUTAGE_LINES: readonly RegExp[] = [
+  /^takeover:(no-second-machine|one-machine-only)$/,
+  /^telegram-origin-held-elsewhere:[\w-]{1,128}$/, // answers wait on a machine that does not respond: one line per machine
+];
+
+function isOutageLine(item: HubItemLike): boolean {
+  return item.outage === true && OUTAGE_LINES.some((id) => id.test(item.id));
+}
+
 const PRIORITY_RANK: Record<HubItemLike['priority'], number> = { LOW: 0, NORMAL: 1, HIGH: 2, URGENT: 3 };
 
 export function attentionPriorityRank(priority: HubItemLike['priority']): number {
@@ -74,6 +89,7 @@ export function admitItemToHub(item: HubItemLike, mode: AttentionHubFilterMode):
   if (mode === 'all') return { admit: true, reason: 'filter-off' };
   if (item.priority === 'URGENT') return { admit: true, reason: 'urgent' };
   if (item.needsUser === true) return { admit: true, reason: 'needs-user' };
+  if (isOutageLine(item)) return { admit: true, reason: 'outage' };
   const source = typeof item.sourceContext === 'string' ? item.sourceContext : '';
   // Raised by the agent itself (POST /attention): the agent judged it worth the user's eyes.
   if (source === 'agent') return { admit: true, reason: 'agent-raised' };
@@ -94,6 +110,11 @@ export function admitItemToHub(item: HubItemLike, mode: AttentionHubFilterMode):
 export function isFleetWatchdogNotice(item: HubItemLike & { title: string; summary?: string; description?: string }): boolean {
   return item.sourceContext === FLEET_WATCHDOG_SOURCE && /^fleet-watchdog-(heal-fail|recovered)-/.test(item.id)
     && isFixedHealthAlert({ ...item, summary: item.summary ?? '' }) && admitItemToHub(item, 'signal').admit;
+}
+
+/** What is sent, not only stored, also under quiet-by-default: the watchdog's word and this server's own outage lines. */
+export function isOutageNotice(item: Parameters<typeof isFleetWatchdogNotice>[0]): boolean {
+  return isOutageLine(item) || isFleetWatchdogNotice(item);
 }
 
 /**

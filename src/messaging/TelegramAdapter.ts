@@ -77,7 +77,7 @@ import { AspAuthorshipJoin, type MessageAuthorship } from '../core/AspAuthorship
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
 import { anonymousAdminTopic, anonymousAdminNotice } from './anonymousTelegramAdmin.js';
 import { normalizeInboundThread, inboundTopicId, toWireParams, isIssuesTopicId, ISSUES_TOPIC_OFFSET } from './telegramTopicSpace.js';
-import { admitItemToHub, isFleetWatchdogNotice, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
+import { admitItemToHub, isOutageNotice, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
 import { topicRef } from './shared/topicRef.js';
 import { composeInboundPayload, escapeTypedPathTags, historyTextFor, toWireMedia, type InboundMediaLocal } from '../core/inboundMedia.js';
 import { displayName as mediaDisplayName } from '../core/appMediaTypes.js';
@@ -482,6 +482,11 @@ export interface AttentionItem {
   /** The item asks the user to decide or act, so it always reaches the
    *  Attention topic (attentionHubPolicy). Absent ⇒ the source rules decide. */
   needsUser?: boolean;
+  /** One of this server's own lines about an outage (attentionHubPolicy OUTAGE_LINES): sent also where only
+   *  chosen notices are. Only code of this server sets it; POST /attention does not take it over. */
+  outage?: boolean;
+  /** Such a line was sent for the present episode. Kept with the item, so a restart does not send it again. */
+  outageSent?: boolean;
   /** True when the hub filter withheld this item's Telegram post; follow-up
    *  lines about it (append/resolve notes) are withheld too. */
   hubHeld?: boolean;
@@ -513,7 +518,7 @@ export interface AttentionItem {
 }
 
 /** Fields a writer may set on an observation (everything the store derives is excluded). */
-export type AttentionObservation = Omit<AttentionItem, 'createdAt' | 'updatedAt' | 'status' | 'topicId' | 'aliases' | 'occurrences' | 'lastSeenAt' | 'episode' | 'closedBy'>;
+export type AttentionObservation = Omit<AttentionItem, 'createdAt' | 'updatedAt' | 'status' | 'topicId' | 'aliases' | 'occurrences' | 'lastSeenAt' | 'episode' | 'closedBy' | 'outageSent'>;
 
 /** One row the reconciliation pass closed (or would close). */
 export interface AttentionLifecycleAction {
@@ -5898,8 +5903,8 @@ export class TelegramAdapter implements MessagingAdapter {
       }
       const actionableTransition = healthLane && admitted.item.hubHeld === true
         && isOpenAttentionStatus(admitted.item.status);
-      // The watchdog repeats a notice only while it was not sent (over the owner's limit, or Telegram was slow).
-      const unsent = isFleetWatchdogNotice(item) && isOpenAttentionStatus(admitted.item.status)
+      // An outage notice is repeated only while it was not sent (over the owner's limit, or Telegram was slow).
+      const unsent = isOutageNotice(item) && isOpenAttentionStatus(admitted.item.status)
         && ['pending', 'unknown'].includes(this.attentionDelivery(admitted.item.id));
       if (unsent || (admitted.repost || actionableTransition)
         && (routing?.hubOnly || this.attentionRoutingMode === 'single-topic' || healthLane)) {
@@ -6063,7 +6068,8 @@ export class TelegramAdapter implements MessagingAdapter {
     if (this.attentionHubLastPost.has(id) || this.attentionItemToTopic.has(id)) return 'sent';
     if (this.attentionHubMaybePosted.has(id)) return 'unknown';
     const item = this.attentionItems.get(id);
-    // A watchdog notice that may go out is held only by the limit on notices, and that passes.
+    if (item?.outageSent) return 'sent';
+    // An outage notice that may go out is held only by the limit on notices, and that passes.
     return item?.hubHeld && !this.outageNoticeMayGoOut(item) ? 'stored' : 'pending';
   }
 
@@ -6074,9 +6080,9 @@ export class TelegramAdapter implements MessagingAdapter {
     if (!notSent) this.attentionHubMaybePosted.add(id);
   }
 
-  /** The fleet watchdog's notice reaches the person without being chosen, unless the owner chose quiet. */
+  /** A notice about an outage reaches the person without being chosen, unless the owner chose quiet. */
   private outageNoticeMayGoOut(item: AttentionObservation): boolean {
-    return isFleetWatchdogNotice(item) && !this.selectivity?.choseQuiet('attention-item');
+    return isOutageNotice(item) && !this.selectivity?.choseQuiet('attention-item');
   }
 
   /** Persist an attention item and confirm that its notice reached Telegram.
@@ -6443,7 +6449,7 @@ export class TelegramAdapter implements MessagingAdapter {
     // Every attempt is an episode of its own. A second outage lands on the row of the first and keeps
     // its id, and the limit notes an episode before the send, so with the id alone a new outage or a
     // failed send would count as a repeat for six hours. "Once" is kept by attentionHubLastPost.
-    if (isFleetWatchdogNotice(item)) {
+    if (isOutageNotice(item)) {
       return { origin: 'automated', category: 'attention-item', significantClass: 'agent-cannot-operate', sourceContext: `${randomUUID()}:${item.id}` };
     }
     return { origin: 'automated', category: categoryForAttention(item.sourceContext, item.lane),
@@ -6478,6 +6484,7 @@ export class TelegramAdapter implements MessagingAdapter {
     }
     const markPosted = () => {
       this.attentionHubLastPost.set(item.id, { at: nowMs, priority: item.priority });
+      if (item.outage) { item.outageSent = true; this.saveAttentionItems(); }
       // Mobile push (docs/specs/mobile-push.md §2.3): only after Telegram accepted the hub post.
       try { this.onHubPost?.({ kind: 'item', itemId: item.id, dedupeKey: item.conditionKey ?? item.id, priority: item.priority }); }
       catch { /* @silent-fallback-ok — push is best-effort and never affects the hub post */ }
@@ -6535,9 +6542,9 @@ export class TelegramAdapter implements MessagingAdapter {
     // Best-effort hub post; the item is already recorded in the attention
     // store. If the hub was deleted out from under us, drop the cached id so
     // it's recreated next time.
-    await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, detail, { ...(isFleetWatchdogNotice(item) ? { envelope: this.attentionEnvelope(item) } : {}), formatMode: 'html', silent: item.silent === true, kindMetadata }))
+    await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(topicId, detail, { ...(isOutageNotice(item) ? { envelope: this.attentionEnvelope(item) } : {}), formatMode: 'html', silent: item.silent === true, kindMetadata }))
       .then((sent) => {
-        if (sent.recorded && isFleetWatchdogNotice(item)) { item.hubHeld = true; this.saveAttentionItems(); return; }
+        if (sent.recorded && isOutageNotice(item)) { item.hubHeld = true; this.saveAttentionItems(); return; }
         markPosted(); this.deletePendingHubRepost(item.id); })
       .catch((err: unknown) => {
         if (relayNothingPrepared(err)) { this.addPendingHubRepost(item.id); return; }
@@ -6717,6 +6724,7 @@ export class TelegramAdapter implements MessagingAdapter {
     row.lastSeenAt = nowIso;
     if (obs.conditionKey && !row.conditionKey) row.conditionKey = obs.conditionKey;
     if (obs.sticky) row.sticky = true;
+    row.outage = obs.outage; // like the source below: the latest raise decides
     // The latest raise decides who the row is from: a producer that stopped
     // claiming "agent" must not keep reaching the hub through its old row.
     if (obs.sourceContext && obs.sourceContext !== row.sourceContext) row.sourceContext = obs.sourceContext;
@@ -6754,6 +6762,7 @@ export class TelegramAdapter implements MessagingAdapter {
     });
     delete row.closedBy;
     delete row.resolution;
+    delete row.outageSent;
     this.attentionHubLastPost.delete(row.id);
     this.attentionHubMaybePosted.delete(row.id);
     this.saveAttentionItems();
