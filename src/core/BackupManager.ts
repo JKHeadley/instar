@@ -4,7 +4,7 @@ import { KEY_MATERIAL_BACKUP_PREFIXES, PRIVATE_IMPORT_DIRECTORIES } from './keyM
  * Backup Manager — snapshot and restore agent state files.
  *
  * Creates timestamped snapshots of identity/memory files (AGENT.md, USER.md,
- * MEMORY.md, jobs.json, users.json, relationships/) for recovery.
+ * MEMORY.md, jobs.json, jobs/, scripts/, users.json, relationships/) for recovery.
  *
  * Security:
  *   - config.json is NEVER backed up (contains secrets)
@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import type { BackupSnapshot, BackupConfig } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { copyFileCloningLarge } from './cloneLargeFile.js';
+import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobFilesForBackup.js';
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
@@ -336,6 +337,8 @@ const DEFAULT_CONFIG: BackupConfig = {
     'USER.md',
     'MEMORY.md',
     'jobs.json',
+    // The job definitions and the programs they run, filtered by jobFilesForBackup.ts.
+    ...JOB_FOLDERS,
     // Line Steward lead state (test-machine-version-self-heal A1/A3): skew rows and out-of-line episodes.
     'state/local-verify/skew.json',
     'state/local-verify/line-episodes.json',
@@ -776,6 +779,8 @@ export class BackupManager {
       }
     };
 
+    // A database is running state, not a program: it stays out of the two job folders.
+    const jobFiles = planJobFiles(this.stateDir, (relative) => isDeniedForBackup(relative) || isPointInTimeFile(relative));
     for (const entry of this.resolveIncludedFiles()) {
       // Security: block config.json and secrets regardless of user config
       const baseName = path.basename(entry).replace(/\/$/, '');
@@ -801,6 +806,10 @@ export class BackupManager {
       const sourcePath = backupSource(stateRoot, path.join(this.stateDir, entry));
       if (!sourcePath) continue;
 
+      if ((JOB_FOLDERS as readonly string[]).includes(path.normalize(entry))) {
+        for (const file of jobFiles.files) if (file.relative.startsWith(path.normalize(entry))) copyOne(file.relative, file.absolute, file.size);
+        continue;
+      }
       if (entry.endsWith('/')) {
         // Directory — copy all files in it
         if (fs.existsSync(sourcePath) && fs.statSync(sourcePath).isDirectory()) {
@@ -840,7 +849,7 @@ export class BackupManager {
     // log removed when its last connection closed) still belongs to the moment
     // that was staged. Staging applied every deny layer; they are applied again here.
     for (const [relative, stagedPath] of staged) {
-      if (copied.has(relative) || isDeniedForBackup(relative)) continue;
+      if (copied.has(relative) || isDeniedForBackup(relative) || inJobFolder(relative)) continue;
       moveStagedIn(relative, stagedPath);
     }
 
@@ -853,6 +862,7 @@ export class BackupManager {
       files,
       totalBytes,
       integrityHash,
+      jobFiles: describeJobFiles(this.stateDir, jobFiles, files),
     };
 
     // Write manifest
@@ -1106,6 +1116,7 @@ export class BackupManager {
 
     // Restore files
     const restoreRoot = fs.realpathSync(this.stateDir);
+    let jobFilesBack = false;
     for (const file of manifest.files) {
       // A PRE-fix snapshot (or one crafted on another machine) may carry
       // excluded per-machine state — apply the same three deny layers on the
@@ -1138,6 +1149,17 @@ export class BackupManager {
 
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(src, dest);
+      jobFilesBack ||= inJobFolder(file);
+    }
+
+    // Built-in job files and scripts came back as old as the snapshot. The next start renews them only when it
+    // does not find the installed version noted here as done.
+    if (jobFilesBack) {
+      try {
+        SafeFsExecutor.safeRmSync(path.join(this.stateDir, 'state', 'last-migrated-version.json'), { force: true, operation: 'src/core/BackupManager.ts:restore-renews-built-ins' });
+      } catch (err) {
+        console.warn(`[BackupManager] Built-in job files may stay as old as the snapshot until the next update: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the restore itself succeeded
+      }
     }
 
     // The server reads this at its next start (recommended-services.md, `state-loss-risk`). After the copy, so a

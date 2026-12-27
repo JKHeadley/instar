@@ -1699,6 +1699,8 @@ export class AgentServer {
      *  funnel GET /preferences/session-context reads the no-clobber union through
      *  when stateSync.preferences.enabled. Absent while dark. */
     preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader;
+    /** Whom another machine recorded for a conversation, as quoted context (PeerMemoryReads). Never a verified operator. */
+    peerOperatorContext?: (topicId: string) => string | null;
     /** Jev memory picker (docs/specs/jev-memory-picker.md). Absent ⇒ its route 503s. */
     jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker;
     /** Orders come back: late-bound mesh sender, topic start path and handler slot. */
@@ -7742,6 +7744,7 @@ export class AgentServer {
       rollbackUnmerge: options.rollbackUnmerge ?? null,
       droppedOriginRegistry: options.droppedOriginRegistry ?? null,
       preferencesUnionReader: options.preferencesUnionReader ?? null,
+      peerOperatorContext: options.peerOperatorContext ?? null,
       jevMemoryPicker: options.jevMemoryPicker ?? null,
       forwardCommitmentMutate: options.forwardCommitmentMutate ?? null,
       ordersBridge: options.ordersBridge ?? null,

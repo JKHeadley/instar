@@ -638,6 +638,124 @@ describe('BackupManager', () => {
     });
   });
 
+  describe('job definitions and their programs', () => {
+    const put = (relative: string, content: string | Buffer, mode?: number): void => {
+      const file = path.join(stateDir, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      if (mode !== undefined) fs.chmodSync(file, mode);
+    };
+    const job = (slug: string, execute: Record<string, string>, extra: Record<string, unknown> = {}): void =>
+      put(`jobs/schedule/${slug}.json`, JSON.stringify({ slug, origin: 'user', enabled: true, execute, ...extra }));
+    let home: string;
+
+    beforeEach(() => {
+      // A real layout: the state folder sits in the project folder, and commands start from the project.
+      home = stateDir;
+      stateDir = path.join(home, '.instar');
+      fs.mkdirSync(stateDir);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => { stateDir = home; }); // the outer cleanup removes the whole home
+
+    it('brings back every active job with its program in an empty home', () => {
+      job('water-plants', { type: 'script', value: 'bash .instar/scripts/water-plants.sh --all' });
+      job('sort-shells', { type: 'agentmd' });
+      job('built-in-check', { type: 'script', value: 'built-in-check.mjs' }, { origin: 'instar' });
+      put('scripts/water-plants.sh', '#!/bin/sh\necho watered\n', 0o755);
+      put('scripts/browser/open-page.sh', 'echo open\n');
+      put('jobs/user/sort-shells.md', 'Run `python3 .instar/scripts/sort_shells.py` and report.\n');
+      put('scripts/sort_shells.py', 'print("sorted")\n');
+      put('jobs/instar/scripts/built-in-check.mjs', 'console.log("ok");\n');
+      const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+      expect(snapshot.jobFiles).toEqual({ saved: 8, leftOut: {}, jobsWithFileNotSaved: 0 });
+
+      const newState = path.join(home, 'new-home', '.instar');
+      fs.mkdirSync(path.join(newState, 'backups'), { recursive: true });
+      fs.cpSync(path.join(stateDir, 'backups', snapshot.id), path.join(newState, 'backups', snapshot.id), { recursive: true });
+      const renewed = path.join(newState, 'state', 'last-migrated-version.json');
+      fs.mkdirSync(path.dirname(renewed));
+      fs.writeFileSync(renewed, '{"version":"1.0.0"}');
+      new BackupManager(newState).restoreSnapshot(snapshot.id);
+
+      expect(fs.existsSync(renewed)).toBe(false); // the next start renews what is built in
+      for (const relative of ['jobs/schedule/water-plants.json', 'jobs/schedule/sort-shells.json', 'jobs/schedule/built-in-check.json',
+        'jobs/user/sort-shells.md', 'jobs/instar/scripts/built-in-check.mjs', 'scripts/sort_shells.py', 'scripts/browser/open-page.sh']) {
+        expect(fs.readFileSync(path.join(newState, relative), 'utf-8'), relative).toBe(fs.readFileSync(path.join(stateDir, relative), 'utf-8'));
+      }
+      expect(fs.statSync(path.join(newState, 'scripts/water-plants.sh')).mode & 0o100).toBe(0o100);
+    });
+
+    it('counts the active jobs whose program the snapshot does not hold', () => {
+      fs.mkdirSync(path.join(home, 'tools'));
+      fs.writeFileSync(path.join(home, 'tools', 'count-boats.py'), 'print(3)\n');
+      job('count-boats', { type: 'script', value: 'python3 tools/count-boats.py' });
+      job('count-boats-off', { type: 'script', value: 'python3 tools/count-boats.py' }, { enabled: false });
+      put('scripts/feed-ducks.sh', 'echo fed\n');
+      put('jobs.json', JSON.stringify([
+        { slug: 'feed-ducks', enabled: true, execute: { type: 'script', value: '.instar/scripts/feed-ducks.sh' } },
+        { slug: 'old-boats', enabled: true, execute: { type: 'prompt', value: 'Run tools/count-boats.py, then rest.' } },
+      ]));
+      const manager = new BackupManager(stateDir);
+      manager.createSnapshot('manual');
+
+      expect(manager.listSnapshots()[0].jobFiles).toEqual({ saved: 3, leftOut: {}, jobsWithFileNotSaved: 2 });
+    });
+
+    it('leaves out and counts key files, credentials, copies and large files, but never judges a name', () => {
+      // Built from two parts, so this file itself holds nothing that looks like a key.
+      const madeUpKey = ['AKIA', 'MADEUPMADEUP2345'].join('');
+      put('scripts/secret-get.mjs', 'console.log("an ordinary program");\n');
+      put('scripts/token-count.py', 'token = read_token_from_store()\n');
+      put('scripts/post-note.sh', `KEY=${madeUpKey}\n`);
+      put('scripts/.env.local', 'A=1\n');
+      put('scripts/site.pem', 'x\n');
+      put('scripts/run.sh.bak-1', 'x\n');
+      put('scripts/__pycache__/a.pyc', 'x');
+      put('scripts/run.log', 'x\n');
+      put('scripts/film.bin', Buffer.alloc(1_000_001));
+      put('scripts/seen.db', 'x');
+      put('notes.txt', 'x\n');
+      fs.symlinkSync(path.join(stateDir, 'notes.txt'), path.join(stateDir, 'scripts', 'linked.sh'));
+      const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+
+      expect(snapshot.files.filter((file) => file.startsWith('scripts')).sort()).toEqual(['scripts/secret-get.mjs', 'scripts/token-count.py']);
+      expect(snapshot.jobFiles).toEqual({
+        saved: 2,
+        leftOut: { 'credential-inside': 1, 'key-file': 2, 'cache-copy-or-log': 3, 'over-1-mb': 1, blocked: 1, link: 1 },
+        jobsWithFileNotSaved: 0,
+      });
+      const log = vi.mocked(console.warn).mock.calls.flat().join(' ');
+      expect(log).toContain('scripts/post-note.sh');
+      expect(log).not.toContain(madeUpKey);
+    });
+
+    it('keeps both folders out and says so when they hold more than 20 MB', () => {
+      job('water-plants', { type: 'script', value: '.instar/scripts/water-plants.sh' });
+      put('scripts/water-plants.sh', 'echo watered\n');
+      for (let i = 0; i < 21; i++) put(`scripts/part-${i}.txt`, Buffer.alloc(990_000, 'a'));
+      const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+
+      expect(snapshot.files.filter((file) => /^(?:jobs|scripts)\//.test(file))).toEqual([]);
+      expect(snapshot.jobFiles).toEqual({ saved: 0, leftOut: { 'folders-over-20-mb': 23 }, jobsWithFileNotSaved: 1 });
+      expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toContain('more than 20 MB');
+    });
+
+    it('still restores a snapshot made before the two folders were saved', () => {
+      put('AGENT.md', '# First');
+      put('scripts/feed-ducks.sh', 'echo fed\n');
+      const id = '2026-01-02T030405Z';
+      put(`backups/${id}/AGENT.md`, '# Older');
+      put('state/last-migrated-version.json', '{"version":"1.0.0"}');
+      put(`backups/${id}/manifest.json`, JSON.stringify({ id, createdAt: '2026-01-02T03:04:05.000Z', trigger: 'manual', files: ['AGENT.md'], totalBytes: 7 }));
+      new BackupManager(stateDir).restoreSnapshot(id);
+
+      expect(fs.readFileSync(path.join(stateDir, 'AGENT.md'), 'utf-8')).toBe('# Older');
+      expect(fs.readFileSync(path.join(stateDir, 'scripts/feed-ducks.sh'), 'utf-8')).toBe('echo fed\n');
+      expect(fs.existsSync(path.join(stateDir, 'state/last-migrated-version.json'))).toBe(true);
+    });
+  });
+
   describe('empty state', () => {
     it('produces snapshot with no files when state dir is empty', () => {
       const emptyDir = createTempDir();

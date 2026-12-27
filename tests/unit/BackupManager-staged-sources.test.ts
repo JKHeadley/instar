@@ -277,11 +277,12 @@ describe('snapshot directories that never got a manifest', () => {
 
 describe('files that go away while the off-thread copy runs', () => {
   afterEach(() => { vi.restoreAllMocks(); });
+  // The look at the file itself: it is listed by then, whatever else the snapshot looked at before.
   const removeOnFirstLstat = (victim: string): void => {
     const real = fs.lstatSync.bind(fs);
     let done = false;
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target: fs.PathLike, ...rest: unknown[]) => {
-      if (!done && fs.existsSync(victim)) {
+      if (!done && path.basename(String(target)) === path.basename(victim)) {
         done = true;
         SafeFsExecutor.safeUnlinkSync(victim, { operation: 'tests/unit/BackupManager-staged-sources.test.ts:fixture' });
       }
