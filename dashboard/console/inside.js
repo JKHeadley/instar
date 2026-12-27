@@ -155,7 +155,7 @@ function openEntry(r, get) {
 function activityTechnical(deps) {
   const kids = [];
   const s = deps.stats;
-  kids.push(el('h3', { class: 'eyebrow', text: 'Counters' }), s.ok ? [story(s.lines.map((l) => ({ label: l.label, text: l.text }))), note(s.ttlNote)] : note(s.reason));
+  kids.push(el('h3', { class: 'eyebrow', text: 'Counters' }), s.ok ? story(s.lines) : note(s.reason));
   // Look up an entry by its id (the legacy chain explorer).
   const input = el('input', { class: 'reason-input mono', type: 'text', placeholder: '12-character id', 'aria-label': 'Entry id', maxlength: '12', 'data-chain-input': '1' });
   const out = el('div', { class: 'inside-chain-out' });

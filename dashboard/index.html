@@ -6700,6 +6700,21 @@
       });
     }
 
+    function recoveryMachineName(id) {
+      const machine = poolMachinesView.find(m => m.machineId === id);
+      return verifiedDashboardName(machine?.nickname, id) || 'a linked machine';
+    }
+
+    function recoveryMachineReference(id) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Check the machine identifier';
+      const code = document.createElement('code');
+      code.textContent = String(id);
+      details.append(summary, code);
+      return details;
+    }
+
     async function loadIdentityRecoveryStatus() {
       const root = document.getElementById('identityRecoveryStatus');
       if (!root) return;
@@ -6755,14 +6770,14 @@
         const el = document.createElement('div');
         el.className = 'identity-recovery-row';
         const text = document.createElement('span');
-        text.textContent = 'Signing key changed on ' + String(row.machineId) + ' (epoch ' + String(row.keyEpoch) + ')';
+        text.textContent = 'Signing key changed on ' + recoveryMachineName(row.machineId) + ' (epoch ' + String(row.keyEpoch) + ')';
         const actions = document.createElement('span'); actions.className = 'identity-recovery-actions';
         const ack = document.createElement('button'); ack.type = 'button'; ack.textContent = 'Acknowledge';
         ack.addEventListener('click', async () => {
           try { await identityRecoveryAction('/identity-recovery/rotations/' + encodeURIComponent(row.machineId) + '/' + encodeURIComponent(row.keyEpoch) + '/ack'); await loadIdentityRecoveryStatus(); }
           catch (e) { ack.textContent = (e && e.message) ? e.message : 'Action failed'; }
         });
-        actions.appendChild(ack); el.append(text, actions); root.appendChild(el);
+        actions.appendChild(ack); el.append(text, recoveryMachineReference(row.machineId), actions); root.appendChild(el);
       }
 
       const pending = Array.isArray(status.quarantines && status.quarantines.pending) ? status.quarantines.pending : [];
@@ -6772,7 +6787,7 @@
         const currentFingerprint = String(claim.currentSigningFingerprint || 'unknown');
         const proposedFingerprint = String(claim.newSigningFingerprint || 'unknown');
         const claimHash = String(claim.claimHash || '');
-        text.textContent = 'Quarantined identity claim for ' + String(claim.machineId)
+        text.textContent = 'Quarantined identity claim for ' + recoveryMachineName(claim.machineId)
           + ' — epoch ' + String(claim.keyEpoch)
           + '; current key ' + currentFingerprint
           + '; proposed key ' + proposedFingerprint
@@ -6792,7 +6807,7 @@
           });
           actions.appendChild(button);
         }
-        el.append(text, actions); root.appendChild(el);
+        el.append(text, recoveryMachineReference(claim.machineId), actions); root.appendChild(el);
       }
 
       if (rotations.length === 0 && pending.length === 0) {
@@ -6845,7 +6860,7 @@
         item.style.border = '1px solid var(--border)';
         item.style.borderRadius = '8px';
         const minutes = Math.floor(Math.min(Number(row.outputFlatForMs || 0), Number(row.managerSilentForMs || 0)) / 60000);
-        item.textContent = 'Topic ' + String(row.topicId) + ': ' + String(row.decision || 'unknown') + (row.decision === 'flatline-observed' ? ' — both signals unchanged for at least ' + minutes + 'm' : '');
+        item.textContent = (verifiedDashboardName(row.topicName, row.topicId) || 'Conversation') + ' · ' + String(row.decision || 'unknown') + (row.decision === 'flatline-observed' ? ' — both signals unchanged for at least ' + minutes + 'm' : '');
         list.appendChild(item);
       }
       root.appendChild(list);
@@ -6899,7 +6914,6 @@
 
     function evRenderEvidenceRow(ev) {
       const kind = escapeHtml(ev?.kind ?? '');
-      const sourceId = escapeHtml(ev?.sourceId ?? '');
       const path = ev?.path ? escapeHtml(ev.path) : '';
       const lineStart = ev?.lineStart;
       const lineEnd = ev?.lineEnd;
@@ -6925,7 +6939,7 @@
         <div style="border:1px solid var(--border);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--bg-panel)">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-weight:600;font-size:13px">${kind}</span>
-            <span style="font-family:monospace;font-size:12px;color:var(--text-dim)">${sourceId}</span>
+            ${ev?.sourceId ? `<details><summary>Check the source identifier</summary><code>${escapeHtml(ev.sourceId)}</code></details>` : ''}
             ${evRenderTierBadge(ev?.privacyTier)}
           </div>
           ${fileLine ? `<div>${fileLine}</div>` : ''}
@@ -6951,7 +6965,6 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-weight:600;font-size:13px">${type}</span>
             <span style="font-size:13px">${name}</span>
-            <span style="font-family:monospace;font-size:11px;color:var(--text-dim)">${id}</span>
             <span style="font-size:11px;padding:2px 6px;border-radius:3px;border:1px solid var(--border);color:var(--text-dim)">${scope}</span>
             <span style="font-size:11px;color:var(--text-dim)">confidence: ${escapeHtml(confidence)}</span>
             <button class="ev-inspect-btn" data-entity-id="${id}" style="margin-left:auto;padding:2px 8px;font-size:11px">Inspect evidence</button>
@@ -7408,9 +7421,6 @@
             <div style="font-weight:600;font-size:13px">${escapeHtml(t.remoteAgentName)}${bridgeBadge}${spawnBadge}</div>
             <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(lastSeen)}</div>
           </div>
-          <div style="font-size:11px;color:var(--text-dim);margin-top:2px;font-family:monospace">
-            ${escapeHtml(t.threadId.slice(0, 16))}…
-          </div>
           <div style="font-size:11px;color:var(--text-dim);margin-top:2px">
             ${t.messageCount} msgs · ${t.inboundCount} in / ${t.outboundCount} out
             ${typeof t.avgResponseLatencyMs === 'number' ? ' · ~' + Math.round(t.avgResponseLatencyMs / 1000) + 's reply' : ''}
@@ -7437,14 +7447,13 @@
       const header = `
         <div style="border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:10px">
           <div style="font-weight:600;font-size:14px">${escapeHtml(detail.remoteAgentName)}</div>
-          <div style="font-family:monospace;font-size:11px;color:var(--text-dim)">${escapeHtml(detail.threadId)}</div>
           <div style="display:flex;gap:14px;font-size:11px;color:var(--text-dim);margin-top:6px;flex-wrap:wrap">
             <span>${detail.messageCount} messages</span>
             <span>${detail.inboundCount} in / ${detail.outboundCount} out</span>
             <span>first: ${escapeHtml(fmtRelTime(detail.firstSeen))}</span>
             <span>last: ${escapeHtml(fmtRelTime(detail.lastSeen))}</span>
             ${typeof detail.avgResponseLatencyMs === 'number' ? '<span>avg reply: ' + Math.round(detail.avgResponseLatencyMs/1000) + 's</span>' : ''}
-            ${detail.bridge ? '<span>📨 topic ' + detail.bridge.topicId + '</span>' : '<span style="color:var(--text-dim);font-style:italic">no Telegram topic</span>'}
+            ${detail.bridge ? '<span>Linked to Telegram</span>' : '<span style="color:var(--text-dim);font-style:italic">no Telegram topic</span>'}
             ${detail.hasSpawnedSession ? '<span>🧵 spawn-session</span>' : ''}
           </div>
         </div>
@@ -7458,7 +7467,7 @@
       const bg = isIn ? 'rgba(99,102,241,0.10)' : 'rgba(34,197,94,0.10)';
       const border = isIn ? '#6366f1' : '#22c55e';
       const arrow = isIn ? '←' : '→';
-      const meta = `${escapeHtml(m.timestamp)} · ${escapeHtml(m.id.slice(0, 8))}${m.outcome ? ' · ' + escapeHtml(m.outcome) : ''} · trust:${escapeHtml(m.trustLevel)}`;
+      const meta = `${escapeHtml(m.timestamp)}${m.outcome ? ' · ' + escapeHtml(m.outcome) : ''} · trust:${escapeHtml(m.trustLevel)}`;
       return `
         <div style="border-left:3px solid ${border};background:${bg};padding:8px 10px;border-radius:4px">
           <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
@@ -9809,15 +9818,9 @@
       const title = document.createElement('div');
       title.style.fontWeight = '600';
       title.style.fontSize = '15px';
-      title.textContent = project.title || project.id;
+      title.textContent = verifiedDashboardName(project.title, project.id) || 'Project name unavailable';
       titleRow.appendChild(title);
 
-      const idEl = document.createElement('div');
-      idEl.style.fontSize = '11px';
-      idEl.style.color = 'var(--text-dim)';
-      idEl.style.fontFamily = 'monospace';
-      idEl.textContent = project.id + '  v' + project.version;
-      titleRow.appendChild(idEl);
       card.appendChild(titleRow);
 
       // Drift status badge.

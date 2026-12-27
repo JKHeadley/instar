@@ -19,6 +19,9 @@ import {
   headline, combineNeeds, machineNames, machineLabel, unreachedLine,
 } from '../../dashboard/console/home-model.js';
 
+import { buildReposPage } from '../../dashboard/console/repos-model.js';
+import { borrowedSummary } from '../../dashboard/console/development-model.js';
+
 const NOW = Date.parse('2026-10-27T17:00:00Z');
 const ok = (data: unknown) => ({ ok: true, data });
 const minsAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
@@ -127,6 +130,16 @@ const pool = ok({ selfMachineId: 'm1', machines: [
 ] });
 
 const CASES: Array<[string, () => unknown]> = [
+  ['repository labels omit machine identifiers', () => {
+    const repos = buildReposPage(ok({ defects: [], machines: [{ machineId: RAW_ID, machineName: RAW_ID, repos: [] }] }));
+    return { rows: repos.machines!.map((m: { name: string }) => ({ main: m.name })) };
+  }],
+  ['development helper labels omit machine identifiers', () => ({
+    rows: borrowedSummary({ mode: 'practice', helpers: [{ machineId: RAW_ID, lanes: {} }] })!.rows,
+  })],
+  ['running session labels omit routing identifiers', () => buildDoing(ok({ sessions: [
+    { status: 'running', tmuxSession: RAW_ID, machineNickname: RAW_ID, machineId: RAW_ID, startedAt: minsAgo(5) },
+  ] }), NOW)],
   ['reach failure', () => buildReach(failure('no answer within 5 seconds'), NOW)],
   ['reach held', () => buildReach(ok({ telegramOrigin: { heldForward: { count: 3, oldestSince: minsAgo(40), observedAt: NOW - 1000, expiredUnreported: 2 } } }), NOW)],
   ['needs dark peer', () => buildNeeds(ok({ items: [item(), item({ priority: 'LOW' })], pool: darkPeer }), NOW, machineNames(pool))],
@@ -219,4 +232,14 @@ describe('no confident all-clear while part of the list could not be read', () =
     const h = headline({ needs: combineNeeds(needs, promised), promised });
     expect(h).toMatchObject({ text: 'Nothing needs you that I can see.', tone: 'muted' });
   });
+});
+
+it('legacy dashboard keeps routing identifiers out of project and conversation labels', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../../dashboard/index.html', import.meta.url), 'utf8');
+  expect(html).toContain('function renderProjectCard(');
+  expect(html).toContain('function tlObsRenderConversation(');
+  expect(html).not.toMatch(/textContent = project\.title \|\| project\.id|textContent = project\.id|escapeHtml\((?:detail\.threadId|t\.threadId\.slice|m\.id\.slice)/);
+  expect(html).toContain('tlObsLoadThread(');
+  expect(html).toContain('<summary>Check the source identifier</summary>');
 });

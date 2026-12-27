@@ -28,7 +28,7 @@ import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
 import { deviceMayUse, devicePersonOf, isMobileNativeEnabled } from './mobilePairingRoutes.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
-import type { TopicMemory } from '../memory/TopicMemory.js';
+import { messageNumber, type TopicMemory } from '../memory/TopicMemory.js';
 import type { RouteContext } from './routes.js';
 import { deletedAppConversation } from './mobileConversationRoutes.js';
 import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
@@ -63,6 +63,8 @@ export interface ConversationSearchHit {
   messageId: string;
   at: string;
   fromUser: boolean;
+  /** Telegram only: the number of the message this one answers, when it was sent as a reply. */
+  replyToMessageId?: number;
   snippet: string;
   marks: TextMark[];
   /** The ranking score (higher is better), so merged pages from several machines keep one order. */
@@ -216,7 +218,7 @@ export function searchLocal(
         // The index's own spans when the text the phone sees is the indexed text; else the word matcher.
         const marks = parsed && parsed.text === shown ? parsed.marks : termMarks(shown, terms).marks;
         const messageId = deps.telegramHistoryId?.(r.topicId, r.messageId, r.fromUser) ?? `${r.fromUser ? 'in' : 'out'}:${r.messageId}`;
-        out.push(hitFrom({ ref: `telegram:${r.topicId}`, platform: 'telegram', title: topics.get(r.topicId) ?? null, messageId, at, fromUser: r.fromUser }, shown, marks));
+        out.push(hitFrom({ ref: `telegram:${r.topicId}`, platform: 'telegram', title: topics.get(r.topicId) ?? null, messageId, at, fromUser: r.fromUser, ...(r.replyToMessageId !== undefined ? { replyToMessageId: r.replyToMessageId } : {}) }, shown, marks));
       }
     }
   }
@@ -286,10 +288,11 @@ export function sanitizePeerHit(raw: unknown, machineId: string): ConversationSe
     marks.push({ start, length });
   }
   const rank = typeof r.rank === 'number' && Number.isFinite(r.rank) ? r.rank : 0;
+  const replyToMessageId = platform === 'telegram' ? messageNumber(r.replyToMessageId) : undefined;
   const title = typeof r.title === 'string' ? r.title.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 128) : null;
   return {
     ref, platform, ...(platform === 'slack' ? { machine: machineId } : {}), title, messageId: r.messageId, at, fromUser: r.fromUser,
-    snippet: r.snippet, marks, rank,
+    ...(replyToMessageId !== undefined ? { replyToMessageId } : {}), snippet: r.snippet, marks, rank,
   };
 }
 

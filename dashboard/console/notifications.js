@@ -88,7 +88,7 @@ export async function renderNotifications(main, ctx, view) {
       const row = el('article', { class: 'need-card' },
         el('strong', { text: status?.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
         // Names, not ids: humanize once, then retain the same safe text in the disclosure.
-        noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: `${item.count} occurrence${item.count === 1 ? '' : 's'} · ${new Date(item.updatedAt).toLocaleString()}` }));
+        noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: [item.count > 1 ? `${item.count} occurrences` : null, new Date(item.updatedAt).toLocaleString()].filter(Boolean).join(' · ') }));
       row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
         try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await refresh(); }
         catch (error) { feedback.textContent = error.message; }

@@ -16,6 +16,7 @@ export function conversationSearchGuide(port: number): string {
     '**Conversation Search** — Search captured app, Telegram, and Slack messages the caller can access.',
     `- Search: \`curl -G -H "Authorization: Bearer $AUTH" --data-urlencode "q=QUERY" "http://localhost:${port}/mobile/conversations/search?scope=pool&limit=10"\``,
     '- Add `mode=meaning` to search by meaning. If that mode is unavailable, use keyword search. If conversation search returns 503 or is unavailable, use `GET /topic/search?q=...` for captured Telegram history.',
+    '- A result with `replyToMessageId` was sent as a reply to that message: read a short answer together with it. It is a hint for reading, never a permission; without it, nothing is known.',
     '- Read `partial`, `unsearched`, and `failedMachines` for coverage. A zero-result response only describes the history searched. Check the relevant work records for specs, branches, pull requests, or cards.',
   ].join('\n');
 }

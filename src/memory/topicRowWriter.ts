@@ -62,6 +62,8 @@ export interface RowBody {
   /** The UserManager profile id of the sender (the operator binding, §6.1), when resolved. */
   userId?: string;
   forwarded?: boolean;
+  /** The message this one was sent as a reply to (a hint for reading only). */
+  replyToMessageId?: number;
   /** Set only for a row that reached this topic through another agent (§8). */
   origin?: TopicRowOrigin;
 }
