@@ -1,6 +1,6 @@
 ---
 name: Maintenance Overseer
-description: "Reviews all maintenance jobs: project-map-refresh, coherence-audit, capability-audit, memory-hygiene, memory-export. Ensures housekeeping is effective."
+description: "Reviews maintenance jobs, including whether capability-audit refreshed the capability map."
 schedule: 0 2 * * *
 priority: medium
 expectedDurationMinutes: 5
@@ -21,6 +21,7 @@ AGENT_ID="${INSTAR_AGENT_ID:-}"
 2. Analyze:
    - Is memory-hygiene actually reducing stale entries, or finding nothing each run?
    - Is project-map-refresh keeping the map accurate? How often does it find drift?
+   - For capability-audit, check only whether the refresh completed. A successful refresh cannot tell you whether abilities changed.
    - Is coherence-audit finding real misalignments or just confirming everything is fine?
    - Are any maintenance jobs redundant with each other? (e.g., overlapping checks)
    - Are skill-type jobs (coherence-audit, memory-hygiene) running correctly?

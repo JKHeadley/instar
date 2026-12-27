@@ -26,6 +26,7 @@
 import { resolveFrameworkModelDefault } from './frameworkModelDefaults.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import { KNOWN_MODEL_IDS } from './ModelTierEscalation.js';
@@ -52,6 +53,7 @@ export function frameworkLabel(framework: string): string {
 // ── the ONE dashboard write predicate (§3.5) ──────────────────────────────
 
 export interface DashboardChoiceDeps {
+  codexModels?: ReadonlySet<string> | null;
   /** `config.enabledFrameworks` — unset means every supported door. */
   enabledFrameworks: () => readonly string[] | undefined;
   /** Tri-state door admissibility (TopicProfileResolver.doorAdmissibility). */
@@ -90,6 +92,9 @@ export function validateDashboardProfileChoice(
     };
   }
   const framework = choice.framework as IntelligenceFramework;
+  if (framework === CODEX_CLI_FRAMEWORK && model && deps.codexModels && !deps.codexModels.has(model)) {
+    return { ok: false, code: 'invalid-model', reason: 'Codex no longer offers that model on this machine. Choose another model.' };
+  }
   const enabled = deps.enabledFrameworks();
   if (enabled && !enabled.includes(framework)) {
     return {
@@ -170,7 +175,8 @@ export function buildTopicProfileOptions(deps: TopicProfileOptionsDeps): TopicPr
     const nullChoice = validateDashboardProfileChoice(deps, { framework, model: null });
     const door: DoorOption = {
       framework,
-      label: frameworkLabel(framework),
+      label: framework === CODEX_CLI_FRAMEWORK && nullChoice.ok && deps.codexModels === null
+        ? 'Codex CLI (built-in list)' : frameworkLabel(framework),
       available: adm.availability !== 'unavailable',
       availability: adm.availability,
       reason: nullChoice.ok ? adm.reason : nullChoice.reason,
@@ -284,7 +290,12 @@ export async function seedTopicProfileAtCreation(
   explicit: { framework: unknown; model?: unknown },
 ): Promise<CreationSeedResult> {
   // §3.5 validation INSIDE the service — the store checks only tier/model exclusion.
-  const valid = validateDashboardProfileChoice(deps, explicit);
+  // Keep the saved engine when only its model disappeared. A direct pick
+  // still needs a new choice, and the engine must pass all its own checks.
+  let valid = validateDashboardProfileChoice(deps, explicit);
+  const retired = source === 'new-topic-default' && explicit.framework === CODEX_CLI_FRAMEWORK
+    && !valid.ok && valid.code === 'invalid-model' && typeof explicit.model === 'string';
+  if (retired) valid = validateDashboardProfileChoice(deps, { framework: explicit.framework, model: null });
   if (!valid.ok) return { ...valid, outcome: 'refused' };
   const regime = regimeName(deps.regime());
   // The model axis follows the regime: live only under fully-live, otherwise
@@ -300,10 +311,13 @@ export async function seedTopicProfileAtCreation(
     principal: updatedBy,
     framework: valid.framework,
     model,
+    ...(retired ? { note: 'model-not-applied:unavailable', droppedModel: explicit.model } : {}),
     ...(modelDropped ? { note: `model-not-applied:${modelDropped}`, droppedModel: valid.model } : {}),
   });
   if (outcome === 'present') return { outcome: 'present' };
-  const text = model
+  const text = retired
+    ? 'Your saved Codex model is unavailable. This topic starts on Codex with the account default.'
+    : model
     ? `This topic starts on ${frameworkLabel(valid.framework)} · ${model} — chosen at creation`
     : modelDropped
       ? `This topic starts on ${frameworkLabel(valid.framework)} — chosen at creation (model not applied on this install)`

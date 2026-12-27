@@ -9439,7 +9439,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       }
       const slugs = new Set(jobs.map(job => job.slug));
       const port = this.config.port;
-      const defaults = getDefaultJobs(port) as Array<{ slug: string; enabled?: boolean; execute: { type: string; value: string } }>;
+      const defaults = getDefaultJobs(port) as Array<{ slug: string; name: string; description: string; enabled?: boolean; execute: { type: string; value: string } }>;
       const missing = defaults.filter(job => !slugs.has(job.slug));
       // An update may add shipped defaults, but must not rewrite an existing
       // legacy body before jobsMigrate can classify and preserve user edits.
@@ -9459,7 +9459,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         ['templates-drift-verifier', digest(OLD_TEMPLATES_DRIFT_COMMAND)],
         ['memory-export', 'cd74926127c62a2bdefcb06707cc158ec99a316d04bf4a64eaf623bb74181031'],
         ['feedback-retry', 'c1a1f627c33bd646ae3246a2dbb86ae213a579821fc9b1282be264fc9f5231d0'],
-        ['capability-audit', '669fbab1249e3f11c8d51d2d19ad3de57a449a28486c9114add60247fbe92632'],
+        ['capability-audit', [
+          '669fbab1249e3f11c8d51d2d19ad3de57a449a28486c9114add60247fbe92632',
+          '04f4af0cd2f278b5046fe0b49e1a9752e8aca5ed557b23f4166a9eb8fa92e270',
+        ]],
+        ['overseer-maintenance', '692b3656869f0ec6606e4612839d4a634d3dbf9f781e391c2a3db2f4400632d8'],
         ['project-map-refresh', 'ad3f1c08787e1950e9d463d96b265c6872bc0d138faf0e99d119a23593fcdbf9'],
       ]);
       const repaired: string[] = [];
@@ -9467,9 +9471,17 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         const old = previous.get(job.slug);
         if (!old || typeof job.execute?.value !== 'string') continue;
         if (!(Array.isArray(old) ? old : [old]).includes(digest(job.execute.value))) continue;
-        const replacement = defaults.find(d => d.slug === job.slug)?.execute;
-        if (!replacement || replacement.type !== job.execute.type) continue;
-        job.execute.value = replacement.value;
+        // The following migration must reproduce any prompt it previously forked byte for byte.
+        if (job.execute.type === 'prompt' && fs.existsSync(path.join(this.config.stateDir, 'jobs', 'user', job.slug + '.md'))) continue;
+        const replacement = defaults.find(d => d.slug === job.slug);
+        if (!replacement || replacement.execute.type !== job.execute.type) continue;
+        if (job.slug === 'capability-audit') {
+          if (job.name === 'Capability Audit') job.name = replacement.name;
+          if (job.description === 'Refresh the capability map and detect drift. Compute-first: only spawns LLM if changes detected.') job.description = replacement.description;
+        } else if (job.slug === 'overseer-maintenance' && job.description === 'Reviews all maintenance jobs: project-map-refresh, coherence-audit, capability-audit, memory-hygiene, memory-export. Ensures housekeeping is effective.') {
+          job.description = replacement.description;
+        }
+        job.execute.value = replacement.execute.value;
         repaired.push(job.slug);
       }
       if (missing.length > 0 || repaired.length > 0) {

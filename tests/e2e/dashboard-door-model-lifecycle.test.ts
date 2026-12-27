@@ -15,6 +15,7 @@
  * (the holder's, single-router topology) — the spec's named fallback.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -65,7 +66,8 @@ function auditRows(stateDir: string): Array<Record<string, unknown>> {
 function boot(name: string, opts: { seam?: () => SessionPoolLocalClaimAnswer; spawnThrows?: boolean; stateDir?: string } = {}): Machine {
   const stateDir = opts.stateDir ?? path.join(tmpRoot, name, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
-  const config = { projectName: name, agentName: name, projectDir: path.dirname(stateDir), stateDir, port: 0, authToken: AUTH } as InstarConfig;
+  const config = { projectName: name, agentName: name, projectDir: path.dirname(stateDir), stateDir, port: 0, authToken: AUTH,
+    sessions: { frameworkBinaryPaths: { 'codex-cli': path.join(tmpRoot, 'codex') } } } as InstarConfig;
   const store = new TopicProfileStore({
     stateFilePath: path.join(stateDir, 'state', 'topic-profiles.json'),
     legacyFrameworksPath: path.join(stateDir, 'state', 'topic-frameworks.json'),
@@ -165,6 +167,18 @@ describe('dashboard door + model — single machine (production AgentServer)', (
     expect(r.status).toBe(200);
     expect(r.body.regime).toBe('fully-live');
     expect(r.body.doors.length).toBeGreaterThan(0);
+  });
+
+  it('refuses a retired choice and starts the listed Codex model through the production server', async () => {
+    const m = boot('solo');
+    writeStandInScript(path.join(tmpRoot, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    const model = 'gpt-5.6-luna';
+    fs.writeFileSync(path.join(tmpRoot, 'models.json'), JSON.stringify({ models: [{ slug: model, visibility: 'list' }] }));
+    const r = await request(m.app).get('/topic-profile/options').set(auth).expect(200);
+    expect(r.body.doors.find((d: { framework: string }) => d.framework === 'codex-cli').models).toEqual([model]);
+    await createTopic(m, { name: 'old', framework: 'codex-cli', model: 'gpt-5.4-mini' }).expect(400);
+    const created = await createTopic(m, { name: 'current', framework: 'codex-cli', model }).expect(201);
+    expect(await sessionFor(m, created.body.topicId)).toMatchObject({ framework: 'codex-cli', model });
   });
 
   it('a topic created on codex-cli launches with the codex framework in GET /sessions', async () => {

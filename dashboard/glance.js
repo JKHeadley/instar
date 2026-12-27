@@ -289,8 +289,16 @@ export function renderGlance(doc, root, spec, opts = {}) {
     tileNodes.push(btn);
   }
 
-  // Degraded fallback: one honest "See details" affordance, never the raw dump.
-  if (!ok) {
+  // Degraded fallback: "See details" opens what this view had to leave out: the whole
+  // headline and every number. A line with an insider word is only counted, and with
+  // nothing to open there is no button. Cleaned in pieces: the cleaner cuts long text.
+  const texts = ok ? [] : [[spec?.headline], ...tiles.map((t) => [t?.label, t?.value])]
+    .map((parts) => parts.filter((p) => p != null && String(p).trim() !== '').map(String)).filter((parts) => parts.length);
+  const plain = texts.filter((parts) => !findInsiderVocab(parts.join(' ')).length);
+  const left = plain.map((parts) => parts.join(': ').match(/[\s\S]{1,200}/g).map((piece) => sanitizeForDisplay(piece)).join(''));
+  const held = texts.length - plain.length;
+  if (held) left.push(`${held} more ${held === 1 ? 'line' : 'lines'} can't be shown here.`);
+  if (left.length) {
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'glance-tile glance-tile-degraded';
@@ -299,7 +307,13 @@ export function renderGlance(doc, root, spec, opts = {}) {
     btn.appendChild(el(doc, 'span', 'glance-tile-label', 'See details'));
     btn.addEventListener('click', () => openDrill(doc, root, drilldown, btn, {
       key: '__details__',
-      onActivate: (ctx) => { ctx.drilldown.appendChild(el(doc, 'div', 'glance-empty', 'Details are being prepared.')); },
+      onActivate: (ctx) => {
+        for (const text of left) {
+          const line = el(doc, 'div', 'glance-record-val');
+          line.textContent = text;
+          ctx.drilldown.appendChild(line);
+        }
+      },
     }, tileNodes));
     tilesWrap.appendChild(btn);
     tileNodes.push(btn);

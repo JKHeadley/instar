@@ -3796,8 +3796,8 @@ print("Memory export: {} entities written to MEMORY.md ({} excluded below thresh
     },
     {
       slug: 'capability-audit',
-      name: 'Capability Audit',
-      description: 'Refresh the capability map and detect drift. Compute-first: only spawns LLM if changes detected.',
+      name: 'Capability Map Refresh',
+      description: 'Refresh the list of available abilities.',
       schedule: '0 */6 * * *',
       priority: 'medium',
       expectedDurationMinutes: 1,
@@ -3806,16 +3806,14 @@ print("Memory export: {} entities written to MEMORY.md ({} excluded below thresh
       gate: `curl -sf http://localhost:\${INSTAR_PORT:-${port}}/health >/dev/null 2>&1`,
       execute: {
         type: 'script',
-        value: `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; REFRESH=$(curl -fsS -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/capability-map/refresh 2>/dev/null) || exit 1; test -n "$REFRESH" || exit 1; DRIFT=$(curl -fsS -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/capability-map/drift 2>/dev/null) || exit 1; printf '%s' "$DRIFT" | python3 -c 'import json, sys
-d = json.load(sys.stdin)
-added, removed, changed, unmapped = (d[k] for k in ("added", "removed", "changed", "unmapped"))
-if added or removed or changed or unmapped:
-    print("Capability drift detected: +{} -{} ~{} ?{}".format(len(added), len(removed), len(changed), len(unmapped)))
-    for item in added: print("  + {}".format(item["id"]))
-    for item in removed: print("  - {}".format(item["id"]))
-    for item in changed: print("  ~ {} ({})".format(item["id"], item["field"]))
-else:
-    print("Capability audit: no drift detected.")'`,
+        value: `AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; REFRESH=$(curl -fsS -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/capability-map/refresh 2>/dev/null) || exit 1; printf '%s' "$REFRESH" | python3 -c 'import json, sys
+try:
+    result = json.load(sys.stdin)
+except ValueError:
+    sys.exit("Invalid capability map response.")
+if not isinstance(result, dict) or result.get("status") != "completed":
+    sys.exit("Capability map refresh was not confirmed.")
+print("Capability map refreshed.")'`,
       },
       grounding: {
         requiresIdentity: false,
@@ -3963,7 +3961,7 @@ If everything is coherent and no reflection is needed, exit silently.`,
     {
       slug: 'overseer-maintenance',
       name: 'Maintenance Overseer',
-      description: 'Reviews all maintenance jobs: project-map-refresh, coherence-audit, capability-audit, memory-hygiene, memory-export. Ensures housekeeping is effective.',
+      description: 'Reviews maintenance jobs, including whether capability-audit refreshed the capability map.',
       schedule: '0 2 * * *',
       priority: 'medium',
       expectedDurationMinutes: 5,
@@ -3971,7 +3969,7 @@ If everything is coherent and no reflection is needed, exit silently.`,
       enabled: true,
       execute: {
         type: 'prompt',
-        value: `You are a Category Overseer for the MAINTENANCE category. Your job is to review all housekeeping/maintenance jobs and ensure they're keeping the system clean.\n\n1. Fetch the category report: curl -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/jobs/category-report/maintenance?sinceHours=48\n2. Analyze:\n   - Is memory-hygiene actually reducing stale entries, or finding nothing each run?\n   - Is project-map-refresh keeping the map accurate? How often does it find drift?\n   - Is coherence-audit finding real misalignments or just confirming everything is fine?\n   - Are any maintenance jobs redundant with each other? (e.g., overlapping checks)\n   - Are skill-type jobs (coherence-audit, memory-hygiene) running correctly?\n   - Workload trends: are jobs processing fewer items over time (diminishing returns)?\n3. Maintenance jobs should trend toward finding LESS work over time. If they consistently find issues, something upstream is broken.\n\nQuiet by Default: keep routine findings internal. Own bounded checks and self-healing and record the result. Bugs-hub posts must identify a remaining impact and one operator-only action; never send housekeeping or progress narration. Never label scheduled output as a reply. Write findings in [HANDOFF] tags. Recommend disabling or reducing frequency of jobs that consistently find nothing.`,
+        value: `You are a Category Overseer for the MAINTENANCE category. Your job is to review all housekeeping/maintenance jobs and ensure they're keeping the system clean.\n\n1. Fetch the category report: curl -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $INSTAR_AGENT_ID" http://localhost:\${INSTAR_PORT:-${port}}/jobs/category-report/maintenance?sinceHours=48\n2. Analyze:\n   - Is memory-hygiene actually reducing stale entries, or finding nothing each run?\n   - Is project-map-refresh keeping the map accurate? How often does it find drift?\n   - For capability-audit, check only whether the refresh completed. A successful refresh cannot tell you whether abilities changed.\n   - Is coherence-audit finding real misalignments or just confirming everything is fine?\n   - Are any maintenance jobs redundant with each other? (e.g., overlapping checks)\n   - Are skill-type jobs (coherence-audit, memory-hygiene) running correctly?\n   - Workload trends: are jobs processing fewer items over time (diminishing returns)?\n3. Maintenance jobs should trend toward finding LESS work over time. If they consistently find issues, something upstream is broken.\n\nQuiet by Default: keep routine findings internal. Own bounded checks and self-healing and record the result. Bugs-hub posts must identify a remaining impact and one operator-only action; never send housekeeping or progress narration. Never label scheduled output as a reply. Write findings in [HANDOFF] tags. Recommend disabling or reducing frequency of jobs that consistently find nothing.`,
       },
       tags: ['cat:overseer', 'role:supervisor'],
       telegramNotify: 'on-alert',

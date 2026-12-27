@@ -108,7 +108,7 @@ The immune system is the most layered part of the organism. It has innate immuni
 | **CoherenceMonitor** | Process | Structural auditing. Every 5 min, checks process integrity, config coherence, state durability, output sanity, feature readiness. |
 | **coherence-audit** | Job (8h) | Deep structural review. Verifies topic-project bindings, semantic coherence beyond what CoherenceMonitor checks. |
 | **project-map-refresh** | Job (12h) | Spatial awareness. Regenerates the project territory map. |
-| **capability-audit** | Job (6h) | Feature inventory. Refreshes the capability map and detects drift. |
+| **capability-audit** | Job (6h) | Feature inventory. Refreshes the capability map. |
 | **overseer-maintenance** | Job (daily) | Maintenance review. Watches for diminishing returns in housekeeping jobs. |
 
 ---

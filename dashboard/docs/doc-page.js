@@ -582,6 +582,18 @@ function render() {
   requestAnimationFrame(positionThreads);
 }
 
+// Full screen. Asked of the browser each time: a phone, or an app that does not allow it, gets no button.
+const fullScreenWords = () => (document.fullscreenElement ? 'Leave full screen' : 'Full screen');
+const FULL_SCREEN_REFUSED = 'Your browser did not change the full screen view. Try again.';
+function fullScreenButton() {
+  if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) return null;
+  return button(fullScreenWords(), async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen();
+    } catch { notice(FULL_SCREEN_REFUSED); }
+  }, 'btn small', { id: 'doc-full-screen' });
+}
+
 function renderHeader(page) {
   const meta = el('div', { cls: 'meta' });
   if (page.versions && page.versions.length) {
@@ -594,6 +606,8 @@ function renderHeader(page) {
     meta.appendChild(el('span', { cls: 'version' }, [el('span', { cls: 'version-words', text: M.versionWords(page) }), select]));
     if (page.versions.length > 1) meta.appendChild(button(state.compareOpen ? 'Hide changes' : 'Compare', () => { state.compareOpen = !state.compareOpen; render(); }, 'btn small', { 'aria-expanded': String(state.compareOpen) }));
   }
+  const full = fullScreenButton();
+  if (full) meta.appendChild(full);
   const lines = [];
   if (!M.primaryRemoved(page)) lines.push(el('p', { cls: 'discussed', text: `Discussed in: ${page.primary.name || 'a conversation'}` }));
   else lines.push(el('p', { cls: 'discussed warn', text: 'This document\'s conversation was removed' }));
@@ -1288,6 +1302,13 @@ function installGlobalHandlers() {
     if (sel && !sel.isCollapsed) return; // selecting, not tapping
     const keys = (mark.getAttribute('data-keys') || '').split(' ').filter(Boolean);
     if (keys.length) focusThread(keys[0]);
+  });
+  // Escape leaves full screen without asking the page, so the words follow the browser's own event.
+  document.addEventListener('fullscreenchange', () => {
+    const b = document.getElementById('doc-full-screen');
+    if (b) b.textContent = fullScreenWords();
+    const n = document.getElementById('doc-notice');
+    if (n && n.textContent === FULL_SCREEN_REFUSED) n.hidden = true; // it worked after all
   });
   let resizeTimer = 0;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(positionThreads, 150); });

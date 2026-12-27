@@ -4138,7 +4138,7 @@
           </label>
           <label>The other agent (Agent B)
             <span class="mnd-hint">The peer agent's routing fingerprint — find it on that agent's Threadline tab, or ask the agent "what's your routing fingerprint?".</span>
-            <input type="text" id="mndIssueAgentB" placeholder="e.g. 8c7928aa9f04fbda947172a2f9b2d81a" />
+            <input type="text" id="mndIssueAgentB" placeholder="e.g. 0123456789abcdef0123456789abcdef" />
           </label>
           <label>What exactly may they do? (the authorities)
             <span class="mnd-hint">Each entry is one delegated action with its bounds. The template below covers the standard credential-handoff + code-review pair — edit only if you know you need different bounds.</span>
@@ -5334,16 +5334,8 @@
       document.getElementById('newSessionHeadless').checked = false;
       showNote('newSessionError', '');
       setTimeout(() => nameInput.focus(), 50);
-      // Door/Model preselect from the default (§3.6) — refreshed on every open.
-      loadTopicProfileOptions().then(() => {
-        const def = topicProfileOptions && topicProfileOptions.newTopicDefault;
-        fillDoorSelect('newSessionDoor', def && def.framework ? def.framework : '', true);
-        fillModelSelect('newSessionModel', document.getElementById('newSessionDoor').value,
-          def && def.framework ? def.model : null);
-        showRegimeNote('newSessionRegimeNote');
-        onNewSessionPlatformChange();
-      });
       loadNewSessionMachines();
+      void onNewSessionMachineChange();
     }
 
     // ── Machine choice (docs/specs/dashboard-new-session-machine-choice.md §3.5) ──
@@ -5417,30 +5409,21 @@
     }
 
     // A remote pick lists THAT machine's doors and models (§3.4 step 0).
-    async function onNewSessionMachineChange() {
+    async function onNewSessionMachineChange(preferred = '') {
       const v = document.getElementById('newSessionMachine').value;
       showNote('newSessionError', '');
-      if (newSessionMachineIsRemote()) {
-        try {
-          const r = await fetch('/topic-profile/options?machine=' + encodeURIComponent(v), { headers: { 'Authorization': `Bearer ${token}` } });
-          if (r.ok) {
-            topicProfileOptions = await r.json();
-            newSessionRemoteOptions = true;
-          } else {
-            const d = await r.json().catch(() => ({}));
-            showNote('newSessionError', d.error || 'Could not read that machine\'s doors and models.');
-          }
-        } catch {
-          showNote('newSessionError', 'Could not reach that machine to read its doors and models.');
-        }
-      } else {
-        newSessionRemoteOptions = false;
-        await loadTopicProfileOptions();
-      }
-      if (document.getElementById('newSessionMachine').value !== v) return;
-      const def = topicProfileOptions && topicProfileOptions.newTopicDefault;
-      fillDoorSelect('newSessionDoor', def && def.framework ? def.framework : '', true);
-      fillModelSelect('newSessionModel', document.getElementById('newSessionDoor').value, def && def.framework ? def.model : null);
+      newSessionRemoteOptions = newSessionMachineIsRemote();
+      topicProfileOptions = null;
+      fillDoorSelect('newSessionDoor', '', true);
+      fillModelSelect('newSessionModel', '', null);
+      onNewSessionPlatformChange();
+      const options = await loadTopicProfileOptions(newSessionRemoteOptions ? v : '');
+      if (options === undefined || document.getElementById('newSessionMachine').value !== v) return;
+      const def = options && options.newTopicDefault;
+      const fw = preferred || def?.framework || '';
+      fillDoorSelect('newSessionDoor', fw, true);
+      fillModelSelect('newSessionModel', document.getElementById('newSessionDoor').value, preferred ? null : def?.model);
+      showRegimeNote('newSessionRegimeNote');
       onNewSessionPlatformChange();
     }
 
@@ -5496,6 +5479,7 @@
         const data = await resp.json();
 
         if (!resp.ok) {
+          if (data.code === 'invalid-model' && machineSel.value === (payload.machine || '')) await onNewSessionMachineChange(pick?.framework);
           // Server copy verbatim, rendered as text (§3.6).
           showNote('newSessionError', data.error || data.message || 'Failed to create session');
           showToast(data.error || 'Failed to create session', 'error');
@@ -5534,15 +5518,24 @@
       el.style.display = text ? 'block' : 'none';
     }
 
-    async function loadTopicProfileOptions() {
+    let topicOptionsRequest = 0;
+    async function loadTopicProfileOptions(machine = '') {
+      if (!machine && newSessionRemoteOptions) return;
+      const request = ++topicOptionsRequest;
+      const url = machine ? '/topic-profile/options?machine=' + encodeURIComponent(machine) : '/topic-profile/options';
+      let options = null;
+      let error = '';
       try {
-        const r = await fetch('/topic-profile/options', { headers: { 'Authorization': `Bearer ${token}` } });
-        topicProfileOptions = r.ok ? await r.json() : null;
-      } catch {
-        topicProfileOptions = null;
-      }
-      renderNewTopicDefaultRow();
-      return topicProfileOptions;
+        const r = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
+        const data = await r.json();
+        if (r.ok) options = data;
+        else error = data?.error;
+      } catch { /* Keep the list empty if the selected machine did not answer. */ }
+      if (request !== topicOptionsRequest) return;
+      topicProfileOptions = options;
+      if (!machine) renderNewTopicDefaultRow();
+      else if (!options) showNote('newSessionError', error || 'That machine did not answer. Choose another machine.');
+      return options;
     }
 
     function doorOf(fw) {
@@ -5662,6 +5655,9 @@
         o.text = friendlyModelName(m) + (/^(fable|opus|sonnet|haiku)$/.test(m) ? ' (latest)' : '');
         sel.appendChild(o);
       }
+      if ((id === 'dmModel' || id === 'ntdModel') && fw === 'codex-cli' && selected && !d.models.includes(selected)) {
+        sel.add(new Option(friendlyModelName(selected) + ' (no longer listed)', selected));
+      }
       const want = selected !== undefined && selected !== null ? selected : (d.defaultModel || '');
       sel.value = [...sel.options].some(o => o.value === want) ? want : '';
     }
@@ -5754,7 +5750,7 @@
       loadTopicProfileOptions().then(() => {
         const def = (topicProfileOptions && topicProfileOptions.newTopicDefault) || {};
         fillDoorSelect('ntdDoor', def.framework || '', false);
-        fillModelSelect('ntdModel', document.getElementById('ntdDoor').value, def.framework ? def.model : null);
+        fillModelSelect('ntdModel', document.getElementById('ntdDoor').value, def.framework === document.getElementById('ntdDoor').value ? def.model : null);
         showRegimeNote('ntdRegimeNote');
         const n = def.seedsSinceBoot || 0;
         document.getElementById('ntdCount').textContent =
@@ -5840,7 +5836,7 @@
         if (!r.ok) { document.getElementById('dmCurrent').textContent = p.error || 'Could not read this topic\'s profile'; return; }
         document.getElementById('dmCurrent').textContent = 'Now: ' + doorModelLabel(p.resolved.framework, p.resolved.model) + ' (' + describeSource(p) + ')';
         fillDoorSelect('dmDoor', p.resolved.framework, false);
-        fillModelSelect('dmModel', document.getElementById('dmDoor').value, p.resolved.model);
+        fillModelSelect('dmModel', document.getElementById('dmDoor').value, p.resolved.framework === document.getElementById('dmDoor').value ? p.resolved.model : null);
         showRegimeNote('dmRegimeNote');
       } catch (err) {
         document.getElementById('dmCurrent').textContent = 'Network error: ' + (err.message || 'Cannot reach server');

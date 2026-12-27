@@ -73,7 +73,7 @@ function boot(name: string, bins: Record<string, string | null>, pool?: PoolOpts
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   // ONE agent on two machines: the same agent id (and token) on both, as in the
   // pool; the per-machine identity is the machineId, never the agent name.
-  const config = { projectName: 'echo', agentName: 'echo', projectDir: path.dirname(stateDir), stateDir, port: 0, authToken: AUTH } as InstarConfig;
+  const config = { projectName: 'echo', agentName: 'echo', projectDir: path.dirname(stateDir), stateDir, port: 0, authToken: AUTH, sessions: { frameworkBinaryPaths: { 'codex-cli': path.join(stateDir, 'no-codex') } } } as InstarConfig;
   const store = new TopicProfileStore({ stateFilePath: path.join(stateDir, 'state', 'topic-profiles.json'), isDryRun: () => false });
   const resolver = new TopicProfileResolver({
     store,

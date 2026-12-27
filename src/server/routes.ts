@@ -1013,7 +1013,7 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK }
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
-import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
+import { visibleCodexModels, codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { createGithubOwnerApproval } from '../core/GithubOwnerApproval.js';
 import { operatorOnlyPathsInPatch, mergeConfigPatchOneLevel, pairingPolicySwitchesTurnedOn, pairingPolicyConfigRefusalMessage } from '../config/bearerConfigWrite.js';
 import { refuseIfPairingPolicyRefuses, buildPairingPolicyReadback, pairingPolicyFenceState } from '../threadline/pairingPolicyServer.js';
@@ -15158,6 +15158,8 @@ export function createRoutes(ctx: RouteContext): Router {
   // ── Dashboard door + model controls (dashboard-door-model-controls.md) ──
   // Registered BEFORE /topic-profile/:topicId so neither `options` nor
   // `new-topic-default` is ever captured as a topic key.
+  const dashboardModels = (framework: unknown) => framework === CODEX_CLI_FRAMEWORK
+    ? visibleCodexModels(codexBinaryForProposal() ?? 'codex') : null;
   const dashboardChoiceDeps = (tp: NonNullable<typeof ctx.topicProfile>): import('../core/dashboardTopicProfile.js').DashboardChoiceDeps => ({
     enabledFrameworks: () => ctx.config.enabledFrameworks ?? ctx.config.sessions?.enabledFrameworks,
     doorAdmissibility: (fw) => tp.resolver.doorAdmissibility(fw),
@@ -15170,7 +15172,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // against THIS machine's doors). Read-only; the intent header marks it as part
   // of a create.
   // @write-domain:none
-  router.post('/topic-profile/validate-choice', (req, res) => {
+  router.post('/topic-profile/validate-choice', async (req, res) => {
     if (req.headers['x-instar-request'] !== '1') {
       res.status(403).json({ error: 'validate-choice requires the X-Instar-Request: 1 intent header' });
       return;
@@ -15181,7 +15183,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const valid = validateDashboardProfileChoice(dashboardChoiceDeps(tp), { framework: body.framework, model: body.model });
+    const valid = validateDashboardProfileChoice({ ...dashboardChoiceDeps(tp), codexModels: await dashboardModels(body.framework) }, { framework: body.framework, model: body.model });
     if (!valid.ok) {
       res.status(400).json({ ok: false, code: valid.code, error: valid.reason });
       return;
@@ -15216,7 +15218,7 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(502).json({ error: `Couldn't reach that machine: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
   });
-  router.get('/topic-profile/options', (_req, res) => {
+  router.get('/topic-profile/options', async (_req, res) => {
     const tp = ctx.topicProfile;
     if (!tp) {
       res.status(503).json({ error: 'Topic profiles not wired on this server' });
@@ -15224,6 +15226,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const options = buildTopicProfileOptions({
       ...dashboardChoiceDeps(tp),
+      codexModels: await dashboardModels(CODEX_CLI_FRAMEWORK),
       frameworkDefaultModels: () => effectiveFrameworkModelDefaults(ctx.config.sessions?.frameworkDefaultModels),
       regime: () => tp.surface.currentRegime(),
       newTopicDefault: () => tp.newTopicDefault?.read() ?? null,
@@ -15235,7 +15238,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // exactly like POST /topic-profile/:topicId (operator decision 2026-09-27: NO
   // PIN / operator-session step). `viaOperatorSession` is ATTRIBUTION ONLY.
   const newTopicDefaultLimiter = rateLimiter(60_000, 5);
-  router.post('/topic-profile/new-topic-default', newTopicDefaultLimiter, (req, res) => {
+  router.post('/topic-profile/new-topic-default', newTopicDefaultLimiter, async (req, res) => {
     if (req.headers['x-instar-request'] !== '1') {
       res.status(403).json({ error: 'Topic-profile writes require the X-Instar-Request: 1 intent header' });
       return;
@@ -15268,7 +15271,7 @@ export function createRoutes(ctx: RouteContext): Router {
         res.json({ ok: true, newTopicDefault: null, replication: 'local-only' });
         return;
       }
-      const valid = validateDashboardProfileChoice(dashboardChoiceDeps(tp), { framework: body.framework, model: body.model });
+      const valid = validateDashboardProfileChoice({ ...dashboardChoiceDeps(tp), codexModels: await dashboardModels(body.framework) }, { framework: body.framework, model: body.model });
       if (!valid.ok) {
         res.status(400).json({ ok: false, code: valid.code, error: valid.reason, ...(valid.chatPinAllowed ? { chatPinAllowed: true } : {}) });
         return;
@@ -16780,6 +16783,7 @@ export function createRoutes(ctx: RouteContext): Router {
         try {
           const seed = await seedTopicProfileAtCreation({
             ...dashboardChoiceDeps(tp),
+            codexModels: def?.model ? await dashboardModels(def.framework) : null,
             store: tp.store,
             regime: () => tp.surface.currentRegime(),
             audit: (event) => tp.audit?.(event),
@@ -16981,7 +16985,7 @@ export function createRoutes(ctx: RouteContext): Router {
         res.status(503).json({ error: 'Topic profiles not wired on this server' });
         return;
       }
-      const valid = validateDashboardProfileChoice(dashboardChoiceDeps(tp), { framework: body.framework, model: body.model });
+      const valid = validateDashboardProfileChoice({ ...dashboardChoiceDeps(tp), codexModels: await dashboardModels(body.framework) }, { framework: body.framework, model: body.model });
       if (!valid.ok) {
         res.status(400).json({ ok: false, code: valid.code, error: valid.reason, ...(valid.chatPinAllowed ? { chatPinAllowed: true } : {}) });
         return;
@@ -17269,6 +17273,7 @@ export function createRoutes(ctx: RouteContext): Router {
             try {
               seed = await seedTopicProfileAtCreation({
                 ...dashboardChoiceDeps(tp),
+                codexModels: def?.model ? await dashboardModels(def.framework) : null,
                 store: tp.store,
                 regime: () => tp.surface.currentRegime(),
                 audit: (event) => tp.audit?.(event),
