@@ -144,8 +144,9 @@ async function expired() {
 
 // Linked-computer records live in their own IndexedDB database, 'instar-docs' (same shape as the
 // console's records, keyed by machineId), so the page never writes the console's 'instar-console'
-// store and the console never mistakes a documents-only key for its own. The console's records are
-// only READ here: an owner's already-approved console browser can open documents with its key.
+// store for documents and the console never mistakes a documents-only key for its own. The console's
+// records are READ here (an owner's already-approved console browser can open documents with its key)
+// and written once: when one yes on the phone also approved this browser for conversations (§3.6c).
 const DOCS_DB = 'instar-docs';
 const DOCS_STORE = 'device';
 
@@ -302,13 +303,13 @@ async function otherAddresses() {
 // the key. The page polls the nonce's status; once linked, the record becomes an active device
 // and the page opens normally.
 
-let allThreeOffered = false; // the phone showed the choice "all three" or "documents only"
+let allThreeFor = null; // the code for which the phone showed the choice "all three" or "documents only"
 let linkRun = 0; // bumps on every new code; a poll from an older code stops itself
 
 /** A code's state. POST with the nonce in the body, so it never sits in a URL (logs, history). */
 async function linkStatus(nonce) {
   const r = await fetchJson('/docs/_link/status', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ nonce }) });
-  if (r.data && r.data.consent) allThreeOffered = true;
+  if (r.data && r.data.consent) allThreeFor = nonce;
   return r;
 }
 
@@ -383,6 +384,28 @@ function linkFailed(words) {
   ]);
 }
 
+/**
+ * This browser's key for conversations, proven together with the key for documents, so one yes on the
+ * phone can open documents, dashboard and chats (§3.6c). Null means documents only, as before: an older
+ * agent, or a browser whose conversations already work with a key of their own.
+ */
+async function proveChatKey(bd, { rec, prior, data, host }) {
+  const own = (await bd.readAllRecords()).filter((r) => r && r.deviceId && r.keyPair && String(r.host || '').toLowerCase() === host);
+  for (const r of own) {
+    if (r.status === 'pending') return null;
+    const headers = await bd.signRequest({ record: r, privateKey: r.keyPair.privateKey, method: 'GET', path: '/mobile/device', timeMs: Date.now() });
+    if ((await fetchJson('/mobile/device', { headers })).status !== 401) return null;
+  }
+  const chat = (prior && prior.chat) || await bd.generateDeviceKey();
+  const chatKeyHash = await bd.keyHashOf(chat.publicKey);
+  const text = M.linkKeysText({ host: data.host || host, machineId: data.machineId, nonce: data.nonce, computerKeyHash: rec.keyHash, chatKeyHash });
+  const body = JSON.stringify({ nonce: data.nonce, chatPublicKey: chat.publicKey, proofComputer: await bd.signText(rec.keyPair.privateKey, text), proofChat: await bd.signText(chat.keyPair.privateKey, text) });
+  if (!(await keepLinkKey({ ...rec, chat }))) return null; // kept before it is sent, so the yes always finds its key here
+  const r = await fetchJson('/docs/_link/v2/keys', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body });
+  if (!r.ok || !r.data || !r.data.machineId) return null;
+  return { ...chat, keyHash: chatKeyHash, machineId: r.data.machineId, comparison: (await bd.sha256Hex(M.linkCompareText(rec.keyHash, chatKeyHash))).slice(0, 16).toUpperCase().match(/.{4}/g).join('-') };
+}
+
 async function startLink(run) {
   // The way into the dashboard never replaces a key that works: back to the dashboard, which signs with it. A key
   // store that cannot be read is no empty one either; it ends in the words below, with nothing written.
@@ -395,13 +418,15 @@ async function startLink(run) {
   // The key is made first; the record is keyed by the machine id the nonce answer names.
   const recs = await docsReadAll().catch(() => []);
   const host = location.host.toLowerCase();
-  const prior = (recs || []).find((r) => r && r.linkedFor === M.LINK_PURPOSE && r.status === 'linking' && String(r.host || '').toLowerCase() === host && r.keyPair && r.publicKey);
+  let prior = (recs || []).find((r) => r && r.linkedFor === M.LINK_PURPOSE && r.status === 'linking' && String(r.host || '').toLowerCase() === host && r.keyPair && r.publicKey);
   // An earlier code from this tab or another may already have been scanned.
-  if (prior && prior.linkNonce && Date.now() < (prior.linkDeadline || 0)) {
+  if (prior) {
     const st = await linkStatus(prior.linkNonce);
     const d = M.linkPollDecision({ httpStatus: st.status, answer: st.data, nowMs: Date.now(), deadlineMs: prior.linkDeadline });
     if (run !== linkRun) return;
-    if (d.next === 'linked') { await finishLink(bd, prior, d.deviceId, run); return; }
+    if (d.next === 'linked') { await finishLink(bd, prior, d, run); return; }
+    if (M.linkResumes(d)) { await showCode(bd, prior, prior.chat && prior.chat.comparison ? prior.chat : null, run); return; }
+    if (!M.linkKeepsKeys(d)) prior = null;
   }
   const key = prior ? { keyPair: prior.keyPair, publicKey: prior.publicKey } : await bd.generateDeviceKey();
 
@@ -416,7 +441,7 @@ async function startLink(run) {
   if (r.status === 429) { linkFailed('Too many link codes are waiting from this computer\'s network. Wait a few minutes, then try again.'); return; }
   if (!r.ok || !data || typeof data.nonce !== 'string' || typeof data.machineId !== 'string') { linkFailed(M.errorWords(r.status, data, errCtx())); return; }
 
-  // Only the page's own database: the console's records are never written from here.
+  // Only the page's own database: nothing is approved yet.
   const existing = await docsRead(data.machineId).catch(() => null);
   const slot = M.linkSlot(existing);
   const deadline = M.linkDeadline({ expiresAt: data.expiresAt, serverDate: r.headers.get('Date'), receivedAt: Date.now() });
@@ -433,28 +458,56 @@ async function startLink(run) {
     createdAt: (slot === 'reuse' && existing.createdAt) || new Date().toISOString(),
     deviceName: null,
     linkNonce: data.nonce,
+    ...(data.host && data.host !== host ? { linkHost: data.host } : {}),
     linkDeadline: deadline,
   };
-  const mine = await keepLinkKey(rec); // stored before the code is shown, so a scan always finds its key here
+  const kept = await keepLinkKey(rec); // stored before the code is shown, so a scan always finds its key here
   if (run !== linkRun) return;
-  if (!mine) { toDashboard({}); return; } // another tab linked this computer meanwhile
+  if (!kept) { toDashboard({}); return; } // another tab linked this computer meanwhile
+  const chat = await proveChatKey(bd, { rec, prior, data, host }).catch(() => null);
+  if (chat) rec.chat = chat;
+  const still = await keepLinkKey(rec);
+  if (run !== linkRun) return;
+  if (!still) { toDashboard({}); return; }
+  await showCode(bd, rec, chat, run);
+}
 
+/** The code of this record on the screen, with its keys, until the phone answers or the code ends. */
+async function showCode(bd, rec, chat, run) {
+  const { fingerprint } = rec;
   let payload;
-  try { payload = M.linkPayload({ browserPublicKey: key.publicKey, nonce: data.nonce, machineId: data.machineId, host: data.host || host }); } catch { linkFailed('Something went wrong on the agent. Try again in a moment.'); return; }
+  try { payload = M.linkPayload({ browserPublicKey: rec.publicKey, nonce: rec.linkNonce, machineId: rec.machineId, host: rec.linkHost || rec.host }); } catch { linkFailed('Something went wrong on the agent. Try again in a moment.'); return; }
   const { qrSvg } = await import('./qr-code.js');
   const W = FOR_DASHBOARD ? { ...M.LINK_WORDS, ...M.COMPUTER_WORDS, steps: [{ text: M.COMPUTER_WORDS.first }, ...M.LINK_WORDS.steps.slice(1)] } : M.LINK_WORDS;
   const code = el('div', { cls: 'link-qr' }, [qrSvg(document, payload, { scale: 6, quiet: 4, label: W.qrLabel })]);
+  const shownKey = (label, value) => [
+    el('p', { cls: 'link-eyebrow', text: label }),
+    el('p', { cls: 'link-fingerprint', attrs: { 'aria-label': `${label}: ${value.split('-').join(' ')}` }, text: value }),
+  ];
+  const keys = el('div', { cls: 'link-keys', attrs: { 'aria-live': 'polite' } }, [...shownKey(W.codeLabel, fingerprint), el('p', { cls: 'link-hint', text: W.codeHint })]);
+  // A phone that can approve all three asked: each choice has its own key, under the same heading as on the phone.
+  const showBoth = () => {
+    if (!chat || keys.dataset.both) return;
+    keys.dataset.both = '1';
+    keys.replaceChildren(...shownKey(W.bothLabel, chat.comparison), ...shownKey(W.onlyLabel, fingerprint), el('p', { cls: 'link-hint', text: W.twoCodesHint }));
+    lead.textContent = W.bothLead;
+    limits.textContent = W.bothLimits;
+    steps.lastChild.setAttribute('aria-label', `Step ${W.steps.length}: ${W.bothStep}`);
+    steps.lastChild.lastChild.textContent = W.bothStep;
+  };
   const status = el('p', { cls: 'link-status', attrs: { role: 'status', 'aria-live': 'polite' }, text: W.waiting });
   // Steps on the left, the code to scan on the right (stacked on a narrow window); each button name is shown as the app says it.
   const steps = el('ol', { cls: 'link-steps' }, W.steps.map((st, i) => el('li', { attrs: { 'aria-label': `Step ${i + 1}: ${M.linkStepText(st)}` } }, [
     el('span', { cls: 'link-step-n', text: String(i + 1), attrs: { 'aria-hidden': 'true' } }),
     el('span', { cls: 'link-step-text' }, st.button ? [st.text, el('strong', { cls: 'link-btn-name', text: st.button }), st.after || ''] : [st.text]),
   ])));
+  const lead = el('p', { cls: 'link-lead', text: W.lead });
+  const limits = el('p', { cls: 'link-limits', text: W.limits });
   linkView([
     el('header', { cls: 'link-head' }, [
       el('h1', { cls: 'link-title', text: W.title }),
-      el('p', { cls: 'link-lead', text: W.lead }),
-      el('p', { cls: 'link-limits', text: W.limits }),
+      lead,
+      limits,
     ]),
     el('div', { cls: 'link-grid' }, [
       el('section', { cls: 'link-card link-how', attrs: { 'aria-label': W.stepsTitle } }, [
@@ -464,25 +517,24 @@ async function startLink(run) {
       ]),
       el('section', { cls: 'link-card link-scan', attrs: { 'aria-label': 'Scan this code' } }, [
         code,
-        el('p', { cls: 'link-eyebrow', text: W.codeLabel }),
-        el('p', { cls: 'link-fingerprint', attrs: { 'aria-label': `${W.codeLabel}: ${fingerprint.split('-').join(' ')}` }, text: fingerprint }),
-        el('p', { cls: 'link-hint', text: W.codeHint }),
+        keys,
         el('div', { cls: 'link-wait' }, [el('span', { cls: 'link-pulse', attrs: { 'aria-hidden': 'true' } }), status]),
       ]),
     ]),
   ]);
   // A computer set up on another of the agent's addresses has its key there (§3.6): a way back.
   otherAddresses().then((p) => { if (p && run === linkRun) main.querySelector('.link-computer')?.appendChild(p); }).catch(() => { /* display only */ });
-  pollLink(bd, rec, deadline, run, status, code);
+  pollLink(bd, rec, rec.linkDeadline, run, status, code, showBoth);
 }
 
-function pollLink(bd, rec, deadline, run, statusEl, codeEl) {
+function pollLink(bd, rec, deadline, run, statusEl, codeEl, showBoth) {
   const tick = async () => {
     if (run !== linkRun || !statusEl.isConnected) return; // a newer code, or the page moved on
     const st = await linkStatus(rec.linkNonce);
     if (run !== linkRun || !statusEl.isConnected) return;
     const d = M.linkPollDecision({ httpStatus: st.status, answer: st.data, nowMs: Date.now(), deadlineMs: deadline });
-    if (d.next === 'linked') { statusEl.textContent = FOR_DASHBOARD ? M.COMPUTER_WORDS.linked : 'Linked. Opening the document…'; await finishLink(bd, rec, d.deviceId, run); return; }
+    if (d.next === 'linked') { statusEl.textContent = FOR_DASHBOARD ? M.COMPUTER_WORDS.linked : 'Linked. Opening the document…'; await finishLink(bd, rec, d, run); return; }
+    if (d.both) showBoth();
     if (d.next === 'expired') {
       codeEl.remove();
       statusEl.textContent = 'This code expired.';
@@ -496,12 +548,19 @@ function pollLink(bd, rec, deadline, run, statusEl, codeEl) {
 }
 
 /** The phone linked this key: make it an active device and open the document, without a reload. */
-async function finishLink(bd, rec, deviceId, run) {
-  const mine = await keepLinkKey(M.linkedRecord(rec, { deviceId, host: location.host }));
-  if (run !== linkRun) return;
-  if (!mine) { toDashboard({}); return; }
+async function finishLink(bd, rec, { deviceId, chatDeviceId }, run) {
+  const { keyPair, publicKey, keyHash, machineId } = rec.chat || {};
+  const end = await M.settleLink({
+    current: () => run === linkRun,
+    keepLink: () => keepLinkKey(M.linkedRecord(rec, { deviceId, host: location.host })),
+    // Approved for chats too: the console finds its conversations key where it keeps its own. If that fails, the
+    // conversations page offers to set the browser up, as before.
+    keepChat: async () => { if (chatDeviceId && machineId) await bd.writeRecord({ machineId, keyPair, publicKey, keyHash, fingerprint: await bd.fingerprintOf(publicKey), status: 'active', deviceId: chatDeviceId, host: location.host.toLowerCase(), createdAt: new Date().toISOString(), deviceName: null }).catch(() => { /* see above */ }); },
+  });
+  if (end === 'over') return;
+  if (end === 'other') { toDashboard({}); return; }
   // Who could have chosen the dashboard on the phone and took documents only is not asked again by itself.
-  if (FOR_DASHBOARD) { toDashboard({ done: allThreeOffered ? 'chosen' : 'ask' }); return; }
+  if (FOR_DASHBOARD) { toDashboard({ done: allThreeFor === rec.linkNonce ? 'chosen' : 'ask' }); return; }
   state.device = null;
   state.reopenTried = true; // a refusal right after linking shows the code again, never loops
   if (!(await loadDevice({ skipConsole: true }))) { linkFailed('This computer was linked, but its key couldn\'t be read back. Try again.'); return; }

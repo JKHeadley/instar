@@ -225,6 +225,9 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['PUT', '/mobile/imported-history/local/uploads/0123456789abcdef0123456789abcdef/files/fixture/chunks/0'],
       // The owner removes a member's computer from People (member-browser-any-computer follow-up).
       ['POST', '/mobile/team/people/u_0123/computers/d_0123/forget'],
+      // One yes for a computer's documents, dashboard and chats, and what became of it (instar-document-viewer §3.6c).
+      ['POST', '/mobile/browsers/link/v2/approve'],
+      ['POST', '/mobile/browsers/link/v2/status'],
       // The owner's approver enrollment, grant, and revocation routes (identity-security piece 3a).
       ['POST', '/mobile/approver/first'],
       ['POST', '/mobile/approver/first/confirm'],

@@ -2963,6 +2963,9 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/browsers\/link$/, statuses: active, body: 'json', ownBucket: 12, bucket: 'browser-link' },
     // Who asked for a link code (browser, address, age), shown before Face ID (§3.6a item 6).
     { method: 'POST', re: /^\/mobile\/browsers\/link\/lookup$/, statuses: active, body: 'json', ownBucket: 30, bucket: 'browser-link-lookup' },
+    // One yes for documents, dashboard and chats (instar-document-viewer §3.6c); the owner's phone only.
+    { method: 'POST', re: /^\/mobile\/browsers\/link\/v2\/approve$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'browser-link' },
+    { method: 'POST', re: /^\/mobile\/browsers\/link\/v2\/status$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 60, bucket: 'browser-link-lookup' },
     { method: 'GET', re: /^\/mobile\/browsers$/, statuses: active, body: 'none' },
     { method: 'POST', re: /^\/mobile\/browsers\/[0-9a-f-]{36}\/forget$/, statuses: active, body: 'json', ownBucket: 12, bucket: 'browser-link' },
     // Moving a document to another conversation (§4.2): owner phone, Face ID-signed challenge.

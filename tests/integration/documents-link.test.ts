@@ -48,6 +48,7 @@ function setup(tier: 'member' | 'guest' = 'member', config: Record<string, unkno
   const log = { health: 'ok' as 'ok' | 'absent' | 'unreadable', removed: new Set<string>(), failAppend: false };
   const faults: string[] = [];
   const svc = {
+    deps: { stateDir: dir },
     devices,
     machineId: () => 'm_test',
     browserOn: () => true,

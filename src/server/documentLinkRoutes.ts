@@ -5,6 +5,7 @@
  *   POST /docs/_link/nonce         (public, page)  a single-use 10-minute nonce bound to the browser's key
  *   POST /docs/_link/status        (public, page)  waiting | linked | expired, for the nonce in the body
  *   POST /mobile/browsers/link/lookup (paired phone) who asked for this code: browser, address, age
+ *   (the owner's one yes for documents, dashboard and chats: computerConsent.ts, §3.6c)
  *   POST /mobile/browsers/link     (paired phone, device-signed) link that browser to the phone's person
  *   GET  /mobile/browsers          (phone)  the person's linked computers
  *   POST /mobile/browsers/:id/forget (phone)  forget one
@@ -36,6 +37,8 @@ import { DOC_PAGE_CSP, PAGE_SHELL } from './documentPageRoutes.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { browserLimits, hasForwardingHeaders, isLoopbackHost } from './mobileBrowserDevices.js';
 import type { InstarConfig } from '../core/types.js';
+import { ComputerConsents, type LinkCode } from './computerConsent.js';
+import { CONSENT_PATH, consentHostIn } from '../core/computerConsentText.js';
 import { computerStandingIn, computersOf, computerLimitsFor, type ComputerStanding } from '../core/TeamComputers.js';
 
 export const LINK_NONCE_TTL_MS = 10 * 60_000;
@@ -53,12 +56,13 @@ export interface DocumentLinkDeps {
   machineId: () => string | null;
   isOwnHost: (host: string) => boolean;
   now?: () => number;
+  /** The owner's half-written approvals are settled from the pairing's own tick. */
+  onConsents?: (c: ComputerConsents) => void;
 }
 
-interface Nonce {
-  key: string; host: string; expiresAt: number; state: 'waiting' | 'linked'; deviceId?: string;
+interface Nonce extends LinkCode {
   /** Who asked for this code (informational, shown on the phone before Face ID). */
-  client: string; browser: string; issuedAt: number;
+  client: string; issuedAt: number;
 }
 
 /** What the phone is told about who asked for a code (§3.6a item 6). Informational only. */
@@ -175,12 +179,16 @@ export function computerAllowance(svc: MobilePairingService, personKey: string, 
 }
 
 /** A link's signed request body, parsed once (null when unreadable). */
-function linkBodyOf(l: { signed: { bodyB64: string } }): { browserPublicKey?: unknown; host?: unknown } | null {
-  try { const v = JSON.parse(Buffer.from(l.signed.bodyB64, 'base64url').toString('utf8')) as unknown; return v && typeof v === 'object' ? v as { browserPublicKey?: unknown; host?: unknown } : null; } catch { return null; } // @silent-fallback-ok — unreadable names nothing
+function linkBodyOf(l: Extract<MachineEvent, { type: 'browser-bind' }>): { browserPublicKey?: unknown; host?: unknown } | null {
+  try {
+    const v = JSON.parse(Buffer.from(l.signed.bodyB64, 'base64url').toString('utf8')) as { version?: unknown; browserPublicKey?: unknown; host?: unknown } | null;
+    if (!v || typeof v !== 'object') return null;
+    return v.version === 2 ? { browserPublicKey: v.browserPublicKey, host: consentHostIn(v, l) } : v;
+  } catch { return null; } // @silent-fallback-ok — unreadable names nothing
 }
 
 /** The browser key a link's signed request names. */
-function linkedKeyOf(l: { signed: { bodyB64: string } }): string | null {
+function linkedKeyOf(l: Extract<MachineEvent, { type: 'browser-bind' }>): string | null {
   const k = linkBodyOf(l)?.browserPublicKey;
   return typeof k === 'string' ? k : null;
 }
@@ -207,7 +215,7 @@ export function verifyBrowserLink(
   // Exactly the phone key that signed the link: never a newer (or other) key of that phone.
   if (phone.keyHash !== link.linkedByKeyHash || deviceKeyHashOf(phone.publicKey) !== link.linkedByKeyHash) return false;
   const raw = Buffer.from(link.signed.bodyB64, 'base64url');
-  let body: { browserPublicKey?: unknown; expiresAt?: unknown };
+  let body: { version?: unknown; statement?: unknown; browserPublicKey?: unknown; expiresAt?: unknown };
   try { body = JSON.parse(raw.toString('utf8')); } catch { return false; } // @silent-fallback-ok — an unreadable request links nothing
   if (typeof body.browserPublicKey !== 'string' || deviceKeyHashOf(body.browserPublicKey) !== link.keyHash) return false;
   // The same moment, not the same spelling: the iPhone app signs an expiry without milliseconds, and rows
@@ -218,7 +226,10 @@ export function verifyBrowserLink(
   let sig: Buffer;
   try { sig = Buffer.from(link.signed.sig, 'base64url'); } catch { return false; } // @silent-fallback-ok — malformed is invalid
   if (!isStrictLowSDer(sig)) return false;
-  const message = canonicalString(link.linkedByDeviceId, link.signed.host, 'POST', '/mobile/browsers/link', link.signed.timeMs, raw);
+  // One yes for documents, dashboard and chats was signed for its own address and names its own terms.
+  const together = body.version === 2;
+  if (together && (link.boundTo !== OWNER_LINKED || link.scope !== 'documents' || !consentHostIn(body, link))) return false;
+  const message = canonicalString(link.linkedByDeviceId, link.signed.host, 'POST', together ? CONSENT_PATH : '/mobile/browsers/link', link.signed.timeMs, raw);
   try { return crypto.verify('sha256', Buffer.from(message), { key, dsaEncoding: 'der' }, sig); } catch { return false; } // @silent-fallback-ok — malformed is invalid
 }
 
@@ -305,7 +316,7 @@ export function sweepLinkedBrowsers(svc: MobilePairingService, now: number): num
 
 export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
   const router = Router();
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? (() => Date.now());
   const nonces = new Map<string, Nonce>();
   const mints: Array<{ at: number; client: string }> = [];
   const prune = (): void => { const t = now(); for (const [k, v] of nonces) if (v.expiresAt + 60_000 <= t) nonces.delete(k); };
@@ -315,6 +326,13 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     res.status(503).json({ error: 'documents-off' });
     return true;
   };
+  const consents = new ComputerConsents({
+    enabled: () => isDocumentsEnabled(deps.config()), pairing: deps.pairing, machineId: deps.machineId, codes: nonces, now, forget: forgetLinkedBrowser,
+    limits: () => browserLimits(deps.config() as InstarConfig),
+    allowance: (svc, t) => ownerComputerAllowance(svc, browserLimits(deps.config() as InstarConfig), t),
+  });
+  consents.mount(router);
+  deps.onConsents?.(consents);
   const phoneOf = (req: Request): string | null => (req as Request & { instarPrincipal?: { kind: string; deviceId?: string } }).instarPrincipal?.deviceId ?? null;
 
   // ── The page side (public: the computer has no credential yet) ──────────────────────
@@ -367,10 +385,15 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     res.setHeader('Cache-Control', 'no-store');
     if (req.headers['x-instar-request'] !== '1') { res.status(403).json({ error: 'missing-request-header' }); return; }
     const raw = (req.body ?? {}).nonce;
-    const n = typeof raw === 'string' && raw.length <= 64 ? nonces.get(raw) : undefined;
-    if (!n) { res.json({ state: 'expired' }); return; }
-    if (n.state === 'linked') { res.json({ state: 'linked', deviceId: n.deviceId }); return; }
-    res.json({ state: n.expiresAt > now() ? 'waiting' : 'expired' });
+    const asked = typeof raw === 'string' && raw.length <= 64 ? raw : null;
+    const n = asked ? nonces.get(asked) : undefined;
+    if (n?.state === 'linked' && n.deviceId) { res.json({ state: 'linked', deviceId: n.deviceId, ...(n.consent ? { consent: 2 } : {}) }); return; } // `consent`: the phone could choose all three and took documents only
+    // One yes for all three answers from its own record: this list of codes is empty after a restart.
+    const yes = asked && (!n || n.state === 'linked') ? consents.forPage(asked) : null;
+    if (yes || !n) { res.json(yes ?? { state: 'expired' }); return; }
+    // `consent: 2`: a phone that shows all three asked and may still answer, so the page shows the key for the two keys too.
+    const open = n.consent && !n.consent.refused && Date.parse(n.consent.answerBy) > now();
+    res.json({ state: n.expiresAt > now() ? 'waiting' : 'expired', ...(open ? { consent: 2 } : {}) });
   });
 
   // ── The phone side (device-signed through DEVICE_ALLOWLIST) ────────────────────────
@@ -386,10 +409,12 @@ export function createDocumentLinkRoutes(deps: DocumentLinkDeps): Router {
     if (!svc || !phone) { res.status(503).json({ error: 'pairing-unavailable' }); return; }
     if (!svc.browserOn()) { res.status(503).json({ error: 'browser-devices-off', detail: 'Linking a computer is turned off on this agent.' }); return; }
     if (!linkerOf(svc, phone)) { res.status(403).json({ error: 'member-phone-required' }); return; }
-    const b = (req.body ?? {}) as { nonce?: unknown; browserPublicKey?: unknown };
+    const b = (req.body ?? {}) as { nonce?: unknown; browserPublicKey?: unknown; consent?: unknown };
     const n = typeof b.nonce === 'string' ? nonces.get(b.nonce) : undefined;
     if (!n || n.state !== 'waiting' || n.expiresAt <= now() || n.key !== b.browserPublicKey) { res.status(410).json({ error: 'link-code-expired', detail: 'This code has expired. Show a new code on the computer.' }); return; }
-    res.json({ state: 'waiting', fingerprint: linkFingerprint(n.key), host: n.host, expiresAt: new Date(n.expiresAt).toISOString(), requester: requesterOf(n) });
+    const consent = consents.offer(svc, phone.id, b.nonce as string, n, b.consent, req);
+    if (consent === 'changed') { res.status(409).json({ error: 'consent-changed', detail: 'This approval was started by another version of the app. Show a new code on the computer.' }); return; }
+    res.json({ state: 'waiting', fingerprint: linkFingerprint(n.key), host: n.host, expiresAt: new Date(n.expiresAt).toISOString(), requester: requesterOf(n), ...(consent ? { consent } : {}) });
   });
 
   router.post('/mobile/browsers/link', (req, res) => {

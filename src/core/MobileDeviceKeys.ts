@@ -764,6 +764,32 @@ export class DeviceRegistry {
     return { ok: true, device };
   }
 
+  /** The owner's browsers that count towards `maxBrowsers`, linked computers included. */
+  ownerBrowserCount(ledgerRevokedKeyHashes: ReadonlySet<string>): number {
+    return this.list().filter((d) => isBrowserDevice(d) && (d.status === 'pending' || d.status === 'active') && (d.role ?? 'owner') !== 'team'
+      && !(d.browserPublicKey && ledgerRevokedKeyHashes.has(keyHashOf(d.browserPublicKey)))).length;
+  }
+
+  /**
+   * The records one yes creates, active, in ONE write: all of them or none (instar-document-viewer §3.6c).
+   * True when they stand, also when an earlier pass wrote them; false when a key is held by another
+   * record or one of them was taken away since. Throws when the file cannot be read or written.
+   */
+  addApprovedTogether(rows: DeviceRecord[], session: string): boolean {
+    const f = this.normalize(this.readStrict());
+    const here = rows.map((r) => f.devices.find((d) => d.id === r.id));
+    // The same rows again: only if each still is what was approved, key and approval alike. Labels and notices may have changed.
+    const fixed = (d: DeviceRecord) => JSON.stringify([d.browserPublicKey, d.host, d.approvedBy, d.approvedAt, d.linkedByKeyHash ?? null, d.linkExpiresAt ?? null,
+      d.dashboardGrant?.id ?? null, d.dashboardGrant?.keyHash ?? null, d.setUpUnder?.computerId ?? null, d.setUpUnder?.grantId ?? null]);
+    if (here.every(Boolean)) return here.every((d, i) => d!.status === 'active' && fixed(d!) === fixed(rows[i]!));
+    if (here.some(Boolean) || rows.some((r) => f.devices.some((d) => keysOf(d).includes(r.browserPublicKey!)))) return false;
+    f.devices.unshift(...rows);
+    f.browserSetups = [...(f.browserSetups ?? []), { deviceId: rows[0]!.id, at: this.now(), session }];
+    this.write(f);
+    this.activated(rows[0]!);
+    return true;
+  }
+
   /**
    * A member's computer waiting for the owner's code (member-browser-any-computer §3.3.1): a pending
    * browser record for that person, documents-scoped, its intended binding fixed now. One synchronous

@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-one-yes-for-a-linked-computer",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T13:26:56.233Z",
+  "artifactPath": "upgrades/side-effects/group-one-yes-for-a-linked-computer.md",
+  "artifactSha256": "a06cb3c2bf5e62667c105a7d4088132d110a5b1cdd7a3d7e522fe946d48f0916",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "dashboard/docs/doc-page.js",
+    "src/core/MobileDeviceKeys.ts",
+    "src/core/computerConsentText.ts",
+    "src/data/awareness/instar-documents.md",
+    "src/server/AgentServer.ts",
+    "src/server/computerConsent.ts",
+    "src/server/documentLinkRoutes.ts",
+    "src/server/linkedDashboard.ts",
+    "src/server/middleware.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/integration/documents-link.test.ts",
+    "tests/unit/documents-link-words.test.ts",
+    "tests/unit/mobile-session-terminal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One yes opens three rights of the owner, so the text that is signed, the moment of writing and every end of it are touched and read twice.",
+  "eli16Path": "upgrades/side-effects/one-yes-for-a-linked-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-yes-for-a-linked-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "81c1946895f83a08f55c1b4cec403fa35193c421b82be4e165276aa32f9e6bb5",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-27T13:26:57.106Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
