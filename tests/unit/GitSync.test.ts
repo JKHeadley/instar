@@ -526,6 +526,27 @@ describe('GitSyncManager', () => {
       expect(addCalls[0][2]).toMatchObject({ input: '/path/a\0/path/b\0' });
     });
 
+    it('keeps an untracked tmp folder and tracked edits inside it local while staging a neighbour', async () => {
+      // Use the production patterns for this manager only.
+      const module = '../../src/core/FileClassifier.js';
+      const { FileClassifier } = await vi.importActual<typeof import('../../src/core/FileClassifier.js')>(module);
+      const mock = await import('../../src/core/FileClassifier.js');
+      vi.mocked(mock.FileClassifier).mockImplementationOnce(config => new FileClassifier(config));
+      const manager = new GitSyncManager(createConfig({ autoPush: false }));
+      const neighbour = '.instar/tmp-notes.md';
+      for (const local of ['?? .instar/tmp/', ' M .instar/tmp/export.bin']) {
+        vi.mocked(execFileSync).mockClear().mockImplementation((_cmd, args) => {
+          const verb = (args as string[])[0];
+          if (verb === 'status') return local + '\0 M ' + neighbour + '\0';
+          if (verb === 'diff') return neighbour;
+          return '';
+        });
+        expect(manager.commitAndPush('sync')).toBe(true);
+        const adds = vi.mocked(execFileSync).mock.calls.filter(([, args]) => (args as string[])[0] === 'add');
+        expect(adds.map(([, args]) => args)).toEqual([['add', neighbour]]);
+      }
+    });
+
     it('stages 5000 tracked deletions and an edit in one add without staging excluded files', () => {
       const manager = new GitSyncManager(createConfig({ autoPush: false }));
       const names = Array.from({ length: 5000 }, (_, i) =>

@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-26T22:44:52.199Z",
+  "slug": "group-undelivered-list-temporary-files-prompt-wait",
+  "headCommit": "4aed1c0c7346397697ea78d032a11c6a1776b759",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/FileClassifier.ts",
+      "src/messaging/MessageStore.ts",
+      "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "92a4050c59f111673891b9247b0777f36b9d4c064be040ffd48761ad609ac863",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-26T22-44-27-871Z-group-undelivered-list-temporary-files-prompt-wait-bada9fc9.json",
+      "hash": "abdf2191c6d1453af7aaa8d4bf39d8e9ca9f4d7c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-undelivered-list-temporary-files-prompt-wait.md",
+      "hash": "3d8808cc6c9d5757ade166e6d4282b3eb7f35d51",
+      "stagedHash": "3d8808cc6c9d5757ade166e6d4282b3eb7f35d51"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 77
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "e05fe4860682ca46fe4b6ff3c6ea24ff7c98edb1",
+        "stagedBlob": "17b00cf97ca9e18aa033a71d4b5270241c85cd41"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 20,
+        "deleted": 26,
+        "baseBlob": "a23d123e44168d7da7901224d02e0a2b068e1a7a",
+        "stagedBlob": "203e68889f6932be2f4237af65e52132feb3be85"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "86d594d77b105b45835bff99f2a56f6d376bebb1",
+        "stagedBlob": "0829370e80ccf4dfc47ac7476ba0fa5bc3c99e18"
+      }
+    ]
+  }
+}

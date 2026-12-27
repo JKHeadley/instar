@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-undelivered-list-temporary-files-prompt-wait",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-26T22:44:27.871Z",
+  "artifactPath": "upgrades/side-effects/group-undelivered-list-temporary-files-prompt-wait.md",
+  "artifactSha256": "b90b8204ccd2d5afacbb7705597438dac8bf2b3f8e7864f422ad162916ebe0fb",
+  "coveredFiles": [
+    "src/core/FileClassifier.ts",
+    "src/messaging/MessageStore.ts",
+    "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts",
+    "tests/unit/GitSync.test.ts",
+    "tests/unit/message-store.test.ts",
+    "tests/unit/providers/adapters/anthropic-interactive-pool/promptRunner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/undelivered-list-temporary-files-prompt-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-undelivered-list-temporary-files-prompt-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "92a4050c59f111673891b9247b0777f36b9d4c064be040ffd48761ad609ac863",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-26T22:44:28.301Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
