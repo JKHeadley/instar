@@ -126,7 +126,7 @@ export const HEALTH_RULES: readonly HealthRule[] = [
   { key: 'SessionManager.monitorTick.reroutedLoginExpired', impact: 'user-affecting', title: 'A sign-in ran out', detail: 'A session stopped because its account needs signing in again.', action: ACCOUNTS },
   { key: 'health:claude-key', impact: 'user-affecting', title: 'The Claude key stopped working', detail: 'Work that depends on it can’t run while it’s failing.', action: ACCOUNTS },
   { key: 'health:sessions-full', impact: 'user-affecting', requiresUserAction: false, title: 'All session slots are in use', detail: 'New work has to wait until a session finishes.', action: SESSIONS },
-  { key: 'health:job-failures', impact: 'user-affecting', title: 'Scheduled jobs keep failing', detail: 'Work that should run on its own is not getting done.', action: SCHEDULE },
+  { key: 'health:job-failures', impact: 'user-affecting', requiresUserAction: false, title: 'Scheduled jobs keep failing', detail: 'Work that should run on its own is not getting done.', action: SCHEDULE },
   { key: 'health:whatsapp', impact: 'user-affecting', title: 'WhatsApp isn’t connected', detail: 'Messages sent to me through WhatsApp won’t reach me until this is fixed.', action: null },
 
   // ── Internal: handled, or no effect on the person ──
@@ -290,8 +290,7 @@ export function signalsFromHealth(health: unknown): HealthSignal[] {
   const max = num(sessions.max);
   if (current !== null && max !== null && current >= max) out.push({ id: 'health:sessions-full', detail: `All ${max} session slots are in use, so new work has to wait until one finishes.` });
   const failures = num(h.consecutiveJobFailures);
-  if (failures !== null && failures >= 5) out.push({ id: 'health:job-failures', detail: `${failures} failures in a row across scheduled jobs, so work that should run on its own is not getting done.`,
-    ...((num(h.jobFailuresNoAgentTold) ?? failures) < 5 ? { requiresUserAction: false as const } : {}) });
+  if (failures !== null && failures >= 5) out.push({ id: 'health:job-failures', detail: `${failures} failures in a row across scheduled jobs, so work that should run on its own is not getting done.` });
   if (rec(h.claudeKey).status === 'dead') out.push({ id: 'health:claude-key' });
   if (rec(h.whatsapp).state === 'disconnected') out.push({ id: 'health:whatsapp' });
   const review = rec(rec(h.systemReview).lastReview);

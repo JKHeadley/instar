@@ -1,6 +1,6 @@
 /**
- * Feature-is-alive proof: a scheduled job that keeps failing reaches one agent session, and only then leaves the
- * person's Needs-you list (it stays under Health). Real scheduler, real server, real /health and /needs reads.
+ * Feature-is-alive proof: a scheduled job that keeps failing stays under Health, whether or not an agent
+ * receives the repair notice. Real scheduler, real server, real /health and /needs reads.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ const job: JobDefinition = {
   expectedDurationMinutes: 1, model: 'haiku', execute: { type: 'script', value: 'false' }, tags: ['owner:echo-momentum'],
 };
 
-async function boot(reached: boolean) {
+async function boot(reached: boolean, scheduled = job) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'job-owner-e2e-'));
   cleanups.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/job-failure-owner-alive.test.ts' }));
   const stateDir = path.join(dir, '.instar');
@@ -41,16 +41,17 @@ async function boot(reached: boolean) {
   } as unknown as InstarConfig;
   const state = new StateManager(stateDir);
   const sessionManager = createMockSessionManager() as any;
+  sessionManager.listRunningSessions = () => [{ tmuxSession: 'echo-momentum', name: 'echo-momentum', id: 'repair', status: 'running', startedAt: new Date().toISOString() }];
   sessionManager.on = () => undefined;
   const scheduler = new JobScheduler(config.scheduler, sessionManager, state, stateDir);
-  (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [job];
+  (scheduler as unknown as { jobs: JobDefinition[] }).jobs = [scheduled];
   const send = vi.fn(async (_session: string, _subject: string, _body: string) => reached);
   scheduler.setFailureOwnerNotifier({ fallbackSession: () => null, send });
   scheduler.setMessenger({ send: async () => ({ delivered: false, recorded: true, quietId: 'q' }) } as never);
   for (let n = 1; n <= 6; n++) {
     state.saveJobState({ slug: job.slug, lastRun: new Date().toISOString(), lastResult: 'failure', consecutiveFailures: n } as never);
     await (scheduler as unknown as { alertOnConsecutiveFailures(j: JobDefinition, n: number, e: string): Promise<void> })
-      .alertOnConsecutiveFailures(job, n, 'script failed');
+      .alertOnConsecutiveFailures(scheduled, n, 'script failed');
   }
   const server = new AgentServer({ config, sessionManager, state, scheduler });
   cleanups.push(() => server.stop());
@@ -64,7 +65,7 @@ async function boot(reached: boolean) {
 }
 
 describe('a job that keeps failing', () => {
-  it('reaches its owner session once, then leaves the Needs-you list and stays under Health', async () => {
+  it('reaches its owner session once and stays under Health without asking the person', async () => {
     const { get, send } = await boot(true);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toBe('echo-momentum');
@@ -77,11 +78,21 @@ describe('a job that keeps failing', () => {
     expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(false);
   });
 
-  it('stays on the Needs-you list while no agent session has it', async () => {
+  it('stays under Health and off the Needs-you list when no agent session has it', async () => {
     const { get } = await boot(false);
+    const health = await get('/mobile/health-issues');
+    expect(health.status).toBe(200);
+    expect(health.body.issues).toContainEqual(expect.objectContaining({ id: 'health:job-failures', requiresUserAction: false }));
     const needs = await get('/needs');
     expect(needs.status).toBe(200);
-    expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(true);
+    expect(needs.body.sources.find((s: { id: string }) => s.id === 'health').state).toBe('ok');
+    expect(needs.body.items.some((i: { title: string }) => i.title === 'Scheduled jobs keep failing')).toBe(false);
+  });
+
+  it('keeps an unassigned outage in Health after the running agent accepts it once', async () => {
+    const { get, send } = await boot(true, { ...job, tags: [] });
+    expect(send.mock.calls.map(c => c[0])).toEqual(['echo-momentum']);
+    expect((await get('/mobile/health-issues')).body.issues).toContainEqual(expect.objectContaining({ id: 'health:job-failures', requiresUserAction: false }));
   });
 
   it('the production boot hands the scheduler the agent message router', () => {
