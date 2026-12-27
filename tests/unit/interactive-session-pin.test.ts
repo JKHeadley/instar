@@ -130,6 +130,15 @@ describe('interactive session pinning (B1) — unit', () => {
     expect(codex.mock.calls.map(([ctx]) => ctx?.avoidAccountId)).toEqual(['acct-ended', undefined]);
   });
 
+  it('marks a new Codex session started without a text, and no other', async () => {
+    vi.spyOn(manager as unknown as { handleReadyAndInject(): Promise<void> }, 'handleReadyAndInject').mockResolvedValue(undefined);
+    const mark = async (text: string | undefined, name: string, options: Parameters<typeof manager.spawnInteractiveSession>[2]) =>
+      (recordFor(await manager.spawnInteractiveSession(text, name, options)) as unknown as { startedWithoutText?: boolean }).startedWithoutText;
+    expect(await mark(undefined, 'silent-codex', { framework: 'codex-cli' })).toBe(true);
+    expect(await mark('hello', 'spoken-codex', { framework: 'codex-cli' })).toBeUndefined();
+    expect(await mark(undefined, 'silent-claude', { framework: 'claude-code' })).toBeUndefined();
+  });
+
   it('an explicit caller configHome/accountId WINS over the resolver (account-swap path)', async () => {
     // Resolver would pick acct-a, but the caller explicitly pins acct-swap.
     manager.setSpawnAccountResolver(() => ({ configHome: '/h/.claude-pool-a', accountId: 'acct-a' }));
