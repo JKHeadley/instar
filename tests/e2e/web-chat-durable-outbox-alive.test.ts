@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -186,13 +187,17 @@ async function settle(browser: ChromeCdpReloginBrowser) {
 }
 
 describe('durable web outbox — real Chrome and production native HTTP lifecycle', () => {
-  it('opens a previously read conversation before browser status answers and hides it at known expiry', async () => {
+  // Never to land: 40 times at rest, 40 times with every processor busy.
+  const busy: ReturnType<typeof spawn>[] = [];
+  afterAll(() => { for (const b of busy.splice(0)) b.kill('SIGKILL'); });
+  it.each(Array.from({ length: 80 }, (_, n) => n))('opens a previously read conversation, time %i', async (n) => {
+    if (n === 40) for (let i = 0; i < os.cpus().length; i++) busy.push(spawn(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),900000);(function f(){const e=Date.now()+50;while(Date.now()<e);setImmediate(f)})()'], { stdio: 'ignore' }));
     const fixture = await boot();
     const { browser } = await open(fixture);
     const key = await conversation(browser);
     await admit(browser, key, 'Confirmed text from a signed read');
     expect((await settle(browser)).accepted).toBeTruthy();
-    const result = await browser.runInPage<any>(`(async()=>{
+    const result = await browser.runInPage<any>(`(async()=>{try{
       const ref=${JSON.stringify('app:' + key)};
       const query='c='+encodeURIComponent(ref);
       localStorage.setItem('instar_token',${JSON.stringify(TOKEN)});
@@ -208,7 +213,9 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
           if(await predicate())return;
           await new Promise(resolve=>requestAnimationFrame(resolve));
         }
-        throw new Error('The expected chat state did not appear');
+        const v=page.view,sv=page.saved;let rd;try{rd=JSON.stringify(await sv?.read(device.record,ref))}catch(e){rd='threw '+(e.stack||e)}
+        let ls;try{ls=JSON.stringify(await sv?.list())}catch(e){ls='threw '+(e.stack||e)}
+        throw new Error('never came: '+predicate+' | state '+JSON.stringify({outcome:page.startOutcome,live:page.live,visible:page.savedPageVisible,app:!!page.pageEl,savedCurrent:sv?.current(),savedEnded:sv?.disposed(),read:rd,list:ls,rec:device.record?.status,view:v&&{ready:v.historyReady,missing:v.historyMissing,err:v.historyError,n:v.list?.length,texts:v.list?.map(b=>[b.id,b.side,String(b.text).slice(0,40)])},keys:Object.keys(localStorage),fence:localStorage.getItem('instar_chat_history_fence'),end:localStorage.getItem('instar_chat_session_end'),calls:performance.getEntriesByType('resource').slice(-25).map(e=>e.name.replace(location.origin,'').slice(0,90)+' '+e.responseStatus+' '+Math.round(e.startTime)),now:Math.round(performance.now())})+' | the page showed: '+main.textContent.slice(0,600));
       }
       let page=visit(query);
       await until(async()=>page.saved && (await page.saved.read(device.record,ref))?.rows.some(r=>r.text==='Confirmed text from a signed read'));
@@ -239,7 +246,8 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
       const hidden=!main.textContent.includes('Confirmed text from a signed read')&&!main.querySelector('.chat-row');
       page.dispose();window.fetch=realFetch;
       return {held,list,missing,navigated,direct,offline,hidden};
-    })()`);
+    }catch(error){return {failed:String(error?.stack||error)}}})()`);
+    if (result.failed) throw new Error(result.failed);
     expect(result).toMatchObject({ list: true, missing: true, navigated: true, direct: true, offline: true, hidden: true });
     expect(result.held).toBeGreaterThanOrEqual(2);
   }, 90_000);
