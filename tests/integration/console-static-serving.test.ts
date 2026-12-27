@@ -64,6 +64,15 @@ describe('console served beside the legacy dashboard', () => {
     expect(res.headers['cache-control']).toBe('no-cache');
   });
 
+  it('serves opening text without a blocking stylesheet and keeps the no-script help separate', async () => {
+    server = await boot();
+    const { body } = await get(server.url, '/dashboard/console/');
+    expect(body).toContain('Opening your dashboard…');
+    expect(body).toContain('Still waiting? Check your connection and reload this page.');
+    expect(body).not.toMatch(/<link[^>]*rel="stylesheet"/);
+    expect(body).toContain('<noscript>The Instar console needs JavaScript.');
+  });
+
   it('GET /dashboard/console redirects to the trailing-slash page', async () => {
     server = await boot();
     const res = await get(server.url, '/dashboard/console');
