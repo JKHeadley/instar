@@ -75,6 +75,15 @@ export const CHIEF_OF_STAFF_NO_OWNER_NOTICE = {
 } as const;
 
 /**
+ * The projects whose work the loop may start again by itself: the owner's own list, else every project (undefined)
+ * on a development agent and none anywhere else. Switching the feature on is no yes to starting work; a project the
+ * owner resumes or reopens needs no entry (`mayRestart`).
+ */
+export function chiefOfStaffRestartList(configured: string[] | undefined, developmentAgent: boolean | undefined): string[] | undefined {
+  return Array.isArray(configured) ? configured : developmentAgent ? undefined : [];
+}
+
+/**
  * Wraps the live switch so the "on but no owner" state is reported once per episode (again only
  * after an owner appeared and went away), never once per tick.
  */

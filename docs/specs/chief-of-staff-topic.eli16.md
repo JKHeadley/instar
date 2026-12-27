@@ -22,7 +22,7 @@ To answer, it looks at facts first: merged code, checklist items, whether a sess
 
 Then it acts:
 
-- **Stalled** → it restarts the work. If a session is alive it tells it to continue toward the goal. If nothing is running, it starts a bounded work session (up to 4 hours by default). This is the job the owner does by hand today. An owner can name the projects this applies to (`chiefOfStaff.restartProjects`, with the day they started it again, which the page then shows); the others are then only checked and shown, unless the owner resumes or reopens one.
+- **Stalled** → it restarts the work. If a session is alive it tells it to continue toward the goal. If nothing is running, it starts a bounded work session (up to 4 hours by default). This is the job the owner does by hand today. An owner can name the projects this applies to (`chiefOfStaff.restartProjects`, with the day they started it again, which the page then shows); the others are then only checked and shown, unless the owner resumes or reopens one. On an ordinary agent, not our own development agent, switching the Chief of Staff on is not enough for that: it checks and shows, and starts nothing until the owner names or resumes a project. Then only that project is started again.
 - **Drifting** → it reminds the project of its goal and what's left, and asks it to get back on track or explain.
 - **Waiting on Justin** → it collects the question into one daily note with a tap-to-answer button where possible.
 - **Says it's done** → it checks the claim against the checklist. Facts it can verify itself, it verifies. Anything that needs a human opinion goes to Justin as a one-tap confirm. Only then does the project close. One tap reopens it if that was wrong.
@@ -42,7 +42,7 @@ A follow-up robot that restarts things forever would be worse than no robot. So:
 
 ## How it talks to Justin
 
-One short note a day, at 8am by default. It has at most three sections: what needs you, what changed (as counts, with detail only for failures), and what the Chief of Staff can't see. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes. The link under a project opens its conversation in Telegram when it has one there, otherwise its page on the dashboard.
+One short note a day, at 8am by default. It has at most three sections: what needs you, what changed (as counts, with detail only for failures), and what the Chief of Staff can't see. If nothing changed and nothing needs him, it sends nothing at all. The one exception is a single line the day before it would pause itself, because that line is actionable, and it is left out when no project is tracked. It tries once a day, even if the sending seemed to fail. A question that stood in two notes without an answer is no longer repeated there; it stays on the project's page and comes back when he acts or something changes. The link under a project opens its conversation in Telegram when it has one there, otherwise its page on the dashboard.
 
 Urgent messages are limited to three a day and only for things like "I can't restart anything because the quota gate keeps refusing."
 
@@ -59,7 +59,7 @@ An Instar agent can run on more than one computer. All of the Chief of Staff's m
 1. A throwaway test agent with fake projects proves every behaviour: restart, redirect, stand-down, verifying "done", the brakes, the pause and resume, and a machine hand-off.
 2. Then a one-week pilot on Echo with 3 to 5 real projects. Step one of the pilot is a clean-up list over the current 24 active projects (keep with a goal, merge, or archive) that Justin approves in one go. Nothing with a live session or a recent message can be proposed for archive.
 3. Pilot success is measured, not recalled: Justin didn't have to manually restart anything, most restarts were followed by real progress, and nothing closed had to be reopened.
-4. After that, every agent gets it, dark first, then on by default once a scheduled day-14 check writes the graduation record.
+4. After that, every agent gets it, dark first, then on by default only after the owner has read the measured results and said yes. The Chief of Staff writes those results down once, by itself, when its first project is two weeks old. What nobody measured is named as not measured, and it never gives itself a pass.
 
 ## What review changed
 

@@ -13,6 +13,7 @@ import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, applyV
 
 import { resolveOwnerNeedsWaitIdentity } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { ownerNeedsAskKey } from '../../src/core/OwnerNeedsWithdrawal.js';
+import { chiefOfStaffRestartList } from '../../src/core/chiefOfStaffOwner.js';
 
 const CK = 'telegram:141014';
 const T0 = Date.parse('2026-11-10T08:05:00Z'); // 08:xx so the note clock is "due" when localHour says 8
@@ -288,6 +289,18 @@ describe('ChiefOfStaffLoop — gates', () => {
     renew(w, T0 - H, true); expect(loop(w).lease(T0).live).toBe(true);
     expect(loop(w).lease(T0 + 72 * H).live).toBe(false);
   });
+  it('the one line before a pause goes out only while a project is tracked', async () => {
+    const run = async (tracked: boolean) => {
+      const w = world({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'work goes on' } });
+      if (tracked) bind(w);
+      renew(w, T0 - 60 * H); // 72 h lease: 12 h are left
+      const l = loop(w); await l.tick();
+      expect(l.status().lease.live).toBe(true);
+      return w.notes;
+    };
+    expect(await run(true)).toEqual([expect.stringMatching(/^Nothing new needs you\. I pause in about 12h/)]);
+    expect(await run(false)).toEqual([]);
+  });
   it('recordRenewal writes a renewal signed by this machine', async () => {
     const w = world(); const l = loop(w);
     expect(l.recordRenewal({ renewedVia: 'telegram', principal: 'owner:1', sign: (c) => `sig:${c.length}` })).toBe(true);
@@ -320,6 +333,24 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
       const unset = live({ judge }); await loop(unset).tick();
       expect(unset.claims, verdict).toHaveLength(1);
     }
+  });
+  it('switched on by hand on an ordinary agent: nothing is started; naming or resuming one project starts only that one', async () => {
+    const OTHER = 'telegram:77';
+    const started = async (list: string[] | undefined, act: (w: World) => void = () => {}) => {
+      const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' } });
+      w.j.emit('m_a')(`binding:${OTHER}`, buildBindingPut({ conversationKey: OTHER, goal: 'Another thing', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: {}, confirmedBy: 'owner', confirmedAt: new Date(T0 - H).toISOString(), initiativeId: 'init-2' } as never));
+      act(w);
+      await loop(w, { restartProjects: chiefOfStaffRestartList(list, false) ?? null }).tick();
+      expect(checks(w)).toEqual(['stalled', 'stalled']); // both are still checked
+      return w.claims.map((c) => c.conversationKey);
+    };
+    expect(await started(undefined)).toEqual([]);
+    expect(await started([OTHER])).toEqual([OTHER]);
+    const rec = { who: 'owner:1', at: new Date(T0 - H).toISOString(), quote: 'please go on', messageRef: 'telegram:1:2' };
+    expect(await started(undefined, (w) => {
+      const h = boundProjects(w.j.entries).find((p) => p.conversationKey === OTHER)!.binding.bindingHlc!;
+      w.j.emit('m_a')('lc:1', buildOwnerPauseEvent(OTHER, 'owner-resume', h, rec, 'a'.repeat(16)));
+    })).toEqual([OTHER]);
   });
   it('an owner who resumes or reopens a project needs no entry in restartProjects; a pause alone opens nothing', async () => {
     const judge: JudgeOutput = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
@@ -856,5 +887,29 @@ describe('project roster daily record hook (project-roster-shadow-inventory spec
     await l.tick();
     expect(l.status().lastError).toBeNull();
     expect(logs.some((m) => m.includes('roster daily run failed'))).toBe(true);
+  });
+});
+
+describe('the one dated maturation record', () => {
+  const records = (w: World) => w.j.entries.filter((e) => e.data.recordType === 'graduation');
+  const complete = (w: World, read: () => UnionEntry[] | null = () => w.j.entries.slice()) => ({ journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), loadUnionComplete: read } });
+  it('is written once from day 14, shown in the status, and tells nobody', async () => {
+    const w = world({ hour: 3 }); bind(w);
+    const l = loop(w, {}, complete(w));
+    await l.tick(); expect(records(w)).toHaveLength(0);
+    w.now += 15 * 24 * H; const told = w.immediates.length + w.notes.length;
+    await l.tick(); w.now += 7 * H; await l.tick();
+    expect(records(w)).toHaveLength(1);
+    expect(records(w)[0].data).toMatchObject({ decision: 'incomplete', date: '2026-11-25' });
+    expect(l.status().graduation).toMatchObject({ decision: 'incomplete' });
+    expect(w.immediates.length + w.notes.length).toBe(told);
+    const second = loop(w, {}, complete(w)); w.now += 24 * H; await second.tick();
+    expect(records(w)).toHaveLength(1); expect(second.status().graduation).toMatchObject({ date: '2026-11-25' });
+  });
+  it('is not written from a read that was not complete; a later round tries again', async () => {
+    const w = world({ hour: 3 }); bind(w); w.now += 15 * 24 * H;
+    let whole = false; const l = loop(w, {}, complete(w, () => (whole ? w.j.entries.slice() : null)));
+    await l.tick(); expect(records(w)).toHaveLength(0);
+    whole = true; w.now += 7 * H; await l.tick(); expect(records(w)).toHaveLength(1);
   });
 });

@@ -152,7 +152,7 @@ import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackA
 import { installSyncCallRecorder } from '../monitoring/SyncCallRecorder.js';
 import { installStudioServingTrace } from '../monitoring/StudioServingTrace.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
-import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
+import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, chiefOfStaffRestartList, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
 import { chiefOfStaffStoreEnabled } from '../core/ChiefOfStaffStore.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
 import { JOB_LEASE_POOL_AUTHORITY_READY } from '../scheduler/JobLeaseClaimStore.js';
@@ -4936,7 +4936,7 @@ async function ensureChiefOfStaffTopicFor(
   cfg: InstarConfig,
   attempt = 0,
 ): Promise<void> {
-  const { ensureChiefOfStaffTopic } = await import('../messaging/ChiefOfStaffTopic.js');
+  const { ensureChiefOfStaffTopic, CHIEF_OF_STAFF_CHECKS_ONLY_GREETING } = await import('../messaging/ChiefOfStaffTopic.js');
   // The greeting goes out STAMPED (like the Attention intro): an unstamped send is held by the
   // notification gate and could never be pinned.
   const stamped = {
@@ -4951,6 +4951,7 @@ async function ensureChiefOfStaffTopicFor(
     // Rule 2 (src/core/chiefOfStaffOwner.ts): switched on without a verified owner creates nothing.
     ownerKnown: () => chiefOfStaffActiveGate(telegram, live, cfg)(),
     displayName: () => live.get<string | undefined>('chiefOfStaff.displayName', undefined),
+    ...(cfg.developmentAgent ? {} : { greeting: CHIEF_OF_STAFF_CHECKS_ONLY_GREETING }),
     log: (l) => console.log(l),
     warn: (l) => console.warn(l),
   });
@@ -34080,7 +34081,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 noteTime: liveConfig.get<string | undefined>('chiefOfStaff.noteTime', undefined),
                 maxRestartsWithoutProgress: liveConfig.get<number | undefined>('chiefOfStaff.maxRestartsWithoutProgress', undefined),
                 breakerRestartsPerWeek: liveConfig.get<number | undefined>('chiefOfStaff.breakerRestartsPerWeek', undefined),
-                restartProjects: liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined),
+                restartProjects: chiefOfStaffRestartList(liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined), config.developmentAgent),
                 immediateMessagesPerDay: liveConfig.get<number | undefined>('chiefOfStaff.immediateMessagesPerDay', undefined),
               });
               const prCache = new Map<string, Promise<unknown>>();

@@ -3,7 +3,7 @@ title: Chief of Staff
 description: The always-on conversation that keeps every project moving — and the replicated record store it runs on.
 ---
 
-Every Instar agent is getting a **Chief of Staff**: one always-on conversation, pinned at the top of the app and the dashboard, that checks each bound project on a cadence, restarts stalled work, points drifting work back at its goal, and brings the owner only what needs them. The full design is `docs/specs/chief-of-staff-topic.md`; this page describes the pieces as they ship.
+Every Instar agent is getting a **Chief of Staff**: one always-on conversation, pinned at the top of the app and the dashboard, that checks each bound project on a cadence, restarts stalled work (on an ordinary agent only for the projects its owner names or resumes), points drifting work back at its goal, and brings the owner only what needs them. The full design is `docs/specs/chief-of-staff-topic.md`; this page describes the pieces as they ship.
 
 ## The record store (`ChiefOfStaffStore`)
 

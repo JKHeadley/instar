@@ -55,6 +55,8 @@ export interface EnsureChiefOfStaffTopicOptions {
   displayName: () => string | undefined;
   log?: (line: string) => void;
   warn?: (line: string) => void;
+  /** The first message in a new topic; omitted ⇒ CHIEF_OF_STAFF_GREETING. */
+  greeting?: string;
   now?: () => number;
 }
 
@@ -79,6 +81,13 @@ export const CHIEF_OF_STAFF_GREETING =
   'This is your Chief of Staff — the one place to check in on everything your agent is working on.\n\n' +
   'It watches each project you bind here, restarts work that stalls, flags drift, verifies "done" against the checklist you set, ' +
   'and writes you one note a day with what needs you. Say something here and it stays awake; go quiet for a while and it pauses on its own.';
+
+/** The greeting where no work is started by itself (`chiefOfStaffRestartList` gives an empty list): it does not promise to. */
+export const CHIEF_OF_STAFF_CHECKS_ONLY_GREETING =
+  'This is your Chief of Staff — the one place to check in on everything your agent is working on.\n\n' +
+  'Tell me here what you want done. I suggest a goal and a checklist, and once you confirm them I keep an eye on it: I check "done" against your list ' +
+  'and write you at most one note a day, only when there is something to say. I start no stalled work again unless you tell me to. ' +
+  'If work stalls, you see it on the Work page; I do not write to you about it.';
 
 function topicIdOf(raw: unknown): number | null {
   return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 1 ? raw : null;
@@ -128,7 +137,7 @@ export async function ensureChiefOfStaffTopic(
       else warn(`  Chief of Staff topic ${existing}: rename to "${title}" failed; will retry next boot`);
     }
     // Re-pin after a rollback → re-enable.
-    if (state.get<boolean>(CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY) !== true) await pinGreeting(telegram, state, existing, warn, opts.now ?? Date.now);
+    if (state.get<boolean>(CHIEF_OF_STAFF_TOPIC_PINNED_STATE_KEY) !== true) await pinGreeting(telegram, state, existing, warn, opts.now ?? Date.now, opts.greeting);
     return renamed ? { outcome: 'renamed', topicId: existing } : { outcome: 'present', topicId: existing };
   }
 
@@ -140,7 +149,7 @@ export async function ensureChiefOfStaffTopic(
     const topic = await telegram.findOrCreateForumTopic(title, CHIEF_OF_STAFF_TOPIC_COLOR, { origin: 'system', bounded: true, label: 'boot-chief-of-staff' });
     state.set(CHIEF_OF_STAFF_TOPIC_STATE_KEY, topic.topicId);
     state.set(CHIEF_OF_STAFF_TOPIC_NAME_STATE_KEY, title);
-    const pinned = await pinGreeting(telegram, state, topic.topicId, warn, opts.now ?? Date.now);
+    const pinned = await pinGreeting(telegram, state, topic.topicId, warn, opts.now ?? Date.now, opts.greeting);
     log(`  ${topic.reused ? 'Reusing' : 'Created'} Chief of Staff topic: ${topic.topicId}${pinned ? ' (pinned)' : ''}`);
     return { outcome: topic.reused ? 'reused' : 'created', topicId: topic.topicId, pinned };
   } catch (err) { /* @silent-fallback-ok: not silent — the outcome names the failure, it is warned, nothing is recorded, and the next boot retries */
@@ -150,13 +159,13 @@ export async function ensureChiefOfStaffTopic(
   }
 }
 
-async function pinGreeting(telegram: ChiefOfStaffTopicTelegram, state: ChiefOfStaffTopicState, topicId: number, warn: (l: string) => void, now: () => number): Promise<boolean> {
+async function pinGreeting(telegram: ChiefOfStaffTopicTelegram, state: ChiefOfStaffTopicState, topicId: number, warn: (l: string) => void, now: () => number, greeting = CHIEF_OF_STAFF_GREETING): Promise<boolean> {
   try {
     let messageId = state.get<number>(CHIEF_OF_STAFF_TOPIC_GREETING_STATE_KEY);
     if (typeof messageId !== 'number') {
       const heldAt = state.get<number>(CHIEF_OF_STAFF_TOPIC_GREETING_HELD_STATE_KEY);
       if (typeof heldAt === 'number' && now() - heldAt < GREETING_RESEND_AFTER_MS) return false; // one held copy, not one per boot
-      const sent = await telegram.sendGreeting(topicId, CHIEF_OF_STAFF_GREETING);
+      const sent = await telegram.sendGreeting(topicId, greeting);
       const id = (sent as { messageId?: number }).messageId;
       if (typeof id !== 'number') { state.set(CHIEF_OF_STAFF_TOPIC_GREETING_HELD_STATE_KEY, now()); warn(`  Chief of Staff topic ${topicId}: greeting held by the notification gate; I will not re-send it for 24h and will pin it once it is delivered`); return false; }
       messageId = id;

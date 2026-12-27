@@ -25,11 +25,12 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { resolveOwnerNeedsWaitIdentity, waitKindOf, NOT_YET_DAYS, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait, waitCardId, type WaitCardProject } from './ChiefOfStaffWaitCards.js';
 import { opensTelegramConversation } from './messageLinks.js';
+import { findGraduation, measureGraduation, type GraduationRecord } from './ChiefOfStaffGraduation.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -757,7 +758,12 @@ export interface LoopHealth {
   projects: number;
   lastNoteAt: string | null;
   immediateSentToday: number;
+  /** The dated maturation record, once this machine has read or written it. */
+  graduation?: GraduationRecord;
 }
+
+/** The complete read is the costly one: at most four times a day while no record exists. */
+const GRADUATION_RETRY_MS = 6 * 3_600_000;
 
 export class ChiefOfStaffLoop {
   private dirty = new Set<string>();
@@ -769,6 +775,8 @@ export class ChiefOfStaffLoop {
   private health: LoopHealth = { lastTickAt: null, lastTickMachine: null, ticks: 0, lastError: null, lease: { live: false, expiresAt: null, renewedAt: null }, projects: 0, lastNoteAt: null, immediateSentToday: 0 };
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
+
+  private graduationTriedAt = Number.NEGATIVE_INFINITY;
 
   private readonly creationPlacement: CreationPlacementSnapshot;
   constructor(private readonly d: ChiefOfStaffLoopDeps) {
@@ -1839,6 +1847,29 @@ export class ChiefOfStaffLoop {
     return r.outcome === 'emitted' || r.outcome === 'accepted';
   }
 
+  /**
+   * Maturation plan: one dated record once the first project is 14 days old. "None written yet" is decided from the
+   * complete read, never from the recent tail; an incomplete read writes nothing and is tried again later. It sends
+   * nothing and changes no switch.
+   */
+  private recordGraduation(now: number): void {
+    if (this.health.graduation || !this.d.journal.loadUnionComplete || now - this.graduationTriedAt < GRADUATION_RETRY_MS) return;
+    this.graduationTriedAt = now;
+    try {
+      const all = this.d.journal.loadUnionComplete();
+      if (!all) return;
+      const found = findGraduation(all);
+      if (found) { this.health.graduation = found; return; }
+      const m = measureGraduation(all, now);
+      if (!m) return;
+      const date = new Date(now).toISOString().slice(0, 10);
+      const metrics = m.metrics as unknown as Record<string, unknown>;
+      const { outcome } = this.d.journal.emit(`graduation:${date}`, buildGraduation(date, metrics, m.decision));
+      if (outcome === 'emitted' || outcome === 'accepted') this.health.graduation = { date, decision: m.decision, metrics };
+      else this.d.log?.(`[chief-of-staff] maturation record not stored: ${outcome}`);
+    } catch (e) { /* @silent-fallback-ok: logged; nothing was recorded and a later tick tries again */ this.d.log?.(`[chief-of-staff] maturation record failed: ${(e as Error)?.message}`); }
+  }
+
   async tick(): Promise<void> {
     this.creationPlacement.refresh();
     // A tick that fires while "Ask for an update" runs is not dropped: it runs as soon as that check ends.
@@ -1913,6 +1944,7 @@ export class ChiefOfStaffLoop {
       }
       const lastTick = this.d.journal.emit(`last-tick:${this.d.machineId}`, buildLastTick(this.d.machineId, new Date(now).toISOString()));
       this.health.lastTickAt = new Date(now).toISOString(); this.health.lastTickMachine = this.d.machineId; this.health.ticks++; this.health.lastError = null;
+      this.recordGraduation(now);
       // The daily roster run reads the roster after this tick's own writes are durable, so its version check is not
       // defeated by them. Not while paused (operator lease expired). Never fails the tick.
       // Asked first, so a tick with the record off or today already recorded pays no durability wait.
@@ -2265,7 +2297,8 @@ export class ChiefOfStaffLoop {
       if (!this.askedEnough(union, i)) items.push(i);
     }
     if (items.length) items.push(...pausedLines);
-    const expiresIn = lease.expiresAt ? Date.parse(lease.expiresAt) - now : null;
+    // With no project tracked a pause changes nothing for the owner, so its one line before the pause is not sent either.
+    const expiresIn = lease.expiresAt && projects.length > 0 ? Date.parse(lease.expiresAt) - now : null;
     const statusUrl = this.safe(() => this.d.statusUrl(), null);
     const text = composeNote(items, cfg.noteSectionCap, typeof statusUrl === 'string' && /^https:\/\//.test(statusUrl) ? statusUrl : null, expiresIn);
     if (!text) { this.recordNote('note', [], now); return; }

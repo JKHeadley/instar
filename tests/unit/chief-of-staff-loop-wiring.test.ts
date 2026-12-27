@@ -21,7 +21,8 @@ describe('Chief of Staff loop wiring', () => {
     }
   });
   it('reads the restart list live and the last message from the conversation log', () => {
-    expect(server).toContain("restartProjects: liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined),");
+    expect(server).toContain("restartProjects: chiefOfStaffRestartList(liveConfig.get<string[] | undefined>('chiefOfStaff.restartProjects', undefined), config.developmentAgent),");
+    expect(server).toContain('...(cfg.developmentAgent ? {} : { greeting: CHIEF_OF_STAFF_CHECKS_ONLY_GREETING }),');
     expect(server).toContain('return owner === null || owner === meshSelfId ? telegram?.latestTopicEntries([topic]).get(topic)?.timestamp ?? null : null;');
   });
   it('wires the project roster daily record to the loop, reading its switch live and the shared local read', () => {
