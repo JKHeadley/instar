@@ -14,6 +14,7 @@ import { RELAY_ERROR_CODES } from '../relay/types.js';
 import { IdentityManager, type IdentityInfo } from './IdentityManager.js';
 import { MessageEncryptor, type PlaintextMessage } from './MessageEncryptor.js';
 import { AUTO_ACK_TYPE, dropRefusalNotice, dropRefusalNoticePayload, encodePlaintextPayload, decodePlaintextPayload } from '../autoAck.js';
+import { REPORT_TEXT_OPS, openReportMessage, sealReportMessage } from '../reportTextWire.js';
 import { ACK_KINDS_VERSION, type KindedAckWire } from '../requiredAck.js';
 import { RelayClient } from './RelayClient.js';
 import { RelayWithheldByPolicyError, createPolicyRelayPredicate } from './relayPolicyGate.js';
@@ -838,6 +839,18 @@ export class ThreadlineClient extends EventEmitter {
     return this.sendPlaintextTyped(op, recipientId, JSON.stringify(payload));
   }
 
+  /** Approved report texts: sealed for one receiver, whom we may never have met. Throws when it cannot be sent. */
+  sendReportMessage(receiverKeyHex: string, op: string, body: Record<string, unknown>): string {
+    if (!this.encryptor || !this.identity) throw new Error('Not connected');
+    const sealed = sealReportMessage(this.encryptor, this.identity.publicKey.toString('hex'), receiverKeyHex, op, body);
+    return this.sendPlaintextTyped(op, receiverKeyHex.slice(0, 32), sealed);
+  }
+
+  /** The body of such a message and its sender's proven key, or null. */
+  openReportMessage(from: string, op: string, sealed: unknown): { keyHex: string; body: Record<string, unknown> } | null {
+    return this.encryptor ? openReportMessage(this.encryptor, from, op, sealed) : null;
+  }
+
   private sendToPinned(
     recipientId: AgentFingerprint,
     pinnedIdentityPubHex: string,
@@ -1589,9 +1602,10 @@ export class ThreadlineClient extends EventEmitter {
       } catch (err) {
         // Narrow exception: an invite-pairing accept is deliberately PLAINTEXT (the inviter can't
         // decrypt before it learns our key), so a sender whose keys we already cache must not have
-        // it dropped as undecryptable. Only plaintext envelopes typed pair-invite-* take this path.
+        // it dropped as undecryptable. Only plaintext envelopes typed pair-invite-* take this path, and
+        // report texts, which carry their own seal inside.
         const plain = decodePlaintextPayload(envelope.payload);
-        if (plain?.type && plain.type.startsWith('pair-invite-')) {
+        if (plain?.type && (plain.type.startsWith('pair-invite-') || REPORT_TEXT_OPS.has(plain.type))) {
           this.emit('unknown-sender', envelope);
           return;
         }

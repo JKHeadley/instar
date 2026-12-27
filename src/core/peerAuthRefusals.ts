@@ -14,6 +14,11 @@
  * DegradationReporter by default); later refusals do not repeat it, and a
  * successful call resolves it and re-arms it.
  *
+ * The alert says only what really does not work. A signed read carries no token, so
+ * its success says nothing about calls by token and never clears the refusal; but until
+ * a signed read is refused, and for SIGNED_READ_FRESH_MS at most, it shows that reading
+ * that machine works. While it does, the alert names only the calls by token.
+ *
  * Bounded: at most MAX_PEERS rows (oldest dropped), nothing persisted. A restart
  * forgets a refusal; the next refused call records it again.
  */
@@ -25,8 +30,11 @@ export interface PeerAuthRefusal {
   atMs: number;
 }
 
+/** What a refusal stops: every call, or (reads get through signed) only what still goes by token. */
+export type PeerRefusalScope = 'calls' | 'actions';
+
 export interface PeerAuthAlertSink {
-  raise(machineId: string, nickname: string | null): void;
+  raise(machineId: string, nickname: string | null, scope: PeerRefusalScope): void;
   clear(machineId: string): void;
 }
 
@@ -37,8 +45,18 @@ function placeName(machineId: string, nickname: string | null): string {
 }
 
 export const degradationAlertSink: PeerAuthAlertSink = {
-  raise(machineId, nickname) {
+  raise(machineId, nickname, scope) {
     const name = placeName(machineId, nickname);
+    if (scope === 'actions') {
+      DegradationReporter.getInstance().report({
+        feature: `${PEER_AUTH_FEATURE_PREFIX}${machineId}`,
+        primary: `calls from this machine to ${name} by the older sign-in method`,
+        fallback: 'signed calls, where they exist; actions that rely on the older sign-in method may fail',
+        reason: `${name} turned down a call by the older sign-in method; its signed reads get through`,
+        impact: `${name} refused a call from this machine by the older sign-in method, so actions that rely on it may fail there; reading its state by signed call works`,
+      });
+      return;
+    }
     DegradationReporter.getInstance().report({
       feature: `${PEER_AUTH_FEATURE_PREFIX}${machineId}`,
       primary: `calls from this machine to ${name}`,
@@ -67,29 +85,60 @@ export function isAuthRefusal(status: number, body: unknown): boolean {
 
 export class PeerAuthRefusalRegistry {
   static readonly MAX_PEERS = 64;
+  /** How long one successful signed read counts as proof that reading that machine works. */
+  static readonly SIGNED_READ_FRESH_MS = 10 * 60_000;
   private readonly refused = new Map<string, PeerAuthRefusal>();
   private readonly nicknames = new Map<string, string>();
+  private readonly signedReadAt = new Map<string, number>();
+  private readonly alerted = new Map<string, PeerRefusalScope>();
 
   constructor(private sink: PeerAuthAlertSink = degradationAlertSink) {}
 
-  /** An authenticated call to `machineId` was refused. Alerts only on the first refusal. */
+  /** An authenticated call to `machineId` was refused. Alerts once per scope, not on every refusal. */
   recordRefused(machineId: string, status: number, nowMs: number = Date.now()): void {
     if (!machineId) return;
-    const wasRefused = this.refused.has(machineId);
     this.refused.delete(machineId);
     this.refused.set(machineId, { status, atMs: nowMs });
     while (this.refused.size > PeerAuthRefusalRegistry.MAX_PEERS) {
       const oldest = this.refused.keys().next().value as string;
       this.refused.delete(oldest);
+      this.signedReadAt.delete(oldest);
+      this.alerted.delete(oldest);
     }
-    if (!wasRefused) {
-      try { this.sink.raise(machineId, this.nicknames.get(machineId) ?? null); } catch { /* @silent-fallback-ok — the refusal is still recorded and placement still skips the peer */ }
-    }
+    this.alert(machineId, nowMs);
+  }
+
+  /** A signed read of `machineId` succeeded. The refusal stays; the alert stops claiming that reads fail. */
+  recordSignedRead(machineId: string, nowMs: number = Date.now()): void {
+    if (!machineId) return;
+    if (this.signedReadAt.size >= PeerAuthRefusalRegistry.MAX_PEERS && !this.signedReadAt.has(machineId)) return;
+    this.signedReadAt.set(machineId, nowMs);
+    if (this.refused.has(machineId)) this.alert(machineId, nowMs);
+  }
+
+  /** `machineId` refused a signed read: an earlier success no longer says that reading it works. */
+  recordSignedReadRefused(machineId: string, nowMs: number = Date.now()): void {
+    if (this.signedReadAt.delete(machineId) && this.refused.has(machineId)) this.alert(machineId, nowMs);
+  }
+
+  /** Bring the one alert for a refused peer in line with what does not work now. */
+  private alert(machineId: string, nowMs: number): void {
+    const readAt = this.signedReadAt.get(machineId);
+    const readsWork = readAt !== undefined && nowMs - readAt <= PeerAuthRefusalRegistry.SIGNED_READ_FRESH_MS;
+    const now: PeerRefusalScope = readsWork ? 'actions' : 'calls';
+    const before = this.alerted.get(machineId);
+    if (now === before) return;
+    this.alerted.set(machineId, now);
+    try {
+      if (before) this.sink.clear(machineId);
+      this.sink.raise(machineId, this.nicknames.get(machineId) ?? null, now);
+    } catch { /* @silent-fallback-ok — the refusal is still recorded and placement still skips the peer */ }
   }
 
   /** An authenticated call to `machineId` succeeded: clear the refusal and re-arm the alert. */
   recordAccepted(machineId: string): void {
     if (!this.refused.delete(machineId)) return;
+    this.alerted.delete(machineId);
     try { this.sink.clear(machineId); } catch { /* @silent-fallback-ok — the record is cleared; a stale alert is resolved on the next report */ }
   }
 
@@ -109,6 +158,8 @@ export class PeerAuthRefusalRegistry {
   resetForTesting(): void {
     this.refused.clear();
     this.nicknames.clear();
+    this.signedReadAt.clear();
+    this.alerted.clear();
     this.sink = degradationAlertSink;
   }
 }

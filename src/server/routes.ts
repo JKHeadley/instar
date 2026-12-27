@@ -8,6 +8,7 @@ import { normalizeStopTopicId, withdrawYieldSafetyCommitments } from '../monitor
 import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
 import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
+import { ReportTextInbox } from '../threadline/ReportTextInbox.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
@@ -26655,6 +26656,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const iid = iidParam(req, res);
     if (!iid) return;
     sendFlowResult(res, pi.handshake.preauthorizeFinish(iid));
+  });
+
+  // Reports other agents' owners approved for sending here (ReportTextInbox). The first route says only
+  // whether there is a list; the words need the owner's PIN, so no session reads them with its token.
+  router.get('/threadline/report-texts', (_req, res) => {
+    res.json({ show: ctx.config.feedback?.receiveTexts === true || new ReportTextInbox(ctx.config.stateDir).hasRecords() });
+  });
+  router.post('/threadline/report-texts/read', (req, res) => {
+    if (!requireMandatePin(req, res, { message: 'Enter your dashboard PIN to read these reports' })) return;
+    res.set('Cache-Control', 'no-store').json(new ReportTextInbox(ctx.config.stateDir).kept());
   });
 
   // List all pairings (read-only, no SAS words ever). 503 when the feature is off.

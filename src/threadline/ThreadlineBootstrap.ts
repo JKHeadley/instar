@@ -47,6 +47,8 @@ import { IdentityFileInvalidError } from '../identity/IdentityKeyFile.js';
 import { detectMachineName } from '../core/MachineIdentity.js';
 import { decodePlaintextPayload } from './autoAck.js';
 import { detectJoinedMesh } from './client/JoinedMeshDetector.js';
+import { REPORT_TEXT_OPS, REPORT_TEXT_RECEIPT_OP } from './reportTextWire.js';
+import { ReportTextInbox } from './ReportTextInbox.js';
 import {
   handleRelayUnknownSender,
   newFingerprintProfileLevel,
@@ -147,6 +149,8 @@ export interface ThreadlineBootstrapConfig {
    * complete pass-through (byte-identical legacy behavior).
    */
   getVerifiedPairingConfig?: () => { enabled: boolean; dryRun: boolean; credentialShareEnforced: boolean };
+  /** This agent collects approved report texts. Off: they are dropped unanswered. */
+  receiveReportTexts?: boolean;
   /**
    * Live reader for the relay unknown-sender trust check
    * (docs/specs/a2a-relay-unknown-sender-trust.md). Supplied by server.ts. When
@@ -493,6 +497,14 @@ export async function bootstrapThreadline(
   };
   let relayObservability: { getLastEvent: () => RelayConnectionEvent | null } | undefined;
   let inboundGate: InboundMessageGate | undefined;
+  // Texts kept earlier end after their 90 days also when receiving is off now.
+  const reportTexts = new ReportTextInbox(config.stateDir);
+  const endOldReportTexts = (): void => {
+    try { reportTexts.sweep(); } catch (err) { console.warn(`[report-texts] old texts could not be looked through: ${err instanceof Error ? err.message : String(err)}`); }
+  };
+  endOldReportTexts();
+  const reportTextTimer = setInterval(endOldReportTexts, 24 * 60 * 60_000);
+  reportTextTimer.unref();
   let trustManager: AgentTrustManager | undefined;
   let pairingInvites: ThreadlineBootstrapResult['pairingInvites'];
   // Relay unknown-sender trust: the live mode (off when server.ts supplies no reader).
@@ -725,6 +737,19 @@ export async function bootstrapThreadline(
           if (!r.ok) console.warn(`[pairing-invite] ${op} from ${fromFp.slice(0, 12)} refused: ${(r as { reason: string }).reason}`);
         });
       },
+      onReportText: (op, fromFp, sealed) => {
+        // Only the collecting agent opens one. A receipt is for a sender, and nothing here sends yet.
+        if (!config.receiveReportTexts || op === REPORT_TEXT_RECEIPT_OP) return;
+        try {
+          const opened = relayClient?.openReportMessage(fromFp, op, sealed);
+          const receipt = opened && reportTexts.take(fromFp, op, opened.body);
+          if (receipt) relayClient!.sendReportMessage(opened.keyHex, REPORT_TEXT_RECEIPT_OP, { ...receipt });
+          console.log(`[report-texts] ${op} from ${fromFp.slice(0, 8)}: ${receipt ? receipt.reason ?? receipt.state : 'no receipt'}`);
+        } catch (err) {
+          // Without a receipt the sender offers it again; a text already kept then gets the same receipt.
+          console.warn(`[report-texts] ${op} from ${fromFp.slice(0, 8)} has no receipt: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
     });
 
     // Only wire inbound message handling and connect if daemon is NOT handling relay.
@@ -811,7 +836,8 @@ export async function bootstrapThreadline(
         // (docs/specs/a2a-pairing-invite-link.md §4.3). It is a CONTROL message for the gate, never
         // conversation text, so it must not reach the unknown-sender router (which would treat it
         // as an ordinary message and could spawn a session).
-        if (msgType && ALL_PAIRING_OPS.has(msgType)) {
+        // Approved report texts take the same exit, for the same reason.
+        if (msgType && (ALL_PAIRING_OPS.has(msgType) || REPORT_TEXT_OPS.has(msgType))) {
           // SEC-136: not awaited, so it needs its own catch: a rejection here would be unhandled (fatal).
           inboundGate.evaluate(received).catch((err: unknown) => reportUnheardRelayError({ code: 'unknown-sender-gate-failed', message: err instanceof Error ? err.message : String(err) }));
           return;
@@ -1083,6 +1109,7 @@ export async function bootstrapThreadline(
     },
     shutdown: async () => {
       stopHeartbeat();
+      clearInterval(reportTextTimer);
       pairingInvites?.handshake.dispose();
       if (relayOwnerTimer) {
         clearInterval(relayOwnerTimer);

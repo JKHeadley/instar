@@ -164,6 +164,32 @@ const proposalDirs = (home: Home) => { const d = path.join(home.stateDir, 'skill
 
 // ─── Tests ────────────────────────────────────────────────────────────────
 
+describe('SkillLearningSentinel — counts of the real ledger', () => {
+  it('read counts every judged request, also when none is repeatable and after a restart; a waiting one is not read', () => {
+    const home = mkHome();
+    const open = () => { const l = new Ledger({ stateDir: home.stateDir, machineId: 'm1', now: () => NOW }); l.startSync(); return l; };
+    const status = (l: Ledger) => harness(home, new FakeLedger(), [], { ledger: l }).sentinel.status();
+    const row = (i: number, state: RequestRow['state']): RequestRow => ({
+      kind: 'request', eventId: `ev-${i}-${state}`, source: { channel: 'telegram', chatId: '7', messageId: String(i) }, topicId: '7', sessionName: 's',
+      at: new Date(NOW - i * 1000).toISOString(), channel: 'telegram', identity: 'verified', state, ...(state === 'classified' ? { repeatable: false } : {}), runId: `run-${i}`, machineId: 'm1',
+    });
+    const closed = JSON.parse(JSON.stringify(status(new Ledger({ stateDir: home.stateDir, machineId: 'm1', now: () => NOW })))) as { counts: object };
+    expect(closed.counts).not.toHaveProperty('read'); // not open: unknown, never 0
+    expect(closed.counts).toHaveProperty('requests', 0);
+    let ledger = open();
+    try {
+      expect(status(ledger).counts).toMatchObject({ read: 0, requests: 0 });
+      for (let i = 1; i <= 6; i++) ledger.append(row(i, 'pending'));
+      expect(status(ledger)).toMatchObject({ counts: { read: 0, requests: 0 }, pendingBacklog: 6 });
+      for (let i = 1; i <= 5; i++) ledger.append(row(i, 'classified'));
+      expect(status(ledger)).toMatchObject({ counts: { read: 5, requests: 0, keys: 0 }, pendingBacklog: 1 });
+      ledger.close();
+      ledger = open();
+      expect(status(ledger)).toMatchObject({ counts: { read: 5, requests: 0, keys: 0 }, pendingBacklog: 1 });
+    } finally { ledger.close(); }
+  });
+});
+
 describe('SkillLearningSentinel — shadow pipeline', () => {
   it('3/2/2 history + two families ⇒ exactly one proposal under proposals/, nothing under any skills layout, both verdicts logged', async () => {
     const home = mkHome(); const ledger = new FakeLedger(); seedHistory(ledger, home, 3);

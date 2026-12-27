@@ -52,6 +52,7 @@ import { DEFAULT_RELAY_URL } from './constants.js';
 import type { IdentityInfo } from './client/IdentityManager.js';
 import type { InboxEntry } from './ListenerSessionManager.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { isReportTextEnvelope } from './reportTextWire.js';
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -473,6 +474,10 @@ export class ListenerDaemon extends EventEmitter {
 
     // Log metadata only (never log message content)
     this.log.info(`Message received from ${envelope.from.slice(0, 8)}... thread:${envelope.threadId?.slice(0, 8) || 'none'}`);
+
+    // An approved report text belongs into no inbox, and only the server may keep it. Left without a receipt, its
+    // sender offers it again later.
+    if (isReportTextEnvelope(envelope)) return;
 
     let text: string;
     let senderName: string;

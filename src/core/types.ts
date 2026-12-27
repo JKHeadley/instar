@@ -1784,6 +1784,12 @@ export interface FeedbackConfig {
   sharedSecret?: string;
   /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
   allowOnThrowawayAgent?: boolean;
+  /**
+   * This agent collects the report texts other owners approved one by one. Default off. On ONE machine of the agent
+   * only: another machine could confirm a withdrawal without holding the text. The others stay silent, and the sender
+   * tries again until the collecting machine has the relay.
+   */
+  receiveTexts?: boolean;
 }
 
 export interface UpdateInfo {

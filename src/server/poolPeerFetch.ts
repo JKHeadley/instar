@@ -189,7 +189,10 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
     ])
     : await pending;
   pending.catch(() => { /* @silent-fallback-ok: the abort above already ended this read */ });
-  return signedAnswerResponse(res);
+  if (!res.ok && (res.status === 401 || res.status === 403)) peerAuthRefusals.recordSignedReadRefused(machineId);
+  const answer = signedAnswerResponse(res);
+  if (answer.status < 300) peerAuthRefusals.recordSignedRead(machineId); // status is always 200 or more here
+  return answer;
 }
 
 /** Whether a read of `path` goes over the signed mesh here, so no token is sent and the address check for tokens does not apply. */

@@ -1499,6 +1499,7 @@ export class SkillLearningSentinel implements SkillLearningSentinelLike {
       enabled: this.cfg.enabled,
       mode: this.mode(),
       counts: {
+        read: this.deps.ledger.readCount?.(),
         requests: keys.reduce((n, k) => n + k.requests, 0),
         verified: keys.reduce((n, k) => n + k.verifiedRequests, 0),
         keys: keys.length,

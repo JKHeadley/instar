@@ -489,6 +489,13 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     note: 'watch and pending rows live in this machine\'s delivery-tracker database; visible pool-wide through the merged ?scope=pool peer-health read',
   } });
 
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/threadline/report-texts/read', domain: 'machine-local', story: {
+    logical: 'per-machine-path',
+    onSharedGitSyncedPath: false,
+    fileLevel: 'git-sync-excluded',
+    note: 'reads this machine\'s <stateDir>/state/machine-local/report-texts/ after the PIN and changes nothing; POST only because the PIN travels in the body',
+  } });
+
   // memory-privacy-agent-places §5: a session in another agent's place replies on the machine
   // that runs it (the one holding its mps_ token). It binds the thread to that live session and
   // hands the text to relay-send, which keeps its own write-domain story.

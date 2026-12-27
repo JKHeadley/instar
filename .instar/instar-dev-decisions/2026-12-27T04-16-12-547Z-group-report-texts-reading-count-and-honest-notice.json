@@ -1,0 +1,216 @@
+{
+  "ts": "2026-12-27T04:16:12.547Z",
+  "slug": "group-report-texts-reading-count-and-honest-notice",
+  "headCommit": "0dc18fe220bc4a31abf2c6814a2b001479b9fd71",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 17,
+  "loc": 434,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/agents.js",
+      "dashboard/console/console.css",
+      "src/commands/server.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/peerAuthRefusals.ts",
+      "src/core/types.ts",
+      "src/monitoring/SkillLearningSentinel.ts",
+      "src/monitoring/skillLearning/Ledger.ts",
+      "src/monitoring/skillLearning/types.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts",
+      "src/threadline/InboundMessageGate.ts",
+      "src/threadline/ReportTextInbox.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/listener-daemon.ts",
+      "src/threadline/reportTextWire.ts"
+    ],
+    "addedLines": 419,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc89441c7bbef632e84e43dc1d3d03dfd867f052a2c223cc2a0b25f8ee286973",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or retry is added; one look a day ends each kept text after 90 days."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A receiving half that is switched off, a page part behind the PIN that shows foreign text, one more number and one wording of a notice. Read by the sessions for identity and security and for security stalls.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T04-15-41-037Z-group-report-texts-reading-count-and-honest-notice-d092ccf3.json",
+      "hash": "0f7688be7c34a21b77275e1a796d2de2dc359b68",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-report-texts-reading-count-and-honest-notice.md",
+      "hash": "509c893ce3f9d8b2cfb24874efc20a2ebb053cc0",
+      "stagedHash": "509c893ce3f9d8b2cfb24874efc20a2ebb053cc0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 325
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1833
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1274
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/agents.js",
+        "added": 32,
+        "deleted": 2,
+        "baseBlob": "e61ceb2182007abe1b94c09ad8e921d13dd9845c",
+        "stagedBlob": "331a2dcd1405d1800f7621d65b510440ed7d3f62"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b9a542223d1bb90b8c840f51c24c8aaee5f614b1",
+        "stagedBlob": "751a363033016b79163a173cec4d9aa42f051f90"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "fd05a49503aa01393f0c2c33f277cb576d1fd6b2",
+        "stagedBlob": "14cb1c9987d3aef001eeef88c26d071461df840e"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "d8717e4116b87143ef651358e41f4ce6d1f268c9",
+        "stagedBlob": "63cf6111e11db793f0c33dfef32081a742eda231"
+      },
+      {
+        "path": "src/core/peerAuthRefusals.ts",
+        "added": 58,
+        "deleted": 7,
+        "baseBlob": "a8a72589d2d33a4a4adba02c923a5cc0d5a03cda",
+        "stagedBlob": "a560205010c8564994a5a9077a9700378cddf19b"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "d2758ab2cac98686901b928d4c8c723f35c34c4d",
+        "stagedBlob": "39ab09db272d8e0878ae2a883549159f578503af"
+      },
+      {
+        "path": "src/monitoring/SkillLearningSentinel.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4ed479e7e8d4d4fd8d23c851801b901b9a4d0bc3",
+        "stagedBlob": "b3117d56d5ed965eaaba52e451574d82f11b95af"
+      },
+      {
+        "path": "src/monitoring/skillLearning/Ledger.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "1e0697c24bb6ff0371379a32ed07fbdd33a911c0",
+        "stagedBlob": "0e36c7709789eb94f16a21f3291d6d914197d8b5"
+      },
+      {
+        "path": "src/monitoring/skillLearning/types.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "356930b693cc9a23096d34e037cfb595f635d3ff",
+        "stagedBlob": "bbf02ea8f7c0ede758a1d57da39686624998d7ec"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9ef7dd65004866fbc961cca6c62a682d2c9e7e55",
+        "stagedBlob": "93742f6fd354a4b11e27783763766f0f438685fc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "6e2728d6a1ccd61b818381ef6c51182cf651c648",
+        "stagedBlob": "fb0a012b65c73d391bafa611c1891935914cd82f"
+      },
+      {
+        "path": "src/threadline/InboundMessageGate.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "650969741da50609a44a335e47f10bed258beaca",
+        "stagedBlob": "1f7540d3ac347e983124ae453de971e3351c60c4"
+      },
+      {
+        "path": "src/threadline/ReportTextInbox.ts",
+        "added": 162,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "974929bfb10cfe0d13ea4329ae86c62ef7c08af1"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 28,
+        "deleted": 1,
+        "baseBlob": "a1abab59429a5c11f4b0f365ff8202416d75a13f",
+        "stagedBlob": "daa83ee0e759cbdf4af660eee219d17979d9e657"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "7b4caa5ad505079c3cc6cae06642db12b37b16ff",
+        "stagedBlob": "b0a23c441da1623acdba072f6524ceba4d94742c"
+      },
+      {
+        "path": "src/threadline/listener-daemon.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "cab32a65ea384ecb31c1dc50d5c489f11ee70988",
+        "stagedBlob": "d61c292ad68e152b661242eec0c01370e66d6b57"
+      },
+      {
+        "path": "src/threadline/reportTextWire.ts",
+        "added": 66,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c72c9e8e5478f52683fd5d65c6d2e71996bd2d2b"
+      }
+    ]
+  }
+}
