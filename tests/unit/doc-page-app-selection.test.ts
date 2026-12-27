@@ -42,7 +42,12 @@ describe('the document page inside an app', () => {
     await import('../../dashboard/docs/doc-page.js');
     await vi.waitFor(() => expect(sent.some((m) => m.type === 'ready')).toBe(true));
   }
-  afterEach(() => { window.getSelection()?.removeAllRanges(); vi.unstubAllGlobals(); });
+  afterEach(async () => {
+    window.getSelection()?.removeAllRanges();
+    // The page places its comments in the next frame: let that frame run while matchMedia is still there.
+    await new Promise((done) => requestAnimationFrame(done));
+    vi.unstubAllGlobals();
+  });
 
   it('selecting text sends nothing and shows Comment; clearing the selection takes it away', async () => {
     await open();

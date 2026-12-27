@@ -10128,6 +10128,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     if (config.scheduler.enabled && coordinator.isAwake) { // awake-boot-ingress: scheduler
       scheduler = new JobScheduler(config.scheduler, sessionManager, state, config.stateDir);
+      scheduler.serverReady = () => bootReadiness().snapshot().state === 'ready';
       scheduler.confinedTopicCheck = (topicId) => {
         const confinement = _memoryPrivacyWired.confinement;
         return confinement ? confinement.isConfined(`telegram:${topicId}`) : false;
