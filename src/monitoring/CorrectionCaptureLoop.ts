@@ -263,6 +263,7 @@ export function isCapacityThrow(err: unknown): boolean {
   const e = err as { name?: unknown; message?: unknown; circuitOpen?: unknown; isRateLimit?: unknown };
   if (e.circuitOpen === true) return true;
   if (e.isRateLimit === true) return true;
+  if (e.name === 'CodexExecJsonTimeoutError' || e.name === 'TimeoutError') return true;
   if (e.name === 'LlmAbortedError' || e.name === 'LlmCircuitOpenError') return true;
   const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
   if (!msg) return false;
@@ -423,9 +424,7 @@ export async function captureAndDistill(
     // Build the prompt (PRE-SCRUB happens inside buildDistillPrompt).
     const prompt = buildDistillPrompt(window);
 
-    // Distill through the sentinel's OWN LlmQueue. The queue THROWS on all three
-    // paths (daily-cap, reserve breach, LlmAbortedError) — catch ALL of them and
-    // drop silently, no retry, no backlog (spec §3.1).
+    // The queue preserves the original provider error when the router exhausts its alternatives.
     let response: string;
     try {
       response = await deps.distill(prompt);
@@ -475,6 +474,7 @@ export async function captureAndDistill(
       deterministicWeight: input.deterministicWeight,
       llmConfidence: envelope.llm_confidence,
       topicId: input.topicId,
+      messageId: input.messageId ?? null,
       sessionId: input.sessionId ?? null,
     });
     if (rec) {
@@ -600,6 +600,8 @@ export async function drainBacklog(
           deterministicWeight: entry.deterministicWeight,
           llmConfidence: envelope.llm_confidence,
           topicId: entry.topicId,
+          // A waiting capture ends at the correcting message, so that is its last user turn.
+          messageId: entry.turns.filter((turn) => turn.fromUser).at(-1)?.messageId ?? null,
           sessionId: entry.sessionId ?? null,
         });
         if (rec) {

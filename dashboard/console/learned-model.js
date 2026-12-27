@@ -233,6 +233,19 @@ export function buildCorrections(pages, { now = Date.now() } = {}) {
   };
 }
 
+/**
+ * GET /corrections/:id → the owner's own words behind a correction, newest first. The text is shown exactly as stored.
+ * `unproven`: the answer left the words out, as it does for a sign-in that no longer counts and for another machine.
+ */
+export function buildOwnWords(res) {
+  if (!res || !res.ok) return { quotes: [], line: `Couldn’t load your words: ${(res && res.reason) || 'no answer'}.` };
+  const said = res.data && res.data.said;
+  if (!Array.isArray(said)) return { quotes: [], unproven: true, line: 'Not available on this machine.' };
+  if (!said.length) return { quotes: [], line: 'Saved without your exact words.' };
+  return { line: null, quotes: said.map((s) => ({ text: typeof s.text === 'string' && s.text ? s.text : null,
+    when: Number.isFinite(Date.parse(s.at)) ? new Date(s.at).toLocaleString() : 'date unknown' })) };
+}
+
 /** The exact URL for one page of the ledger (keyset cursor, never an offset). */
 export function correctionsUrl(before = null, limit = 20) {
   return `/corrections?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
