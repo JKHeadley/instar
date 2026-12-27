@@ -143,12 +143,19 @@ export function rowKey(kind: string, id: string): string {
 
 type Principal = { kind: string };
 /**
+ * A dashboard session the auth middleware accepted: the owner's own screen, for READING. A changing act needs
+ * the proof its own route asks for, so it is never let through here.
+ */
+export function dashboardOwnerReads(req: Request): boolean {
+  return req.method === 'GET' && req.res?.locals.dashboardScopedSession === true;
+}
+/**
  * The bearer token (checked explicitly by `bearerOk`, never inferred from a missing principal), or a
  * device whose person resolves to the owner. Everything else is refused.
  */
 export function ownerOrBearer(req: Request, bearerOk: (req: Request) => boolean): boolean {
   const p = (req as unknown as { instarPrincipal?: Principal }).instarPrincipal;
-  if (!p || p.kind === 'token') return bearerOk(req);
+  if (!p || p.kind === 'token') return bearerOk(req) || dashboardOwnerReads(req);
   if (p.kind !== 'device') return false;
   const person = devicePersonOf(req);
   return person !== null && person.role === 'owner';

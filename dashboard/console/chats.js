@@ -13,6 +13,7 @@
 import { exactId, reactionState, forwardDestinations, replyPreview } from './chat-message-actions.js';
 import { el, setKids, sheet, closeSheet, askPin, forgetOperatorSession, operatorSession } from './ui.js';
 import { conversationSession } from './conversation-session.js';
+import { isLinkedToken } from './linked-dashboard.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
   createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
@@ -339,7 +340,9 @@ class ChatsPage {
       reason ? el('p', { class: 'card-line chat-note', text: reason }) : null,
       el('section', { class: 'card chat-setup' },
         el('h2', { class: 'card-title', text: opts.replace ? 'Set up this browser on this machine' : 'Set up this browser' }),
-        el('p', { class: 'card-line', text: 'To read and send your conversations here, this browser becomes a device of its own, like a second phone. It makes a private key that cannot be copied out of it, and every message it sends is signed with that key and marked as sent from a browser.' }),
+        el('p', { class: 'card-line', text: isLinkedToken(bearer())
+          ? 'You’ve opened the dashboard. Conversations needs one more approval so this browser can read your chats and sign the messages you send.'
+          : 'To read and send your conversations here, this browser becomes a device of its own, like a second phone. It makes a private key that cannot be copied out of it, and every message it sends is signed with that key and marked as sent from a browser.' }),
         el('p', { class: 'card-line', text: how }),
         el('label', { class: 'chat-label' }, el('span', { text: 'Name' }), name),
         go, err),
@@ -352,6 +355,8 @@ class ChatsPage {
     const code = el('input', { class: 'chat-input', type: 'text', autocomplete: 'one-time-code', 'aria-label': 'Approval code' });
     const confirm = el('button', { class: 'btn-quiet', type: 'button', text: 'Confirm code' });
     const left = el('p', { class: 'card-line chat-countdown' });
+    // A computer the owner opened with the phone: the phone is at hand, the code is only the other way.
+    const byPhone = a.approval === 'owner-phone' && isLinkedToken(bearer());
     confirm.addEventListener('click', async () => {
       const v = code.value.trim();
       if (!v) { err.textContent = 'Type the code from your private chat.'; return; }
@@ -364,10 +369,12 @@ class ChatsPage {
     });
     this.shell(el('section', { class: 'card chat-setup' },
       el('h2', { class: 'card-title', text: 'Waiting for approval' }),
-      el('p', { class: 'card-line', text: approvalWords(a.approval, this.status && this.status.approvalChat, a.telegramBackup) }),
+      el('p', { class: 'card-line', text: byPhone
+        ? 'Open Instar on your iPhone. Compare the browser keys. If they match, confirm with Face ID. You can leave the code blank.'
+        : approvalWords(a.approval, this.status && this.status.approvalChat, a.telegramBackup) }),
       el('p', { class: 'card-line' }, el('span', { text: 'This browser\'s key: ' }), el('strong', { class: 'chat-fingerprint', text: a.fingerprint || (this.device.record && this.device.record.fingerprint) || '' })),
-      el('p', { class: 'card-line chat-muted', text: 'Approve only if the key shown in the approval message matches this one.' }),
-      el('label', { class: 'chat-label' }, el('span', { text: 'Code' }), code), confirm, left, err));
+      byPhone ? null : el('p', { class: 'card-line chat-muted', text: 'Approve only if the key shown in the approval message matches this one.' }),
+      el('label', { class: 'chat-label' }, el('span', { text: byPhone && a.telegramBackup !== false ? 'Code from Telegram, as a backup' : 'Code' }), code), confirm, left, err));
     const expires = Date.parse(a.expiresAt || (this.device.record && this.device.record.expiresAt) || '');
     const tick = () => {
       if (!this.live || !left.isConnected) return;
@@ -1741,8 +1748,11 @@ class ChatsPage {
     if (this.outbox?.active) return this.outbox;
     if (this.outboxStart) return this.outboxStart;
     this.outboxStart = (async () => {
-      const controller = getConsoleOutbox() || await beginConsoleOutbox({ bearer });
+      const running = getConsoleOutbox();
+      const controller = running || await beginConsoleOutbox({ bearer });
       if (!this.live) return controller;
+      // It started with the page, before this browser was set up: let it find the new key now.
+      if (running && !running.record) void running.reconnect();
       this.outbox = controller;
       this.outboxError = null;
       this.outboxUnsubscribe?.();

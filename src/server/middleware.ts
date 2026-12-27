@@ -213,7 +213,7 @@ export function isThreadlinePublicRoute(method: string, reqPath: string): boolea
  * follow-up SEC-002c (a blocklist cannot be proven complete against indirect reach). The master
  * token (API/CLI callers) is unaffected — it never takes this branch.
  */
-const DST_CREDENTIAL_PREFIXES = ['/credentials/', '/secrets/pending', '/secrets/retrieve', '/secrets/sync-status', '/identity-recovery/rotate'];
+const DST_CREDENTIAL_PREFIXES = ['/credentials/', '/secrets/pending', '/secrets/retrieve', '/secrets/sync-status', '/mobile/secrets', '/identity-recovery/rotate'];
 const DST_CREDENTIAL_EXACT = new Set<string>([
   '/identity-recovery/rotate',
   // SEC-045: "sign out all dashboard sessions on this agent" needs a fresh-PIN step-up. The route is
@@ -225,6 +225,8 @@ export function isDashboardCredentialRoute(method: string, reqPath: string): boo
   const p = reqPath.replace(/\/+$/, '').toLowerCase() || '/';
   if (DST_CREDENTIAL_EXACT.has(p)) return true;
   if (DST_CREDENTIAL_PREFIXES.some((pre) => p === pre || p.startsWith(pre))) return true;
+  // Pairing with another agent decides whom this one trusts: reading is free, a change needs the PIN again.
+  if (/^\/threadline\/pairing(\/|$)/.test(p) && method.toUpperCase() !== 'GET') return true;
   // PIN / owner-policy mutation (change the dashboard PIN).
   if (/^\/(dashboard\/)?(pin|owner-policy)\b/.test(p) && method.toUpperCase() !== 'GET') return true;
   return false;
@@ -1275,6 +1277,8 @@ export function DOC_PAGE_PATH(method: string, p: string): boolean {
   // Linking a member's computer starts from a page with no credential yet (documentLinkRoutes.ts).
   if (method === 'POST' && p === '/docs/_link/status') return true;
   if (method === 'POST' && p === '/docs/_link/nonce') return true;
+  // The whole dashboard on a linked computer: each act is signed with that computer's key (linkedDashboard.ts).
+  if (method === 'POST' && /^\/docs\/_dashboard\/(?:request|status|session)$/.test(p)) return true;
   // A member's computer joining from a team invite, and any computer forgetting itself
   // (member-browser-any-computer §3.3): self-authenticating, in documentJoinRoutes.ts.
   if (method === 'GET' && (p === '/docs/_join' || p === '/docs/_join/addresses')) return true;

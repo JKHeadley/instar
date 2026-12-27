@@ -425,8 +425,9 @@ export class OutboxRunner {
         const record = await this.device.load(initial.data.machineId);
         if (!this.active) return false;
         if (!record || (this.record && !sameDeviceIdentity(this.record, record))) {
+          const known = !!this.record; // no key yet is no fault: this browser was simply not set up so far
           this.confirmed = null; this.entries = []; this.stored = 0; this.record = null; this.status = null; this.lastAccepted = null; this.metrics = null;
-          this.error = new Error('Saved messages remain bound to their original browser identity.'); this.emit();
+          this.error = known ? new Error('Saved messages remain bound to their original browser identity.') : null; this.emit();
           if (!record) return false;
         }
         this.record = record;

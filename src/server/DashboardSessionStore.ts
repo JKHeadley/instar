@@ -58,7 +58,16 @@ export interface DashboardSessionToken {
 }
 
 interface TokenEntry { familyId: string; expiresAtMs: number; }
-interface FamilyEntry { absoluteMaxMs: number; revoked: boolean; tombstones: number; }
+/**
+ * A family opened by a linked computer (linkedDashboard.ts) instead of a PIN. `standing` is asked at
+ * every use: `ended` ends the family, `unknown` (the approval cannot be read now) refuses this one
+ * use and changes nothing, so a passing read failure never signs anybody out.
+ */
+export interface ComputerBinding { computerId: string; grantId: string; endsAtMs: number; standing: () => 'ok' | 'ended' | 'unknown'; }
+/** Live families one computer may hold: one per open page. The oldest gives way. */
+export const MAX_FAMILIES_PER_COMPUTER = 12;
+
+interface FamilyEntry { absoluteMaxMs: number; revoked: boolean; tombstones: number; computer?: ComputerBinding; }
 
 export class DashboardSessionStore {
   private readonly now: () => number;
@@ -88,9 +97,13 @@ export class DashboardSessionStore {
     if (!Number.isSafeInteger(this.maxFamilies) || this.maxFamilies < 1 || this.maxFamilies > 8192) throw new Error('dashboard-session-invalid-family-cap');
   }
 
-  /** Mint the FIRST token of a new family (called on a successful PIN unlock). */
-  issue(): DashboardSessionToken {
+  /** Mint the FIRST token of a new family: after a PIN unlock, or for a linked computer whose approval stands. */
+  issue(computer?: ComputerBinding): DashboardSessionToken {
     this.prune();
+    if (computer) {
+      const own = [...this.families].filter(([, f]) => f.computer?.computerId === computer.computerId && !f.revoked).map(([id]) => id);
+      for (const id of own.slice(0, Math.max(0, own.length - MAX_FAMILIES_PER_COMPUTER + 1))) this.invalidateFamily(id);
+    }
     // Family-COUNT bound: a new unlock past the cap invalidates (and drops) the OLDEST family,
     // closing its streams. Bounds aggregate memory that per-family caps alone do not.
     while (this.families.size >= this.maxFamilies) {
@@ -101,8 +114,8 @@ export class DashboardSessionStore {
       this.listeners.delete(oldest);
     }
     const familyId = randomBytes(16).toString('hex');
-    const absoluteMaxMs = this.now() + this.absoluteMaxMs;
-    this.families.set(familyId, { absoluteMaxMs, revoked: false, tombstones: 0 });
+    const absoluteMaxMs = Math.min(this.now() + this.absoluteMaxMs, computer?.endsAtMs ?? Infinity);
+    this.families.set(familyId, { absoluteMaxMs, revoked: false, tombstones: 0, ...(computer ? { computer } : {}) });
     return this.mint(familyId, absoluteMaxMs);
   }
 
@@ -146,6 +159,31 @@ export class DashboardSessionStore {
     this.invalidateFamily(familyId);
   }
 
+  /** Is this token of a family that a linked computer opened? */
+  boundToComputer(token: string | undefined): boolean {
+    if (!token || token.length > 256) return false;
+    const key = this.digest(token);
+    return !!this.families.get(this.tokens.get(key)?.familyId ?? this.consumed.get(key) ?? '')?.computer;
+  }
+
+  /**
+   * Whose sign-in is this? `null`: a PIN sign-in, or no session of this store at all. A linked computer:
+   * its id and approval. `lost`: a session that is over, used up, or cannot be checked now. Never
+   * `null` for a session that belongs to a computer, so nothing is ever set up without naming it.
+   */
+  openerOf(token: string | undefined): { computerId: string; grantId: string } | 'lost' | null {
+    if (!token?.startsWith('dst_')) return null;
+    const e = this.lookup(token);
+    if (!e) return 'lost';
+    const c = this.families.get(e.familyId)?.computer;
+    return c ? { computerId: c.computerId, grantId: c.grantId } : null;
+  }
+
+  /** End the families whose computer or approval is really gone, now (a computer or phone was removed). */
+  endLostComputers(): void {
+    for (const [id, fam] of [...this.families]) if (!fam.revoked) this.usable(id, fam);
+  }
+
   /** Invalidate EVERY family (PIN rotation / shutdown). Closes all open streams. */
   revokeAll(): void {
     for (const familyId of [...this.families.keys()]) this.invalidateFamily(familyId);
@@ -172,7 +210,10 @@ export class DashboardSessionStore {
   familyIdForToken(token: string | undefined): string | null {
     if (!token) return null;
     const e = this.tokens.get(this.digest(token));
-    return e ? e.familyId : null;
+    if (!e) return null;
+    // A linked computer opens a family per page: its PIN guesses are counted for the computer.
+    const computer = this.families.get(e.familyId)?.computer;
+    return computer ? `computer:${computer.computerId}` : e.familyId;
   }
 
   /** True iff the token's FAMILY is still alive — resolved via the LIVE map OR a tombstone, so a stream
@@ -186,7 +227,7 @@ export class DashboardSessionStore {
     const familyId = this.tokens.get(key)?.familyId ?? this.consumed.get(key);
     if (familyId === undefined) return false;
     const fam = this.families.get(familyId);
-    return !!fam && !fam.revoked && this.now() < fam.absoluteMaxMs;
+    return !!fam && !fam.revoked && this.now() < fam.absoluteMaxMs && this.usable(familyId, fam);
   }
 
   size(): number { return this.tokens.size; }
@@ -199,6 +240,7 @@ export class DashboardSessionStore {
    *  absolute cap is invalidated (streams closed) and dropped without waiting for the next unlock. */
   prune(): void {
     const now = this.now();
+    this.endLostComputers();
     // Expire live tokens; tombstone those whose family is still alive (keep the revocation anchor).
     for (const [key, e] of this.tokens) {
       const fam = this.families.get(e.familyId);
@@ -260,7 +302,15 @@ export class DashboardSessionStore {
     const fam = this.families.get(e.familyId);
     if (!fam || fam.revoked || now >= fam.absoluteMaxMs) { this.tokens.delete(key); return null; }
     if (e.expiresAtMs <= now) { this.tokens.delete(key); this.tombstone(key, e.familyId, fam); return null; }
-    return e;
+    return this.usable(e.familyId, fam) ? e : null;
+  }
+
+  /** May this family be used now? A family of a linked computer asks its approval each time. */
+  private usable(familyId: string, fam: FamilyEntry): boolean {
+    if (!fam.computer) return true;
+    const standing = fam.computer.standing();
+    if (standing === 'ended') this.invalidateFamily(familyId);
+    return standing === 'ok';
   }
 
   private invalidateFamily(familyId: string): void {

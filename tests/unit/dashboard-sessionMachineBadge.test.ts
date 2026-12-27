@@ -19,9 +19,12 @@ describe('dashboard: sessions list — machine badges + pool-wide visibility', (
     expect(HTML).toContain(`fetch('/sessions?scope=pool'`);
   });
 
-  it('starts the pool poll on BOTH auth-success paths (PIN login + stored-token auto-login)', () => {
-    const count = HTML.split('startPoolSessionsPolling();').length - 1;
-    expect(count).toBe(2); // exactly the two auth-success call sites
+  it('starts the pool poll on EVERY auth-success path (PIN login, stored-token auto-login, a linked computer)', () => {
+    // The one opening every path goes through, and the three that call it.
+    const opening = HTML.slice(HTML.indexOf('function openDashboard() {')).split('\n    }\n')[0];
+    expect(opening).toContain('startPoolSessionsPolling();');
+    expect(HTML.split('startPoolSessionsPolling();').length - 1).toBe(1);
+    expect(HTML.split(/(?<!function )openDashboard\(\)/).length - 1).toBe(3);
   });
 
   it('keeps remote sessions separate from the WebSocket-replaced local array', () => {

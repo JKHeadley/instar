@@ -1,0 +1,265 @@
+{
+  "ts": "2026-12-27T09:45:46.571Z",
+  "slug": "group-linked-computers-open-and-forget-everything",
+  "headCommit": "de8f365b50cb3754ee583cf12831765246d6d6c5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: dashboard/console/secrets.js matches SecretDrop / never-on-disk invariant",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 23,
+  "loc": 1062,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/console.js",
+      "dashboard/console/linked-dashboard.js",
+      "dashboard/console/outbox-runner.js",
+      "dashboard/console/schedule.js",
+      "dashboard/console/secrets.js",
+      "dashboard/console/sessions.js",
+      "dashboard/index.html",
+      "dashboard/maturation/app.js",
+      "src/core/MobileDeviceKeys.ts",
+      "src/data/awareness/instar-documents.md",
+      "src/server/AgentServer.ts",
+      "src/server/DashboardSessionStore.ts",
+      "src/server/linkedDashboard.ts",
+      "src/server/middleware.ts",
+      "src/server/mobileBrowserDevices.ts",
+      "src/server/mobileCapacityRoutes.ts",
+      "src/server/mobileOpsRoutes.ts",
+      "src/server/mobileOwnerDeviceAdmission.ts",
+      "src/server/mobilePairingApproval.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 940,
+    "deletedLines": 122
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ed0f5814e6d97d8c982597d459e0adf463ebb2a29ae2acc8f719d8e06fc1f81e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides which computer may open the dashboard of the owner and which key may read and send conversations, always after the yes of the owner with Face ID; every place that accepts one was read twice.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T09-45-22-370Z-group-linked-computers-open-and-forget-everything-944a23e2.json",
+      "hash": "ccc9b56e48415fd956054483201dfff1d64116f1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-linked-computers-open-and-forget-everything.md",
+      "hash": "6bb2a3860428589b7b560c8fb2dda56490328809",
+      "stagedHash": "6bb2a3860428589b7b560c8fb2dda56490328809"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 419
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2157
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2116
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "bd431038b93b5b02195acc2a1b5cb30a7c226d66",
+        "stagedBlob": "42ea8174bf5c6364228880b1e3e1492f9bc9120d"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 22,
+        "deleted": 7,
+        "baseBlob": "120d672b70da5adbea12092e8f5e6a5979df18c5",
+        "stagedBlob": "8479142d58eb30106010fba39426d770aedc03f8"
+      },
+      {
+        "path": "dashboard/console/linked-dashboard.js",
+        "added": 242,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7a75cf7ac379fe923425784fd0945586a2f69691"
+      },
+      {
+        "path": "dashboard/console/outbox-runner.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3618957bb84536bac4f536fb784e484759d820d2",
+        "stagedBlob": "30274cc9c80eff7a39c69b1c39a1253754132f36"
+      },
+      {
+        "path": "dashboard/console/schedule.js",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "326451c865ae0de55f4983a77895ce6fd95b3187",
+        "stagedBlob": "196bd875f8d9851e6d6a3e5bcf5f15dd86216db6"
+      },
+      {
+        "path": "dashboard/console/secrets.js",
+        "added": 38,
+        "deleted": 5,
+        "baseBlob": "5d104cf332f5b0e4e4588cf13a32ef35d98420dc",
+        "stagedBlob": "c972409a5666b3645553062e47b4b63104abd10c"
+      },
+      {
+        "path": "dashboard/console/sessions.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "a83dae1e032701b7e24821e0e53c5464099f4069",
+        "stagedBlob": "753bac6231482fa1d0af9b820b3ec7ae24c20f9a"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 58,
+        "deleted": 23,
+        "baseBlob": "fc68a4b52f3357c8ea84525703d0902472ef1503",
+        "stagedBlob": "615d85f1313f19c3e8cb5b4ced51aceff35396b5"
+      },
+      {
+        "path": "dashboard/maturation/app.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "43e74c4bde9e8c1bb05dc4f75bfffcc770d21f17",
+        "stagedBlob": "0be5f33ce999b100670ca5bdb819e0b7d388a257"
+      },
+      {
+        "path": "src/core/MobileDeviceKeys.ts",
+        "added": 39,
+        "deleted": 1,
+        "baseBlob": "ec0a6d044a430485e4fe1cd459e5eb7250dd3e71",
+        "stagedBlob": "dcae189c9b0bd66f2efa459a34234565f598d721"
+      },
+      {
+        "path": "src/data/awareness/instar-documents.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "04ddb3cb28a100dcf9f3cdfb1da7f36326918bff",
+        "stagedBlob": "44ed06e93a099030f8c35b234bc77cfed7b0e750"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 64,
+        "deleted": 28,
+        "baseBlob": "045cbce97a548ce0cd154fe5cd5026e9c0751daf",
+        "stagedBlob": "3a0ced3fe467b7e6ac1423d0f7b824279c748c0c"
+      },
+      {
+        "path": "src/server/DashboardSessionStore.ts",
+        "added": 58,
+        "deleted": 8,
+        "baseBlob": "54911a6a6e4a26553e8e64be2ba17dd4fc26720c",
+        "stagedBlob": "2c79022104448b51a8604c2e6f247cae44d830fb"
+      },
+      {
+        "path": "src/server/linkedDashboard.ts",
+        "added": 310,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "20b454c86bcb16f6d9b122d82e1f8a482d7d8877"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "6fdb525b309708050825aca55c2ab92dc6f7286a",
+        "stagedBlob": "56e3cdcb438a59bb82cb0db66e586816189d2a5e"
+      },
+      {
+        "path": "src/server/mobileBrowserDevices.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "a7ccfab156655837576117b11cf255ce4a77d3b3",
+        "stagedBlob": "0ef08c0e72ec84304271c17bd20cfc92d710e1bf"
+      },
+      {
+        "path": "src/server/mobileCapacityRoutes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "2f5ae6f39bcb9dea485a3734ad8a414aa62a0a27",
+        "stagedBlob": "5b9f4db6ec2f1048964c125c52bdf55b791dd1cc"
+      },
+      {
+        "path": "src/server/mobileOpsRoutes.ts",
+        "added": 3,
+        "deleted": 30,
+        "baseBlob": "fd6e912adaeb3d6f9a718d631ae441535a492cdf",
+        "stagedBlob": "da5fead6dc615bba01e80112341a0eee8dc8e269"
+      },
+      {
+        "path": "src/server/mobileOwnerDeviceAdmission.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "4f405203f571d0c2cffadc157a81ca682a8b753a",
+        "stagedBlob": "a77243d88cd666d4ecc46e35fa229d1c1ed7f5ee"
+      },
+      {
+        "path": "src/server/mobilePairingApproval.ts",
+        "added": 30,
+        "deleted": 3,
+        "baseBlob": "277385890014bc484a9686ba97dd4cb5fbcc8a86",
+        "stagedBlob": "f6232b91b3da84b86fdd9c47b947fd9f620335a5"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "32dd2653b29fca81bcc7870f7981b65fc85f351c",
+        "stagedBlob": "742a35c86b9108a1f2ab5225c46014eaa96c1b72"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "46a922af80545d8e8068badfd5795ee684585b9d",
+        "stagedBlob": "04cb365795bdc6512547e90c2ebfdbad19d4a92c"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "548316070b9c56c97c347455cfe1744d610acd1c",
+        "stagedBlob": "f8ca9e8d7521b9e9f058a994fb2a7de5e2293bd1"
+      }
+    ]
+  }
+}

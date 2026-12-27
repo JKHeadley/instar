@@ -12,11 +12,15 @@
  *     phone revocation, link expiry, the browser switch going off, or person removal;
  *   - a member lowered to guest loses the computer's writes and its send;
  *   - the owner's phone links the owner's computer: documents only, with or without a team;
+ *   - the whole dashboard on the owner's computer: only after a yes on the phone, and gone with the link;
+ *   - a browser set up for conversations there: gone with that computer, while any other browser stays;
  *   - with documents off, /docs/_link/* and /mobile/browsers* answer 503.
  */
+import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -35,6 +39,12 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
 import { commentKeysHashOf } from '../../src/documents/originCheck.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import type { DashboardAct } from '../../src/server/linkedDashboard.js';
+import { enrollProofMessage } from '../../src/server/mobileBrowserDevices.js';
+import { revalidateQueuedOwnerAdmissionSnapshot } from '../../src/server/mobileOwnerDeviceAdmission.js';
+import { DashboardSessionStore } from '../../src/server/DashboardSessionStore.js';
+import { linkFingerprint } from '../../src/server/documentLinkRoutes.js';
+import { pairingApproveLine, pairingApproveMessage } from '../../src/server/mobilePairingApproval.js';
 import { scaled } from '../helpers/loadScale.js';
 
 /** Stored in the replicated log for good, so the test names the stored value itself. */
@@ -42,7 +52,9 @@ const OWNER_LINKED = 'owner:linked-computer';
 const HOST = 'echo-doclink-e2e.example.dev';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
+const listeners: http.Server[] = [];
 afterAll(async () => {
+  for (const l of listeners) { l.closeAllConnections(); l.close(); }
   for (const s of servers) await s.stop();
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/documents-link-boundaries.test.ts' });
 });
@@ -78,7 +90,10 @@ async function boot(opts: { privacy?: boolean } = {}) {
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, meshSelfId: 'm_e2e', ...(memoryPrivacy ? { memoryPrivacy } : {}) } as never);
   servers.push(server);
-  const app = server.getApp();
+  // One listener per server, on this machine's own address: a new port for every request can meet another program's server.
+  const app = http.createServer(server.getApp()).listen(0, '127.0.0.1');
+  listeners.push(app);
+  await new Promise((r) => app.once('listening', r));
   const dms: string[] = [];
   server.mobilePairing!.deps.fetchFn = (async (url: string) => {
     const u = new URL(url);
@@ -664,4 +679,233 @@ describe('the owner\'s own computer, linked with the phone alone (§3.6a item 7)
     const cookie = await docpage(w.app, mine.id, mine.comp).open(w.docId);
     expect((await docpage(w.app, mine.id, mine.comp).pageData(w.docId, cookie!)).body.me).toMatchObject({ key: 'owner', isOwner: true });
   });
+});
+
+describe('the whole dashboard on the owner\'s own computer (§3.6b)', () => {
+  /** An owner with a phone that approves, one linked computer, and that computer's signed acts. */
+  /** One read per kind of page, with the answer this small agent gives the PIN. */
+  const PAGES: Array<[string, number]> = [['/needs', 200], ['/work/projects', 200], ['/mobile/machines', 200], ['/mobile/resources', 200], ['/threadline/peers/health?scope=pool', 200], ['/threadline/pairing/policy', 200]];
+  async function dashboardWorld() {
+    const { dashboardActString } = await import('../../src/server/linkedDashboard.js');
+    const w = await ownerWorld();
+    w.config.dashboardPin = '482913';
+    const presence = makeDevice();
+    markApproverForTest(w.server.mobilePairing!, w.ownerId, presence.publicKey);
+    const linked = await linkerFor(w.app)({ call: w.owner });
+    expect(linked.l.status, JSON.stringify(linked.l.body)).toBe(201);
+    const body = (act: DashboardAct, fields: Record<string, unknown> = {}, host = HOST) => {
+      const timeMs = String(Date.now());
+      const nonce = rid();
+      return { ...fields, deviceId: linked.id, timeMs, nonce, sig: linked.comp.sign(dashboardActString(act, linked.id, host, timeMs, nonce)) };
+    };
+    const post = (act: DashboardAct, b: Record<string, unknown>, host = HOST) => request(w.app).post(`/docs/_dashboard/${act}`).set('Host', host).set('X-Instar-Request', '1').send(b);
+    const act = (name: DashboardAct, fields?: Record<string, unknown>) => post(name, body(name, fields));
+    const answer = async (id: string, fingerprint: string, action: 'approve' | 'decline') => {
+      const c = await w.owner('POST', `/mobile/pairing-requests/${id}/challenge`, { action });
+      if (c.status !== 200) return c;
+      const presenceSig = presence.sign(pairingApproveMessage(w.ownerId, HOST, c.body.challenge, pairingApproveLine(action, id, fingerprint)));
+      return w.owner('POST', `/mobile/pairing-requests/${id}/${action}`, { challenge: c.body.challenge, presenceSig });
+    };
+    const read = (token: string) => request(w.app).get('/sessions').set('Authorization', `Bearer ${token}`);
+    /** The owner says yes on the phone, and the computer opens the dashboard. */
+    const openIt = async () => {
+      const r = (await act('request')).body;
+      expect((await answer(r.requestId, r.fingerprint, 'approve')).status).toBe(200);
+      return (await act('session')).body.token as string;
+    };
+    /** "Set up this browser" on the conversations page, with the sign-in the page has. */
+    const setUpRequest = (bearer: string, dev: Dev) => {
+      const enrollmentId = rid();
+      const timeMs = String(Date.now());
+      return request(w.app).post('/mobile/browser-devices').set('Host', HOST).set('X-Forwarded-Proto', 'https').set('Authorization', `Bearer ${bearer}`)
+        .send({ publicKey: dev.publicKey, enrollmentId, timeMs, deviceName: 'Invented browser', proof: dev.sign(enrollProofMessage(HOST, dev.publicKey, enrollmentId, timeMs)) });
+    };
+    const setUp = async (bearer: string, approve = true) => {
+      const dev = makeDevice();
+      const made = await setUpRequest(bearer, dev);
+      expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+      const id = made.body.deviceId as string;
+      const approveIt = () => answer(id, w.server.mobilePairing!.devices.get(id)!.fingerprint!, 'approve');
+      if (approve) expect((await approveIt()).body).toMatchObject({ status: 'active' });
+      return { id, approveIt, call: client(w.app, id, dev) };
+    };
+    const uses = async (b: { call: ReturnType<typeof client> }) => [
+      (await b.call('GET', '/mobile/conversations')).status,
+      (await b.call('POST', '/mobile/conversations', { requestId: rid(), title: 'Invented' })).status,
+    ];
+    return { ...w, linked, body, post, act, answer, read, openIt, setUp, setUpRequest, uses };
+  }
+
+  it('opens after one yes on the phone, never with the shared credential, and ends with Forget, streams included', async () => {
+    const w = await dashboardWorld();
+    // A computer linked for documents opens documents only.
+    expect((await w.act('session')).body).toEqual({ error: 'dashboard-not-approved' });
+    const asked = await w.act('request');
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    expect(asked.body).toMatchObject({ state: 'waiting', fingerprint: linkFingerprint(w.linked.comp.publicKey), until: w.linked.l.body.expiresAt });
+    expect((await w.act('request')).body.requestId).toBe(asked.body.requestId); // a reload asks nothing new
+
+    const waiting = (await w.owner('GET', '/mobile/pairing-requests')).body.waiting;
+    expect(waiting).toEqual([expect.objectContaining({ deviceId: asked.body.requestId, client: 'browser', fingerprint: asked.body.fingerprint, canApprove: true })]);
+    expect(waiting[0].deviceName).toMatch(/^Open full dashboard to \d{1,2} \w{3,4}$/);
+    expect((await w.answer(asked.body.requestId, 'AAAA-BBBB-CCCC-DDDD', 'approve')).status).toBe(401); // another key than the one shown
+    expect((await w.act('session')).status).toBe(403);
+    expect((await w.answer(asked.body.requestId, asked.body.fingerprint, 'approve')).body).toMatchObject({ status: 'active' });
+    expect((await w.act('status', { requestId: asked.body.requestId })).body).toEqual({ state: 'approved' });
+    expect((await w.owner('GET', '/mobile/pairing-requests')).body.waiting).toEqual([]);
+
+    const once = w.body('session');
+    const opened = await w.post('session', once);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body.token).toMatch(/^dst_/);
+    expect(JSON.stringify(opened.body)).not.toContain('e2e-token');
+    expect((await w.post('session', once)).body).toEqual({ error: 'already-used' });
+    const second = (await w.act('session')).body.token as string;
+    // The setting that gives PIN browsers their own session is off here: this computer's session counts all the same.
+    for (const t of [opened.body.token, second]) expect((await w.read(t)).status).toBe(200);
+    expect((await w.read(`dst_${'x'.repeat(43)}`)).status).toBe(401);
+    // Every page of the dashboard reads as with the PIN, also where a route tells the owner's phone from the agent.
+    const page = async (url: string, bearer: string) => { const r = await request(w.app).get(url).set('Authorization', `Bearer ${bearer}`); return { url, status: r.status, fields: Object.keys(r.body).sort() }; };
+    for (const [url, status] of PAGES) {
+      const withPin = await page(url, 'e2e-token');
+      expect(withPin.status, url).toBe(status);
+      expect(await page(url, second)).toEqual(withPin);
+    }
+    // A change of trust, a pairing, and passwords or keys do not come with it.
+    const change = (method: 'get' | 'post', url: string) => request(w.app)[method](url).set('Authorization', `Bearer ${second}`).set('X-Instar-Request', '1').send(method === 'post' ? {} : undefined);
+    for (const [method, url] of [['post', '/threadline/pairing/invites'], ['get', '/secrets/pending'], ['get', '/mobile/secrets']] as const) expect([url, (await change(method, url)).body.error]).toEqual([url, 'step-up-required']);
+    for (const url of ['/mobile/accounts/add', '/mobile/attention/any/choice', '/mobile/github/approvals/1/approve']) expect([url, (await change('post', url)).status]).toEqual([url, 403]);
+    // Credentials keep their own proof.
+    const pin = await request(w.app).post('/dashboard/pin/change').set('Authorization', `Bearer ${second}`).send({});
+    expect(pin.body).toMatchObject({ error: 'step-up-required' });
+    // The PIN for the secrets page is a proof beside this computer's session. It never hands out the shared credential.
+    const entered = await request(w.app).post('/dashboard/session/step-up').set('Authorization', `Bearer ${second}`).send({ pin: '482913' });
+    expect([entered.status, Object.keys(entered.body).sort()]).toEqual([200, ['stepUpExpiresAt', 'stepUpToken']]);
+    const secrets = () => request(w.app).get('/secrets/pending').set('Authorization', `Bearer ${second}`).set('X-Instar-Step-Up', entered.body.stepUpToken);
+    expect((await secrets()).body).toEqual({ pending: [] });
+    // A renewed session: the used one ends the whole page when it comes back, and signing out with it works too.
+    for (const act of ['refresh', 'revoke']) {
+      const start = (await w.act('session')).body.token as string;
+      const using = (what: string) => request(w.app).post(`/dashboard/session/${what}`).set('Authorization', `Bearer ${start}`);
+      const next = (await using('refresh')).body.token as string;
+      expect((await w.read(next)).status).toBe(200);
+      expect((await using(act)).status).toBe(act === 'refresh' ? 401 : 200);
+      expect((await w.read(next)).status).toBe(401);
+    }
+    // A PIN sign-in on this agent stays what it was.
+    expect((await request(w.app).post('/dashboard/session/refresh').set('Authorization', 'Bearer e2e-token')).status).toBe(404);
+
+    const { port } = w.app.address() as { port: number };
+    const stream = await new Promise<http.IncomingMessage>((resolve, reject) => http.get({ host: '127.0.0.1', port, path: `/jobs/events?token=${second}` }, resolve).on('error', reject));
+    expect(stream.statusCode).toBe(200);
+    const over = new Promise((r) => stream.once('end', r));
+    stream.resume();
+    expect((await w.owner('POST', `/mobile/browsers/${w.linked.id}/forget`, {})).status).toBe(200);
+    await over;
+    for (const t of [opened.body.token, second]) expect((await w.read(t)).status).toBe(401);
+    expect((await secrets()).status).toBe(401); // the PIN's proof is worth nothing without the session
+    expect((await w.act('session')).body).toEqual({ error: 'link-ended' });
+  }, scaled(60_000));
+
+  it('ends with Remove, with the phone that approved, and with another PIN; a no opens nothing', async () => {
+    const w = await dashboardWorld();
+    const first = (await w.act('request')).body;
+    expect((await w.answer(first.requestId, first.fingerprint, 'decline')).body).toEqual({ declined: true });
+    expect((await w.act('status', { requestId: first.requestId })).body).toEqual({ state: 'declined' });
+    expect((await w.act('session')).status).toBe(403);
+    const open = async () => {
+      const r = (await w.act('request')).body;
+      expect((await w.answer(r.requestId, r.fingerprint, 'approve')).status).toBe(200);
+      const t = (await w.act('session')).body.token as string;
+      expect((await w.read(t)).status).toBe(200);
+      return t;
+    };
+    const old = await open();
+    // Another PIN ends the approval, a waiting question and every session; documents stay open.
+    const waiting = (await w.act('request')).body;
+    const setPin = (pin: string) => { new LiveConfig(w.config.stateDir).set('dashboardPin', pin); w.config.dashboardPin = pin; };
+    setPin('771204');
+    expect((await w.read(old)).status).toBe(401);
+    expect((await w.owner('GET', '/mobile/pairing-requests')).body.waiting).toEqual([]);
+    setPin('482913'); // the old PIN again: nothing comes back
+    expect((await w.act('session')).body).toEqual({ error: 'dashboard-not-approved' });
+    expect((await w.answer(waiting.requestId, waiting.fingerprint, 'approve')).status).toBe(409);
+    expect(w.server.mobilePairing!.devices.get(w.linked.id)!.status).toBe('active');
+    const again = await open();
+    w.server.mobilePairing!.devices.revoke(w.ownerId);
+    expect((await w.read(again)).status).toBe(401);
+  }, scaled(60_000));
+
+  it('a browser set up for conversations there ends with the computer, waiting or approved; one set up another way stays', async () => {
+    const w = await dashboardWorld();
+    const mp = w.server.mobilePairing!;
+    const other = await w.setUp('e2e-token'); // set up after the PIN, or before this rule: names no computer
+    const mine = await w.setUp(await w.openIt());
+    expect(mp.devices.get(other.id)!.setUpUnder).toBeUndefined();
+    expect(mp.devices.get(mine.id)!.setUpUnder?.computerId).toBe(w.linked.id);
+    expect([await w.uses(mine), await w.uses(other)]).toEqual([[200, 200], [200, 200]]);
+    // Switched off for a while: refused with "try again", and nothing is ended.
+    const documents = (w.config as { documents?: unknown }).documents;
+    (w.config as { documents?: unknown }).documents = { enabled: false };
+    expect(await w.uses(mine)).toEqual([503, 503]);
+    expect(mp.dashboard!.endLostBrowsers()).toBe(0);
+    (w.config as { documents?: unknown }).documents = documents;
+    expect(await w.uses(mine)).toEqual([200, 200]);
+
+    // Another PIN ends the approval, and with it the browser, also for work it left waiting; the next one is approved anew.
+    const waitsStill = (b: { id: string }) => revalidateQueuedOwnerAdmissionSnapshot(mp, { deviceId: b.id, identity: { keyHash: mp.keyLedger!.activationFor(b.id)!.keyHash, userId: null, role: 'owner' } }).ok;
+    expect([waitsStill(mine), waitsStill(other)]).toEqual([true, true]);
+    new LiveConfig(w.config.stateDir).set('dashboardPin', '771204'); w.config.dashboardPin = '771204';
+    expect([waitsStill(mine), waitsStill(other)]).toEqual([false, true]);
+    expect(await w.uses(mine)).toEqual([401, 401]);
+    const again = await w.setUp(await w.openIt());
+    const waiting = await w.setUp((await w.act('session')).body.token as string, false);
+    expect((await w.owner('POST', `/mobile/browsers/${w.linked.id}/forget`, {})).status).toBe(200);
+    expect([await w.uses(again), await w.uses(other)]).toEqual([[401, 401], [200, 200]]);
+    expect((await waiting.approveIt()).status).toBeGreaterThanOrEqual(400);
+    for (const b of [mine, again, waiting]) expect(mp.devices.get(b.id)!.status).toBe('revoked');
+    // The other machines refuse the key too: its end stands in the shared key record.
+    expect([mine, again, other].map((b) => mp.keyLedger!.keyRevoked(mp.keyLedger!.activationFor(b.id)!.keyHash))).toEqual([true, true, false]);
+  }, scaled(60_000));
+
+  it('that browser ends with the phone that approved the computer, and when the link runs out', async () => {
+    const w = await dashboardWorld();
+    const mp = w.server.mobilePairing!;
+    const mine = await w.setUp(await w.openIt());
+    const clock = mp.dashboard as unknown as { now: () => number };
+    clock.now = () => Date.now() + 31 * 86_400_000;
+    expect(await w.uses(mine)).toEqual([401, 401]);
+    clock.now = Date.now;
+    expect(await w.uses(mine)).toEqual([200, 200]);
+
+    // The key record cannot be written at that moment: refused here at once, written by a later sweep, once.
+    const ledger = mp.keyLedger!;
+    const record = ledger.recordRevocation.bind(ledger);
+    ledger.recordRevocation = () => { throw new Error('invented: disk full'); };
+    mp.devices.revoke(w.ownerId);
+    expect(await w.uses(mine)).toEqual([401, 401]);
+    expect(mp.devices.get(mine.id)!.status).toBe('revoked');
+    const ends = () => ledger.rows().filter((r) => r.type === 'revocation' && r.deviceId === mine.id).map((r) => (r as { revokedAt: string }).revokedAt);
+    expect(ends()).toEqual([]);
+    ledger.recordRevocation = record;
+    for (const minutes of [2, 4]) { clock.now = () => Date.now() + minutes * 60_000; mp.leaseTick(); }
+    expect(ends()).toEqual([mp.devices.get(mine.id)!.revokedAt]);
+  }, scaled(60_000));
+
+  it('a linked sign-in that cannot be confirmed at the moment of setting up creates no browser at all', async () => {
+    const w = await dashboardWorld();
+    const mp = w.server.mobilePairing!;
+    const token = await w.openIt();
+    const before = mp.devices.list().length;
+    // The request was let in; the list of devices becomes unreadable before the browser is written.
+    const { listChecked, holdsKey } = mp.devices;
+    mp.devices.holdsKey = (key) => { mp.devices.listChecked = () => { throw new Error('invented: unreadable'); }; return holdsKey.call(mp.devices, key); };
+    const refused = await w.setUpRequest(token, makeDevice());
+    mp.devices.holdsKey = holdsKey; mp.devices.listChecked = listChecked;
+    expect([refused.status, mp.devices.list().length]).toEqual([401, before]);
+    expect(mp.devices.get((await w.setUp(token)).id)!.setUpUnder?.computerId).toBe(w.linked.id);
+    // A PIN sign-in with a session of its own names no computer and is not mistaken for a lost one.
+    const store = new DashboardSessionStore();
+    expect([store.openerOf(store.issue().token), store.openerOf('e2e-token'), store.openerOf(`dst_${'x'.repeat(43)}`)]).toEqual([null, null, 'lost']);
+  }, scaled(60_000));
 });

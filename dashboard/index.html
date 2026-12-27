@@ -3075,6 +3075,7 @@
   <div class="auth-overlay" id="authOverlay">
     <div class="auth-box">
       <h2>Instar Dashboard</h2>
+      <div id="linkedOpen"></div>
       <p>Enter your PIN to connect</p>
       <input type="password" id="pinInput" placeholder="PIN..." autofocus inputmode="numeric">
       <button onclick="authenticate()">Connect</button>
@@ -4514,8 +4515,22 @@
       const delay = Math.max(5000, Math.floor(ms * 0.75));
       sessionRefreshTimer = setTimeout(refreshDashboardSession, delay);
     }
+    // A computer the owner has linked (dashboard/console/linked-dashboard.js): its session renews itself
+    // with the computer's own key and is shared by every tab, so it is never exchanged here.
+    let linkedDashboard = null;
+    let linkedSession = false;
+    const linkedReady = import('/dashboard/console/linked-dashboard.js').then((m) => { linkedDashboard = m; return m; }).catch(() => null);
+    function keepLinked() { linkedSession = true; linkedDashboard.keepLinkedSession(token, (t) => { token = t; }, () => { if (linkedSession) handleSessionLost(); }); }
+    window.addEventListener('storage', (e) => { if (linkedSession && e.key === 'instar_token') linkedDashboard.takeOverLinked(token, e.newValue || ''); });
+    async function offerPhone() {
+      const m = await linkedReady;
+      const box = document.getElementById('linkedOpen');
+      if (!m || !box) return;
+      const offer = await m.phoneOffer({ pinParts: () => [...document.querySelectorAll('.auth-box > p, .auth-box > input, .auth-box > button')], opened: (t) => { box.replaceChildren(); token = t; keepLinked(); openDashboard(); } });
+      box.replaceChildren(...(offer ? [offer] : []));
+    }
     async function refreshDashboardSession() {
-      if (!isScopedToken()) return;
+      if (!isScopedToken() || linkedSession) return;
       try {
         const r = await fetch('/dashboard/session/refresh', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token } });
         if (!r.ok) { handleSessionLost(); return; }
@@ -4541,7 +4556,7 @@
       const pin = window.prompt('For this security change, re-enter your dashboard PIN:');
       if (!pin) return r; // cancelled → surface the 403
       let su;
-      try { su = await fetch('/dashboard/session/step-up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) }); } catch (_) { return r; }
+      try { su = await fetch('/dashboard/session/step-up', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify({ pin }) }); } catch (_) { return r; }
       if (!su.ok) return su; // wrong PIN etc. → surface the step-up failure
       const d = await su.json().catch(() => ({}));
       if (!d.stepUpToken) return r;
@@ -4557,6 +4572,8 @@
       const overlay = document.getElementById('authOverlay');
       if (overlay) overlay.style.display = 'flex';
       const app = document.getElementById('app'); if (app) app.style.display = 'none';
+      linkedSession = false;
+      void offerPhone();
     }
     let sessions = [];
     // Door + model controls (dashboard-door-model-controls §3.6).
@@ -4625,15 +4642,7 @@
           if (r.ok) {
             localStorage.setItem('instar_token', token);
             scheduleSessionRefresh(); // SEC-002b: keep a scoped session alive; no-op for the master token
-            document.getElementById('authOverlay').style.display = 'none';
-            document.getElementById('app').style.display = 'grid';
-            connectWebSocket();
-            if (currentTab === 'origins') originPanel?.refresh();
-            startWaPolling();
-            startVitalSigns();
-            startPoolSessionsPolling();
-            if (typeof startPairingPanel === 'function') startPairingPanel();
-            loadTopicProfileOptions();
+            openDashboard();
           } else {
             // token !== pin means the PIN was accepted and a session token came back, so a failed
             // health check is an outage, not a wrong PIN (D-089).
@@ -4649,21 +4658,29 @@
       el.style.display = 'block';
     }
 
+    function openDashboard() {
+      document.getElementById('authOverlay').style.display = 'none';
+      document.getElementById('app').style.display = 'grid';
+      connectWebSocket();
+      if (currentTab === 'origins') originPanel?.refresh();
+      startWaPolling();
+      startVitalSigns();
+      startPoolSessionsPolling();
+      if (typeof startPairingPanel === 'function') startPairingPanel();
+      loadTopicProfileOptions();
+    }
+
     // Auto-login with stored token
     const stored = localStorage.getItem('instar_token');
     if (stored) {
       token = stored;
-      fetch('/health', { headers: { 'Authorization': `Bearer ${token}` } })
+      linkedReady.then((m) => {
+        if (m && m.isLinkedToken(stored)) keepLinked();
+        return fetch('/health', { headers: { 'Authorization': `Bearer ${token}` } });
+      })
         .then(r => {
           if (r.ok) {
-            document.getElementById('authOverlay').style.display = 'none';
-            document.getElementById('app').style.display = 'grid';
-            connectWebSocket();
-            startWaPolling();
-            startVitalSigns();
-            startPoolSessionsPolling();
-            if (typeof startPairingPanel === 'function') startPairingPanel();
-            loadTopicProfileOptions();
+            openDashboard();
             // SEC-002b: a stored scoped token has an unknown expiry — exchange it for a fresh one to
             // re-establish the refresh schedule (also detects a revoked/expired session → PIN screen).
             if (isScopedToken()) refreshDashboardSession();
@@ -4673,7 +4690,7 @@
           }
         })
         .catch(() => {});
-    }
+    } else void offerPhone();
 
     // Enter on PIN input
     document.getElementById('pinInput').addEventListener('keydown', e => {
@@ -4707,7 +4724,7 @@
         if (reconnectAttempts < MAX_RECONNECT) {
           const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
           reconnectAttempts++;
-          setTimeout(connectWebSocket, delay);
+          setTimeout(async () => { if (!linkedSession || await linkedDashboard.signInForLive(token)) connectWebSocket(); }, delay);
         }
       };
 
@@ -9267,6 +9284,9 @@
           // SSE will auto-reconnect, but clean up if tab switches away
           if (currentTab !== 'jobs') {
             disconnectJobsSSE();
+          } else if (linkedSession && jobsSSE && jobsSSE.readyState === 2) {
+            disconnectJobsSSE();
+            setTimeout(async () => { if (currentTab === 'jobs' && await linkedDashboard.signInForLive(token)) connectJobsSSE(); }, 3000);
           }
         };
       } catch {
@@ -10630,7 +10650,10 @@
       let res = null;
       try {
         res = await apiFetch('/secrets/pending');
-      } catch { /* fall through — an empty glance is the honest state */ }
+      } catch (err) {
+        showSecretsUnread(glanceRoot, countBadge, err);
+        return;
+      }
 
       const pending = (res && Array.isArray(res.pending)) ? res.pending : [];
       secretsLastPending = pending;
@@ -10644,6 +10667,18 @@
       // record (glance.js secretRecordNode) — behavior untouched, moved one tap down.
       const spec = glance.secretsGlanceSpec(document, { pending }, { now, onCancel: cancelSecretRequest });
       glance.renderGlance(document, glanceRoot, spec);
+    }
+
+    // A list that could not be read is never shown as "nothing is waiting".
+    function showSecretsUnread(glanceRoot, countBadge, err) {
+      const pin = !!err && err.message === 'step-up-required';
+      if (countBadge) countBadge.textContent = '?';
+      glanceRoot.textContent = pin ? 'Passwords and keys open with your PIN. ' : 'The list of requests could not be read. Refresh to try again.';
+      if (!pin) return;
+      const a = document.createElement('a');
+      a.href = '/dashboard/console/#/people/secrets';
+      a.textContent = 'Open the page that asks for it';
+      glanceRoot.append(a);
     }
 
     async function createTestSecretRequest() {

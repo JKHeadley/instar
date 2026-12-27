@@ -16,10 +16,14 @@ const RECORD_KEYS = ['token', 'topicId', 'createdAt', 'expiresAt'];
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
+// The PIN entered for this page: the server's short proof, in page memory only. The sign-in stays what it was.
+let proof = null;
+const proofHeaders = () => (proof && proof.until > Date.now() ? { 'X-Instar-Step-Up': proof.token } : {});
+
 /** A write that keeps the status and the server's body. */
 async function send(method, path, body) {
   try {
-    const r = await fetch(path, { method, headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    const r = await fetch(path, { method, headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', ...proofHeaders() }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, data };
   } catch { return { ok: false, status: 0, data: {} }; }
@@ -53,11 +57,13 @@ async function share(url, title, status) {
   status.textContent = shareWords(outcome);
 }
 
+const PIN_WORDS = 'Passwords and keys open with your PIN.';
+
 export async function renderSecrets(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'People · Passwords & keys' }), el('h1', { class: 'page-title skeleton', text: 'Loading' })));
   const [pendingRes, ctxRes, syncRes, topicsRes, poolRes] = await Promise.all([
-    get('/secrets/pending'), get('/self-knowledge/session-context?full=1'), get('/secrets/sync-status'), get('/telegram/topics?scope=pool'), get('/pool'),
+    get('/secrets/pending', undefined, proofHeaders()), get('/self-knowledge/session-context?full=1'), get('/secrets/sync-status', undefined, proofHeaders()), get('/telegram/topics?scope=pool'), get('/pool'),
   ]);
   const now = Date.now();
   const names = topicNameMap(topicsRes);
@@ -67,8 +73,8 @@ export async function renderSecrets(main, ctx) {
   const sync = buildSync(syncRes, poolRes);
   const multi = poolRes.ok && poolRes.data && Array.isArray(poolRes.data.machines) && poolRes.data.machines.length > 1;
   const refresh = () => renderSecrets(main, ctx);
-  const deps = { refresh, names, origin };
-  const h = secretsHeadline({ requests, keys, sync });
+  const deps = { refresh, names, origin, askPin: pendingRes.status === 403 };
+  const h = deps.askPin ? { text: PIN_WORDS, tone: 'unknown' } : secretsHeadline({ requests, keys, sync });
 
   const parts = [pageHead({ eyebrow: 'People · Passwords & keys', headline: h.text, tone: h.tone, facts: secretsFacts({ requests, keys, sync }) })];
   // A vault that can't be opened leads the page: hands off, tell the agent (never repair or rotate).
@@ -79,7 +85,7 @@ export async function renderSecrets(main, ctx) {
   sections.push(keysBlock(keys));
   if (requests.ok) sections.push(section({ id: 'expired', title: 'Expired', rows: requests.expired.map((c) => ({ key: c.key, main: c.label, sub: c.sub, tone: 'unknown', card: c })), collapsed: true, empty: 'No request has expired.', onRow: (r) => openRequest(r.card, deps) }));
   if (sync.on) sections.push(el('section', { class: 'list-section', id: 'sec-sync' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Other machines' })), el('p', { class: 'sync-line', text: sync.words }), sync.unreachableWords ? note(sync.unreachableWords) : null));
-  else if (!sync.hidden) sections.push(el('section', { class: 'list-section', id: 'sec-sync' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Other machines' })), note(sync.reason)));
+  else if (!sync.hidden && !deps.askPin) sections.push(el('section', { class: 'list-section', id: 'sec-sync' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Other machines' })), note(sync.reason)));
   parts.push(el('div', { class: 'page-sections' }, sections), el('p', { class: 'foot-note' }, el('a', { href: legacyHref('secrets'), text: 'Open secrets in the legacy dashboard' })));
   setKids(main, el('div', { class: 'secrets-page' }, parts));
   startTicker();
@@ -88,12 +94,39 @@ export async function renderSecrets(main, ctx) {
 // ── Waiting ───────────────────────────────────────────────────────────────
 function waitingBlock(requests, deps, multi) {
   const wrap = el('section', { class: 'list-section', id: 'sec-waiting' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Waiting' }), requests.ok ? el('span', { class: 'list-count', text: String(requests.waiting.length) }) : null));
+  if (deps.askPin) {
+    // Signed in without the PIN (a linked computer), or the proof ran out: this page keeps its own.
+    wrap.append(note(PIN_WORDS), el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Enter your PIN', 'data-ask-pin': '1', onclick: () => pinSheet(deps) }));
+    return wrap;
+  }
   if (!requests.ok) { wrap.append(cantTell(requests.reason)); return wrap; }
   if (!requests.waiting.length) wrap.append(el('p', { class: 'empty-line', text: 'Nothing is waiting. When the agent needs a password or key, it asks here with a one-time link.' }));
   else { markNeed(wrap, 'secrets'); wrap.append(el('div', { class: 'secret-cards' }, requests.waiting.map((c) => waitingCard(c, deps)))); }
   wrap.append(note('Once someone submits, it moves to the agent; it doesn’t stay listed here.'));
   if (multi) wrap.append(note('These are this machine’s requests. Each machine keeps its own.'));
   return wrap;
+}
+
+/** The PIN for this page only: it never replaces the sign-in, so Forget still ends everything here. */
+function pinSheet(deps) {
+  const input = el('input', { class: 'pin-input', type: 'password', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '12', 'aria-label': 'Dashboard PIN' });
+  const status = el('p', { class: 'action-status', role: 'alert' });
+  const go = el('button', { class: 'btn-primary btn-inline', type: 'submit', text: 'Continue' });
+  const form = el('form', {}, input, el('div', { class: 'sheet-actions' }, go), status);
+  form.style.display = 'grid';
+  form.style.gap = '16px';
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true; status.textContent = 'Working…';
+    const x = await send('POST', '/dashboard/session/step-up', { pin: input.value });
+    input.value = '';
+    if (x.ok && typeof x.data.stepUpToken === 'string') { proof = { token: x.data.stepUpToken, until: Date.parse(x.data.stepUpExpiresAt) }; closeSheet(); deps.refresh(); return; }
+    status.textContent = x.data.error || 'That did not work. Try again.';
+    go.disabled = false; input.focus();
+  });
+  sheet({ title: PIN_WORDS }, form);
+  input.focus();
 }
 
 function linkActions(c, status) {
