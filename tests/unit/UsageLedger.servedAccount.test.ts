@@ -6,12 +6,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { UsageLedger, encodeClaudeProjectDir, SERVED_COLS } from '../../src/monitoring/UsageLedger.js';
 import { IdentityCheckLog } from '../../src/monitoring/IdentityCheckLog.js';
 import { ServedAccountResolver } from '../../src/monitoring/servedAccount.js';
 import { identityKey } from '../../src/monitoring/quotaPacing.js';
+import { localIntervalSpend } from '../../src/monitoring/servedAccountReport.js';
 
 const dirs: string[] = [];
 const ledgers: UsageLedger[] = [];
@@ -142,4 +143,57 @@ describe('served-account columns on the usage ledger', () => {
     }
     expect(seen).toEqual(['s4', 's3', 's2', 's1', 's0']);
   });
+
+  it('reads served aggregates through the read worker on a file-backed ledger', async () => {
+    const dir = temp();
+    const ledger = new UsageLedger({ dbPath: path.join(dir, 'ledger.db'), machineId: 'm1', agentId: 'agent', agentHomes: [dir] });
+    ledgers.push(ledger);
+    ledger.enqueueInvocation({ feature: 'worker', framework: 'claude-code', model: 'claude-opus-5-5', startedAt: NOW - 1000, endedAt: NOW, outcome: 'ok', usage: { input: 10, output: 2 }, jobSlug: null, runId: null });
+    ledger.flushInvocations();
+    const [rows] = await ledger.servedAggregatesAsync([{ start: 0, end: NOW + 1000 }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ input: 10, output: 2 });
+  }, 30_000);
+
+
+  it('reads all intervals of one question with one worker and never on the server thread', async () => {
+    const dir = temp();
+    const ledger = new UsageLedger({ dbPath: path.join(dir, 'ledger.db'), machineId: 'm1', agentId: 'agent', agentHomes: [dir] });
+    ledgers.push(ledger);
+    [3000, 2000, 1000].forEach((ago, i) => ledger.enqueueInvocation({ feature: `part-${i}`, framework: 'claude-code', model: 'claude-opus-5-5', startedAt: NOW - ago - 10, endedAt: NOW - ago, outcome: 'ok', usage: { input: 10, output: 2 }, jobSlug: null, runId: null }));
+    ledger.flushInvocations();
+    const intervals = [3000, 2000, 1000].map(ago => ({ start: NOW - ago - 500, end: NOW - ago + 500 }));
+    const question = { identity: null, accountId: 'claude-a', intervals, fableOnly: false, switchHistory: [] };
+    const expected = intervals.map(r => ledger.servedAggregate(r.start, r.end));
+    expect(expected.map(rows => rows.length)).toEqual([1, 1, 1]);
+    vi.spyOn(ledger, 'servedAggregate').mockImplementation(() => { throw new Error('server-thread aggregate used'); });
+    const started = vi.spyOn((ledger as unknown as { reads?: { runWorker: (input: unknown) => Promise<unknown[][]> } }).reads ?? { runWorker: async () => [] }, 'runWorker');
+    const spend = await localIntervalSpend(ledger, null, question);
+    expect(spend.machineId).toBe('m1');
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(await ledger.servedAggregatesAsync(intervals)).toEqual(expected);
+  }, 30_000);
+
+  it('returns a failed worker read and can answer the next question', async () => {
+    const dir = temp(), dbPath = path.join(dir, 'ledger.db'), moved = path.join(dir, 'ledger.moved');
+    const ledger = new UsageLedger({ dbPath, machineId: 'm1', agentId: 'agent', agentHomes: [dir] });
+    ledgers.push(ledger);
+    fs.renameSync(dbPath, moved);
+    await expect(ledger.servedAggregatesAsync([{ start: 0, end: NOW + 1000 }])).rejects.toThrow();
+    fs.renameSync(moved, dbPath);
+    await expect(ledger.servedAggregatesAsync([{ start: 0, end: NOW + 1000 }])).resolves.toEqual([[]]);
+  }, 30_000);
+
+  it('rejects a running and queued read when the ledger closes', async () => {
+    const dir = temp(), ledger = new UsageLedger({ dbPath: path.join(dir, 'ledger.db'), machineId: 'm1', agentId: 'agent', agentHomes: [dir] });
+    const first = ledger.servedAggregatesAsync([{ start: 0, end: NOW + 1000 }]);
+    const second = ledger.servedAggregatesAsync([{ start: 1, end: NOW + 1000 }]);
+    // One turn of the event loop: the first read has its worker, and no answer can have arrived yet.
+    await new Promise(resolve => setImmediate(resolve));
+    expect((ledger as unknown as { reads: { worker: unknown } }).reads.worker).not.toBeNull();
+    ledger.close();
+    await expect(first).rejects.toThrow();
+    await expect(second).rejects.toThrow();
+  }, 30_000);
+
 });

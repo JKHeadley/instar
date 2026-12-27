@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { UsageLedger, encodeClaudeProjectDir } from '../../src/monitoring/UsageLedger.js';
 import { IdentityCheckLog } from '../../src/monitoring/IdentityCheckLog.js';
@@ -31,14 +31,14 @@ afterEach(async () => {
 
 const ID_A = identityKey('anthropic', 'a@example.com')!;
 
-function machine(machineId: string, opts: { enabled?: boolean; holder?: boolean; peers?: () => Array<{ machineId: string; url: string }>; fromHolder?: UsageRouteDeps['fromHolder'] } = {}) {
+function machine(machineId: string, opts: { enabled?: boolean; holder?: boolean; dbPath?: string; peers?: () => Array<{ machineId: string; url: string }>; fromHolder?: UsageRouteDeps['fromHolder'] } = {}) {
   const home = temp(), slotA = temp(), state = temp();
   const accounts = [{ id: 'claude-a', framework: 'claude-code', configHome: slotA, provider: 'anthropic', email: 'a@example.com' }];
   const checks = new IdentityCheckLog({ stateDir: state, now: () => Date.now() - 60_000 });
   checks.record(slotA, { result: 'confirmed', identity: ID_A });
   const resolver = new ServedAccountResolver({ pool: () => accounts, checks });
   const enabled = () => opts.enabled ?? true;
-  const ledger = new UsageLedger({ dbPath: ':memory:', machineId, agentId: 'agent', agentHomes: [home],
+  const ledger = new UsageLedger({ dbPath: opts.dbPath ?? ':memory:', machineId, agentId: 'agent', agentHomes: [home],
     poolHomes: () => accounts.map(a => ({ framework: a.framework, configHome: a.configHome })),
     servedAccount: { enabled, resolver } });
   ledgers.push(ledger);
@@ -133,4 +133,36 @@ describe('served-account routes', () => {
     const size = await request(m.app).get('/usage/accounts/size?account=claude-a');
     expect(size.body).toMatchObject({ account: 'claude-a', state: 'cannot-tell' });
   });
+
+  it('answers another request while a report is still being read, and reads equal questions once', async () => {
+    const m = machine('m-wait', { dbPath: path.join(temp(), 'usage.db') });
+    m.app.get('/ping', (_req, res) => { res.json({ ok: true }); });
+    vi.spyOn(m.ledger, 'servedAggregate').mockImplementation(() => { throw new Error('server-thread aggregate used'); });
+    let release = (): void => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const reads = (m.ledger as unknown as { reads?: { read: () => unknown; runWorker: (input: unknown) => Promise<unknown[][]> } }).reads ?? { read: () => null, runWorker: async () => [] };
+    const real = reads.runWorker.bind(reads);
+    const started = vi.spyOn(reads, 'runWorker').mockImplementation(async input => { await held; return real(input); });
+    const asked = vi.spyOn(reads, 'read');
+    const until = Date.now(), since = until - 3_600_000;
+    const ask = () => request(m.app).get(`/usage/accounts?scope=local&since=${since}&until=${until}`).then(r => r);
+    let answered = 0;
+    const reports = [ask(), ask()].map(p => p.then(r => { answered++; return r; }));
+    try {
+      await vi.waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); expect(started).toHaveBeenCalledTimes(1); }, { timeout: 5_000 });
+      expect((await request(m.app).get('/ping')).body).toEqual({ ok: true });
+      expect(answered).toBe(0);
+    } finally { release(); }
+    expect((await Promise.all(reports)).map(r => r.status)).toEqual([200, 200]);
+    expect(started).toHaveBeenCalledTimes(1);
+  }, 30_000);
+
+  it('answers a file-backed accounts route without using the server-thread aggregate', async () => {
+    const m = machine('m-file', { dbPath: path.join(temp(), 'usage.db') });
+    vi.spyOn(m.ledger, 'servedAggregate').mockImplementation(() => { throw new Error('server-thread aggregate used'); });
+    const response = await request(m.app).get('/usage/accounts?scope=local');
+    expect(response.status).toBe(200);
+    expect(response.body.schema).toBe('usage-accounts/1');
+  }, 30_000);
+
 });

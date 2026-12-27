@@ -3,7 +3,10 @@
  * so older small sessions are reachable when recent large ones fill `limit`
  * (fb-e0f0112c-bc5). Uses supertest + createRoutes on a real in-memory TokenLedger.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { createRoutes } from '../../src/server/routes.js';
@@ -70,4 +73,21 @@ describe('GET /tokens/sessions until (integration)', () => {
     expect(res.body.untilMs).toBeNull();
     expect(res.body.sessions).toHaveLength(3);
   });
+
+  it('answers by-project from a file-backed ledger without using the server-thread query', async () => {
+    const dir = fs.mkdtempSync(path.join('/tmp', 'token-route-worker-'));
+    const dbPath = path.join(dir, 'ledger.db');
+    const fileLedger = new TokenLedger({ dbPath, claudeProjectsDir: '/nonexistent' });
+    fileLedger.ingestLine(line('project-1', 'project-session', 7, '2026-11-20T10:00:00.000Z'));
+    vi.spyOn(fileLedger, 'byProject').mockImplementation(() => { throw new Error('server-thread project query used'); });
+    const fileApp = express();
+    fileApp.use(express.json());
+    fileApp.use('/', createRoutes(ctxWithLedger(fileLedger)));
+    const res = await request(fileApp).get('/tokens/by-project?since=0');
+    expect(res.status).toBe(200);
+    expect(res.body.projects).toHaveLength(1);
+    fileLedger.close();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/tokens-sessions-until.test.ts:cleanup' });
+  }, 30_000);
+
 });

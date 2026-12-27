@@ -25,6 +25,7 @@ import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { parseCodexRollout, type ParsedCodexSession } from './CodexRolloutParser.js';
 import type { ScanInput, ScanOutput } from './CodexRolloutScan.worker.js';
 import { resolveAttribution, PRE_ATTRIBUTION_KEY } from './AttributionResolver.js';
+import { SqliteReadOffThread, type SqliteQuery } from './sqliteReadOffThread.js';
 
 /** ledger_meta marker key — set exactly once when the attribution backfill is complete. */
 const ATTRIBUTION_BACKFILL_MARKER = 'attribution-backfill-v1';
@@ -551,6 +552,7 @@ interface AssistantLine {
 
 export class TokenLedger {
   private db: BetterSqliteDatabase;
+  private readonly dbPath: string;
   private claudeProjectsDir: string | null;
   /** Per-DB random salt for tool-input hashes (ledger_meta `tool-input-hash-salt`). */
   private hashSalt = '';
@@ -576,6 +578,7 @@ export class TokenLedger {
   private scanCursor: { dirIdx: number; fileIdx: number } = { dirIdx: 0, fileIdx: 0 };
   private codexScanRunning = false;
   private codexWorker: Worker | null = null;
+  private readonly reads: SqliteReadOffThread;
   private stmts!: {
     insertEvent: ReturnType<BetterSqliteDatabase['prepare']>;
     getOffset: ReturnType<BetterSqliteDatabase['prepare']>;
@@ -588,6 +591,8 @@ export class TokenLedger {
   };
 
   constructor(opts: TokenLedgerOptions) {
+    this.dbPath = opts.dbPath;
+    this.reads = new SqliteReadOffThread(opts.dbPath, 'Token ledger');
     this.claudeProjectsDir = opts.claudeProjectsDir ?? null;
     this.claudeProjectsDirsOpt = opts.claudeProjectsDirs;
     this.maxFileAgeMs = opts.maxFileAgeMs && opts.maxFileAgeMs > 0 ? opts.maxFileAgeMs : 0;
@@ -1871,28 +1876,27 @@ export class TokenLedger {
     return Number(row?.tokens) || 0;
   }
 
+  private byProjectQuery(sinceMs: number): SqliteQuery {
+    return { sql: `SELECT project_path AS projectPath, SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) AS totalTokens, COUNT(*) AS eventCount, COUNT(DISTINCT session_id) AS sessionCount FROM token_events WHERE ts >= @since GROUP BY project_path ORDER BY totalTokens DESC`, params: { since: sinceMs } };
+  }
+
+  private mapProjectRows(rows: Array<Record<string, unknown>>): ProjectRow[] {
+    return rows.map(r => ({ projectPath: (r.projectPath as string) ?? null, totalTokens: Number(r.totalTokens) || 0, eventCount: Number(r.eventCount) || 0, sessionCount: Number(r.sessionCount) || 0 }));
+  }
+
+  /** Aggregate by project away from the server thread. */
+  async byProjectAsync({ sinceMs }: { sinceMs?: number } = {}): Promise<ProjectRow[]> {
+    if (this.dbPath === ':memory:') return this.byProject({ sinceMs });
+    const [rows] = await this.reads.read([this.byProjectQuery(sinceMs ?? 0)]);
+    return this.mapProjectRows(rows as Array<Record<string, unknown>>);
+  }
+
   /** Aggregate by project (cwd). */
   byProject({ sinceMs }: { sinceMs?: number } = {}): ProjectRow[] {
     const since = sinceMs ?? 0;
-    const rows = this.db
-      .prepare(
-        `SELECT
-           project_path AS projectPath,
-           SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) AS totalTokens,
-           COUNT(*) AS eventCount,
-           COUNT(DISTINCT session_id) AS sessionCount
-         FROM token_events
-         WHERE ts >= ?
-         GROUP BY project_path
-         ORDER BY totalTokens DESC`
-      )
-      .all(since) as ProjectRow[];
-    return rows.map(r => ({
-      projectPath: r.projectPath ?? null,
-      totalTokens: Number(r.totalTokens) || 0,
-      eventCount: Number(r.eventCount) || 0,
-      sessionCount: Number(r.sessionCount) || 0,
-    }));
+    const query = this.byProjectQuery(since);
+    const rows = this.db.prepare(query.sql).all(query.params) as Array<Record<string, unknown>>;
+    return this.mapProjectRows(rows);
   }
 
   /**
@@ -2414,6 +2418,7 @@ export class TokenLedger {
     this.closed = true;
     void this.codexWorker?.terminate();
     this.codexWorker = null;
+    this.reads.close();
     if (this.attributionBackfillTimer) {
       clearTimeout(this.attributionBackfillTimer);
       this.attributionBackfillTimer = null;

@@ -633,4 +633,44 @@ describe('TokenLedger pre-attribution DB migration (schema-order regression)', (
       new TokenLedger({ dbPath, claudeProjectsDir: '/tmp/nonexistent-claude-projects' });
     }).not.toThrow();
   });
+
+  it('reads by-project through the sqlite worker on a file-backed ledger', async () => {
+    const dbPath = path.join(os.tmpdir(), `token-ledger-worker-${process.pid}.db`);
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:worker' });
+    const fileLedger = new TokenLedger({ dbPath, claudeProjectsDir: '/tmp/nonexistent-claude-projects' });
+    fileLedger.ingestLine(assistantLine({ requestId: 'worker-project', sessionId: 'worker-session', cwd: '/tmp/worker-project', input: 3, output: 4 }));
+    const projects = await fileLedger.byProjectAsync();
+    expect(projects).toEqual([{ projectPath: '/tmp/worker-project', totalTokens: 7, eventCount: 1, sessionCount: 1 }]);
+    fileLedger.close();
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:worker-cleanup' });
+  }, 30_000);
+
+
+  it('returns a failed project worker read and recovers for the next period', async () => {
+    const dbPath = path.join(os.tmpdir(), `token-ledger-worker-failure-${process.pid}.db`), moved = `${dbPath}.moved`;
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:failure' });
+    const fileLedger = new TokenLedger({ dbPath, claudeProjectsDir: '/tmp/nonexistent-claude-projects' });
+    fs.renameSync(dbPath, moved);
+    await expect(fileLedger.byProjectAsync({ sinceMs: 1 })).rejects.toThrow();
+    fs.renameSync(moved, dbPath);
+    await expect(fileLedger.byProjectAsync({ sinceMs: 2 })).resolves.toEqual([]);
+    fileLedger.close();
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:failure-cleanup' });
+  }, 30_000);
+
+  it('rejects a running and queued project read when the ledger closes', async () => {
+    const dbPath = path.join(os.tmpdir(), `token-ledger-worker-close-${process.pid}.db`);
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:close' });
+    const fileLedger = new TokenLedger({ dbPath, claudeProjectsDir: '/tmp/nonexistent-claude-projects' });
+    const first = fileLedger.byProjectAsync({ sinceMs: 1 });
+    const second = fileLedger.byProjectAsync({ sinceMs: 2 });
+    // One turn of the event loop: the first read has its worker, and no answer can have arrived yet.
+    await new Promise(resolve => setImmediate(resolve));
+    expect((fileLedger as unknown as { reads: { worker: unknown } }).reads.worker).not.toBeNull();
+    fileLedger.close();
+    await expect(first).rejects.toThrow();
+    await expect(second).rejects.toThrow();
+    SafeFsExecutor.safeRmSync(dbPath, { force: true, operation: 'tests/unit/token-ledger.test.ts:close-cleanup' });
+  }, 30_000);
+
 });

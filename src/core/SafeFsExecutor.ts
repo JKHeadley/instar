@@ -727,7 +727,9 @@ export class SafeFsExecutor {
     let fd: number | undefined;
     try {
       fd = fs.openSync(tmp, 'w', opts?.mode ?? 0o644);
-      fs.writeSync(fd, data as never);
+      // As bytes and with writeFileSync: one writeSync may write only a part (a nearly full disk) and says so only in
+      // its return value. This goes on until all is written, or throws before the rename.
+      fs.writeFileSync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data);
       fs.fsyncSync(fd);   // flush data to durable storage before rename
       fs.closeSync(fd);
       fd = undefined;

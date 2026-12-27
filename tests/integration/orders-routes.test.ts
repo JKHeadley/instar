@@ -208,6 +208,26 @@ describe('order routes', () => {
     expect((await allOrders(app)).map((o) => o.assignee).sort()).toEqual(['telegram:202', 'telegram:303']);
   });
 
+  it.each([
+    ['delivered', 'deliver', { evidence: 'made-up proof' }],
+    ['withdrawn', 'withdraw', { reason: 'made-up reason' }],
+  ])('the same letter sent again after its order was %s says that no order stands; another text makes a new one', async (state, action, body) => {
+    const { app } = await boot({ enabled: true });
+    const orderDueAt = later(4);
+    const id = (await letter(app, 'A made-up task.', { orderDueAt })).body.orderRecorded as string;
+    expect((await request(app).post(`/orders/${id}/${action}`).set(auth).set('X-Instar-Session', 'echo-issuer').send(body)).status).toBe(200);
+
+    const again = await letter(app, 'A made-up task.', { orderDueAt });
+    expect(again.status).toBe(201);
+    expect(again.body).not.toHaveProperty('orderRecorded');
+    expect(again.body.orderNotRecorded).toContain(`${id} before, and that one is ${state}`);
+    expect(await allOrders(app)).toHaveLength(1);
+
+    const other = await letter(app, 'A made-up task, once more.', { orderDueAt });
+    expect(other.body.orderRecorded).toMatch(/^ord_/);
+    expect(other.body.orderRecorded).not.toBe(id);
+  });
+
   it('a wrong orderDueAt is refused before anything is sent or stored', async () => {
     const { app, tracker } = await boot({ enabled: true });
     const wrong: Array<[Record<string, unknown>, RegExp]> = [

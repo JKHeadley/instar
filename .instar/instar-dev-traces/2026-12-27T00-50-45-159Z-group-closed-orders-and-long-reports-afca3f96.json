@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-closed-orders-and-long-reports",
+  "sessionId": "f04b797e-6054-46bb-a21d-ed73edd062af",
+  "timestamp": "2026-12-27T00:50:45.159Z",
+  "artifactPath": "upgrades/side-effects/group-closed-orders-and-long-reports.md",
+  "artifactSha256": "f974c3afe53cf9a64404e4ac0426c17515444ff80f451270f456384ef60c79f4",
+  "coveredFiles": [
+    "src/core/AutonomousSessions.ts",
+    "src/core/SafeFsExecutor.ts",
+    "src/data/awareness/orders-come-back.md",
+    "src/monitoring/SqliteRead.worker.ts",
+    "src/monitoring/TokenLedger.ts",
+    "src/monitoring/UsageLedger.ts",
+    "src/monitoring/servedAccountReport.ts",
+    "src/monitoring/sqliteReadOffThread.ts",
+    "src/server/routes.ts",
+    "src/server/usageAccountRoutes.ts",
+    "tests/e2e/saved-stop-after-restart.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/integration/tokens-sessions-until.test.ts",
+    "tests/integration/usage-served-account-routes.test.ts",
+    "tests/unit/AutonomousSessions.test.ts",
+    "tests/unit/SafeFsExecutor-atomicWrite.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/UsageLedger.servedAccount.test.ts",
+    "tests/unit/token-ledger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+  "eli16Path": "upgrades/side-effects/closed-orders-and-long-reports.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-closed-orders-and-long-reports.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4882bd55dde26e02ffc414e0e49d5cc5315624d8934b6bd19f4be9ee54c53267",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T00:50:46.009Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
