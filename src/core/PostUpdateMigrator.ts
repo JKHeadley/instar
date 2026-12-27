@@ -217,6 +217,7 @@ import {
   PR_GATE_SETUP_MD,
   PR_GATE_SETUP_MD_SHA256,
 } from '../data/pr-gate-artifacts.js';
+import { listSkillsByNameOnce } from './skillListNames.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { ensureSlackReplyRelay, isSlackConfigured } from './SlackReplyRelayInstaller.js';
@@ -9488,6 +9489,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.skipped.push('built-in skills: checked (non-destructive)');
     } catch (err) {
       result.errors.push(`built-in skills: ${err}`);
+    }
+
+    // After the skills are on disk, because it reads what they say about themselves.
+    try {
+      const listed = listSkillsByNameOnce(this.config.projectDir, this.config.stateDir);
+      if (listed === 'written') result.upgraded.push('.claude/settings.json: most skills are listed by name only (skillOverrides)');
+      else result.skipped.push(`.claude/settings.json: skills listed by name (${listed})`);
+    } catch (err) {
+      result.errors.push(`settings.json skillOverrides: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
