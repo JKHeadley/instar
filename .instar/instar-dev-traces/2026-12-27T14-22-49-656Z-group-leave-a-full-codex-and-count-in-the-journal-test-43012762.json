@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-leave-a-full-codex-and-count-in-the-journal-test",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T14:22:49.656Z",
+  "artifactPath": "upgrades/side-effects/group-leave-a-full-codex-and-count-in-the-journal-test.md",
+  "artifactSha256": "3873c80582a99229e48a819c4e183c40c2b1fe96e87895a7e09bb9fb30f04672",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/standingEngineRule.ts",
+    "src/core/topicCreationProvenance.ts",
+    "src/core/topicProfileWriteSurface.ts",
+    "src/core/types.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/integration/standing-engine-rule-real-parts.test.ts",
+    "tests/unit/CoherenceJournal.test.ts",
+    "tests/unit/standing-engine-rule.test.ts",
+    "tests/unit/telegram-standing-rule-log.test.ts",
+    "tests/unit/topicProfileWriteSurface.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections without a new timer or route. The first adds one narrow permission: it is off by default, goes in one direction, is proven again at each write and is taken back with one call. The second changes one test.",
+  "eli16Path": "upgrades/side-effects/leave-a-full-codex-and-count-in-the-journal-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-leave-a-full-codex-and-count-in-the-journal-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "268b34453dc7e977a502819e818625b46bbdc60bb9c1ec1bd6992b1a174a3714",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T14:22:50.243Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

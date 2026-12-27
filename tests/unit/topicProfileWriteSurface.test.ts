@@ -63,6 +63,7 @@ function harness(regime: ProfileWriteRegime, opts: {
   reapplyCooldownMs?: number;
   tokenMayWrite?: (key: string) => { ok: true } | { ok: false; reply: string };
   remoteTokenOperatorBound?: (key: string) => Promise<boolean>;
+  standingRule?: (key: string, patch: Record<string, unknown>) => Promise<{ ok: true; authorizedBy: string; stillHolds: () => boolean } | { ok: false; reason: string }>;
   now?: () => number;
 } = {}): Harness {
   const store = new TopicProfileStore({
@@ -90,6 +91,7 @@ function harness(regime: ProfileWriteRegime, opts: {
     boundOperator: (key) =>
       opts.boundUid === null || !/^\d+$/.test(key) ? null : { platform: 'telegram', uid: opts.boundUid ?? '777' },
     ...(opts.tokenMayWrite ? { tokenMayWrite: opts.tokenMayWrite } : {}),
+    ...(opts.standingRule ? { standingRule: opts.standingRule } : {}),
     ...(opts.remoteTokenOperatorBound ? { remoteTokenOperatorBound: opts.remoteTokenOperatorBound } : {}),
     localModelBinding: () => (opts.localBinding ? { provider: 'ollama' } : null),
     legacyFrameworkRespawn: async (topicKey) => {
@@ -649,5 +651,77 @@ describe('cross-machine token readiness', () => {
       expect(r).toMatchObject({ ok: false, refusal: { reason: 'no-bound-operator' } });
     }
     expect(calls).toBe(8);
+  });
+});
+
+describe("the owner's standing instruction in a conversation without an operator", () => {
+  const TOKEN = { kind: 'token' as const };
+  const allow = async () => ({ ok: true as const, authorizedBy: 'standing-rule:5:7', stillHolds: () => true });
+  const move = { topicKey: 42, patch: { framework: 'claude-code' as const }, principal: TOKEN, origin: 'http' as const };
+
+  it('carries the write, names itself with before and after, and one undo takes it back', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null, standingRule: allow });
+    await h.store.mutate('42', { framework: 'codex-cli', updatedBy: 'system:dashboard-create' }, { shiftPrevious: false });
+    expect((await h.surface.applyWrite(move)).ok).toBe(true);
+    expect(h.store.resolve(42)).toMatchObject({ framework: 'claude-code', updatedBy: 'standing-rule:5:7' });
+    expect(h.audits.at(-1)).toMatchObject({ outcome: 'accepted', principal: 'standing-rule:5:7', old: { framework: 'codex-cli' }, new: { framework: 'claude-code' } });
+    expect((await h.surface.undo({ topicKey: 42, principal: TOKEN, origin: 'http' })).ok).toBe(true);
+    expect(h.store.resolve(42)?.framework).toBe('codex-cli');
+    // Taken back: the change is no longer the current one, so a second undo is refused as before.
+    expect((await h.surface.undo({ topicKey: 42, principal: TOKEN, origin: 'http' })).refusal?.reason).toBe('no-bound-operator');
+  });
+
+  it('a later choice by someone else is not undone through the rule', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null, standingRule: allow });
+    await h.surface.applyWrite(move);
+    await h.store.mutate('42', { framework: 'codex-cli', updatedBy: 'telegram:777' }, { shiftPrevious: true });
+    expect((await h.surface.undo({ topicKey: 42, principal: TOKEN, origin: 'http' })).refusal?.reason).toBe('no-bound-operator');
+    expect(h.store.resolve(42)?.framework).toBe('codex-cli');
+  });
+
+  it('a no leaves the refusal as it was and records why; without a rule the record is unchanged', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null, standingRule: async () => ({ ok: false, reason: 'a-person-wrote-there' }) });
+    expect((await h.surface.applyWrite(move)).refusal?.reason).toBe('no-bound-operator');
+    expect(h.audits.at(-1)).toMatchObject({ outcome: 'refused', reason: 'no-bound-operator', standingRule: 'a-person-wrote-there' });
+    expect(h.store.resolve(42)).toBeNull();
+    const none = harness(FLEET_REGIME, { boundUid: null, standingRule: async () => ({ ok: false, reason: 'no-standing-rule' }) });
+    await none.surface.applyWrite(move);
+    expect(none.audits.at(-1)).not.toHaveProperty('standingRule');
+  });
+
+  it('a choice that is written first, while this write waits for its turn, stays', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null, standingRule: async () => ({ ok: true, authorizedBy: 'standing-rule:5:7',
+      stillHolds: () => h.store.resolve(42)?.updatedBy === 'system:dashboard-create' }) });
+    await h.store.mutate('42', { framework: 'codex-cli', updatedBy: 'system:dashboard-create' }, { shiftPrevious: false });
+    // Both are under way at once; the owner's holds the conversation's lock first.
+    const owner = h.store.mutate('42', { framework: 'codex-cli', model: 'gpt-6.1-sol', updatedBy: 'telegram:777' }, { shiftPrevious: true });
+    const rule = h.surface.applyWrite(move);
+    await owner;
+    expect((await rule).ok).toBe(false);
+    expect(h.store.resolve(42)).toMatchObject({ framework: 'codex-cli', updatedBy: 'telegram:777' });
+    expect(h.audits.at(-1)).toMatchObject({ outcome: 'refused', standingRule: 'overtaken' });
+    expect(h.respawns).toEqual([]);
+  });
+
+  it('a choice that is written while the undo waits stays too', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null, standingRule: allow });
+    await h.store.mutate('42', { framework: 'codex-cli', updatedBy: 'system:dashboard-create' }, { shiftPrevious: false });
+    await h.surface.applyWrite(move);
+    const owner = h.store.mutate('42', { model: 'claude-opus-5-6', updatedBy: 'telegram:777' }, { shiftPrevious: true });
+    const undo = h.surface.undo({ topicKey: 42, principal: TOKEN, origin: 'http' });
+    await owner;
+    expect((await undo).ok).toBe(false);
+    expect(h.store.resolve(42)).toMatchObject({ framework: 'claude-code', model: 'claude-opus-5-6', updatedBy: 'telegram:777' });
+  });
+
+  it('is not asked where the present permission already decides, nor for clear and re-apply', async () => {
+    let asked = 0;
+    const standingRule = async () => { asked++; return { ok: true as const, authorizedBy: 'standing-rule:5:7', stillHolds: () => true }; };
+    const bound = harness(FLEET_REGIME, { standingRule });
+    expect((await bound.surface.applyWrite({ ...move, topicKey: 23 })).ok).toBe(true);
+    const unbound = harness(FLEET_REGIME, { boundUid: null, standingRule });
+    expect((await unbound.surface.clear({ topicKey: 42, principal: TOKEN, origin: 'http' })).refusal?.reason).toBe('no-bound-operator');
+    expect((await unbound.surface.reapply({ topicKey: 42, principal: TOKEN, origin: 'http' })).refusal?.reason).toBe('no-bound-operator');
+    expect(asked).toBe(0);
   });
 });

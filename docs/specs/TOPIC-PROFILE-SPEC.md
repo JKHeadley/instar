@@ -2,7 +2,8 @@
 title: "Topic Profile — sticky per-topic framework / model / thinking-mode"
 slug: "topic-profile"
 author: "echo"
-parent-principle: "Structure beats Willpower — a topic's framework/model/thinking choice is durable DATA resolved at spawn, never a setting the agent must remember to re-apply each session"
+parent-principle: "Structure beats Willpower"
+parent-principle-reading: "a topic's framework/model/thinking choice is durable DATA resolved at spawn, never a setting the agent must remember to re-apply each session"
 status: "converged (round 16 — all five internal reviewers clean; externals waived rounds 12-16 per operator, coverage-scoped; awaiting operator approval)"
 date: "2026-06-10"
 eli16-overview: "TOPIC-PROFILE-SPEC.eli16.md"
@@ -1056,6 +1057,31 @@ or a request body. Wired per surface:
   platform-authenticated surfaces**; §10.3's self-DoS-closure claim is scoped accordingly (the HTTP
   surface is token-trust by construction — anything holding the shared token is already
   operator-equivalent for this server's API, and the audit now says so instead of laundering it).
+  - **One exception: the owner's standing instruction to leave Codex** (`topicProfiles.standingEngineRule`,
+    absent by default, `src/core/standingEngineRule.ts`). A conversation in which only the agent writes never
+    gets a bound operator, so the refusal above also stopped a move the owner had ordered in advance for
+    every case. The setting names where the instruction stands and which conversations are workers; it
+    cannot say what the instruction is, because the code holds the fingerprint of its whole text. At each
+    write the server proves all of: the instruction is the owner's own message in the owner's own
+    conversation, with exactly that text; the target is named, is listed in `sessions.standingSessions`
+    and has a live session here; it has no binding of any kind and is no team conversation; the message
+    log on this machine holds only the agent's messages there, and something older than the conversation
+    stands before its first row (which shows that its beginning was not trimmed, and no more); its engine is
+    Codex and was set when the conversation was created, not chosen later; there are usable Codex accounts
+    and a current reading shows every one of them at its limit (accounts that are off, excluded or read too
+    long ago prove nothing); the Claude account the server would choose has room by a current reading. The
+    write may carry only
+    `framework: claude-code` and a model. Anything missing or unreadable leaves the refusal as it is, and
+    the audit names the reason. All of it except the log is checked once more under the conversation's write
+    lock, so a choice or an operator that arrives meanwhile stays. Of the log, the message counters of both
+    conversations are compared there: a message logged since before the read stops this attempt, and the next
+    one reads anew. An accepted write is recorded as `standing-rule:<topic>:<message>`; while
+    it is the current change (compared under the same lock), one undo takes it back, and the rule does not
+    move that conversation again.
+  - **Its limit, stated plainly:** the log is this machine's. A person's message that only another,
+    unavailable machine saw can be missed. A log row that cannot be parsed stops the check only when it
+    contains the conversation's number; one without it goes unnoticed. The named list of workers stands against that; no question goes
+    to other machines, and a machine that does not answer is never read as a "no".
 - **First message on a fresh topic** (round-2 adversarial, clamped round-3): operator auto-bind from
   the authenticated sender completes **BEFORE** the profile-write authorization check on that same
   message — the first "use codex here" on a new topic binds and succeeds. **Trust floor:** the

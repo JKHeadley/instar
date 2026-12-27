@@ -567,27 +567,30 @@ describe('CoherenceJournal — NON-BLOCKING emit under a wedged flusher (§3.1, 
         return base.openSync(p, flags, ...rest);
       }) as typeof fs.openSync,
     };
+    let diskCalls = 0;
+    const countedFs = Object.fromEntries(Object.entries(wedgedFs).map(([name, call]) =>
+      [name, (...args: unknown[]) => { diskCalls++; return (call as (...a: unknown[]) => unknown)(...args); }])) as unknown as JournalFs;
     const j = new CoherenceJournal({
       stateDir: tmpDir,
       machineId: MACHINE,
       flushIntervalMs: 1_000_000,
       artifactRoots: [tmpDir],
       rateCap: { capacity: 5000, refillPerSec: 0 }, // don't let the rate cap mask the non-blocking assertion
-      fsImpl: wedgedFs,
+      fsImpl: countedFs,
     });
     j.open(); // open uses readFileSync/existsSync (not openSync for append) — ok
-    // emit must not touch the fs at all; it just enqueues. Time it tightly.
-    const start = process.hrtime.bigint();
+    // emit must not touch the fs at all; it just enqueues. Counted, not timed: a busy machine cannot turn it red.
+    diskCalls = 0;
     for (let i = 0; i < 1000; i++) {
       j.emitPlacement(i, { owner: 'm_a', epoch: i + 1, reason: 'placed' });
     }
-    const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
     expect(j.pendingCount).toBe(1000); // all enqueued, none blocked
-    expect(elapsedMs).toBeLessThan(500); // microsecond-class, not blocked on a wedged flusher
+    expect(diskCalls).toBe(0); // no emit waits for the disk
 
     // Draining hits the wedge → flushErrors counted, items re-queued, emit STILL fine.
     j.flush();
     expect(j.getDegradation().flushErrors).toBeGreaterThan(0);
+    expect(diskCalls).toBeGreaterThan(0); // the count sees the writer's calls
     // emit after a failed flush is still non-blocking.
     j.emitPlacement(9999, { owner: 'm_b', epoch: 1, reason: 'placed' });
     expect(j.pendingCount).toBeGreaterThan(0);

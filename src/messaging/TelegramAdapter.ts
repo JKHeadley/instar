@@ -32,6 +32,7 @@ import { recordTelegramEditRejection, takeTelegramEditRejection } from './Telegr
 
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import readline from 'node:readline';
 import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity.js';
 import { LogLineCounter } from './shared/LogLineCounter.js';
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from './invisible-payload.js';
@@ -5525,6 +5526,34 @@ export class TelegramAdapter implements MessagingAdapter {
     } finally {
       try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: closing a read-only handle */ }
     }
+  }
+
+  /**
+   * For the standing engine rule: one asynchronous pass through the whole log. Finds one message by its id and counts the
+   * rows of `topicId` that are not the agent's own. A conversation's number is the message number of its creation, so an
+   * older message standing before its first row shows that its beginning was not trimmed away here. Throws when the log cannot
+   * be opened, or when a row that cannot be parsed contains the conversation's number; such a row without it goes unnoticed.
+   */
+  async readForStandingRule(topicId: number, wanted: { topicId: number; messageId: number }): Promise<{ instruction: LogEntry | null; rows: number; others: number; reachesBack: boolean }> {
+    let found: LogEntry | null = null;
+    const own: LogEntry[] = [];
+    let olderBefore = false;
+    const lines = readline.createInterface({ input: fs.createReadStream(this.messageLogPath, { encoding: 'utf-8' }), crlfDelay: Infinity });
+    for await (const line of lines) {
+      if (!line) continue;
+      let entry: LogEntry;
+      try { entry = JSON.parse(line); } catch {
+        // @silent-fallback-ok: a row nobody can read could be a person's when it contains the conversation's number; the others are passed over.
+        if (line.includes(String(topicId))) throw new Error('a row of the conversation is unreadable');
+        continue;
+      }
+      const at = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId ?? null;
+      if (own.length === 0 && at !== null && at !== topicId && !isIssuesTopicId(at) && entry.messageId > 0 && entry.messageId < topicId) olderBefore = true;
+      if (at === topicId) own.push(entry);
+      if (at === wanted.topicId && entry.messageId === wanted.messageId) found = entry;
+    }
+    const others = own.filter((e) => e.fromUser !== false).length;
+    return { instruction: found ? this.authorshipJoin.join([found])[0] ?? found : null, rows: own.length, others, reachesBack: olderBefore };
   }
 
   /**
