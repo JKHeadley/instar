@@ -123,7 +123,7 @@ We didn't just claim it works. We ran controlled experiments — same model, sam
 | **Evolution System** | Proposals, learnings, gap tracking, commitment follow-through | [→](https://instar.sh/features/evolution/) |
 | **Relationships** | Cross-platform identity resolution, significance scoring, context injection | [→](https://instar.sh/features/relationships/) |
 | **Safety Gates** | LLM-supervised gate for external operations. Adaptive trust per service | [→](https://instar.sh/features/safety-gates/) |
-| **Coherence Gate** | LLM-powered response review. PEL + gate reviewer + 9 specialist reviewers catch quality issues before delivery | [→](https://instar.sh/features/coherence-gate/) |
+| **Coherence Gate** | LLM-powered response review. PEL + gate reviewer + specialist reviewers catch quality issues before delivery | [→](https://instar.sh/features/coherence-gate/) |
 | **Intent Alignment** | Decision journaling, drift detection, organizational constraints | [→](https://instar.sh/features/intent/) |
 | **EXO 3.0 Alignment** | MTP protocol refusal/endorsement tests (`IntentTestHarness`, `OrgIntentIdentityLayer`), agent-readiness scoring (`AgentReadinessScorer`), agent digital passports (`AgentPassport`), learning-velocity metrics (`LearningVelocityScorer`) | [→](https://instar.sh/features/exo3/) |
 | **Multi-Machine** | Ed25519/X25519 crypto identity, encrypted sync, automatic failover, and evidence-gated session-pool promotion (`POST /session-pool/promote`) | [→](https://instar.sh/features/multi-machine/) |

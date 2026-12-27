@@ -102,7 +102,6 @@ describe('Coherence Gate × ORG-INTENT.md HTTP integration', () => {
       reviewers: {
         // Disable noisy reviewers; keep only the ones relevant to this test.
         'conversational-tone': { enabled: false, mode: 'block' },
-        'claim-provenance': { enabled: false, mode: 'block' },
         'settling-detection': { enabled: false, mode: 'block' },
         'context-completeness': { enabled: false, mode: 'block' },
         'capability-accuracy': { enabled: false, mode: 'block' },

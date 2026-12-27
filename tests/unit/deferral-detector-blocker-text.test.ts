@@ -1,6 +1,6 @@
-import { waitFor } from '../helpers/setup.js';
 /**
- * The deferral detector's auto-opened blocker records the MESSAGE, not the shell
+ * A word match stores no blocker. The detector hands over ONE ready command, and an
+ * entry exists only once that command is run. It carries the MESSAGE, not the shell
  * command that sent it (2026-11-02: every ledger entry was `cat <<'EOF' | <reply
  * script> N` + text, signed links included, and the dashboard printed it verbatim).
  */
@@ -9,9 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { renderReferenceFiles } from '../../src/scaffold/claudeMdLayout.js';
 import { blockerText } from '../../dashboard/console/plans-model.js';
 
 let tmpDir: string;
@@ -39,41 +41,63 @@ afterAll(() => {
   SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/deferral-detector-blocker-text.test.ts:cleanup' });
 });
 
-function runHook(command: string): Promise<void> {
+const env = () => ({ ...process.env, INSTAR_AUTH_TOKEN: 't', INSTAR_SERVER_URL: `http://127.0.0.1:${port}` });
+
+/** Runs the real hook to its end and returns the checklist it shows ('' when it says nothing). */
+function runHook(command: string): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn('node', [hookPath], { env: { ...process.env, INSTAR_AUTH_TOKEN: 't', INSTAR_SERVER_URL: `http://127.0.0.1:${port}` } });
-    child.on('exit', () => resolve());
+    const child = spawn('node', [hookPath], { env: env() });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c; });
+    child.on('close', () => resolve(out ? JSON.parse(out).additionalContext : ''));
     child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }));
   });
 }
 
 const reply = ['telegram', 'reply.sh'].join('-');
 
-describe('deferral detector blocker text', () => {
-  it('posts the heredoc message body with signed-link values masked, not the shell command', async () => {
+/** Runs the command the checklist hands over, in a real shell, as an agent would. */
+async function recordOnPurpose(checklist: string): Promise<void> {
+  const line = checklist.split('\n').filter((l) => l.includes('/blockers'));
+  expect(line).toHaveLength(1);
+  await promisify(execFile)('/bin/sh', ['-c', line[0].slice(line[0].indexOf('curl '))], { env: env(), cwd: tmpDir });
+}
+
+describe('deferral detector: a word match stores nothing', () => {
+  it('shows the checklist and posts no blocker; running its command records the message', async () => {
     posted.length = 0;
-    await runHook(`cd /x; cat <<'EOF' | .claude/scripts/${reply} 52075\nI can't reach the laptop. Report: https://h.example/view/1?sig=deadbeef&x=1\nEOF`);
-    await waitFor(() => posted.length === 1, 1000);
-    expect(posted).toHaveLength(1);
-    expect(posted[0].detectedText).toBe("I can't reach the laptop. Report: https://h.example/view/1?sig=…&x=1");
-    expect(posted[0].detectedText).not.toContain(reply);
-    expect(posted[0].origin).toBe('deferral-detector');
+    const shown = await runHook(`cd /x; cat <<'EOF' | .claude/scripts/${reply} 52075\nI can't reach the laptop. Report: https://h.example/view/1?sig=deadbeef&x=1\nEOF`);
+    expect(shown).toContain('Before claiming you cannot do something, verify:');
+    expect(posted).toHaveLength(0);
+    await recordOnPurpose(shown);
+    expect(posted).toEqual([{ detectedText: "I can't reach the laptop. Report: https://h.example/view/1?sig=…&x=1", origin: 'agent' }]);
+  });
+
+  it('words with quotes, line breaks and shell signs arrive as written and run nothing', async () => {
+    posted.length = 0;
+    const text = `I can't open "it's" page.\n'; touch ran; echo ' $(touch ran) \`touch ran\` \\ end`;
+    await recordOnPurpose(await runHook(`cat <<'EOF' | .claude/scripts/${reply} 1\n${text}\nEOF`));
+    expect(posted.map((p) => p.detectedText)).toEqual([text]);
+    expect(fs.existsSync(path.join(tmpDir, 'ran'))).toBe(false);
+  });
+
+  it('a command that writes a file mentioning the reply script is no message', async () => {
+    expect(await runHook(`cat > notes.md <<'EOF'\nThe ${reply} path: I can't proceed without the release blocker fix.\nEOF`)).toBe('');
+  });
+
+  it('with several heredocs, the one piped into the reply script is taken', async () => {
+    posted.length = 0;
+    await recordOnPurpose(await runHook(`cat > a.txt <<'A'\nnot this one\nA\ncat <<'EOF' | .claude/scripts/${reply} 1\nI cannot reach the Laptop right now.\nEOF`));
+    expect(posted.map((p) => p.detectedText)).toEqual(['I cannot reach the Laptop right now.']);
   });
 });
 
-describe('deferral detector: only an invoked reply is a message', () => {
-  it('a command that writes a file mentioning the reply script opens no blocker', async () => {
-    posted.length = 0;
-    await runHook(`cat > notes.md <<'EOF'\nThe ${reply} path: I can't proceed without the release blocker fix.\nEOF`);
-    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: observe that unrelated heredoc causes no post
-    expect(posted).toHaveLength(0);
-  });
-
-  it('with several heredocs, the one piped into the reply script is recorded', async () => {
-    posted.length = 0;
-    await runHook(`cat > a.txt <<'A'\nnot this one\nA\ncat <<'EOF' | .claude/scripts/${reply} 1\nI cannot reach the Laptop right now.\nEOF`);
-    await waitFor(() => posted.length === 1, 1000);
-    expect(posted.map((p) => p.detectedText)).toEqual(['I cannot reach the Laptop right now.']);
+describe('what agents read about blockers', () => {
+  it('the text an update writes says that the agent records a real obstacle itself', () => {
+    const m = new PostUpdateMigrator({ projectDir: tmpDir, stateDir: path.join(tmpDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'blocker-text' });
+    const text = [...renderReferenceFiles(m.buildCanonicalClaudeMd()).values()].join('\n');
+    expect(text).toContain('YOU record it as a `candidate`');
+    expect(text).not.toContain('auto-logged');
   });
 });
 

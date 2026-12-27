@@ -11,7 +11,6 @@ import {
 } from '../../src/core/CoherenceReviewer.js';
 import { GateReviewer } from '../../src/core/reviewers/gate-reviewer.js';
 import { ConversationalToneReviewer } from '../../src/core/reviewers/conversational-tone.js';
-import { ClaimProvenanceReviewer } from '../../src/core/reviewers/claim-provenance.js';
 import { SettlingDetectionReviewer } from '../../src/core/reviewers/settling-detection.js';
 import { ContextCompletenessReviewer } from '../../src/core/reviewers/context-completeness.js';
 import { CapabilityAccuracyReviewer } from '../../src/core/reviewers/capability-accuracy.js';
@@ -415,46 +414,6 @@ describe('ConversationalToneReviewer', () => {
     const prompt = intel.evaluate.mock.calls[0]![0] as string;
     expect(prompt).toContain('casual');
     expect(prompt).toContain('low');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Claim Provenance Reviewer
-// ---------------------------------------------------------------------------
-
-describe('ClaimProvenanceReviewer', () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  it('defaults to sonnet model', async () => {
-    const intel = makeMockIntelligence();
-    intel.evaluate.mockResolvedValueOnce('{"pass": true, "severity": "warn", "issue": "", "suggestion": ""}');
-
-    const reviewer = new ClaimProvenanceReviewer({ intelligence: intel as unknown as import('../../src/core/types.js').IntelligenceProvider });
-    await reviewer.review(makeContext());
-
-    expect((intel.evaluate.mock.calls[0]![1] as { model?: string }).model).toBe('balanced');
-  });
-
-  it('prompt includes tool output context when provided', async () => {
-    const intel = makeMockIntelligence();
-    intel.evaluate.mockResolvedValueOnce('{"pass": true, "severity": "warn", "issue": "", "suggestion": ""}');
-
-    const reviewer = new ClaimProvenanceReviewer({ intelligence: intel as unknown as import('../../src/core/types.js').IntelligenceProvider });
-    await reviewer.review(makeContext({ toolOutputContext: 'curl returned 200 OK' }));
-
-    const prompt = intel.evaluate.mock.calls[0]![0] as string;
-    expect(prompt).toContain('curl returned 200 OK');
-    expect(prompt).toContain('factual accuracy');
-  });
-
-  it('allows model override via options', async () => {
-    const intel = makeMockIntelligence();
-    intel.evaluate.mockResolvedValueOnce('{"pass": true, "severity": "warn", "issue": "", "suggestion": ""}');
-
-    const reviewer = new ClaimProvenanceReviewer({ model: 'haiku', intelligence: intel as unknown as import('../../src/core/types.js').IntelligenceProvider });
-    await reviewer.review(makeContext());
-
-    expect((intel.evaluate.mock.calls[0]![1] as { model?: string }).model).toBe('fast');
   });
 });
 

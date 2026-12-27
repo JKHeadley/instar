@@ -45,7 +45,6 @@ function config(): ResponseReviewConfig {
   return {
     enabled: true,
     reviewers: {
-      'claim-provenance': { enabled: true, mode: 'block' }, // a floor reviewer
       'value-alignment': { enabled: true, mode: 'block' }, // a floor reviewer
       'url-validity': { enabled: true, mode: 'block' }, // a floor reviewer
       'conversational-tone': { enabled: true, mode: 'block' },

@@ -115,7 +115,6 @@ describe('CoherenceGate step 8 transport', () => {
     enabled: true,
     reviewers: {
       'conversational-tone': { enabled: false, mode: 'block' },
-      'claim-provenance': { enabled: false, mode: 'block' },
       'settling-detection': { enabled: false, mode: 'block' },
       'capability-accuracy': { enabled: false, mode: 'block' },
       'escalation-resolution': { enabled: false, mode: 'block' },

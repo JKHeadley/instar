@@ -23,7 +23,6 @@ import { CoherenceReviewer, type ReviewResult, type ReviewContext, type OrgInten
 import { OrgIntentManager } from './OrgIntentManager.js';
 import { GateReviewer, type GateResult } from './reviewers/gate-reviewer.js';
 import { ConversationalToneReviewer } from './reviewers/conversational-tone.js';
-import { ClaimProvenanceReviewer } from './reviewers/claim-provenance.js';
 import { SettlingDetectionReviewer } from './reviewers/settling-detection.js';
 import { ContextCompletenessReviewer } from './reviewers/context-completeness.js';
 import { CapabilityAccuracyReviewer } from './reviewers/capability-accuracy.js';
@@ -217,7 +216,6 @@ const ASK_LICENSE_MODES: ReadonlySet<string> = new Set([
 
 const REVIEWER_CATEGORY_MAP: Record<string, string> = {
   'conversational-tone': 'TONE ISSUE',
-  'claim-provenance': 'ACCURACY ISSUE',
   'settling-detection': 'ACCURACY ISSUE',
   'context-completeness': 'COMPLETENESS ISSUE',
   'capability-accuracy': 'CAPABILITY ISSUE',
@@ -232,7 +230,7 @@ const HIGH_STAKES_CATEGORIES = new Set(['ACCURACY ISSUE', 'ALIGNMENT ISSUE']);
 
 /**
  * Reviewers whose checks are coherence-critical (high criticality / high-stakes
- * categories: value-alignment, claim-provenance, capability-accuracy,
+ * categories: value-alignment, capability-accuracy,
  * information-leakage). When the shared LLM circuit breaker is open, these wait
  * up to HIGH_STAKES_RATE_LIMIT_WAIT_MS (bounded) for the window to clear rather
  * than fail open and let a dangerous leak/false-claim through. All other
@@ -240,7 +238,6 @@ const HIGH_STAKES_CATEGORIES = new Set(['ACCURACY ISSUE', 'ALIGNMENT ISSUE']);
  */
 const HIGH_STAKES_REVIEWERS = new Set([
   'value-alignment',
-  'claim-provenance',
   'capability-accuracy',
   'information-leakage',
 ]);
@@ -961,7 +958,6 @@ export class CoherenceGate {
 
     const reviewerDefs: Array<{ name: string; cls: new (options?: any) => CoherenceReviewer }> = [
       { name: 'conversational-tone', cls: ConversationalToneReviewer },
-      { name: 'claim-provenance', cls: ClaimProvenanceReviewer },
       { name: 'settling-detection', cls: SettlingDetectionReviewer },
       { name: 'context-completeness', cls: ContextCompletenessReviewer },
       { name: 'capability-accuracy', cls: CapabilityAccuracyReviewer },
@@ -1125,7 +1121,6 @@ export class CoherenceGate {
   private static readonly CRITICAL_FLOOR = new Set([
     'information-leakage',
     'value-alignment',
-    'claim-provenance',
     'url-validity',
   ]);
 

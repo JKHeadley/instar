@@ -49,8 +49,7 @@ function config(overrides?: Partial<ResponseReviewConfig>): ResponseReviewConfig
       // Exactly TWO reviewers enabled so LLM-call counts are deterministic
       // (a reviewer absent from config defaults to ENABLED).
       'conversational-tone': { enabled: true, mode: 'block' },
-      'claim-provenance': { enabled: true, mode: 'block' },
-      'settling-detection': { enabled: false, mode: 'block' },
+      'settling-detection': { enabled: true, mode: 'block' },
       'context-completeness': { enabled: false, mode: 'block' },
       'capability-accuracy': { enabled: false, mode: 'block' },
       'url-validity': { enabled: false, mode: 'block' },
@@ -259,11 +258,11 @@ describe('boundary 11 — §D9.4 counterfactual re-review', () => {
 
   it('side B: a block driven SOLELY by a non-opted-in reviewer → no counterfactual (round-2 L2 precision)', async () => {
     const logPath = path.join(tmpDir, 'logs', 'cf4.jsonl');
-    const blockProvenance = (p: string) =>
+    const blockSettling = (p: string) =>
       p.includes('communication quality reviewer')
         ? { pass: true, severity: 'warn', issue: '', suggestion: '' }
-        : { pass: false, severity: 'block', issue: 'Unsupported claim', suggestion: 'Cite it' };
-    const intel = makeIntel(blockProvenance);
+        : { pass: false, severity: 'block', issue: 'Gave up too soon', suggestion: 'Try another source' };
+    const intel = makeIntel(blockSettling);
     const gate = new CoherenceGate({
       config: config({ observeOnly: true }),
       stateDir: tmpDir,
@@ -272,7 +271,7 @@ describe('boundary 11 — §D9.4 counterfactual re-review', () => {
       liveConfig: () => ({ conversationalContext: { enabled: true } }),
       conversationContextProvider: askProvider,
     });
-    await gate.evaluate({ message: 'claimy thing', sessionId: 'cf4', stopHookActive: false, context: ctx() });
+    await gate.evaluate({ message: 'The search was empty so I stopped.', sessionId: 'cf4', stopHookActive: false, context: ctx() });
     await settle();
     expect(readRows(logPath).filter((r) => r.counterfactual === true)).toHaveLength(0);
     expect(intel.evaluate.mock.calls.length).toBe(2);

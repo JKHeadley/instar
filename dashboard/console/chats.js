@@ -762,6 +762,7 @@ class ChatsPage {
     // For depths beyond the server's limit, keep the older rows and their cursor.
     const firstPageOnly = !more && limit < this.listDepth;
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : rows;
+    if (this.view?.live) this.captureVisit(this.view, rows.find(r => r.key === refString(this.view.ref)));
     if (more || firstPageOnly) {
       meta.partial ||= this.meta.partial;
       meta.failed = [...new Map([...this.meta.failed, ...meta.failed].map(f => [f.machineId, f])).values()];
@@ -1264,6 +1265,8 @@ class ChatsPage {
     v.earlier.addEventListener('click', () => { this.pauseSource(v); this.loadEarlier(v); });
     v.paused = el('p', { class: 'card-line chat-muted chat-paused', hidden: true, text: 'Live updates paused here — this conversation refreshes when you click into this window.' });
     v.statusLine = el('p', { class: 'card-line chat-muted', role: 'status' });
+    v.since = el('div', { class: 'chat-since card-line', hidden: true });
+    this.captureVisit(v, row);
     v.sourceText = el('span', { text: 'Opening the original conversation…' });
     v.sourceMore = el('button', { class: 'btn-quiet', type: 'button', text: 'Keep looking', hidden: true });
     v.sourceMore.addEventListener('click', () => this.findSource(v));
@@ -1276,7 +1279,7 @@ class ChatsPage {
     v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
       el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), menu),
-      v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
+      v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.since, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintList();
     void this.showSnapshot(v);
@@ -1395,6 +1398,9 @@ class ChatsPage {
       if (this.live && v.live && this.view === v) v.historyError = 'Couldn\'t load this conversation right now.';
     } finally {
       v.historyPending = false;
+      const jump = v.since.querySelector('.chat-first-new');
+      if (jump && v.historyReady) jump.disabled = false;
+
       clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer);
       v.historyWaitTimer = null;
       if (this.live && v.live && this.view === v) this.paintHistoryState(v);
@@ -1476,6 +1482,12 @@ class ChatsPage {
     if (pins) this.setPins(v, pins);
     const rows = Array.isArray(data.messages) ? data.messages : [];
     const next = bubbles(v.ref.kind, rows, { own: this.ownCheck() });
+    // A pool refresh can be the first successful read after the opening request failed.
+    if (!earlier && rows.length && !v.historyReady) {
+      v.historyReady = true;
+      const jump = v.since.querySelector('.chat-first-new');
+      if (jump) jump.disabled = false;
+    }
     if (earlier || replace) {
       v.nextBefore = typeof data.nextBefore === 'string' ? data.nextBefore : null;
       if (v.ref.kind === 'telegram') { const t = rows.length ? Date.parse(rows[0].timestamp) : NaN; v.oldestTs = Number.isFinite(t) ? t : null; }
@@ -1543,9 +1555,14 @@ class ChatsPage {
     if (!v || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
     v.readHeld = Boolean(v.markInFlight) || (!v.newMessages.hidden && !this.atChatEnd(v));
     if (v.readHeld) return;
+    if (!v.visit && this.listRequest) {
+      await this.listRequest.promise;
+      if (v.markInFlight || !v.live || this.view !== v) return;
+    }
     const row = this.rows.find((r) => r.key === refString(v.ref));
     const mark = readMarkFor(v.ref, v.list, row ? row.machine : null, v.lastMark || null);
     if (!mark) return;
+    v.visit ??= true; // A later list page cannot describe the start of this visit.
     v.markInFlight = true;
     try {
       const r = await this.call('POST', '/mobile/conversations/read', { json: { marks: [mark] } });
@@ -1930,6 +1947,47 @@ class ChatsPage {
     });
     sheet({ title: v.pins.length === 1 ? '1 pinned message' : `${v.pins.length} pinned messages` },
       rows.length ? el('ul', { class: 'chat-pin-list' }, rows) : el('p', { class: 'confirm-text', text: 'Nothing is pinned here.' }));
+  }
+
+  // Freeze the list snapshot before this view reports the newest message as read.
+  captureVisit(v, row) {
+    if (!row || v.visit) return;
+    v.visit = row;
+    if (!row.readUpTo || (!row.unread && !row.unreadMore && row.unread !== null)) return;
+    const count = !row.unread ? 'New messages' : (row.unreadMore ? 'At least ' : '') + row.unread + ' new';
+    const jump = el('button', { class: 'btn-quiet chat-first-new', type: 'button', text: 'Jump to first new message' });
+    const info = el('span', { role: 'status' });
+    const cursor = row.readUpTo;
+    const after = p => p.atMs > cursor.atMs || (p.atMs === cursor.atMs && p.id > cursor.id);
+    jump.addEventListener('click', async () => {
+      if (!v.historyReady) { info.textContent = 'Wait for the messages to load, then try again.'; return; }
+      this.pauseSource(v);
+      jump.disabled = true;
+      const current = () => this.live && v.live && this.view === v && signInFenceMatches(this.authFence);
+      try {
+        for (let page = 0; current(); page++) {
+          const rows = v.list.filter(b => b.pos && !b.id.startsWith('local:'))
+            .sort((a, b) => a.pos.atMs - b.pos.atMs || (a.pos.id < b.pos.id ? -1 : a.pos.id > b.pos.id ? 1 : 0));
+          if (v.earlier.hidden || rows.some(b => !after(b.pos))) {
+            const first = rows.find(b => after(b.pos));
+            const node = first && v.nodes.get(first.id);
+            if (!node) { info.textContent = 'The first new message is unavailable.'; return; }
+            info.textContent = '';
+            node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+            node.classList.add('chat-flash');
+            this.later(() => node.classList.remove('chat-flash'), 1600);
+            return;
+          }
+          if (page === 5) { info.textContent = 'Tap again to keep looking farther back.'; return; }
+          info.textContent = 'Finding the first new message…';
+          if (await this.loadEarlier(v, current) !== 'loaded') { info.textContent = 'Couldn’t load earlier messages. Try again.'; return; }
+        }
+      } catch { info.textContent = 'Couldn’t load earlier messages. Try again.'; }
+      finally { jump.disabled = false; }
+    });
+    v.since.append(el('div', { class: 'chat-list-actions' }, el('span', { text: count + ' since your last visit' }), jump), info);
+    jump.disabled = !v.historyReady;
+    v.since.hidden = false;
   }
 
   async loadEarlier(v, current = () => v.live) {

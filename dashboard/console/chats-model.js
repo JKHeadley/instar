@@ -61,6 +61,10 @@ export function listRows(body) {
       ...(kind === 'app' && r.messageActions ? { messageActions: chatMessageActions(r.messageActions) } : {}),
       // The unread hook (§4.10): built separately; a badge only when the server sends a count.
       unread: Number.isInteger(r.unreadCount) && r.unreadCount >= 0 ? r.unreadCount : null,
+      ...(r.hasUnread === true || r.unreadCount > 0 ? {
+        unreadMore: r.unreadMore === true,
+        readUpTo: Number.isSafeInteger(r.readUpTo?.atMs) && typeof r.readUpTo.id === 'string' ? r.readUpTo : null,
+      } : {}),
       // Chief of Staff tree (chief-of-staff-topic.md §1.4): the parent conversation key, owner-only; absent ⇒ Unfiled.
       parent: typeof r.parentConversationKey === 'string' ? r.parentConversationKey : null,
     });
