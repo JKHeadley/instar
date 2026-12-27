@@ -12,6 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
+import { MachinePoolRegistry } from '../../src/core/MachinePoolRegistry.js';
 import { makeSingleMachineFailoverGapDetector } from '../../src/monitoring/singleMachineFailoverGapWiring.js';
 import type { SingleMachineFailoverGapDetector } from '../../src/monitoring/SingleMachineFailoverGapDetector.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -55,17 +56,25 @@ describe('GET /pool/failover-gap (increment-2 status route)', () => {
     expect(r.body.error).toMatch(/single-machine failover-gap guard not enabled/);
   });
 
-  it('200 with the status() snapshot when a live detector has ticked on a gap', async () => {
+  it('shows on the leading machine how each other one was read, from the heartbeat the registry keeps', async () => {
+    const now = Date.now();
+    const registry = new MachinePoolRegistry({
+      listMachines: () => ['m-self', 'm-beta', 'm-gamma'].map((machineId) => ({ machineId, nickname: machineId.slice(2) })) as never,
+      clockSkewToleranceMs: 300_000, failoverThresholdMs: 60_000, now: () => now,
+    });
+    const flags = { takeover: { mayLead: false, lacks: [], unsure: [] } };
+    registry.recordHeartbeat({ machineId: 'm-beta', selfReportedLastSeen: new Date(now).toISOString(), seamlessnessFlags: flags } as never);
+    registry.recordHeartbeat({ machineId: 'm-beta', selfReportedLastSeen: new Date(now).toISOString() } as never); // a light beat keeps the report
     const detector = makeSingleMachineFailoverGapDetector({
       enabled: () => true,
       dryRun: () => false,
-      getCapacities: () => [{ machineId: 'self', online: true }], // single-machine
-      selfMachineId: () => 'self',
-      multiMachineEnabled: () => false, // not-configured mode
-      getActiveAutonomousRunCount: () => 1,
-      createAttentionItem: () => {}, // swallow the raise (no Telegram in this test)
+      leads: () => true,
+      getCapacities: () => registry.getCapacities(),
+      selfMachineId: () => 'm-self',
+      ownReadiness: () => ({ mayLead: true, lacks: [], unsure: [] }),
+      attention: () => null,
     });
-    detector.tick(); // single-machine + active work → open gap
+    detector.tick();
 
     await mount(() => detector);
 
@@ -73,9 +82,11 @@ describe('GET /pool/failover-gap (increment-2 status route)', () => {
     expect(r.status).toBe(200);
     expect(r.body.enabled).toBe(true);
     expect(r.body.dryRun).toBe(false);
-    expect(r.body.singleMachine).toBe(true);
-    expect(r.body.activeAutonomousRunCount).toBe(1);
-    expect(r.body.openGapMode).toBe('not-configured');
-    expect(r.body.counters.raises).toBe(1);
+    expect(r.body.leads).toBe(true);
+    expect(r.body.openGapMode).toBe('nobody');
+    expect(r.body.machines).toEqual([
+      { machineId: 'm-beta', name: 'beta', ready: 'no', reasons: ['may-not-lead'] },
+      { machineId: 'm-gamma', name: 'gamma', ready: 'no', reasons: ['offline'] },
+    ]);
   });
 });
