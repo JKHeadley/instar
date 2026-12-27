@@ -19,7 +19,7 @@ import type {
   MessagingStats,
 } from './types.js';
 import type { MessageStore } from './MessageStore.js';
-import { beginDeliveryAttempt, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
+import { beginDeliveryAttempt, waitsInQueue, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
 import type { RemediationContext, ExecutionResult } from '../remediation/Remediator.js';
 
 /**
@@ -649,8 +649,7 @@ export class DeliveryRetryManager {
     }
     // Accepted by the session's own delivery queue but not typed yet (CMT-2795): it
     // is typed after the messages ahead of it, so a resend would only duplicate it.
-    const lastDelivered = envelope.delivery.transitions.filter((t) => t.to === 'delivered').at(-1);
-    if (lastDelivered?.reason?.includes('not typed yet')) return false;
+    if (waitsInQueue(envelope.delivery)) return false;
     if (!envelope.delivery.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)) {
       envelope.delivery.transitions.push({ from: 'delivered', to: 'queued', at, reason: UNREAD_RESEND_REASON });
       envelope.delivery.phase = 'queued';

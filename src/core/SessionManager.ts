@@ -222,7 +222,7 @@ import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
 import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
 import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
-import { agentMessageIdIn, closeQueuedAtSwitchOff } from '../messaging/earlierSessionCloseout.js';
+import { agentMessageIdIn, closeQueuedAtSwitchOff, EARLIER_SESSION_ROW_GRACE_MS, typeQueuedAtSwitchOff, type WaitingAtSwitchOff } from '../messaging/earlierSessionCloseout.js';
 import { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, codexNeverStartedDecision } from './codexNeverStartedPolicy.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
@@ -448,8 +448,10 @@ const STARTUP_TAIL_WINDOW_MS = 120_000;
 const LOGIN_EXPIRED_DWELL_MS = 60_000;
 /** Leading whitespace and rule/box characters skipped before an injection marker is taken (CMT-2795). */
 const INJECTION_MARKER_LEADING_NOISE = /^[\s━─═┃│▔▁-]+/u;
-/** A prepared row queued this long before its session started is from an earlier session and is closed, not typed (CMT-2795). */
-export const EARLIER_SESSION_ROW_GRACE_MS = 15 * 60 * 1000;
+/** Finished delivery records are removed in small passes: this many at most before the first look, then one an hour. */
+const DELIVERY_CLEANUP_START_PASSES = 200;
+const DELIVERY_CLEANUP_EVERY_MS = 60 * 60 * 1000;
+export { EARLIER_SESSION_ROW_GRACE_MS };
 export { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, CODEX_NEVER_STARTED_MAX_RESTARTS } from './codexNeverStartedPolicy.js';
 /** The two questions about a still screen in an unknown wording (stale-process-login-expired D7). */
 export interface LoginLineCheck {
@@ -1677,6 +1679,9 @@ export class SessionManager extends EventEmitter {
   private codexDeliveryObserver: CodexDeliveryObserver | null = null;
   /** Queued messages that ended untyped, known while the reader is off and its ledger is closed. */
   private endedAtSwitchOff: ReadonlySet<string> = new Set();
+  /** Messages the switched-off reader left waiting, still young enough to be typed. */
+  private waitingAtSwitchOff: WaitingAtSwitchOff[] = [];
+  private deliveryCleanupDueAt = 0;
   private stageBActivation: StageBActivationStatus;
   private readonly localMachineId: () => string;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
@@ -1913,7 +1918,9 @@ export class SessionManager extends EventEmitter {
         try {
           this.pendingInjects.projectLifecycleCompatibility(compatibilityLedger.compatibilityTombstones(), { strictFloor: true });
           if (SWITCHED_OFF_REASONS.has(this.stageBActivation.reason)) {
-            this.endedAtSwitchOff = closeQueuedAtSwitchOff(stateBase, compatibilityLedger, loadOrCreateDeliveryHmacKey(stateBase));
+            const left = closeQueuedAtSwitchOff(stateBase, compatibilityLedger, loadOrCreateDeliveryHmacKey(stateBase));
+            this.endedAtSwitchOff = left.ended;
+            this.waitingAtSwitchOff = left.waiting;
           }
         } finally {
           compatibilityLedger.close();
@@ -1926,7 +1933,9 @@ export class SessionManager extends EventEmitter {
       if (!this.stageBActivation.active) throw new StageBInactiveError();
     this.inboundDeliveries = opts.openInboundDeliveryStoreForTesting
       ? opts.openInboundDeliveryStoreForTesting(stateBase)
-      : InboundDeliveryStore.open(stateBase, opts.inboundDeliveryStoreOptions);
+      // A clean-up pass is bounded by its 500 rows; the default 25 ms can run out before it removes one.
+      : InboundDeliveryStore.open(stateBase, { gcBudgetMs: 1_000, ...opts.inboundDeliveryStoreOptions });
+    this.#cleanDeliveryRecords(DELIVERY_CLEANUP_START_PASSES);
     // Downgrade projector: old pending-inject readers see non-actionable empty
     // tombstones instead of losing delivery IDs or replaying an uncertain body.
     this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones(), { strictFloor: true });
@@ -5793,6 +5802,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    */
   #observeDeliveries(): void {
     if (this.codexDeliveryObserver) {
+      if (Date.now() >= this.deliveryCleanupDueAt) this.#cleanDeliveryRecords(1);
       void this.codexDeliveryObserver.sweep().then(() => {
         this.dispatchPreparedInboundDeliveries();
         for (const identity of this.telegramInboundHandoffs.takeConfirmed(
@@ -5806,6 +5816,40 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }).catch((err) => { // @silent-fallback-ok: logged async observer failure leaves all durable rows queued/fail-closed
         console.error(`[SessionManager] Codex delivery observation sweep failed: ${err instanceof Error ? err.message : String(err)}`);
       });
+    }
+  }
+
+  /**
+   * Remove finished delivery records. Every look at the deliveries reads the whole table twice: with
+   * the finished records of three weeks most looks ran out of time before they had read anything (27 Dec 2026).
+   * The store keeps the latest ones and everything still waiting. Each pass is one transaction, so a stop in
+   * between leaves the rest for the next start.
+   */
+  #cleanDeliveryRecords(passes: number): void {
+    this.deliveryCleanupDueAt = Date.now() + DELIVERY_CLEANUP_EVERY_MS;
+    try {
+      for (let pass = 0; pass < passes; pass++) if (!this.inboundDeliveries?.gc().deletedRows) return;
+      this.deliveryCleanupDueAt = 0; // more may be left
+    } catch (err) { // @silent-fallback-ok: logged; the records stay and the next hour tries again
+      console.warn(`[SessionManager] Finished delivery records could not be removed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * The Codex delivery reader was switched off while messages waited: type the ones of the last minutes the
+   * ordinary way, once, after the start. One that cannot be typed is closed and its sender told.
+   */
+  typeWaitingAtSwitchOff(): number {
+    const waiting = this.waitingAtSwitchOff.splice(0);
+    if (waiting.length === 0) return 0;
+    const ledger = InboundDeliveryStore.open(this.vaultStateDir);
+    try {
+      return typeQueuedAtSwitchOff(this.vaultStateDir, ledger, loadOrCreateDeliveryHmacKey(this.vaultStateDir), waiting,
+        ({ conversationId, incarnation }, text) => this.tmuxSessionExists(incarnation)
+          && this.injectMessage(incarnation, text, { firstParty: { source: 'waiting-at-switch-off' }, conversationId }),
+        (closed) => { this.emit('codexEarlierSessionRowClosed', closed); });
+    } finally {
+      ledger.close();
     }
   }
 

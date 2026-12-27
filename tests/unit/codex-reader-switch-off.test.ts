@@ -1,18 +1,18 @@
 /**
- * When the Codex delivery reader is switched off, messages still waiting in its queue are closed
- * and their senders told, never left lying as "delivered" and never typed days later.
+ * When the Codex delivery reader is switched off, messages of the last minutes are typed after the start;
+ * older ones are closed and their senders told, never left lying as "delivered" and never typed days later.
  * Seen on the Studio: 69 messages queued on 30 Nov to 5 Dec 2026 were still lying there on 25 Dec.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InboundDeliveryStore, loadOrCreateDeliveryHmacKey } from '../../src/core/InboundDeliveryStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import type { StageBActivationStatus } from '../../src/core/StageBActivationGate.js';
 import { StateManager } from '../../src/core/StateManager.js';
-import { replayEarlierSessionCloseouts } from '../../src/messaging/earlierSessionCloseout.js';
+import { closeQueuedAtSwitchOff, replayEarlierSessionCloseouts, typeQueuedAtSwitchOff } from '../../src/messaging/earlierSessionCloseout.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
 
 const ID = '0f6c2a9e-1b2c-4d3e-8f90-123456789abc';
@@ -26,8 +26,9 @@ beforeEach(() => {
 afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/codex-reader-switch-off.test.ts' }));
 
 /** Queue texts the way the running reader does, then close the book as a stopped server would. */
-function queue(rows: Array<{ conversationId: string; text: string }>): string[] {
-  const store = InboundDeliveryStore.open(stateDir);
+function queue(rows: Array<{ conversationId: string; text: string }>, minutesAgo = 20): string[] {
+  let at = Date.now() - minutesAgo * 60_000;
+  const store = InboundDeliveryStore.open(stateDir, { now: () => at++ });
   const hmacKey = loadOrCreateDeliveryHmacKey(stateDir);
   const ids = rows.map((r) => store.prepare({ conversationId: r.conversationId, incarnation: 'codex-x', framework: 'codex-cli', envelope: r.text, hmacKey }).deliveryId);
   store.close();
@@ -100,5 +101,57 @@ describe('messages queued when the Codex reader is switched off', () => {
     const [id] = queue([{ conversationId: 'topic-2', text: 'hello' }]);
     start(reason);
     expect(stateOf('topic-2', id)).toBe('prepared');
+  });
+
+  /** Start with the reader off and type what waits, as the server does after the boot replay. */
+  function typeAfterStart(alive = true) {
+    const manager = start('explicitly-disabled');
+    vi.spyOn(manager, 'tmuxSessionExists').mockReturnValue(alive);
+    const inject = vi.spyOn(manager, 'injectMessage').mockReturnValue(true);
+    const closed: unknown[] = [];
+    manager.on('codexEarlierSessionRowClosed', (row) => closed.push(row));
+    return { manager, typed: manager.typeWaitingAtSwitchOff(), texts: inject.mock.calls.map(([, text]) => text), closed };
+  }
+  const replay = (manager: SessionManager, messages = messageStore()) =>
+    replayEarlierSessionCloseouts(stateDir, messages, (c, d) => manager.inboundDeliveryTransportState(c, d));
+
+  it('types the messages of the last minutes once, oldest first, and reports none of them as lost', async () => {
+    queue([{ conversationId: 'topic-1', text: agentText(ID) }, { conversationId: 'topic-2', text: 'second' }, { conversationId: 'topic-1', text: 'third' }], 3);
+    const first = typeAfterStart();
+    expect(first.typed).toBe(3);
+    expect(first.texts).toEqual([agentText(ID), 'second', 'third']);
+    expect(first.closed).toEqual([]);
+    const second = typeAfterStart();
+    expect(second.texts).toEqual([]);
+    const messages = messageStore();
+    expect(await replay(second.manager, messages)).toEqual({ recorded: 0, notices: [], unattributed: [] });
+    expect(messages.read().delivery.phase).toBe('delivered');
+  });
+
+  it('a server that stops before typing them types them after the next start', () => {
+    queue([{ conversationId: 'topic-1', text: 'hello' }], 3);
+    start('explicitly-disabled');
+    expect(typeAfterStart().texts).toEqual(['hello']);
+  });
+
+  it('closes one whose session is gone and hands it on, so its sender is told', () => {
+    const [id] = queue([{ conversationId: 'topic-1', text: agentText(ID) }], 3);
+    const { typed, texts, closed } = typeAfterStart(false);
+    expect([typed, texts]).toEqual([0, []]);
+    expect(closed).toEqual([{ conversationId: 'topic-1', deliveryId: id, incarnation: 'codex-x', messageId: ID, agentOnly: true }]);
+    expect(stateOf('topic-1', id)).toBe('dispatch-failed');
+  });
+
+  it('a server that stops in the middle of typing one never types it twice and reports it', async () => {
+    const [id] = queue([{ conversationId: 'topic-1', text: 'hello' }], 3);
+    const store = InboundDeliveryStore.open(stateDir);
+    const hmacKey = loadOrCreateDeliveryHmacKey(stateDir);
+    try {
+      const { waiting } = closeQueuedAtSwitchOff(stateDir, store, hmacKey);
+      expect(() => typeQueuedAtSwitchOff(stateDir, store, hmacKey, waiting, () => { throw new Error('stopped'); }, () => undefined)).toThrow('stopped');
+    } finally { store.close(); }
+    const next = typeAfterStart();
+    expect(next.texts).toEqual([]);
+    expect((await replay(next.manager)).unattributed).toMatchObject([{ deliveryId: id }]);
   });
 });

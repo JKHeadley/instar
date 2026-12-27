@@ -23054,7 +23054,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       sessionManager.on('codexEarlierSessionRowClosed', (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout) => {
         void attributeEarlierSessionCloseout(messageStore, closed)
-          .then((outcome) => { if (outcome === 'not-ours') queueNotice(closed); })
+          .then((outcome) => { if (outcome === 'not-ours' && !closed.agentOnly) queueNotice(closed); })
           .catch((err) => {
             console.error(`[codex-lifecycle] Recording the earlier-session close of ${closed.messageId ?? closed.deliveryId} failed: ${err instanceof Error ? err.message : String(err)}`);
             queueNotice(closed);
@@ -23074,7 +23074,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             });
           }
         })
-        .catch((err) => console.error(`[codex-lifecycle] Replaying the earlier-session close log failed: ${err instanceof Error ? err.message : String(err)}`));
+        .catch((err) => console.error(`[codex-lifecycle] Replaying the earlier-session close log failed: ${err instanceof Error ? err.message : String(err)}`))
+        .then(() => {
+          const typed = sessionManager.typeWaitingAtSwitchOff();
+          if (typed > 0) console.log(`[codex-lifecycle] Typed ${typed} message(s) that waited when the delivery reader was switched off`);
+        })
+        .catch((err) => console.error(`[codex-lifecycle] Typing the messages left by the switched-off delivery reader failed: ${err instanceof Error ? err.message : String(err)}`));
     }
     // Threadline Phase 1 keystone: the Conversation single-source-of-truth +
     // the warrants-a-reply gate. The gate runs once at the relay inbound funnel

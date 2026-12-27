@@ -29,6 +29,7 @@ let server: Server | null = null;
 let liveCtx: RouteContext | null = null;
 /** What the stubbed router answers to a send; `throw` is a letter that never left. */
 let sendPhase = 'delivered';
+let sendWaits = false;
 let routed: Array<{ to: { session: string; machine: string }; type: string; subject: string; body: string }>;
 
 const sessions = [
@@ -57,7 +58,7 @@ async function boot(opts: { enabled?: boolean; timeZone?: string } = {}) {
     send: async (_from: unknown, to: { session: string; machine: string }, type: string, _p: string, subject: string, body: string) => {
       if (sendPhase === 'throw') throw new Error('made-up send failure');
       routed.push({ to, type, subject, body });
-      return { messageId: `msg-${routed.length}`, threadId: 't', phase: sendPhase };
+      return { messageId: `msg-${routed.length}`, threadId: 't', phase: sendPhase, ...(sendWaits ? { waitsInQueue: true } : {}) };
     },
   };
   const ctx = {
@@ -198,6 +199,16 @@ describe('order routes', () => {
     expect(named.slice(1)).toEqual([res.body.orderRecorded, due]);
     const done = await request(app).post(`/orders/${named[1]}/deliver`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ evidence: 'made-up proof' });
     expect(done.body.state).toBe('delivered');
+  });
+
+  it('an order letter that waits in the line of a busy conversation is answered as queued, and no second message follows it', async () => {
+    const { app } = await boot({ enabled: true });
+    sendWaits = true;
+    onTestFinished(() => { sendWaits = false; });
+    const res = await letter(app, 'A made-up task.', { orderDueAt: later(4) });
+    expect(res.body).toMatchObject({ phase: 'queued', orderRecorded: expect.stringMatching(/^ord_/) });
+    await request(app).post('/follow-through/pass').set(auth).send({});
+    expect(routed).toHaveLength(1);
   });
 
   /** The answer of the one who owes the order. */
