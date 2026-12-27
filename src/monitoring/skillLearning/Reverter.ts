@@ -34,7 +34,7 @@ import { parseSkillDoc, type ExistingSkill } from './Drafter.js';
 import { extractReferences, lintDraft, DRAFT_BODY_MAX_CHARS } from './Lint.js';
 import { nextVersionOf, patchLearnedDocument, type DurableMap, type LearnedCanonical, type PendingSidecarInput, type VersionStoreForReview } from './Reviewer.js';
 import { versionCounts, type EffectiveVersionRow, type VersionCounts, type VersionUncertainty } from './VersionStore.js';
-import type { CommitProtocolLike, CommitResult, EventRow, LedgerReader, LedgerWriter, SkillLearningConfig, SkillLearningHealOutcome } from './types.js';
+import type { CommitProtocolLike, CommitResult, EventRow, LedgerReader, LedgerWriter, ReadingInfo, SkillLearningConfig, SkillLearningHealOutcome } from './types.js';
 
 const LEARNED_STATE_KEY = 'instar-learned-state';
 const LEARNED_LOCKED_KEY = 'instar-learned-locked';
@@ -79,6 +79,8 @@ export interface ReverterTickSummary {
   reverted: number;
   refused: number;
   breakers: number;
+  /** Put-backs that wait until another session has read them; the live version stays. */
+  awaitingReading: number;
   /** `mode: shadow`: reverts that were decided and logged `would-revert`, with no protocol write. */
   wouldRevert: number;
   /** Skills skipped because the body before the live one was itself rejected by an earlier revert (never revert to a rejected body). */
@@ -110,7 +112,7 @@ export class Reverter {
   /** `dryRun` (`mode: shadow`): the same trigger and lint, but the write becomes a `would-revert` log row; no event, no lock. */
   async tick(opts: { dryRun?: boolean } = {}): Promise<ReverterTickSummary> {
     const dryRun = opts.dryRun === true;
-    const s: ReverterTickSummary = { considered: 0, reverted: 0, refused: 0, breakers: 0, wouldRevert: 0, skipped: 0, decisions: [] };
+    const s: ReverterTickSummary = { considered: 0, reverted: 0, refused: 0, breakers: 0, awaitingReading: 0, wouldRevert: 0, skipped: 0, decisions: [] };
     for (const c of this.d.learnedCanonicals()) {
       if (!c.key || c.locked || c.state !== 'active') continue;
       // A decision was recorded for this body (refusal, skip, breaker lock); a shadow `would:` mark is re-evaluated once on a live tick.
@@ -160,6 +162,7 @@ export class Reverter {
       if (done === 'reverted') s.reverted++;
       else if (done === 'breaker') { s.reverted++; s.breakers++; }
       else if (done === 'would') s.wouldRevert++;
+      else if (done === 'awaiting') s.awaitingReading++;
       else s.refused++;
     }
     return s;
@@ -201,13 +204,14 @@ export class Reverter {
     const uncertainty: VersionUncertainty = { nCorrected: cur.correctedCorroborated, nRuns: cur.measuredCorroborated, prevRate: t.prevRate };
     const done = await this.revert(c, current, previous, uncertainty, `heal (item 1, retired for harm): v${version} → body of v${previous.version}; counts ${t.reason}`, false);
     if (done === 'refused') return { healed: false, reason: 'revert-refused', detail: `the revert of v${version} was refused; v${version} is held pending (see the revert-refused event)` };
+    if (done === 'awaiting') return { healed: false, reason: 'awaiting-reading', detail: `the revert of v${version} waits until another session has read it; v${version} stays live until then` };
     return { healed: true, detail: done === 'breaker' ? `reverted to v${previous.version}'s body; the breaker then locked the key` : `reverted to v${previous.version}'s body` };
   }
 
-  private async revert(c: LearnedCanonical, current: EffectiveVersionRow, previous: EffectiveVersionRow, uncertainty: VersionUncertainty, why: string, dryRun: boolean): Promise<'reverted' | 'breaker' | 'refused' | 'would'> {
+  private async revert(c: LearnedCanonical, current: EffectiveVersionRow, previous: EffectiveVersionRow, uncertainty: VersionUncertainty, why: string, dryRun: boolean): Promise<'reverted' | 'breaker' | 'refused' | 'awaiting' | 'would'> {
     const { name, key } = c;
     // Shadow mode: every refusal and the write itself become a `would-revert` row (no hold, no event, no protocol call).
-    const refuse = (reason: string, context: Record<string, unknown>): Promise<'refused' | 'would'> => dryRun ? Promise.resolve(this.wouldRevert(c, current, previous, uncertainty, why, { refused: reason, ...context })) : this.refuse(c, current, previous, uncertainty, reason, context);
+    const refuse = (reason: string, context: Record<string, unknown>): Promise<'refused' | 'awaiting' | 'would'> => dryRun ? Promise.resolve(this.wouldRevert(c, current, previous, uncertainty, why, { refused: reason, ...context })) : this.refuse(c, current, previous, uncertainty, reason, context);
     const prevRaw = this.d.versions.readBody(name, previous.fileHash);
     if (prevRaw === null) return refuse('no-body', { previousFileHash: previous.fileHash });
     const prevDoc = parseSkillDoc(prevRaw);
@@ -234,10 +238,13 @@ export class Reverter {
       res = await this.d.protocol.write('revert', name, newRaw, {
         expectedPrevHash: this.d.versions.expectedPrevHash(name) ?? c.fileHash,
         reason: `bounded revert of v${current.version} (${current.bodyHash.slice(0, 12)}…) to the body of v${previous.version}: ${why}`,
+        reading: this.readingOf(key),
       });
     } catch (err) {
       res = { ok: false, reason: 'invalid', detail: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
     }
+    // Not a refusal: the next pass comes back with the same text and finds its reading.
+    if (!res.ok && res.reason === 'awaiting-reading') return 'awaiting';
     if (!res.ok) return this.refuse(c, current, previous, uncertainty, `commit:${res.reason}`, { detail: (res.detail ?? '').slice(0, 200) });
     this.d.versions.annotate(name, res.txId, { revertOf: current.txId, rejectedBodyHash: current.bodyHash, uncertainty });
     this.d.versions.storeBody(name, res.fileHash, newRaw);
@@ -255,6 +262,11 @@ export class Reverter {
       return 'breaker';
     }
     return 'reverted';
+  }
+
+  /** A put-back takes a harmful text out of use, so its reading starts at once; no conversation it was learned from may read it. */
+  private readingOf(key: string): ReadingInfo {
+    return { harm: true, topicIds: [...new Set(this.d.ledger.outcomesForKey(key).map((o) => o.topicId))] };
   }
 
   /** Shadow mode's record of a revert decision (trigger met, lint judged): the row the shadow trial measures. */
@@ -290,20 +302,24 @@ export class Reverter {
     this.d.evidence.record('fired', 'revert-breaker', { name, key, when, reverts30d, limit, locked: res.ok });
   }
 
-  /** A refused revert: N+1 is held `pending` (unrendered from here on), the `revert-refused` event is appended for item 1. */
-  private async refuse(c: LearnedCanonical, current: EffectiveVersionRow, previous: EffectiveVersionRow, uncertainty: VersionUncertainty, reason: string, context: Record<string, unknown>): Promise<'refused'> {
+  /**
+   * A refused revert: N+1 is held `pending` (unrendered from here on), the `revert-refused` event is appended for item 1.
+   * That hold switches the skill off, so it is read by another session first, like every other change.
+   */
+  private async refuse(c: LearnedCanonical, current: EffectiveVersionRow, previous: EffectiveVersionRow, uncertainty: VersionUncertainty, reason: string, context: Record<string, unknown>): Promise<'refused' | 'awaiting'> {
     const { name, key } = c;
-    this.d.handled.set(name, c.fileHash);
     const pendingRaw = patchLearnedDocument(c.raw, { metadata: { [LEARNED_STATE_KEY]: 'pending' } });
     let res: CommitResult;
     if (!pendingRaw) res = { ok: false, reason: 'invalid', detail: 'unparseable canonical' };
     else {
       try {
-        res = await this.d.protocol.write('revert', name, pendingRaw, { expectedPrevHash: this.d.versions.expectedPrevHash(name) ?? c.fileHash, reason: `revert-refused: ${reason} — v${current.version} held pending` });
+        res = await this.d.protocol.write('revert', name, pendingRaw, { expectedPrevHash: this.d.versions.expectedPrevHash(name) ?? c.fileHash, reason: `revert-refused: ${reason} — v${current.version} held pending`, reading: this.readingOf(key) });
       } catch (err) {
         res = { ok: false, reason: 'invalid', detail: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
       }
     }
+    if (!res.ok && res.reason === 'awaiting-reading') return 'awaiting';
+    this.d.handled.set(name, c.fileHash);
     const latestCorrected = [...this.d.ledger.outcomesForKey(key)].filter((o) => (o.label === 'corrected' || o.label === 'redo') && o.skillUsed?.skill === name).sort((a, b) => b.at.localeCompare(a.at))[0];
     if (res.ok) {
       this.d.versions.annotate(name, res.txId, { revertOf: current.txId, rejectedBodyHash: current.bodyHash, uncertainty });

@@ -228,6 +228,8 @@ export interface RetirerDeps {
   candidates?: (() => RetireCandidate[]) | null;
   /** `EvolutionManager.addLearning` on the holder (deviation (ii)); a retire for harm posts one learning. */
   addLearning?: ((learning: { title: string; category: string; description: string; source: { agent: string; platform: string; contentId?: string; discoveredAt: string }; tags: string[] }) => unknown) | null;
+  /** The conversations whose runs a skill's numbers come from (the reading of a retirement refuses their sessions). */
+  topicsOf?: (name: string) => string[] | undefined;
   /** Names of every existing skill + the hand-written descriptions (the restore lint's collision/overlap inputs). */
   existingSkills?: () => Array<{ name: string; description: string; learned: boolean }>;
   /** `logs/skill-learning.jsonl` (the sentinel's appendLog); default: this module's own fsync-free append. */
@@ -358,7 +360,7 @@ export class Retirer {
   }
 
   /** Late binding of the sentinel-owned seams (reviewer fns need families + provenance that exist only on the sentinel). */
-  bind(partial: Pick<RetirerDeps, 'reviewer' | 'restoreReviewer' | 'existingSkills' | 'appendLog' | 'addLearning' | 'candidates'>): void {
+  bind(partial: Pick<RetirerDeps, 'reviewer' | 'restoreReviewer' | 'existingSkills' | 'appendLog' | 'addLearning' | 'candidates' | 'topicsOf'>): void {
     for (const [k, v] of Object.entries(partial)) if (v !== undefined) (this.d as unknown as Record<string, unknown>)[k] = v;
   }
 
@@ -776,7 +778,9 @@ export class Retirer {
     if (aside.error) return { ok: false, error: aside.error };
     const fileHashBefore = fileHashOf(raw);
     const lastLive = this.lastLiveRow(name);
-    const res = await protocol.move('retire', name, from, to);
+    const res = await protocol.move('retire', name, from, to, req.by === 'operator'
+      ? { ownerAct: true }
+      : { reason: req.reason, reading: { harm: req.harm, topicIds: this.d.topicsOf?.(name), payload: { ...req } } });
     if (!res.ok) {
       this.restoreAside(aside.dir, to);
       this.appendLog({ kind: 'retire-refused', name, reason: res.reason, detail: (res.detail ?? '').slice(0, 200), kind2: req.kind });
@@ -918,7 +922,7 @@ export class Retirer {
     if (answer) this.appendLog({ kind: 'retire-arbiter-vs-default', name: c.name, version: c.version, arbiter: answer.verdict, arbiterHarm: answer.harm, default: def.verdict, defaultKind: def.kind ?? null, agree: answer.verdict === def.verdict, family: answer.family, heal: 'index-cost' });
     if (verdict !== 'retire') return { healed: false, reason: answer ? `reviewer-${answer.verdict}` : 'defaults-keep', detail: (answer?.reason ?? def.reason).slice(0, 200) };
     const r = await this.retire(c.name, { kind: 'unused', reason: `index cost heal (key ${input.key}): ${answer?.reason ?? def.reason}`, harm: answer?.harm === true, by: answer ? 'reviewer' : 'default-rung', reviewerFamily: answer?.family });
-    if (!r.ok) return { healed: false, reason: 'retire-refused', detail: r.error };
+    if (!r.ok) return { healed: false, reason: r.error.startsWith('commit:awaiting-reading') ? 'awaiting-reading' : 'retire-refused', detail: r.error };
     return { healed: true, name: c.name, version: r.version };
   }
 

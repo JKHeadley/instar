@@ -9,6 +9,7 @@ import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLe
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { buildEmergencyStopJudge } from '../../src/core/emergencyStopJudge.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
+import type { IntelligenceOptions } from '../../src/core/types.js';
 import { wireTelegramRouting } from '../../src/commands/server.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
@@ -46,6 +47,8 @@ afterEach(async () => {
 describe.each(['poll', 'forward'])('%s possible stop', road => {
   it.each([
     ['missing', '', 'working', 1, warned],
+    ['missing', 'unreachable', 'working', 1, warned],
+    ['missing', 'unreachable', 'idle', 1, warned],
     ['missing', 'no', 'working', 1, warned],
     ['missing', 'no', 'idle', 1, warned],
     ['missing', '', 'indeterminate', 1, warned],
@@ -63,7 +66,12 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
       return new Response(JSON.stringify({ model: 'jev-1.13.0', answers: { decision: { noul: 0.3 } } }));
     });
     vi.stubGlobal('fetch', ask);
-    const evaluate = vi.fn(async () => backup);
+    const engines: unknown[] = [];
+    const evaluate = vi.fn(async (_prompt: string, options?: IntelligenceOptions) => {
+      engines.push(options?.requiredRoute?.framework ?? options?.pinnedFramework);
+      if (backup === 'unreachable') throw new Error('synthetic: no engine can be reached');
+      return backup;
+    });
     const sentinel = jev === 'off' ? undefined : new MessageSentinel({ judgeEmergencyStop: buildEmergencyStopJudge({
       stateDir, luna: { evaluate }, pickAccount: () => jev === 'no-key' && !backup ? null : ({ accountId: 'a', configHome: '/unused' }), provenance: () => null,
     }) });
@@ -114,6 +122,8 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     expect(events).toEqual(expected === warned && work === 'working' ? ['worker Escape', warned] : [expected]);
     const enabled = sender === 1 && jev !== 'off' && jev !== 'no-store';
     expect(ask).toHaveBeenCalledTimes(enabled && jev !== 'no-key' ? 1 : 0);
-    expect(evaluate).toHaveBeenCalledTimes(enabled && !(jev === 'no-key' && !backup) ? 1 : 0);
+    // Codex first; Claude as well when Codex gave no yes or no and Jev can be asked at all.
+    const noVerdict = backup === '' || backup === 'unreachable';
+    expect(engines).toEqual(!enabled || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
   });
 });

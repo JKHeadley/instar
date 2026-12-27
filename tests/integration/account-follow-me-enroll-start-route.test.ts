@@ -263,6 +263,19 @@ describe('/subscription-pool/follow-me/enroll/start (integration)', () => {
     expect(driveCapture[0].kind).toBe('device-code');
   });
 
+  it('(f2) the approved start opens no browser on this machine; the answer carries the link', async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afm-start-'));
+    const driveCapture: Array<Record<string, unknown>> = [];
+    const ctx = buildCtx(dir, { dev: true, decision: 'allow', knowAccountEmail: true, driveCapture });
+    const app = express(); app.use(express.json());
+    app.use(createRoutes(ctx));
+    server = await listen(app);
+    const r = await post('/subscription-pool/follow-me/enroll/start', { mandateId: 'm1', accountId: 'a1' });
+    expect(r.status).toBe(201);
+    expect(driveCapture.map((c) => c.openBrowser)).toEqual([false]);
+    expect((r.body as { login: { verificationUrl: string } }).login.verificationUrl).toBe('https://claude.com/oauth');
+  });
+
   // ── D5 (topic 29836) — single-attempt discipline at the mint chokepoint ──
 
   it('(g) a re-request while a HEALTHY attempt is live returns THAT attempt (no parallel PKCE attempt, no second drive)', async () => {

@@ -43,9 +43,9 @@ export class RateLimitError extends Error {
 /** Thrown by the decorator when the breaker is open — the call was refused WITHOUT spawning the underlying provider. */
 export class LlmCircuitOpenError extends Error {
   readonly circuitOpen = true as const;
-  constructor(readonly retryAfterMs: number) {
+  constructor(readonly retryAfterMs: number, notAnswering = false) {
     super(
-      `LLM circuit breaker open — provider rate-limited; pausing LLM-backed work, retry in ~${Math.ceil(retryAfterMs / 1000)}s`,
+      `LLM circuit breaker open — provider ${notAnswering ? 'not answering (timeout)' : 'rate-limited'}; pausing LLM-backed work, retry in ~${Math.ceil(retryAfterMs / 1000)}s`,
     );
     this.name = 'LlmCircuitOpenError';
   }
@@ -196,6 +196,8 @@ export interface AcquireDecision {
   probe: boolean;
   /** When blocked, how long until the next probe window (ms). */
   retryAfterMs: number;
+  /** When blocked: the breaker is open because no call was answered, not for a usage limit. */
+  notAnswering?: boolean;
 }
 
 export interface LlmCircuitBreakerStatus {
@@ -206,7 +208,18 @@ export interface LlmCircuitBreakerStatus {
   tripCount: number;
   lastReason: string | null;
   lastTrippedAt: number | null;
+  /** True while the breaker is open because calls ran into their time limit and none was answered. */
+  notAnswering: boolean;
 }
+
+/**
+ * A provider that hangs: this many calls in a row ran into their time limit AND nothing was
+ * answered for SILENCE_MS. One good answer in that minute keeps every call going. The breaker
+ * then opens for SILENCE_OPEN_MS, after which one trial call decides.
+ */
+const SILENT_CALLS = 2;
+const SILENCE_MS = 60_000;
+const SILENCE_OPEN_MS = 60_000;
 
 const DEFAULT_OPEN_MS = 15 * 60_000; // 15 minutes
 
@@ -283,6 +296,10 @@ export class LlmCircuitBreaker {
   private tripCount = 0;
   private lastReason: string | null = null;
   private lastTrippedAt: number | null = null;
+  /** Open (or half-open) because the provider stopped answering, not because of a usage limit. */
+  private notAnswering = false;
+  private timeoutsInARow = 0;
+  private lastAnswerAt: number;
 
   // Decoupled trip/recover observers (Phase A of the per-agent ResourceLedger).
   // A durable ledger subscribes here to persist rate-limit events without the
@@ -320,6 +337,7 @@ export class LlmCircuitBreaker {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.probePollMs = opts.probePollMs && opts.probePollMs > 0 ? opts.probePollMs : DEFAULT_PROBE_POLL_MS;
     this.currentOpenMs = this.openMs;
+    this.lastAnswerAt = this.now();
   }
 
   /** Runtime reconfiguration (called once at server startup from config). */
@@ -366,8 +384,17 @@ export class LlmCircuitBreaker {
    *
    * Exactly one probe is admitted when transitioning out of the open window;
    * concurrent callers are blocked until that probe resolves.
+   *
+   * `alwaysAsk` passes a breaker that is open because the provider is not answering (the check
+   * of a person's stop must always ask). It never passes one opened by a usage limit.
    */
-  acquire(): AcquireDecision {
+  acquire(alwaysAsk = false): AcquireDecision {
+    const gate = this.gateCall();
+    if (gate.allow || !this.notAnswering) return gate;
+    return alwaysAsk ? { allow: true, probe: false, retryAfterMs: 0 } : { ...gate, notAnswering: true };
+  }
+
+  private gateCall(): AcquireDecision {
     if (!this.enabled) return { allow: true, probe: false, retryAfterMs: 0 };
     const now = this.now();
 
@@ -434,15 +461,83 @@ export class LlmCircuitBreaker {
    * §2.2). Used when the call never reached a provider for a reason that says nothing about rate
    * limits: no eligible login, or one pool account's own usage limit. A half-open breaker stays
    * half-open and frees its probe slot; an open or closed breaker is untouched. Unlike onResolved,
-   * it never takes credit for a recovery.
+   * it never takes credit for a recovery. A call that was not the trial (`trial` false) holds no
+   * slot, so it frees none: the trial of another call goes on.
    */
-  release(): void {
-    if (!this.enabled) return;
+  release(trial = true): void {
+    if (!this.enabled || !trial) return;
     if (this.state === 'half-open') this.probeInFlight = false;
   }
 
-  onResolved(): void {
+  /**
+   * Record that a call ran into its time limit. `trial` says whether this call was the trial call.
+   *
+   * A time limit is not an answer: it never closes the breaker, and SILENT_CALLS of them with
+   * nothing answered for SILENCE_MS open it. Calls that were already running when it opened
+   * change nothing when they end.
+   *
+   * The trial after a usage limit ends that limit unless it meets it again, as before. A time
+   * limit there is then the first one of a possible silence, so a limit never lives on as one.
+   */
+  onTimedOut(trial: boolean): void {
     if (!this.enabled) return;
+    const now = this.now();
+    if (this.state !== 'closed') {
+      if (!trial || this.state !== 'half-open') return;
+      if (this.notAnswering) {
+        this.openForSilence(now);
+        return;
+      }
+      this.close();
+    }
+    this.timeoutsInARow += 1;
+    if (this.timeoutsInARow >= SILENT_CALLS && now - this.lastAnswerAt >= SILENCE_MS) {
+      this.firstOpenedAt = now;
+      this.openForSilence(now);
+    }
+  }
+
+  /**
+   * The trial call was ended by its caller, or had too little time to show anything. During a
+   * silence the next call is the trial; after a usage limit the breaker closes, as before.
+   */
+  onTrialCutShort(): void {
+    if (!this.enabled || this.state !== 'half-open') return;
+    if (this.notAnswering) this.release();
+    else this.close();
+  }
+
+  /**
+   * Not reported to the trip listeners: they record usage limits, and nothing here says the
+   * account is limited.
+   */
+  private openForSilence(now: number): void {
+    this.notAnswering = true;
+    this.state = 'open';
+    this.openUntil = now + SILENCE_OPEN_MS;
+    this.probeInFlight = false;
+    this.log(
+      `[llm-circuit] OPEN: provider not answering (${this.timeoutsInARow} calls in a row ran into their time limit, no answer for ~${Math.round(
+        (now - this.lastAnswerAt) / 1000,
+      )}s) — pausing further calls on THIS provider for ~${SILENCE_OPEN_MS / 1000}s, then one trial call`,
+    );
+  }
+
+  /**
+   * `answered` false: the call failed for a reason that is neither a usage limit nor a time limit.
+   * That closes the breaker as an answer does, but does not count as one; while the provider is
+   * not answering, only the trial call closes it.
+   */
+  onResolved(answered = true, trial = true): void {
+    if (!this.enabled) return;
+    if (answered) {
+      this.timeoutsInARow = 0;
+      this.lastAnswerAt = this.now();
+    } else if (this.notAnswering && !trial) return;
+    this.close();
+  }
+
+  private close(): void {
     const wasOpen = this.state !== 'closed';
     if (wasOpen) {
       this.log(`[llm-circuit] closing: provider responded (was ${this.state})`);
@@ -452,7 +547,9 @@ export class LlmCircuitBreaker {
     this.openUntil = 0;
     // Clean slate — the next trip with no retry-after hint gets the full window.
     this.currentOpenMs = this.openMs;
-    if (wasOpen) this.emitRecover({ ts: this.now() });
+    const wasLimited = wasOpen && !this.notAnswering;
+    this.notAnswering = false;
+    if (wasLimited) this.emitRecover({ ts: this.now() });
   }
 
   /**
@@ -471,6 +568,8 @@ export class LlmCircuitBreaker {
     if (this.state === 'closed') {
       this.firstOpenedAt = now;
     }
+    this.notAnswering = false;
+    this.timeoutsInARow = 0;
     if (
       typeof retryAfterMs === 'number' &&
       Number.isFinite(retryAfterMs) &&
@@ -515,12 +614,13 @@ export class LlmCircuitBreaker {
    * its onRateLimited reopens it (then they keep waiting until the deadline). No
    * thundering herd — only one probe hits the provider.
    *
-   * A passthrough (disabled) breaker allows immediately with no sleep.
+   * A passthrough (disabled) breaker allows immediately with no sleep. A breaker that is open
+   * because the provider is not answering is not waited for: the caller goes on at once.
    */
   async acquireOrWait(maxWaitMs: number): Promise<AcquireDecision> {
     const deadline = this.now() + maxWaitMs;
     let gate = this.acquire();
-    while (!gate.allow) {
+    while (!gate.allow && !gate.notAnswering) {
       const remaining = deadline - this.now();
       if (remaining <= 0) break;
       let waitMs: number;
@@ -548,6 +648,7 @@ export class LlmCircuitBreaker {
       tripCount: this.tripCount,
       lastReason: this.lastReason,
       lastTrippedAt: this.lastTrippedAt,
+      notAnswering: this.notAnswering,
     };
   }
 
@@ -558,6 +659,9 @@ export class LlmCircuitBreaker {
     this.firstOpenedAt = 0;
     this.probeInFlight = false;
     this.currentOpenMs = this.openMs;
+    this.notAnswering = false;
+    this.timeoutsInARow = 0;
+    this.lastAnswerAt = this.now();
     for (const [accountId, child] of this.loginBreakers) {
       child.reset();
       openLoginUntil.delete(accountId);
@@ -602,10 +706,12 @@ export function configureLlmCircuitBreaker(opts: { openMs?: number; enabled?: bo
  * False when 'open' or 'half-open' (the provider is rate-limited / probing).
  * Non-mutating — unlike the admission check, it does NOT consume a half-open
  * probe slot, so callers can use it as a pure gate (e.g. the mentor tick backing
- * off rather than re-tripping the circuit). */
+ * off rather than re-tripping the circuit). A breaker that is open only because the provider is
+ * not answering still reads as available: its readers ask about usage limits, and one of them
+ * decides whether this machine may take a new conversation. */
 export function llmCircuitAvailable(): boolean {
   const s = getLlmCircuitBreaker().status();
-  return !s.enabled || s.state === 'closed';
+  return !s.enabled || s.state === 'closed' || s.notAnswering;
 }
 
 /** Test-only: drop the singleton so a fresh one is built next access. */

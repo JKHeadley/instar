@@ -97,6 +97,14 @@ describe('gated items — the heal runs first and the operator hears nothing whi
     expect(r.log().filter((row) => row.event === 'heal-result')[0]).toMatchObject({ kind: 'attention', item: 1, healed: true });
   });
 
+  it('item 1: a repair that waits for its reading is no failed one: no notice and no second attempt, also a day later', async () => {
+    const r = rig({}, { healed: false, reason: 'awaiting-reading' });
+    for (const hours of [0, 2, 24]) { r.clock.now = NOW + hours * HOUR; await r.tick(HARM); }
+    expect(r.heals.revertFirst).toHaveBeenCalledTimes(1);
+    expect(r.items).toEqual([]);
+    expect(r.log().some((row) => row.event === 'heal-awaits-reading')).toBe(true);
+  });
+
   it('item 2: an index-cost strike asks the reviewer to retire the lowest unused skill; "nothing retirable" is terminal ⇒ one notice at once', async () => {
     const r = rig({}, { healed: false, reason: 'nothing-retirable', terminal: true });
     const cond = { indexCostTooHigh: [{ key: 'weekly-digest', name: 'weekly-digest', indexBytes: 48_000, claudeHeadroomChars: 1200, at: new Date(NOW - HOUR).toISOString() }] };

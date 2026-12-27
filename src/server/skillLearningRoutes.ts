@@ -11,6 +11,7 @@
  *   POST /skills/learned/:name/unlock                 slice 3: active again, rendered fresh
  *   POST /skills/learned/:name/retire                 slice 3: archive first on every machine, canonical moved, never deleted
  *   POST /skills/learned/:name/restore                slice 3: moved back, re-linted, re-reviewed, held `pending`
+ *   POST /skills/learned/readings/:id                 another session has read a waiting change: `{ verdict: pass|refuse, note }`
  *   POST /skills/learned/retire-all                   slice 3: every learned skill, audit row with the re-arm review date
  *
  * The slice-3 taps use the pending taps' exact idiom: SKILL_NAME_RE at the edge → `forwardToHolder` (body
@@ -43,7 +44,8 @@ import { operatorError } from '../core/storageMachineName.js';
 import type { RouteContext } from './routes.js';
 import { createMandatePinCheck } from './mandatePin.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
-import { SKILL_NAME_RE, type SkillLearningSentinelLike } from '../monitoring/skillLearning/types.js';
+import { SKILL_NAME_RE, SKILL_READING_JOB, type SkillLearningSentinelLike } from '../monitoring/skillLearning/types.js';
+import { bindCaller, resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 
 export const SKILL_LEARNING_DISABLED = 'skill-learning-disabled';
 export const LEASE_HOLDER_UNREACHABLE = 'lease-holder-unreachable';
@@ -57,7 +59,7 @@ const FORWARDED_FROM_RE = /^[\w.:@-]{1,160}$/;
 /** Longest reason the disagree tap accepts; the console's select never exceeds it. */
 export const MAX_REASON_CHARS = 200;
 
-type SkillCtx = Pick<RouteContext, 'config' | 'meshSelfId' | 'machinePoolRegistry' | 'resolveRouterUrl' | 'pinAttemptStore'> & Partial<Pick<RouteContext, 'coordinator' | 'listPoolMachines'>> & {
+type SkillCtx = Pick<RouteContext, 'config' | 'meshSelfId' | 'machinePoolRegistry' | 'resolveRouterUrl' | 'pinAttemptStore'> & Partial<Pick<RouteContext, 'coordinator' | 'listPoolMachines' | 'sessionManager'>> & {
   skillLearningSentinel: () => SkillLearningSentinelLike | null;
 };
 
@@ -263,6 +265,39 @@ export function createSkillLearningRoutes(ctx: SkillCtx, timings: { forwardTimeo
 
   router.post('/skills/learned/pending/:name/confirm', pendingRoute('confirm'));
   router.post('/skills/learned/pending/:name/reject', pendingRoute('reject'));
+
+  /**
+   * Another session's reading of a waiting change. The reader is the running session whose id and name the request carries,
+   * and it must be a run of the reading job. With one key for all sessions this stops a session from passing its own work
+   * by mistake; it is no proof against one that sends another's id on purpose.
+   */
+  router.post('/skills/learned/readings/:id', async (req: Request, res: Response) => {
+    const sentinel = live(res);
+    if (!sentinel) return;
+    const { verdict, note } = (req.body ?? {}) as { verdict?: unknown; note?: unknown };
+    const text = typeof note === 'string' ? note.trim().slice(0, MAX_REASON_CHARS) : '';
+    if (verdict !== 'pass' && verdict !== 'refuse') { res.status(400).json({ error: 'invalid-verdict' }); return; }
+    if (verdict === 'refuse' && !text) { res.status(400).json({ error: 'reason-required' }); return; }
+    const sessions = ctx.sessionManager;
+    let reader: { id: string; tmuxSession: string; jobSlug?: string; telegramTopicId?: number } | undefined;
+    try {
+      const running = sessions?.listRunningSessions() ?? [];
+      const bound = bindCaller(req.get('X-Instar-Session-Id'), req.get('X-Session-Name'), running);
+      const tmux = bound ? resolveBoundCaller(bound, running) : null;
+      const row = tmux ? running.find((s) => s.tmuxSession === tmux) : undefined;
+      if (row && (await sessions!.liveSessionHasId(row.tmuxSession, row.id))) reader = row;
+    } catch { reader = undefined; } // @silent-fallback-ok — an unreadable session list names no reader: refused below
+    const scoped = (res.locals as { memorySession?: { sessionId?: string | null } }).memorySession;
+    if (!reader || reader.jobSlug !== SKILL_READING_JOB || (scoped && scoped.sessionId !== reader.id)) {
+      res.status(403).json({ error: 'not-a-reading-session' });
+      return;
+    }
+    const out = sentinel.recordReading(req.params.id, verdict, {
+      reader: reader.tmuxSession, ...(reader.telegramTopicId !== undefined ? { topicId: String(reader.telegramTopicId) } : {}), ...(text ? { note: text } : {}),
+    });
+    if (!out.ok) { res.status(out.error === 'not-found' ? 404 : out.error === 'own-work' ? 403 : 409).json({ error: out.error }); return; }
+    res.json({ ok: true, name: out.name, verdict, machine: machineName(ctx) });
+  });
 
   // ── Slice 3 (§3.8 / §3.10): lock / unlock / retire / restore / retire-all — the pending idiom, exactly ──
   type Lifecycle = 'lock' | 'unlock' | 'retire' | 'restore';

@@ -195,7 +195,7 @@ describe('Reviewer — a corrected run of a learned skill ⇒ a cited patch as v
     expect(fams.calls).toEqual(['openai', 'anthropic']);
     expect(r.protocol.calls.filter((c) => c.op === 'patch')).toHaveLength(1);
     expect(again.protocol.calls).toEqual([]);
-    expect(JSON.parse(fs.readFileSync(path.join(home.stateDir, 'skill-learning', 'sentinel-state.m1.json'), 'utf-8')).review.handled).toEqual({ 'u-run-0': 'patched:v2' });
+    expect(JSON.parse(fs.readFileSync(path.join(home.stateDir, 'skill-learning', 'sentinel-state.m1.json'), 'utf-8')).review.handled).toEqual({ 'u-run-0': 'proposed' });
   });
 
   it('patch lint: a hunk that adds a URL found in neither an operator message nor a tool-call target is refused (lint:reference-provenance), nothing written, the run handled', async () => {
@@ -334,7 +334,7 @@ describe('Reviewer — a corrected run of a learned skill ⇒ a cited patch as v
 });
 
 describe('Reviewer — the same-family hold (§3.5 table row 2, one family reachable)', () => {
-  it('1 corrected run < minCorrectedRunsSameFamily(2) ⇒ held without a call; 2 ⇒ written PENDING with reviewerFamily same-as-author, listed in status().pending, released by the confirm tap; its uses are excluded from the metric fields', async () => {
+  it('1 corrected run < minCorrectedRunsSameFamily(2) ⇒ held without a call; 2 ⇒ listed in status().pending with reviewerFamily same-as-author while the present version stays, made by the confirm tap; its uses are excluded from the metric fields', async () => {
     const home = mkHome(); const ledger = new FakeLedger();
     const fams = families({ patch: () => PATCH([{ before: '2. Summarise failing jobs and the slowest runs in plain language.', after: PATCHED_LINE, answers: 'out-u0' }]) }, 'anthropic');
     const r = rig(home, ledger, fams);
@@ -347,18 +347,22 @@ describe('Reviewer — the same-family hold (§3.5 table row 2, one family reach
     use(ledger, home, 1, 'corrected', v1.bodyHash);
     await r.sentinel.tick();
     expect(fams.calls).toEqual(['anthropic']);                                   // the reviewer only: no validator exists
-    const write = r.protocol.calls.find((c) => c.op === 'patch')!;
-    expect(write.ctx).toMatchObject({ authorFamily: 'anthropic', reviewerFamily: SAME_AS_AUTHOR });
-    const doc = parseSkillDoc(write.newRaw)!;
-    expect(doc.metadata['instar-learned-state']).toBe('pending');
-    expect(doc.body).toContain(PATCHED_LINE);
+    expect(r.protocol.calls).toEqual([]);
+    expect(fs.readFileSync(canonicalPath(home), 'utf-8')).toBe(v1.raw);
     const st = r.sentinel.status();
     expect(st.pending).toEqual([expect.objectContaining({ name: SKILL_NAME, pendingReason: 'same-family', reviewerFamily: SAME_AS_AUTHOR, version: 2 })]);
-    expect(st.skills).toEqual([]);
-    expect(readLog(home).find((x) => x.kind === 'patch')).toMatchObject({ state: 'pending', sameFamily: true, validatorFamily: SAME_AS_AUTHOR, cited: ['out-u0'] });
+    expect(st.skills).toEqual([expect.objectContaining({ name: SKILL_NAME, state: 'learned', version: 1 })]);
+    expect(readLog(home).some((x) => x.kind === 'patch')).toBe(false);
     // The tap (the slice-2 route's method) releases it: active, the version row chain continues, the rendering is the protocol's business.
     const tap = await r.sentinel.confirmPending(SKILL_NAME);
     expect(tap).toEqual({ ok: true });
+    const write = r.protocol.calls.find((c) => c.op === 'patch')!;
+    expect(write.ctx).toMatchObject({ authorFamily: 'anthropic', reviewerFamily: SAME_AS_AUTHOR, ownerTapped: true });
+    const doc = parseSkillDoc(write.newRaw)!;
+    expect(doc.metadata['instar-learned-state']).toBe('active');
+    expect(doc.body).toContain(PATCHED_LINE);
+    expect(readLog(home).filter((x) => x.kind === 'patch')).toEqual([expect.objectContaining({ state: 'active', held: true, sameFamily: true, validatorFamily: SAME_AS_AUTHOR, cited: ['out-u0'] })]);
+    expect(r.sentinel.internalCounters()).toMatchObject({ patches: 1, pendingPatches: 1, patchRefusals: 0 });
     expect(r.sentinel.status().pending).toEqual([]);
     const [skill] = r.sentinel.status().skills;
     expect(skill).toMatchObject({ name: SKILL_NAME, state: 'learned', version: 2, reviewerFamily: SAME_AS_AUTHOR });

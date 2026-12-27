@@ -1,0 +1,231 @@
+{
+  "ts": "2026-12-27T03:03:14.719Z",
+  "slug": "group-silent-provider-read-skills-and-sign-in",
+  "headCommit": "d4d15017522a9e2d74eddaae8665ceb32a22730b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 19,
+  "loc": 794,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/EnrollmentWizard.ts",
+      "src/core/LlmCircuitBreaker.ts",
+      "src/core/MessageSentinel.ts",
+      "src/core/emergencyStopJudge.ts",
+      "src/core/types.ts",
+      "src/monitoring/SkillLearningSentinel.ts",
+      "src/monitoring/skillLearning/CommitProtocol.ts",
+      "src/monitoring/skillLearning/Retirer.ts",
+      "src/monitoring/skillLearning/Reverter.ts",
+      "src/monitoring/skillLearning/Reviewer.ts",
+      "src/monitoring/skillLearning/SkillLearningAttention.ts",
+      "src/monitoring/skillLearning/VersionStore.ts",
+      "src/monitoring/skillLearning/types.ts",
+      "src/monitoring/skillLearning/wire.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/evolution-proposal-evaluate.md",
+      "src/server/skillLearningRoutes.ts"
+    ],
+    "addedLines": 671,
+    "deletedLines": 123
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc2350f2c86784d048f9d9f9a3b9c8a0f4bbe3cf582fcc14a3ac9d606a551b3c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of 3 gaps; no authority, timer or route is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-27T03-02-40-946Z-group-silent-provider-read-skills-and-sign-in-f6906550.json",
+      "hash": "7f3a2440182c449d8ca5ef65df87989b5d3c2b66",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-silent-provider-read-skills-and-sign-in.md",
+      "hash": "97adfd8244efa898bd58214c9508c3abf00bfff1",
+      "stagedHash": "97adfd8244efa898bd58214c9508c3abf00bfff1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 43
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 267
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1278ece425c7e1ab74e9162d83c36c8e83e13ddf",
+        "stagedBlob": "492b18d4d3095336e99596dffdf1fc148f7c807a"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 23,
+        "deleted": 10,
+        "baseBlob": "c30de45e746b4dc5778f05cc1c05dfb771da3cc6",
+        "stagedBlob": "758ffdd7cc909cc969221d6cd933d162c16cd91b"
+      },
+      {
+        "path": "src/core/EnrollmentWizard.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "dd544f915a765272558cdcea3d6de13f628419fa",
+        "stagedBlob": "d15f460bdacd616d5ad533cad8451da7d320c53a"
+      },
+      {
+        "path": "src/core/LlmCircuitBreaker.ts",
+        "added": 118,
+        "deleted": 12,
+        "baseBlob": "a0c8158e1f8eb099bd234d4b829ccb5b6a53c716",
+        "stagedBlob": "94fe8be4ec8bef1dfd1a276716bc88cb9f7d5cfb"
+      },
+      {
+        "path": "src/core/MessageSentinel.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e3d7e575cdba26ebd85cc4dd33b81129f3e2a9b7",
+        "stagedBlob": "22c1409ad7387f414430337974462689189e7ebb"
+      },
+      {
+        "path": "src/core/emergencyStopJudge.ts",
+        "added": 68,
+        "deleted": 19,
+        "baseBlob": "c4c10eb9f7b61e0c3a74258cc0f3e527ee105d34",
+        "stagedBlob": "28a443746351e471aa3f6c2228b97d923999ccee"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "8d71ee8cc67a5977b727b73771e4e32451696033",
+        "stagedBlob": "bc8a9200b9d48baf3c5da326f23d2cb88d9935a6"
+      },
+      {
+        "path": "src/monitoring/SkillLearningSentinel.ts",
+        "added": 150,
+        "deleted": 27,
+        "baseBlob": "700898711bda39175534f48eea7ca586b6d1d077",
+        "stagedBlob": "4ed479e7e8d4d4fd8d23c851801b901b9a4d0bc3"
+      },
+      {
+        "path": "src/monitoring/skillLearning/CommitProtocol.ts",
+        "added": 64,
+        "deleted": 5,
+        "baseBlob": "1b75257b4bd3ce3c5b2a9fef21e4ca6bb5f1b772",
+        "stagedBlob": "946c3531223a36290ee82f1385a2bf26d543ac90"
+      },
+      {
+        "path": "src/monitoring/skillLearning/Retirer.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "cc37be5e44b31fd4c2e845d296468b6fbe5fcf7e",
+        "stagedBlob": "e4f8bd874a9ae745293a03880ac09b906c97a6d5"
+      },
+      {
+        "path": "src/monitoring/skillLearning/Reverter.ts",
+        "added": 24,
+        "deleted": 8,
+        "baseBlob": "69aa56006ba75f6b4d8a9e150e88cb973b7afbdd",
+        "stagedBlob": "1178f48d643a8db3c10ef6cc59f13219d03354c4"
+      },
+      {
+        "path": "src/monitoring/skillLearning/Reviewer.ts",
+        "added": 27,
+        "deleted": 24,
+        "baseBlob": "127abccd635f1c6db7b3ed23a3548f2f9d2d3f92",
+        "stagedBlob": "1bcc6104342523b7516c871d8734e37c74ecefc5"
+      },
+      {
+        "path": "src/monitoring/skillLearning/SkillLearningAttention.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "a3450246198f9eafd881adf336ea585187994324",
+        "stagedBlob": "f5027e836f825f7105956b4f7fdde71fda016ea9"
+      },
+      {
+        "path": "src/monitoring/skillLearning/VersionStore.ts",
+        "added": 77,
+        "deleted": 2,
+        "baseBlob": "c484b27b597f10d73a54a7f1a7f76b4dec51e6d5",
+        "stagedBlob": "7f4d2d0ebbef6be482a9a386e368e0ab5ce6fdd2"
+      },
+      {
+        "path": "src/monitoring/skillLearning/types.ts",
+        "added": 44,
+        "deleted": 2,
+        "baseBlob": "bba2f1fb87bc92a5e0e62f0724129738147ef6bc",
+        "stagedBlob": "356930b693cc9a23096d34e037cfb595f635d3ff"
+      },
+      {
+        "path": "src/monitoring/skillLearning/wire.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "e2583843dbd47c6263e48586333ac4530873948e",
+        "stagedBlob": "b62fc3f0f40e5d9e6083bf784e2c96f2a2d38f89"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6ee70d448c34fbf67b2b18f0f6882af3ae1b7783",
+        "stagedBlob": "78f513854a864af660fb2e11eeca13b99e74cd36"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/evolution-proposal-evaluate.md",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "bf8786cc0a9f41021a3cbb848d6cd2577082727e",
+        "stagedBlob": "44dc60859485c49c795ef236fb3587f4f1863f6f"
+      },
+      {
+        "path": "src/server/skillLearningRoutes.ts",
+        "added": 37,
+        "deleted": 2,
+        "baseBlob": "425d4deb5cfcd3569d2b2b7feca8590f3e469113",
+        "stagedBlob": "8a7d4e8446bae578e56e8272b60f589382de80a8"
+      }
+    ]
+  }
+}

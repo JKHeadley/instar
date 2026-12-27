@@ -76,6 +76,9 @@ export interface CommitJournalRow {
   detail?: string;
 }
 
+type WriteCtx = Parameters<CommitProtocolLike['write']>[3];
+type MoveCtx = NonNullable<Parameters<CommitProtocolLike['move']>[4]>;
+
 export interface CommitProtocolDeps {
   projectDir: string;
   stateDir: string;
@@ -85,6 +88,8 @@ export interface CommitProtocolDeps {
   reconciler: { preflight(name: string): Promise<PreflightResult>; renderSkill(name: string, txId: string): Promise<RenderSkillOutcome> };
   /** Observability hooks (never gates). */
   onConflict?: (event: { name: string; reason: string; detail: string; txId: string }) => void;
+  /** A change waits for its reading (`harm`: start the reading at once). */
+  onProposal?: (event: { name: string; op: CommitOp | MoveOp; id: string; harm: boolean }) => void;
   now?: () => number;
   logger?: (message: string) => void;
 }
@@ -191,11 +196,47 @@ export class CommitProtocol implements CommitProtocolLike {
 
   // ─── write ───────────────────────────────────────────────────────────
 
-  write(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string }): Promise<CommitResult> {
+  write(op: CommitOp, name: string, newRaw: string, ctx: WriteCtx): Promise<CommitResult> {
     return this.serial(() => this.writeInner(op, name, newRaw, ctx));
   }
 
-  private async writeInner(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string }): Promise<CommitResult> {
+  /** Changes no reading is asked for: the owner's own taps, and the locks, which only stop changes. */
+  private static readonly WITHOUT_READING: ReadonlySet<string> = new Set(['confirm', 'reject', 'lock', 'unlock', 'restore']);
+
+  /**
+   * The one gate for a learned skill's text: null when another session has read exactly this change (op, new text, text it
+   * replaces), else the refusal. An unread change is kept as a proposal and the present version stays. At most one of
+   * each op waits per skill: a caller that comes back every tick adds nothing, and a correction never holds up a put-back. Recovery does not ask again: its change had passed here.
+   */
+  private unread(op: CommitOp | MoveOp, name: string, raw: string, replaces: string | null, ctx: Omit<WriteCtx, 'expectedPrevHash'>): { refusal: CommitResult | null; proposalId?: string } {
+    if (CommitProtocol.WITHOUT_READING.has(op)) return { refusal: null };
+    const fileHash = fileHashOf(raw);
+    try {
+      let open = this.d.versions.openProposals(name);
+      // A proposal against a text that is no longer the present one can never be made.
+      for (const p of open.filter((x) => x.replaces !== replaces)) this.d.versions.recordReading(name, p.id, 'closed', { note: 'the text it replaces is no longer the present one' });
+      open = open.filter((x) => x.replaces === replaces);
+      const same = open.find((p) => p.op === op && p.fileHash === fileHash);
+      if (same?.reading?.verdict === 'pass') {
+        if (ctx.reading && (op === 'create' || op === 'patch')) return { refusal: { ok: false, reason: 'awaiting-reading', kept: true, detail: 'read already; it is made by the pass over the read changes' } };
+        if (same.ownerTap && !ctx.ownerTapped) return { refusal: { ok: false, reason: 'awaiting-reading', kept: true, detail: 'read already; the owner has not agreed yet' } };
+        return { refusal: null, proposalId: same.id };
+      }
+      if (same?.reading) return { refusal: { ok: false, reason: 'reading-refused', detail: same.reading.note ?? 'another session read this change and said no' } };
+      const waiting = open.find((p) => p.op === op && p.reading?.verdict !== 'refuse');
+      if (!waiting) {
+        const { topicIds, harm, ownerTap, payload } = ctx.reading ?? {};
+        const row = this.d.versions.propose(name, raw, { op, fileHash, replaces, reason: ctx.reason, authorFamily: ctx.authorFamily, reviewerFamily: ctx.reviewerFamily, topicIds, harm, ownerTap, payload });
+        this.d.onProposal?.({ name, op, id: row.id, harm: harm === true });
+      }
+      return { refusal: { ok: false, reason: 'awaiting-reading', kept: !!same || !waiting, detail: same || !waiting ? 'kept until another session has read it; the present version stays' : 'another change of this kind waits for its reading' } };
+    } catch (err) {
+      // Not known means not read: nothing is changed, and the caller comes back.
+      return { refusal: { ok: false, reason: 'awaiting-reading', detail: `the readings could not be looked up: ${err instanceof Error ? err.message : String(err)}` } };
+    }
+  }
+
+  private async writeInner(op: CommitOp, name: string, newRaw: string, ctx: WriteCtx): Promise<CommitResult> {
     // ── 0. validation (never journaled: an invalid document is not a transaction)
     if (!SKILL_NAME_RE.test(name)) return { ok: false, reason: 'invalid', detail: `invalid skill name "${name}"` };
     if (typeof newRaw !== 'string' || newRaw.length === 0) return { ok: false, reason: 'invalid', detail: 'empty document' };
@@ -215,6 +256,12 @@ export class CommitProtocol implements CommitProtocolLike {
     if (existingRaw !== null && !isLearnedCanonical(existingRaw)) {
       return { ok: false, reason: 'unknown-provenance', detail: 'hand-written skill holds this name' };
     }
+
+    // Only a change that fits the present text is a matter for a reader. One that does not goes on to step 3, which
+    // refuses it and preserves an owner's edit as before.
+    const fits = this.onDiskHash(name) === expectedPrevHash && (op === 'create' || this.d.versions.expectedPrevHash(name) === expectedPrevHash);
+    const gate = fits ? this.unread(op, name, newRaw, expectedPrevHash, ctx) : null;
+    if (gate?.refusal) return gate.refusal;
 
     const newHash = fileHashOf(newRaw);
     const txId = crypto.randomBytes(8).toString('hex');
@@ -266,6 +313,12 @@ export class CommitProtocol implements CommitProtocolLike {
       return { ok: false, reason, detail };
     }
 
+    if (!gate) { // it did not fit before the pull and does now: nobody has looked at its reading yet
+      const detail = 'the skill changed during the pull; retry';
+      this.journal({ op: 'commit-void', txId, name, commitOp: op, detail });
+      return { ok: false, reason: 'aborted', detail };
+    }
+
     // ── 4. rendering preflight against the OLD canonical (reconciler shard, under its mutex).
     //      A reject renders nothing (the canonical leaves the layout), so it has no preflight.
     const preflight = op === 'reject' ? { ok: true as const } : await this.d.reconciler.preflight(name);
@@ -302,6 +355,8 @@ export class CommitProtocol implements CommitProtocolLike {
     }
     const render = await this.renderSafely(name, txId);
 
+    if (gate.proposalId) this.d.versions.recordReading(name, gate.proposalId, 'closed', { note: 'made' });
+
     // ── 6. commit
     this.journal({ op: 'commit', txId, name, commitOp: op, newHash, epoch: fence.epoch, fence: fence.fence, detail: render.detail });
     if (render.failed) {
@@ -312,11 +367,11 @@ export class CommitProtocol implements CommitProtocolLike {
 
   // ─── move ────────────────────────────────────────────────────────────
 
-  move(op: MoveOp, name: string, fromAbs: string, toAbs: string): Promise<CommitResult> {
-    return this.serial(() => this.moveInner(op, name, fromAbs, toAbs));
+  move(op: MoveOp, name: string, fromAbs: string, toAbs: string, ctx: MoveCtx = {}): Promise<CommitResult> {
+    return this.serial(() => this.moveInner(op, name, fromAbs, toAbs, ctx));
   }
 
-  private async moveInner(op: MoveOp, name: string, fromAbs: string, toAbs: string): Promise<CommitResult> {
+  private async moveInner(op: MoveOp, name: string, fromAbs: string, toAbs: string, ctx: MoveCtx): Promise<CommitResult> {
     if (!SKILL_NAME_RE.test(name)) return { ok: false, reason: 'invalid', detail: `invalid skill name "${name}"` };
     if (!path.isAbsolute(fromAbs) || !path.isAbsolute(toAbs)) return { ok: false, reason: 'invalid', detail: 'move paths must be absolute' };
     if (!fs.existsSync(fromAbs)) return { ok: false, reason: 'invalid', detail: `source does not exist: ${fromAbs}` };
@@ -326,6 +381,9 @@ export class CommitProtocol implements CommitProtocolLike {
     try { raw = fs.readFileSync(skillMd, 'utf-8'); } catch { return { ok: false, reason: 'invalid', detail: `no SKILL.md under ${fromAbs}` }; } // @silent-fallback-ok — a missing SKILL.md is the named refusal, nothing is moved
     if (!isLearnedCanonical(raw)) return { ok: false, reason: 'unknown-provenance', detail: 'hand-written skill holds this name' };
     const fileHash = fileHashOf(raw);
+    // The owner's own retirement goes at once; one the loop decided is read first, like every other change.
+    const gate = ctx.ownerAct ? { refusal: null } : this.unread(op, name, raw, fileHash, ctx);
+    if (gate.refusal) return gate.refusal;
     const body = splitFrontmatter(raw)?.body ?? raw;
     const txId = crypto.randomBytes(8).toString('hex');
     const preparedEpoch = this.d.fence.peekEpoch();
@@ -359,6 +417,7 @@ export class CommitProtocol implements CommitProtocolLike {
       const r = await this.renderSafely(name, txId);
       detail = r.detail;
     }
+    if ('proposalId' in gate && gate.proposalId) this.d.versions.recordReading(name, gate.proposalId, 'closed', { note: 'made' });
     this.journal({ op: 'move-commit', txId, name, commitOp: op, from: fromAbs, to: toAbs, newHash: fileHash, epoch: fence.epoch, fence: fence.fence, ...(detail ? { detail } : {}) });
     return { ok: true, txId, fileHash, version, epoch: fence.epoch, fence: fence.fence };
   }

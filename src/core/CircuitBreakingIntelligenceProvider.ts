@@ -176,6 +176,9 @@ export function _resetUnlabeledEmissionForTest(): void {
   emittedUnlabeledLlmCall = false;
 }
 
+/** A call cut off sooner than this had too little time to show whether the provider answers. */
+const SHORT_CALL_MS = 10_000;
+
 export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider {
   get frameworkId(): string | undefined { return this.inner.frameworkId; }
   constructor(
@@ -276,13 +279,13 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     // Accepted at entry so even 'shed' rows (no call ran) carry the decision's id.
     const correlationId = this.acceptOrMintCorrelationId(options);
     let waited = false;
-    let gate = this.breaker.acquire();
+    let gate = this.breaker.acquire(options?.alwaysAsk === true);
     if (!gate.allow) {
       // Coherence-critical callers set rateLimitWaitMs: wait (bounded) for the
       // window to clear instead of failing open immediately. Best-effort callers
       // omit it — behavior is byte-identical to the instant throw below.
       const waitMs = options?.rateLimitWaitMs;
-      if (typeof waitMs === 'number' && waitMs > 0) {
+      if (typeof waitMs === 'number' && waitMs > 0 && !gate.notAnswering) {
         waited = true;
         gate = await this.breaker.acquireOrWait(waitMs);
       }
@@ -295,7 +298,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         this.recordMetric(feature, 'shed', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           verdictId: correlationId,
         }, options);
-        throw new LlmCircuitOpenError(gate.retryAfterMs);
+        throw new LlmCircuitOpenError(gate.retryAfterMs, gate.notAnswering);
       }
     }
     // CMT-3286: a caller-named login has its own breaker. While it is open this call is shed
@@ -312,7 +315,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         loginGate = await namedLoginBreaker.acquireOrWait(waitMs);
       }
       if (!loginGate.allow) {
-        this.breaker.release();
+        this.breaker.release(gate.probe);
         this.recordMetric(feature, 'shed', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           verdictId: correlationId,
         }, options);
@@ -329,6 +332,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     // provider, including those that report no token usage. Declared outside the
     // try so the error path can attribute a failed call to its provider too.
     let resolved: { model: string; framework?: string; accountId?: string } | undefined;
+    const calledAt = Date.now();
     try {
       const callerOnUsage = options?.onUsage;
       const callerOnModel = options?.onModel;
@@ -411,7 +415,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
           model: resolved?.model, framework: resolved?.framework, accountId: resolved?.accountId, verdictId: correlationId,
           errorClass: classifyLlmError(err),
         }, options);
-        this.breaker.release();
+        this.breaker.release(gate.probe);
         namedLoginBreaker?.release();
         throw err;
       }
@@ -451,7 +455,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         // the open window when the provider told us when it resets.
         if (limitedLogin) {
           limitedLogin.onRateLimited(message, parsed.retryAfterMs);
-          this.breaker.release();
+          this.breaker.release(gate.probe);
           // A different reported login took the trip: give the named login's probe back, or
           // that login stays shed until restart.
           if (namedLoginBreaker && limitedLogin !== namedLoginBreaker) namedLoginBreaker.release();
@@ -461,10 +465,19 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         if (err instanceof RateLimitError) throw err;
         throw new RateLimitError(message, err);
       }
-      // Non-rate-limit failure (timeout, parse error, network blip, …): not the
-      // breaker's concern. Close it so we don't keep all LLM features down on an
-      // unrelated error, and surface the original error to the caller's fallback.
-      this.breaker.onResolved();
+      // The caller ended the call itself, or the call was only given a short time: that says
+      // nothing about the provider. A time limit is not an answer: the breaker counts it and opens
+      // when nothing is answered any more. Any other failure (parse error, network blip, …) is not
+      // the breaker's concern. The original error goes to the caller's fallback every time.
+      const timedOut = classifyLlmError(err) === 'timeout';
+      if (options?.signal?.aborted === true || (timedOut && Date.now() - calledAt < SHORT_CALL_MS)) {
+        if (gate.probe) this.breaker.onTrialCutShort();
+      } else if (timedOut) {
+        this.breaker.onTimedOut(gate.probe);
+      } else {
+        this.breaker.onResolved(false, gate.probe);
+      }
+      // A login's own breaker only knows usage limits, and this was none.
       this.closeLoginBreakers(resolved?.accountId, namedLogin, namedLoginBreaker);
       throw err;
     }

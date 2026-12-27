@@ -40,7 +40,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { CommitOp, LearnedCanonicalState, OutcomeRow } from './types.js';
+import type { CommitOp, LearnedCanonicalState, OutcomeRow, ReadingInfo } from './types.js';
 import { SKILL_LEARNING_PATHS, SKILL_NAME_RE } from './types.js';
 
 /** How many version bodies stay under `versions/<name>/bodies/` before older ones move to `_cas/` (§3.7). */
@@ -102,7 +102,37 @@ export interface TombstoneRow {
   detail?: string;
 }
 
-export type VersionFileRow = VersionRow | TombstoneRow | AnnotationRow;
+/** A change that waits for another session to read it. Its text is kept with the bodies, never over the skill's own file. */
+export interface ProposalRow extends ReadingInfo {
+  kind: 'proposal';
+  id: string;
+  op: VersionOp;
+  /** The text proposed, and the text it replaces (null: a new skill). A reading counts for exactly this pair and this op. */
+  fileHash: string;
+  replaces: string | null;
+  reason?: string;
+  authorFamily?: string;
+  reviewerFamily?: string;
+  at: string;
+  machineId: string;
+}
+
+export interface ReadingRow {
+  kind: 'reading';
+  /** The proposal's id. */
+  ref: string;
+  /** `closed`: it was made, or it no longer fits the skill's present text. */
+  verdict: 'pass' | 'refuse' | 'closed';
+  /** The session that read it. */
+  reader?: string;
+  note?: string;
+  at: string;
+  machineId: string;
+}
+
+export interface EffectiveProposal extends ProposalRow { reading: ReadingRow | null }
+
+export type VersionFileRow = VersionRow | TombstoneRow | AnnotationRow | ProposalRow | ReadingRow;
 
 /** A version row with its tombstones and annotations folded in. */
 export interface EffectiveVersionRow extends VersionRow {
@@ -366,6 +396,51 @@ export class VersionStore {
   }
 
   // ─── Reads (every machine's file) ───
+
+  /** Keep a proposed change and its text; the skill's own file is not touched. */
+  propose(name: string, raw: string, p: Omit<ProposalRow, 'kind' | 'id' | 'at' | 'machineId'>): ProposalRow {
+    this.assertHash(p.fileHash);
+    const row: ProposalRow = { kind: 'proposal', id: crypto.randomBytes(8).toString('hex'), ...p, at: new Date(this.now()).toISOString(), machineId: this.machineId };
+    this.storeBody(name, p.fileHash, raw);
+    this.appendRaw(name, row);
+    return row;
+  }
+
+  recordReading(name: string, ref: string, verdict: ReadingRow['verdict'], by: { reader?: string; note?: string } = {}): void {
+    this.appendRaw(name, { kind: 'reading', ref, verdict, ...by, at: new Date(this.now()).toISOString(), machineId: this.machineId });
+  }
+
+  /**
+   * The proposals of a skill that are not closed, oldest first, each with its reading. The FIRST pass or refusal counts:
+   * a later one cannot turn it round. Throws when a file cannot be read, so that an unknown state is never "was read".
+   */
+  openProposals(name: string): EffectiveProposal[] {
+    this.assertName(name);
+    let files: string[];
+    try { files = fs.readdirSync(this.dirOf(name)).filter((f) => f.endsWith('.jsonl')); } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    const proposals: ProposalRow[] = [];
+    const readings: ReadingRow[] = [];
+    for (const f of files) {
+      for (const line of fs.readFileSync(path.join(this.dirOf(name), f), 'utf-8').split('\n')) {
+        let r: { kind?: unknown };
+        try { r = JSON.parse(line) as { kind?: unknown }; } catch { continue; /* @silent-fallback-ok — an empty or torn line is not a row */ }
+        if (r?.kind === 'proposal') proposals.push(r as ProposalRow);
+        else if (r?.kind === 'reading') readings.push(r as ReadingRow);
+      }
+    }
+    const byTime = (a: { at: string }, b: { at: string }): number => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    readings.sort(byTime);
+    const closed = new Set(readings.filter((r) => r.verdict === 'closed').map((r) => r.ref));
+    return proposals.filter((p) => !closed.has(p.id)).sort(byTime).map((p) => ({ ...p, reading: readings.find((r) => r.ref === p.id) ?? null }));
+  }
+
+  /** Every skill that has rows. */
+  names(): string[] {
+    try { return fs.readdirSync(path.dirname(this.dirOf('a'))).filter((n) => SKILL_NAME_RE.test(n)).sort(); } catch { return []; } // @silent-fallback-ok — no versions folder yet means no skill has rows
+  }
 
   /** Every version row for a skill across machines, tombstones folded in, ordered `(epoch, at)` ascending. */
   rows(name: string): EffectiveVersionRow[] {

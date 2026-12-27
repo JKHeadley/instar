@@ -20,6 +20,7 @@ import { LearnedSkillReconciler, learnedStateOf } from '../../src/monitoring/Lea
 import { CommitProtocol, completeOrReverseMove, dirIsPartialCopyOf, fileHashOf, withLearnedState, type CommitJournalRow } from '../../src/monitoring/skillLearning/CommitProtocol.js';
 import { VersionStore } from '../../src/monitoring/skillLearning/VersionStore.js';
 import type { FenceResult } from '../../src/monitoring/skillLearning/WriterFence.js';
+import { readAtOnce } from '../helpers/skillLearningReadings.js';
 
 const MACHINE = 'm_alpha';
 const NAME = 'ci-health-report';
@@ -73,7 +74,7 @@ function makeRig(machineId = MACHINE): Rig {
   const reconciler = new LearnedSkillReconciler({ projectDir, stateDir, machineId, enabledFrameworks: () => ['claude-code'], tickMinutes: 10 });
   const versions = new VersionStore({ stateDir, machineId });
   const fence = new FakeFence();
-  const protocol = new CommitProtocol({ projectDir, stateDir, machineId, fence, versions, reconciler });
+  const protocol = readAtOnce(new CommitProtocol({ projectDir, stateDir, machineId, fence, versions, reconciler }), versions);
   const journalPath = path.join(stateDir, 'skill-learning/journal', `${machineId}.jsonl`);
   const journal = (): CommitJournalRow[] => fs.existsSync(journalPath)
     ? fs.readFileSync(journalPath, 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as CommitJournalRow).filter((r) => /^(commit|move)/.test(r.op))

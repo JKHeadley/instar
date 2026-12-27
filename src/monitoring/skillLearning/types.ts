@@ -160,6 +160,8 @@ export interface SkillLearningStatus {
   skills: LearnedSkillSummary[];
   proposals: ProposalSummary[];
   pending: PendingSummary[];   // slice 2 (commit protocol)
+  /** Changes that wait until another session has read them; the texts are given until the reading is recorded. */
+  readings?: ReadingSummary[];
   /** Slice 3 (§3.8): canonicals under `skill-learning/retired/<name>/`, with the renderings each machine archived. */
   retired: RetiredSummary[];
   /** Slice 3 (§3.8): a locked (`operator-owned`) learned canonical whose rendering is STILL on this machine — listed until the tick archives it. */
@@ -272,6 +274,23 @@ export interface ProposalSidecar {
   verdict?: { by: 'operator'; verdict: 'agree' | 'disagree'; reason?: string; at: string };
 }
 
+/** The job whose sessions read waiting changes. */
+export const SKILL_READING_JOB = 'evolution-proposal-evaluate';
+
+/** A change of a learned skill that is not made yet. `verdict` is absent until another session has read it. */
+export interface ReadingSummary {
+  id: string;
+  name: string;
+  op: CommitOp | 'retire' | 'restore';
+  reason?: string;
+  harm: boolean;
+  at: string;
+  verdict?: 'pass' | 'refuse' | 'closed';
+  /** The text now in use (null: a new skill) and the text proposed; left out once the change was read. */
+  presentText?: string | null;
+  proposedText?: string | null;
+}
+
 /** A skill waiting for the operator's confirm/reject tap (§3.5 `pending` canonical state; slice 2). */
 export interface PendingSummary {
   name: string;
@@ -331,15 +350,36 @@ export type CommitResult =
         | 'unknown-provenance'
         | 'preflight-conflict'
         | 'render-failed'
+        /** The change is kept as a proposal; the present version stays until another session has read exactly this text. */
+        | 'awaiting-reading'
+        /** Another session read exactly this change and said no. */
+        | 'reading-refused'
         | 'invalid';
       detail?: string;
+      /** With `awaiting-reading`: true, exactly this change is kept as a proposal; false, another one stands in its place;
+       *  absent, that is not known, and the caller comes back. */
+      kept?: boolean;
     };
+
+/** What a change must carry so that another session can read it before it is made. A create or patch that carries it is
+ *  only proposed, never made, whatever was read before: it is made by the pass over the read changes. */
+export interface ReadingInfo {
+  /** The conversations whose runs the change was learned from: a session of one of them may not read it. Not given:
+   *  not known, and then nobody can read it. */
+  topicIds?: string[];
+  /** The change takes a harmful text out of use: its reading starts at once, not at the next round. */
+  harm?: boolean;
+  /** After the reading the owner's tap is still needed (a held correction). */
+  ownerTap?: boolean;
+  /** What the caller needs to make the change once it was read. */
+  payload?: Record<string, unknown>;
+}
 
 /** The commit protocol as the sentinel (2B) and the routes (2A/2C) consume it; CommitProtocol.ts implements. */
 export interface CommitProtocolLike {
   /** `authorFamily` / `reviewerFamily` land on the version row (§3.5 table; `reviewerFamily: 'same-as-author'` marks the §3.7 hold). */
-  write(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string }): Promise<CommitResult>;
-  move(op: 'retire' | 'restore', name: string, fromAbs: string, toAbs: string): Promise<CommitResult>;
+  write(op: CommitOp, name: string, newRaw: string, ctx: { expectedPrevHash: string | null; reason?: string; authorFamily?: string; reviewerFamily?: string; reading?: ReadingInfo; ownerTapped?: boolean }): Promise<CommitResult>;
+  move(op: 'retire' | 'restore', name: string, fromAbs: string, toAbs: string, ctx?: { ownerAct?: boolean; reason?: string; reading?: ReadingInfo }): Promise<CommitResult>;
   recoverOwnJournal(): Promise<{ finished: number; voided: number; locked: number; foreignDangling: number }>;
 }
 
@@ -348,6 +388,8 @@ export interface SkillLearningSentinelLike {
   status(): SkillLearningStatus;
   skill(name: string): LearnedSkillSummary | ProposalSummary | null;
   recordOperatorVerdict(name: string, verdict: 'agree' | 'disagree', reason?: string): { ok: true } | { ok: false; error: string };
+  /** Another session has read a waiting change. `topicId`: the conversation that session works in, if any. */
+  recordReading(id: string, verdict: 'pass' | 'refuse', by: { reader: string; topicId?: string; note?: string }): { ok: true; name: string } | { ok: false; error: string };
   /** Slice 2: the operator's confirm tap on a `pending` skill. `forwardedFromMachine` is set when a standby proxied the tap (deviation (w)). */
   confirmPending(name: string, opts?: { forwardedFromMachine?: string }): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Slice 2: the operator's reject tap on a `pending` skill (mirror of confirmPending). */

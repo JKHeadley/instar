@@ -1,16 +1,18 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildEmergencyStopJudge, pickStopJudgeAccount } from '../../src/core/emergencyStopJudge.js';
 import { CodexCliIntelligenceProvider } from '../../src/core/CodexCliIntelligenceProvider.js';
 import type { JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
+import type { IntelligenceOptions } from '../../src/core/types.js';
 import type { SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
+const { key } = vi.hoisted(() => ({ key: vi.fn(() => 'test-key') }));
 vi.mock('../../src/core/SecretStore.js', () => ({
   SecretStore: class {
-    get() { return 'test-key'; }
+    get() { return key(); }
   },
 }));
 
@@ -32,7 +34,7 @@ function setup(probability: number, lunaAnswer: string, pickAccount: () => typeo
   return { judge, jev, evaluate, recordDecisionFlushed };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); key.mockReset().mockReturnValue('test-key'); });
 
 describe('emergency-stop model routing', () => {
   it.each(['no', '', 'yes'])('keeps the missing Jev answer visible unless the backup says yes (%s)', async backup => {
@@ -40,7 +42,7 @@ describe('emergency-stop model routing', () => {
     jev.mockRejectedValue(new Error('synthetic transport failure'));
     expect(await judge('Kill it. Now.')).toBe(backup === 'yes' ? true : null);
     expect(jev).toHaveBeenCalledOnce();
-    expect(evaluate).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenCalledTimes(backup ? 1 : 2);
   });
 
   it('uses and records a clear Jev judgment without calling Luna', async () => {
@@ -95,6 +97,81 @@ describe('emergency-stop model routing', () => {
     const { judge, evaluate } = setup(0.3, 'yes', () => null);
     expect(await judge('stop')).toBeNull();
     expect(evaluate).not.toHaveBeenCalled();
+  });
+});
+
+describe('the next engine of the backup judgment', () => {
+  const NEXT = expect.objectContaining({ pinnedFramework: 'claude-code', alwaysAsk: true });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const limit = new AbortController();
+      setTimeout(() => limit.abort(), ms);
+      return limit.signal;
+    });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  /** Each engine answers after its own time; no time means it never answers. */
+  function engines(codex: [string, number?], claude: [string, number?]) {
+    const world = setup(0.3, '');
+    world.evaluate.mockImplementation(((_prompt: string, options?: IntelligenceOptions) => {
+      const [answer, after] = options?.pinnedFramework ? claude : codex;
+      return new Promise<string>((resolve) => { if (after !== undefined) setTimeout(() => resolve(answer), after); });
+    }) as never);
+    return world;
+  }
+
+  it('is asked after two seconds of silence, and its answer counts', async () => {
+    const { judge, evaluate, recordDecisionFlushed } = engines(['no'], ['yes', 3_000]);
+    const verdict = judge('Kill it. Now.');
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(evaluate).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(evaluate).toHaveBeenLastCalledWith(expect.any(String), NEXT);
+    expect(evaluate).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ timeoutMs: 4_300 }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await verdict).toBe(true);
+    expect(recordDecisionFlushed).toHaveBeenCalledWith(expect.objectContaining({ decision: 'yes', model: 'claude-code' }));
+  });
+
+  it('does not replace a first engine that answers a little later', async () => {
+    const { judge } = engines(['no', 4_000], ['yes']);
+    const verdict = judge('Stop asking me');
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await verdict).toBe(false);
+  });
+
+  it('is not asked when the first engine answers in time', async () => {
+    const { judge, evaluate } = engines(['no', 1_500], ['yes', 1]);
+    const verdict = judge('Stop asking me');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await verdict).toBe(false);
+    expect(evaluate).toHaveBeenCalledOnce();
+  });
+
+  it('is asked at once when the first engine fails', async () => {
+    const { judge, evaluate } = setup(0.3, '');
+    evaluate.mockRejectedValueOnce(new Error('synthetic failure')).mockResolvedValueOnce('yes');
+    expect(await judge('Kill it. Now.')).toBe(true);
+    expect(evaluate).toHaveBeenLastCalledWith(expect.any(String), NEXT);
+  });
+
+  it('gives no decision when no engine answers, inside the same 6.3 seconds', async () => {
+    const { judge } = engines(['yes'], ['yes']);
+    let settled = false;
+    const verdict = judge('Kill it. Now.').finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(6_299);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await verdict).toBeNull();
+  });
+
+  it('is not asked where Jev has no key, because there every message comes to the backup', async () => {
+    key.mockReturnValue('');
+    const { judge, evaluate } = setup(0.3, '');
+    expect(await judge('Kill it. Now.')).toBe('not-attempted');
+    expect(evaluate).toHaveBeenCalledOnce();
   });
 });
 
