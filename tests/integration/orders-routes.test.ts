@@ -200,6 +200,50 @@ describe('order routes', () => {
     expect(done.body.state).toBe('delivered');
   });
 
+  /** The answer of the one who owes the order. */
+  const reply = (app: express.Express, extra: Record<string, unknown>, from = 'echo-assignee', to = 'echo-issuer') => request(app).post('/messages/send').set(auth).send({
+    from: { agent: 'test', session: from, machine: 'local' }, to: { agent: 'test', session: to, machine: 'local' },
+    type: 'handoff', priority: 'medium', subject: 'made-up answer', body: 'It is done, see the made-up page.', ...extra,
+  });
+
+  it('the letter with the result closes its order and is the evidence, once', async () => {
+    const { app, tracker } = await boot({ enabled: true });
+    const id = (await letter(app, 'A made-up task.', { orderDueAt: later(4) })).body.orderRecorded as string;
+    expect(routed[0].body).toContain(`"closesOrder":"${id}"`);
+    const sent = await reply(app, { closesOrder: id, report: true });
+    expect(sent.status).toBe(201);
+    expect(sent.body.orderClosed).toBe(id);
+    expect(routed[1].body).toBe('It is done, see the made-up page.');
+    expect((await request(app).get(`/orders/${id}`).set(auth)).body.state).toBe('delivered');
+    const closing = tracker.getAll().find((c) => c.order)!.order!.history.at(-1)!;
+    expect(closing).toMatchObject({ kind: 'deliver', evidence: 'the result came with letter msg-2', actor: { conversationKey: 'telegram:202' } });
+    expect((await reply(app, { closesOrder: id })).body.orderNotClosed).toContain(`order ${id} is delivered`);
+    expect(routed).toHaveLength(3);
+  });
+
+  it('an order stays open for a number in the text, a sender who does not owe it, another receiver, or a letter that still waits', async () => {
+    sessions.push({ id: 'sid-c', name: 'third', tmuxSession: 'echo-third', status: 'running', telegramTopicId: 303, startedAt: new Date().toISOString() });
+    onTestFinished(() => { sessions.pop(); });
+    const { app } = await boot({ enabled: true });
+    const id = (await letter(app, 'A made-up task.', { orderDueAt: later(4) })).body.orderRecorded as string;
+    const asked = await reply(app, { body: `What does order ${id} mean?` });
+    expect(asked.body).not.toHaveProperty('orderClosed');
+    expect((await reply(app, { closesOrder: id }, 'echo-third')).body.orderNotClosed).toMatch(/owed by another conversation/);
+    expect((await reply(app, { closesOrder: id }, 'echo-assignee', 'echo-third')).body.orderNotClosed).toMatch(/did not go to the conversation that gave/);
+    sendPhase = 'received';
+    const waiting = await reply(app, { closesOrder: id });
+    expect(waiting.status).toBe(201);
+    expect(waiting.body.orderNotClosed).toBe(`the letter was sent, but order ${id} is still open: the letter still waits for its reader. Close the order with POST /orders/${id}/deliver {"evidence":"letter msg-5"}`);
+    expect(routed).toHaveLength(5);
+    expect((await request(app).get('/orders?state=open').set(auth)).body.orders).toEqual([expect.objectContaining({ orderId: id })]);
+  });
+
+  it('a wrong closesOrder is refused before anything is sent', async () => {
+    const { app } = await boot({ enabled: true });
+    for (const closesOrder of ['ord_1', 7, null]) expect((await reply(app, { closesOrder })).status).toBe(400);
+    expect(routed).toEqual([]);
+  });
+
   it('a letter that was only stored names its order too, and the separate notice still comes, once', async () => {
     const { app } = await boot({ enabled: true });
     sendPhase = 'received';
@@ -332,6 +376,9 @@ describe('order routes', () => {
     const pending = await request(app).get('/orders?state=unconfirmed').set(auth);
     expect(pending.body.orders).toEqual([expect.objectContaining({ orderId: proposal.orderId, dueAt: proposal.dueAt })]);
     expect((await request(app).get('/orders?state=overdue').set(auth)).body.orders).toEqual([]);
+    // Nobody was given it, so it is no open order anywhere; the row itself stays.
+    expect((await request(app).get('/orders?state=open').set(auth)).body.orders).toEqual([]);
+    expect(await allOrders(app)).toEqual([expect.objectContaining({ orderId: proposal.orderId, state: 'unconfirmed' })]);
     const confirmed = await request(app).post(`/orders/${proposal.orderId}/confirm`).set(auth)
       .set('X-Instar-Session', 'echo-issuer').send({ expectedResult: 'bench refresh merged', kind: 'routine' });
     expect(confirmed.status).toBe(200);
