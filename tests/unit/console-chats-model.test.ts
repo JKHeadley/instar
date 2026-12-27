@@ -717,3 +717,48 @@ it('does not let an older history response overwrite a newer reaction revision',
   });
   expect(m.mergeBubbles([make('👍', 4)], [make('❤️', 3)])[0].reaction).toEqual({ emoji: '👍', revision: 4 });
 });
+
+describe('conversation inbox', () => {
+  it('folds only positive background signals and never counts a request from unread messages', () => {
+    const rows = m.listRows({ conversations: Array.from({ length: 9 }, (_, i) => ({ platform: 'telegram', id: i+1, unreadCount: 3 })) });
+    const projects = rows.map((r, i) => ({ conversationKey: r.key, state: 'moving', chatActivity: i === 2 ? 'waiting' : 'working' }));
+    Object.assign(projects[3], { waitFacet: 'owner' });
+    Object.assign(projects[4], { cards: [{}] });
+    Object.assign(projects[5], { state: 'paused' });
+    Object.assign(projects[6], { done: { waitingForYou: 1 } });
+    Object.assign(projects[7], { chatActivity: undefined });
+    projects.push({ ...projects[8] });
+    const data = { complete: true, projects };
+    const split = m.inboxSections(rows, data, rows[0].key);
+    expect(split.working).toEqual([rows[1]]);
+    expect(split.waiting).toEqual([rows[2]]);
+    expect(split.other).toEqual([rows[0], ...rows.slice(3)]);
+    expect(m.inboxSections(rows, { ...data, complete: false }, null).other).toEqual(rows);
+    expect(m.inboxSections(rows, null, null).other).toEqual(rows);
+    expect(m.listViewFrom('inbox')).toBe('inbox');
+  });
+});
+
+describe('Projects in Chats', () => {
+  it('keeps the full project tree and associates a deep question with just its real project', () => {
+    const rows = m.listRows({ conversations: [
+      { platform: 'telegram', id: 12, title: '💧 Water', parentConversationKey: 'telegram:11', lastActivity: '2026-12-11T04:00:00Z' },
+      { platform: 'telegram', id: 11, title: 'Garden', parentConversationKey: 'telegram:10', lastActivity: '2026-12-12T04:00:00Z' },
+      { platform: 'telegram', id: 10, title: '🏡 Home', lastActivity: '2026-12-10T04:00:00Z' },
+      { platform: 'slack', id: -123, title: 'Cooking' },
+      { platform: 'slack', id: -124, title: 'Recipes', parentConversationKey: 'slack:-123' },
+    ] });
+    const data = { projects: [{ conversationKey: 'telegram:10', title: 'Old title', cards: [{ id: 'wc_1' }] }, { conversationKey: UUID, title: '📚 Books' }] };
+    const tree = m.projectChatTree(rows, data, null, null, 'recent', '');
+    expect(tree.visible.map(r => r.key).slice(0, 3)).toEqual(['telegram:11', 'telegram:12', 'telegram:10']);
+    expect(tree.visible).toHaveLength(6);
+    expect(tree.index.get('slack:-124')).toEqual(tree.index.get('slack:-123'));
+    expect(tree.links.size).toBe(2);
+    const href = '#/work/chats?c=telegram%3A12';
+    expect(m.projectRequest(tree, href, href)).toEqual({ group: 'project/telegram:10', path: '🏡 Home › Garden', target: href });
+    expect(m.projectRequest(tree, href, 'https://other.invalid/')).toBeNull();
+    const card = '#/work/board?card=wc_1';
+    expect(m.projectRequest(tree, card, card)?.group).toBe('project/telegram:10');
+    expect(m.projectChatTree(rows, data, null, null, 'name', 'slack').visible.map(r => r.title)).toEqual(['Cooking', 'Recipes']);
+  });
+});

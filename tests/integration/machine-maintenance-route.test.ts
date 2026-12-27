@@ -302,7 +302,7 @@ describe('POST /machine-maintenance/skip, /unskip, /window (integration, Part F)
     expect((await request(appWith(true)).post('/machine-maintenance/skip')).status).toBe(401);
     const noPin = await request(appWith(true)).post('/machine-maintenance/skip').set('Authorization', `Bearer ${AUTH}`);
     expect(noPin.status).toBe(401);
-    expect(noPin.body.error).toMatch(/PIN unlock/);
+    expect(noPin.body.error).toMatch(/sign-in required/);
     const wrong = await request(appWith(true)).post('/machine-maintenance/skip').set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Operator-Session', 'nope');
     expect(wrong.status).toBe(401);
     expect((await request(appWith(false)).post('/machine-maintenance/skip').set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Operator-Session', SESSION)).status).toBe(401);
@@ -366,7 +366,7 @@ describe('POST /machine-maintenance/skip, /unskip, /window (integration, Part F)
     expect((await request(appWith(true)).post('/machine-maintenance/remove')).status).toBe(401);
     const noPin = await off();
     expect(noPin.status).toBe(401);
-    expect(noPin.body.error).toMatch(/PIN unlock/);
+    expect(noPin.body.error).toMatch(/sign-in required/);
     expect((await off(SESSION)).status).toBe(503);
     const host = path.join(dir, 'host');
     fs.mkdirSync(host, { recursive: true });

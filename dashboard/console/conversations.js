@@ -1,6 +1,8 @@
-// Native console Conversations. Owner-only reads use the existing PIN proof.
+// Native console Conversations. Reading takes the page's sign-in (the PIN once, or the phone inside the app);
+// changing groups takes the PIN sign-in.
 // UI is a projection consumer: no inferred grouping, routing, or decision state.
-import { el, pageHead, setKids, note, askPin, operatorSession, forgetOperatorSession, arrivalScrollPosition } from './ui.js';
+import { el, pageHead, setKids, note, askPin, cardProofHeaders, forgetCardProof, operatorSession, forgetOperatorSession, arrivalScrollPosition } from './ui.js';
+import { signInToLook } from './owner-send.js';
 import { listModel, nodeModel, pageQuery, graphHistoryRoute, historyModel, encodeNodeRef, localOnlyEnvelope, localOnlyWords, projectForEffort } from './conversations-model.js';
 import { trackedProjects, projectHref } from './chats-model.js';
 import { mountPending } from './conversation-pending.js';
@@ -53,8 +55,8 @@ function openNode(event) {
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
 async function read(path, signal, body) {
-  const proof = operatorSession();
-  if (!proof) return { ok: false, status: 403, needsUnlock: true };
+  const pin = operatorSession(), proof = cardProofHeaders();
+  if (!proof || (body !== undefined && !pin)) return { ok: false, status: 403, needsUnlock: true };
   const deadline = new AbortController();
   const timeout = setTimeout(() => deadline.abort(), 20000);
   const onAbort = () => deadline.abort();
@@ -62,14 +64,15 @@ async function read(path, signal, body) {
   try {
     const r = await fetch(path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { Authorization: `Bearer ${bearer()}`, 'X-Instar-Operator-Session': proof,
+      headers: { Authorization: `Bearer ${bearer()}`, ...proof,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store', signal: deadline.signal,
     });
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 || r.status === 403) {
-      forgetOperatorSession();
+      // The phone's sign-in is dropped only when it ran out: a 403 on it means that this one part needs the PIN.
+      if (pin) forgetOperatorSession(); else if (r.status === 401) forgetCardProof();
       return { ok: false, status: r.status, needsUnlock: true };
     }
     return { ok: r.ok, status: r.status, data };
@@ -79,14 +82,24 @@ async function read(path, signal, body) {
 }
 
 function unlock(main, retry) {
+  const reading = !!cardProofHeaders(); // signed in for reading: this one step needs the PIN
+  const ask = { title: reading ? 'Change your groups' : 'Your conversations', explain: reading ? 'Changing your groups needs your PIN.' : 'Unlock your private conversations.' };
   setKids(main, el('div', { class: 'conversations-page' },
     pageHead({ eyebrow: 'Conversations', headline: 'Your conversations' }),
     el('div', { class: 'need-card' },
-      el('p', { class: 'need-sub', text: 'Unlock to see your groups and conversation history.' }),
-      el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Unlock', onclick: async () => {
-        const result = await askPin({ title: 'Your conversations', explain: 'Unlock your private conversations.', adapter: 'session' });
-        if (result) retry();
-      } }))));
+      el('p', { class: 'need-sub', text: reading ? 'You can read here. This step needs your PIN.' : 'Unlock to see your groups and conversation history.' }),
+      el('button', { type: 'button', class: 'btn-primary btn-inline', text: reading ? 'Enter PIN' : 'Unlock', onclick: async () => {
+        if (reading ? await askPin({ ...ask, adapter: 'session' }) : await signInToLook(ask)) retry();
+      } }),
+      reading ? el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Keep reading', onclick: retry }) : null)));
+}
+
+/** Signed in for reading only: one quiet button where the controls for changes would stand. */
+function changesNeedPin(retry) {
+  if (operatorSession()) return null;
+  return el('p', { class: 'need-sub conversation-changes' }, el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Change groups', onclick: async () => {
+    if (await askPin({ title: 'Change your groups', explain: 'Changing your groups needs your PIN.', adapter: 'session' })) retry();
+  } }));
 }
 
 function failure(main, result, retry) {
@@ -177,12 +190,16 @@ export async function renderConversations(main, ctx) {
   const state = routeState();
   const current = () => !controller.signal.aborted && main.isConnected && location.hash === key;
   const retry = () => renderConversations(main, ctx);
-  if (!operatorSession()) { unlock(main, retry); return; }
-  // A local PIN-proof expiry must clear private DOM even while a sheet holds
+  if (!cardProofHeaders()) { unlock(main, retry); return; }
+  const byPin = !!operatorSession();
+  // A local sign-in expiry must clear private DOM even while a sheet holds
   // the ordinary page refresh. Tie this observer to the current render only.
   const enforceLock = () => {
     if (!main.isConnected || location.hash !== key) { controller.abort(); return; }
-    if (!operatorSession()) { controller.abort(); forgetOperatorSession(); unlock(main, retry); }
+    if (byPin && !operatorSession()) { // the PIN sign-in ended: a change under way ends with it
+      controller.abort(); forgetOperatorSession();
+      if (cardProofHeaders()) { remember(); retry(); } else unlock(main, retry);
+    } else if (!cardProofHeaders()) { controller.abort(); forgetCardProof(); unlock(main, retry); }
   };
   const pageDocument = main.ownerDocument;const pageWindow=pageDocument.defaultView;
   const lockWatch = setInterval(enforceLock, 250);
@@ -195,6 +212,7 @@ export async function renderConversations(main, ctx) {
   setKids(main, el('div', { class: 'conversations-page', 'aria-busy': 'true' },
     pageHead({ eyebrow: 'Conversations', headline: 'Loading conversations…' })));
   if (state.view === 'suggestions' && !state.ref) {
+    if (!byPin) { unlock(main, retry); return; } // the list is there to be answered, and every answer changes a group
     // The list has its own Refresh button, and an Accept runs for minutes: the console's 30 s page
     // re-run would reload the list under the owner and cancel an Accept mid-way. This view refreshes itself.
     ctx?.selfRefreshing?.();
@@ -324,6 +342,8 @@ export async function renderConversations(main, ctx) {
       send: (path, body) => read(path, controller.signal, body), current,
       unlock: () => unlock(main, retry), refresh: () => { remember(); retry(); } });
     if (corrections) details.append(corrections);
+    const changes = changesNeedPin(() => { remember(); retry(); });
+    if (changes) details.append(changes);
     const effortActions = effortActionControls({ canCorrect: Boolean(model.correction), node, correction: model.correction,
       send: (path, body) => read(path, controller.signal, body), current,
       unlock: () => unlock(main, retry), refresh: () => { remember(); retry(); } });
@@ -372,10 +392,10 @@ export async function renderConversations(main, ctx) {
     const localWords=localOnlyWords(result),syncLine=el('p',{class:'need-sub conversation-sync',role:'status',text:localWords});
     const body=el('div',{class:'conversations-page'},pageHead({eyebrow:'Conversations',headline:'Your conversations'}),syncLine,
       note('Create a group here while shared conversations are unavailable. These changes stay separate from the agreed view.'));
-    const controls=effortActionControls({canCorrect:true,send:(path,payload)=>read(path,controller.signal,payload),current,unlock:()=>unlock(main,retry),refresh:retry});if(controls)body.append(controls);
+    const controls=effortActionControls({canCorrect:true,send:(path,payload)=>read(path,controller.signal,payload),current,unlock:()=>unlock(main,retry),refresh:retry});if(!byPin)body.append(changesNeedPin(retry));else if(controls)body.append(controls);
     setKids(main,body);
     // A stopped removal is the very thing that takes the agreed view away, so its way to finish has to stay on this page.
-    void machineControls({send:(path,sent)=>read(path,controller.signal,sent),current,unlock:()=>unlock(main,retry),refresh:retry}).then(machines=>{if(machines&&current())body.append(machines);}).catch(()=>{});
+    if(byPin)void machineControls({send:(path,sent)=>read(path,controller.signal,sent),current,unlock:()=>unlock(main,retry),refresh:retry}).then(machines=>{if(machines&&current())body.append(machines);}).catch(()=>{});
     await mountPending({body,syncLine,baseSync:localWords,send:(path,payload)=>read(path,controller.signal,payload),current,unlock:()=>unlock(main,retry),refresh:retry});return;
   }
   if (!result.ok) { failure(main, result, retry); return; }
@@ -414,13 +434,15 @@ export async function renderConversations(main, ctx) {
   const body = el('div', { class: 'conversations-page' },
     pageHead({ eyebrow: 'Conversations', headline: state.view === 'overview' ? 'Your groups' : 'All conversations' }),
     tabs, form, syncLine, ...(rootRow ? [el('div', { class: 'rows conversation-rows' }, rootRow)] : []), rows, status);
+  const changes = state.view === 'overview' ? changesNeedPin(() => { remember(); retry(); }) : null;
+  if (changes) body.insertBefore(changes, status);
   if (state.view === 'overview' && model.canCorrect) body.insertBefore(nav('Review suggestions', href({ view: 'suggestions' }), 'btn-quiet btn-inline'), status);
   const effortActions = effortActionControls({ canCorrect: model.canCorrect,
     send: (path, body) => read(path, controller.signal, body), current,
     unlock: () => unlock(main, retry), refresh: () => { remember(); retry(); } });
   // Under the Chief of Staff root the efforts follow it directly; the actions come after them.
   if (effortActions) body.insertBefore(effortActions, rootRow ? status : rows);
-  if (state.view === 'overview') void machineControls({ send: (path, sent) => read(path, controller.signal, sent), current,
+  if (state.view === 'overview' && byPin) void machineControls({ send: (path, sent) => read(path, controller.signal, sent), current,
     unlock: () => unlock(main, retry), refresh: () => { remember(); retry(); } }).then(controls => { if (controls && current()) body.append(controls); }).catch(() => {});
   if (!model.items.length) rows.append(el('p', { class: 'empty-line', text: state.q ? 'No conversations match this search.'
     : state.view === 'overview' ? 'No groups yet. Your conversations are in All.' : 'No conversations are available.' }));

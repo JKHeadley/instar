@@ -124,6 +124,10 @@ export function needGroups(rows) {
 
 // Each shell owns its answer and timer. A late read from a previous door cannot populate this one.
 let stopPrevious;
+// Chats may point to a request already admitted by this strip. Never copy the
+// count or start another read. A change of shell also changes the host.
+const chatLinks = new WeakMap();
+export function chatRequestLinks(host) { return chatLinks.get(host) || []; }
 // Open or closed, kept across page changes in this tab (closed by default).
 let rememberedOpen = false;
 export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = false, onModel, signedAdapters = {} }) {
@@ -145,6 +149,21 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       if (m.rows.length < pageLength) {
         m.line = [m.line, 'Some requests cannot be completed on this device.'].filter(Boolean).join(' ');
       }
+    }
+    if (!home && hrefFor) {
+      const all = stripModel(answer, { expanded: true });
+      const rows = all.strict ? drawableStrictRows(all.rows, signedAdapters) : all.rows;
+      const links = rows.flatMap((row, i) => {
+        if (all.strict && !isLegacyRow(row)) return [];
+        const target = hrefFor(row.action);
+        const chat = row.alsoOpens?.href ? hrefFor({ kind: 'href', href: row.alsoOpens.href }) : target;
+        return typeof target === 'string' && typeof chat === 'string' ? [{ target, chat, first: i === 0 }] : [];
+      });
+      chatLinks.set(host, links);
+      queueMicrotask(() => {
+        if (active && host.isConnected && chatLinks.get(host) === links)
+          host.dispatchEvent(new host.ownerDocument.defaultView.Event('chat-requests'));
+      });
     }
     onModel?.(m);
     host.hidden = !m.show && !home && !actionStatus;

@@ -43,12 +43,16 @@ import { Router, type Request, type Response } from 'express';
 import { operatorError } from '../core/storageMachineName.js';
 import type { RouteContext } from './routes.js';
 import { createMandatePinCheck } from './mandatePin.js';
+import { createPageGate } from './everydayPages.js';
+import { lastingEndpoints } from '../core/lastingLink.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { SKILL_NAME_RE, SKILL_READING_JOB, type SkillLearningSentinelLike } from '../monitoring/skillLearning/types.js';
 import { bindCaller, resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 
 export const SKILL_LEARNING_DISABLED = 'skill-learning-disabled';
 export const LEASE_HOLDER_UNREACHABLE = 'lease-holder-unreachable';
+/** Another machine keeps the skills: a tap on this page's sign-in can only be made there. */
+export const KEPT_ELSEWHERE = 'kept-elsewhere';
 export const SKILL_LEARNING_PIN_MESSAGE = 'Operator PIN required — agreeing or disagreeing with a learned-skill proposal is a human action, not an agent action';
 export const FORWARDED_HEADER = 'x-instar-skill-learning-forwarded';
 export const SKILL_LEARNING_PENDING_PIN_MESSAGE = 'Operator PIN required — confirming or rejecting a pending learned skill is a human action, not an agent action';
@@ -59,7 +63,7 @@ const FORWARDED_FROM_RE = /^[\w.:@-]{1,160}$/;
 /** Longest reason the disagree tap accepts; the console's select never exceeds it. */
 export const MAX_REASON_CHARS = 200;
 
-type SkillCtx = Pick<RouteContext, 'config' | 'meshSelfId' | 'machinePoolRegistry' | 'resolveRouterUrl' | 'pinAttemptStore'> & Partial<Pick<RouteContext, 'coordinator' | 'listPoolMachines' | 'sessionManager'>> & {
+type SkillCtx = Pick<RouteContext, 'config' | 'meshSelfId' | 'machinePoolRegistry' | 'resolveRouterUrl' | 'pinAttemptStore'> & Partial<Pick<RouteContext, 'coordinator' | 'listPoolMachines' | 'sessionManager' | 'verifyDashboardOperatorSession' | 'verifyEverydayCardProof'>> & {
   skillLearningSentinel: () => SkillLearningSentinelLike | null;
 };
 
@@ -129,11 +133,46 @@ function holderUrlOf(ctx: SkillCtx, req: Request): string | null {
   return url;
 }
 
+const HOLDER_LOOK_MS = 2_000;
+/** Where the page of the machine that keeps the skills opens again later; null when it has no such address. */
+function holderPageOf(ctx: SkillCtx): { computer: string; url: string | null } {
+  let id: string | null = null, url: string | null = null;
+  try {
+    id = ctx.coordinator?.getSyncStatus().leaseHolder ?? null;
+    const known = id ? ctx.coordinator?.managers?.identityManager?.getMachineEndpoints(id) : undefined;
+    url = lastingEndpoints(known).find((e) => e.url.startsWith('https://'))?.url ?? null;
+  } catch { /* @silent-fallback-ok — an unreadable registry leaves the sentence without a name or a link */ }
+  return { computer: (id && verifiedEntityName(id, ctx.machinePoolRegistry?.getCapacity(id)?.nickname)) || 'another computer', url: url && `${url.replace(/\/+$/, '')}/dashboard/console/#/settings/learned` };
+}
+
 export function createSkillLearningRoutes(ctx: SkillCtx, timings: { forwardTimeoutMs?: number } = {}): Router {
   const FORWARD_TIMEOUT_MS = timings.forwardTimeoutMs ?? 5_000;
   const router = Router();
   const requireMandatePin = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
     pinSource: (req, fwd) => signedInPinSource(req, { agentToken: () => ctx.config.authToken }, fwd) });
+
+  const pageGate = createPageGate(ctx);
+
+  /**
+   * A tap without a PIN rests on the sign-in of the page, and that sign-in counts on this machine only: it is never
+   * passed on. When another machine keeps the skills, the answer says which one. True: the answer is sent. A tap with
+   * a PIN is passed on as before.
+   */
+  const keptElsewhere = async (req: Request, res: Response): Promise<boolean> => {
+    if ((req.body as { pin?: unknown } | undefined)?.pin !== undefined || forwardedFromOf(req) || req.get(FORWARDED_HEADER)) return false;
+    const holderUrl = holderUrlOf(ctx, req);
+    if (!holderUrl) {
+      let holds = true;
+      try { holds = ctx.coordinator ? ctx.coordinator.holdsLease() : true; } catch { holds = false; } // @silent-fallback-ok — an unreadable lease reads as NOT held: refused visibly below
+      if (holds) return false;
+    }
+    const page = holderPageOf(ctx);
+    let up = false;
+    if (holderUrl) try { up = (await fetch(`${holderUrl}/health`, { signal: AbortSignal.timeout(HOLDER_LOOK_MS) })).ok; } catch { up = false; } // @silent-fallback-ok — not silent: a machine that does not answer is named as such in the answer
+    if (up) res.status(409).json({ error: KEPT_ELSEWHERE, computer: page.computer, ...(page.url ? { url: page.url } : {}) });
+    else res.status(503).json({ error: LEASE_HOLDER_UNREACHABLE, computer: page.computer, machine: machineName(ctx) });
+    return true;
+  };
 
   /** The live sentinel, or a 503 already sent. */
   const live = (res: Response): SkillLearningSentinelLike | null => {
@@ -176,7 +215,8 @@ export function createSkillLearningRoutes(ctx: SkillCtx, timings: { forwardTimeo
       reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, MAX_REASON_CHARS) : '';
       if (!reason) { res.status(400).json({ error: 'reason-required' }); return; }
     }
-    if (!requireMandatePin(req, res, { message: SKILL_LEARNING_PIN_MESSAGE })) return; // 503/429/403 already sent
+    if (await keptElsewhere(req, res)) return;
+    if (!pageGate.allowed(req, res, 'skill.verdict', {}, (o) => requireMandatePin(req, res, { message: SKILL_LEARNING_PIN_MESSAGE, ...o }))) return; // 503/429/403/401 already sent
     const holderUrl = holderUrlOf(ctx, req);
     if (holderUrl) {
       try {
@@ -251,12 +291,15 @@ export function createSkillLearningRoutes(ctx: SkillCtx, timings: { forwardTimeo
     const name = nameOf(req, res);
     if (!name) return;
     if (!isSkillLearningEnabled(ctx.config)) { res.status(503).json({ error: SKILL_LEARNING_DISABLED, machine: machineName(ctx) }); return; }
+    if (await keptElsewhere(req, res)) return;
     if (await forwardToHolder(req, res)) return; // proxied or 503 — the standby never pre-validates the PIN
     const sentinel = live(res);
     if (!sentinel) return;
     const forwardedFromMachine = forwardedFromOf(req);
     const forwardedBucket = forwardedBucketOf(ctx, req);
-    if (!requireMandatePin(req, res, { message: SKILL_LEARNING_PENDING_PIN_MESSAGE, ...(forwardedBucket ? { forwardedBucketKey: forwardedBucket } : {}) })) return; // 503/429/403 already sent
+    const row = sentinel.status().pending.find((p) => p.name === name);
+    const facts = { harm: tap === 'reject' ? false : row && !row.harmUnknown ? Boolean(row.harmReason) : undefined };
+    if (!pageGate.allowed(req, res, 'skill.pending', facts, (o) => requireMandatePin(req, res, { message: SKILL_LEARNING_PENDING_PIN_MESSAGE, ...o, ...(forwardedBucket ? { forwardedBucketKey: forwardedBucket } : {}) }))) return; // 503/429/403/401 already sent
     const opts = forwardedFromMachine ? { forwardedFromMachine } : undefined;
     const out = tap === 'confirm' ? await sentinel.confirmPending(name, opts) : await sentinel.rejectPending(name, opts);
     if (!out.ok) { res.status(out.error === 'not-found' || out.error === 'pending-not-found' ? 404 : 409).json({ error: out.error, name, machine: machineName(ctx) }); return; }
@@ -305,12 +348,21 @@ export function createSkillLearningRoutes(ctx: SkillCtx, timings: { forwardTimeo
     const name = nameOf(req, res);
     if (!name) return;
     if (!isSkillLearningEnabled(ctx.config)) { res.status(503).json({ error: SKILL_LEARNING_DISABLED, machine: machineName(ctx) }); return; }
+    const mayRest = tap === 'unlock' || tap === 'restore';
+    if (mayRest && await keptElsewhere(req, res)) return;
+    // Any other act needs the PIN itself; without one it is asked for here, before anything is passed on.
+    if (!mayRest && !forwardedFromOf(req) && (req.body as { pin?: unknown } | undefined)?.pin === undefined) {
+      pageGate.allowed(req, res, 'skill.lifecycle', {}, (o) => requireMandatePin(req, res, { message: SKILL_LEARNING_LIFECYCLE_PIN_MESSAGE, ...o }));
+      return;
+    }
     if (await forwardToHolder(req, res)) return; // proxied or 503 — the standby never pre-validates the PIN
     const sentinel = live(res);
     if (!sentinel) return;
     const forwardedFromMachine = forwardedFromOf(req);
     const forwardedBucket = forwardedBucketOf(ctx, req);
-    if (!requireMandatePin(req, res, { message: SKILL_LEARNING_LIFECYCLE_PIN_MESSAGE, ...(forwardedBucket ? { forwardedBucketKey: forwardedBucket } : {}) })) return; // 503/429/403 already sent
+    const act = tap === 'unlock' ? 'skill.unlock' : tap === 'restore' ? 'skill.restore' : 'skill.lifecycle';
+    const facts = tap === 'restore' ? { harm: sentinel.status().retired.find((r) => r.name === name)?.harm } : {};
+    if (!pageGate.allowed(req, res, act, facts, (o) => requireMandatePin(req, res, { message: SKILL_LEARNING_LIFECYCLE_PIN_MESSAGE, ...o, ...(forwardedBucket ? { forwardedBucketKey: forwardedBucket } : {}) }))) return; // 503/429/403/401 already sent
     const body = (req.body ?? {}) as { reason?: unknown };
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, MAX_REASON_CHARS) : undefined;
     const opts = { ...(forwardedFromMachine ? { forwardedFromMachine } : {}), ...(reason ? { reason } : {}) };

@@ -45,6 +45,8 @@ export interface LineStewardRouteDeps {
   lease?: { holdsLease(): boolean; holderMachineId(): string | null; leaseEpoch(): number | null };
   /** The dashboard PIN session (`X-Instar-Operator-Session`). */
   verifyOperatorSession?: (token: string | undefined) => boolean;
+  /** The page's sign-in: enough to say a machine out of the line was seen, never to take one out or put one back. */
+  ownerSignedIn?: (req: Request) => boolean;
   /** The paired-app device principal, when the app authenticated the request. */
   devicePrincipal?: (req: Request) => { kind: string; deviceId?: string } | null;
   keyLookup: MachineKeyLookup | null;
@@ -221,8 +223,9 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
     const machineId = String(req.params.machineId ?? '');
     if (!MACHINE_ID_RE.test(machineId)) { res.status(400).json({ ok: false, reason: 'bad-machine-id' }); return; }
     const principal = principalFor(req, d);
-    if (principal.kind !== 'person' && principal.kind !== 'alarm-session') { res.status(403).json({ ok: false, reason: 'forbidden', detail: 'ack needs the dashboard PIN session, the paired app, or a machine-signed call from the alarm session' }); return; }
-    const by = principalLabel(principal);
+    const signedIn = principal.kind === 'bearer' && d.ownerSignedIn?.(req) === true;
+    if (!signedIn && principal.kind !== 'person' && principal.kind !== 'alarm-session') { res.status(403).json({ ok: false, reason: 'forbidden', detail: 'ack needs the sign-in of the dashboard, the paired app, or a machine-signed call from the alarm session' }); return; }
+    const by = signedIn ? 'person' : principalLabel(principal);
     const r = d.steward()!.ack(machineId, by, (req.body as { sessionClaim?: unknown } | undefined)?.sessionClaim);
     res.status(r.ok ? 200 : 400).json(r.ok ? { ...r, ackedBy: by } : r);
   });

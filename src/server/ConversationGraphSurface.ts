@@ -77,6 +77,7 @@ export function createConversationGraphSurface(options:{
  readEnabled?:boolean;correctionsEnabled?:boolean;identity:MachineIdentityManager;
  scope:ScopeVerifier|null;telegramChatId:string;pairing:MobilePairingService|null;
  verifyDashboardOwner(token:string|undefined):boolean;
+ dashboardLook?(req:Request):{token:string;isCurrent():boolean}|null;
  treeProjectMembership?:import('../core/conversationGraphRead.js').GraphReadSource['treeProjectMembership'];
  /** Projects-registry rows for the phone tree (read-only, no Chief of Staff tracking); throwing makes projects unknown. */
  registryProjects?:()=>readonly import('../core/workFrontDoorsGraph.js').RegistryProjectRow[];

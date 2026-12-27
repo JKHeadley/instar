@@ -48,7 +48,7 @@ export function buildMessagesPage(statusRes, healthRes) {
   if (!statusRes.ok) {
     // The held count still comes from /health when the detailed status is out of reach.
     const hf = healthRes && healthRes.ok && healthRes.data && healthRes.data.telegramOrigin && healthRes.data.telegramOrigin.heldForward;
-    return { ok: false, reason: `Couldn't read message records: ${statusRes.reason}.`, needsUnlock: /PIN|unlock|403|401|operator/i.test(statusRes.reason || ''), waiting: waitingLine(hf && hf.count) };
+    return { ok: false, reason: `Couldn't read message records: ${statusRes.reason}.`, needsUnlock: statusRes.needsUnlock === true, waiting: waitingLine(hf && hf.count) };
   }
   const s = statusRes.data || {};
   if (!Array.isArray(s.held)) return { ok: false, reason: 'The message status answered without its held list.', waiting: null };

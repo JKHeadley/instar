@@ -65,10 +65,10 @@ describe('Chief of Staff surfaces — static wiring', () => {
     expect(route).toContain("(person === null || person.role === 'owner') ? (deps.chiefOfStaff?.() ?? null) : null");
     expect(route).toContain('if (!cosView || !cosView.pinnedKey || cursor !== null) return {};');
   });
-  it('status route exposes the conversation key; the check-in route is PIN-gated', () => {
+  it('status route exposes the conversation key; the check-in route takes the owner\'s sign-in or PIN', () => {
     const routes = read('src/server/routes.ts');
     expect(routes).toContain("router.post('/chief-of-staff/check-in'");
-    expect(routes).toContain("if (!requireMandatePin(req, res)) return;\n    const r = ctx.chiefOfStaffLoop.checkIn(");
+    expect(routes).toContain("if (!pageGate.allowed(req, res, 'chief.still-here', {}, (o) => requireMandatePin(req, res, o))) return;\n    const r = ctx.chiefOfStaffLoop.checkIn(");
     const statusRoute = routes.split("router.get('/chief-of-staff',")[1]?.split('\n  router.')[0] ?? '';
     expect(statusRoute).toContain("const cosTopic = ctx.state.get<number>('chief-of-staff-topic');");
     expect(statusRoute).toContain("const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;");

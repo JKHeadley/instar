@@ -1,4 +1,5 @@
-import { el, askPin, forgetOperatorSession, setKids } from './ui.js';
+import { el, setKids } from './ui.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { fmtTokens } from './costs-model.js';
 
 export function fleetUsageSection() {
@@ -9,20 +10,12 @@ export function fleetUsageSection() {
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
-      const unlock = await askPin({ title: 'Unlock fleet token usage', adapter: 'session', isCurrent: () => host.isConnected });
-      if (!host.isConnected || !unlock?.session) return;
       result.textContent = 'Reading token usage from your agents…';
-      const response = await fetch('/usage/fleet', {
-        headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`, 'X-Instar-Operator-Session': unlock.session },
-        cache: 'no-store',
-      });
-      if (response.status === 401 || response.status === 403) {
-        forgetOperatorSession();
-        result.textContent = 'Your unlock expired. Try again.';
-        return;
-      }
+      const response = await sendPageAct('/usage/fleet', {}, { method: 'GET', title: 'Fleet token usage', explain: 'What your agents used is private to you.', ...PAGE_SIGN_IN });
+      if (!host.isConnected) return;
+      if (!response) { result.textContent = ''; return; }
       if (!response.ok) throw new Error('fleet read failed');
-      const data = await response.json();
+      const data = response.data;
       setKids(result,
         el('p', { text: data.tokens === null ? 'No agent usage could be read.'
           : `${fmtTokens(data.tokens)} tokens since ${data.since.slice(0, 10)} (UTC)${data.complete ? '' : ' (partial total)'}` }),

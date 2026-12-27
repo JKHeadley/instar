@@ -1,11 +1,12 @@
 import { renderGlance } from '../glance.js';
-import { el, setKids, pageHead, section, note, askPin, operatorSession, arrivalScroll } from './ui.js';
+import { el, setKids, pageHead, section, note, cardProofHeaders, arrivalScroll } from './ui.js';
+import { sendPageAct } from './owner-send.js';
 import { plainReferenceText } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
 
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`,
-    'Content-Type': 'application/json', ...(operatorSession() ? { 'X-Instar-Operator-Session': operatorSession() } : {}) } });
+    'Content-Type': 'application/json', ...cardProofHeaders() } });
   let data = null, readable = true;
   try { data = await response.json(); } catch { readable = false; }
   if (!response.ok) throw Object.assign(new Error(data?.error || 'Notifications are unavailable. Try again.'), { status: response.status });
@@ -128,13 +129,11 @@ export async function renderNotifications(main, ctx, view) {
       input.addEventListener('change', async () => {
         const enabled = input.checked; input.disabled = true;
         try {
-          if (!operatorSession()) {
-            const granted = await askPin({ title: 'Notification preferences', explain: 'Confirm which reports should reach you.', adapter: 'session' });
-            if (!granted) { input.checked = !enabled; return; }
-          }
-          const result = await request(choice.route, {
-            method: 'POST', body: JSON.stringify({ enabled, confirmedBy: 'dashboard-pin' }),
-          });
+          const answer = await sendPageAct(choice.route, { enabled, confirmedBy: 'dashboard-pin' }, { title: 'Notification preferences',
+            explain: 'Confirm which reports should reach you.', signInFirst: true, refused: (res) => [401, 403].includes(res.status) || (res.status === 400 && /^Confirm this change/.test(res.data?.error || '')) });
+          if (!answer) { input.checked = !enabled; return; }
+          if (!answer.ok) throw new Error(answer.reason);
+          const result = answer.data;
           feedback.textContent = result?.message || choice.done(enabled);
         } catch (error) { input.checked = !enabled; feedback.textContent = error.message; }
         finally { input.disabled = false; }

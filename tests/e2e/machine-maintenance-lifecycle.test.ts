@@ -139,7 +139,7 @@ describe('machine maintenance lifecycle', () => {
     for (const route of ['/machine-maintenance/skip', '/machine-maintenance/unskip', '/machine-maintenance/window', '/machine-maintenance/remove']) {
       const res = await request(server.getApp()).post(route).set(auth);
       expect(res.status, route).toBe(401);
-      expect(res.body.error).toMatch(/PIN unlock/);
+      expect(res.body.error).toMatch(/sign-in required/);
     }
     expect(wired.skip('dashboard')).toMatchObject({ ok: true });
     const res = await request(server.getApp()).get('/machine-maintenance').set(auth);

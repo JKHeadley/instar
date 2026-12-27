@@ -54,6 +54,8 @@ export interface MandatePinOptions {
    * refuses.
    */
   forwardedBucketKey?: string;
+  /** Added to the 403 of a request without a PIN: what the page can do about it (everydayPages.ts). */
+  missing?: Record<string, unknown>;
 }
 
 /** `(req, res, opts?) → boolean`: true when the PIN is valid; otherwise the response is already sent (503/429/403). */
@@ -90,7 +92,7 @@ export function createMandatePinCheck(deps: MandatePinDeps): MandatePinCheck {
     }
     const pin = opts.pinOverride ?? ((req.body ?? {}) as { pin?: unknown }).pin;
     if (!pin || typeof pin !== 'string') {
-      res.status(403).json({ error: opts.message ?? MANDATE_PIN_DEFAULT_MESSAGE });
+      res.status(403).json({ error: opts.message ?? MANDATE_PIN_DEFAULT_MESSAGE, ...opts.missing });
       return false;
     }
     const ha = createHash('sha256').update(pin).digest();

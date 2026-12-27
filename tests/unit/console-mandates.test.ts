@@ -251,7 +251,7 @@ describe('permission slips in a DOM', () => {
   let dom: JSDOM;
   afterEach(() => dom?.window.close());
 
-  it('boots the shipped console and drives a revoke through the PIN sheet: the PIN is sent once, in that body, and the field is gone', async () => {
+  it('boots the shipped console and drives a revoke on the sign-in of the page: what ends is named before the tap, the PIN signs in once and never goes with the write', async () => {
     const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
     dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/people/mandates' });
     const g = globalThis as Record<string, unknown>;
@@ -270,8 +270,14 @@ describe('permission slips in a DOM', () => {
       '/threadline/health': { body: { fingerprint: FP_ECHO } },
       '/threadline/pairing/invites': { body: { invites: [], knownPeers: [{ fp: FP_DAWN, name: 'Dawn', pairingState: 'mutual-verified' }] } },
     };
-    g.fetch = async (url: string, opts?: { method?: string; body?: string }) => {
-      if (opts && opts.method === 'POST') {
+    const unlocks: string[] = [];
+    g.fetch = async (url: string, opts?: { method?: string; body?: string; headers?: Record<string, string> }) => {
+      if (url === '/dashboard/unlock') {
+        unlocks.push(JSON.parse(opts?.body || '{}').pin);
+        return { ok: true, status: 200, json: async () => ({ token: 't', operatorSessionToken: 'S1', operatorSessionExpiresAt: rel(0.25) }) };
+      }
+      if (opts && opts.method === 'POST' && url.startsWith('/mandate/')) {
+        if (opts.headers?.['X-Instar-Operator-Session'] !== 'S1') return { ok: false, status: 403, json: async () => ({ error: 'Operator PIN required', proof: 'sign-in' }) };
         posted.push({ url, body: JSON.parse(opts.body || '{}') });
         return { ok: true, status: 200, json: async () => ({ revoked: true, mandate: { ...live, revoked: { at: new Date().toISOString(), reason: 'wrong peer' } } }) };
       }
@@ -305,24 +311,30 @@ describe('permission slips in a DOM', () => {
     expect(doc.querySelector('.sheet select[aria-label="Who"] option')!.textContent).toBe('Mia — engineer');
     expect(doc.querySelector('.sheet .change-list li')!.textContent).toMatch(/^Mia may deploy to production until /);
     (doc.querySelector('.sheet button[data-revoke="m1"]') as HTMLButtonElement).click();
-    expect(doc.querySelector('.sheet .confirm-text')!.textContent).toBe('Ends this slip and the 1 grant it carries, now. Can’t be undone.');
+    expect(doc.querySelector('.sheet .confirm-text')!.textContent).toBe('Ends this slip now, with everything it allows. Can’t be undone.');
+    const ends = [...doc.querySelectorAll('.sheet .revoke-ends li')].map((n) => n.textContent);
+    expect(ends).toHaveLength(2);
+    expect(ends[0]).toMatch(/^Echo and Dawn may sign a code review and hand over a read-only credential until /);
+    expect(ends[1]).toMatch(/^Mia may deploy to production until /);
     (doc.querySelector('.sheet textarea.reason-input') as HTMLTextAreaElement).value = 'wrong peer';
     (doc.querySelector('.sheet button[data-revoke-confirm="m1"]') as HTMLButtonElement).click();
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10));
     const pin = doc.querySelector('.sheet form.pin-form input.pin-input') as HTMLInputElement;
     expect(pin).toBeTruthy();
-    expect(doc.querySelector('.sheet .confirm-text')!.textContent).toContain('Ends “Feedback migration” and the 1 grant it carries, now. Can’t be undone.');
+    expect(doc.querySelector('.sheet .confirm-text')!.textContent).toContain('After this, everyday things need no PIN for 15 minutes while this page stays open.');
+    expect(posted).toHaveLength(0);
     pin.value = '246810';
     pin.form!.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
     for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 20));
     expect(posted).toHaveLength(1);
     expect(posted[0].url).toBe('/mandate/m1/revoke');
-    expect(posted[0].body).toEqual({ pin: '246810', reason: 'wrong peer' });
+    expect(posted[0].body).toEqual({ reason: 'wrong peer' });
+    expect(unlocks).toEqual(['246810']);
     expect(doc.querySelector('.pin-input')).toBeNull();
     expect(doc.querySelector('.sheet .action-status')!.textContent).toBe('Revoked. Everything this slip allowed is refused from now on.');
     for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 20));
     expect(doc.querySelector('.sheet')).toBeNull();
     expect(doc.querySelector('.pin-input')).toBeNull();
-    expect(posted).toHaveLength(1); // the refresh never replayed the PIN or the write
+    expect(posted).toHaveLength(1); // the refresh never replayed the write
   });
 });

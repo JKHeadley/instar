@@ -11,11 +11,15 @@ import type { Request, Response, Router } from 'express';
 import { RenderedPlanStore, PlanCommitError } from '../core/RenderedPlanStore.js';
 import { EpochFencedError, REPO_NAME_RE, type EffectClass } from '../ecosystem/types.js';
 import { recordHash } from '../ecosystem/EcosystemLedger.js';
+import { PAGE_PROOF_REF, type PageGate } from './everydayPages.js';
+import type { MandatePinCheck } from './mandatePin.js';
 import type { EcosystemRouteContext } from '../ecosystem/buildEcosystemIdeas.js';
 
 export interface EcosystemRouteDeps {
   ecosystem: () => EcosystemRouteContext | { unavailable: 'no-source' } | null;
-  checkPin: (req: Request, res: Response) => boolean;
+  checkPin: MandatePinCheck;
+  /** Which decisions may rest on the page's sign-in; without it every decision needs the PIN. */
+  pageGate?: PageGate;
 }
 
 const clamp = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -144,16 +148,24 @@ export function registerEcosystemIdeaRoutes(router: Router, deps: EcosystemRoute
   router.post('/ecosystem-ideas/commit', (req, res) => {
     const e = unavailable(deps, res);
     if (!e || !intent(req, res) || notHolder(e, res)) return;
-    if (!deps.checkPin(req, res)) return; // the response is already sent
+    const planId = clamp(req.body?.planId, 40), nonce = clamp(req.body?.nonce, 80);
+    let planned: Readonly<Record<string, unknown>>;
+    // The plan that was shown says what this is. With a PIN its own check comes first, as before.
+    try { planned = req.body?.pin === undefined ? plans.peek(planId, nonce) : {}; } catch (error) {
+      if (!(error instanceof PlanCommitError)) throw error;
+      res.status(409).json({ error: operatorError(error, res.app?.locals?.stateDir) }); return;
+    }
+    const proof = deps.pageGate ? deps.pageGate.allowed(req, res, 'idea.plan', planned, (o) => deps.checkPin(req, res, o)) : deps.checkPin(req, res) && 'pin';
+    if (!proof) return; // the response is already sent
     void (async () => {
-      const plan = plans.commit(clamp(req.body?.planId, 40), clamp(req.body?.nonce, 80), {});
+      const plan = plans.commit(planId, nonce, {});
       const f = plan.fields as Record<string, string>;
       if (f.recordHash) {
         // The PIN approved the revision on screen. New evidence since then means a new look.
         const current = e.ledger.state().ideas.get(f.ideaId);
         if (!current || recordHash(current) !== f.recordHash) { res.status(409).json({ error: 'stale-plan', detail: 'New evidence arrived after this was shown. Open it again.' }); return; }
       }
-      const ref = `dashboard-pin:${plan.planId}:${crypto.randomBytes(3).toString('hex')}`;
+      const ref = `${PAGE_PROOF_REF[proof]}:${plan.planId}:${crypto.randomBytes(3).toString('hex')}`;
       const base = { by: 'operator' as const, ref };
       switch (f.action) {
         case 'watchlist-add': e.service.addToWatchlist(f.repo, ref, f.reason); break;

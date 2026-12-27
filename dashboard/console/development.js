@@ -14,7 +14,8 @@ import {
   readinessAuthorityRequest, triageAuthorityRequest, commitRequest, authorityResultWords, commitResultWords, newDecisionRef, PACE_METRICS, DEV_TOOLS_KEY,
   borrowedSummary, receiptView,
 } from './development-model.js';
-import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, askPin, forgetOperatorSession, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, story, details, note, cantTell, askPin, firstPaint, arrivalScroll, markNeed, askLink } from './ui.js';
+import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
 
 const EYEBROW = 'Work · Development';
@@ -269,16 +270,12 @@ function helperReasonWords(code) {
 }
 
 async function clearKeptOff(machineId, deps) {
-  const auth = await askPin({ title: 'Let it test main again', explain: 'This helper machine will test main again. A recent PIN unlock is needed; it is kept in this page only until it expires.', adapter: 'session' });
-  if (!auth) return;
   const status = el('p', { class: 'action-status', role: 'status', text: 'Clearing…' });
-  sheet({ title: 'Let it test main again' }, status);
-  let r;
-  try {
-    const res = await fetch(`/local-verify/peers/${encodeURIComponent(machineId)}/main-quarantine/clear`, { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1', 'X-Instar-Operator-Session': auth.session }, body: '{}', cache: 'no-store' });
-    r = { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
-  } catch { r = { ok: false, status: 0, data: { error: 'The server could not be reached.' } }; }
-  if (r.status === 401) { forgetOperatorSession(); status.textContent = 'The unlock expired. Tap the button again and enter your PIN.'; return; }
+  const title = 'Let it test main again';
+  sheet({ title }, status);
+  const r = await sendPageAct(`/local-verify/peers/${encodeURIComponent(machineId)}/main-quarantine/clear`, {}, { title, explain: 'This helper machine will test main again.', ...PAGE_SIGN_IN });
+  if (!r) return;
+  if (!status.isConnected) sheet({ title }, status); // the PIN sheet took its place
   status.textContent = r.ok ? 'Done. That helper machine can test main again.' : r.status === 409 ? 'Another machine runs the tests now. Open its console to clear this.' : (r.data && r.data.error) || `The server answered ${r.status}.`;
   if (r.ok) setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 800);
 }
@@ -394,7 +391,15 @@ function authorityForm(kind, card, action, deps, { lead = false, detail = '', ti
     card.boundTo ? el('p', { class: 'card-note', text: `Bound to: ${card.boundTo}` }) : null);
   const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: label || card.approveLabel, 'data-authority-action': action });
   go.addEventListener('click', async () => {
-    const what = action === 'revoke' ? `Revoke the ${kind === 'readiness' ? 'sorting' : 'triage'} model: it stops from its next run.` : `Approve: “${summary.textContent}”`;
+    if (action === 'revoke') { // taking authority back is an everyday act; giving it, and every limit, keeps the PIN
+      const { pin: _none, ...body } = (kind === 'readiness' ? readinessAuthorityRequest : triageAuthorityRequest)(action, env, '', newDecisionRef(`console-${kind}`), card.shownModelFamily);
+      go.disabled = true; status.textContent = 'Working…';
+      const r = await sendPageAct(route, body, { title: title || card.title, explain: `Revoke the ${kind === 'readiness' ? 'sorting' : 'triage'} model: it stops from its next run.` });
+      if (!r) { go.disabled = false; status.textContent = ''; return; }
+      if (!status.isConnected) sheet({ title: title || card.title }, status); // the PIN sheet took its place
+      finish(r); return;
+    }
+    const what = `Approve: “${summary.textContent}”`;
     const pin = await askPin({ title: title || card.title, explain: `${what} Your PIN goes in this one request and is not kept.`, adapter: 'body' });
     if (!pin) return;
     go.disabled = true; status.textContent = 'Working…';
@@ -402,10 +407,13 @@ function authorityForm(kind, card, action, deps, { lead = false, detail = '', ti
     pin.pin = '';
     const r = await send(route, body);
     body.pin = '';
+    finish(r);
+  });
+  const finish = (r) => {
     const w = authorityResultWords(kind, r.status, r.data);
     status.textContent = w.text;
     if (w.ok) { view.envelope[kind] = null; setTimeout(() => { closeSheetOf(status); deps.refresh(); }, 900); } else go.disabled = false;
-  });
+  };
   return el('div', { class: `need-card authority-card${lead ? ' lead' : ''}` },
     el('span', { class: 'need-title', text: title || card.title }),
     detail ? el('span', { class: 'need-sub', text: detail }) : null,
@@ -415,30 +423,28 @@ function authorityForm(kind, card, action, deps, { lead = false, detail = '', ti
     el('div', { class: 'sheet-actions' }, go), status);
 }
 
-/** Plan → the server's exact wording → PIN → commit (planId + nonce bound). */
+/** Plan → the server's exact wording → his tap → commit (planId + nonce bound). The server asks for the PIN where the plan allows more. */
 async function planFlow(request, title, status, deps) {
   status.textContent = 'Preparing the exact wording…';
   const p = await send('/feedback-factory/triage/plan', request);
   if (!p.ok || !p.data || !p.data.planId) { status.textContent = `Could not prepare that change: ${(p.data && p.data.error) || `the server answered ${p.status}`}. Nothing has changed.`; return; }
   const plan = p.data;
   status.textContent = '';
-  const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Confirm with PIN' });
+  const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Confirm' });
   const result = el('p', { class: 'action-status', role: 'status' });
   go.addEventListener('click', async () => {
-    const pin = await askPin({ title: 'Confirm with your PIN', explain: `You are approving exactly this: “${plan.renderedText}” Your PIN goes in this one request and is not kept.`, adapter: 'body' });
-    if (!pin) return;
-    const panel = sheet({ title }, el('p', { class: 'action-status', role: 'status', text: 'Working…' }));
-    const body = commitRequest(plan, pin.pin);
-    pin.pin = '';
-    const r = await send('/feedback-factory/triage/commit', body);
-    body.pin = '';
+    go.disabled = true; result.textContent = 'Working…';
+    const { pin: _none, ...body } = commitRequest(plan, '');
+    const r = await sendPageAct('/feedback-factory/triage/commit', body, { title, explain: `You are approving exactly this: “${plan.renderedText}”` });
+    if (!r) { go.disabled = false; result.textContent = ''; return; }
+    const panel = sheet({ title }, el('p', { class: 'action-status', role: 'status' }));
     const w = commitResultWords(r.status, r.data);
     panel.querySelector('.action-status').textContent = w.text;
     if (w.ok) setTimeout(() => { closeSheetOf(panel); deps.refresh(); }, 1000);
   });
   sheet({ title },
     block('Exact wording you are approving', el('p', { class: 'plan-text', text: plan.renderedText })),
-    note('The console shows the server’s own text; your PIN approves exactly this wording.'),
+    note('This is the server’s own text; you approve exactly this wording.'),
     el('div', { class: 'sheet-actions' }, go), result);
 }
 

@@ -238,6 +238,19 @@ describe('feedback triage routes — owner', () => {
     expect(committed.body.ignoreLive).toBe(true);
     expect((await request(app).post('/feedback-factory/triage/commit').set(HX).send({ pin: PIN, planId: plan.body.planId, nonce: plan.body.nonce })).status).toBe(409);
     expect((await request(app).get('/feedback-factory/triage/summary').set(H)).body.ignoreLive).toBe(true);
+    // Back to practice rests on the page's sign-in; going live again does not.
+    const unlocked = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    const signedIn = { ...HX, 'X-Instar-Operator-Session': unlocked.body.operatorSessionToken as string };
+    const step = async (headers: Record<string, string>, body: object) => {
+      const p = await request(app).post('/feedback-factory/triage/plan').set(HX).send({ action: 'ignore-live', ...body });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      return request(app).post('/feedback-factory/triage/commit').set(headers).send({ planId: p.body.planId, nonce: p.body.nonce });
+    };
+    expect((await step(HX, { enabled: false })).status).toBe(403);
+    const back = await step(signedIn, { enabled: false });
+    expect(back.status, JSON.stringify(back.body)).toBe(200); expect(back.body.ignoreLive).toBe(false);
+    expect((await step(signedIn, { enabled: true })).body).toMatchObject({ proof: 'pin', why: 'gives-more' });
+    expect((await request(app).get('/feedback-factory/triage/summary').set(H)).body.ignoreLive).toBe(false);
   });
 });
 

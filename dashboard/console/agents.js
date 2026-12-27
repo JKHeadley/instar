@@ -14,6 +14,7 @@
 import {
   buildAgentsPage, threadModel, inviteResultWords, pinResultWords, bearerResultWords, enableWords, bindRequest, bindResultWords, localTime,
 } from './agents-model.js';
+import { sendPageAct } from './owner-send.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, details, note, cantTell, askPin, firstPaint, markNeed, askLink } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName, uniqueNamedChoices } from './display-identity.js';
@@ -182,7 +183,16 @@ function waitingCard(w, deps) {
     const b = el('button', { class: 'btn-quiet btn-danger-outline', type: 'button', text: 'Not them' });
     b.addEventListener('click', () => {
       const go = el('button', { class: 'btn-danger', type: 'button', text: 'Not them' });
-      go.addEventListener('click', () => pinned('Not them', `/threadline/pairing/invites/${encodeURIComponent(w.iid)}/not-them`, 'Refuse this acceptor: nothing is pinned and that invite is used up.', 'Not paired. That invite is used up.', go));
+      const said = el('p', { class: 'action-status', role: 'status' });
+      go.addEventListener('click', async () => { // a pure no: the page's own sign-in is enough
+        go.disabled = true; said.textContent = 'Working…';
+        const r = await sendPageAct(`/threadline/pairing/invites/${encodeURIComponent(w.iid)}/not-them`, {}, { title: 'Not them', explain: 'Refuse this acceptor: nothing is pinned and that invite is used up.', stillWanted: () => said.isConnected });
+        if (!r) { go.disabled = false; said.textContent = ''; return; }
+        const words = pinResultWords(r.status, r.data, 'Not paired. That invite is used up.');
+        said.textContent = words.text;
+        if (!said.isConnected) sheet({ title: 'Not them' }, said); // the PIN sheet took its place
+        if (words.ok) setTimeout(() => { closeSheetOf(said); deps.refresh(); }, 900); else go.disabled = false;
+      });
       sheet({ title: 'Not them?' }, el('p', { class: 'confirm-text', text: 'That invite is used up: nothing is paired, and you will need a new invite for the agent you meant.' }),
         el('div', { class: 'confirm-row' }, el('button', { class: 'btn-quiet', type: 'button', text: 'Cancel', onclick: () => closeSheet() }), go));
     });

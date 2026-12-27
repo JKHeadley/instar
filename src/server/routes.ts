@@ -194,6 +194,7 @@ import {
 } from './machineMaintenancePool.js';
 import { getActiveSessionPriorityLowerer } from '../core/sessionPriority.js';
 import { createOwnerPinVerdict, createMandatePinCheck } from './mandatePin.js';
+import { createPageGate, PAGE_PROOF_REF, type PageProven } from './everydayPages.js';
 import { mountOriginDisplayPreferences } from './originDisplayPreferences.js';
 import { sessionDisplayName, type SessionPlatformInfo } from './sessionPlatform.js';
 import { createSessionPresentationResolver } from './sessionPresentation.js';
@@ -3625,6 +3626,7 @@ export function createRoutes(ctx: RouteContext): Router {
   if (ctx.workBoardLate) { ctx.workBoardLate.ownerPersonKey = workBoardOwnerKey; ctx.workBoardLate.displayName = workBoardName; }
   const workBoardRequirePin = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
     pinSource: (req, fwd) => signedInPinSource(req, { agentToken: () => ctx.config.authToken }, fwd) });
+  const pageGate = createPageGate(ctx);
   let workBoardProjectTitles: { at: number; titles: Map<string, string> } | null = null;
   const workBoardRouteDeps: WorkBoardRouteDeps = {
     // Read live, so turning the feature off takes effect without a restart; the boot value is the fallback.
@@ -4032,9 +4034,10 @@ export function createRoutes(ctx: RouteContext): Router {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
-    ownerProof: (req) => {
+    ownerProof: (req, answer) => {
       const token = req.headers['x-instar-operator-session'];
-      return typeof token === 'string' && ctx.verifyDashboardOperatorSession?.(token) === true ? { via: 'console', principal: 'owner (dashboard unlock)' } : null;
+      if (typeof token === 'string' && ctx.verifyDashboardOperatorSession?.(token) === true) return { via: 'console', principal: 'owner (dashboard unlock)' };
+      return pageGate.signedIn(req, 'project.app', { answer }) ? { via: 'console', principal: 'owner (signed in from the phone)' } : null;
     },
     invalidateWork: () => _projectsRoute.invalidate(),
     log: (entry) => projectAppsLog(ctx.config.stateDir, entry),
@@ -4073,7 +4076,7 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   mountOriginDisplayPreferences(router, ctx);
   mountTelegramOriginRoutes(router, { runtime: () => ctx.telegramOrigin,
-    verifyOperator: proof => ctx.verifyDashboardOperatorSession?.(proof) === true,
+    verifyOperator: (_proof, req) => pageGate.signedIn(req, 'messages.log'),
     // native-conversation-base §3a item 6 — the reply-text route applies the topic history read's own check.
     mayReadConversation: (req, ref) => !ctx.mobilePairingService || deviceMayUse(ctx.mobilePairingService, req, ref, 'read'),
     setupGreeting: () => {
@@ -11343,7 +11346,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // record is signed by this machine. Served only where the loop runs (the lease holder).
   router.post('/chief-of-staff/check-in', (req, res) => {
     if (!ctx.chiefOfStaffLoop) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
-    if (!requireMandatePin(req, res)) return;
+    if (!pageGate.allowed(req, res, 'chief.still-here', {}, (o) => requireMandatePin(req, res, o))) return;
     const r = ctx.chiefOfStaffLoop.checkIn({ renewedVia: 'console', principal: 'console:owner', eventRef: `console:${new Date().toISOString()}` });
     if (!r.ok) { res.status(r.reason === 'no-signer' ? 503 : 409).json({ error: r.reason }); return; }
     res.json({ ok: true, lease: r.lease });
@@ -14256,7 +14259,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // Revoke a per-machine accept — the gap reopens (loud again). Touches ONLY the
   // JSON operator record, never the manifest soak constant (reboot-stable, §2.4).
   router.delete('/guards/:key/accept-fallback', (req, res) => {
-    if (!checkMandatePin(req, res)) return; // response already sent on failure
+    if (!pageGate.allowed(req, res, 'guard.risk-ended', {}, (o) => requireMandatePin(req, res, o))) return; // response already sent on failure
     const key = req.params.key;
     const removed = deleteAcceptedFallback(ctx.config.stateDir, ctx.meshSelfId ?? null, key);
     if (!removed) {
@@ -18587,8 +18590,8 @@ export function createRoutes(ctx: RouteContext): Router {
   // restart, and a night already announced keeps its time.
   const machineControl = (run: (r: NonNullable<ReturnType<typeof getActiveDrainRehearsal>>, body: Record<string, unknown>) => ControlResult) =>
     (req: ExpressRequest, res: ExpressResponse) => {
-      if (!ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) {
-        res.status(401).json({ error: 'recent dashboard PIN unlock required' });
+      if (!pageGate.signedIn(req, 'machine.care')) {
+        res.status(401).json({ error: 'recent dashboard sign-in required' });
         return;
       }
       const r = getActiveDrainRehearsal();
@@ -18603,8 +18606,8 @@ export function createRoutes(ctx: RouteContext): Router {
   // Off (Part F, the card's Remove): this machine is no longer signed up. Safe direction only:
   // without the enrolment record every restart path refuses, a countdown included.
   router.post('/machine-maintenance/remove', async (req, res) => {
-    if (!ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) {
-      res.status(401).json({ error: 'recent dashboard PIN unlock required' });
+    if (!pageGate.signedIn(req, 'machine.care')) {
+      res.status(401).json({ error: 'recent dashboard sign-in required' });
       return;
     }
     const c = getActiveEnrolmentController();
@@ -19354,7 +19357,10 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(503).json({ error: 'coordination mandate engine unavailable (no stateDir or init failed)' });
       return;
     }
-    if (!checkMandatePin(req, res)) return;
+    // Ending a slip takes something away from an agent. Only a slip that also removes a sign-in from this machine keeps the PIN.
+    const slip = ctx.coordination.store.get(req.params.id);
+    const destroys = slip ? (slip.authorities ?? []).some((a) => a.action === 'account-follow-me') : undefined;
+    if (!pageGate.allowed(req, res, 'slip.end', { destroys }, (o) => requireMandatePin(req, res, o))) return;
     const reason = typeof (req.body ?? {}).reason === 'string' && req.body.reason ? req.body.reason : 'operator revocation';
     const m = ctx.coordination.store.revoke(req.params.id, reason);
     if (!m) {
@@ -19559,7 +19565,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // The body after the PIN check is shared with the owner phone's Face ID-confirmed approve
   // (docs/specs/mobile-native-permissions.md §3.4): `by` names which proof stood in for the
   // operator. Synchronous end to end (store read → execute → write), no await in between.
-  type AuthReqActor = { kind: 'pin' } | { kind: 'owner-phone'; deviceId: string; proposalHash?: string };
+  type AuthReqActor = { kind: 'pin' } | { kind: 'page'; proven: keyof typeof PAGE_PROOF_REF } | { kind: 'owner-phone'; deviceId: string; proposalHash?: string };
   const approveAuthorizationRequest = (id: string, by: AuthReqActor): { status: number; body: unknown } => {
     if (authReqUnavailableResult()) return authReqUnavailableResult()!;
     if (!ctx.coordination) return { status: 503, body: { error: 'coordination mandate engine unavailable' } };
@@ -19615,7 +19621,7 @@ export function createRoutes(ctx: RouteContext): Router {
   };
   const denyAuthorizationRequest = (id: string, reason: string, by: AuthReqActor): { status: number; body: unknown } => {
     if (authReqUnavailableResult()) return authReqUnavailableResult()!;
-    const via: Record<string, string> = by.kind === 'owner-phone' ? { via: 'owner-phone', deviceId: by.deviceId } : {};
+    const via: Record<string, string> = by.kind === 'owner-phone' ? { via: 'owner-phone', deviceId: by.deviceId } : by.kind === 'page' ? { via: PAGE_PROOF_REF[by.proven] } : {};
     const result = ctx.authorizationRequests!.store.deny(id, reason);
     if (!result.ok) {
       featureEvidence.record('monitoring.authorizationRequests', { kind: 'held', reason: `deny refused: ${result.error}`, context: { requestId: id, status: result.status, ...via } });
@@ -19639,9 +19645,10 @@ export function createRoutes(ctx: RouteContext): Router {
   // Operator DECLINES — PIN-GATED. The explanation is optional.
   router.post('/authorization-requests/:id/deny', (req, res) => {
     if (authReqUnavailable(res)) return;
-    if (!checkMandatePin(req, res)) return;
+    const proven = pageGate.allowed(req, res, 'request.decline', {}, (o) => requireMandatePin(req, res, o));
+    if (!proven) return;
     const reason = req.body?.denyReason;
-    const r = denyAuthorizationRequest(req.params.id, reason, { kind: 'pin' });
+    const r = denyAuthorizationRequest(req.params.id, reason, { kind: 'page', proven });
     res.status(r.status).json(r.body);
   });
 
@@ -20080,7 +20087,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json(ctx.feedbackDrain.service.analyzeHistoricalBacklog(Number.isFinite(limit) ? limit : 50));
   });
 
-  const feedbackMutationIntentValid = (req: import('express').Request, res: import('express').Response): boolean => {
+  const feedbackMutationIntentValid = (req: import('express').Request, res: import('express').Response, proven: () => boolean = () => checkMandatePin(req, res)): boolean => {
     if (req.headers['x-instar-request'] !== '1') {
       res.status(403).json({ error: 'X-Instar-Request: 1 required' }); return false;
     }
@@ -20093,8 +20100,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       } catch { res.status(403).json({ error: 'same-origin mutation required' }); return false; }
     }
-    return checkMandatePin(req, res);
+    return proven();
   };
+  /** Taking a model's authority back may rest on the page's sign-in; giving, changing or restoring it needs the PIN. */
+  const modelAuthorityProven = (req: import('express').Request, res: import('express').Response) => () =>
+    pageGate.allowed(req, res, 'model.authority', { action: req.body?.action }, (o) => requireMandatePin(req, res, o)) !== false;
 
   router.post('/feedback-factory/drain/failover/finalize', (req, res) => {
     if (!ctx.feedbackDrain) { res.status(503).json({ error: 'feedback-factory drain unavailable' }); return; }
@@ -20186,7 +20196,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/feedback-factory/readiness-authorities', async (req, res) => {
     if (!ctx.feedbackDrain) { res.status(503).json({ error: 'feedback-factory drain unavailable' }); return; }
     if (feedbackRestorePendingGate(res)) return;
-    if (!feedbackMutationIntentValid(req, res)) return;
+    if (!feedbackMutationIntentValid(req, res, modelAuthorityProven(req, res))) return;
     await warmCodexVersion();
     try {
       const body = req.body ?? {};
@@ -20432,7 +20442,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/feedback-factory/triage/authority', async (req, res) => {
     if (triageUnavailable(res)) return;
     if (feedbackRestorePendingGate(res)) return;
-    if (!feedbackMutationIntentValid(req, res)) return;
+    if (!feedbackMutationIntentValid(req, res, modelAuthorityProven(req, res))) return;
     await warmCodexVersion();
     try {
       const body = req.body ?? {};
@@ -20823,16 +20833,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     holdsLease: () => { try { return ctx.coordinator?.enabled ? ctx.coordinator.holdsLease() : true; } catch { return false; } }, // @silent-fallback-ok — an unreadable lease reads as not held: forward, never send twice
     forwardToHolder: (input) => (ctx.emailForwardToHolder ? ctx.emailForwardToHolder(input) : Promise.resolve({ ok: false as const, reason: 'holder-unreachable' })),
   });
-  registerEcosystemIdeaRoutes(router, { ecosystem: () => ctx.ecosystemIdeas?.() ?? null, checkPin: (req, res) => checkMandatePin(req, res) });
+  registerEcosystemIdeaRoutes(router, { ecosystem: () => ctx.ecosystemIdeas?.() ?? null,
+    checkPin: requireMandatePin, pageGate });
 
   router.post('/feedback-factory/triage/commit', (req, res) => {
     if (triageUnavailable(res)) return;
     if (feedbackRestorePendingGate(res)) return;
-    if (!feedbackMutationIntentValid(req, res)) return;
+    const planId = String(req.body?.planId ?? ''), nonce = String(req.body?.nonce ?? '');
+    let proof: PageProven | false = false;
+    try {
+      // The plan that was shown says what this is. With a PIN its own check comes first, as before.
+      if (!feedbackMutationIntentValid(req, res, () => {
+        const planned = req.body?.pin === undefined ? ctx.feedbackTriage!.store.peekPlan(planId, nonce) : null;
+        proof = pageGate.allowed(req, res, 'triage.plan', { action: planned?.action, enabled: planned?.payload.enabled }, (o) => requireMandatePin(req, res, o));
+        return proof !== false;
+      }) || !proof) return;
+    } catch (error) { // @silent-fallback-ok: not silent — a plan that is used, too old or unknown is answered as such
+      res.status(409).json({ error: operatorError(error, ctx.config.stateDir) }); return;
+    }
+    const provenBy = PAGE_PROOF_REF[proof as PageProven];
     if (triageOwnerConflict(res)) return;
     void (async () => {
-      const plan = ctx.feedbackTriage!.store.consumePlan(String(req.body?.planId ?? ''), String(req.body?.nonce ?? ''));
-      const decisionRef = `dashboard-pin:${String(req.body?.planId ?? '').slice(-36)}`;
+      const plan = ctx.feedbackTriage!.store.consumePlan(planId, nonce);
+      const decisionRef = `${provenBy}:${String(req.body?.planId ?? '').slice(-36)}`;
       if (plan.action === 'ignore-live') {
         const enabled = plan.payload.enabled !== false;
         ctx.feedbackTriage!.service.setIgnoreLive(enabled, decisionRef);
@@ -22063,7 +22086,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Line Steward (test-machine-version-self-heal A5) ───────────────────
   // Registered BEFORE the Local Verify routes: its extended peer-status answers even on a
   // machine whose service was not built, and falls through to the service's own when off.
-  if (ctx.lineSteward) registerLineStewardRoutes(router, { ...ctx.lineSteward, verifyOperatorSession: ctx.lineSteward.verifyOperatorSession ?? ((token: string | undefined) => ctx.verifyDashboardOperatorSession?.(token) === true) });
+  if (ctx.lineSteward) registerLineStewardRoutes(router, { ownerSignedIn: (req) => pageGate.signedIn(req, 'verify.out-of-line-seen'), ...ctx.lineSteward, verifyOperatorSession: ctx.lineSteward.verifyOperatorSession ?? ((token: string | undefined) => ctx.verifyDashboardOperatorSession?.(token) === true) });
 
   // ── local-verify (local-verify-merge-authority §2) ─────────────────────
   // The server runs the full suite on a PR's merge tree and keeps the result.
@@ -22079,7 +22102,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
       : undefined,
     // SEC-113 D2.5: the peer quarantine clear is owner-only (the dashboard operator session).
-    ...(ctx.verifyDashboardOperatorSession ? { verifyOperatorSession: (token: string | undefined) => ctx.verifyDashboardOperatorSession!(token) } : {}),
+    ...(ctx.verifyDashboardOperatorSession ? { verifyOperatorSession: (token: string | undefined) => ctx.verifyDashboardOperatorSession!(token), ownerSignedIn: (req: import('express').Request) => pageGate.signedIn(req, 'verify.peer-counts-again') } : {}),
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
@@ -26711,7 +26734,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/threadline/pairing/invites/:iid/not-them', (req, res) => {
     const pi = invitesOrRefuse(req, res);
     if (!pi) return;
-    if (!checkMandatePin(req, res)) return;
+    if (!pageGate.allowed(req, res, 'pairing.not-them', {}, (o) => requireMandatePin(req, res, o))) return;
     const iid = iidParam(req, res);
     if (!iid) return;
     sendFlowResult(res, pi.handshake.rejectFinish(iid));
@@ -46384,9 +46407,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   };
 
-  // Peer mandates and local application share the same target normalization. This writer is
-  // still PIN-only until the recipient machines support a distinct verified biometric proof.
-  const configureReloginPoolWithVerifiedPin = async (input: unknown) => {
+  // Peer mandates and local application share the same target normalization. The slip for another machine says a PIN
+  // was typed only when one was: a sign-in from the owner's phone reaches this writer for asking first alone.
+  const configureReloginPoolForOwner = async (input: unknown, byPin: boolean) => {
     const body = (input ?? {}) as { action?: unknown; mode?: unknown; targets?: unknown };
     const action = body.action === undefined ? 'configure' : body.action;
     if (action !== 'configure' && action !== 'finish-restart') { return { status: 400, body: { error: 'action must be configure or finish-restart' } }; }
@@ -46431,9 +46454,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // claim rides in the signed bounds and is the authority the target needs to RAISE a
           // machine to "without asking" (operator rule 2026-11-10: any dashboard, any machine).
           authorities: [{ action: SUBSCRIPTION_RELOGIN_CONFIGURE_ACTION,
-            bounds: { targetMachineId: machineId, configDigest, operatorUnlock: SUBSCRIPTION_RELOGIN_OPERATOR_UNLOCK } }],
+            bounds: { targetMachineId: machineId, configDigest, ...(byPin ? { operatorUnlock: SUBSCRIPTION_RELOGIN_OPERATOR_UNLOCK } : {}) } }],
           // The mandate records what was verified (a recent dashboard PIN unlock), never a guessed name.
-          author: SUBSCRIPTION_RELOGIN_OPERATOR_AUTHOR, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+          author: byPin ? SUBSCRIPTION_RELOGIN_OPERATOR_AUTHOR : 'dashboard-phone-sign-in', expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
         });
         mandateId = mandate.id;
         issuedMandates.set(machineId, mandate.id);
@@ -46482,7 +46505,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // The fronting machine's half of the audit: every peer target this unlocked tap addressed.
     for (const r of results) {
       appendSubscriptionReloginIssueAudit(ctx.config.stateDir, { targetMachineId: r.machineId, action, mode,
-        mandateId: issuedMandates.get(r.machineId), ok: r.ok, error: r.error });
+        mandateId: issuedMandates.get(r.machineId), ok: r.ok, error: r.error, byPin });
     }
 
     // This machine last (its own restart can then never cut off the fan-out or the response).
@@ -46500,11 +46523,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // The dashboard carrier must prove a recent PIN unlock before reaching the shared writer.
   router.post('/subscription-relogin/configure-pool', async (req, res) => {
-    if (!ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) {
+    const byPin = ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) === true;
+    if (!byPin && !pageGate.signedIn(req, 'sign-in-repair', { action: req.body?.action, mode: req.body?.mode })) {
       res.status(401).json({ error: 'recent dashboard PIN unlock required' });
       return;
     }
-    const result = await configureReloginPoolWithVerifiedPin(req.body);
+    const result = await configureReloginPoolForOwner(req.body, byPin);
     res.status(result.status).json(result.body);
   });
 
@@ -47120,7 +47144,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     };
     mountUsageRoutes(router, () => ctx.usageRouteDeps?.() ?? null);
-    mountFleetUsageRoutes(router, { verifyOperator: token => ctx.verifyDashboardOperatorSession?.(token) === true });
+    mountFleetUsageRoutes(router, { verifyOperator: (_token, req) => pageGate.signedIn(req, 'usage.look') });
     // One merged /subscription-relogin?scope=pool read shared by the blockers and repairs deps (2 s).
     type MobileReloginPool = { blockers?: Array<{ accountId: string; machineId: string; reason: string }>; episodes?: Array<import('./mobileCapacityRoutes.js').RepairView> };
     let mobileReloginPoolCache: { at: number; p: Promise<MobileReloginPool | null> } | null = null;

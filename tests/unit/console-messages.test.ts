@@ -22,7 +22,7 @@ const mostlyEdits = () => Array.from({ length: 60 }, (_, n) => record(n, n % 5 ?
 
 describe('messages page model', () => {
   it('a failed status is not "nothing waits"; the quick count from /health is kept', () => {
-    const p = buildMessagesPage({ ok: false, reason: 'needs your PIN' }, ok({ telegramOrigin: { heldForward: { count: 2 } } }));
+    const p = buildMessagesPage({ ok: false, reason: 'locked', needsUnlock: true }, ok({ telegramOrigin: { heldForward: { count: 2 } } }));
     expect(p).toMatchObject({ ok: false, needsUnlock: true, waiting: '2 messages are still waiting to be sent from this computer.' });
     expect(buildMessagesPage(ok({}), null).ok).toBe(false);
   });
@@ -130,9 +130,9 @@ describe('messages page in a DOM', () => {
     expect(p.main.textContent).toContain('The messages could not be read right now.');
     expect(p.main.textContent).not.toContain('origin-audit');
   });
-  it('an unlock that runs out between the two reads brings the PIN button back at once', async () => {
+  it('an unlock that runs out between the two reads brings the unlock button back at once', async () => {
     const p = await open([record(1)], { failAfter: 0, refuse: 403 });
-    expect(p.main.querySelector('.need-title')!.textContent).toBe('Message records need your PIN');
+    expect(p.main.querySelector('.need-title')!.textContent).toBe('Your message records are locked');
   });
   it('messages behind a long stretch of other records are reached tap by tap, and until then the page does not say there are none', async () => {
     const p = await open([...Array.from({ length: 900 }, (_, n) => record(n, { operationKind: 'editMessageText' })), record(901)]);
@@ -159,12 +159,12 @@ describe('messages page in a DOM', () => {
     expect(p.rows()).toHaveLength(4);
     expect(p.main.textContent).toContain('Older messages could not be read right now.');
   });
-  it('locked: the PIN first, then the log, the count without any detail last, and the list is not asked for', async () => {
+  it('locked: the unlock first, then the log, the count without any detail last, and the list is not asked for', async () => {
     const p = await open([record(1)], { locked: true });
     expect(p.asked).toHaveLength(0);
     expect(p.main.querySelector('#sec-recent')).toBeNull();
     const page = p.main.querySelector('.msg-page')!;
-    expect(page.querySelector('.need-title')!.textContent).toBe('Message records need your PIN');
+    expect(page.querySelector('.need-title')!.textContent).toBe('Your message records are locked');
     expect(page.querySelector('a[href="/dashboard/legacy?tab=origins"]')!.textContent).toContain('Open the message log');
     expect(page.lastElementChild!.textContent).toBe('1 message is still waiting to be sent from this computer.');
   });
@@ -192,7 +192,7 @@ describe('messages page in a DOM', () => {
     const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 15)); };
     await tick(15);
     const doc = dom.window.document;
-    expect(doc.querySelector('.need-title')!.textContent).toBe('Message records need your PIN');
+    expect(doc.querySelector('.need-title')!.textContent).toBe('Your message records are locked');
     (doc.querySelector('.need-card button') as HTMLButtonElement).click();
     await tick(3);
     (doc.querySelector('.pin-input') as HTMLInputElement).value = '123456';

@@ -33,13 +33,13 @@ export function sendOriginHoldResponse(res: Response, error: TelegramOriginHoldE
 }
 export function mountTelegramOriginRoutes(router: Router, deps: {
   runtime: () => TelegramOriginRuntime | null | undefined;
-  verifyOperator: (proof: string | undefined) => boolean;
+  verifyOperator: (proof: string | undefined, req: Request) => boolean;
   setupGreeting?: () => { send: (text: string) => Promise<{ messageId: number }> } | null;
   /** native-conversation-base §3a item 6 — the conversation's own read check (`deviceMayUse`, `read`). */
   mayReadConversation?: (req: Request, ref: string) => boolean;
 }): void {
   const operator = (req: Request, res: Response): boolean => {
-    if (deps.verifyOperator(req.get('X-Instar-Operator-Session'))) return true;
+    if (deps.verifyOperator(req.get('X-Instar-Operator-Session'), req)) return true;
     res.status(403).json({ error: 'operator-audit-scope-required' }); return false;
   };
   router.post('/telegram/origins/native-hook/challenge', (req, res) => {

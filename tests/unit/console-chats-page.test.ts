@@ -874,6 +874,68 @@ describe('Conversations page', () => {
     primaryPath: [{ ref: effort, title: '<b>App work</b>' }], visibleChildCount: 0, source: { platform: 'telegram', conversationId: topicId, title: `T${topicId}` } });
   const GRAPH = { items: [worker(2), worker(4)], partial: false, nextCursor: null };
 
+  it('Inbox keeps the Chief visible and folds Working and Waiting without creating another needs strip', async () => {
+    const { idb } = await seeded();
+    const list = LIST();
+    list.conversations[1].unreadCount = 3;
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...list, pool: { failed: [{ machineId: "m_12345678901234" }] } } };
+      if (c.url === '/pool') return { status: 200, body: { machines: [{ machineId: 'm_12345678901234', nickname: 'Laptop' }] } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
+        { conversationKey: 'telegram:2', state: 'moving', chatActivity: 'working' },
+        { conversationKey: 'telegram:4', state: 'moving', chatActivity: 'waiting' },
+      ] } };
+    }, '#/work/chats', idb);
+    const chip = (name: string) => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === name);
+    await vi.waitFor(() => expect(chip('Inbox')?.hidden).toBe(false), { interval: 10 });
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Could not check Laptop'), { interval: 10 });
+    expect(doc.body.textContent).not.toContain('m_12345678901234');
+    const strips = doc.querySelectorAll('#needsStrip').length;
+    chip('Inbox')!.click();
+    const titles = () => [...doc.querySelectorAll('.chat-row .chat-row-title')].map(n => n.textContent);
+    expect(titles()).toEqual(['Chief of Staff']);
+    const click = (key: string) => doc.querySelector<HTMLButtonElement>('.chat-inbox-toggle[data-section="' + key + '"]')!.click();
+    expect(doc.querySelector('[data-section="working"] .chat-unread[aria-label="3 unread"]')?.textContent).toBe('3');
+    click('working');
+    expect(titles()).toEqual(['Chief of Staff', LIST().conversations[1].title]);
+    click('waiting');
+    expect(titles()).toHaveLength(3);
+    click('other');
+    expect(titles()).toHaveLength(4);
+    expect(new Set(titles()).size).toBe(4);
+    expect(doc.querySelectorAll('#needsStrip')).toHaveLength(strips);
+    chip('All')!.click();
+    expect(doc.querySelector('.chat-inbox-toggle')).toBeNull();
+    expect(titles()).toHaveLength(4);
+  });
+
+  it('Projects keeps a question reachable under a folded project and All returns to one flat row per loaded chat', async () => {
+    const { idb } = await seeded();
+    const href = '#/work/chats?c=telegram%3A4';
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: {
+        ...LIST(), conversations: LIST().conversations.map(r => r.id === 4 ? { ...r, parentConversationKey: 'telegram:3' } : r),
+      } };
+      if (c.url === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
+        { conversationKey: 'telegram:3', title: 'Old name' }, { conversationKey: 'telegram:99', title: '📚 Books' },
+      ] } };
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href));
+    expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('false');
+    expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Loose');
+    expect(doc.querySelector('.chat-project-chat .chat-row-title')?.textContent).toBe('📚 Books');
+    const chip = (name: string) => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === name)!;
+    chip('All').click();
+    expect(doc.querySelectorAll('a.chat-row')).toHaveLength(4);
+    expect(doc.querySelectorAll('.chat-project-row')).toHaveLength(0);
+    chip('Projects').click();
+    expect(localStorage.getItem('instar_chats_list_view')).toBe('grouped');
+    expect(doc.querySelectorAll('#needsStrip')).toHaveLength(1);
+  });
+
   it('grouped: Chief of Staff first, a "Groups" header, each group one collapsed row with folder, count and unread, the rest under "Not in a group yet"; All shows the flat list and is remembered', async () => {
     const { idb, publicKey } = await seeded();
     const { doc } = await boot((c) => {

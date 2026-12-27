@@ -98,6 +98,8 @@ export interface ProjectRow {
   stateSince: string | null;
   /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
   waitFacet: ProjectWaitFacet | null;
+  /** Only positively identified background work can fold in the chat inbox. */
+  chatActivity?: 'working' | 'waiting' | null;
   /** What the project's conversation last worked on, as its own summary says (a model wrote it: never the owner's words). */
   lastWork?: { text: string; at: string };
   /** Project apps (docs/specs/project-apps.md §3.3): present only when the feature is on. */
@@ -228,7 +230,7 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
  * check found nothing new, it is settled the same way. The words name the day of the last message in the project's
  * conversation where that is known. Display only: no verdict changes.
  */
-export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null } {
+export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null; active?: true } {
   const newest = (...xs: Array<string | null | undefined>) => xs.filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
   const seen = newest(r.lastEvidenceChangeAt, r.lastProgressAt);
   const since = r.lastMessageAt ?? seen;
@@ -243,6 +245,7 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   // A `moving` that was only carried forward (the newest check found nothing new) is settled like an unknown one.
   const measuring = items.some((i) => i.measured?.moved);
   const carried = base === 'moving' && !measuring && !!r.lastEvidenceChangeAt && !!r.lastCheckAt && !!happened && happened < r.lastCheckAt;
+  if (base === 'moving' && !carried) return { state: base, stateWords: PROJECT_STATE_WORDS.moving, stateSince: null, active: true };
   if (base !== 'unknown' && !carried) return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
   // An older loop does not send what settles it: keep the old words rather than guess.
   if (r.lastEvidenceChangeAt === undefined) return { state: 'unknown', stateWords: PROJECT_STATE_WORDS.unknown, stateSince: null };
@@ -405,15 +408,24 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const base = projectState(r);
     // The extras (actions, waiting-on-you, stopped) key off the verdict's state; a settled quiet/stalled changes only the words.
     const { items, ...extras } = rowExtras(r, base, ctx);
-    const { state, stateWords, stateSince } = settleState(r, base, items, ctx);
+    const { state, stateWords, stateSince, active } = settleState(r, base, items, ctx);
+    const cards = cardsOf(r.conversationKey);
+    // A moving verdict can describe a hold, an owner decision or even measured completion.
+    // Leave uncertain cases in the ordinary list. The existing owner strip owns all requests.
+    const waitingForYou = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved).length;
+    const canFold = state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
+      && !cards.cards.length && !waitingForYou;
+    const chatActivity: ProjectRow['chatActivity'] = !canFold ? null
+      : r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
+      : active ? 'working' : null;
     return {
       key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords: state === 'paused' && r.pausedBy ? `Paused by you since ${dayWords(r.pausedBy.at, ctx.now, ctx.timeZone)}` : withRestart(stateWords, state, r.conversationKey, ctx), stateSince, lastCheckAt: r.lastCheckAt,
       waitFacet: base === 'moving' && state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
       paused: state === 'paused' && r.pausedBy ? { at: r.pausedBy.at, quote: r.pausedBy.quote, via: r.pausedBy.messageRef.startsWith(APP_REF) ? 'app' as const : 'telegram' as const } : null,
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
-      done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou: items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved).length },
-      ...cardsOf(r.conversationKey),
+      done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou },
+      ...cards, chatActivity,
       conversationKey: r.conversationKey,
       ...extras,
     };

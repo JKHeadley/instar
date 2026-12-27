@@ -121,28 +121,42 @@ describe('Home counts pending proposals (needs-model source skill-learning-propo
 describe('the Learned page in a DOM', () => {
   let dom: JSDOM;
   let reads: Record<string, unknown>;
+  let unlocks: string[];
+  let postAnswer: { ok: boolean; status?: number; reason?: string; data?: Record<string, unknown> };
   let posts: Array<{ url: string; body: unknown }>;
   const answer = (p: string) => (p in reads ? reads[p] : fail());
-  beforeEach(() => {
+  beforeEach(async () => {
     dom = new JSDOM('<!doctype html><body></body></html>', { url: 'http://localhost/dashboard/console/#/settings/learned', pretendToBeVisual: true });
     const w: any = dom.window;
     for (const k of ['document', 'location', 'history', 'HTMLElement', 'Node', 'CSS', 'MutationObserver', 'getSelection', 'requestAnimationFrame', 'cancelAnimationFrame']) if (k in w) (globalThis as any)[k] = w[k];
     (globalThis as any).window = w;
+    (await import('../../dashboard/console/ui.js')).forgetCardProof();
     (globalThis as any).localStorage = w.localStorage;
     (globalThis as any).sessionStorage = w.sessionStorage;
-    // askPin asks /dashboard/unlock-check first; an unreadable check falls back to the PIN box.
-    (globalThis as any).fetch = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' }));
+    // The server as everydayPages.ts answers: an everyday act without a sign-in is sent back, with one it is done. The PIN goes to /dashboard/unlock only.
+    unlocks = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, opts: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
+      const reply = (status: number, data: unknown) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      if (url === '/dashboard/unlock-check') return reply(200, { accepted: true });
+      if (url === '/dashboard/unlock') { unlocks.push(body.pin); return reply(200, { token: 'page', operatorSessionToken: 'signed-in', operatorSessionExpiresAt: new Date(Date.now() + 900_000).toISOString() }); }
+      if (opts.method !== 'POST') return reply(500, {});
+      if (opts.headers?.['X-Instar-Operator-Session'] !== 'signed-in') return reply(403, { error: 'Operator PIN required', proof: 'sign-in' });
+      posts.push({ url, body });
+      return postAnswer.ok ? reply(200, { ok: true }) : reply(postAnswer.status ?? 409, { error: postAnswer.reason, ...postAnswer.data });
+    });
     w.scrollTo = vi.fn();
     w.HTMLElement.prototype.scrollIntoView = vi.fn();
     reads = { '/preferences': ok({ entries: [], total: 0, truncated: false, scope: 'local' }), '/preferences/session-context': ok({ present: false }), '/corrections?limit=20': ok({ records: [], count: 0, totalRecords: 0, nextBefore: null }), '/state/conflicts': off(), '/pool': ok({ enabled: false, machines: [] }) };
     posts = [];
   });
-  async function render(skillsRes: unknown, postResult: unknown = { ok: true, data: { ok: true } }) {
+  async function render(skillsRes: unknown, postResult: typeof postAnswer = { ok: true }) {
+    postAnswer = postResult;
     reads['/skills/learned'] = skillsRes;
     const { renderLearned, _resetLearnedState } = await import('../../dashboard/console/learned.js');
     _resetLearnedState();
     const main = document.createElement('main'); main.id = 'main'; document.body.replaceChildren(main);
-    const ctx = { get: vi.fn(async (p: string) => answer(p)), post: vi.fn(async (url: string, body: unknown) => { posts.push({ url, body: JSON.parse(JSON.stringify(body)) }); return postResult; }), getCommitments: vi.fn(async () => fail()) };
+    const ctx = { get: vi.fn(async (p: string) => answer(p)), getCommitments: vi.fn(async () => fail()) };
     await renderLearned(main, ctx);
     await new Promise((r) => setTimeout(r, 0));
     return main;
@@ -192,7 +206,7 @@ describe('the Learned page in a DOM', () => {
     expect(posts).toEqual([]);
   });
 
-  it('Agree asks for the PIN and sends it in that one request; Disagree sends the chosen reason tag too; a refusal shows the server’s words', async () => {
+  it('Agree asks for the PIN once to sign in and goes without it; Disagree then asks nothing and sends the chosen reason; a refusal shows the server’s words', async () => {
     const main = await render(ok(status()));
     (main.querySelector('button[data-agree]') as HTMLButtonElement).click();
     await tick(); await tick();
@@ -201,19 +215,17 @@ describe('the Learned page in a DOM', () => {
     pin.value = '246810';
     (document.querySelector('.sheet form') as HTMLFormElement).dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
     await tick(); await tick();
-    expect(posts).toEqual([{ url: '/skills/learned/proposals/weekly-ci-health/agree', body: { pin: '246810' } }]);
+    expect(posts).toEqual([{ url: '/skills/learned/proposals/weekly-ci-health/agree', body: {} }]);
+    expect(unlocks).toEqual(['246810']);
     expect(main.querySelector('.skill-proposal .action-status')!.textContent).toBe('Agreed. Noted for the next review.');
 
-    const again = await render(ok(status()), { ok: false, reason: 'Incorrect PIN' });
+    const again = await render(ok(status()), { ok: false, reason: 'not-found' });
     (again.querySelector('select[data-reason]') as HTMLSelectElement).value = 'wrong steps';
     (again.querySelector('button[data-disagree]') as HTMLButtonElement).click();
     await tick(); await tick();
-    const pin2 = document.querySelector('.sheet .pin-input') as HTMLInputElement;
-    pin2.value = '000000';
-    (document.querySelector('.sheet form') as HTMLFormElement).dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-    await tick(); await tick();
-    expect(posts[1]).toEqual({ url: '/skills/learned/proposals/weekly-ci-health/disagree', body: { pin: '000000', reason: 'wrong steps' } });
-    expect(again.querySelector('.skill-proposal .action-status')!.textContent).toBe('Incorrect PIN');
+    expect(document.querySelector('.pin-input')).toBeNull();
+    expect(posts[1]).toEqual({ url: '/skills/learned/proposals/weekly-ci-health/disagree', body: { reason: 'wrong steps' } });
+    expect(again.querySelector('.skill-proposal .action-status')!.textContent).toBe('not-found');
     expect((again.querySelector('button[data-agree]') as HTMLButtonElement).disabled).toBe(false); // can try again
   });
 });
