@@ -26,7 +26,7 @@ export type CodexNeverStartedDecision =
 export function codexNeverStartedDecision(history: readonly number[], nowMs: number, exhaustedReported: boolean): CodexNeverStartedDecision {
   const last = history.length ? history[history.length - 1] : undefined;
   if (last !== undefined && nowMs - last < CODEX_NEVER_STARTED_REFLAG_MS) return { kind: 'wait' };
-  if (history.length >= CODEX_NEVER_STARTED_MAX_RESTARTS) return { kind: 'exhausted', firstTime: !exhaustedReported };
+  if (history.length > CODEX_NEVER_STARTED_MAX_RESTARTS) return { kind: 'exhausted', firstTime: !exhaustedReported };
   return { kind: 'restart', history: [...history, nowMs] };
 }
 

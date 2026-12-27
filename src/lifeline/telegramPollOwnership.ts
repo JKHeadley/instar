@@ -26,5 +26,5 @@ export interface PollOwnershipConfig {
  * `multiMachine.telegramPolling === false` suppresses the poll (a standby).
  */
 export function shouldOwnTelegramPoll(config: PollOwnershipConfig | undefined | null): boolean {
-  return config?.multiMachine?.telegramPolling !== false;
+  return config?.multiMachine?.telegramPolling === true;
 }

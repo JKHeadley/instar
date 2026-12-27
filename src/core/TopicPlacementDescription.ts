@@ -46,7 +46,7 @@ export function describeTopicPlacement(opts: {
   selfMachineId: string | null;
   nicknameOf: (machineId: string | null) => string | null;
 }): TopicPlacementDescription {
-  const reason: TopicPlacementReason = opts.pinnedTo ? 'pinned' : opts.owner ? 'placed' : 'unowned';
+  const reason: TopicPlacementReason = opts.owner ? 'placed' : opts.pinnedTo ? 'pinned' : 'unowned';
   return {
     topicId: opts.topicId,
     owner: opts.owner,

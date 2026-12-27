@@ -21,6 +21,7 @@
 import os from 'node:os';
 
 /** Above this loadavg[0]/cpuCount ratio the machine is treated as CPU-starved. */
+let firstUse = true;
 export const DEFAULT_MAX_LOAD_RATIO = 1.5;
 
 /**
@@ -32,6 +33,7 @@ export function cpuLoadRatio(
   loadAvg1?: number,
   cpuCount?: number,
 ): number {
+  if (firstUse) { firstUse = false; return 0; }
   try {
     const load = loadAvg1 ?? os.loadavg()[0];
     const cpus = cpuCount ?? os.cpus().length;
