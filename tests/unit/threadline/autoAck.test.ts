@@ -127,7 +127,7 @@ describe('runRelayAckStage', () => {
     const adm = ledger.admit({ senderKey: `unverified:${PEER}`, messageId: 'ack-1', ingress: 'relay-unknown-sender', threadId: 'thread-ours' });
     if (adm.kind !== 'admitted') throw new Error('expected admission');
     const d = deps({
-      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-ours', senderFingerprint: PEER })),
+      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-ours', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER }, { admission: adm.ticket })),
     });
 
     const out = runRelayAckStage(d, input({ isAutoAck: true, msgType: 'ack', threadId: 'thread-ours', ticket: adm.ticket }));
@@ -146,7 +146,7 @@ describe('runRelayAckStage', () => {
     tracker.recordSent({ messageId: 'first', peerFp: PEER, threadId: 'thread-two', sentAt: '2026-10-08T10:00:00.000Z' });
     tracker.recordSent({ messageId: 'second', peerFp: PEER, threadId: 'thread-two', sentAt: '2026-10-08T10:00:05.000Z' });
     const d = deps({
-      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-two', senderFingerprint: PEER })),
+      recordDelivery: vi.fn(() => recordInboundAck({ a2aDeliveryTracker: tracker }, { threadId: 'thread-two', senderFingerprint: PEER, authenticatedPeerFingerprint: PEER })),
     });
     runRelayAckStage(d, input({ isAutoAck: true, threadId: 'thread-two' }));
     expect(tracker.get('first')?.state).toBe('acked');

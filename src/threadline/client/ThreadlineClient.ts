@@ -674,6 +674,7 @@ export class ThreadlineClient extends EventEmitter {
     callerMessageId?: string,
     resend?: boolean,
     ack?: KindedAckWire,
+    inReplyTo?: string,
   ): string {
     if (!this.relayClient || !this.identity) {
       throw new Error('Not connected');
@@ -688,6 +689,7 @@ export class ThreadlineClient extends EventEmitter {
       // control op or a delivery ack is not chat and says nothing about it.
       ...(type === 'chat' ? { ackKinds: ACK_KINDS_VERSION } : {}),
       ...(ack ? { ack } : {}),
+      ...(inReplyTo !== undefined ? { inReplyTo } : {}),
     });
 
     // Send as a raw envelope through the relay
@@ -716,25 +718,27 @@ export class ThreadlineClient extends EventEmitter {
     threadId?: string,
     messageId?: string,
     resend?: boolean,
+    inReplyTo?: string,
   ): string {
     // A peer paired by invite is always sent encrypted, to the PINNED key, whether or not the
     // relay has given us its keys this session (never a silent plaintext downgrade).
     // If that send cannot be built or handed to the relay, it FAILS: it never falls through to
     // the plaintext / relay-key paths below (spec D9).
     // Enforce fails CLOSED: an unresolvable or malformed pin throws too.
+    const replyContent = { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}) };
     const pinned = this.resolveEncryptTo(recipientId, 'send');
     if (pinned.kind !== 'none') {
-      return this.sendPinnedOrFail(recipientId, pinned, resend ? { content, resend: true } : { content }, threadId, messageId);
+      return this.sendPinnedOrFail(recipientId, pinned, replyContent, threadId, messageId);
     }
 
     // If we know the agent's keys, use encrypted send
     const known = this.knownAgents.get(recipientId);
     if (known?.publicKey && known?.x25519PublicKey) {
-      return this.sendEncryptedKnown(recipientId, content, threadId, messageId, resend);
+      return this.sendEncryptedKnown(recipientId, replyContent, threadId, messageId, resend);
     }
 
     // Otherwise, use plaintext relay send (already resolved above: not a pinned peer)
-    return this.sendPlaintextRaw('chat', recipientId, content, threadId, messageId, resend);
+    return this.sendPlaintextRaw('chat', recipientId, content, threadId, messageId, resend, undefined, inReplyTo);
   }
 
   /**
@@ -751,9 +755,10 @@ export class ThreadlineClient extends EventEmitter {
     threadId?: string,
     callerMessageId?: string,
     resend?: boolean,
+    inReplyTo?: string,
   ): { messageId: string; threadId: string } {
     this.lastWireThreadId = null;
-    const messageId = this.sendAuto(recipientId, content, threadId, callerMessageId, resend);
+    const messageId = this.sendAuto(recipientId, content, threadId, callerMessageId, resend, inReplyTo);
     const wireThreadId = this.lastWireThreadId as string | null;
     return { messageId, threadId: wireThreadId ?? threadId ?? messageId };
   }
@@ -772,8 +777,9 @@ export class ThreadlineClient extends EventEmitter {
     threadId?: string,
     callerMessageId?: string,
     resend?: boolean,
+    inReplyTo?: string,
   ): { messageId: string; threadId: string } {
-    return this.sendToPinned(recipientId, pinnedIdentityPubHex, resend ? { content, resend: true } : { content }, threadId, callerMessageId);
+    return this.sendToPinned(recipientId, pinnedIdentityPubHex, { content, ...(resend ? { resend: true } : {}), ...(inReplyTo !== undefined ? { inReplyTo } : {}) }, threadId, callerMessageId);
   }
 
   /**

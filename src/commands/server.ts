@@ -25183,7 +25183,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           // once routing has an outcome — see relayAck below.
           const recordRelayDelivery = () => recordInboundAck(
             { a2aDeliveryTracker },
-            { threadId: msg.threadId, senderFingerprint, senderName: senderName ?? null },
+            { threadId: msg.threadId, senderFingerprint, senderName: senderName ?? null,
+              authenticatedPeerFingerprint: decision.reason === "probe" ? undefined : senderFingerprint,
+              ...(msg.content && typeof msg.content === "object" && Object.prototype.hasOwnProperty.call(msg.content, "inReplyTo")
+                ? { inReplyTo: (msg.content as { inReplyTo: unknown }).inReplyTo } : {}),
+            },
+            { admission: ledgerTicket },
           );
           // ACT-091: any hand-off can reach no live consumer (a reaped topic
           // session, a refused or queued spawn, a listener gone stale), so
@@ -26217,6 +26222,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               ? createOutboxRedeliver({
                   readOutboxEntry: (id) => listenerManager!.readCanonicalOutboxEntry(id),
                   sendAuto: (...args) => threadlineRelayClient!.sendAuto(...args),
+                  recordRedelivery: (entry, copyId) => {
+                    a2aDeliveryTracker!.recordRedeliveryCopy(entry.messageId, copyId, entry.peerFp, entry.threadId);
+                  },
                 })
               : undefined,
             // Peer-dark LIVE: no owner item (a queued peer is not an owner ask); the sender's

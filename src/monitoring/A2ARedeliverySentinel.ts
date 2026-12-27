@@ -70,15 +70,19 @@ export type A2ARedeliverFn = (entry: A2ADeliveryEntry) => Promise<boolean> | boo
  * went on the wire, and the entry stays awaiting-ack. Any other error propagates (the sweep logs it).
  */
 export function createOutboxRedeliver(deps: {
-  readOutboxEntry: (messageId: string) => { text: string; threadId?: string } | null | undefined;
-  sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean) => unknown;
+  readOutboxEntry: (messageId: string) => { text: string; threadId?: string; inReplyTo?: string } | null | undefined;
+  sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean, inReplyTo?: string) => unknown;
+  recordRedelivery: (entry: A2ADeliveryEntry, copyId: string) => void;
 }): A2ARedeliverFn {
   return (entry) => {
     const stored = deps.readOutboxEntry(entry.messageId);
     if (!stored) return false;
     try {
       // The relay rejects recently used IDs. Mark the copy while letting the client mint a fresh ID.
-      deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
+      const copyId = stored.inReplyTo !== undefined
+        ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo)
+        : deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
+      if (typeof copyId === 'string') deps.recordRedelivery(entry, copyId);
     } catch (err) {
       if (isEncryptToPinnedSendError(err)) return false;
       throw err;

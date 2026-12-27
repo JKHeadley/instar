@@ -32,6 +32,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { isValidMessageId } from './InboundIdLedger.js';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import fs from 'node:fs';
@@ -201,6 +202,12 @@ CREATE INDEX IF NOT EXISTS idx_a2a_delivery_peer ON a2a_delivery(peer_fp);
 CREATE INDEX IF NOT EXISTS idx_a2a_delivery_state ON a2a_delivery(state);
 CREATE INDEX IF NOT EXISTS idx_a2a_delivery_state_sent ON a2a_delivery(state, sent_at);
 CREATE INDEX IF NOT EXISTS idx_a2a_delivery_peer_state ON a2a_delivery(peer_fp, state);
+CREATE TABLE IF NOT EXISTS a2a_redelivery_copies (
+  copy_id TEXT PRIMARY KEY,
+  original_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_redelivery_original ON a2a_redelivery_copies(original_id);
 CREATE TABLE IF NOT EXISTS a2a_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -388,6 +395,81 @@ export class A2ADeliveryTracker {
     }
   }
 
+  /** Select one eligible same-peer row without changing it; the admission ledger commits the choice. */
+  selectReplyAck(peer: string, thread: string | undefined, reference: unknown, supplied: boolean, cutoff: string): string | null {
+    if (supplied) {
+      return this.selectExactReplyAck(reference, thread, cutoff, peer)?.message_id ?? null;
+    }
+    if (!thread) return null;
+    const row = this.db.prepare(`SELECT message_id FROM a2a_delivery WHERE peer_fp=? AND thread_id=?
+      AND state IN ('awaiting-ack','escalated','unconfirmed') AND sent_at<=?
+      ORDER BY held_state IS NOT NULL, sent_at ASC LIMIT 1`).get(peer, thread, cutoff) as { message_id: string } | undefined;
+    return row?.message_id ?? null;
+  }
+
+  /** Only the local server records copy IDs; an inbound assertion never creates an association. */
+  recordRedeliveryCopy(originalId: string, copyId: string, peer: string, thread: string | null, at = nowIso()): boolean {
+    if (!isValidMessageId(copyId) || !isValidMessageId(originalId) || !peer || !thread) return false;
+    return this.db.prepare(`INSERT OR IGNORE INTO a2a_redelivery_copies(copy_id,original_id,created_at)
+      SELECT ?,message_id,? FROM a2a_delivery WHERE message_id=? AND peer_fp=? AND thread_id=?
+      AND state IN ('awaiting-ack','escalated','unconfirmed')
+      AND NOT EXISTS (SELECT 1 FROM a2a_delivery WHERE message_id=?)`)
+      .run(copyId, at, originalId, peer, thread, copyId).changes > 0;
+  }
+
+  /** Direct IDs retain the authenticated cross-thread contract. Copies require the original thread. */
+  private selectExactReplyAck(reference: unknown, thread: string | undefined, cutoff: string, peer?: string): { message_id: string; peer_fp: string } | null {
+    if (!isValidMessageId(reference)) return null;
+    const row = this.db.prepare(`SELECT message_id,peer_fp,thread_id,state,sent_at FROM a2a_delivery WHERE message_id=?`)
+      .get(reference) as { message_id: string; peer_fp: string; thread_id: string | null; state: string; sent_at: string } | undefined;
+    if (row) {
+      if (peer !== undefined ? row.peer_fp !== peer : !thread || row.thread_id !== thread) return null;
+      return ['awaiting-ack', 'escalated', 'unconfirmed'].includes(row.state) && row.sent_at <= cutoff ? row : null;
+    }
+    if (!thread) return null;
+    const copy = this.db.prepare(`SELECT d.message_id,d.peer_fp FROM a2a_redelivery_copies c
+      JOIN a2a_delivery d ON d.message_id=c.original_id WHERE c.copy_id=? AND c.created_at<=?
+      AND d.thread_id=? AND (? IS NULL OR d.peer_fp=?)
+      AND d.state IN ('awaiting-ack','escalated','unconfirmed') AND d.sent_at<=?`)
+      .get(reference, cutoff, thread, peer ?? null, peer ?? null, cutoff) as { message_id: string; peer_fp: string } | undefined;
+    return copy ?? null;
+  }
+
+  /** Local checking-off accounting uses the exact same-thread row when supplied; never peer proof. */
+  selectLocalThreadAck(thread: string, cutoff: string, reference?: unknown, supplied = false): { peer: string; messageId: string; admittedAt: string } | null {
+    if (supplied) {
+      const row = this.selectExactReplyAck(reference, thread, cutoff);
+      return row ? { peer: row.peer_fp, messageId: row.message_id, admittedAt: cutoff } : null;
+    }
+    const row = this.db.prepare(`SELECT message_id,peer_fp FROM a2a_delivery WHERE thread_id=?
+      AND state IN ('awaiting-ack','escalated','unconfirmed') AND sent_at<=?
+      ORDER BY held_state IS NOT NULL, sent_at ASC LIMIT 1`).get(thread, cutoff) as { message_id: string; peer_fp: string } | undefined;
+    return row ? { peer: row.peer_fp, messageId: row.message_id, admittedAt: cutoff } : null;
+  }
+
+  /** Ledger disabled/unrecorded: one atomic peer-bound update, without replay suppression. */
+  recordUnrecordedReplyAck(peer: string, thread: string | undefined, reference: unknown, supplied: boolean, cutoff: string): boolean {
+    return this.db.transaction(() => {
+      const id = this.selectReplyAck(peer, thread, reference, supplied, cutoff);
+      return id ? this.recordSelectedReplyAck({ peer, messageId: id, admittedAt: cutoff }) : false;
+    }).immediate();
+  }
+
+  /** Same bounds without a ledger: selection and update are one transaction, without replay suppression. */
+  recordUnrecordedLocalReplyAck(thread: string, reference: unknown, supplied: boolean, cutoff: string): boolean {
+    return this.db.transaction(() => {
+      const choice = this.selectLocalThreadAck(thread, cutoff, reference, supplied);
+      return choice ? this.recordSelectedReplyAck(choice) : false;
+    }).immediate();
+  }
+
+  /** Recording only: exact ID, proven peer and first-admission cutoff, even on a replay. */
+  recordSelectedReplyAck(selection: { peer: string; messageId: string; admittedAt: string }): boolean {
+    return this.db.prepare(`UPDATE a2a_delivery SET state='acked', acked_at=? WHERE message_id=? AND peer_fp=?
+      AND state IN ('awaiting-ack','escalated','unconfirmed') AND sent_at<=?`)
+      .run(nowIso(), selection.messageId, selection.peer, selection.admittedAt).changes > 0;
+  }
+
   /**
    * Record a peer's PROCESSED-ack for a specific outbound message — the real
    * "delivered" signal. Flips 'awaiting-ack'/'escalated' → 'acked'. Idempotent;
@@ -558,6 +640,8 @@ export class A2ADeliveryTracker {
     ).run(retentionCutoff);
     this.prunedTotal += pruned.changes;
     this.lastPruned = pruned.changes;
+    this.db.prepare(`DELETE FROM a2a_redelivery_copies WHERE NOT EXISTS
+      (SELECT 1 FROM a2a_delivery d WHERE d.message_id=a2a_redelivery_copies.original_id)`).run();
     // a2a-required-acknowledgment D5: closed watch rows go after 14 days.
     this.ackStore.sweep(nowMs);
     return rows.map((r) => ({

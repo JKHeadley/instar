@@ -78,6 +78,9 @@ describe('A2ARedeliverySentinel redeliver wiring (real outbox + relay)', () => {
       redeliver: createOutboxRedeliver({
         readOutboxEntry: id => lsm.readCanonicalOutboxEntry(id),
         sendAuto: (...args) => { sends.push(args); return 'mid'; },
+        recordRedelivery: (entry, copyId) => {
+          tracker.recordRedeliveryCopy(entry.messageId, copyId, entry.peerFp, entry.threadId);
+        },
       }),
       now: () => NOW,
     }, { enabled: true, ttlMs: 6 * 3600_000, maxAttempts: 5, backoffBaseMs: 60_000, maxRedrivesPerTick: 10, sweepIntervalMs: 60_000 });

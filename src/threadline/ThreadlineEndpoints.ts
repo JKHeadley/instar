@@ -918,7 +918,9 @@ export function createThreadlineRoutes(
           // The signature-derived fingerprint, never the name header (threadline-http-peer-trust §3).
           senderFingerprint: (req as VerifiedRequest).threadlineVerifiedFingerprint ?? verifiedSender,
           senderName: verifiedSender ?? null,
-        });
+          authenticatedPeerFingerprint: (req as VerifiedRequest).threadlineVerifiedFingerprint,
+          ...(Object.prototype.hasOwnProperty.call(body.message ?? {}, "inReplyTo") ? { inReplyTo: body.message.inReplyTo } : {}),
+        }, { admission: ticket });
       } catch { /* @silent-fallback-ok: recording-only — never block inbound routing */ }
 
       // Ack stage (docs/specs/a2a-ack-never-acked.md). INVARIANT: an ack is never

@@ -36,6 +36,9 @@ import {
   PEER_HANDOFF_NOTICE,
   type InboundIdLedgerController,
 } from '../../../src/threadline/InboundIdLedger.js';
+import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
+import { recordInboundAck } from '../../../src/threadline/recordInboundAck.js';
+import { createOutboxRedeliver } from '../../../src/monitoring/A2ARedeliverySentinel.js';
 import { runRelayInboundWithLedger, createPeerHandoffAnnotator, admitRelayInbound } from '../../../src/threadline/inboundIdLedgerWiring.js';
 import { AgentServer } from '../../../src/server/AgentServer.js';
 import { BackupManager } from '../../../src/core/BackupManager.js';
@@ -85,6 +88,7 @@ describe('inbound-id ledger — production path is alive', () => {
   let stateDir: string;
   let boot: Awaited<ReturnType<typeof bootstrapThreadline>>;
   let controller: InboundIdLedgerController;
+  let tracker: A2ADeliveryTracker;
   let projectA: TempProject;
   let projectB: TempProject;
   let serverA: AgentServer;
@@ -121,13 +125,23 @@ describe('inbound-id ledger — production path is alive', () => {
     expect(controller.current()).not.toBeNull();
     expect(fs.existsSync(resolveInboundIdLedgerPath(stateDir, 'ledger-agent'))).toBe(true);
 
+    tracker = A2ADeliveryTracker.openMemory();
     boot = await bootstrapThreadline({ agentName: 'ledger-agent', stateDir, projectDir, port: 4040, relayEnabled: true, relayUrl });
     expect(boot.relayClient?.connectionState).toBe('connected');
     boot.relayClient!.on('gate-passed', (decision) => {
       void runRelayInboundWithLedger(
         decision,
-        { ledger: () => controller.current(), tracker: () => null, extractMessageId: (m) => InboundMessageGate.extractMessageId(m as never) },
-        async (ticket, notice) => { handled.push({ notice }); ticket?.recordHandoff('listener'); },
+        { ledger: () => controller.current(), tracker: () => tracker, extractMessageId: (m) => InboundMessageGate.extractMessageId(m as never) },
+        async (ticket, notice) => {
+          const content = decision.message?.content;
+          recordInboundAck({ a2aDeliveryTracker: tracker }, {
+            threadId: decision.message?.threadId,
+            authenticatedPeerFingerprint: decision.message?.from,
+            ...(content && typeof content === 'object' && Object.prototype.hasOwnProperty.call(content, 'inReplyTo')
+              ? { inReplyTo: (content as { inReplyTo: unknown }).inReplyTo } : {}),
+          }, { admission: ticket });
+          handled.push({ notice }); ticket?.recordHandoff('listener');
+        },
       );
     });
 
@@ -153,6 +167,7 @@ describe('inbound-id ledger — production path is alive', () => {
     controllerB?.close();
     await boot?.shutdown();
     controller?.close();
+    tracker?.close();
     await relay.stop();
     projectA?.cleanup();
     projectB?.cleanup();
@@ -168,16 +183,20 @@ describe('inbound-id ledger — production path is alive', () => {
       { acquireAllowed: () => true },
     );
     await peer.connect();
+    tracker.recordSent({ messageId: 'older-question', peerFp, threadId: 'question-thread', sentAt: '2020-01-01T00:00:00.000Z' });
+    tracker.recordSent({ messageId: 'exact-question', peerFp, threadId: 'question-thread', sentAt: '2020-01-01T00:01:00.000Z' });
     const messageId = `e2e-${Date.now()}`;
     peer.sendMessage({
       from: peerFp, to: boot.relayClient!.fingerprint!, threadId: 'thread-e2e', messageId,
-      payload: Buffer.from(JSON.stringify({ text: 'hello over the relay', type: 'chat' })).toString('base64'),
+      payload: Buffer.from(JSON.stringify({ text: 'hello over the relay', type: 'chat', inReplyTo: 'exact-question' })).toString('base64'),
       timestamp: new Date().toISOString(),
     } as never);
     const key = `unverified:${peerFp}`;
     await waitFor(() => controller.current()!.getRow(key, messageId)?.disposition === 'handed-off');
     expect(controller.current()!.getRow(key, messageId)).toMatchObject({ ingress: 'relay-unknown-sender', path: 'listener', readmissions: 0 });
     expect(handled[handled.length - 1].notice).toBeNull();
+    expect(tracker.get('exact-question')?.state).toBe('acked');
+    expect(tracker.get('older-question')?.state).toBe('awaiting-ack');
 
     // A relay-flushed queued copy of the same id (the relay refuses a live same-id
     // resend inside its replay window, so re-emit the gate-passed frame it would
@@ -190,6 +209,41 @@ describe('inbound-id ledger — production path is alive', () => {
     await waitFor(() => handled.length >= 2);
     expect(handled[handled.length - 1].notice).toBe(RESENT_COPY_NOTICE);
     peer.disconnect();
+  });
+
+  it('a real relay reply naming the fresh resend settles its original row only', async () => {
+    const id = generateIdentityKeyPair();
+    const fp = computeFingerprint(id.publicKey);
+    const peer = new RelayClient(
+      { relayUrl, name: `copy-peer-${process.pid}`, framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
+      { fingerprint: fp, publicKey: id.publicKey, privateKey: id.privateKey, x25519PublicKey: deriveX25519PublicKey(id.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
+    );
+    await peer.connect();
+    try {
+      tracker.recordSent({ messageId: 'copy-older', peerFp: fp, threadId: 'copy-work', sentAt: '2020-01-01T00:00:00.000Z' });
+      tracker.recordSent({ messageId: 'copy-question', peerFp: fp, threadId: 'copy-work', sentAt: '2020-01-01T00:01:00.000Z' });
+      let copyId = '';
+      const redeliver = createOutboxRedeliver({
+        readOutboxEntry: () => ({ text: 'fictional resend', threadId: 'copy-work' }),
+        sendAuto: (...args) => boot.relayClient!.sendAuto(...args),
+        recordRedelivery: (entry, freshId) => {
+          copyId = freshId;
+          tracker.recordRedeliveryCopy(entry.messageId, freshId, entry.peerFp, entry.threadId);
+        },
+      });
+      expect(redeliver(tracker.get('copy-question')!)).toBe(true);
+      expect(copyId).not.toBe('');
+      const answerId = `copy-answer-${Date.now()}`;
+      peer.sendMessage({
+        from: fp, to: boot.relayClient!.fingerprint!, threadId: 'copy-work', messageId: answerId,
+        payload: Buffer.from(JSON.stringify({ text: 'fictional reply', type: 'chat', inReplyTo: copyId })).toString('base64'),
+        timestamp: new Date().toISOString(),
+      } as never);
+      await waitFor(() => controller.current()!.getRow(`unverified:${fp}`, answerId)?.disposition === 'handed-off');
+      expect(tracker.get('copy-question')?.state).toBe('acked');
+      expect(tracker.get('copy-older')?.state).toBe('awaiting-ack');
+    } finally { peer.disconnect(); }
   });
 
   it('the server advertises the capability per probe and serves the read route (200, not 503)', async () => {

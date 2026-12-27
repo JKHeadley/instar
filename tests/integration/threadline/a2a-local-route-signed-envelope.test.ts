@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
 import { AgentServer } from '../../../src/server/AgentServer.js';
 import { MessageStore } from '../../../src/messaging/MessageStore.js';
 import { MessageFormatter } from '../../../src/messaging/MessageFormatter.js';
@@ -66,6 +67,7 @@ describe('/messages/relay-agent — signed envelope (real route)', () => {
   let project: TempProject;
   let config: InstarConfig;
   let server: AgentServer;
+  let tracker: A2ADeliveryTracker;
   let app: ReturnType<AgentServer['getApp']>;
   let messageStore: MessageStore;
   let messageRouter: MessageRouter;
@@ -86,7 +88,9 @@ describe('/messages/relay-agent — signed envelope (real route)', () => {
     messageRouter = new MessageRouter(messageStore, delivery, { localAgent: NAME, localMachine: 'test-machine', serverUrl: 'http://localhost:0' });
     token = generateAgentToken(NAME);
     config = configFor(project);
+    tracker = A2ADeliveryTracker.openMemory();
     server = new AgentServer({
+      a2aDeliveryTracker: tracker,
       config,
       sessionManager: createMockSessionManager() as never,
       state: project.state,
@@ -103,6 +107,7 @@ describe('/messages/relay-agent — signed envelope (real route)', () => {
 
   afterAll(async () => {
     await server?.stop();
+    tracker?.close();
     await messageStore?.destroy();
     deleteAgentToken(NAME);
     project?.cleanup();
@@ -137,6 +142,76 @@ describe('/messages/relay-agent — signed envelope (real route)', () => {
   };
 
   // ── off ──────────────────────────────────────────────────────────────────
+  it('both default gates off preserve local settlement and accept an exact same-thread reference', async () => {
+    setMode(undefined, false);
+    (config.threadline as Record<string, unknown>).inboundIdLedger = { enabled: false };
+    try {
+      expect(ledger()).toBeNull();
+      tracker.recordSent({ messageId: 'default-older', peerFp: alice.fingerprint, threadId: 'default-work', sentAt: '2020-01-01T00:00:00.000Z' });
+      tracker.recordSent({ messageId: 'default-newer', peerFp: alice.fingerprint, threadId: 'default-work', sentAt: '2020-01-01T00:01:00.000Z' });
+      const ordinary = makeLocalEnvelope(alice.name, NAME, { threadId: 'default-work', body: 'fictional default answer' });
+      await post(ordinary).expect(200);
+      expect(tracker.get('default-older')?.state).toBe('acked');
+      expect(tracker.get('default-newer')?.state).toBe('awaiting-ack');
+      const exact = makeLocalEnvelope(alice.name, NAME, { threadId: 'default-work', body: 'fictional unproven exact answer' });
+      await post({ ...exact, message: { ...exact.message, inReplyTo: 'default-newer' } }).expect(200);
+      expect(tracker.get('default-newer')?.state).toBe('acked');
+    } finally { (config.threadline as Record<string, unknown>).inboundIdLedger = undefined; }
+  });
+
+  it('checking off with the ledger on records an exact newer-row choice across local retry', async () => {
+    setMode({ enabled: false });
+    (config.threadline as Record<string, unknown>).inboundIdLedger = { enabled: true };
+    try {
+      tracker.recordSent({ messageId: 'recorded-local-first', peerFp: alice.fingerprint, threadId: 'recorded-local-work', sentAt: '2020-01-01T00:00:00.000Z' });
+      tracker.recordSent({ messageId: 'recorded-local-second', peerFp: alice.fingerprint, threadId: 'recorded-local-work', sentAt: '2020-01-01T00:01:00.000Z' });
+      const envelope = makeLocalEnvelope(alice.name, NAME, { threadId: 'recorded-local-work', body: 'fictional recorded local answer' });
+      const exact = { ...envelope, message: { ...envelope.message, inReplyTo: 'recorded-local-second' } };
+      await post(exact).expect(200); await post(exact).expect(200);
+      expect(tracker.get('recorded-local-first')?.state).toBe('awaiting-ack');
+      expect(tracker.get('recorded-local-second')?.state).toBe('acked');
+    } finally { (config.threadline as Record<string, unknown>).inboundIdLedger = undefined; }
+  });
+
+  it('a failed local check in observation mode cannot act as checking off', async () => {
+    setMode({ enabled: true, dryRun: true });
+    tracker.recordSent({ messageId: 'failed-check-row', peerFp: alice.fingerprint, threadId: 'failed-check-work', sentAt: '2020-01-01T00:00:00.000Z' });
+    await post(makeLocalEnvelope(alice.name, NAME, { threadId: 'failed-check-work', body: 'fictional failed check' })).expect(200);
+    expect(tracker.get('failed-check-row')?.state).toBe('awaiting-ack');
+  });
+
+  it('a signed local exact answer settles the newer row and leaves the older row waiting', async () => {
+    setMode({ enabled: true, dryRun: false });
+    tracker.recordSent({ messageId: 'exact-older', peerFp: alice.fingerprint, threadId: 'work', sentAt: '2020-01-01T00:00:00.000Z' });
+    tracker.recordSent({ messageId: 'exact-newer', peerFp: alice.fingerprint, threadId: 'work', sentAt: '2020-01-01T00:01:00.000Z' });
+    const env = makeLocalEnvelope(alice.name, NAME, { threadId: 'work', body: 'a fictional exact answer' });
+    const withReference = { ...env, message: { ...env.message, inReplyTo: 'exact-newer' } };
+    await post(signEnvelope(withReference, alice)).expect(200);
+    expect(tracker.get('exact-newer')?.state).toBe('acked');
+    expect(tracker.get('exact-older')?.state).toBe('awaiting-ack');
+  });
+
+  it('checking off accepts an unsigned exact same-thread answer but never one from another thread', async () => {
+    setMode(undefined, false);
+    tracker.recordSent({ messageId: 'off-exact-row', peerFp: alice.fingerprint, threadId: 'off-exact-work', sentAt: '2020-01-01T00:00:00.000Z' });
+    const wrong = makeLocalEnvelope(alice.name, NAME, { threadId: 'other-off-work', body: 'fictional wrong-thread answer' });
+    await post({ ...wrong, message: { ...wrong.message, inReplyTo: 'off-exact-row' } }).expect(200);
+    expect(tracker.get('off-exact-row')?.state).toBe('awaiting-ack');
+    const right = makeLocalEnvelope(alice.name, NAME, { threadId: 'off-exact-work', body: 'fictional same-thread answer' });
+    await post({ ...right, message: { ...right.message, inReplyTo: 'off-exact-row' } }).expect(200);
+    expect(tracker.get('off-exact-row')?.state).toBe('acked');
+  });
+
+  it.each([true, false])('unsigned exact replies cannot settle with checking enabled and dryRun=%s', async dryRun => {
+    setMode({ enabled: true, dryRun });
+    const id = `unsigned-exact-${dryRun}`;
+    const thread = `unsigned-work-${dryRun}`;
+    tracker.recordSent({ messageId: id, peerFp: alice.fingerprint, threadId: thread, sentAt: '2020-01-01T00:00:00.000Z' });
+    const env = makeLocalEnvelope(alice.name, NAME, { threadId: thread, body: 'fictional unsigned exact answer' });
+    await post({ ...env, message: { ...env.message, inReplyTo: id } }).expect(dryRun ? 200 : 401);
+    expect(tracker.get(id)?.state).toBe('awaiting-ack');
+  });
+
   it('off: the field is not read — an unsigned envelope is delivered, the answer carries no signature block, nothing is counted', async () => {
     setMode(undefined, false);
     const before = await block();

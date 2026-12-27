@@ -254,6 +254,8 @@ export class ListenerSessionManager {
     messageId?: string;
     /** Exact canonical inbound this message answers. */
     inReplyTo?: string;
+    /** Server-validated inferred completion, local recovery only; never retry metadata. */
+    authorizationReplyTo?: string;
     /** Delivery outcome from /threadline/relay-send (e.g. "accepted", "queued (no live session)"). */
     outcome?: string;
   }): InboxEntry & { to: string; recipientName: string; outcome?: string } {
@@ -269,6 +271,7 @@ export class ListenerSessionManager {
       recipientName: opts.recipientName,
       outcome: opts.outcome,
       inReplyTo: opts.inReplyTo,
+      ...(opts.inReplyTo !== undefined ? { replyReferenceExplicit: true } : opts.authorizationReplyTo !== undefined ? { authorizationReplyTo: opts.authorizationReplyTo } : {}),
     };
     const hmac = this.computeHMAC(entryData);
     const fullEntry = { ...entryData, hmac };
@@ -320,7 +323,8 @@ export class ListenerSessionManager {
     return this.readNewestJsonlMatch<InboxEntry>(
       this.canonicalOutboxPath,
       (entry) => entry.threadId === threadId
-        && (entry as InboxEntry & { inReplyTo?: string }).inReplyTo === inboundMessageId
+        && ((entry as InboxEntry & { inReplyTo?: string }).inReplyTo === inboundMessageId
+          || (entry as InboxEntry & { authorizationReplyTo?: string }).authorizationReplyTo === inboundMessageId)
         && (entry as InboxEntry & { outcome?: string }).outcome !== 'relay-rejected'
         && this.verifyEntry(entry),
     ) !== null;
@@ -381,7 +385,7 @@ export class ListenerSessionManager {
    * body, so the body is recovered here. Returns null if not found (→ the
    * sentinel escalates instead of fabricating a re-send).
    */
-  readCanonicalOutboxEntry(messageId: string): { id: string; to: string; recipientName?: string; threadId?: string; text: string } | null {
+  readCanonicalOutboxEntry(messageId: string): { id: string; to: string; recipientName?: string; threadId?: string; text: string; inReplyTo?: string } | null {
     if (!messageId) return null;
     const outboxPath = this.canonicalOutboxPath;
     let raw: string;
@@ -398,9 +402,9 @@ export class ListenerSessionManager {
       const line = lines[i].trim();
       if (!line) continue;
       try {
-        const e = JSON.parse(line) as { id?: string; to?: string; recipientName?: string; threadId?: string; text?: string };
+        const e = JSON.parse(line) as { id?: string; to?: string; recipientName?: string; threadId?: string; text?: string; inReplyTo?: string; replyReferenceExplicit?: boolean };
         if (e.id === messageId && typeof e.text === 'string' && typeof e.to === 'string') {
-          return { id: e.id, to: e.to, recipientName: e.recipientName, threadId: e.threadId, text: e.text };
+          return { id: e.id, to: e.to, recipientName: e.recipientName, threadId: e.threadId, text: e.text, ...(e.replyReferenceExplicit === true && this.verifyEntry(e as unknown as InboxEntry) && typeof e.inReplyTo === "string" ? { inReplyTo: e.inReplyTo } : {}) };
         }
       } catch {
         // @silent-fallback-ok: a malformed/partial JSONL line is skipped — never
