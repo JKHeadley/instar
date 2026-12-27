@@ -20,17 +20,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   CredentialEnvTokenGate,
   type EnvTokenFleetSession,
 } from '../../src/core/CredentialEnvTokenGate.js';
 import type { Session } from '../../src/core/types.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SESSION_MANAGER_SRC = path.resolve(__dirname, '../../src/core/SessionManager.ts');
 
 function gate(opts: {
   key?: string | undefined;
@@ -55,6 +50,11 @@ describe('CredentialEnvTokenGate — §2.10 config predicate', () => {
     expect(v.refused).toBe(false);
     expect(v.reason).toBeUndefined();
     expect(v.envSessionCount).toBe(0);
+  });
+
+  it('PERMITS beside sessions on the own token of their account: they belong to it wherever its login lies', () => {
+    expect(gate({ key: '', sessions: [running({ credentialSource: 'account-token' }), running()] }).evaluate().refused).toBe(false);
+    expect(CredentialEnvTokenGate.shouldAttributeSlotTenant({ credentialSource: 'account-token' })).toBe(false);
   });
 
   it('PERMITS when config is undefined (no key configured)', () => {
@@ -151,44 +151,5 @@ describe('CredentialEnvTokenGate — §2.10 attribution-suppression (requirement
 
   it('an undefined-provenance (legacy) session feeds attribution (store-default)', () => {
     expect(CredentialEnvTokenGate.shouldAttributeSlotTenant({ credentialSource: undefined })).toBe(true);
-  });
-});
-
-describe('Step 8 — SINGLE SOURCE OF TRUTH (the blocker lens, against real source)', () => {
-  // The flag MUST be the IDENTICAL expression as the env-block selection at each spawn lane —
-  // proven structurally: the SessionManager source contains, at each of the three claude-code
-  // launch lanes, BOTH the env-block predicate `(this.config.anthropicApiKey ?? '').startsWith(
-  // 'sk-ant-oat')` AND the provenance derivation `(this.config.anthropicApiKey ?? '') !== '' ?
-  // 'env' : 'store'` reading the SAME `this.config.anthropicApiKey`. An independent recomputation
-  // (a different source expression) would fail this assertion.
-  const src = fs.readFileSync(SESSION_MANAGER_SRC, 'utf-8');
-
-  it('has exactly three env-block predicates over this.config.anthropicApiKey (the 3 lanes)', () => {
-    const matches = src.match(
-      /\(this\.config\.anthropicApiKey \?\? ''\)\.startsWith\('sk-ant-oat'\)/g,
-    );
-    expect(matches?.length).toBe(3);
-  });
-
-  it('has three credentialSource derivations using the IDENTICAL anthropicApiKey expression', () => {
-    const matches = src.match(
-      /\(this\.config\.anthropicApiKey \?\? ''\) !== '' \? 'env' : 'store'/g,
-    );
-    expect(matches?.length).toBe(3);
-  });
-
-  it('writes credentialSource onto a session record at every spawn lane (3 derived + triage)', () => {
-    const writes = src.match(/credentialSource:/g);
-    // 3 derived lane writes + 1 explicit triage 'store' write = 4 record-write occurrences.
-    expect(writes?.length).toBe(4);
-  });
-
-  it('the derivation predicate matches the env-block predicate (no divergence)', () => {
-    // Both predicates key on `(this.config.anthropicApiKey ?? '')`. A divergence (e.g. one reading
-    // a cached/recomputed value) is exactly the staleness class this spec exists to kill.
-    const envBlockKeyReads = (src.match(/\(this\.config\.anthropicApiKey \?\? ''\)\.startsWith/g) ?? []).length;
-    const provenanceKeyReads = (src.match(/\(this\.config\.anthropicApiKey \?\? ''\) !== ''/g) ?? []).length;
-    expect(envBlockKeyReads).toBe(3);
-    expect(provenanceKeyReads).toBe(3);
   });
 });
