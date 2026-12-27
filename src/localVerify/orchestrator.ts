@@ -858,6 +858,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
 
   let failureReason: string | null = null;
   let evaluationReasons: string[] = [];
+  /** Errors outside every test case, from lanes that failed without a failed file: which file, and its words. */
+  const errorsOutsideTests: Array<{ lane: string; text: string }> = [];
   let failures: FailureDetail[] = [];
   let boundedFailedFiles: string[] | null = null;
   const flakyRetried: FlakyRetry[] = [];
@@ -1593,11 +1595,11 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         const taskUpdateTimeouts = lane.name === 'unit' && r.status === 1 && !r.signal
           ? readTaskUpdateTimeouts(errors) : null;
         let report: ParsedLaneReport | null = null;
+        // What the reporter saw per file (message text only): for a red file the JSON leaves silent, and for an error outside every test.
+        const fileCauses = reporter ? readFileCauses(seams.fs.readFile(`${errorsPath}${FILE_CAUSES_SUFFIX}`), p.runDir) : null;
         const text = seams.fs.readFile(reportPath);
         if (text != null) {
           const wantDigest = wantFileCounts || flow !== null;
-          // What the reporter saw for a red file the JSON leaves silent (message text only).
-          const fileCauses = reporter ? readFileCauses(seams.fs.readFile(`${errorsPath}${FILE_CAUSES_SUFFIX}`), p.runDir) : null;
           try { report = parseVitestJson(text, p.runDir, {
             outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry, ...(fileCauses ? { fileCauses } : {}),
             checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry' || (lane.name === 'unit' && procs > 1),
@@ -1622,6 +1624,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if ((r.status !== 0 || r.signal) && ![...(report?.files.values() ?? [])].some(counts => counts.failed > 0)) {
           if (lane.name === 'unit' && r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
           captureProcessExit(key, r, errors);
+          for (const [file, cause] of [...(fileCauses?.causes ?? [])].slice(0, 5)) errorsOutsideTests.push({ lane: lane.name, text: maskedLabel(`error-outside-tests:${file}: ${cause}`, 400) });
         }
         return { ...(mac && text ? { raw: text } : {}), report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
@@ -2060,6 +2063,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       && allFailedFiles.every((file) => isInventoried(file)
         && (ev.perFile[file]?.assertionFailures ?? 0) > 0 && !ev.perFile[file]?.nonAssertionFailure)) boundedFailedFiles = allFailedFiles;
     if (dirty) evaluationReasons = [...evaluationReasons, 'dirty-tree'];
+    // Only explains a lane that is red already; it never makes a run red.
+    evaluationReasons = [...evaluationReasons, ...errorsOutsideTests.filter((x) => ev.reasons.some((r) => r.startsWith(`lane-exit-nonzero:${x.lane}:`))).map((x) => x.text)];
     if (evaluationReasons.length > 0) {
       outcome = 'failure';
       failureReason = evaluationReasons[0];
