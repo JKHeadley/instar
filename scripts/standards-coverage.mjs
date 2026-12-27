@@ -1333,7 +1333,8 @@ function buildSymbolIndex(wanted) {
   const escaped = [...wanted].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = new RegExp(`\\b(${escaped.join('|')})\\b`, 'g');
   let readBytes = 0;
-  const MAX = 64 * 1024 * 1024;
+  let stopped = false;
+  const MAX = 256 * 1024 * 1024;
   const walk = (dir) => {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -1344,10 +1345,14 @@ function buildSymbolIndex(wanted) {
         if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
         walk(full);
       } else if (/\.(ts|js|mjs|cjs)$/.test(e.name)) {
-        if (readBytes > MAX) return;
+        if (readBytes > MAX) {
+          if (!stopped) console.warn(`[standards-coverage] stopped reading src/ after ${readBytes} bytes, at ${full}: a name used only in the unread files counts as missing`);
+          stopped = true;
+          return;
+        }
         let content;
         try { content = fs.readFileSync(full, 'utf-8'); } catch { continue; }
-        readBytes += content.length;
+        readBytes += Buffer.byteLength(content);
         for (const m of content.matchAll(re)) found.add(m[1]);
       }
     }

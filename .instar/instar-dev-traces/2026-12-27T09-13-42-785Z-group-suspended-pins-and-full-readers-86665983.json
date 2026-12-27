@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-suspended-pins-and-full-readers",
+  "sessionId": "e4e370f0-3d17-436a-b742-d4f1b5fca349",
+  "timestamp": "2026-12-27T09:13:42.785Z",
+  "artifactPath": "upgrades/side-effects/group-suspended-pins-and-full-readers.md",
+  "artifactSha256": "c59529cd9d725db0ae8a9de06ebc6ca2574215af11498579d48ac9771be9d8ce",
+  "coveredFiles": [
+    "scripts/lib/class-closure-grader.mjs",
+    "scripts/standards-coverage.mjs",
+    "src/commands/server.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/StandardsEnforcementAuditor.ts",
+    "tests/integration/session-refresh-dead-topic-route.test.ts",
+    "tests/unit/class-closure-grader-parity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing decision reads one more known state, one limit of three readers is raised, and one comment moves; no route, timer, setting or authority is added.",
+  "eli16Path": "upgrades/side-effects/suspended-pins-and-full-readers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-suspended-pins-and-full-readers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "366b83aace4d2e4bafd8230371971d2b5ba9670594c0a317454b530f1588348c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T09:13:43.389Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

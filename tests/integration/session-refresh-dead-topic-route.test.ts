@@ -96,6 +96,16 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it('restarts an unowned conversation whose remote pin is suspended', async () => {
+    const placement = { ...local(), pinSuspended: vi.fn((_key: string) => true) };
+    placement.activeOwner.mockReturnValue(null);
+    placement.hardPin.mockReturnValue('peer-id');
+    const { url, respawner } = await boot({ ...dead, placement });
+    expect((await post(url, { sessionName: 'echo-desk' })).status).toBe(200);
+    expect(placement.pinSuspended).toHaveBeenCalledWith('52075');
+    expect(respawner).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['hardPin', 'activeOwner'] as const)('refuses a remote %s before clearing a saved conversation', async source => {
     const placement = local();
     if (source === 'hardPin') placement.activeOwner.mockReturnValue(null);

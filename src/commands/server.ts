@@ -1,3 +1,8 @@
+/**
+ * Governed by: Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS (docs/STANDARDS-REGISTRY.md) —
+ * the boot-time TCC-protected path detection + /guards row (see the
+ * TccProtectedPathGuard block beside the worktree detector).
+ */
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
 import { applyDiskStewardAck, applyDiskStewardPrune } from '../server/diskStewardRoutes.js';
@@ -38,11 +43,6 @@ const stampResponse = responseNotificationStamper('src/commands/server.ts');
 import { NotificationSelectivityGate, QuietRecordedError, requireTelegramDelivery, verifiedReplyEnvelope, verifiedJobEnvelope, notificationContext } from '../messaging/NotificationSelectivityGate.js';
 import type { SelectivityConfig } from '../messaging/NotificationSelectivityGate.js';
 import { resolveFailureReplicationTransport, isFailureReplicationKindAllowed, filterFailureReplicationBatch } from '../core/FailureCalloutReplicatedStore.js';
-/**
- * Governed by: Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS (docs/STANDARDS-REGISTRY.md) —
- * the boot-time TCC-protected path detection + /guards row (see the
- * TccProtectedPathGuard block beside the worktree detector).
- */
 import { CHIEF_OF_STAFF_TOPIC_STATE_KEY } from '../messaging/ChiefOfStaffTopic.js';
 import { configureClaudeChildAuth, configureClaudeReviewerLogin, sweepClaudeAuthEnvFiles } from '../core/claudeChildAuth.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
@@ -27167,6 +27167,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             return record?.status === 'active' ? record.ownerMachineId : null;
           },
           hardPin: hardPinOwner,
+          pinSuspended: key => _ownershipReconciler?.pinStateOf(key).pinState === 'suspended-pending-owner-return',
           displayName: id => verifiedEntityName(id, machinePoolRegistry?.getCapacity(id)?.nickname) ?? 'another machine',
         },
         sessionManager,
