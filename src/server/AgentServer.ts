@@ -632,7 +632,7 @@ export class AgentServer {
   /** For machine care: the owner's messages behind a standing yes, and the app's own conversations. */
   getAttribution(): AttributionRuntime | null { return this.attribution; }
   getAppConversationStore() { return this.appConversations?.store ?? null; }
-  private readonly dashboardOperatorSessions = new DashboardOperatorSessionStore();
+  private readonly dashboardOperatorSessions: DashboardOperatorSessionStore;
   /** SEC-002b: the scoped dashboard session (dst_) token store — the browser's primary bearer in
    *  place of the master token. Ships DARK (opt-in) until the full live dashboard proof passes.
    *  Initialized in the constructor (needs this.config). */
@@ -644,7 +644,7 @@ export class AgentServer {
   /** Desktop-only sessions the owner's phone mints with Face ID (docs/specs/mobile-owner-presence-pin.md §2.1). */
   private readonly phoneDesktopSessions = new PhoneDesktopSessionStore();
   /** What a console sign-in from the owner's phone proves for everyday work cards, and only there. The phone is checked at every use. */
-  private readonly everydayCardProofs = new PhoneDesktopSessionStore(Date.now, 15 * 60_000, 32, 0);
+  private readonly everydayCardProofs: PhoneDesktopSessionStore;
   /** SEC-018: owner-approved sensitive actions (docs/specs/owner-approved-sensitive-action.md).
    *  One shared instance each — the phone's approval routes write, the MCP handler reads. Provided
    *  by server.ts (the same instances it hands the MCP http service) so both sides share state;
@@ -672,7 +672,10 @@ export class AgentServer {
         version=policy?createHash('sha256').update(JSON.stringify(policy)).digest('hex'):'graph-owner-policy-uninitialized';
         available=policy!==null;
       }catch{
-        this.dashboardOperatorSessions.clear();this.dashboardPinVersion=null;return false;
+        this.dashboardOperatorSessions?.clear();
+        this.everydayCardProofs?.clear();
+        this.dashboardPinVersion = null;
+        return false;
       }
     }
     if (this.dashboardPinVersion !== version && fs.existsSync(path.join(this.config.stateDir, 'conversation-graph', 'owner-intent-policy.json'))) {
@@ -688,10 +691,10 @@ export class AgentServer {
       }
     }
     if (this.dashboardPinVersion !== null && this.dashboardPinVersion !== version) {
-      this.dashboardOperatorSessions.clear();
+      this.dashboardOperatorSessions?.clear();
       // A new PIN ends every "a human is here" proof, the phone's desktop sessions included.
       this.phoneDesktopSessions.clear();
-      this.everydayCardProofs.clear();
+      this.everydayCardProofs?.clear();
       // SEC-044: a new PIN must also end every live scoped dashboard session (dst_). `revokeAll`
       // fires each family's onFamilyInvalidated listeners (closing open WS/SSE streams) and clears
       // the token/family/tombstone maps — a stolen dst_ does not survive a PIN rotation.
@@ -721,7 +724,11 @@ export class AgentServer {
    * the generation every PIN change publishes, so an old PIN that is set again never brings an approval back.
    */
   private dashboardPinMark(): string | null {
-    if (!this.syncDashboardPinVersion() || !this.config.dashboardPin || !this.config.authToken || !this.dashboardPinVersion) return null;
+    return this.syncDashboardPinVersion() ? this.currentDashboardPinMark() : null;
+  }
+
+  private currentDashboardPinMark(): string | null {
+    if (this.dashboardPinVersion === 'graph-owner-policy-uninitialized' || !this.config.dashboardPin || !this.config.authToken || !this.dashboardPinVersion) return null;
     let generation: string;
     try { generation = readDashboardPinGenerationHead(this.config.stateDir) ?? 'first'; } catch { return null; } // @silent-fallback-ok — unreadable refuses this use; nothing ends
     return createHmac('sha256', this.config.authToken).update(`dashboard-pin\n${this.dashboardPinVersion}\n${generation}`).digest('base64url');
@@ -2212,7 +2219,15 @@ export class AgentServer {
     }), 60_000);
     this.dashboardSessionPruneTimer.unref?.();
     this.transcriptCheckpointTick = options.transcriptCheckpointTick ?? null;
+    // Read both snapshots only after the current PIN policy and its generation are known.
+    const persistence = {
+      stateDir: options.config.stateDir,
+      machine: options.meshSelfId ?? options.coordinator?.identity?.machineId ?? os.hostname(),
+      pinMark: () => this.currentDashboardPinMark(),
+    };
     this.syncDashboardPinVersion();
+    this.dashboardOperatorSessions = new DashboardOperatorSessionStore({ persistence });
+    this.everydayCardProofs = new PhoneDesktopSessionStore(Date.now, 15 * 60_000, 32, 0, persistence);
     this.subscriptionLoginLedger = options.subscriptionLoginLedger ?? null;
     this.subscriptionEmailBarrier = options.subscriptionEmailBarrier ?? null;
     this.meshBindActive = options.meshBindActive ?? false;

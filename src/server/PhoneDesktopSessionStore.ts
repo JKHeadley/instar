@@ -1,3 +1,4 @@
+import { LocalUnlockProofs, type UnlockLocation } from './LocalUnlockProofs.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** Live sessions kept per phone (spec §2.1). */
@@ -21,9 +22,22 @@ const digestOf = (token: string): string => createHash('sha256').update(token).d
  * (docs/specs/mobile-console-device-signin.md). Those are also bound to the bearer that sign-in handed out.
  */
 export class PhoneDesktopSessionStore {
+  private readonly persistence?: LocalUnlockProofs;
   private readonly sessions = new Map<string, { deviceId: string; signIn: string; expiresAtMs: number; checkedAtMs: number }>();
 
-  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 15 * 60_000, private readonly max = 32, private readonly recheckMs = OWNER_RECHECK_MS) {}
+  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 15 * 60_000, private readonly max = 32, private readonly recheckMs = OWNER_RECHECK_MS,
+    location?: UnlockLocation) {
+    if (location) this.persistence = new LocalUnlockProofs(location, 'everyday-phone');
+    for (const row of this.persistence?.load(now(), ttlMs, max) ?? []) {
+      if (row.deviceId && row.signIn) this.sessions.set(row.digest, { deviceId: row.deviceId, signIn: row.signIn,
+        expiresAtMs: row.expiresAtMs, checkedAtMs: -Infinity });
+    }
+  }
+
+  private save(): void {
+    this.persistence?.save(Array.from(this.sessions, ([digest, { deviceId, signIn, expiresAtMs }]) =>
+      ({ digest, deviceId, signIn, expiresAtMs })));
+  }
 
   /** `signIn`: the bearer of the sign-in this session belongs to; it must then come with every use. */
   issue(deviceId: string, signIn = ''): { token: string; expiresAtMs: number } {
@@ -40,6 +54,7 @@ export class PhoneDesktopSessionStore {
     const token = randomBytes(32).toString('base64url');
     const expiresAtMs = this.now() + this.ttlMs;
     this.sessions.set(this.digest(token), { deviceId, signIn: digestOf(signIn), expiresAtMs, checkedAtMs: -Infinity });
+    this.save();
     return { token, expiresAtMs };
   }
 
@@ -48,14 +63,15 @@ export class PhoneDesktopSessionStore {
    * owner phone right now; otherwise null (and a session whose phone stopped qualifying is dropped).
    */
   verify(token: unknown, stillOwnerPhone: (deviceId: string) => boolean, signIn = ''): string | null {
+    if (this.persistence?.changedGeneration()) this.sessions.clear();
     if (typeof token !== 'string' || token.length === 0 || token.length > 256) return null;
     const key = this.digest(token);
     const row = this.sessions.get(key);
     if (!row || row.signIn !== digestOf(signIn)) return null;
     const t = this.now();
-    if (row.expiresAtMs <= t) { this.sessions.delete(key); return null; }
+    if (row.expiresAtMs <= t) { this.sessions.delete(key); this.save(); return null; }
     if (t - row.checkedAtMs >= this.recheckMs) {
-      if (!stillOwnerPhone(row.deviceId)) { this.sessions.delete(key); return null; }
+      if (!stillOwnerPhone(row.deviceId)) { this.sessions.delete(key); this.save(); return null; }
       row.checkedAtMs = t;
     }
     return row.deviceId;
@@ -63,6 +79,7 @@ export class PhoneDesktopSessionStore {
 
   /** The phone a session was minted for, without re-checking it (for the caller-binding check). */
   deviceOf(token: unknown): string | null {
+    if (this.persistence?.changedGeneration()) this.sessions.clear();
     if (typeof token !== 'string' || token.length === 0 || token.length > 256) return null;
     return this.sessions.get(this.digest(token))?.deviceId ?? null;
   }
@@ -76,11 +93,12 @@ export class PhoneDesktopSessionStore {
   }
 
   /** Ends every session: the PIN changed, so every "a human is here" proof ends with it. */
-  clear(): void { this.sessions.clear(); }
+  clear(): void { this.sessions.clear(); this.persistence?.clear(); }
 
   size(): number { this.prune(); return this.sessions.size; }
 
   private prune(): void {
+    if (this.persistence?.changedGeneration()) this.sessions.clear();
     const t = this.now();
     for (const [k, s] of this.sessions) if (s.expiresAtMs <= t) this.sessions.delete(k);
   }
