@@ -103,6 +103,38 @@ describe('release lookup in the server process', () => {
   });
 });
 
+describe('a file of ours compared with a release', () => {
+  const base = 'a'.repeat(40); const tag = 'b'.repeat(40); const peeled = 'c'.repeat(40);
+  const file = 'src/core/Made.ts';
+  const setup = (blobs: Record<string, string>, listing = `${tag}\trefs/tags/v1.2.3\n${peeled}\trefs/tags/v1.2.3^{}\n`) => {
+    vi.spyOn(SafeGitExecutor, 'readStream').mockImplementation(() => fakeTagListing(listing));
+    return vi.spyOn(SafeGitExecutor, 'readSync').mockImplementation((args) => {
+      if (args[0] === 'show') return 'made text';
+      const blob = blobs[String(args[args.length - 1]).split(':')[0]];
+      if (!blob) throw new Error('no such file there');
+      return `${blob}\n`;
+    });
+  };
+  const ask = (version = '1.2.3', name = file) => new SafeAttemptGit().fileAgainstRelease('/fixture-source', base, name, version);
+
+  it('says whether the file is still the one of that release, and gives its text', async () => {
+    setup({ [base]: 'one', [peeled]: 'one' });
+    expect(await ask()).toEqual({ text: 'made text', unchanged: true });
+    vi.restoreAllMocks(); setup({ [base]: 'two', [peeled]: 'one' });
+    expect(await ask()).toEqual({ text: 'made text', unchanged: false });
+  });
+
+  it('gives no answer for an unknown release, a file missing on either side, or a path outside our source', async () => {
+    setup({ [base]: 'one', [peeled]: 'one' });
+    expect(await ask('1.2.4')).toBeNull();
+    vi.restoreAllMocks(); setup({ [base]: 'one' });
+    expect(await ask()).toBeNull();
+    vi.restoreAllMocks(); const reads = setup({ [base]: 'one', [peeled]: 'one' });
+    for (const name of ['src/../secret.ts', 'docs/x.md', '/src/a.ts', 'src/a.ts --output=x.ts']) expect(await ask('1.2.3', name)).toBeNull();
+    expect(reads).not.toHaveBeenCalled();
+  });
+});
+
 describe('feedback GitHub explicit runtime', () => {
   it('reads the agent vault rather than stale inherited or saved CLI credentials', async () => {
     const { gateway } = fixture();

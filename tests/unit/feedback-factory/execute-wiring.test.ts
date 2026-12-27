@@ -19,6 +19,7 @@ import { installedSafeMergeScript, disarmExecutorPrsWithoutExecutor, readVaultNa
 import { SafeAttemptGit, GhGateway } from '../../../src/feedback-factory/execute/executorPorts.js';
 import { SandboxRuntimeRunner } from '../../../src/feedback-factory/execute/ConfinedRunner.js';
 import { DepsCache } from '../../../src/feedback-factory/execute/depsCache.js';
+import { DegradationReporter } from '../../../src/monitoring/DegradationReporter.js';
 import type { InstarConfig } from '../../../src/core/types.js';
 import type { FeedbackProcessingService } from '../../../src/feedback-factory/processing/FeedbackProcessingService.js';
 import type { SessionManager } from '../../../src/core/SessionManager.js';
@@ -76,6 +77,17 @@ describe('buildFeedbackExecutor wiring', () => {
     expect(ctx.service.restartHoldYields()).toBe(true);
     needs = false;
     expect(ctx.service.restartHoldYields()).toBe(false);
+  });
+
+  it('the reporter of this server feeds the record of own faults, whichever source of work is chosen', () => {
+    const { ctx, drain } = build();
+    const rows = () => drain.sharedDatabase().prepare('SELECT file, code FROM own_faults').all();
+    expect((ctx.service as unknown as { opts: Record<string, unknown> }).opts.ownFaults).toBeDefined();
+    expect(rows()).toEqual([]);
+    const service = ctx.service as unknown as { rerouteSaturatedTicks: number; noteRerouteSaturated(): void };
+    for (let i = 0; i < 20; i++) service.noteRerouteSaturated();
+    DegradationReporter.getInstance().setOwnFaultSink(null);
+    expect(rows()).toEqual([{ file: 'src/feedback-factory/execute/FeedbackExecutorService.ts', code: 'none' }]);
   });
 
   it('dry-run is the default: config without dryRun:false never starts work', () => {

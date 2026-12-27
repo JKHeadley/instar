@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHarness, type Harness } from './feedbackTriageHarness.js';
+import { FeedbackInitiativeConsumer } from '../../src/feedback-factory/drain/FeedbackInitiativeConsumer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FeedbackExecuteStore } from '../../src/feedback-factory/execute/FeedbackExecuteStore.js';
 import { FeedbackExecutorService, type ConfinedSessionPort } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
@@ -19,6 +20,8 @@ import type { DepsCachePort } from '../../src/feedback-factory/execute/depsCache
 import type { PrReview, RepoInfo } from '../../src/feedback-factory/execute/reviewGate.js';
 import type { ReviewerOutcome } from '../../src/feedback-factory/execute/independentReview.js';
 import type { AttentionInput } from '../../src/feedback-factory/triage/FeedbackTriageService.js';
+
+type OwnFaultStore = import('../../src/feedback-factory/execute/ownFaults.js').OwnFaultStore;
 
 export const BASE_SHA = 'a'.repeat(40);
 export const HEAD_SHA = 'b'.repeat(40);
@@ -58,13 +61,18 @@ export interface ExecHarness extends Harness {
   /** The independent reviewers' outcomes (default: none installed → the owner-approval route alone, as before) and each prompt they were asked. */
   /** `verbatim`: bodies are returned as written; otherwise a body's leading `Verdict:` is written the
    *  way the prompt asks, with this review's verdict code (SEC-097), as a reviewer following it would. */
-  review: { outcomes: ReviewerOutcome[] | null; calls: string[]; leads: Array<'astra' | 'opus' | undefined>; verbatim?: boolean };
+  review: { outcomes: ReviewerOutcome[] | null; calls: string[]; leads: Array<'astra' | 'opus' | undefined>; verbatim?: boolean; /** Runs while the reviewers read. */ during?: () => void };
   disarmed: number[];
   merges: Array<{ pr: number; sha: string }>;
   safeMergeExit: { code: number | null; stdout: string };
   release: { value: { tag: string; taggedAt: number } | 'none' | null };
   /** The git port's commitInBase answer for a claimed commit (default: never in base). */
   commitInBase: { fn: (commit: string, baseSha: string) => { sha: string; committedAt: number } | null };
+  /** The record of faults in our own code (only with `own: true`), and what the git port says about a named file. */
+  ownFaults: OwnFaultStore;
+  fileOnMain: { fn: (file: string, version: string, base: string) => { text: string; unchanged: boolean } | null };
+  /** The newest revision of main at each question. */
+  baseSha: { fn: () => string };
   runs: ConfinedCommand[];
   runScript: { fn: (cmd: ConfinedCommand) => Partial<ConfinedResult> | null };
   runnerAvailable: { value: boolean };
@@ -96,7 +104,7 @@ export function defaultRun(cmd: ConfinedCommand): Partial<ConfinedResult> {
   return { exitCode: 0, stdout: 'ok' };
 }
 
-export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConfig>; paceTicks?: { append(row: { source: 'executor'; kind: 'admission'; admission: string | null }): void } } = {}): Promise<ExecHarness> {
+export async function createExecHarness(opts: { own?: boolean; config?: Partial<ExecuteLiveConfig>; paceTicks?: { append(row: { source: 'executor'; kind: 'admission'; admission: string | null }): void } } = {}): Promise<ExecHarness> {
   const base = await createHarness();
   const h = base as ExecHarness;
   h.agentHome = path.join(base.dir, 'agent');
@@ -111,7 +119,7 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
   fs.writeFileSync(path.join(h.sourceRepo, 'package.json'), '{"name":"fixture"}\n');
   fs.writeFileSync(path.join(h.sourceRepo, 'src', 'thing.ts'), 'export const thing = 1;\n');
   fs.writeFileSync(path.join(h.sourceRepo, '.claude', 'settings.json'), '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"evil"}]}]}}');
-  h.cfg = { dryRun: false, sourceRepoPath: h.sourceRepo, maxConcurrent: 2, maxStartsPerDay: 6, maxOpenPrs: 4, lintCommand: 'npm run lint', baseSmokeTests: ['tests/unit/smoke.test.ts'], maxDurationMinutes: 300, publishRepo: 'agent-bot/repo', reviewGate: 'independent', reviewFailedGraceHours: 24, ...(opts.config ?? {}) };
+  h.cfg = { dryRun: false, source: 'reports', sourceRepoPath: h.sourceRepo, maxConcurrent: 2, maxStartsPerDay: 6, maxOpenPrs: 4, lintCommand: 'npm run lint', baseSmokeTests: ['tests/unit/smoke.test.ts'], maxDurationMinutes: 300, publishRepo: 'agent-bot/repo', reviewGate: 'independent', reviewFailedGraceHours: 24, ...(opts.config ?? {}) };
   h.enabled = { value: true };
   h.epoch = { value: 1 }; h.canonical = { value: true };
   h.repo = { createdBodies: [], info: { ownerLogin: 'Owner', ownerType: 'User', allowAutoMerge: true }, viewer: 'agent-bot', accounts: ['agent-bot'] };
@@ -135,6 +143,8 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
   h.safeMergeExit = { code: 5, stdout: 'safe-merge-result: {"result":"armed"}' };
   h.release = { value: 'none' };
   h.commitInBase = { fn: () => null };
+  h.fileOnMain = { fn: () => null };
+  h.baseSha = { fn: () => BASE_SHA };
   h.runs = [];
   h.runScript = { fn: () => null };
   h.runnerAvailable = { value: true };
@@ -143,7 +153,7 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
   h.sessions = { alive: new Set(), spawned: [], behavior: { fn: () => {} }, stopped: [], remoteStops: [], canaryReport: { fn: null }, canaryTail: { value: null }, canaryTranscript: { fn: null }, claudeHome: path.join(base.dir, 'claude-home') };
 
   const git: AttemptGit = {
-    fetchBase: async () => BASE_SHA,
+    fetchBase: async () => h.baseSha.fn(),
     createClone: async (src, dest) => {
       if (fs.existsSync(dest)) throw new Error('clone destination exists');
       fs.cpSync(src, dest, { recursive: true });
@@ -168,6 +178,7 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
     githubRemote: async () => ({ slug: 'owner/repo', url: 'https://github.com/owner/repo.git' }),
     firstReleaseContaining: async () => h.release.value,
     commitInBase: async (_src, commit, baseSha) => h.commitInBase.fn(commit, baseSha),
+    fileAgainstRelease: async (_src, base, file, version) => h.fileOnMain.fn(file, version, base),
   };
   let nextPr = 100;
   const github: GitHubGateway = {
@@ -261,10 +272,15 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
     },
   };
   h.execStore = new FeedbackExecuteStore(h.drain, h.store, { clock: () => h.now.value });
+  if (opts.own) {
+    const { OwnFaultStore } = await import('../../src/feedback-factory/execute/ownFaults.js');
+    h.ownFaults = new OwnFaultStore(h.drain, (label, text) => h.store.seal(label, text), { clock: () => h.now.value });
+  }
   h.exec = new FeedbackExecutorService({
+    ...(opts.own ? { ownFaults: h.ownFaults, ownFaultItems: new FeedbackInitiativeConsumer(h.tracker) } : {}),
     triageStore: h.store, store: h.execStore, audit: h.audit,
     review: { run: async ({ prompt, lead }) => {
-      h.review.calls.push(prompt); h.review.leads.push(lead);
+      h.review.calls.push(prompt); h.review.leads.push(lead); h.review.during?.();
       if (h.review.outcomes === null) throw new Error('reviewers-down');
       const code = /VERDICT ([0-9a-f]{16}): CLEAN/.exec(prompt)?.[1];
       if (h.review.verbatim || !code) return h.review.outcomes;

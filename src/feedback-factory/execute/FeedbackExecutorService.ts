@@ -39,6 +39,9 @@ import {
 import {
   ChangeSetError, applyChangeSet, buildChangeSet, checkSpecDraft, readBaseFile, secretGate, sourcePaths, testEntries, toolingPathsTouched, type ChangeEntry, type ChangeSet,
 } from './changeSet.js';
+import { OWN_FAULT_PREFIX, ownFaultKey, ownFaultSentence, ownFaultTexts, type OwnFaultCounts, type OwnFaultFacts, type OwnFaultStore, type ReadyOwnFault } from './ownFaults.js';
+import type { FeedbackInitiativeConsumer } from '../drain/FeedbackInitiativeConsumer.js';
+import type { TriageBrief } from '../triage/triageFloors.js';
 import { buildExecutorPrompt, classifyBaseFailure, readSessionResult, filesNamingTest, relativeImports, shq, testNamePattern, vitestPassedTestCount, vitestFailureKeys, failuresAllPreexisting, type SessionResult } from './executorSession.js';
 import { approvedAtHead, approvedSha, approverIndependence, codeownersOutsideApprover, codeownersOwned, deriveApprover, mapSafeMergeExit, type AgentIdentityFacts } from './reviewGate.js';
 import { FEEDBACK_REVIEW_PASS_PREFIX, REVIEW_DIFF_MAX_BYTES, buildExecutorReviewPrompt, extractNonceVerdict, feedbackReviewLead, isSpecReviewHead, judgeRoutedFeedbackReview, newVerdictNonce, renderCloseComment, renderReviewComment, reviewFindingsText, reviewRefusalIsAboutTheChange, type FeedbackReviewLead, type IndependentReviewVerdict, type ReviewCommentNext, type ReviewerOutcome } from './independentReview.js';
@@ -138,6 +141,9 @@ export interface FeedbackExecutorServiceOptions {
   identityFacts: () => Omit<AgentIdentityFacts, 'agentGithubLogin' | 'agentGithubAccounts'>;
   /** Ranked `work` items (the triage queue order). */
   rankedWork: () => Array<{ initiativeId: string; clusterId: string }>;
+  /** The server's own record of faults in its own code, and who makes a work item of one (read only while `source` is `own-faults`). */
+  ownFaults?: OwnFaultStore;
+  ownFaultItems?: Pick<FeedbackInitiativeConsumer, 'consume'>;
   enabled: () => boolean;
   config: () => ExecuteLiveConfig;
   paths: ExecutorPaths;
@@ -266,6 +272,16 @@ export function changeClassLine(kind: 'fix' | 'spec', initiativeId: string, comp
   const surface = untrustedInline(component || summary || 'the reported behaviour').replace(/ — /g, ' - ').slice(0, 120) || 'the reported behaviour'; // bounded-input-reviewed: a short human-readable label in the PR's Change class line, not a prompt or a decision input (the judge decides on the corrects: initiative:<id> part, which is never cut)
   return `Change class: correction — corrects: initiative:${id} — surface: ${surface}`;
 }
+
+/** What an attempt works from. `fault` is set when the item is a fault of our own code; then nothing else about it is read. */
+interface WorkInputs { summary: string; brief: TriageBrief; fault: OwnFaultFacts | null }
+interface Candidate { initiativeId: string; clusterId: string; triage: TriageRow | null; fault?: ReadyOwnFault; baseSha?: string }
+/** The evidence an attempt was started on is missing or altered. */
+class OriginUnprovenError extends Error {}
+const isOwnFaultRow = (row: Pick<ExecutionRow, 'clusterId'>): boolean => row.clusterId.startsWith(OWN_FAULT_PREFIX);
+/** Public, so no reviewer's words: a reviewer sees the fault's name and may quote it. */
+const OWN_FAULT_REFUSED_COMMENT = 'The independent review did not pass. The feedback executor will not merge this pull request as it stands. A new push is reviewed again, and the repository owner\'s approval on GitHub merges it anyway.';
+const ownFaultMetaKey = (attemptId: string): string => `exec:own-fault:${attemptId}`;
 
 export class FeedbackExecutorService {
   private readonly now: () => number;
@@ -579,6 +595,8 @@ export class FeedbackExecutorService {
         this.endAttempt(row, epoch, 'stopped', 'retriaged-away-from-work');
         continue;
       }
+      // The evidence of an own fault no longer holds: whoever approved, it must not merge.
+      if (!this.workInputs(row)) { acted.add(row.attemptId); await this.stopUnproven(row, epoch); continue; }
       if (row.state !== 'merge-armed') continue;
       if (row.disarmFailed) {
         acted.add(row.attemptId);
@@ -655,26 +673,89 @@ export class FeedbackExecutorService {
    */
   candidates(): Array<{ initiativeId: string; clusterId: string; triage: TriageRow }> {
     const out: Array<{ initiativeId: string; clusterId: string; triage: TriageRow }> = [];
-    const busy: ReadonlySet<ExecutionState> = new Set(['claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed', 'merged']);
     for (const item of this.opts.rankedWork()) {
       const triage = this.opts.triageStore.get(item.initiativeId);
-      if (!triage || triage.state !== 'work') continue;
-      if (this.itemMeta(item.initiativeId).blocked) continue;
-      // Two review-failed closes in the current recovery episode: the item is parked, never offered (the tick's repair writes the hold).
-      if (this.needsReviewFailedPark(item.initiativeId)) continue;
-      const latest = this.opts.store.latestFor(item.initiativeId);
-      if (latest?.state === 'held' && latest.reason === 'publish-outcome-unknown') continue;
-      // A merged fix that regressed (new report after release, or a failed live proof) was re-triaged; a new attempt may start.
-      const reopened = latest?.state === 'merged' && (latest.reason === 'reopened-new-report' || latest.reason === 'live-proof-failed');
-      if (latest && busy.has(latest.state) && !reopened) continue;
-      out.push({ ...item, triage });
+      if (triage && this.mayStart(triage)) out.push({ ...item, triage });
     }
     return out;
   }
 
+  private mayStart(triage: TriageRow): boolean {
+    const busy: ReadonlySet<ExecutionState> = new Set(['claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed', 'merged']);
+    if (triage.state !== 'work' || this.itemMeta(triage.initiativeId).blocked) return false;
+    // Two review-failed closes in the current recovery episode: the item is parked, never offered (the tick's repair writes the hold).
+    if (this.needsReviewFailedPark(triage.initiativeId)) return false;
+    const latest = this.opts.store.latestFor(triage.initiativeId);
+    if (latest?.state === 'held' && latest.reason === 'publish-outcome-unknown') return false;
+    // A merged fix that regressed (new report after release, or a failed live proof) was re-triaged; a new attempt may start.
+    const reopened = latest?.state === 'merged' && (latest.reason === 'reopened-new-report' || latest.reason === 'live-proof-failed');
+    return !(latest && busy.has(latest.state) && !reopened);
+  }
+
+  /**
+   * With `source: own-faults`: the one proven fault of our own code that may be started now, or none. Which faults are
+   * ready is worked out again on every call (once an hour while the daily limit is zero), and why the others are not is
+   * kept for the status. One kind at a time: while an attempt at such a fault runs or its pull request is open, no other is offered.
+   */
+  private async ownFaultCandidates(epoch: number): Promise<Candidate[]> {
+    const { ownFaults, ownFaultItems, git } = this.opts;
+    const repo = this.opts.config().sourceRepoPath;
+    if (!ownFaults || !ownFaultItems || !repo) return [];
+    if (this.opts.config().maxStartsPerDay <= 0 && this.now() - (this.metaJson<{ at: number }>('exec:own_faults')?.at ?? 0) < HOUR_MS) return [];
+    let base: Promise<string> | null = null;
+    const { ready, counts } = await ownFaults.survey(async (file, version) => {
+      try { return await git.fileAgainstRelease?.(repo, await (base ??= git.fetchBase(repo)), file, version) ?? null; } catch { return null; } // @silent-fallback-ok: counted as not comparable in the status, and the fault waits
+    }, (id) => this.ownFaultWaits(`feedback-${id}`));
+    if (this.opts.store.inStates('claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed').some(isOwnFaultRow)) {
+      counts.inWork += counts.ready;
+      counts.ready = 0;
+    }
+    this.setMeta(epoch, 'exec:own_faults', { at: this.now(), counts });
+    if (counts.ready > 0) {
+      const [fault] = ready;
+      const initiativeId = `feedback-${fault.id}`;
+      const triage = this.opts.triageStore.get(initiativeId);
+      // The attempt starts from the revision the file was compared on, not from a newer one.
+      return [{ initiativeId, clusterId: fault.id, triage, fault, baseSha: await base! }];
+    }
+    return [];
+  }
+
+  /** Why the item of a known fault may not be started: it is a person's now (held, paused, closed), or its own attempt or release is awaited. */
+  private ownFaultWaits(initiativeId: string): 'forPerson' | 'inWork' | null {
+    const triage = this.opts.triageStore.get(initiativeId);
+    const status = this.opts.initiatives.get(initiativeId)?.status;
+    if (status && status !== 'active') return 'forPerson';
+    if (!triage || this.mayStart(triage)) return null;
+    return triage.state !== 'work' || this.itemMeta(initiativeId).blocked || this.needsReviewFailedPark(initiativeId) ? 'forPerson' : 'inWork';
+  }
+
+  private async makeOwnFaultItem(epoch: number, fault: ReadyOwnFault): Promise<TriageRow> {
+    const text = ownFaultTexts(fault.facts).summary;
+    const made = await this.opts.ownFaultItems!.consume({ workId: fault.id, feedbackWorkKey: ownFaultKey(fault.id), clusterId: fault.id, title: text, summary: text, priority: 'medium' });
+    return this.opts.triageStore.ensureOwnFault(epoch, { initiativeId: made.initiativeId, clusterId: fault.id, feedbackWorkKey: ownFaultKey(fault.id), firstSeenAt: fault.sightings[0].at });
+  }
+
+  /** What this attempt works from, checked anew at every call; null when an own fault's frozen evidence does not hold. */
+  private workInputs(row: ExecutionRow): WorkInputs | null {
+    if (!isOwnFaultRow(row)) {
+      const triage = this.opts.triageStore.get(row.initiativeId);
+      return { summary: triage?.summary ?? '', brief: triage?.brief ?? { component: '', symptom: '', expected: '', reproduction: '' }, fault: null };
+    }
+    const fault = this.opts.ownFaults?.frozen(this.metaJson(ownFaultMetaKey(row.attemptId)), row.attemptId, row.initiativeId) ?? null;
+    return fault && { ...ownFaultTexts(fault), fault };
+  }
+
+  /** The evidence does not hold: the item is held first, so a failed disarm is repeated by the stop path of the next tick. */
+  private async stopUnproven(row: ExecutionRow, epoch: number): Promise<void> {
+    await this.holdItem(epoch, row.initiativeId, 'origin-unproven');
+    if (row.prNumber && OPEN_PR_STATES.has(row.state) && !(await this.disarm(row, epoch, 'origin-unproven'))) return;
+    this.endAttempt(row, epoch, 'stopped', 'origin-unproven');
+  }
+
   private async startNew(epoch: number, out: ExecuteTickResult): Promise<number> {
     const cfg = this.opts.config();
-    const candidates = this.candidates();
+    const candidates: Candidate[] = cfg.source === 'own-faults' ? await this.ownFaultCandidates(epoch) : this.candidates();
     if (candidates.length === 0) return 0;
     const admission = this.admissionVerdict(cfg);
     // Counted once per tick, on the tick's first admission check.
@@ -696,13 +777,14 @@ export class FeedbackExecutorService {
       if (this.admissionVerdict(cfg)) break;
       // SelfActionGovernor class `feedback-execute`: telemetry only — the caps above are enforced here in code.
       try { await feedbackExecuteGovernor.admit(deriveTargetKey(candidate.initiativeId), { incarnation: candidate.initiativeId }); } catch { /* @silent-fallback-ok: governor admission is observe-only telemetry for this class */ }
+      const triage = candidate.triage ?? await this.makeOwnFaultItem(epoch, candidate.fault!);
       const row = this.opts.store.claim(epoch, {
-        initiativeId: candidate.initiativeId, clusterId: candidate.clusterId, needsSpec: candidate.triage.needsSpec === true,
-        userFacing: candidate.triage.userFacing === true, leaseMs: EXECUTION_LEASE_MS, maxStartsPerDay: cfg.maxStartsPerDay,
+        initiativeId: candidate.initiativeId, clusterId: candidate.clusterId, needsSpec: triage.needsSpec === true,
+        userFacing: triage.userFacing === true, leaseMs: EXECUTION_LEASE_MS, maxStartsPerDay: cfg.maxStartsPerDay,
       });
       if (!row) continue;
       this.opts.audit.append('execute:claimed', { attemptId: row.attemptId, attempt: row.attempt });
-      const ok = await this.prepareAndSpawn(row, candidate.triage, epoch);
+      const ok = await this.prepareAndSpawn(row, triage, epoch, candidate);
       if (ok) started++;
       // A failed preparation is almost always the machine's (clone, deps, sandbox), not the item's:
       // the next candidate would fail the same way and spend another start and another item's attempt.
@@ -791,18 +873,19 @@ export class FeedbackExecutorService {
     return current;
   }
 
-  private async prepareAndSpawn(row: ExecutionRow, triage: TriageRow, claimedEpoch: number): Promise<boolean> {
+  private async prepareAndSpawn(row: ExecutionRow, triage: TriageRow, claimedEpoch: number, { fault, baseSha: compared }: Candidate): Promise<boolean> {
     const cfg = this.opts.config();
     const p = this.attemptPaths(row);
     let spawned: { sessionName: string; sessionId: string } | null = null;
     let epoch = claimedEpoch;
     try {
+      if (fault) this.setMeta(epoch, ownFaultMetaKey(row.attemptId), this.opts.ownFaults!.freeze(row.attemptId, row.initiativeId, fault));
       // Stop any earlier attempt's session first (remote-close when it ran on a previous owner).
       for (const prior of this.opts.store.attemptsFor(row.initiativeId)) {
         if (prior.attempt >= row.attempt || !prior.sessionName) continue;
         await this.stopSession(prior);
       }
-      const baseSha = await this.opts.git.fetchBase(cfg.sourceRepoPath!);
+      const baseSha = compared ?? await this.opts.git.fetchBase(cfg.sourceRepoPath!);
       const deps = await this.opts.deps.ensure(cfg.sourceRepoPath!, baseSha);
       epoch = this.carryPreparationEpoch(row, epoch);
       if (!deps.ok) { await this.depsUnavailable(epoch, deps.reason); this.endAttempt(row, epoch, 'stopped', 'deps-unavailable'); return false; }
@@ -814,7 +897,7 @@ export class FeedbackExecutorService {
       // No project hooks or settings may load in the confined session: .claude/ is removed (and write-denied).
       removeAttemptTree(path.join(p.workspace, '.claude'), this.trashRoot(), 'feedback-execute strip workspace .claude');
       fs.symlinkSync(path.join(deps.dir, 'node_modules'), path.join(p.workspace, 'node_modules'), 'dir');
-      this.writeEvidence(p.workspace, triage);
+      this.writeEvidence(p.workspace, triage, this.provenInputs(row).fault);
       const previousReviewFile = this.writePreviousReview(p.workspace, row);
       epoch = this.carryPreparationEpoch(row, epoch);
       this.opts.store.patch(epoch, row.attemptId, { baseSha, workspace: p.workspace, publishClone: p.publishClone, tmpDir: p.tmpDir });
@@ -827,9 +910,10 @@ export class FeedbackExecutorService {
 
       const settingsPath = this.writeClaudeSettings(row.attemptId, paths);
       const specPath = `docs/specs/feedback-${safeSlug(row.initiativeId)}.md`;
+      const inputs = this.provenInputs(row);
       const prompt = buildExecutorPrompt({
-        initiativeId: row.initiativeId, clusterId: row.clusterId, severity: triage.severity ?? 'unrated', summary: triage.summary ?? '',
-        brief: triage.brief ?? { component: '', symptom: '', expected: '', reproduction: '' }, evidenceComplete: triage.evidenceComplete !== false,
+        initiativeId: row.initiativeId, clusterId: row.clusterId, severity: triage.severity ?? 'unrated', summary: inputs.summary,
+        brief: inputs.brief, evidenceComplete: triage.evidenceComplete !== false,
         needsSpec: row.needsSpec, workspace: p.workspace, specPath, previousReviewFile,
       });
       const sessionBase = `feedback-${pathSlug(row.initiativeId)}-a${row.attempt}`;
@@ -855,6 +939,7 @@ export class FeedbackExecutorService {
         this.opts.audit.append('execute:unrecorded-session-stopped', { attemptId: row.attemptId, session: spawned.sessionName, stopped });
       }
       const reason = error instanceof DrainConflictError ? 'stale-epoch'
+        : error instanceof OriginUnprovenError ? 'origin-unproven'
         : error instanceof RerouteRefusedError ? 'reroute-capacity'
         : error instanceof Error && /^(confinement|omit-auth-env|profile-unenforceable)/.test(error.message) ? 'profile-unenforceable' : 'prepare-failed';
       // The message says which step failed (clone, deps, symlink, …); without it every failure read "Error".
@@ -873,7 +958,8 @@ export class FeedbackExecutorService {
         if (reason === 'profile-unenforceable') await this.profileUnenforceable(epoch, [{ probe: 'confined-spawn', expect: 'succeed', ok: false, detail: error instanceof Error ? error.message.slice(0, 120) : 'refused' }]);
         // No capacity on the reroute lane is not the item's fault: stop, refund the start, no retry count.
         if (reason === 'reroute-capacity') this.opts.store.stopForRerouteCapacity(epoch, row.attemptId, this.opts.config().maxStartsPerDay);
-        this.endAttempt(row, epoch, reason === 'profile-unenforceable' || reason === 'reroute-capacity' ? 'stopped' : 'failed', reason);
+        this.endAttempt(row, epoch, reason === 'prepare-failed' ? 'failed' : 'stopped', reason);
+        if (reason === 'origin-unproven') await this.holdItem(epoch, row.initiativeId, reason);
         if (reason === 'prepare-failed') await this.afterFailure(this.opts.store.get(row.attemptId)!, epoch, 'failed');
       } catch (recordError) {
         this.opts.audit.append('execute:prepare-failed-unrecorded', { attemptId: row.attemptId, error: recordError instanceof Error ? recordError.name : 'unknown' });
@@ -882,7 +968,18 @@ export class FeedbackExecutorService {
     }
   }
 
-  private writeEvidence(workspace: string, triage: TriageRow): void {
+  private provenInputs(row: ExecutionRow): WorkInputs {
+    const inputs = this.workInputs(row);
+    if (!inputs) throw new OriginUnprovenError('origin-unproven');
+    return inputs;
+  }
+
+  private writeEvidence(workspace: string, triage: TriageRow, fault: OwnFaultFacts | null): void {
+    if (fault) {
+      const facts = { note: 'Facts this server recorded about a fault in its own code. There is no report text.', file: fault.file, function: fault.fn, errorCode: fault.code, faultName: fault.name, version: fault.version };
+      fs.writeFileSync(path.join(workspace, EVIDENCE_FILE), JSON.stringify(facts, null, 2), { mode: 0o444, flag: 'wx' });
+      return;
+    }
     const reports = (this.opts.processing.feedbackByCluster().get(triage.clusterId) ?? [])
       .slice().sort((a, b) => String(b.receivedAt ?? '').localeCompare(String(a.receivedAt ?? '')));
     const selected = reports.slice(0, 8);
@@ -912,6 +1009,7 @@ export class FeedbackExecutorService {
    * they are skipped rather than letting them silently drop the findings the rework was owed.
    */
   private writePreviousReview(workspace: string, row: ExecutionRow): string | null {
+    if (isOwnFaultRow(row)) return null; // an own fault is worked on from its frozen facts alone
     const prior = this.opts.store.attemptsFor(row.initiativeId)
       .filter((a) => a.attempt < row.attempt && a.prNumber !== null)
       .sort((a, b) => b.attempt - a.attempt)[0];
@@ -1482,14 +1580,17 @@ export class FeedbackExecutorService {
     return { ok: true, relatedInconclusive };
   }
 
-  private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
-    const triage = this.opts.triageStore.get(row.initiativeId);
+  private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, fault: OwnFaultFacts | null, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
+    // An own fault: fixed wording, the path inside this repository and the function's name. Nothing else about it is public.
+    const place = fault && `\`${fault.fn}\` in \`${fault.file}\``;
+    const triage = fault ? null : this.opts.triageStore.get(row.initiativeId);
     // The triage schema already bounds the summary (400 printable chars); it is PR text, not model input.
-    const summary = untrustedInline(triage?.summary ?? 'a reported problem');
+    const summary = place ? `the server's own code reported a fault from ${place}.` : untrustedInline(triage?.summary ?? 'a reported problem');
     const brief = triage?.brief;
-    const title = `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`.slice(0, 120);
+    const admission = `the repository owner approves this exact version${this.opts.config().reviewGate === 'independent' ? ' or the independent reviewers pass it' : ''}`;
+    const title = (fault ? `fix(feedback): fault reported by ${fault.fn} in ${fault.file}` : `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`).slice(0, 120);
     const eli16 = kind === 'fix'
-      ? `People using Instar reported a problem: ${summary} The feedback executor reproduced it with a test that failed before this change and passes after it, inside a sandbox with no network and no credentials. ${relatedInconclusive === 'timed-out' ? 'It also ran the repository\'s lint check. The tests related to the changed files ran out of time without a failure, so they are not a pass; CI has to pass before this merges.' : relatedInconclusive === 'preexisting' ? 'It also ran the repository\'s lint check. Some tests related to the changed files failed, and every one of those failures also happens on the unchanged code in the same sandbox, so they are not a pass; CI has to pass before this merges.' : 'It also ran the repository\'s lint check and the tests related to the changed files.'} This pull request merges only after the repository owner approves this exact version.`
+      ? `${place ? `Instar's own server reported a fault from ${place}.` : `People using Instar reported a problem: ${summary}`} The feedback executor reproduced it with a test that failed before this change and passes after it, inside a sandbox with no network and no credentials. ${relatedInconclusive === 'timed-out' ? 'It also ran the repository\'s lint check. The tests related to the changed files ran out of time without a failure, so they are not a pass; CI has to pass before this merges.' : relatedInconclusive === 'preexisting' ? 'It also ran the repository\'s lint check. Some tests related to the changed files failed, and every one of those failures also happens on the unchanged code in the same sandbox, so they are not a pass; CI has to pass before this merges.' : 'It also ran the repository\'s lint check and the tests related to the changed files.'} This pull request merges only after ${admission}.`
       : `People using Instar reported a problem that needs a design before anyone changes code: ${summary} This pull request adds only a first draft of that design. Once the repository owner approves it, a normal trusted session reviews and improves the draft before any build work starts.`;
     const body = [
       `## ELI16 — ${kind === 'fix' ? 'a fix for reported feedback' : 'a design draft for reported feedback'}`,
@@ -1498,23 +1599,19 @@ export class FeedbackExecutorService {
       '',
       '## UX Impact',
       '',
-      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : place ? `- What was seen: the server reported a fault from ${place}.\n- What should happen: that function does its work without the fault.` : '- See the summary above.',
       '',
       // docs/specs/fix-classification.md §9: rendered here by the service, never by the sandboxed
       // session, with the honest class. A fix is a correction; a design draft changes no behaviour.
-      changeClassLine(kind, row.initiativeId, brief?.component, summary),
+      changeClassLine(kind, row.initiativeId, fault?.file ?? brief?.component, summary),
       '',
       '## Details',
       '',
       `- Initiative: \`${row.initiativeId}\` · cluster: \`${row.clusterId}\` · attempt ${row.attempt}`,
-      kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
-      '- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). It merges only at the head the repository owner approves.',
+      fault ? '- The failing-then-passing test is part of this change.' : kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
+      `- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). It merges only after ${admission}.`,
       '',
-      'Session notes (untrusted, written by the sandboxed session):',
-      '```',
-      result.notes.replace(/```/g, "'''").slice(0, 1_000),
-      '```',
-      '',
+      ...(fault ? [] : ['Session notes (untrusted, written by the sandboxed session):', '```', result.notes.replace(/```/g, "'''").slice(0, 1_000), '```', '']),
       PR_BODY_FOOTER,
     ].join('\n');
     const message = `${title}\n\nFeedback initiative ${row.initiativeId}, cluster ${row.clusterId}, attempt ${row.attempt}.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n`;
@@ -1522,7 +1619,9 @@ export class FeedbackExecutorService {
   }
 
   private async gateAndPublish(row: ExecutionRow, epoch: number, changeSet: ChangeSet, result: SessionResult, kind: 'fix' | 'spec', slug: string, approver: string, relatedInconclusive: RelatedInconclusive = false): Promise<void> {
-    const text = this.prText(row, kind, result, relatedInconclusive);
+    const inputs = this.workInputs(row);
+    if (!inputs) { await this.stopUnproven(row, epoch); return; }
+    const text = this.prText(row, kind, result, inputs.fault, relatedInconclusive);
     // The publish clone holds the base here and the session cannot reach it. A crash mid-publish can leave
     // already-gated bytes in it on re-verify, which exposes nothing new.
     const publishClone = row.publishClone;
@@ -1615,11 +1714,13 @@ export class FeedbackExecutorService {
     // RULE 3: EXEMPT — reads the executor's own held-change-set file (its own JSON contract).
     const payload = JSON.parse(fs.readFileSync(path.join(this.heldDir(), `${row.heldChangesetRef}.json`), 'utf8')) as { kind: 'fix' | 'spec'; baseSha: string; result: SessionResult; entries: Array<{ path: string; kind: ChangeEntry['kind']; executable: boolean; bytes: string | null }> };
     const entries: ChangeEntry[] = payload.entries.map((e) => ({ path: e.path, kind: e.kind, executable: e.executable, ...(e.bytes !== null ? { bytes: Buffer.from(e.bytes, 'base64') } : {}) }));
+    const inputs = this.workInputs(row);
+    if (!inputs) return { ok: false, error: 'the evidence this attempt was started on is missing or altered; nothing was published' };
     const p = this.attemptPaths(row);
     removeAttemptTree(p.publishClone, this.trashRoot(), 'feedback-execute stale publish clone');
     await this.opts.git.createClone(this.opts.config().sourceRepoPath!, p.publishClone, payload.baseSha);
     const reopened = this.opts.store.patch(epoch, row.attemptId, { state: 'verifying', reason: 'pin-approved-publication' });
-    const text = this.prText(reopened, payload.kind, payload.result);
+    const text = this.prText(reopened, payload.kind, payload.result, inputs.fault);
     const published = await this.publish(reopened, epoch, entries, text, payload.kind, avail.slug, avail.approver, operatorDecisionRef);
     if (!published) return { ok: false, error: 'publication failed; see the attempt state' };
     try { removeAttemptTree(path.join(this.heldDir(), `${row.heldChangesetRef}.json`), this.trashRoot(), 'feedback-execute held change set published'); } catch { /* @silent-fallback-ok: retried by the trash sweep */ }
@@ -1805,6 +1906,8 @@ export class FeedbackExecutorService {
       this.gradeLatestDecision(epoch, row.initiativeId, 'executor-operator-approved', 'right', 'medium');
       this.opts.store.patch(epoch, row.attemptId, { gradedApproval: true });
     }
+    // Checked at the start of the tick too, but the review above takes minutes.
+    if (!this.workInputs(row)) { await this.stopUnproven(row, epoch); return; }
     const unlabeled = await this.opts.github.removeLabel(slug, prNumber, HOLD_LABEL);
     if (!unlabeled) { this.opts.audit.append('execute:gh-unknown', { attemptId: row.attemptId, pr: prNumber, what: 'remove-label' }); return; }
     const mergeRun = await this.opts.github.safeMerge(slug, prNumber, pr.headRefOid);
@@ -1899,12 +2002,14 @@ export class FeedbackExecutorService {
     if (Buffer.byteLength(diff, 'utf8') > REVIEW_DIFF_MAX_BYTES) outcome = { pass: false, reason: 'diff-too-large', reviewers: [] };
     else if (row.needsSpec && !isSpecReviewHead(reviewed.files, diff, `docs/specs/feedback-${safeSlug(row.initiativeId)}.md`)) outcome = { pass: false, reason: 'spec-head-shape', reviewers: [] };
     else {
+      const inputs = this.workInputs(row);
+      if (!inputs) { await this.stopUnproven(row, epoch); return null; }
       const triage = this.opts.triageStore.get(row.initiativeId);
       const lead = feedbackReviewLead({ severity: triage?.severity ?? null, effort: triage?.effort ?? null, needsSpec: triage?.needsSpec ?? null, changedPaths: reviewed.files });
       // SEC-097: a fresh verdict code per review; only the reviewer's own line carrying it counts.
       const verdictNonce = newVerdictNonce();
       const prompt = buildExecutorReviewPrompt({
-        kind: row.needsSpec ? 'spec' : 'fix', prNumber, headSha, summary: triage?.summary ?? '', brief: triage?.brief ?? { component: '', symptom: '', expected: '', reproduction: '' }, changedPaths: reviewed.files, diff,
+        kind: row.needsSpec ? 'spec' : 'fix', prNumber, headSha, summary: inputs.summary, brief: inputs.brief, changedPaths: reviewed.files, diff,
         omittedEvidence: reviewed.omitted, verdictNonce,
       });
       let reviewers: ReviewerOutcome[];
@@ -1943,7 +2048,7 @@ export class FeedbackExecutorService {
     const next: ReviewCommentNext | undefined = !(grace > 0) ? undefined
       : reaskLeft ? { closesAt: null, reaskAt: this.now() + MERGE_RETRY_DELAY_MS }
         : { closesAt: this.now() + grace * HOUR_MS, parksAfterClose: this.reviewFailedClosedInEpisode(row.initiativeId, this.currentDecisionId(row.initiativeId)).length >= 1 };
-    const commented = await this.opts.github.comment(slug, prNumber, renderReviewComment(outcome, headSha, next));
+    const commented = await this.opts.github.comment(slug, prNumber, isOwnFaultRow(row) ? OWN_FAULT_REFUSED_COMMENT : renderReviewComment(outcome, headSha, next));
     if (!commented) this.opts.audit.append('execute:gh-unknown', { attemptId: row.attemptId, pr: prNumber, what: 'comment' });
     // The executor's OWN reviewer output (never text read back from GitHub), scrubbed and bounded:
     // the rework attempt starts from it. Untrusted: the reviewer read a diff built partly from reports.
@@ -1976,9 +2081,10 @@ export class FeedbackExecutorService {
     return decision ? String(decision.sequence) : null;
   }
 
-  /** The item's review-failed-closed attempts that belong to the given recovery episode. */
+  /** The item's review-failed-closed attempts that belong to the given recovery episode. An own fault has no decisions: there a release begins a new one. */
   private reviewFailedClosedInEpisode(initiativeId: string, decisionId: string | null): ExecutionRow[] {
-    return this.opts.store.attemptsFor(initiativeId).filter((r) => r.state === 'stopped' && r.reason === 'review-failed-closed' && r.episodeDecisionId === decisionId);
+    return this.opts.store.attemptsFor(initiativeId).filter((r) => r.state === 'stopped' && r.reason === 'review-failed-closed' && r.episodeDecisionId === decisionId
+      && (!isOwnFaultRow(r) || r.updatedAt > (this.itemMeta(initiativeId).releasedAt ?? 0)));
   }
 
   /** True when the item is still `work` under a decision that already has two review-failed closes: it must be parked, never offered. */
@@ -2209,8 +2315,18 @@ export class FeedbackExecutorService {
       releasedAt = release.taggedAt;
       this.opts.store.patch(epoch, row.attemptId, { releaseTag: release.tag, releasedAt });
     }
+    if (isOwnFaultRow(row)) {
+      // No reports here: the same fault, seen again by a version that holds the repair, is the sign. It waits for a person, as nobody sorts it.
+      const fault = this.workInputs(row)?.fault;
+      if (!fault || this.opts.ownFaults?.seenAgain(fault, row.releaseTag ?? this.opts.store.get(row.attemptId)?.releaseTag ?? '', releasedAt)) {
+        this.patchVerify(row, epoch, fault ? 'reopened:seen-again-after-release' : 'reopened:origin-unproven');
+        this.opts.store.patch(epoch, row.attemptId, { verifyState: 'done', reason: 'reopened-new-report' });
+        await this.holdItem(epoch, row.initiativeId, fault ? 'seen-again-after-release' : 'origin-unproven');
+        return;
+      }
+    }
     // A new matching report after the release reopens the item for triage.
-    const latestReport = (this.opts.processing.feedbackByCluster().get(row.clusterId) ?? [])
+    const latestReport = isOwnFaultRow(row) ? 0 : (this.opts.processing.feedbackByCluster().get(row.clusterId) ?? [])
       .map((r) => Date.parse(String(r.receivedAt ?? ''))).filter(Number.isFinite).reduce((max, t) => Math.max(max, t), 0);
     if (latestReport > releasedAt) {
       this.patchVerify(row, epoch, 'reopened:new-report-after-release');
@@ -2358,9 +2474,14 @@ export class FeedbackExecutorService {
   /** The operator tells the agent to try again: clear the block and episode count, re-queue for triage. */
   release(initiativeId: string): { released: boolean } {
     const epoch = this.opts.ownerEpoch();
-    if (!this.opts.triageStore.get(initiativeId)) return { released: false };
+    const triage = this.opts.triageStore.get(initiativeId);
+    if (!triage) return { released: false };
     this.setItemMeta(epoch, initiativeId, { episodes: 0, failedSince: 0, notReproSince: 0, blocked: false, releasedAt: this.now() });
-    this.opts.triageStore.requeue(epoch, initiativeId, 'operator-release', { exempt: true, countThrottle: false });
+    if (isOwnFaultRow(triage)) {
+      // Nobody sorts an own fault, so it goes straight back to work; it starts only while the fault still qualifies.
+      this.opts.triageStore.restoreWork(epoch, initiativeId, 'operator-release');
+      void this.opts.initiatives.update(initiativeId, { status: 'active' }).catch((error) => this.opts.audit.append('execute:initiative-map-failed', { initiativeId, error: error instanceof Error ? error.name : 'unknown' }));
+    } else this.opts.triageStore.requeue(epoch, initiativeId, 'operator-release', { exempt: true, countThrottle: false });
     this.opts.audit.append('execute:operator-release', { initiativeId });
     return { released: true };
   }
@@ -2431,6 +2552,12 @@ export class FeedbackExecutorService {
       && independence.reasons.every((reason) => AFFIRMATIVE_APPROVER_REASONS.has(reason));
   }
 
+  /** Where work comes from and, for our own faults, why there is none or some. Counts are for this internal answer only. */
+  private ownFaultStatus(source: ExecuteLiveConfig['source']): Record<string, unknown> {
+    const last = this.metaJson<{ at: number; counts: OwnFaultCounts }>('exec:own_faults');
+    return { source, lastLookAt: last?.at ?? null, counts: last?.counts ?? null, why: last ? ownFaultSentence(last.counts) : 'Not looked at yet: that happens while the source is own-faults.' };
+  }
+
   summary(): Record<string, unknown> {
     const cacheSize = this.opts.deps.sizeSnapshot();
     const rows = this.opts.store.all();
@@ -2441,6 +2568,7 @@ export class FeedbackExecutorService {
     return {
       enabled: this.opts.enabled(),
       dryRun: cfg.dryRun,
+      ownFaults: this.ownFaultStatus(cfg.source),
       available: status.available,
       reason: status.reason,
       availability: this.availability,

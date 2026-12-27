@@ -26,6 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ChangeEntry } from './changeSet.js';
+import { OWN_FAULT_PREFIX } from './ownFaults.js';
 
 /** The decision-audit record directory (scripts/instar-dev-precommit.js DECISIONS_DIR). */
 export const DECISION_RECORD_DIR = '.instar/instar-dev-decisions';
@@ -117,15 +118,17 @@ export function executorReleaseFragment(input: PublishEvidenceInput): EvidenceFi
   const relevant = paths.filter(needsReleaseNote);
   if (relevant.length === 0) return null;
   const tests = paths.filter((p) => p.startsWith('tests/')).length;
+  // Read from the item's id, so the reviewers' filter rebuilds the same note.
+  const own = input.initiativeId.startsWith(`feedback-${OWN_FAULT_PREFIX}`);
   const content = [
     '<!-- bump: patch -->',
     '## What Changed',
     '',
-    `A fix for a problem reported through Instar's feedback channel, written by the feedback executor and merged only after it passed the independent review at its exact head. Feedback item: ${input.initiativeId.replace(/[^\w-]/g, '').slice(0, 80)}. It changes ${relevant.length} shipped file(s) and ${tests} test file(s); the pull request lists them.`,
+    `A fix for ${own ? "a fault Instar's own server reported in its own code" : "a problem reported through Instar's feedback channel"}, written by the feedback executor. Feedback item: ${input.initiativeId.replace(/[^\w-]/g, '').slice(0, 80)}. It changes ${relevant.length} shipped file(s) and ${tests} test file(s); the pull request lists them.`,
     '',
     '## What to Tell Your User',
     '',
-    'A problem another Instar agent reported has been fixed. Nothing changes in how you use me; tell me if you still see it.',
+    `${own ? 'A fault the server noticed in its own code' : 'A problem another Instar agent reported'} has been fixed. Nothing changes in how you use me; tell me if you still see it.`,
     '',
     '## Summary of New Capabilities',
     '',
@@ -133,7 +136,7 @@ export function executorReleaseFragment(input: PublishEvidenceInput): EvidenceFi
     '',
     '## Evidence',
     '',
-    'The executor reproduced the problem with a test that failed before the fix and passes after it, in its confined workspace, then ran its test gate; the independent reviewers then read the change at its exact head.',
+    'The executor reproduced the problem with a test that failed before the fix and passes after it, in its confined workspace, then ran its test gate.',
     '',
   ].join('\n');
   return { relPath: `${FRAGMENT_DIR}/${fileSlug(input.branch)}.md`, content };

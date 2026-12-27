@@ -164,6 +164,11 @@ export interface ExecuteLiveConfig {
    * spawns nothing, pushes nothing and merges nothing. `dryRun: false` is the operator's flip.
    */
   dryRun: boolean;
+  /**
+   * Where new work comes from. `reports` (the default): the sorted feedback reports. `own-faults`: only faults this
+   * server's own code reported, proven by the server's own record (ownFaults.ts); then no report is started.
+   */
+  source: 'reports' | 'own-faults';
   sourceRepoPath: string | null;
   maxConcurrent: number;
   maxStartsPerDay: number;
@@ -228,6 +233,7 @@ export function resolveExecuteConfig(raw: Record<string, unknown> | undefined, a
   const smoke = Array.isArray(raw?.baseSmokeTests) ? (raw!.baseSmokeTests as unknown[]).filter((t): t is string => typeof t === 'string' && /^tests\/[\w./-]+$/.test(t)).slice(0, 10) : null;
   return {
     dryRun: raw?.dryRun !== false,
+    source: raw?.source === 'own-faults' ? 'own-faults' : 'reports',
     sourceRepoPath,
     maxConcurrent: int(raw?.maxConcurrent, EXECUTE_CONFIG_DEFAULTS.maxConcurrent, 0, 10),
     maxStartsPerDay: int(raw?.maxStartsPerDay, EXECUTE_CONFIG_DEFAULTS.maxStartsPerDay, 0, 50),

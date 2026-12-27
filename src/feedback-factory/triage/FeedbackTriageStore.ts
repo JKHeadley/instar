@@ -226,6 +226,19 @@ export class FeedbackTriageStore {
     });
   }
 
+  /** A checksum only this server can make, separate for each use. */
+  seal(label: string, text: string): string { return createHmac('sha256', this.hmacKey).update(`${label}:${text}`).digest('hex'); }
+
+  /** Work that needs no sorting: a proven fault of our own code (execute/ownFaults.ts). No decision is written, so the sorting's own figures stay its own. */
+  ensureOwnFault(ownerEpoch: number, input: { initiativeId: string; clusterId: string; feedbackWorkKey: string; firstSeenAt: number }): TriageRow {
+    return this.fenced(ownerEpoch, () => {
+      const now = this.now();
+      this.db.prepare(`INSERT OR IGNORE INTO triage(initiative_id,cluster_id,feedback_work_key,state,reason,needs_spec,user_facing,evidence_complete,first_seen_at,decided_at,work_since,created_at,updated_at)
+        VALUES (?,?,?,'work','own-fault',0,0,1,?,?,?,?,?)`).run(clamp(input.initiativeId, 120), clamp(input.clusterId, 200), clamp(input.feedbackWorkKey, 200), input.firstSeenAt, now, now, now, now);
+      return this.get(input.initiativeId)!;
+    });
+  }
+
   /** Re-queue for triage (floor 10 is enforced by the caller; `exempt` marks the throttle-exempt first stale-write re-triage). */
   requeue(ownerEpoch: number, initiativeId: string, reason: string, opts: { exempt?: boolean; truncatedRetry?: boolean; countThrottle?: boolean } = {}): void {
     this.fenced(ownerEpoch, () => {

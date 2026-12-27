@@ -4328,6 +4328,8 @@ export interface InstarConfig {
     execute?: {
       enabled?: boolean;
       dryRun?: boolean;
+      /** Which work may be started: the sorted `reports` (default), or only `own-faults`: faults this server's own code reported. */
+      source?: 'reports' | 'own-faults';
       actionTopicId?: number;
       /** The source checkout the feedback is about (default: the agent home when it is an instar source checkout). */
       sourceRepoPath?: string;

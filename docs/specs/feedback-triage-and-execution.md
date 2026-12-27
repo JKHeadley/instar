@@ -21,7 +21,7 @@ single-run-completable: true
 frontloaded-decisions: 9
 cheap-to-change-tags: 1
 contested-then-cleared: 1
-related-work-review-sha256: ae9eacb141953fdc9b4b43b45ac58d278f68e57b585d76892185c02c2d3af4a9
+related-work-review-sha256: a98689afbaae1e1a62fcdff0c1fac018844c673632b1b2a066bafc8b220053a9
 ---
 
 # Feedback Triage and Execution
@@ -55,216 +55,127 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
 
 ```related-work-json
 {
-  "observedAt": "2026-12-07T05:57:00Z",
+  "observedAt": "2026-12-26T22:22:00Z",
   "paths": [
-    "src/feedback-factory/triage/FeedbackTriageService.ts",
-    "tests/unit/feedback-factory/triage-service.test.ts",
-    "src/monitoring/QueuePace.ts",
-    "src/monitoring/QueuePaceTuner.ts"
+    "src/feedback-factory/execute/ownFaults.ts",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+    "src/monitoring/DegradationReporter.ts"
   ],
   "keywords": [
-    "retriage",
-    "re-triage",
-    "RETRIAGE_SUBCAP",
-    "triage subcap",
-    "feedback triage"
+    "own faults",
+    "degradation",
+    "self-repair",
+    "executor"
   ],
-  "semanticScope": "Feedback triage tick ordering when the separate daily retry allowance is spent while fresh reports wait.",
-  "mergedLookbackHours": 350,
+  "semanticScope": "The executor takes faults the server saw in its own code as work, without any report.",
+  "mergedLookbackHours": 336,
   "sources": {
     "open-projects": {
       "coverage": "checked",
-      "evidence": "GET /projects on the Studio agent listed 32 projects; none mention feedback triage or retry allowances.",
-      "locator": "evidence:studio-get-projects-2026-12-07T05:56Z",
+      "evidence": "GET /projects on this agent: no project names faults of our own code or the executor in its title or id.",
+      "locator": "evidence:projects-read-20261226",
       "matches": [],
       "matchCount": 0
     },
     "open-specs": {
-      "coverage": "checked",
-      "evidence": "git grep for the keywords across docs/specs on main cf2d54d7 found three design documents and two reports.",
+      "coverage": "partial",
+      "evidence": "git grep for DegradationReporter and for this design across docs/specs on main 9e1852d0; the designs that turn a fault into work were read.",
       "locator": "repo:docs/specs",
       "matches": [
         {
           "ref": "repo:docs/specs/feedback-triage-and-execution.md",
           "decision": "extend",
-          "reason": "The governing approved design; this section is added to it."
+          "reason": "The governing approved design; the section is added to its step list and keeps its approvals, limits and stops."
         },
         {
-          "ref": "repo:docs/specs/queue-pace.md",
-          "decision": "set-aside",
-          "reason": "Reads the tick stop reason. A second reader noted that call-cap-reached is still reported when fresh work was decided; that behaviour is pre-existing on main, is unchanged here, and Small Failures holds a separate commitment for it."
+          "ref": "repo:docs/specs/feedback-factory-operating-drain.md",
+          "decision": "reuse",
+          "reason": "The record stands in its drain database and under its write rules."
         },
         {
-          "ref": "repo:docs/specs/feedback-triage-pool-quota.md",
+          "ref": "repo:docs/specs/SELF-HEALING-REMEDIATOR-V3-CONSOLIDATED-SPEC.md",
           "decision": "set-aside",
-          "reason": "Account-aware quota admission; unchanged by this batch skip."
+          "reason": "It repairs a running machine with approved runbooks. This change repairs source code through a pull request and starts none of its runbooks."
         },
         {
-          "ref": "repo:docs/specs/reports/feedback-triage-pool-quota-convergence.md",
-          "decision": "set-aside",
-          "reason": "Convergence report, not a design."
-        },
-        {
-          "ref": "repo:docs/specs/reports/standards-building-tcc-protected-directories-2026-10-24.md",
-          "decision": "set-aside",
-          "reason": "Unrelated report that mentions triage."
+          "ref": "repo:docs/specs/degradation-is-an-event.md",
+          "decision": "reuse",
+          "reason": "A fault is reported where it happens. The record listens to those calls and changes none of them."
         }
       ],
-      "matchCount": 5
+      "matchCount": 4,
+      "limit": "Designs that only name the reporter in passing were not read."
     },
     "open-prs": {
       "coverage": "checked",
-      "evidence": "GraphQL paged all 281 open PRs with their files and matched the paths and titles above.",
-      "locator": "evidence:graphql-open-prs-281-2026-12-07T05:57Z",
-      "matches": [
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/2637",
-          "decision": "extend",
-          "reason": "The original of this change; this refresh carries it onto current main and joins its head as history."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/3902",
-          "decision": "set-aside",
-          "reason": "Dashboard authority cards; touches only a triage routes test."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/3984",
-          "decision": "set-aside",
-          "reason": "Owner context restore; its triage lifecycle-wait records do not touch batch ordering."
-        }
-      ],
-      "matchCount": 3
+      "evidence": "All open pull requests were listed with their changed files; none touches a listed file.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matches": [],
+      "matchCount": 0
     },
     "recently-merged-prs": {
-      "coverage": "checked",
-      "evidence": "GraphQL search of 501 PRs merged since 2026-11-22 matched three that touch triage source.",
-      "locator": "evidence:graphql-merged-since-2026-11-22-2026-12-07T05:58Z",
+      "coverage": "partial",
+      "evidence": "Commits on main of the last 14 days that touch src/feedback-factory/execute or the DegradationReporter, read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main",
       "matches": [
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4193",
-          "decision": "set-aside",
-          "reason": "Dashboard actionable approvals; touched FeedbackTriageService outside the tick loop, and the composition onto main kept its lines."
+          "ref": "https://github.com/JKHeadley/instar/pull/5352",
+          "decision": "reuse",
+          "reason": "One failed read no longer pauses the executor; this change stands on it."
         },
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4051",
-          "decision": "set-aside",
-          "reason": "Account selector budget parity; separate file."
+          "ref": "https://github.com/JKHeadley/instar/pull/5087",
+          "decision": "reuse",
+          "reason": "One report a day per fault goes out as before; the record counts by itself and sends nothing."
         },
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/3914",
+          "ref": "https://github.com/JKHeadley/instar/pull/4840",
+          "decision": "reuse",
+          "reason": "The constitutional review of a repair stays as it is for these faults too."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5239",
           "decision": "set-aside",
-          "reason": "Verified pinned account for readiness; separate file."
+          "reason": "Wording of status pages."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5207",
+          "decision": "set-aside",
+          "reason": "Fewer repeated reads in other parts of the server."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4939",
+          "decision": "set-aside",
+          "reason": "Model names."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4687",
+          "decision": "set-aside",
+          "reason": "A calmer notice about an update that waits."
         }
       ],
-      "matchCount": 3
+      "matchCount": 7,
+      "limit": "Titles, not every changed line."
     },
     "project-registry": {
-      "coverage": "checked",
-      "evidence": "GET /initiatives on the Studio agent listed 2740 entries; 20 match the keywords.",
-      "locator": "evidence:studio-get-initiatives-2026-12-07T05:56Z",
+      "coverage": "partial",
+      "evidence": "GET /initiatives was searched by title and id; entries that came from a report were counted, not read.",
+      "locator": "evidence:initiatives-read-20261226",
       "matches": [
         {
-          "ref": "feedback-triage-and-execution",
-          "decision": "extend",
-          "reason": "This change applies the approved triage design: a spent retry allowance must not stall fresh reports."
+          "ref": "feedback-executor-review-failed-recovery-convergence",
+          "decision": "reuse",
+          "reason": "A failed review gives a second try in the same way."
         },
         {
-          "ref": "feedback-factory-operating-drain",
-          "decision": "set-aside",
-          "reason": "Parent drain design; this change does not alter intake or the drain contract."
-        },
-        {
-          "ref": "feedback-triage-pool-quota",
-          "decision": "set-aside",
-          "reason": "Archived account-aware quota admission; this change does not touch account choice or quota."
-        },
-        {
-          "ref": "feedback-770c4ac1-75b5-4ee8-96bd-aa65c9da84a4",
-          "decision": "set-aside",
-          "reason": "Dashboard wording of the triage spend cap; separate surface."
-        },
-        {
-          "ref": "feedback-17c6f9ee-84d2-4004-8c2b-f3bc118f7c83",
-          "decision": "set-aside",
-          "reason": "Jobs skipping while triage is dark; this change runs only once triage is live."
-        },
-        {
-          "ref": "feedback-88ac63f0-3697-4dbb-b82a-7b26bb8053e5",
-          "decision": "set-aside",
-          "reason": "Continuity alerts on a dark job; separate monitor."
-        },
-        {
-          "ref": "feedback-3e81b5ba-1afd-40e6-a8b5-2546202a091b",
-          "decision": "set-aside",
-          "reason": "Triage gate 503 skips; separate route availability problem."
-        },
-        {
-          "ref": "feedback-9b2f873e-fae0-4cfb-847a-9c03b8f8f502",
-          "decision": "set-aside",
-          "reason": "Triage summary 503 to the job gate; separate route availability problem."
-        },
-        {
-          "ref": "feedback-5e8bb716-f3a4-4f6e-87f5-4577bc3c9d10",
-          "decision": "set-aside",
-          "reason": "Triage endpoint 503; separate route availability problem."
-        },
-        {
-          "ref": "feedback-8afa87d9-e749-47f8-8ccb-b946019bd83c",
-          "decision": "set-aside",
-          "reason": "Job gate skips; separate scheduling problem."
-        },
-        {
-          "ref": "feedback-37643c01-3223-4642-8e84-2549f6507123",
-          "decision": "set-aside",
-          "reason": "Stall triage nurse Codex timeout; different component that shares only the word triage."
-        },
-        {
-          "ref": "feedback-factory-migration",
-          "decision": "set-aside",
-          "reason": "Dawn to Echo migration plan; does not touch batch ordering."
-        },
-        {
-          "ref": "session-triage-agent-spec",
-          "decision": "set-aside",
-          "reason": "Session triage, a different component that shares only the word triage."
-        },
-        {
-          "ref": "feedback-triage-and-execution-convergence",
-          "decision": "set-aside",
-          "reason": "Archived convergence report for the governing design."
-        },
-        {
-          "ref": "feedback-factory-operating-drain-convergence",
-          "decision": "set-aside",
-          "reason": "Archived convergence report for the parent drain."
-        },
-        {
-          "ref": "feedback-triage-pool-quota-convergence",
-          "decision": "set-aside",
-          "reason": "Archived convergence report."
-        },
-        {
-          "ref": "job-cost-reduction-convergence",
-          "decision": "set-aside",
-          "reason": "Archived report on Jev triage supervision; unrelated."
-        },
-        {
-          "ref": "standards-building-8020-triage-2026-10-22",
-          "decision": "set-aside",
-          "reason": "Archived standards review; unrelated meaning of triage."
-        },
-        {
-          "ref": "round1-triage",
-          "decision": "set-aside",
-          "reason": "Archived review round; unrelated."
-        },
-        {
-          "ref": "round2-triage",
-          "decision": "set-aside",
-          "reason": "Archived review round; unrelated."
+          "ref": "degradation-is-an-event",
+          "decision": "reuse",
+          "reason": "The calls this record listens to come from it."
         }
       ],
-      "matchCount": 20
+      "matchCount": 2,
+      "limit": "Entries that came from a report were left unread on purpose."
     }
   }
 }
@@ -426,6 +337,13 @@ Runs only on the drain owner, and only where `feedbackFactory.execute.sourceRepo
    - Spec PR merged through the review gate → the spec path continues. The executor then spawns a normal, trusted session that runs `/spec-converge` on the merged draft, with an instruction to flag any operational instructions in the draft (commands, URLs, credential references) as findings. That session is not confined: it reads text that originated in untrusted reports, after the operator reviewed it. This residual risk is accepted by name; it is bounded by the draft's one-file shape, the operator's review of the draft, and the operator's second review of the converged spec. The converged spec is opened as its own PR; the operator's approval of that PR is its `approved: true`. Building it then follows the normal `/instar-dev` Tier 2 path outside this lane.
    - `failed` → one retry, then the triage row moves to `hold`, reason `execution-failed`, with the transcript reference. `not-reproducible` twice → `hold`, reason `not-reproducible`. After a second `execution-failed` or `not-reproducible` episode for the same item, re-triage may no longer send it to the executor automatically; it is listed once in the action list (informational) and stays held until new reports arrive or the operator tells the agent what to do with it in conversation.
 
+**Faults of our own code as work** (added 2026-12-26). `feedbackFactory.execute.source` chooses what may be started: `reports` (default) is everything above; with `own-faults` nothing from a report is started.
+- *Origin*: `DegradationReporter.report()` is called by code inside this server only. It hands the call stack, an error code, the name and the version to a record of its own (`own_faults` in the drain database). Nothing that arrives through a route can write there. Kept are the file and function in our source, an error code from a fixed list, the version and the time, at most one line an hour for each; never the reason, the impact or other free text. Each line carries a keyed checksum, and a line that does not match it does not count. The name is kept as a keyed hash and spelled out only when the same words stand in the source file. Each machine works from its own record.
+- *Bar*: seen in two different hours within 30 days, last within a day, and the file on `main` is still the one of the release it was last seen on. A file that changed or cannot be compared waits. Repetition does not prove that a fault can be reproduced, so the failing test of step 8 stays required. Different faults of one function with the same code count as one, and a repair in another file is not noticed. One kind of fault is in work at a time.
+- *Evidence*: the facts are frozen for the attempt with a keyed checksum and are checked before each use: the start, the evidence file, the prompt, the pull request, the independent review and the merge order. An attempt starts from the revision on which the file was compared. Altered or missing evidence stops the attempt and holds the item (`origin-unproven`). A new sighting changes only the live count.
+- *Texts*: the session and the reviewers get the frozen facts without times or counts. The pull request names the file and the function in fixed sentences, without session notes, and a failed review leaves a fixed comment without the reviewers' words. Such an item is never sorted and does not count in the sorting figures.
+- *After a release*: seen again by a version that holds the repair, the item is held for a person (`seen-again-after-release`). The status route says with counts why faults are or are not taken.
+
 **Merging** happens only through the review gate: the executor merges a PR only at the exact head that was admitted, pinned with `--match-head-commit`; tooling and protected paths never reach a PR (diff gate). These PRs are code produced from untrusted external text, so the admission is a review by parties with no stake in the change: a cross-family model AND the Claude clean-door reviewer, both passing, or the owner's own approval. The self-unblock rung floor (policy-sensitive; capability ≠ authority) and Bounded Blast Radius still hold their floor where it matters: anything CODEOWNERS reserves (the constitution) waits for its owner; the sandbox, the diff gate, the secret gate, the fork-only publication and the full local-verify run are unchanged. The operator chose this on 2026-10-21 and 2026-10-23 (topic 18330): the human tap was the pipeline's bottleneck and carried no value judgment (that is triage's), only a safety read a reviewer model can give at the exact head. It costs no tap per PR.
 
 ### 5. Operator surface
@@ -467,7 +385,7 @@ On the development agent, `ignore` starts in shadow: a would-ignore is applied a
 
 ## Configuration and rollout
 
-`feedbackFactory.triage` and `feedbackFactory.execute` blocks, registered in `DEV_GATED_FEATURES` (live on a development agent, dark on the fleet). Fields: `enabled`, `dryRun`, `ignoreLive` (false), `maxBatchChars` (24,000), `reportsPerItem` (4), `charsPerReport` (1,200), `maxCallsPerDay` (150), `sourceRepoPath`, `actionTopicId`, `maxConcurrent` (2), `maxStartsPerDay` (6), `maxOpenPrs` (4).
+`feedbackFactory.triage` and `feedbackFactory.execute` blocks, registered in `DEV_GATED_FEATURES` (live on a development agent, dark on the fleet). Fields: `enabled`, `dryRun`, `ignoreLive` (false), `maxBatchChars` (24,000), `reportsPerItem` (4), `charsPerReport` (1,200), `maxCallsPerDay` (150), `sourceRepoPath`, `actionTopicId`, `maxConcurrent` (2), `maxStartsPerDay` (6), `maxOpenPrs` (4), `source` (`reports`).
 
 **Build order.** Two phases, each its own PR:
 1. Phase 1 — triage, disposition, ranked queue, operator surface, PIN plan/commit routes, self-heal (§1–§3, §5–§7). This alone delivers ranking, work/hold/ignore and closure.

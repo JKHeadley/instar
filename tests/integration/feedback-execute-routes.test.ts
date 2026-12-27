@@ -16,6 +16,7 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { FeedbackManager } from '../../src/core/FeedbackManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import type { FeedbackExecutorServiceOptions } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
@@ -72,6 +73,7 @@ async function makeServer(opts: { root: string; execute?: Record<string, unknown
     config, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), intelligence: { evaluate: async () => '{}' },
     sessionManager: { listRunningSessions: () => [], getCachedRunningSessions: () => ({ count: 0, sessions: [] }), getSession: () => null, getRunningSessionPanePids: () => [], on: () => undefined } as never,
     ...(opts.meshSelfId ? { meshSelfId: opts.meshSelfId } : {}),
+    feedback: new FeedbackManager({ enabled: false, webhookUrl: '', feedbackFile: path.join(stateDir, 'feedback.json') }),
     feedbackTriageDeps: { secondOpinion: () => null, quotaUsedPercent: async () => 10, listMergedPrs: async () => [] },
     feedbackExecuteDeps: executorDeps as never,
   });
@@ -138,6 +140,18 @@ describe('feedback execute routes — owner', () => {
     const res = await request(server.getApp()).get('/feedback-factory/execute/status').set(H);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, dryRun: true, limits: { maxConcurrent: 2, maxStartsPerDay: 6, maxOpenPrs: 4 } });
+  });
+
+  it('a report sent to a route is never a fault of our own, whatever it calls itself; the status shows the source and the reason', async () => {
+    const app = server.getApp();
+    const { db } = (server as unknown as { feedbackDrain: { store: { db: import('better-sqlite3').Database } } }).feedbackDrain.store;
+    const recorded = () => db.prepare('SELECT COUNT(*) FROM own_faults').pluck().get();
+    const before = recorded();
+    const sent = await request(app).post('/feedback').set(HX).send({ type: 'bug', title: '[DEGRADATION] Made.name', description: 'own-fault-0123456789 at Made.load (src/core/Made.ts:1:1)', source: { kind: 'agent' } });
+    expect(sent.status).toBe(201);
+    expect(recorded()).toBe(before);
+    const status = await request(app).get('/feedback-factory/execute/status').set(H);
+    expect(status.body.ownFaults).toEqual({ source: 'reports', lastLookAt: null, counts: null, why: 'Not looked at yet: that happens while the source is own-faults.' });
   });
 
   it('the tick needs X-Instar-Request and refuses (503) while the agent itself could act as the approver', async () => {

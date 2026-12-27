@@ -51,6 +51,8 @@ export interface AttemptGit {
    * Optional: without it a session's "already fixed by" claim is never trusted.
    */
   commitInBase?(sourceRepoPath: string, commit: string, baseSha: string): Promise<{ sha: string; committedAt: number } | null>;
+  /** The file's text at `baseSha`, and whether it is byte for byte the file of release `version`; null when either cannot be read. */
+  fileAgainstRelease?(sourceRepoPath: string, baseSha: string, file: string, version: string): Promise<{ text: string; unchanged: boolean } | null>;
 }
 
 export interface GitHubGateway {
@@ -218,6 +220,21 @@ export class SafeAttemptGit implements AttemptGit {
       const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(\.git)?$/.exec(raw);
       return m ? { slug: `${m[1]}/${m[2]}`, url: `https://github.com/${m[1]}/${m[2]}.git` } : null;
     } catch { return null; } // @silent-fallback-ok: an unreadable origin makes the executor report no-source-repo
+  }
+
+  async fileAgainstRelease(sourceRepoPath: string, baseSha: string, file: string, version: string): Promise<{ text: string; unchanged: boolean } | null> {
+    if (!/^[0-9a-f]{40}$/.test(baseSha) || !/^src\/[\w./-]+\.ts$/.test(file) || file.includes('..')) return null;
+    const read = (args: string[], operation: string) => SafeGitExecutor.readSync(args, { cwd: sourceRepoPath, operation, sourceTreeReadOk: true, timeout: 60_000 });
+    try {
+      let release: string | null = null;
+      for (const row of (await this.listReleaseTags(sourceRepoPath)).split('\n')) {
+        const m = /^([0-9a-f]{40})\s+refs\/tags\/v(\d+\.\d+\.\d+)(\^\{\})?$/.exec(row.trim());
+        if (m && m[2] === version && (m[3] || release === null)) release = m[1];
+      }
+      if (release === null) return null;
+      const blob = (commit: string) => read(['rev-parse', '--verify', '--quiet', `${commit}:${file}`], 'feedback-execute own fault file').trim();
+      return { text: read(['show', `${baseSha}:${file}`], 'feedback-execute own fault text'), unchanged: blob(baseSha) === blob(release) };
+    } catch { return null; } // @silent-fallback-ok: what cannot be compared is counted as such in the status and waits
   }
 
   async commitInBase(sourceRepoPath: string, commit: string, baseSha: string): Promise<{ sha: string; committedAt: number } | null> {
