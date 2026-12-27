@@ -2429,6 +2429,14 @@ export interface MeshEndpoint {
   observedAt?: string;
 }
 
+/** One replacement: which old machine, by its key at that time, when, and on which machine it was decided. */
+export interface MachineReplacement {
+  machineId: string;
+  signingPublicKey: string;
+  at: string;
+  by: string;
+}
+
 export interface MachineRegistryEntry {
   /** Human-friendly machine name (auto-detected hostname at pairing; static). */
   name: string;
@@ -2486,6 +2494,10 @@ export interface MachineRegistryEntry {
   routingSpendAlertTopicId?: number;
   /** The machine whose list this entry came from; absent when paired directly or added before this was kept. */
   learnedFrom?: string;
+  /** When this machine was last paired with the other one directly; a replacement decided earlier never removes it. */
+  lastPairedAt?: string;
+  /** The old machine this one replaces, as its owner said when it was paired. */
+  replaces?: MachineReplacement;
   /** ISO timestamp of revocation (if revoked) */
   revokedAt?: string;
   /** Machine ID that revoked this one */

@@ -27,6 +27,7 @@ import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamR
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND, WORK_BOARD_STORE_KEY, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
+import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
 import { workCardJournalFiles } from '../../src/core/BackupManager.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
@@ -262,6 +263,9 @@ describe('Work Board E2E (feature is alive)', () => {
       expect(board.status).toBe(200);
       expect(board.body.lanes[0].lane).toBe('waiting-on-you');
       expect(board.body.lanes[0].cards.map((c: { id: string }) => c.id)).toEqual([id]);
+      // The request review finds the card on this page too.
+      const reads = new IntentReads({ getLocal: async () => ({ status: board.status, body: board.body }), repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => [], documentTitle: () => null });
+      expect((await reads.surface('work-board')).items).toContainEqual({ id, title: 'Pick a venue' });
       expect(board.body.waitingOnYou).toBe(1);
       expect(board.body.myBoard.sections[0]).toMatchObject({ reason: 'approval', words: 'Waiting for your approval', cardIds: [id], notStarted: 1 });
       await rig.runtime.controller.tick();

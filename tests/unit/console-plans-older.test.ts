@@ -20,7 +20,8 @@ const fresh = plan('F', 'awaiting-user', 1);
 const moving = plan('M', 'active', 1);
 const failed = { ok: false, reason: 'the server answered 500' };
 
-async function open(...items) {
+async function open(...items) { return openWith({}, ...items); }
+async function openWith(answers, ...items) {
   dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/plans' });
   const w = dom.window;
   w.scrollTo = () => {};
@@ -29,7 +30,7 @@ async function open(...items) {
   const { renderPlans } = await load();
   const main = w.document.querySelector('main');
   const table = { '/initiatives': { ok: true, data: { items } }, '/initiatives/digest': { ok: true, data: { items: [] } }, '/projects': { ok: true, data: { items: [] } },
-    '/blockers': { ok: true, data: { entries: [] } }, '/autonomous/throughput-floor': { ok: true, data: { runs: [] } } };
+    '/blockers?view=worked&limit=500': { ok: true, data: { entries: [] } }, '/autonomous/throughput-floor': { ok: true, data: { runs: [] } }, ...answers };
   const text = (at) => main.querySelector(at)?.textContent ?? null;
   const page = {
     read: () => renderPlans(main, { get: async (path) => table[path] || failed, post: async () => failed }),
@@ -103,5 +104,33 @@ describe('Plans: what stays', () => {
     const p = await open(moving, plan('Q', 'active', 21));
     expect(p.needs()).toEqual(calm);
     expect(p.rows('older')).toEqual(['Q']);
+  });
+});
+
+describe('Plans: flags nobody has looked at', () => {
+  const flag = (i) => ({ id: `F-${i}`, state: 'candidate', origin: 'deferral-detector', detectedText: `Example words ${i}`, createdAt: new Date().toISOString() });
+  const flags = (from, n) => ({ ok: true, data: { total: 1060, entries: Array.from({ length: n }, (_, i) => flag(from + i)) } });
+
+  it('are one closed line with their true number; a tap reads fifty, the next tap the rest', async () => {
+    const rest = flags(50, 10); rest.data.total = 60;
+    const last = { ok: false }; // the second read fails once, then answers
+    const p = await openWith({
+      '/blockers?view=worked&limit=500': { ok: true, data: { entries: [], total: 0, untouched: 1060 } },
+      '/blockers?view=untouched&limit=50&offset=0': flags(0, 50), '/blockers?view=untouched&limit=50&offset=50': last,
+    }, moving);
+    const body = () => dom.window.document.querySelector('#sec-untouched .list-rows');
+    expect([p.text('#sec-untouched .list-count'), body()?.hidden, p.rows('untouched').length]).toEqual(['1,060', true, 0]);
+    p.click('#sec-untouched .list-head');
+    await vi.waitFor(() => expect(p.rows('untouched')).toHaveLength(50), { timeout: 10_000, interval: 10 });
+    expect(body().textContent).not.toContain('Example words');
+    p.click('#sec-untouched .show-more:not([hidden])');
+    // It names the way that works, right above the button and not above the fifty rows.
+    await vi.waitFor(() => expect(body().querySelector('.show-more:not([hidden])').previousElementSibling.textContent).toBe('Couldn’t read more just now. Try again.'), { timeout: 10_000, interval: 10 });
+    expect([body().querySelector('.empty-line').hidden, p.rows('untouched').length]).toEqual([false, 50]);
+    Object.assign(last, rest);
+    p.click('#sec-untouched .show-more:not([hidden])');
+    await vi.waitFor(() => expect(p.rows('untouched')).toHaveLength(60), { timeout: 10_000, interval: 10 });
+    expect(body().querySelector('.empty-line').hidden).toBe(true);
+    expect(dom.window.document.querySelector('#sec-untouched .show-more:not([hidden])')).toBeNull();
   });
 });

@@ -10,9 +10,10 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 let dir: string;
 vi.mock('../../src/core/Config.js', async (original) => ({
   ...(await original<typeof import('../../src/core/Config.js')>()),
-  loadConfig: () => ({ stateDir: dir, projectName: 'test' }),
+  loadConfig: () => ({ stateDir: dir, projectDir: dir, projectName: 'test' }),
 }));
-const { removeMachine } = await import('../../src/commands/machine.js');
+const { removeMachine, startPairing } = await import('../../src/commands/machine.js');
+const { PairingSessionStore } = await import('../../src/core/PairingSessionStore.js');
 
 const machine = (name: string): MachineIdentity => ({
   machineId: `m_${name}`, name, platform: 'test', signingPublicKey: `sign-${name}`, encryptionPublicKey: `enc-${name}`,
@@ -36,6 +37,59 @@ afterEach(() => {
 });
 const status = (name: string) => mgr.loadRegistry().machines[`m_${name}`].status;
 const said = () => lines.join('\n');
+
+describe('pairing a machine that may replace an old one', () => {
+  /** Runs `instar pair`; the running server names `leaseHolder`, without one no server answers. True when it refused and ended. */
+  const pair = async (replaces?: string, leaseHolder?: string): Promise<boolean> => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (!leaseHolder) throw new Error('no server');
+      return { ok: true, json: async () => ({ multiMachine: { syncStatus: { leaseHolder } } }) };
+    }));
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('ended'); });
+    try {
+      await startPairing({ replaces });
+      return false;
+    } catch (err) {
+      if ((err as Error).message === 'ended') return true;
+      throw err;
+    } finally { vi.unstubAllGlobals(); }
+  };
+  const stored = () => new PairingSessionStore(dir).load();
+
+  it('asks with full ids, says which ones are alive, and removes nothing without an answer', async () => {
+    await pair(undefined, 'm_mini');
+    expect(said()).toContain('Does the new machine replace one of these?');
+    expect(said()).toContain('laptop (m_laptop), this one is running now');
+    expect(said()).toContain('mini (m_mini), this one leads now');
+    expect(stored()).not.toHaveProperty('replaces');
+    expect(status('laptop')).toBe('active');
+  });
+
+  it('keeps the answer with the code and removes nothing before the new machine has joined', async () => {
+    await pair('m_laptop');
+    expect(said()).toContain('The new machine replaces laptop (m_laptop)');
+    expect(stored()?.replaces).toMatchObject({ machineId: 'm_laptop', signingPublicKey: 'sign-laptop', passOn: false });
+    expect(status('laptop')).toBe('active');
+    // What the owner is told and what the code allows come from one reading of who leads.
+    const own = mgr.loadIdentity();
+    mgr.registerMachine(own, 'awake'); // what the list says is no reading: with no server the leader is unknown
+    await pair('m_laptop');
+    expect(said()).toContain('Which machine leads is not known right now');
+    expect(stored()?.replaces?.passOn).toBe(false);
+    await pair('m_laptop', own.machineId);
+    expect(said()).toContain('This machine leads, so the others follow');
+    expect(stored()?.replaces?.passOn).toBe(true);
+  });
+
+  it('takes a full id only, never a name, itself or a removed one, and gives no code then', async () => {
+    mgr.revokeMachine('m_mini', 'm_here', 'test');
+    for (const [id, words] of [['laptop', 'Use the full id'], [mgr.loadIdentity().machineId, 'this machine itself'], ['m_mini', 'already removed']]) {
+      expect(await pair(id)).toBe(true);
+      expect(said()).toContain(words);
+    }
+    expect(stored()).toBeNull();
+  });
+});
 
 describe('removing a machine', () => {
   it('names the machines the registry lists it as the source of, and leaves them as they are', async () => {

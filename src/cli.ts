@@ -2459,6 +2459,7 @@ program
   .description('Generate a pairing code for a new machine')
   .option('-d, --dir <path>', 'Project directory')
   .option('--qr', 'Display pairing info as QR code')
+  .option('--replaces <id>', 'Full id of the old machine the new one replaces; it is removed once the new one has joined')
   .action(startPairing);
 
 program

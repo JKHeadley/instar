@@ -696,7 +696,10 @@ export class HttpLeaseTransport implements LeaseTransport {
    */
   async pullPeer(peer: LeasePeer): Promise<LeaseRecord | null> {
     const round = this.pullRound;
-    const outcome = await this.dialPeer(peer, '/api/lease/pull', {}, null);
+    // The machines paired here directly go along, so that a pairing made here reaches the lease holder.
+    const paired = (this.d.getKnownMachines?.() ?? []).filter((machine) => machine.direct)
+      .map(({ identity, endpoints }) => ({ identity, ...(endpoints ? { endpoints } : {}) }));
+    const outcome = await this.dialPeer(peer, '/api/lease/pull', paired.length > 0 ? { machines: paired } : {}, null);
     if (outcome.confirmed && outcome.verified) {
       const lease = outcome.lease && typeof outcome.lease.epoch === 'number' ? outcome.lease : null;
       this.verifiedAnswerByPeer.set(peer.machineId, { lease, atMs: this.now(), round });

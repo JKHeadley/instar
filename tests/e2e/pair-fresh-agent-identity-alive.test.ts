@@ -11,6 +11,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { MachineIdentityManager, generateSigningKeyPair, generateEncryptionKeyPair, generateMachineId, pemToBase64 } from '../../src/core/MachineIdentity.js';
@@ -20,6 +22,7 @@ import { SecurityLog } from '../../src/core/SecurityLog.js';
 import { createMachineRoutes } from '../../src/server/machineRoutes.js';
 import { PairingSessionStore } from '../../src/core/PairingSessionStore.js';
 import { createPairingSession } from '../../src/core/PairingProtocol.js';
+import { HttpLeaseTransport } from '../../src/core/HttpLeaseTransport.js';
 import { installAgentIdentityFromPairing, readAgentIdentityForHandover } from '../../src/core/AgentIdentityHandover.js';
 import { joinerAgentNameToAdopt } from '../../src/core/firstPairAgentIdentity.js';
 import { loadConfig } from '../../src/core/Config.js';
@@ -93,6 +96,68 @@ describe('first pairing of a fresh agent (E2E, production order)', () => {
     const config = loadConfig(projectDir);
     expect(config.projectName).toBe('xmproof');
     expect(readAgentIdentityForHandover(config.stateDir)?.fingerprint).toBe(readAgentIdentityForHandover(inviterDir)?.fingerprint);
+  });
+});
+
+describe('pairing in a group of three (E2E, two real servers)', () => {
+  const servers: http.Server[] = [];
+  afterEach(async () => { for (const s of servers.splice(0)) await new Promise((done) => s.close(done)); });
+
+  it('a replacement decided on the leader reaches the others, and a newcomer paired with a member reaches the leader', async () => {
+    const machine = (name: string) => {
+      const keys = generateSigningKeyPair();
+      return { keys, identity: { machineId: generateMachineId(), signingPublicKey: pemToBase64(keys.publicKey), encryptionPublicKey: pemToBase64(generateEncryptionKeyPair().publicKey), name, platform: 'test', createdAt: new Date().toISOString(), capabilities: ['sessions' as const] } };
+    };
+    const leader = machine('leader'), member = machine('member'), old = machine('old'), fresh = machine('fresh'), second = machine('second');
+    const start = async (self: typeof leader, others: Array<typeof leader>) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pair-three-'));
+      dirs.push(dir);
+      const manager = new MachineIdentityManager(dir);
+      fs.mkdirSync(path.join(dir, 'machine'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'machine', 'identity.json'), JSON.stringify(self.identity));
+      manager.registerMachine(self.identity, 'standby');
+      // Learned earlier, so nothing here says the old machine was paired again since.
+      manager.learnMachines(others.map(({ identity }) => ({ identity })), 'm_before');
+      const securityLog = new SecurityLog(dir);
+      securityLog.initialize();
+      const app = express();
+      app.use(express.json());
+      app.use(createMachineRoutes({
+        identityManager: manager, heartbeatManager: new HeartbeatManager(dir, self.identity.machineId), securityLog,
+        authDeps: { identityManager: manager, nonceStore: new NonceStore(path.join(dir, 'nonces')), securityLog, localMachineId: self.identity.machineId },
+        localMachineId: self.identity.machineId, localSigningKeyPem: self.keys.privateKey, stateDir: dir, agentName: 'trio',
+        onLeaseReceived: () => 1, currentLeaseHolder: () => leader.identity.machineId,
+      }));
+      const server = await new Promise<http.Server>((ready) => { const s = app.listen(0, '127.0.0.1', () => ready(s)); });
+      servers.push(server);
+      const pair = async (joiner: typeof leader, old?: typeof leader) => {
+        const replaces = old && { machineId: old.identity.machineId, signingPublicKey: old.identity.signingPublicKey, at: new Date().toISOString(), passOn: true };
+        new PairingSessionStore(dir).save(createPairingSession({ code: 'TRIO-CODE-0001', expiryMs: 600000, replaces }));
+        const res = await request(app).post('/api/pair').send({ pairingCode: 'TRIO-CODE-0001', machineIdentity: joiner.identity, ephemeralPublicKey: joiner.identity.encryptionPublicKey });
+        expect(res.status).toBe(200);
+      };
+      return { manager, pair, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const atLeader = await start(leader, [member, old]);
+    const atMember = await start(member, [leader, old]);
+    let sequence = 0;
+    const transport = (self: typeof leader, manager: MachineIdentityManager, to: typeof leader, url: string) => new HttpLeaseTransport({
+      selfMachineId: self.identity.machineId, signingKeyPem: self.keys.privateKey, peers: () => [{ machineId: to.identity.machineId, url }],
+      nextSequence: () => sequence++, reachabilityWindowMs: 60_000, getKnownMachines: () => manager.knownMachines(),
+    });
+
+    await atLeader.pair(fresh, old);
+    expect(atMember.manager.isMachineActive(old.identity.machineId)).toBe(true);
+    const lease = { holder: leader.identity.machineId, epoch: 1, nonce: 1, signature: '', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await transport(leader, atLeader.manager, member, atMember.url).broadcast(lease);
+    expect(atMember.manager.isMachineActive(fresh.identity.machineId)).toBe(true);
+    expect(atMember.manager.isMachineActive(old.identity.machineId)).toBe(false);
+
+    await atMember.pair(second);
+    const asMember = transport(member, atMember.manager, leader, atLeader.url);
+    await asMember.pullPeer({ machineId: leader.identity.machineId, url: atLeader.url });
+    expect(atLeader.manager.isMachineActive(second.identity.machineId)).toBe(true);
+    expect(atLeader.manager.isMachineActive(old.identity.machineId)).toBe(false);
   });
 });
 

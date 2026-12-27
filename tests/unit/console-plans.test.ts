@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   buildPlansPage, buildInTheWay, buildAutonomousRuns, projectNeedsOk, currentRoundIndex, projectLine, initiativeLine, needsYouWords, roundNameSuffix, planRow,
-  roundWord, roundsTrack, projectActions, resultWords, refusalWords, driftSentence, blockerRow, blockerStory, linkChips, stepList, autonomousRow, OLDER_MS, MOVING_MS,
+  roundWord, roundsTrack, projectActions, resultWords, refusalWords, driftSentence, blockerRow, blockerStory, blockerCommand, linkChips, stepList, autonomousRow, OLDER_MS, MOVING_MS,
 } from '../../dashboard/console/plans-model.js';
 import { NATIVE_PAGES, tabHref } from '../../dashboard/console/nav-model.js';
 
@@ -238,6 +238,18 @@ describe('in the way (blockers)', () => {
     expect(story.find((l) => l.label === 'Outcome')!.text).toBe('It turned out not to be a wall — playbook: vercel-token.md.');
   });
 
+  it('a flag of the detector shows no raw message: its reason when somebody wrote one, else where it was said', () => {
+    const raw = "cat <<'EOF' | .instar/scripts/telegram-reply.sh 41\nExample words of a message https://b.dawn-tunnel.dev/view/x?sig=example\nEOF";
+    const flag = (over = {}) => blocker({ state: 'candidate', origin: 'deferral-detector', detectedText: raw, ...over });
+    expect(blockerRow(flag(), NOW, { 41: 'Example topic' })).toMatchObject({ main: 'Message in “Example topic”', sub: 'Flagged automatically · Unconfirmed' });
+    expect(blockerRow(flag(), NOW).main).toBe('One of my messages');
+    expect(blockerRow(flag({ state: 'authority-checked', authorityCheck: { note: 'The example service needs a new key' } }), NOW).main).toBe('The example service needs a new key');
+    expect(blockerRow(blocker({ state: 'candidate', detectedText: 'Written by hand' }), NOW)).toMatchObject({ main: 'Written by hand', sub: 'Not checked yet' });
+    const story = blockerStory(flag(), NOW).find((l) => l.label === 'What looked stuck')!.text;
+    expect(story).toBe('Example words of a message https://b.dawn-tunnel.dev/view/x?sig=…');
+    expect(blockerCommand(flag())).toBe(raw.replace('sig=example', 'sig=…'));
+  });
+
   it('the story says what was tried', () => {
     const s = blockerStory(blocker({ dryRun: { type: 'dry-run', at: minsAgo(9), detail: 'vault read: no such key', succeeded: false }, liveRun: { at: minsAgo(3), outcome: 'deploy refused', succeeded: false } }), NOW);
     expect(s.find((l) => l.label === 'What was tried')!.text).toBe('Tried safely first: vault read: no such key\nTried for real, and it did not work: deploy refused');
@@ -290,7 +302,7 @@ describe('plans page in a DOM', () => {
     const posted: Array<[string, unknown]> = [];
     const table: Record<string, unknown> = {
       '/initiatives': { items: [p] }, '/initiatives/digest': { items: [] }, '/projects': { items: [p] },
-      '/projects/console-makeover?reconcile=false': { project: p, children: [] }, '/blockers': { entries: [] },
+      '/projects/console-makeover?reconcile=false': { project: p, children: [] }, '/blockers?view=worked&limit=500': { entries: [] },
       '/autonomous/throughput-floor': { runs: [] }, '/pool': { machines: [] }, '/telegram/topics?scope=pool': { topics: [] },
     };
     vi.resetModules();
@@ -335,7 +347,7 @@ describe('plans page in a DOM', () => {
         '/projects': { items: [p1, p2], count: 2 },
         '/projects/console-makeover?reconcile=false': { project: p1, children: items.slice(2, 5) },
         '/projects/stopped-one?reconcile=false': { project: p2, children: [] },
-        '/blockers': { entries: [blocker({ state: 'true-blocker', terminal: { kind: 'true-blocker', reasonKind: 'operator-only-secret', recheckAfter: daysAgo(1) } })], total: 1 },
+        '/blockers?view=worked&limit=500': { entries: [blocker({ state: 'true-blocker', terminal: { kind: 'true-blocker', reasonKind: 'operator-only-secret', recheckAfter: daysAgo(1) } })], total: 1 },
         '/autonomous/throughput-floor': { runs: [{ topicId: 7, decision: 'healthy' }] },
         '/pool': { selfMachineId: 'm1', machines: [{ machineId: 'm1', nickname: 'Mac Studio' }] },
       };

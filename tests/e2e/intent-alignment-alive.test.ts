@@ -18,6 +18,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { getIntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
 import { fromTelegram, IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
+import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -91,6 +92,15 @@ describe('User Intent Alignment E2E', () => {
     const latest = await request(on.getApp()).get('/intent/review/latest').set({ Authorization: `Bearer ${AUTH}` });
     expect(latest.body.full.ok).toBe(true);
     expect(latest.body.status.intake.receipted).toBe(1);
+  });
+
+  it('the pages the review reads still carry the list it counts', async () => {
+    const reads = new IntentReads({
+      getLocal: async (p, headers = {}) => { const r = await request(on.getApp()).get(p).set({ Authorization: `Bearer ${AUTH}`, ...headers }); return { status: r.status, body: r.body }; },
+      repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => [], documentTitle: () => null,
+    });
+    // The third page, the Work Board, is off on this bare server; its own test reads it (work-board-alive).
+    for (const id of ['needs', 'work-projects'] as const) expect((await reads.surface(id)).read).toMatchObject({ measured: true });
   });
 
   it('the capability index lists the routes', async () => {

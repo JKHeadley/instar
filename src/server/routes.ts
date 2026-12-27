@@ -18059,7 +18059,8 @@ export function createRoutes(ctx: RouteContext): Router {
       const limit = req.query.limit ? Number(req.query.limit) : undefined;
       const offset = req.query.offset ? Number(req.query.offset) : undefined;
       const includeArchived = req.query.includeArchived === '1' || req.query.includeArchived === 'true';
-      res.json(ctx.blockerLedger.list({ limit, offset, includeArchived }));
+      const view = req.query.view === 'worked' || req.query.view === 'untouched' ? req.query.view : undefined;
+      res.json(ctx.blockerLedger.list({ limit, offset, includeArchived, view }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       res.status(500).json({ error: msg });

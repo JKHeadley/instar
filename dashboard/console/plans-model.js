@@ -169,10 +169,13 @@ export function needsYouWords(rec, detail) {
 // ── blockers ───────────────────────────────────────────────────────────────
 const WORKING_STATES = new Set(['candidate', 'authority-checked', 'dry-run', 'live-run']);
 const BLOCKER_WORD = {
-  candidate: 'Just spotted', 'authority-checked': 'Checking who can clear it', 'access-requested': 'Waiting on you for access',
+  candidate: 'Not checked yet', 'authority-checked': 'Checking who can clear it', 'access-requested': 'Waiting on you for access',
   'dry-run': 'Trying it safely first', 'live-run': 'Attempting it for real', resolved: 'Cleared — it turned out not to be a wall', 'true-blocker': 'Truly stuck for now',
 };
-export function blockerStateWord(e) { return BLOCKER_WORD[e && e.state] || String((e && e.state) || 'unknown').replace(/[-_]/g, ' '); }
+/** Entries somebody worked on or wrote; the detector's untouched ones come as a number and are read on a tap. */
+export const BLOCKERS_READ = '/blockers?view=worked&limit=500';
+export const untouchedRead = (offset) => `/blockers?view=untouched&limit=50&offset=${offset}`;
+export function blockerStateWord(e) { if (e && e.state === 'candidate' && e.origin === 'deferral-detector' && !e.lastReopenedAt) return 'Flagged automatically · Unconfirmed'; if (e && e.state === 'candidate' && e.lastReopenedAt) return 'Opened again for another look'; return BLOCKER_WORD[e && e.state] || String((e && e.state) || 'unknown').replace(/[-_]/g, ' '); }
 
 function recheckText(e, now) {
   const t = e.terminal && e.terminal.kind === 'true-blocker' ? Date.parse(e.terminal.recheckAfter) : NaN;
@@ -187,9 +190,10 @@ function recheckText(e, now) {
 // printed.
 const SECRET_QUERY = /([?&](?:sig|signature|token|key|auth|access_token)[^=&\s]*=)[^&\s]+/gi;
 const SHELL_START = /^\s*(?:cd|cat|curl|echo|node|bash|sh|gh|git|python3?|npx)\b/;
+const REPLY_DOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n([\s\S]*?)(?:\n[ \t]*\1[ \t]*(?:\n|$)|$)/;
 export function blockerText(raw, topicNames = {}) {
   const s = String(raw || '');
-  const doc = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n([\s\S]*?)(?:\n[ \t]*\1[ \t]*(?:\n|$)|$)/.exec(s);
+  const doc = REPLY_DOC.exec(s);
   let body = doc ? doc[2] : s;
   if (!doc && SHELL_START.test(body)) return 'Flagged in a command I ran (no message text)';
   body = body.replace(SECRET_QUERY, '$1…');
@@ -199,9 +203,28 @@ export function blockerText(raw, topicNames = {}) {
   return line.length > 220 ? `${line.slice(0, 219)}…` : line;
 }
 
+/** Why it is in the way, in somebody's words. The detector stores a whole message: that is no reason, so null. */
+function knownReason(e, topicNames) {
+  if (e.origin !== 'deferral-detector') return blockerText(e.detectedText, topicNames) || e.origin || 'A blocker';
+  const said = [e.terminal && e.terminal.rebuttal, e.liveRun && e.liveRun.outcome, e.dryRun && e.dryRun.detail, e.authorityCheck && e.authorityCheck.note];
+  return said.map((t) => blockerText(t, topicNames)).find(Boolean) || null;
+}
+
+/** The whole recorded command, masked, when the text is one: the sheet shows the message and keeps this in "More context". */
+export function blockerCommand(e) {
+  const s = String(e.detectedText || '');
+  return REPLY_DOC.test(s) || SHELL_START.test(s) ? s.replace(SECRET_QUERY, '$1…') : null;
+}
+
+/** What is known without a reason: the conversation the flagged message went to, by name, or only that it was a message. */
+function flaggedIn(e, topicNames) {
+  const to = /telegram-reply\.sh(?:\s+--\S+)*\s+(\d+)/.exec(String(e.detectedText || ''));
+  return to && topicNames[to[1]] ? `Message in “${topicNames[to[1]]}”` : 'One of my messages';
+}
+
 /** A blocker as a row: { key, main, sub, end, tone, kind, record }. */
 export function blockerRow(e, now = Date.now(), topicNames = {}) {
-  const main = blockerText(e.detectedText, topicNames) || e.origin || 'A blocker';
+  const main = knownReason(e, topicNames) || flaggedIn(e, topicNames);
   let sub; let tone = null; let kind;
   if (e.state === 'true-blocker') { const r = recheckText(e, now); sub = `Truly stuck for now · ${r.text}`; tone = 'bad'; kind = 'stuck'; }
   else if (e.state === 'access-requested') { sub = 'Waiting on you for access'; tone = 'attn'; kind = 'needs-you'; }
@@ -212,7 +235,7 @@ export function blockerRow(e, now = Date.now(), topicNames = {}) {
 
 /**
  * The In the way model from GET /blockers.
- * { state: 'off'|'failed'|'ok', reason, needsYou, stuck, working, clearedWeek, clearedOlder }
+ * { state: 'off'|'failed'|'ok', reason, needsYou, stuck, working, clearedWeek, clearedOlder, untouched }
  */
 export function buildInTheWay(res, now = Date.now(), topicNames = {}) {
   if (!res || !res.ok) {
@@ -221,7 +244,7 @@ export function buildInTheWay(res, now = Date.now(), topicNames = {}) {
   }
   const entries = Array.isArray(res.data && res.data.entries) ? res.data.entries : null;
   if (!entries) return { state: 'failed', reason: 'The blocker list answered without entries.', needsYou: [], stuck: [], working: [], clearedWeek: [], clearedOlder: [] };
-  const out = { state: 'ok', reason: null, needsYou: [], stuck: [], working: [], clearedWeek: [], clearedOlder: [], total: Number(res.data.total) || entries.length };
+  const out = { state: 'ok', reason: null, needsYou: [], stuck: [], working: [], clearedWeek: [], clearedOlder: [], total: Number(res.data.total) || entries.length, untouched: Number(res.data.untouched) || 0 };
   for (const e of entries) {
     if (!e || typeof e.state !== 'string') continue;
     const r = blockerRow(e, now, topicNames);
@@ -238,7 +261,9 @@ export function buildInTheWay(res, now = Date.now(), topicNames = {}) {
 
 /** The blocker detail story. */
 export function blockerStory(e, now = Date.now()) {
-  const lines = [{ label: 'What looked stuck', text: e.detectedText || '—' }];
+  const doc = REPLY_DOC.exec(String(e.detectedText || ''));
+  const said = blockerCommand(e) && !doc ? blockerText(e.detectedText) : String((doc ? doc[2].trim() : e.detectedText) || '—').replace(SECRET_QUERY, '$1…');
+  const lines = [{ label: 'What looked stuck', text: said }];
   const tried = [];
   if (e.dryRun && e.dryRun.detail) tried.push(`Tried safely first: ${e.dryRun.detail}`);
   if (e.liveRun && e.liveRun.outcome) tried.push(`${e.liveRun.succeeded ? 'Tried for real, and it worked' : 'Tried for real, and it did not work'}: ${e.liveRun.outcome}`);

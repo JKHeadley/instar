@@ -13,7 +13,7 @@ async function openApproval() {
     version: 1, updatedAt: new Date().toISOString(), rounds: [{ name: 'Recover names', status: 'pending', itemIds: [] }] };
   const table: Record<string, unknown> = {
     '/initiatives': { items: [p] }, '/projects': { items: [p] }, '/initiatives/digest': { items: [] },
-    '/projects/restore-names?reconcile=false': { project: p, children: [] }, '/blockers': { entries: [] },
+    '/projects/restore-names?reconcile=false': { project: p, children: [] }, '/blockers?view=worked&limit=500': { entries: [] },
     '/autonomous/throughput-floor': { runs: [] }, '/pool': { machines: [] }, '/telegram/topics?scope=pool': { topics: [] },
   };
   let complete!: (result: unknown) => void;

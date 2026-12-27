@@ -108,6 +108,27 @@ describe('/blockers routes (integration)', () => {
     expect(res.body.total).toBe(0);
   });
 
+  it('sixty flags nobody looked at do not push the one real entry out of the list, and both sides have their own total', async () => {
+    const ledger = wiredLedger();
+    const app = appWith(ctxFor(stateDir, ledger));
+    const real = await ledger.open({ detectedText: 'The example service refuses its key', origin: 'session-1' });
+    const flags = [];
+    for (let i = 0; i < 61; i++) flags.push(await ledger.open({ detectedText: `Example message ${i}`, origin: 'deferral-detector' }));
+    await ledger.advance(flags[0].id, { origin: 'session-1', authorityCheck: { agentHasAuthority: true, userHasAuthority: true, note: 'An example note' } });
+    const ids = async (query: string) => { const { body } = await request(app).get(`/blockers?${query}`).set(auth()); return { ...body, entries: body.entries.map((e: { id: string }) => e.id) }; };
+
+    const worked = await ids('view=worked');
+    expect(worked).toMatchObject({ total: 2, untouched: 60 });
+    expect([...worked.entries].sort()).toEqual([real.id, flags[0].id].sort());
+
+    const first = await ids('view=untouched&limit=50');
+    const rest = await ids('view=untouched&limit=50&offset=50');
+    expect([first.total, first.entries.length, rest.total, rest.entries.length]).toEqual([60, 50, 60, 10]);
+    expect(new Set([...first.entries, ...rest.entries])).toEqual(new Set(flags.slice(1).map((e) => e.id)));
+
+    expect((await ids('limit=500')).total).toBe(62); // without a view: every entry, as before
+  });
+
   it('POST /blockers requires X-Instar-Request: 1 (403 without)', async () => {
     const app = appWith(ctxFor(stateDir, wiredLedger()));
     const noHeader = await request(app).post('/blockers').set(auth()).send({ detectedText: 'I cannot do this', origin: 'session-1' });

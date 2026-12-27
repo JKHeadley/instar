@@ -282,12 +282,24 @@ export interface PairingSession {
   ephemeralKeys: EphemeralKeyPair;
   /** Whether the code has been consumed (single-use) */
   consumed: boolean;
+  /** The old machine the new one replaces, as it was when this code was made; removed once the new one is paired. */
+  replaces?: ReplacementAnswer;
+}
+
+/** The owner's answer at pairing. All of it is taken when the code is made, so the owner gets what was said then. */
+export interface ReplacementAnswer {
+  machineId: string;
+  signingPublicKey: string;
+  at: string;
+  /** This machine led then, so the owner was told that the others follow. */
+  passOn: boolean;
 }
 
 /**
  * Create a new pairing session.
  */
 export function createPairingSession(options?: {
+  replaces?: ReplacementAnswer;
   code?: string;
   maxAttempts?: number;
   expiryMs?: number;
@@ -300,6 +312,7 @@ export function createPairingSession(options?: {
     expiryMs: options?.expiryMs ?? 2 * 60 * 1000, // 2 minutes
     ephemeralKeys: generateEphemeralKeyPair(),
     consumed: false,
+    ...(options?.replaces ? { replaces: options.replaces } : {}),
   };
 }
 
