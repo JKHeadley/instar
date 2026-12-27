@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-the-reason-why-codex-stopped-is-kept",
+  "sessionId": "1768e303-e5a7-4735-8528-353db9698844",
+  "timestamp": "2026-12-27T13:16:45.337Z",
+  "artifactPath": "upgrades/side-effects/group-the-reason-why-codex-stopped-is-kept.md",
+  "artifactSha256": "e58e7ad81b5622f3be7abeb114fe85d5562649192c6d1189e58e158a9a1d9b3b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/monitoring/rateLimitDetection.ts",
+    "tests/unit/dead-job-pane-cleanup.test.ts",
+    "tests/unit/rate-limit-detection.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more tmux command in an existing step and one comparison with an existing list, each with a test; undone by a revert, and no stored form changes.",
+  "eli16Path": "upgrades/side-effects/the-reason-why-codex-stopped-is-kept.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-reason-why-codex-stopped-is-kept.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b0d7bb4189e7107443bde4d4c5bc6f1e2b9486ab2eff144dae088f309e0d392",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-27T13:16:45.659Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One notice for each session that ended at a limit, by the existing way. Nothing is started again by it"
+  }
+}

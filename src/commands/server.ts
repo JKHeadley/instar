@@ -14764,25 +14764,25 @@ export async function startServer(options: StartOptions): Promise<void> {
         }).catch((err: unknown) => console.warn('[startup-death-restart] attention item failed:', err instanceof Error ? err.message : String(err)));
       },
     });
-    // A Codex CLI 429 can terminate the process outright. The normal throttle
+    // A Codex limit (a 429, or the account's usage limit) can end the process outright. The normal throttle
     // sentinel only sees live prompts, so report this terminal failure at the
     // source instead of waiting for an unanswered-message watchdog.
     /* @self-action-controller: codex-429-exit-notice */
     sessionManager.on('codexRateLimitExit', (session: import('../core/types.js').Session) => {
       try {
-        const summary = `Codex session "${session.name}" stopped after a 429 Too Many Requests response. Its work is no longer running. Retry it on another signed-in Codex account or after the limit resets.`;
+        const summary = `Codex session "${session.name}" stopped because Codex reported a limit. Its work is no longer running. Retry it on another signed-in Codex account or after the limit resets.`;
         console.error(`[codex-rate-limit-exit] ${summary}`);
         DegradationReporter.getInstance().report({
           feature: 'SessionManager.codexRateLimitExit',
           primary: 'Codex session continues its work',
           fallback: 'Session marked failed and operator alerted',
-          reason: 'Codex CLI exited on HTTP 429',
+          reason: 'Codex CLI ended at a request or usage limit',
           impact: summary,
         });
         if (telegram) {
           void telegram.createAttentionItem({
             id: `codex-rate-limit-exit-${session.id}`,
-            title: 'Codex work stopped on a rate limit',
+            title: 'Codex work stopped at a limit',
             summary,
             category: 'session',
             priority: 'HIGH',

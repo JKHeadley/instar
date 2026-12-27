@@ -227,6 +227,18 @@ export const USAGE_WALL_PATTERNS: RegExp[] = [
   new RegExp(BANNER_LEAD + String.raw`/usage-credits to finish`, 'i'),
 ];
 
+/** What Codex puts in front of an error line: "ERROR: " in a job, a square in its own screen. Its apostrophe is the curved one. */
+const CODEX_ERROR_LEAD = /^\s*(?:■\s*)?(?:error:\s*)?/i;
+
+/**
+ * True when the last lines of a Codex program that ENDED WITH AN ERROR show that a limit stopped
+ * it: the refused request (429), or the account's own limit. The caller has checked the exit code.
+ */
+export function codexEndedAtLimit(tail: string): boolean {
+  return /(?:\b429\b[^\n]*too many requests|too many requests[^\n]*\b429\b)/i.test(tail)
+    || tail.split('\n').some((line) => USAGE_WALL_PATTERNS.some((p) => p.test(line.replace(CODEX_ERROR_LEAD, '').replace(/’/g, "'"))));
+}
+
 /** The banner phrasing without the line anchor, for text that is known to be
  * the provider's own message (a transcript API-error row), never pane prose. */
 export const USAGE_WALL_TEXT_PATTERN =

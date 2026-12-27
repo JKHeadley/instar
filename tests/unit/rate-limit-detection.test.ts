@@ -5,6 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  codexEndedAtLimit,
   detectRateLimited,
   throttleSignature,
   evaluateThrottleSettle,
@@ -107,6 +108,24 @@ function paneWithInputBox(): string {
     ...Array(14).fill(''),  // trailing blank rows the terminal pads with
   );
 }
+
+describe('codexEndedAtLimit — what the last lines of a failed Codex program say', () => {
+  it.each([
+    'exceeded retry limit, last status: 429 Too Many Requests',
+    'ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/', // Codex 0.180.0 on an 80-column pane, with its curved apostrophe
+    '■ You’ve hit your usage limit. Try again in 2 days.',
+  ])('a limit: %s', (line) => {
+    expect(codexEndedAtLimit(`working\n${line}\n\n`)).toBe(true);
+  });
+
+  it.each([
+    'ERROR: stream disconnected before completion',
+    '12: const text = "You’ve hit your usage limit";',
+    'The report says that you have hit your usage limit when the bar is full.',
+  ])('no limit: %s', (line) => {
+    expect(codexEndedAtLimit(`working\n${line}\n\n`)).toBe(false);
+  });
+});
 
 describe('detectRateLimited — widened window (input-box regression)', () => {
   it('MISSES the throttle with the default 20-line window (documents the incident)', () => {

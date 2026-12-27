@@ -94,8 +94,14 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
 
   it('classifies a retained Codex 429 as failed, emits an alert signal, and removes it from running capacity', async () => {
     const job = `${base()}-job-bug-fixer-429`;
-    start(job, 'echo "exceeded retry limit, last status: 429 Too Many Requests"; exit 1',
+    const go = path.join(root, 'go');
+    start(job, `while [ ! -f "${go}" ]; do sleep 0.05; done; echo "exceeded retry limit, last status: 429 Too Many Requests"; exit 1`,
       { INSTAR_AGENT_HOME: dir, INSTAR_JOB_SLUG: 'bug-fixer' });
+    // The product's own step: tmux can drop the last line of a program that ends, unless the pane has a pipe.
+    (manager as any).retainFailedExitStatus(job);
+    const pipe = tmux('display-message', '-t', `=${job}:`, '-p', '#{pane_pipe}').stdout.trim();
+    fs.writeFileSync(go, 'go');
+    expect(pipe).toBe('1');
     await waitDead([job]);
     record('codex429', job, 'bug-fixer');
     state.saveSession({ ...state.getSession('codex429')!, framework: 'codex-cli',

@@ -118,7 +118,7 @@ import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SESSION_CAP_MAX, SESSION_CAP_MIN, isValidSessionCap } from './configuredMaxSessions.js';
 import { pasteStuckAtLivePrompt } from './stuckPaste.js';
 import { hostFreeMemPct, type MemReadDeps } from '../monitoring/hostMemoryPressure.js';
-import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
+import { codexEndedAtLimit, detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
 import { classifyIdleError } from './IdleErrorClassifier.js';
 import { classifyLoginExpired } from './LoginExpiredSignature.js';
 import { liveTail } from './paneTail.js';
@@ -8189,11 +8189,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** Keep only failed panes long enough for the monitor to read
-   * `pane_dead_status`. Clean exit (0) still follows tmux's normal teardown. */
+   * `pane_dead_status`. Clean exit (0) still follows tmux's normal teardown.
+   * tmux can close a pane without reading what the program wrote last, and then the reason for the
+   * ending (a limit, an error) is lost. It reads to the end when the pane has a pipe; this one goes nowhere. */
   private retainFailedExitStatus(tmuxSession: string): void {
     try {
       withSyncOp(() => execFileSync(this.config.tmuxPath, [
-        'set-option', '-t', `=${tmuxSession}:`, 'remain-on-exit', 'failed',
+        'set-option', '-t', `=${tmuxSession}:`, 'remain-on-exit', 'failed', ';',
+        'pipe-pane', '-t', `=${tmuxSession}:`, 'cat >/dev/null',
       ], { encoding: 'utf-8', timeout: 5000 }));
       this.failedExitRetained.add(tmuxSession);
     } catch (err) {
@@ -10023,7 +10026,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       : lastSample?.tail || '';
     const codexRateLimited = session.framework === 'codex-cli'
       && knownExitCode !== undefined && knownExitCode !== 0
-      && /(?:\b429\b[^\n]*too many requests|too many requests[^\n]*\b429\b)/i.test(exitTail);
+      && codexEndedAtLimit(exitTail);
     // CAS re-read after the Codex capture await: an operator kill (or another killer)
     // can land mid-probe, so re-read the live record before mutating it —
     // mirrors terminateSession's status CAS. If it already drifted off
