@@ -163,7 +163,8 @@ describe('standing packet — real AgentServer', () => {
     }
 
     it('the first packet already has all his lasting messages, the newest as well', async () => {
-      const { build } = await takenOver();
+      // The clock stands still: what is read is the question here. The next case is about the time limit.
+      const { build } = await takenOver(() => Date.UTC(2026, 10, 10));
       expect(build()).toEqual({ rules: [N, 300, 1], missing: 0 });
     });
 
