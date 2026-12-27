@@ -207,6 +207,7 @@ export const CONTEXT_LAYER_BACKUP_ENTRIES: readonly string[] = Object.freeze(['s
  * directory in under a different relative spelling.
  */
 export const NEVER_BACKUP_PATH_SEGMENTS: readonly string[] = Object.freeze([
+  'unlock-proofs', 'dashboard-operator.json', 'everyday-phone.json',
   'judgment-provenance',
   // Codex device-limit judge provenance (codex-device-limit-tripwire §1): machine-local only.
   'codex-device-limit-provenance',
